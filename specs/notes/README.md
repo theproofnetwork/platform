@@ -24,24 +24,34 @@ There is no kind of other "resolution" reward besides trading on these markets.
 
 We will focus on the deadline YES/NO form:
 "Theorem T is proven by deadline D".
-
+Note that a prover can only earn money if someone holds NO.
 In theory, nothing else is needed and all the other dynamics (like proving the negated statement) are managed by the market.
+The dynamic of witholding proofs until shortly before the deadline is acceptable (anyone else could prove the theorem before you, which would make you win nothing).
+
 
 Anyone is able to create a market.
 And anyone can trade on any market.
-Only title/description can change, not the verifier that is attached to the market or the *deadline* (i.e. resolution rule, we might want to discuss more complex resolution rules at a later point).
+Only title/description can change, not the verifier that is attached to the market or the *deadline* (i.e. resolution rule, we might want to discuss more complex resolution rules at a later point). Should be shown with an edit history, otherwise it changin title/description might confuse people. 
 Market creation has a cooldown (or even cost? probably bad idea, as we want to encourage market creation in the start) to avoid spamming?
 
 
 The verifier corresponds to a market. It cannot be changed over time. 
 
-Anything that is submitted is public (**only after the verification ran**).
+Anything that is submitted is public (as soon as it is submitted, i.e. also before the verification is done).
+If a submission passes, the market is resolved at the submission date, i.e. all trades made after the submission are voided (similar to sports betting, where bets placed after the event are void).
+This way, nobody can make money only by frontrunning a public submission, and we don't need to pause trading during verification.
+While a verification is running, the market should show that trades made now are voided if the submission passes.
+People can see that the verification is running.
+
+
 It is fully okay to also have failed attempts (though there should probably be some kind of cooldown or cost to avoid spamming).
 
 The target for now are mathematics in Lean4 and potentially gpu programming (though this is expensive to verify).
 
 
 If the statment has a typo or something, a market can be voided by an admin (though this is potentially critical, maybe one should just let it run? #discuss potentially).
+
+
 
 
 ### Users
