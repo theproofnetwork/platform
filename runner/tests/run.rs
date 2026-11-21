@@ -2,11 +2,12 @@
 
 mod common;
 
-use common::{job, pinned, verdict};
+use common::{job, pinned, snapshots, verdict};
 use proofexchange_runner::adapters::fake::{FakeBehavior, FakeProvider};
 use proofexchange_runner::contract::{Verdict, VerdictFile};
 use proofexchange_runner::machines::{MachineProvider, Step};
 use proofexchange_runner::run::{RunOptions, RunResult, run_once};
+use proofexchange_runner::snapshots::SnapshotStore;
 use proptest::prelude::*;
 
 async fn run(behavior: FakeBehavior) -> (RunResult, FakeProvider) {
@@ -14,6 +15,7 @@ async fn run(behavior: FakeBehavior) -> (RunResult, FakeProvider) {
     let result = run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -97,6 +99,7 @@ async fn f003_ac11_the_machine_is_destroyed_even_when_the_connection_drops() {
     let error = run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -112,6 +115,7 @@ async fn f003_ac11_a_failed_destroy_is_reported_not_hidden() {
     let result = run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -187,4 +191,34 @@ async fn f003_a_verdict_about_other_sources_counts_as_tampered() {
     other.hashes = [("submission".to_owned(), "f".repeat(64))].into();
     let (result, _) = run(FakeBehavior::Verdict(other)).await;
     assert_outcome(&result, Verdict::CouldntFinish, "tampered");
+}
+
+/// The challenge file and the submission's snapshot reach the machine's /in, under
+/// fixed names, before prepare runs.
+#[tokio::test]
+async fn f003_the_inputs_are_put_on_the_machine_before_prepare() {
+    let (result, provider) = run(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok"))).await;
+    assert_outcome(&result, Verdict::Passed, "ok");
+    let inputs = provider.inputs();
+    let names: Vec<&str> = inputs.iter().map(|(_, name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Challenge.lean", "submission.bundle"]);
+    assert_eq!(inputs[0].2, common::CHALLENGE.as_bytes());
+    assert_eq!(inputs[1].2, b"submission bundle");
+    assert!(inputs.iter().all(|(m, _, _)| *m == result.machine_id));
+}
+
+/// A submission snapshot that isn't in the store fails the run before any machine exists.
+#[tokio::test]
+async fn f003_a_missing_snapshot_fails_before_a_machine_is_created() {
+    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let job = job("Solution", &pinned());
+    let empty = SnapshotStore::memory();
+    let error = run_once(&job, &provider, &empty, &RunOptions::default())
+        .await
+        .unwrap_err();
+    assert!(
+        error.0.contains(job.submission.snapshot.sha256.as_str()),
+        "{error}"
+    );
+    assert!(provider.created().is_empty());
 }

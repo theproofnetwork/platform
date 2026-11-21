@@ -2,7 +2,9 @@
 //! Docker-based adapters and the published re-run command, so the command a
 //! person runs locally is the command the runner ran (F-003).
 
-use crate::contract::{Job, machine};
+use base64::Engine;
+
+use crate::contract::{CHALLENGE_FILE, Job, SUBMISSION_BUNDLE, machine};
 use crate::machines::Step;
 
 pub struct StepDirs<'a> {
@@ -76,7 +78,10 @@ pub fn docker_run_args(
         args.extend(JAIL_PERMISSIONS.map(String::from));
     }
     match step {
+        // Both steps run without network: the snapshots are already in /in.
         Step::Prepare => args.extend([
+            "--network".into(),
+            "none".into(),
             "-v".into(),
             format!("{}:/in:ro", dirs.in_dir),
             "-v".into(),
@@ -128,14 +133,16 @@ impl ContainerState {
 }
 
 const HEREDOC: &str = "PROOFEXCHANGE_JOB";
+const CHALLENGE_HEREDOC: &str = "PROOFEXCHANGE_CHALLENGE";
 
 /// A shell script that repeats a run on any machine with Docker.
 ///
-/// The job JSON is a single line and the heredoc delimiter is quoted, so the
-/// shell expands nothing in it; the image and the paths are validated or
-/// fixed. Locally, `prepare` uses Docker's normal network; only the runner's
-/// machines restrict it to git hosts. It grants the jail permissions like the
-/// runner's machines do, or a verifier with jails couldn't run at all.
+/// It writes the challenge file itself and needs the submission's snapshot (the
+/// platform publishes it with the evidence) as `in/submission.bundle`; it stops if
+/// that's missing.
+/// The job JSON is a single line and the heredoc delimiter is quoted, so the shell
+/// expands nothing in it; the image and the paths are validated or fixed. Both steps
+/// run without network, and with the jail permissions, like on the runner's machines.
 pub fn rerun_script(job: &Job) -> String {
     let options = DockerRunOptions {
         remove: true,
@@ -155,10 +162,19 @@ pub fn rerun_script(job: &Job) -> String {
         )
     };
     [
+        "set -e".to_owned(),
         "mkdir -p in work out/prepare out/check".to_owned(),
+        format!(
+            "[ -f in/{SUBMISSION_BUNDLE} ] || {{ echo \"put the submission's snapshot in/{SUBMISSION_BUNDLE} here first\" >&2; exit 1; }}"
+        ),
         format!("cat > in/job.json <<'{HEREDOC}'"),
         job.job_file_json(),
         HEREDOC.to_owned(),
+        // base64 has no quotes and no `_`, so neither the shell nor the delimiter can be
+        // confused by the challenge's content.
+        format!("base64 -d > in/{CHALLENGE_FILE} <<'{CHALLENGE_HEREDOC}'"),
+        base64::engine::general_purpose::STANDARD.encode(&job.challenge.file.content),
+        CHALLENGE_HEREDOC.to_owned(),
         line(Step::Prepare),
         line(Step::Check),
         "cat out/check/verdict.json".to_owned(),

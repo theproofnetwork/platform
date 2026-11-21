@@ -16,7 +16,8 @@ In `check`, its behavior is chosen by the submission's module name (the last `"m
 | `Sleep` | sleeps an hour (to test the time limit) |
 | `PidsMax` | passes, with the container's process limit in the message |
 | `MetadataProbe` | passes only if the metadata address `169.254.169.254` is unreachable |
-| `NetProbe` | passes only if the network is unreachable |
+| `NetProbe` | passes only if the network is unreachable in `check` |
+| `PrepareNetProbe` | passes only if the network was unreachable in `prepare` too |
 | anything else | `couldnt_finish` / `unknown_module` |
 
 ```sh

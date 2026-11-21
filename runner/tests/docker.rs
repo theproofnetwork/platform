@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use common::job;
+use common::{job, snapshots};
 use proofexchange_runner::adapters::docker::DockerProvider;
 use proofexchange_runner::contract::Verdict;
 use proofexchange_runner::docker_commands::rerun_script;
@@ -66,9 +66,14 @@ fn root() -> PathBuf {
 async fn run(module: &str, options: RunOptions) -> Option<(RunResult, DockerProvider)> {
     let image = image()?;
     let provider = DockerProvider::new(root());
-    let result = run_once(&job(module, image), &provider, &options)
-        .await
-        .expect("no infrastructure failure");
+    let result = run_once(
+        &job(module, image),
+        &provider,
+        &snapshots(&job(module, image)),
+        &options,
+    )
+    .await
+    .expect("no infrastructure failure");
     Some((result, provider))
 }
 
@@ -156,6 +161,18 @@ async fn f003_docker_steps_run_under_the_process_limit() {
     );
 }
 
+/// The snapshots are already in /in, so prepare runs without network too.
+#[tokio::test]
+async fn f003_docker_prepare_runs_without_network() {
+    let Some((result, _)) = run("PrepareNetProbe", RunOptions::default()).await else {
+        return;
+    };
+    assert_eq!(
+        (result.verdict, result.message.as_str()),
+        (Verdict::Passed, "no network in prepare")
+    );
+}
+
 #[tokio::test]
 async fn f003_ac3_docker_check_runs_without_network() {
     let Some((result, _)) = run("NetProbe", RunOptions::default()).await else {
@@ -206,6 +223,15 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
     let (result, _) = run("Reject", RunOptions::default()).await.unwrap();
     let dir = tempfile::tempdir_in(root()).unwrap();
     let script = rerun_script(&job("Reject", image));
+    // Without the submission's snapshot the script refuses to start.
+    let refused = Command::new("bash")
+        .args(["-c", &script])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    // With it (the platform publishes it with the evidence) it reproduces the verdict.
+    std::fs::write(dir.path().join("in/submission.bundle"), "bundle").unwrap();
     let status = Command::new("bash")
         .args(["-c", &script])
         .current_dir(dir.path())

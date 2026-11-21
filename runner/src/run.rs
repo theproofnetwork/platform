@@ -6,8 +6,12 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::contract::{Job, SourcesFile, Verdict, VerdictFile, machine, runner_reasons};
+use crate::contract::{
+    CHALLENGE_FILE, Job, SUBMISSION_BUNDLE, SourcesFile, Verdict, VerdictFile, machine,
+    runner_reasons,
+};
 use crate::machines::{InfrastructureError, Machine, MachineProvider, Step, StepResult};
+use crate::snapshots::SnapshotStore;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunResult {
@@ -66,8 +70,21 @@ impl Outcome {
 pub async fn run_once<P: MachineProvider>(
     job: &Job,
     provider: &P,
+    snapshots: &SnapshotStore,
     options: &RunOptions,
 ) -> Result<RunResult, InfrastructureError> {
+    // The submission's snapshot first: a missing one fails the run before a machine
+    // costs anything. The challenge file comes with the job.
+    let inputs = [
+        (
+            CHALLENGE_FILE,
+            job.challenge.file.content.clone().into_bytes(),
+        ),
+        (
+            SUBMISSION_BUNDLE,
+            snapshots.get(&job.submission.snapshot.sha256).await?,
+        ),
+    ];
     let started = Instant::now();
     let mut machine = provider.create().await?;
     let machine_id = machine.id().to_owned();
@@ -75,7 +92,13 @@ pub async fn run_once<P: MachineProvider>(
     // One deadline for both steps, from when `prepare` starts. Booting and destroying
     // the machine are bounded by the provider and counted in its `max_cost_cents`
     // (pen-test Opus M2).
-    let steps = run_steps(job, &mut machine, options, Instant::now()).await;
+    let steps = async {
+        for (name, content) in &inputs {
+            machine.put_input(name, content).await?;
+        }
+        run_steps(job, &mut machine, options, Instant::now()).await
+    }
+    .await;
     let logs = match &steps {
         Ok(_) => machine
             .read_output()
@@ -140,11 +163,11 @@ async fn run_steps<M: Machine>(
         }
     };
     for (name, fetched, expected) in [
-        ("challenge", &sources.challenge, &job.challenge.git.sha256),
+        ("challenge", &sources.challenge, &job.challenge.file.sha256),
         (
             "submission",
             &sources.submission,
-            &job.submission.git.sha256,
+            &job.submission.snapshot.sha256,
         ),
     ] {
         if fetched != expected {

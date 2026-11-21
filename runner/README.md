@@ -40,7 +40,8 @@ cargo test                                   # Docker tests skip themselves with
 cargo clippy --all-targets -- -D warnings
 
 # locally, with Docker and trusted test verifiers only:
-RUNNER_API_KEY=<at least 32 characters> RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 cargo run
+RUNNER_API_KEY=<at least 32 characters> RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 \
+  RUNNER_SNAPSHOTS=dir:/path/with/snapshots cargo run   # <path>/snapshots/<sha256>.bundle
 ```
 
 Rust stable (installed with rustup). The test verifier is [`../verifiers/fake/`](../verifiers/fake/).
@@ -68,10 +69,11 @@ docker run -d --name runner --restart unless-stopped \
 | Variable | |
 |---|---|
 | `RUNNER_API_KEY` | the platform's key, at least 32 random characters (`openssl rand -hex 32`); the platform gets the same value as its `RUNNER_API_KEY` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | an IAM user with only [`aws-iam-policy.json`](aws-iam-policy.json): it can create machines and change or delete only those tagged `proofexchange-runner` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | an IAM user with only [`aws-iam-policy.json`](aws-iam-policy.json) (replace `SNAPSHOT-BUCKET`): it can create machines, change or delete only those tagged `proofexchange-runner`, and read the submission snapshots |
 | `RUNNER_AWS_INSTANCE` | `free-plan` (default for now) or `standard` |
 | `RUNNER_AWS_SSH_CIDR` | optional; the host's public address as `x.x.x.x/32` (default: discovered) |
 | `RUNNER_MAX_CONCURRENT_RUNS` | optional; default 4 |
+| `RUNNER_SNAPSHOTS` | `s3://<bucket>`: where the platform stores submission snapshots (`snapshots/<sha256>.bundle`, Object Lock on); the runner only reads |
 
 Rules:
 - **Only the platform reaches the API:** bind it to a private address (localhost, a Docker network shared with the platform, or a tailnet), never to the open internet without TLS.

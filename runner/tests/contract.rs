@@ -2,20 +2,21 @@
 
 use std::path::Path;
 
-use proofexchange_runner::contract::{Job, SourcesFile, Verdict, VerdictFile};
+use proofexchange_runner::contract::{Job, SourcesFile, Verdict, VerdictFile, sha256_hex};
 use proofexchange_runner::schemas::published;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+const CHALLENGE: &str = "/-- ∀ is fine in Lean sources. -/\ntheorem Challenge.main : ∀ n : Nat, n + 0 = n := by\n  sorry\n";
+
 fn job_json() -> Value {
     json!({
         "challenge": {
-            "git": { "repoUrl": "https://github.com/example/challenge", "commit": "a".repeat(40), "sha256": "1".repeat(64) },
-            "module": "Challenge",
+            "file": { "content": CHALLENGE, "sha256": sha256_hex(CHALLENGE.as_bytes()) },
             "theorem": "Challenge.main"
         },
         "submission": {
-            "git": { "repoUrl": "https://github.com/example/solution", "commit": "b".repeat(40), "sha256": "2".repeat(64) },
+            "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64) },
             "module": "Solution"
         },
         "verifier": {
@@ -42,7 +43,7 @@ fn f003_contract_accepts_github_repositories_with_or_without_port_443() {
         "https://github.com:443/group/repo.git",
     ] {
         let mut j = job_json();
-        j["submission"]["git"]["repoUrl"] = json!(url);
+        j["verifier"]["git"]["repoUrl"] = json!(url);
         parse(j).unwrap_or_else(|e| panic!("{url}: {e}"));
     }
 }
@@ -62,7 +63,7 @@ type Mutation = fn(&mut Value);
 fn f003_contract_rejects_untrusted_input() {
     let cases: Vec<(&str, Mutation)> = vec![
         ("an http repository", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("http://github.com/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("http://github.com/x/y")
         }),
         ("a lookalike (Cyrillic) letter in the theorem name", |j| {
             j["challenge"]["theorem"] = json!("r\u{0456}emann_hypothesis")
@@ -71,43 +72,64 @@ fn f003_contract_rejects_untrusted_input() {
             j["submission"]["module"] = json!("Lösung")
         }),
         ("the metadata address", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://169.254.169.254/latest/meta-data")
+            j["verifier"]["git"]["repoUrl"] = json!("https://169.254.169.254/latest/meta-data")
         }),
         ("a private IP address", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://10.0.0.5/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://10.0.0.5/x/y")
         }),
         ("an IPv6 address", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://[::1]/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://[::1]/x/y")
         }),
         ("localhost", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://localhost/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://localhost/x/y")
         }),
         ("an internal host name", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://metadata.google.internal/x")
+            j["verifier"]["git"]["repoUrl"] = json!("https://metadata.google.internal/x")
         }),
         ("a .local host", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://nas.local/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://nas.local/x/y")
         }),
         ("a name that resolves to the metadata address", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://169.254.169.254.nip.io/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://169.254.169.254.nip.io/x/y")
         }),
         ("another git host", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://gitlab.com/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://gitlab.com/x/y")
         }),
         ("a lookalike of github.com", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://github.com.evil.example/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://github.com.evil.example/x/y")
         }),
         ("a port other than 443", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://github.com:8080/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://github.com:8080/x/y")
         }),
         ("a repository URL with credentials", |j| {
-            j["submission"]["git"]["repoUrl"] = json!("https://user:pw@github.com/x/y")
+            j["verifier"]["git"]["repoUrl"] = json!("https://user:pw@github.com/x/y")
+        }),
+        (
+            "a repository URL in a snapshot (snapshots come from our store only)",
+            |j| j["submission"]["snapshot"]["repoUrl"] = json!("https://github.com/x/y"),
+        ),
+        (
+            "the old git locator",
+            |j| j["submission"]["git"] = json!({ "repoUrl": "https://github.com/x/y", "commit": "b".repeat(40), "sha256": "2".repeat(64) }),
+        ),
+        ("a challenge whose sha256 isn't its content's", |j| {
+            j["challenge"]["file"]["sha256"] = json!("0".repeat(64))
+        }),
+        ("an empty challenge", |j| {
+            j["challenge"]["file"] = json!({ "content": "", "sha256": sha256_hex(b"") })
+        }),
+        ("a NUL character in the challenge", |j| {
+            j["challenge"]["file"] = json!({ "content": "a\u{0}b", "sha256": sha256_hex(b"a\0b") })
+        }),
+        ("a challenge over 1 MB", |j| {
+            let big = "-".repeat(1_000_001);
+            j["challenge"]["file"] = json!({ "sha256": sha256_hex(big.as_bytes()), "content": big })
         }),
         ("a short commit id", |j| {
-            j["submission"]["git"]["commit"] = json!("abc123")
+            j["submission"]["snapshot"]["commit"] = json!("abc123")
         }),
         ("an uppercase sha256", |j| {
-            j["submission"]["git"]["sha256"] = json!("A".repeat(64))
+            j["submission"]["snapshot"]["sha256"] = json!("A".repeat(64))
         }),
         ("an image pinned by tag", |j| {
             j["verifier"]["image"] = json!("ghcr.io/x/verifier:latest")

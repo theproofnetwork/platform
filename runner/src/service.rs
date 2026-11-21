@@ -11,6 +11,7 @@ use tokio::time::Instant;
 use crate::contract::Job;
 use crate::machines::{Isolation, MachineProvider};
 use crate::run::{RunOptions, run_once};
+use crate::snapshots::SnapshotStore;
 use crate::store::{Inserted, RunRecord, RunStatus, Store, StoreError};
 use crate::views::{InfrastructureErrorView, LimitsView, RunOutcome, RunView};
 
@@ -22,6 +23,8 @@ pub struct ServiceConfig {
     pub allow_unisolated: bool,
     /// How often leftover machines are swept while no run is active (pen-test Opus H3).
     pub sweep_interval: Duration,
+    /// Where the challenge and submission snapshots come from.
+    pub snapshots: SnapshotStore,
 }
 
 impl Default for ServiceConfig {
@@ -31,6 +34,7 @@ impl Default for ServiceConfig {
             run: RunOptions::default(),
             allow_unisolated: false,
             sweep_interval: Duration::from_secs(10 * 60),
+            snapshots: SnapshotStore::memory(),
         }
     }
 }
@@ -173,7 +177,13 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
 
     async fn execute(&self, record: RunRecord) {
         let started = Instant::now();
-        let (status, outcome) = match run_once(&record.job, &self.provider, &self.config.run).await
+        let (status, outcome) = match run_once(
+            &record.job,
+            &self.provider,
+            &self.config.snapshots,
+            &self.config.run,
+        )
+        .await
         {
             Ok(run) => {
                 if let Some(error) = &run.destroy_error {

@@ -10,5 +10,6 @@ pub mod output;
 pub mod run;
 pub mod schemas;
 pub mod service;
+pub mod snapshots;
 pub mod store;
 pub mod views;

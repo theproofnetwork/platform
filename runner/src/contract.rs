@@ -87,12 +87,8 @@ macro_rules! checked_string {
 }
 
 checked_string!(
-    /// A repository on an allowed git host, over https on port 443. No credentials,
-    /// no other hosts: `prepare` may only reach these hosts' published ranges, so any
-    /// other URL couldn't be fetched anyway, and a name that resolves to an internal
-    /// address (`*.nip.io`, …) can't get in (pen-test M3/M1 and their DNS bypass).
-    /// Allowed hosts: github.com. Adding one means adding it here and its ranges to
-    /// the AWS adapter's `prepare_egress_cidrs`.
+    /// A repository on github.com over https, for information: where the verifier's
+    /// source is. Nothing is ever fetched from it during a run.
     RepoUrl,
     pattern: r"^https://github\.com(?::443)?/[A-Za-z0-9._~%/-]+$",
     max: 500
@@ -127,6 +123,20 @@ checked_string!(
     ReasonCode, pattern: r"^[a-z][a-z0-9_]{0,63}$", max: 64
 );
 
+/// A submission the platform stored as a git bundle in the snapshot store when it was
+/// submitted, so it can't disappear with the author's repository. Named by `sha256`
+/// in the store.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    /// The commit in the bundle that is judged.
+    pub commit: CommitId,
+    /// sha256 over that commit's content (tree digest), fixed when the snapshot was
+    /// taken; also the snapshot's name in the store.
+    pub sha256: Sha256,
+}
+
+/// A commit of a repository, for information (the verifier's source).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GitCommit {
@@ -136,18 +146,80 @@ pub struct GitCommit {
     pub sha256: Sha256,
 }
 
+/// The challenge: one Lean file, the module `Challenge`, with the definitions and the
+/// theorem statement. The platform stores it; the job carries it, so nothing has to
+/// be fetched and what the market shows is exactly what is checked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "ChallengeFileFields")]
+pub struct ChallengeFile {
+    pub content: String,
+    pub sha256: Sha256,
+}
+
+/// `ChallengeFile` as it arrives, before its checks; its schema is the published one.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ChallengeFile")]
+struct ChallengeFileFields {
+    /// The Lean source, UTF-8, at most 1 MB, no NUL characters.
+    #[schemars(length(min = 1, max = 1000000))]
+    content: String,
+    /// sha256 over `content`'s UTF-8 bytes; the runner refuses a mismatch.
+    sha256: Sha256,
+}
+
+impl TryFrom<ChallengeFileFields> for ChallengeFile {
+    type Error = ContractError;
+    fn try_from(f: ChallengeFileFields) -> Result<Self, Self::Error> {
+        if f.content.is_empty() || f.content.len() > MAX_CHALLENGE_BYTES {
+            return Err(ContractError::TooLarge(
+                "the challenge file (1 byte to 1 MB)",
+            ));
+        }
+        if f.content.contains('\0') {
+            return Err(ContractError::Invalid {
+                field: "challenge content",
+                value: "contains NUL".into(),
+            });
+        }
+        let actual = sha256_hex(f.content.as_bytes());
+        if actual != f.sha256.as_str() {
+            return Err(ContractError::Invalid {
+                field: "challenge sha256",
+                value: format!("{} (the content's is {actual})", f.sha256),
+            });
+        }
+        Ok(ChallengeFile {
+            content: f.content,
+            sha256: f.sha256,
+        })
+    }
+}
+
+/// The largest challenge file.
+pub const MAX_CHALLENGE_BYTES: usize = 1_000_000;
+
+/// Lowercase hex sha256.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChallengeLocator {
-    pub git: GitCommit,
-    pub module: LeanName,
+    pub file: ChallengeFile,
+    /// The theorem in the challenge file that a submission must prove.
     pub theorem: LeanName,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SubmissionLocator {
-    pub git: GitCommit,
+    pub snapshot: Snapshot,
     pub module: LeanName,
 }
 
@@ -170,11 +242,26 @@ pub struct Job {
     pub verifier: VerifierLocator,
 }
 
-/// What the verifier reads from `/in/job.json`: the challenge and submission locators.
+/// The files in the verifier's `/in`, next to `job.json`.
+pub const CHALLENGE_FILE: &str = "Challenge.lean";
+pub const CHALLENGE_MODULE: &str = "Challenge";
+pub const SUBMISSION_BUNDLE: &str = "submission.bundle";
+
+/// The challenge as the verifier's `job.json` describes it; its content is in
+/// `/in/Challenge.lean` (module `Challenge`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobFileChallenge {
+    pub sha256: Sha256,
+    pub theorem: LeanName,
+}
+
+/// What the verifier reads from `/in/job.json`. The challenge's content is in
+/// `/in/Challenge.lean`, the submission's snapshot in `/in/submission.bundle`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JobFile {
-    pub challenge: ChallengeLocator,
+    pub challenge: JobFileChallenge,
     pub submission: SubmissionLocator,
 }
 
@@ -182,7 +269,10 @@ impl Job {
     /// The single-line JSON for `/in/job.json`. serde_json escapes newlines, so it is always one line.
     pub fn job_file_json(&self) -> String {
         let file = JobFile {
-            challenge: self.challenge.clone(),
+            challenge: JobFileChallenge {
+                sha256: self.challenge.file.sha256.clone(),
+                theorem: self.challenge.theorem.clone(),
+            },
             submission: self.submission.clone(),
         };
         serde_json::to_string(&file).expect("a job always serializes")

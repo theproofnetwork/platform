@@ -1,18 +1,21 @@
 #![allow(dead_code)]
 
-use proofexchange_runner::contract::{Job, ReasonCode, Verdict, VerdictFile};
+use proofexchange_runner::contract::{Job, ReasonCode, Verdict, VerdictFile, sha256_hex};
+use proofexchange_runner::snapshots::SnapshotStore;
 use serde_json::json;
+
+/// The challenge file every test job carries.
+pub const CHALLENGE: &str = "theorem Challenge.main : 1 + 1 = 2 := by\n  sorry\n";
 
 /// A valid job whose submission module picks the fake verifier's behavior.
 pub fn job(module: &str, image: &str) -> Job {
     serde_json::from_value(json!({
         "challenge": {
-            "git": { "repoUrl": "https://github.com/example/challenge", "commit": "a".repeat(40), "sha256": "1".repeat(64) },
-            "module": "Challenge",
+            "file": { "content": CHALLENGE, "sha256": sha256_hex(CHALLENGE.as_bytes()) },
             "theorem": "Challenge.main"
         },
         "submission": {
-            "git": { "repoUrl": "https://github.com/example/solution", "commit": "b".repeat(40), "sha256": "2".repeat(64) },
+            "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64) },
             "module": module
         },
         "verifier": {
@@ -39,4 +42,15 @@ pub fn verdict(verdict: Verdict, reason: &str) -> VerdictFile {
         hashes: Default::default(),
         versions: [("fake".to_owned(), "1".to_owned())].into(),
     }
+}
+
+/// A memory store holding the job's submission snapshot (its content doesn't matter
+/// to the fake verifiers; the real one checks the tree digest).
+pub fn snapshots(job: &Job) -> SnapshotStore {
+    let store = SnapshotStore::memory();
+    store.insert(
+        &job.submission.snapshot.sha256,
+        b"submission bundle".to_vec(),
+    );
+    store
 }

@@ -4,13 +4,18 @@
     {
       "Sid": "Read",
       "Effect": "Allow",
-      "Action": ["ec2:Describe*"],
+      "Action": [
+        "ec2:Describe*"
+      ],
       "Resource": "*"
     },
     {
       "Sid": "CreateMachines",
       "Effect": "Allow",
-      "Action": ["ec2:RunInstances", "ec2:CreateSecurityGroup"],
+      "Action": [
+        "ec2:RunInstances",
+        "ec2:CreateSecurityGroup"
+      ],
       "Resource": "*"
     },
     {
@@ -19,7 +24,12 @@
       "Action": "ec2:CreateTags",
       "Resource": "*",
       "Condition": {
-        "StringEquals": { "ec2:CreateAction": ["RunInstances", "CreateSecurityGroup"] }
+        "StringEquals": {
+          "ec2:CreateAction": [
+            "RunInstances",
+            "CreateSecurityGroup"
+          ]
+        }
       }
     },
     {
@@ -35,8 +45,16 @@
       ],
       "Resource": "*",
       "Condition": {
-        "StringLike": { "aws:ResourceTag/proofexchange-runner": "pxr-*" }
+        "StringLike": {
+          "aws:ResourceTag/proofexchange-runner": "pxr-*"
+        }
       }
+    },
+    {
+      "Sid": "ReadSubmissionSnapshots",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::SNAPSHOT-BUCKET/snapshots/*"
     }
   ]
 }

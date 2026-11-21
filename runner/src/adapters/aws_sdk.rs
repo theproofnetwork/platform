@@ -198,17 +198,6 @@ impl Ec2Api for SdkEc2 {
                     .ip_ranges(IpRange::builder().cidr_ip("0.0.0.0/0").build())
                     .build(),
             ],
-            Egress::HttpsTo(cidrs) if cidrs.is_empty() => vec![],
-            Egress::HttpsTo(cidrs) => {
-                let mut rule = IpPermission::builder()
-                    .ip_protocol("tcp")
-                    .from_port(443)
-                    .to_port(443);
-                for cidr in cidrs {
-                    rule = rule.ip_ranges(IpRange::builder().cidr_ip(cidr).build());
-                }
-                vec![rule.build()]
-            }
         };
         if !rules.is_empty() {
             self.client
@@ -420,24 +409,12 @@ impl Ec2Api for SdkEc2 {
     }
 }
 
-/// What a runner on this account needs, discovered: the default VPC and subnet, the
-/// newest Ubuntu 24.04 image and GitHub's git ranges for `prepare` (IPv4; the machines
-/// have no IPv6). `ssh_from` is the CIDR the runner connects from.
+/// What a runner on this account needs, discovered: the default VPC and subnet and
+/// the newest Ubuntu 24.04 image. `ssh_from` is the CIDR the runner connects from.
 pub async fn discover_config(ec2: &SdkEc2, ssh_from: String) -> Result<AwsConfig, String> {
     let (vpc, subnet) = ec2.default_network().await?;
     let ami = ec2.latest_ubuntu_2404().await?;
-    let meta: serde_json::Value =
-        serde_json::from_str(&fetch("https://api.github.com/meta").await?)
-            .map_err(|e| format!("GitHub's meta isn't JSON: {e}"))?;
-    let git_ranges: Vec<String> = meta["git"]
-        .as_array()
-        .ok_or("no git ranges in GitHub's meta")?
-        .iter()
-        .filter_map(|v| v.as_str())
-        .filter(|c| !c.contains(':'))
-        .map(str::to_owned)
-        .collect();
-    Ok(AwsConfig::new(ami, vpc, subnet, ssh_from, git_ranges))
+    Ok(AwsConfig::new(ami, vpc, subnet, ssh_from))
 }
 
 /// This machine's public IPv4 address, as AWS sees it.

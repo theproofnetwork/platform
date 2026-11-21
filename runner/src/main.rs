@@ -4,6 +4,9 @@
 //! - `RUNNER_DATABASE` (default `sqlite://runner.db`): the run state.
 //! - `RUNNER_ADDR` (default `127.0.0.1:8090`).
 //! - `RUNNER_MAX_CONCURRENT_RUNS` (default 4).
+//! - `RUNNER_SNAPSHOTS` (required): where the challenge and submission snapshots are,
+//!   `s3://<bucket>` (production; the AWS variables below) or `dir:<path>`
+//!   (development: `<path>/snapshots/<sha256>.bundle`).
 //! - `RUNNER_PROVIDER`:
 //!   - `aws`: one EC2 machine per run. Credentials and region come from the usual
 //!     AWS variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
@@ -24,6 +27,7 @@ use proofexchange_runner::adapters::ssh::OpenSsh;
 use proofexchange_runner::api::router;
 use proofexchange_runner::machines::MachineProvider;
 use proofexchange_runner::service::{RunnerService, ServiceConfig};
+use proofexchange_runner::snapshots::SnapshotStore;
 use proofexchange_runner::store::Store;
 
 #[tokio::main]
@@ -41,7 +45,10 @@ async fn main() -> Result<(), String> {
             .map_err(|_| "RUNNER_MAX_CONCURRENT_RUNS must be a number".to_owned())?,
         Err(_) => 4,
     };
+    let snapshots = env::var("RUNNER_SNAPSHOTS")
+        .map_err(|_| "RUNNER_SNAPSHOTS is required (s3://<bucket> or dir:<path>)".to_owned())?;
     let config = ServiceConfig {
+        snapshots: SnapshotStore::from_spec(&snapshots).await?,
         max_concurrent_runs,
         allow_unisolated: env::var("RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1"),
         ..Default::default()
