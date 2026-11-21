@@ -11,7 +11,7 @@ use aws_sdk_ec2::types::{
     ResourceType, ShutdownBehavior, Tag, TagSpecification, VolumeType,
 };
 
-use super::aws::{AwsConfig, Ec2Api, Egress, InstanceSpec, TAG, TaggedInstance};
+use super::aws::{AwsConfig, Ec2Api, Egress, InstanceSpec, TAG, TaggedGroup, TaggedInstance};
 
 #[derive(Clone)]
 pub struct SdkEc2 {
@@ -354,6 +354,27 @@ impl Ec2Api for SdkEc2 {
             }
             deadline.wait().await?;
         }
+    }
+
+    async fn list_tagged_groups(&self) -> Result<Vec<TaggedGroup>, String> {
+        let out = self
+            .client
+            .describe_security_groups()
+            .filters(Filter::builder().name("tag-key").values(TAG).build())
+            .send()
+            .await
+            .map_err(err)?;
+        Ok(out
+            .security_groups()
+            .iter()
+            .filter_map(|g| {
+                let machine_id = g.tags().iter().find(|t| t.key() == Some(TAG))?.value()?;
+                Some(TaggedGroup {
+                    group_id: g.group_id()?.to_owned(),
+                    machine_id: machine_id.to_owned(),
+                })
+            })
+            .collect())
     }
 
     async fn list_tagged(&self) -> Result<Vec<TaggedInstance>, String> {

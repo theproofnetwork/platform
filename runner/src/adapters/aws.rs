@@ -67,6 +67,13 @@ pub struct TaggedInstance {
     pub security_group_ids: Vec<String>,
 }
 
+/// A security group carrying the runner tag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaggedGroup {
+    pub group_id: String,
+    pub machine_id: String,
+}
+
 /// The EC2 operations the adapter needs. Errors are messages; they become infrastructure errors.
 pub trait Ec2Api: Send + Sync {
     /// `name` must be unique in the VPC; the group is tagged with `machine_id`.
@@ -105,6 +112,9 @@ pub trait Ec2Api: Send + Sync {
     -> impl Future<Output = Result<(), String>> + Send;
     /// Instances carrying the runner tag that aren't terminated yet.
     fn list_tagged(&self) -> impl Future<Output = Result<Vec<TaggedInstance>, String>> + Send;
+    /// Security groups carrying the runner tag. They outlive an instance that
+    /// terminated itself (its own deadline) while the runner was gone.
+    fn list_tagged_groups(&self) -> impl Future<Output = Result<Vec<TaggedGroup>, String>> + Send;
 }
 
 #[derive(Clone, Debug)]
@@ -425,26 +435,41 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .lock()
             .unwrap()
             .get(machine_id)
-            .map(|l| (l.instance_id.clone(), l.groups.clone()));
+            .map(|l| (Some(l.instance_id.clone()), l.groups.clone()));
         let (instance_id, groups) = match known {
             Some(k) => k,
             None => {
-                // Not ours from this process (e.g. left over from a crash): find it by tag.
+                // Not ours from this process (e.g. left over from a crash): find its
+                // instance, if it hasn't terminated itself, and its groups by tag.
                 let tagged = self.ec2.list_tagged().await.map_err(InfrastructureError)?;
-                match tagged.into_iter().find(|t| t.machine_id == machine_id) {
-                    Some(t) => (t.instance_id, t.security_group_ids),
-                    None => return Ok(()),
+                let instance = tagged.into_iter().find(|t| t.machine_id == machine_id);
+                let mut groups: Vec<String> = instance
+                    .as_ref()
+                    .map(|t| t.security_group_ids.clone())
+                    .unwrap_or_default();
+                for g in self
+                    .ec2
+                    .list_tagged_groups()
+                    .await
+                    .map_err(InfrastructureError)?
+                {
+                    if g.machine_id == machine_id && !groups.contains(&g.group_id) {
+                        groups.push(g.group_id);
+                    }
                 }
+                (instance.map(|t| t.instance_id), groups)
             }
         };
-        self.ec2
-            .terminate(&instance_id)
-            .await
-            .map_err(InfrastructureError)?;
-        self.ec2
-            .wait_terminated(&instance_id)
-            .await
-            .map_err(InfrastructureError)?;
+        if let Some(instance_id) = &instance_id {
+            self.ec2
+                .terminate(instance_id)
+                .await
+                .map_err(InfrastructureError)?;
+            self.ec2
+                .wait_terminated(instance_id)
+                .await
+                .map_err(InfrastructureError)?;
+        }
         for group in groups {
             self.ec2
                 .delete_security_group(&group)
@@ -456,17 +481,20 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         Ok(())
     }
 
+    /// Machines with a live instance or a leftover security group, by tag.
     async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
-        let mut ids: Vec<String> = self
+        let instances = self.ec2.list_tagged().await.map_err(InfrastructureError)?;
+        let groups = self
             .ec2
-            .list_tagged()
+            .list_tagged_groups()
             .await
-            .map_err(InfrastructureError)?
+            .map_err(InfrastructureError)?;
+        let ids: std::collections::BTreeSet<String> = instances
             .into_iter()
             .map(|t| t.machine_id)
+            .chain(groups.into_iter().map(|g| g.machine_id))
             .collect();
-        ids.sort();
-        Ok(ids)
+        Ok(ids.into_iter().collect())
     }
 
     /// The whole machine life: boot, the image pull, the steps (`time_limit`) and
