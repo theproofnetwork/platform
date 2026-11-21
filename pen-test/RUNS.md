@@ -4,6 +4,11 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
+## 2026-11-22 · Round 6: design review of `docs/ai-notes/market-lifecycle.md` (Sonnet 5.5): running
+- **Why:** the maintainers wrote a lifecycle note (`aaa6ea1`) with planned "provisional" and "frozen" states. That's the natural place to answer the market-integrity findings: voiding, overdue markets, couldn't-finish resolving NO, and statement display.
+- **What the reviewer does:** checks whether the note describes what testers observed, which findings its plans address, abuse and edge cases to state explicitly, and consistency with F-005.
+- **Also new on `main`:** `ac5a758`, a runner clean-up. It covers cost and deadline across the whole run, an explicit 8 MB body limit (so a 1 MB challenge isn't refused with 413), and connection hiccups no longer overriding a step's real result. **Not addressed yet:** N1 (sweeping machines of other runners) and F1 (snapshot bytes bound to the job).
+
 ## 2026-11-21 · Round 5: onboarding re-check (Sonnet 5.5) and a review of the new runner contract (Fable 5.2): done
 - **Local site:** the web app and worker now run `main`'s platform at `2524811` (`0697d8e`: getting-started tutorial, trades page, home list polish). The runner stays at `49d4047`, because `7a0be3a` changes the job contract (challenge as a single file, submission as an S3 git bundle), and neither the platform nor the Lean verifier uses it yet.
 - **`r5-onboarding`:**
