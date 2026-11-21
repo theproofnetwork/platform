@@ -28,6 +28,7 @@ const ROUTES = [
   'markets/[id]/orders',
   'markets/[id]/submissions',
   'markets/[id]/comments',
+  'markets/[id]/follow',
   'comments/[id]/replies',
   'submissions/[id]',
   'me',

@@ -7,7 +7,7 @@ import { COMMENT_PAGE } from '@/lib/comment-limits';
 import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
 import { listComments } from '@/server/comments';
-import { accountPositions, findChallenge, findMarket, marketOrders } from '@/server/views';
+import { accountPositions, findChallenge, findMarket, isFollowing, marketOrders } from '@/server/views';
 import type { CommentListJson } from './Comments';
 import { MarketLive, type Initial } from './MarketLive';
 
@@ -38,6 +38,7 @@ export default async function MarketPage({ params }: Params) {
 
   const account = (await viewerFromHeaders(await headers()))?.account ?? null;
   const positions = account ? (await accountPositions(account.id)).filter((p) => p.marketId === market.id) : [];
+  const following = account ? await isFollowing(account.id, market.id) : false;
   const comments = await listComments(market.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
   const challenge = await findChallenge(market.challenge.id);
   const statement = challenge ? await challengeStatement(challenge) : null;
@@ -51,6 +52,7 @@ export default async function MarketPage({ params }: Params) {
       signedIn: account !== null,
       handle: account?.handle ?? null,
       balanceMicro: account ? account.balanceMicro.toString() : null,
+      following,
       positions: toWire(positions) as PositionJson[],
     },
   };
