@@ -1,0 +1,76 @@
+# Checks the runner (runner/, F-003) and its test verifier (verifiers/fake) on every
+# push to main and every pull request that touches them: formatting, clippy, all
+# tests (the Docker tests run for real against verifiers/fake), and cargo audit.
+# Uses only GitHub's own actions and rustup; no third-party actions, no secrets.
+name: Runner
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "runner/**"
+      - "verifiers/fake/**"
+      - ".github/workflows/runner.yml"
+  pull_request:
+    paths:
+      - "runner/**"
+      - "verifiers/fake/**"
+      - ".github/workflows/runner.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: runner
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-audit
+            runner/target
+          key: runner-${{ runner.os }}-${{ hashFiles('runner/Cargo.lock') }}
+          restore-keys: runner-${{ runner.os }}-
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --examples --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Published schemas are up to date
+        run: git diff --exit-code -- schemas
+
+      - name: Release build refuses the Docker provider
+        run: |
+          cargo build --release --locked
+          if RUNNER_API_KEY=0123456789abcdef0123456789abcdef RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 \
+              RUNNER_DATABASE=sqlite::memory: ./target/release/proofexchange-runner 2>err.txt; then
+            echo "a release build accepted RUNNER_PROVIDER=docker" >&2; exit 1
+          fi
+          grep -q "only available in development builds" err.txt
+
+      - name: cargo audit
+        run: |
+          command -v cargo-audit >/dev/null || cargo install cargo-audit --locked
+          cargo audit

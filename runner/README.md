@@ -44,3 +44,36 @@ RUNNER_API_KEY=<at least 32 characters> RUNNER_PROVIDER=docker RUNNER_ALLOW_UNIS
 ```
 
 Rust stable (installed with rustup). The test verifier is [`../verifiers/fake/`](../verifiers/fake/).
+
+Live test of the AWS adapter (one machine, about a cent; credentials in `runner/.env`, never committed):
+
+```sh
+SMOKE_SMALL=1 cargo run --example aws_smoke   # SMOKE_SMALL=1: the free-plan machine
+```
+
+## Deploying
+
+The runner is one process with a SQLite file. Production uses `RUNNER_PROVIDER=aws`: each run gets its own EC2 machine, so the runner's own host needs no Docker and runs no verifier code.
+
+```sh
+docker build -t proofexchange-runner runner
+docker run -d --name runner --restart unless-stopped \
+  -v runner-state:/var/lib/runner \
+  --env-file /etc/proofexchange/runner.env \
+  -p 127.0.0.1:8090:8090 proofexchange-runner
+```
+
+`runner.env` lives on the host (mode 600), never in the repository:
+
+| Variable | |
+|---|---|
+| `RUNNER_API_KEY` | the platform's key, at least 32 random characters (`openssl rand -hex 32`); the platform gets the same value as its `RUNNER_API_KEY` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | an IAM user with only [`aws-iam-policy.json`](aws-iam-policy.json): it can create machines and change or delete only those tagged `proofexchange-runner` |
+| `RUNNER_AWS_INSTANCE` | `free-plan` (default for now) or `standard` |
+| `RUNNER_AWS_SSH_CIDR` | optional; the host's public address as `x.x.x.x/32` (default: discovered) |
+| `RUNNER_MAX_CONCURRENT_RUNS` | optional; default 4 |
+
+Rules:
+- **Only the platform reaches the API:** bind it to a private address (localhost, a Docker network shared with the platform, or a tailnet), never to the open internet without TLS.
+- **One runner per AWS account and region:** the sweep removes every machine carrying the runner's tag.
+- **Keep the volume:** after a restart, runs that were in progress end as `infrastructure_error` and the platform retries them with the same idempotency key; the sweep removes their machines.

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Shared by the verifier's tests (test/e2e.sh): tally, git fixtures served over
 # https by a throwaway server container, and running the image the way the
-# runner does (runner/src/docker-commands.ts).
+# runner does (runner/src/docker_commands.rs).
 #
 # Every fixture reaches the verifier the way a prover's repository would: over
 # https, by commit id, through prepare's jailed git. The server is a python
@@ -24,8 +24,8 @@ VERIFIER_FLAGS=(--cap-add SYS_ADMIN --security-opt seccomp=unconfined --security
 if [ -n "${LV_DOCKER_FLAGS:-}" ]; then
     read -ra VERIFIER_FLAGS <<<"$LV_DOCKER_FLAGS"
 fi
-# The runner's machine (runner/src/contract.ts, MACHINE).
-RUNNER_LIMITS=(--cpus 4 --memory 16g --memory-swap 16g)
+# The runner's machine (runner/src/contract.rs, machine).
+RUNNER_LIMITS=(--cpus 4 --memory 16g --memory-swap 16g --pids-limit 4096)
 
 ok() {
     pass=$((pass + 1))
@@ -196,17 +196,18 @@ job() {
 # prepare, then (if prepare succeeded) check, each as its own container with the
 # runner's limits and mounts. Test-only additions: prepare joins the fixture
 # network and trusts the test CA; /out is mounted in prepare for sources.json
-# (proposed contract addition, altered-spec F-003). Sets PREPARE_RC, CHECK_RC, CASE_DIR.
+# (F-003). Sets PREPARE_RC, CHECK_RC, CASE_DIR.
 run_case() {
     local case="$1" job_json="$2"
     shift 2
     CASE_DIR="$work/cases/$case"
-    mkdir -p "$CASE_DIR/in" "$CASE_DIR/work" "$CASE_DIR/out"
+    # Like the runner: each step gets its own, empty /out (runner/src/output.rs).
+    mkdir -p "$CASE_DIR/in" "$CASE_DIR/work" "$CASE_DIR/out/prepare" "$CASE_DIR/out/check"
     printf '%s' "$job_json" >"$CASE_DIR/in/job.json"
     PREPARE_RC=0
     CHECK_RC=-
     docker run --rm "${RUNNER_LIMITS[@]}" \
-        -v "$CASE_DIR/in:/in:ro" -v "$CASE_DIR/work:/work" -v "$CASE_DIR/out:/out" \
+        -v "$CASE_DIR/in:/in:ro" -v "$CASE_DIR/work:/work" -v "$CASE_DIR/out/prepare:/out" \
         "${VERIFIER_FLAGS[@]}" \
         --network "$net" -v "$work/tls/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro" \
         "$IMAGE" prepare >"$CASE_DIR/prepare.stdout" 2>&1 || PREPARE_RC=$?
@@ -214,7 +215,7 @@ run_case() {
     CHECK_RC=0
     local started=$SECONDS
     docker run --rm "${RUNNER_LIMITS[@]}" --network none \
-        -v "$CASE_DIR/work:/work:ro" -v "$CASE_DIR/out:/out" \
+        -v "$CASE_DIR/work:/work:ro" -v "$CASE_DIR/out/check:/out" \
         "${VERIFIER_FLAGS[@]}" "$@" \
         "$IMAGE" check >"$CASE_DIR/check.stdout" 2>&1 || CHECK_RC=$?
     # shellcheck disable=SC2034 # read by test/e2e.sh
@@ -226,7 +227,7 @@ REASONS_PASSED="ok"
 REASONS_REJECTED="build_failed statement_mismatch disallowed_axiom kernel_rejected mathlib_mismatch invalid_package"
 REASONS_COULDNT="timeout out_of_memory kernel_unsupported challenge_invalid internal_error"
 
-# contract_valid <verdict.json>: the F-003 contract (runner/src/contract.ts,
+# contract_valid <verdict.json>: the F-003 contract (runner/src/contract.rs,
 # VerdictFile) plus the reason being one of the published codes for its verdict.
 contract_valid() {
     jq -e --arg p "$REASONS_PASSED" --arg r "$REASONS_REJECTED" --arg c "$REASONS_COULDNT" '
@@ -243,8 +244,8 @@ contract_valid() {
 
 show_case() {
     local f
-    for f in prepare.stdout check.stdout out/verdict.json out/logs/check.log out/logs/prepare.log \
-        out/logs/submission-build.log out/logs/comparator.log; do
+    for f in prepare.stdout check.stdout out/check/verdict.json out/check/logs/check.log out/check/logs/prepare.log \
+        out/check/logs/submission-build.log out/check/logs/comparator.log; do
         [ -f "$CASE_DIR/$f" ] || continue
         echo "       --- $f" >&2
         tail -25 "$CASE_DIR/$f" | sed 's/^/       /' >&2
@@ -254,7 +255,7 @@ show_case() {
 # expect_verdict <AC> <description> <case> <verdict> <reason>: after run_case.
 # Also checks AC2 (contract) for every case that produced a verdict.
 expect_verdict() {
-    local ac="$1" desc="$2" case="$3" want_v="$4" want_r="$5" v="$CASE_DIR/out/verdict.json"
+    local ac="$1" desc="$2" case="$3" want_v="$4" want_r="$5" v="$CASE_DIR/out/check/verdict.json"
     if [ "$PREPARE_RC" != 0 ] || [ "$CHECK_RC" != 0 ] || [ ! -f "$v" ]; then
         bad "$ac $desc: prepare exited $PREPARE_RC, check exited $CHECK_RC, verdict.json $([ -f "$v" ] && echo present || echo missing)"
         show_case
@@ -281,7 +282,7 @@ expect_verdict() {
 # (hostile) submission.
 expect_prepare_refuses() {
     local ac="$1" desc="$2"
-    if [ "$PREPARE_RC" != 0 ] && [ ! -e "$CASE_DIR/work/submission/lakefile.toml" ] && [ ! -e "$CASE_DIR/out/verdict.json" ]; then
+    if [ "$PREPARE_RC" != 0 ] && [ ! -e "$CASE_DIR/work/submission/lakefile.toml" ] && [ ! -e "$CASE_DIR/out/check/verdict.json" ]; then
         ok "$ac $desc (prepare refused: $(grep -m1 'prepare failed' "$CASE_DIR/prepare.stdout" | cut -c1-160))"
     else
         bad "$ac $desc: prepare exited $PREPARE_RC"
