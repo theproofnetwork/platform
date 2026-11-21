@@ -1,6 +1,6 @@
 # runner
 
-The proofexchange runner, written in Rust: it runs a verifier on a submission in an isolated machine that is thrown away afterwards, and reports what happened. Spec: [F-003](../specs/features/F-003-runner.md); the minimal version with its own API is proposed in [`../altered-spec/features/F-003-runner.md`](../altered-spec/features/F-003-runner.md). Decisions and stack: [`../ai-notes/architecture.md`](../ai-notes/architecture.md), section "Runner in Rust".
+The proofexchange runner, written in Rust: it runs a verifier on a submission in an isolated machine that is thrown away afterwards, and reports what happened. Spec: [F-003](../docs/specs/features/F-003-runner.md); the minimal version with its own API is proposed in [`../docs/altered-spec/features/F-003-runner.md`](../docs/altered-spec/features/F-003-runner.md). Decisions and stack: [`../docs/ai-notes/architecture.md`](../docs/ai-notes/architecture.md), section "Runner in Rust".
 
 ## Status
 

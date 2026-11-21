@@ -1,6 +1,6 @@
 # verifiers/fake
 
-A trusted test verifier that follows the verifier contract in [F-003](../../altered-spec/features/F-003-runner.md#verifier-contract). The runner's and the platform's tests use it to produce every outcome without Lean.
+A trusted test verifier that follows the verifier contract in [F-003](../../docs/altered-spec/features/F-003-runner.md#verifier-contract). The runner's and the platform's tests use it to produce every outcome without Lean.
 
 Its behavior is chosen by the submission's module name (the last `"module"` in `/in/job.json`):
 
