@@ -16,14 +16,9 @@ root="$(cd "$here/.." && pwd)"
 # shellcheck source=scripts/test-lib.sh
 source "$here/test-lib.sh"
 test_init
-command -v check-jsonschema >/dev/null || {
-    echo "check-jsonschema is required: pip install --require-hashes -r scripts/requirements.txt" >&2
-    exit 1
-}
 
 check="$here/check-toolchain-lock.py"
 provision="$here/provision-toolchain.sh"
-predicate="$here/build-predicate.sh"
 lock="$root/toolchain.lock"
 
 # --- check-toolchain-lock.py -------------------------------------------------
@@ -127,55 +122,7 @@ expect_reject "LEAN_ROOT=/" env LEAN_ROOT=/ bash "$provision" "$(fake_lock '.')"
 expect_reject "no lockfile argument" bash "$provision"
 unset LEAN_ROOT VERIFIER_BIN_DIR
 
-# --- build-predicate.sh --------------------------------------------------------
-echo "Predicate"
-THEOREM="Foo.main"
-CHALLENGE_REPO="https://github.com/a/b" CHALLENGE_MODULE="Challenge.Statement"
-CHALLENGE_COMMIT="$(printf 'a%.0s' $(seq 40))" CHALLENGE_DIGEST="$(printf '1%.0s' $(seq 64))"
-SOLUTION_REPO="https://github.com/c/d" SOLUTION_MODULE="Solution"
-SOLUTION_COMMIT="$(printf 'b%.0s' $(seq 40))" SOLUTION_DIGEST="$(printf '2%.0s' $(seq 64))"
-ALLOWED_AXIOMS="propext,Quot.sound,Classical.choice"
-TOOLCHAIN_LOCK="$lock" SCHEMA_FILE="$root/schemas/leanvfy-v1.json"
-export THEOREM CHALLENGE_REPO CHALLENGE_COMMIT CHALLENGE_MODULE CHALLENGE_DIGEST \
-    SOLUTION_REPO SOLUTION_COMMIT SOLUTION_MODULE SOLUTION_DIGEST ALLOWED_AXIOMS TOOLCHAIN_LOCK SCHEMA_FILE
-p="$work/predicate.json"
-expect_accept "predicate from the committed lockfile validates" bash "$predicate" "$p"
-jq -e --arg t "$THEOREM" --arg c "$CHALLENGE_COMMIT" --arg d "$CHALLENGE_DIGEST" --arg m "$CHALLENGE_MODULE" '
-    .verificationResult == "PASSED" and .theorem == $t
-    and .challenge.name == "challenge@" + $c and .challenge.digest.gitCommit == $c
-    and .challenge.digest.sha256 == $d and .challenge.annotations.module == $m
-    and .solution.uri == "https://github.com/c/d"
-    and .policy.allowedAxioms == ["propext", "Quot.sound", "Classical.choice"]' "$p" >/dev/null \
-    && ok "claim fields copied verbatim" || bad "claim fields differ"
-[ "$(jq -r '.toolchain.lock.digest.sha256' "$p")" = "$(sha256sum "$lock" | cut -d' ' -f1)" ] \
-    && ok "toolchain.lock digest is the file's sha256" || bad "lock digest differs"
-jq -e --slurpfile l "$lock" '
-    .toolchain.lean.uri == $l[0].lean.url and .toolchain.lean.digest.sha256 == $l[0].lean.sha256
-    and .toolchain.lean.annotations.version == $l[0].lean.version
-    and ([.toolchain.tools[].name] == [$l[0].tools[].name])
-    and ([.toolchain.tools[].digest.sha256] == [$l[0].tools[].sha256])
-    and ([.toolchain.tools[].annotations.commit] == [$l[0].tools[].commit])
-    and ([.toolchain.tools[].annotations.engine] == [$l[0].tools[].engine])' "$p" >/dev/null \
-    && ok "toolchain block mirrors the lockfile" || bad "toolchain block differs from the lockfile"
-[ "$(jq -c '.toolchain.tools[] | select(.name == "comparator") | .annotations.patches' "$p")" = '["patches/comparator/supply-exports.patch"]' ] \
-    && ok "patched tool lists its patches" || bad "comparator patches missing"
-[ "$(jq -c '[.toolchain.tools[] | select(.name != "comparator") | .annotations | has("patches")] | unique' "$p")" = '[false]' ] \
-    && ok "unpatched tools carry no patches key" || bad "patches key on an unpatched tool"
-jq -e '[.toolchain.tools[] | select(.annotations.engine)] | length >= 3' "$p" >/dev/null \
-    && ok "at least three engines (comparator and two independent kernels)" || bad "fewer than three engines"
-for var in THEOREM CHALLENGE_DIGEST ALLOWED_AXIOMS TOOLCHAIN_LOCK SCHEMA_FILE; do
-    expect_reject "missing $var" env -u "$var" bash "$predicate" "$work/x.json"
-done
-expect_reject "no output path" bash "$predicate"
-expect_reject "lockfile that does not exist" env TOOLCHAIN_LOCK="$work/absent.lock" bash "$predicate" "$work/x.json"
-expect_reject "schema rejects a module name with a space" env CHALLENGE_MODULE="Bad Module" bash "$predicate" "$work/x.json"
-expect_reject "schema rejects a short commit id" env SOLUTION_COMMIT=abc bash "$predicate" "$work/x.json"
-expect_reject "schema rejects a short tree digest" env SOLUTION_DIGEST=abc bash "$predicate" "$work/x.json"
-expect_reject "schema rejects a theorem with a newline" env THEOREM="$(printf 'a\nb')" bash "$predicate" "$work/x.json"
-expect_reject "schema rejects a repository uri without a scheme" env CHALLENGE_REPO="no scheme" bash "$predicate" "$work/x.json"
-expect_reject "schema rejects a lockfile without tools" env TOOLCHAIN_LOCK="$(variant '.tools = []')" bash "$predicate" "$work/x.json"
-expect_reject "schema rejects a malformed tool sha256" env TOOLCHAIN_LOCK="$(variant '.tools[0].sha256 = "zz"')" bash "$predicate" "$work/x.json"
-expect_accept "an empty axiom list is allowed" env ALLOWED_AXIOMS="," bash "$predicate" "$work/x.json"
-[ "$(jq -c '.policy.allowedAxioms' "$work/x.json")" = "[]" ] && ok "ALLOWED_AXIOMS=, gives an empty policy" || bad "empty policy differs"
+# (proofexchange: upstream tests build-predicate.sh here, which assembles the
+# attestation predicate; the verifier image has no attestations.)
 
 test_summary
