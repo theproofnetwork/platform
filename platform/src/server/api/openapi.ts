@@ -187,7 +187,7 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/markets/{id}/orders',
       tags: ['markets'],
       summary: 'The price tape',
-      description: 'Fills, oldest first.',
+      description: 'Fills, oldest first, or newest first with `order=desc`.',
       request: { params: idParam, query: S.TapeQuery },
       ok: { status: 200, schema: S.Tape, description: 'A page of fills.' },
       errors: { 404: 'not_found' },

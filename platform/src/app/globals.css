@@ -33,6 +33,14 @@
       opacity: 0;
     }
   }
+
+  /* A `DialogContent` on a phone, rising as a bottom sheet. */
+  --animate-sheet-up: sheet-up 0.2s ease-out;
+  @keyframes sheet-up {
+    from {
+      transform: translateY(100%);
+    }
+  }
 }
 
 @custom-variant narrow (@media (max-width: 720px));

@@ -1,10 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { PriceChart } from '@/components/PriceChart';
 import { yesHistory, type FillJson, type MarketJson, type PositionJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
-import { Panel, SectionHeading } from '@/components/ui';
+import { Button, Panel, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
@@ -31,7 +32,8 @@ export interface Initial {
   };
 }
 
-const TAPE_SHOWN = 20;
+/** Fills in the market page's tape; the rest are on `/markets/[slug]/trades`. */
+const TAPE_SHOWN = 7;
 
 async function json<T>(url: string, credentials: RequestCredentials = 'omit'): Promise<T> {
   const res = await fetch(url, { credentials });
@@ -174,6 +176,13 @@ export function MarketLive({ initial }: { initial: Initial }) {
             <div className="overflow-x-auto">
               <TapeTable fills={recent} n={held.length > 0 ? 2 : 1} />
             </div>
+            {fills.length > TAPE_SHOWN && (
+              <div className="mt-2 text-right font-serif text-sm">
+                <Button asChild variant="quiet">
+                  <Link href={`/markets/${market.slug}/trades`}>all {fills.length.toLocaleString('en')} trades →</Link>
+                </Button>
+              </div>
+            )}
           </div>
         )}
         <div className="max-md:order-first">

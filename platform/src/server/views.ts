@@ -395,9 +395,16 @@ export async function isFollowing(accountId: string, marketId: string, database:
   return row !== undefined;
 }
 
-/** The price tape: fills, oldest first, after a cursor. */
-export async function marketOrders(marketId: string, q: { after?: string; limit: number }, database: Db = getDb()) {
+/** The price tape: fills after a cursor, oldest first, or newest first with `order: 'desc'`. */
+export async function marketOrders(
+  marketId: string,
+  q: { after?: string; limit: number; order?: 'asc' | 'desc' },
+  database: Db = getDb(),
+) {
   const c = decodeCursor(q.after);
+  const newestFirst = q.order === 'desc';
+  const past = newestFirst ? lt : gt;
+  const dir = newestFirst ? desc : asc;
   const rows = await database
     .select({ order: orders, label: outcomes.label })
     .from(orders)
@@ -406,11 +413,11 @@ export async function marketOrders(marketId: string, q: { after?: string; limit:
       and(
         eq(orders.marketId, marketId),
         c
-          ? or(gt(orders.createdAt, c.createdAt), and(eq(orders.createdAt, c.createdAt), gt(orders.id, c.id)))
+          ? or(past(orders.createdAt, c.createdAt), and(eq(orders.createdAt, c.createdAt), past(orders.id, c.id)))
           : undefined,
       ),
     )
-    .orderBy(asc(orders.createdAt), asc(orders.id))
+    .orderBy(dir(orders.createdAt), dir(orders.id))
     .limit(q.limit + 1);
   const more = rows.length > q.limit;
   const items = rows.slice(0, q.limit).map(({ order, label }) => ({
@@ -474,6 +481,16 @@ export async function accountPositions(accountId: string, database: Db = getDb()
         marketPhase(market) === 'open' ? -costToMicro(costToTrade(q, outcome.ordinal, -shares, market.b)) : null,
     };
   });
+}
+
+/** Whether `accountId` has placed any order: past getting started. */
+export async function hasTraded(accountId: string, database: Db = getDb()): Promise<boolean> {
+  const [row] = await database
+    .select({ one: sql`1` })
+    .from(orders)
+    .where(eq(orders.accountId, accountId))
+    .limit(1);
+  return row !== undefined;
 }
 
 export async function accountOrders(accountId: string, q: { cursor?: string; limit: number }, database: Db = getDb()) {

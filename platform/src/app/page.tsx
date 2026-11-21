@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
 import type { OutcomeLabel } from '@/components/market-types';
+import { GettingStarted } from '@/components/GettingStarted';
+import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
 import {
   Button,
@@ -18,9 +20,13 @@ import {
 import { day } from '@/lib/format';
 import { formatMicro } from '@/lib/money';
 import { parseSearch } from '@/lib/query';
+import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
+import { startingBalanceMicro } from '@/server/accounts';
+import { hasAgentKey } from '@/server/agent-codes';
+import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { countMarkets, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
+import { countMarkets, hasTraded, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
@@ -65,7 +71,8 @@ export default async function Home({
   const q = normalizeSearch(one(sp.q)) ?? undefined;
   const parsed = q ? parseSearch(q) : null;
   const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
-  const me = (await viewerFromHeaders(await headers()))?.account.id;
+  const account = (await viewerFromHeaders(await headers()))?.account;
+  const me = account?.id;
   const pins = me !== undefined && !q;
 
   const [held, followed, all] = await Promise.all([
@@ -77,6 +84,16 @@ export default async function Home({
       PAGE,
     ),
   ]);
+  // Getting started until the viewer's first trade or "Explore yourself", illustrated with the most traded
+  // open market; then onboarding an AI agent, until they have one.
+  const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
+  const tutorial =
+    account && (await hasAgentKey(account))
+      ? null
+      : explored || (account && (await hasTraded(account.id)))
+        ? 'agent'
+        : 'start';
+  const example = tutorial === 'start' ? await tutorialExample() : undefined;
   const cookieJar = await cookies();
   const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';
   const followingOpen = cookieJar.get(FOLLOWING_COOKIE)?.value !== '0';
@@ -97,6 +114,16 @@ export default async function Home({
 
   return (
     <main>
+      {tutorial && (
+        <div className="mb-5 text-center">
+          <GettingStarted
+            example={example}
+            startingBalanceMicro={startingBalanceMicro().toString()}
+            signedIn={me !== undefined}
+            agentOnly={tutorial === 'agent'}
+          />
+        </div>
+      )}
       {/* A plain GET form, so search works without JavaScript. */}
       <form action="/" method="get" role="search" className="flex gap-2">
         {status !== 'open' && <input type="hidden" name="status" value={status} />}
@@ -205,6 +232,15 @@ export default async function Home({
   );
 }
 
+/** The open market with the most volume among the newest, in its wire form, for the tutorial's illustrations. */
+async function tutorialExample(): Promise<MarketJson | undefined> {
+  const { items } = await listMarkets({ status: 'open', limit: 50 });
+  const traded = items.filter((m) => m.orderCount > 0);
+  if (traded.length === 0) return undefined;
+  const busiest = traded.reduce((a, b) => (b.volumeMicro > a.volumeMicro ? b : a));
+  return toWire(busiest) as MarketJson;
+}
+
 /** The search syntax (`lib/query.ts`), behind a `?` beside the Search button. */
 function SearchHelp() {
   return (
@@ -244,7 +280,7 @@ function More({ paged, next, href }: { paged: boolean; next: string | null; href
 
 function MarketList({ items }: { items: MarketView[] }) {
   return (
-    <RuledList>
+    <RuledList className="border-t-0">
       {items.map((m) => (
         <MarketRow key={m.id} m={m} />
       ))}
@@ -256,21 +292,25 @@ function MarketRow({ m }: { m: MarketView }) {
   const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
   const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
   return (
-    <li className="flex items-baseline justify-between gap-4 py-3">
-      <div className="min-w-0">
+    <li className="flex items-center justify-between gap-4 py-3">
+      <div className="min-w-0 flex-1">
         <Link href={`/markets/${m.slug}`} className="block truncate hover:underline">
           {m.challenge.title}
         </Link>
         <div className="font-sans text-xs text-muted">
-          {m.verifier.name} · {statusText(m)} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
+          {m.verifier.name} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
           {formatMicro(m.volumeMicro, 0)} credits
+          <span className="sm:hidden"> · {statusText(m)}</span>
         </div>
       </div>
+      <div className="shrink-0 text-right font-sans text-[13px] text-muted max-sm:hidden">{statusText(m)}</div>
       {resolved ? (
-        <div className={`shrink-0 font-mono text-lg ${OUTCOME[resolved].text}`}>{resolved.toUpperCase()} ✓</div>
+        <div className={`w-20 shrink-0 text-right font-mono text-lg ${OUTCOME[resolved].text}`}>
+          {resolved.toUpperCase()} ✓
+        </div>
       ) : (
         yes && (
-          <div className="shrink-0 font-mono text-lg">
+          <div className="w-20 shrink-0 text-right font-mono text-lg">
             {Math.round(yes.price * 100)}%
             <span className="ml-1 font-sans text-xs text-muted">{yes.label.toUpperCase()}</span>
           </div>
