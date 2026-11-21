@@ -69,10 +69,17 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 | Prettier | 3.9.9 | 3.10.1 | |
 
 ## Code layout (2026-11-21)
-- **The runner has its own top-level directory, `runner/`** (Tobias, 2026-11-21). It's the npm package `proofexchange-runner`: code in `runner/src/`, provider adapters in `runner/src/adapters/`, tests in `runner/test/`.
-- **`platform/` is reserved for the web app** (on the acceptodds stack). It calls the runner through the runner's API and never imports its internals. Separate directories let different people and agents work on each part in parallel.
-- **`verifiers/lean/` holds the Lean verifier** (Tobias, 2026-11-21: in this repository rather than its own, because leanvfy is changed for it). It's a separate component: its own folder and image, which the runner treats like any other verifier.
-- **The runner is minimal and written in Rust** (Tobias, 2026-11-21). See "Runner in Rust" below. Its spec is the minimal F-003 proposed in `altered-spec/`.
+**Ownership (Tobias, 2026-11-21):** our part is the runner and the Lean verifier; the platform team builds everything else. The two parts share no code.
+
+- **`runner/`** (F-003): the Rust runner. See "Runner in Rust" below.
+- **`verifiers/lean/`** (F-004): the Lean verifier. It's in this repository rather than its own, because leanvfy is changed for it. It's a separate component, with its own folder and image, and the runner treats it like any other verifier.
+- **`verifiers/fake/`:** the trusted test verifier, used by the runner's tests.
+- **`platform/`:** the web app, built by the platform team, **including F-005** (verification bookkeeping: queue, budget, retries, the two-run rule, evidence, resolving markets). A standalone `verification/` package once held a first version; it was deleted, and its last state is in git at `7c17a55`.
+- **The interface between the two parts:**
+  - The platform calls the runner's HTTP API with its key.
+  - The platform reads the API's description from `runner/schemas/` (or `GET /v1/openapi.json`).
+  - Per market, the platform stores the Lean verifier's commit, folder and image digest.
+  - Nothing else crosses the boundary: the runner needs nothing from the platform.
 
 ## Runner in Rust (2026-11-21)
 
@@ -90,25 +97,15 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 | Toolchain | Rust stable (1.100, installed with rustup on the dev machine), edition 2024 | |
 | Async runtime and HTTP | tokio, axum | standard, small |
 | Data and contract | serde/serde_json, schemars for the JSON Schemas of job, result and `verdict.json` | the schemas are generated from the same types the code uses, so they can't drift |
-| API description | utoipa (OpenAPI) | generated from the handlers |
+| API description | OpenAPI 3.1, put together in `src/schemas.rs` from the same schemars schemas | one source for schemas and API description |
 | Run state | SQLite via sqlx | minimal: no database server, and the runner never shares a database with the platform |
 | Local adapter | the docker CLI through `tokio::process`, with the same arguments as the published re-run command | re-run parity (F-003) |
 | AWS adapter | aws-sdk-ec2, plus OpenSSH for running the steps on the VM | as planned in "Runner, independent of the provider" |
 | Tests | `cargo test`, proptest; test names carry the criterion (`f003_ac4_…`) | |
 
-**Layout and migration:**
-- **`runner/`** becomes the Rust crate (`Cargo.toml`, `src/`, `tests/`).
-- **The TypeScript code in `runner/` moves to `verification/`** (package `proofexchange-verification`). Its service, budget, stores (Postgres/Drizzle), evidence and alarms are the platform's F-005. They'll be changed to call the runner's API instead of running verifiers in-process.
-- **The TypeScript run core** (`contract.ts`, `run-once.ts`, `machines.ts`, `docker-commands.ts`, adapters, `locators.ts`) **is deleted** (Tobias, 2026-11-21: "don't need the old verification stuff anymore").
-  - The Rust runner covers the same criteria, and its API is on `main`.
-  - `verification/` talks to the runner only through that API; its tests use a fake runner client.
-- **`platform/` is the web app** (pushed by a teammate on 2026-11-21, "qedmarket stack"). `verification/` (F-005) stays top-level for now, because the app's `tsconfig.json` includes every `.ts` file under `platform/`.
-  - **Once F-005 works, it moves into the platform app** (Tobias, 2026-11-21). It needs the platform's database anyway (markets, submissions, balances), and it's the same stack (TypeScript, Drizzle, Postgres). This needs coordinating with the app team.
-- **`verifiers/fake/`** is the trusted test verifier image, used by the runner's and the platform's tests. **`verifiers/lean/`** is F-004.
-- **TypeScript files import each other with `.ts` endings,** and only erasable syntax is used (`erasableSyntaxOnly`). So the code runs with Vitest, tsx, and Node's own type stripping.
-- **The sandbox here has Node 24, the target is Node 26** (as acceptodds). `engines` says `>=24`.
-- **Not available in the AI's sandbox:** Docker daemon, Postgres, KVM. Tests that need them skip themselves there.
-- **The submission store is in memory for now,** behind an interface. A Postgres implementation (Drizzle) replaces it.
+**History:** the runner started in TypeScript. Its run core was replaced by this Rust crate and deleted; its F-005 parts went to the platform team (see "Code layout").
+
+**Tests that need Docker** skip themselves when no Docker daemon is reachable (e.g. in a command sandbox).
 
 ## The addition: Lean verification (2026-11-21)
 

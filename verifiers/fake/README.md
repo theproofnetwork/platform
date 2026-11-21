@@ -1,6 +1,6 @@
 # verifiers/fake
 
-A trusted test verifier that follows the verifier contract in [F-003](../../docs/altered-spec/features/F-003-runner.md#verifier-contract). The runner's and the platform's tests use it to produce every outcome without Lean.
+A trusted test verifier that follows the verifier contract in [F-003](../../docs/specs/features/F-003-runner.md#verifier-contract). The runner's tests use it to produce every outcome without Lean.
 
 In `prepare` it writes `/out/sources.json` with the locators' own hashes, when `/out` is mounted (module `Tampered`: a wrong submission hash; module `NoSources`: no file).
 

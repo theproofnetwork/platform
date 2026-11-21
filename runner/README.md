@@ -1,24 +1,46 @@
 # runner
 
-The proofexchange runner, written in Rust: it runs a verifier on a submission in an isolated machine that is thrown away afterwards, and reports what happened. Spec: [F-003](../docs/specs/features/F-003-runner.md); the minimal version with its own API is proposed in [`../docs/altered-spec/features/F-003-runner.md`](../docs/altered-spec/features/F-003-runner.md). Decisions and stack: [`../docs/ai-notes/architecture.md`](../docs/ai-notes/architecture.md), section "Runner in Rust".
+The proofexchange runner, written in Rust: it runs a verifier on a submission in an isolated machine that is thrown away afterwards, and reports what happened. Spec: [F-003](../docs/specs/features/F-003-runner.md). Decisions and stack: [`../docs/ai-notes/architecture.md`](../docs/ai-notes/architecture.md), section "Runner in Rust".
 
-## Status
+The runner shares no code with the platform. The platform calls its HTTP API; the API is described in [`schemas/openapi.json`](schemas/openapi.json) (also served at `GET /v1/openapi.json`).
 
-- `src/contract.rs`: the verifier contract as validating Rust types (locators, job, `verdict.json`, `sources.json`, the fixed machine).
-- `schemas/`: JSON Schemas generated from those types (`job`, `verdict`, `sources`). A test fails when they drift; regenerate with `UPDATE_SCHEMAS=1 cargo test`.
-- `src/machines.rs`: the provider interface (one adapter per place machines come from).
-- `src/run.rs`: one run on one fresh machine: `prepare`, the tamper check against `/out/sources.json`, `check`; the runner's rules (timeout, out of memory, verifier error); the machine is always destroyed; the cost is reported.
-- `src/docker_commands.rs`: the exact `docker run` arguments, shared with the published re-run script.
-- `src/adapters/`: `fake` (scripted, for tests) and `docker` (local Docker, isolation `None`: trusted test verifiers only).
-- Tests: `tests/run.rs` (fake provider), `tests/docker.rs` (real Docker with [`../verifiers/fake/`](../verifiers/fake/); skipped without Docker), `tests/contract.rs`.
-- Next, once the minimal F-003 is adopted into `docs/specs/`: the API (`POST /v1/runs`, `GET /v1/runs/{id}`, `GET /v1/limits`) with run state in SQLite, then the AWS adapter.
+## API
+
+| Endpoint | |
+|---|---|
+| `POST /v1/runs` | Start a run. Body: a job ([`schemas/job.schema.json`](schemas/job.schema.json)). Header `Idempotency-Key`: the same key returns the same run. |
+| `GET /v1/runs/{id}` | Status `waiting` / `running` / `finished` / `infrastructure_error`, and the result once finished ([`schemas/run.schema.json`](schemas/run.schema.json)). |
+| `GET /v1/limits` | The fixed machine, the time limit and the most one run can cost. |
+
+Every request needs `Authorization: Bearer <platform key>`. Errors are `{"error": {"code", "message"}}` with stable codes.
+
+## Layout
+
+```
+src/
+  contract.rs         the verifier contract as validating types (locators, job, verdict.json, sources.json)
+  run.rs              one run on one fresh machine: prepare, tamper check, check, the runner's rules
+  machines.rs         the provider interface: one adapter per place machines come from
+  adapters/           fake (tests), docker (local, trusted verifiers only), aws + ssh (in progress)
+  docker_commands.rs  the exact docker run arguments, shared with the published re-run script
+  service.rs          at most N runs at once in arrival order; cleanup after a restart
+  store.rs            run state in SQLite
+  api.rs, views.rs    the HTTP API and its response shapes
+  schemas.rs          generates schemas/ (JSON Schemas and OpenAPI) from the types
+  main.rs             the service, configured from the environment
+schemas/              generated; a test fails when they drift (regenerate: UPDATE_SCHEMAS=1 cargo test)
+tests/                tests named after F-003's acceptance criteria (f003_ac…)
+```
 
 ## Run
 
 ```sh
 cd runner
-cargo test                  # tests are named after acceptance criteria, e.g. f003_ac13_…
+cargo test                                   # Docker tests skip themselves without Docker
 cargo clippy --all-targets -- -D warnings
+
+# locally, with Docker and trusted test verifiers only:
+RUNNER_API_KEY=<at least 32 characters> RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 cargo run
 ```
 
-Rust stable (installed with rustup).
+Rust stable (installed with rustup). The test verifier is [`../verifiers/fake/`](../verifiers/fake/).
