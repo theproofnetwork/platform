@@ -36,13 +36,14 @@ market
 \- creator (user)
 \- challenge locator
 \- verifier locator
+\- due date
 \- positions
 
 ```
 
 
-Each market is a unique combination of a challenge and a verifier. Each submission
-is verified by the markets verifier in respect to the challenge.
+Each market is a unique combination of a challenge and a verifier.
+A market resolved if there is a submission by the due date that verifies using the specified verifier.
 Therefore locators must be immutable and cryptographically verifiable. Such that locators or
 the resource they specify cannot be forged or tampered with.
 A submission is a different entity than a submission locator. Locators just reference
@@ -81,8 +82,9 @@ Optional:
 
 
 ## Requirements that limit technical choices
-<!-- Describe the requirement, not the technology. Examples: "Must work well on phones", "User data stays in the EU", "Hosting costs under X per month". -->
+<!-- Describe the requirement, not the technology. Examples: "Must work well on phones", "Hosting costs under X per month". -->
 
+Excellent mobile and desktop support.
 
 
 ## Visual style
