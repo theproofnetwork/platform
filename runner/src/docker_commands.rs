@@ -48,6 +48,8 @@ pub fn docker_run_args(
         memory.clone(),
         "--memory-swap".into(),
         memory,
+        "--pids-limit".into(),
+        machine::PIDS_LIMIT.to_string(),
     ]);
     match step {
         Step::Prepare => args.extend([

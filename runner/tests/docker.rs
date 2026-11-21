@@ -136,6 +136,25 @@ async fn f003_ac4_docker_a_check_past_the_time_limit_is_a_timeout() {
     assert!(result.duration < Duration::from_secs(30));
 }
 
+/// Pen-test M1, for real: the container sees the process limit in its cgroup.
+#[tokio::test]
+async fn f003_docker_steps_run_under_the_process_limit() {
+    let Some((result, _)) = run("PidsMax", RunOptions::default()).await else {
+        return;
+    };
+    if result.message.contains("unknown") {
+        eprintln!("cgroup v1 host: pids.max not visible inside the container; skipping");
+        return;
+    }
+    assert_eq!(
+        result.message,
+        format!(
+            "pids.max={}",
+            proofexchange_runner::contract::machine::PIDS_LIMIT
+        )
+    );
+}
+
 #[tokio::test]
 async fn f003_ac3_docker_check_runs_without_network() {
     let Some((result, _)) = run("NetProbe", RunOptions::default()).await else {

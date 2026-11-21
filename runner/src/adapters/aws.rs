@@ -303,6 +303,32 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
 
+        // Security groups don't filter link-local traffic, so the metadata service
+        // (169.254.169.254) is reachable regardless of the firewall phases. Block the
+        // whole link-local range for containers (pen-test M3). Combined with IMDSv2 and
+        // a hop limit of 1, nothing a verifier runs can reach the metadata service.
+        let block = self
+            .shell
+            .run(
+                &target,
+                BLOCK_LINK_LOCAL,
+                None,
+                Some(Duration::from_secs(60)),
+            )
+            .await;
+        if !matches!(
+            block,
+            Ok(ShellOk {
+                exit_code: Some(0),
+                ..
+            })
+        ) {
+            let why = format!("could not block link-local addresses on {machine_id}: {block:?}");
+            return Err(self
+                .abandon(&machine_id, Some(&instance_id), Some(&group_id), why)
+                .await);
+        }
+
         Ok(AwsMachine {
             id: machine_id,
             target,
@@ -364,8 +390,10 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         Ok(ids)
     }
 
+    /// The whole machine life: boot (up to `boot_timeout`), the steps (`time_limit`)
+    /// and teardown, so a run's real cost can never exceed it (pen-test L1).
     fn max_cost_cents(&self, time_limit: Duration) -> u64 {
-        self.cost_cents(time_limit)
+        self.cost_cents(time_limit + self.config.boot_timeout + TEARDOWN_ALLOWANCE)
     }
 
     /// Billed per second, with a one-minute minimum.
@@ -386,6 +414,13 @@ pub struct AwsMachine<E: Ec2Api, S: RemoteShell> {
     prepare_egress: Vec<String>,
     runner_logs: BTreeMap<String, String>,
 }
+
+/// Drops container traffic to link-local addresses (metadata service). Docker's
+/// DOCKER-USER chain is evaluated before its own rules for container traffic.
+pub const BLOCK_LINK_LOCAL: &str = "sudo iptables -I DOCKER-USER -d 169.254.0.0/16 -j DROP";
+
+/// Upper bound for reading results, terminating the instance and deleting its group.
+const TEARDOWN_ALLOWANCE: Duration = Duration::from_secs(20 * 60);
 
 /// Where a run's files live on the machine.
 const BASE: &str = "pxr";

@@ -3,8 +3,9 @@
 //! - `RUNNER_API_KEY` (required): the platform's key.
 //! - `RUNNER_DATABASE` (default `sqlite://runner.db`): the run state.
 //! - `RUNNER_ADDR` (default `127.0.0.1:8090`).
-//! - `RUNNER_PROVIDER`: only `docker` exists so far; it needs
-//!   `RUNNER_ALLOW_UNISOLATED=1`, because it may only run trusted test verifiers.
+//! - `RUNNER_PROVIDER`: only `docker` is wired up so far (AWS next). Docker needs
+//!   `RUNNER_ALLOW_UNISOLATED=1`, because it may only run trusted test verifiers,
+//!   and it is refused in release builds altogether.
 //! - `RUNNER_MAX_CONCURRENT_RUNS` (default 4).
 
 use std::env;
@@ -39,6 +40,11 @@ async fn main() -> Result<(), String> {
         ..Default::default()
     };
     let service = match provider.as_str() {
+        // The Docker adapter shares the host kernel. A release build never offers it,
+        // so a production binary can't run untrusted jobs on it by a config mistake.
+        "docker" if !cfg!(debug_assertions) => {
+            return Err("RUNNER_PROVIDER=docker is only available in development builds".into());
+        }
         "docker" => RunnerService::new(DockerProvider::new(env::temp_dir()), store, config)?,
         other => {
             return Err(format!(
