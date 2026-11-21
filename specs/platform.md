@@ -52,7 +52,7 @@ an immutable resource, while submissions could also store information about the 
 
 Solved markets should also remember the solution and who submitted it.
 
-Markets are priced by an LMSR market maker, not an order book, so every market can be traded from the start. For now every market gets the same fixed collateral: when a market is created, the platform puts up the market maker's maximum loss (`b · ln 2` for a YES/NO market). `b` never changes after that.
+Markets are priced by an LMSR market maker, not an order book, so every market can be traded from the start. The person who creates a market pays its collateral: the market maker's maximum loss (`b · ln 2` for a YES/NO market). For now the collateral is the same fixed amount for every market, and `b` never changes after creation. When the market resolves, whatever the market maker has left after paying the winning shares goes back to the creator.
 
 A market with the verifier can have different due dates.
 

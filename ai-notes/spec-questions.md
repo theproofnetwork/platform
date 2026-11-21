@@ -22,7 +22,7 @@ The specs win until changed. The full table was in earlier versions of this file
 - **Users create markets** (vision, `platform.md`) vs. admins only.
 
 ## Open
-- **The fixed collateral per market:** how much play money (sets `b`). acceptodds starts each wallet with 1,000; a market with `b` = 100 risks at most ~69 of the house's money.
+- **The fixed collateral per market** (the creator pays it; Tobias, 2026-11-21): how much play money? It sets `b`. acceptodds starts each wallet with 1,000. With `b` = 100 the collateral is ~69, so a new account can open many markets.
 - The allowed axioms (F-003 AC1).
 - Which hash secures a git commit.
 - The monthly budget, and where alarms go (F-003).
