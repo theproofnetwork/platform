@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import type { Job } from '@/lib/locators';
-import { RunnerLimits, RunView } from '@/lib/runner';
+import { RunnerErrorBody, RunnerLimits, RunView, type RunnerErrorCode } from '@/lib/runner';
 
 /**
  * The runner's HTTP API (F-003): start a run, look at a run, ask for the
@@ -18,14 +18,31 @@ export class RunnerUnavailableError extends Error {
   override readonly name = 'RunnerUnavailableError';
 }
 
-/** The runner refused a request (4xx: wrong key, a job it doesn't accept). Trying again won't help. */
+/**
+ * The runner refused a request (4xx: wrong key, a job it doesn't accept, a
+ * request it doesn't allow or that is too large). Trying again won't help;
+ * verification stalls the submission and raises an alarm. `code` is the
+ * runner's error code, or null when the answer didn't carry one.
+ */
 export class RunnerRefusedError extends Error {
   override readonly name = 'RunnerRefusedError';
   readonly status: number;
+  readonly code: RunnerErrorCode | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code: RunnerErrorCode | null = null) {
     super(message);
     this.status = status;
+    this.code = code;
+  }
+}
+
+/** The error code and message from a runner's error answer, when it has the published shape. */
+function errorOf(text: string): { code: RunnerErrorCode; message: string } | null {
+  try {
+    const parsed = RunnerErrorBody.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data.error : null;
+  } catch {
+    return null;
   }
 }
 
@@ -86,8 +103,12 @@ export class HttpRunnerClient implements RunnerClient {
     }
     const text = await response.text();
     if (!response.ok) {
-      const message = `the runner answered ${response.status} to ${init.method} ${path}: ${text.slice(0, 500)}`;
-      if (response.status >= 400 && response.status < 500) throw new RunnerRefusedError(response.status, message);
+      const error = errorOf(text);
+      const detail = error ? `${error.code}: ${error.message}` : text;
+      const message = `the runner answered ${response.status} to ${init.method} ${path}: ${detail.slice(0, 500)}`;
+      if (response.status >= 400 && response.status < 500) {
+        throw new RunnerRefusedError(response.status, message, error?.code ?? null);
+      }
       throw new RunnerUnavailableError(message);
     }
     let json: unknown;

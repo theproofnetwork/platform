@@ -1,8 +1,9 @@
-import { and, asc, desc, eq, gt, inArray, lt, lte, or, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, inArray, lt, lte, not, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   accounts,
   challenges,
+  follows,
   markets,
   orders,
   outcomes,
@@ -19,6 +20,7 @@ import {
 import { sourceUrl, type Verdict } from '@/lib/locators';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat } from '@/lib/money';
+import { containsPattern, parseSearch, prefixOf, websearchOf, type SearchNode } from '@/lib/query';
 import type { Db } from './ledger';
 import { jobOf } from './verification/job';
 
@@ -223,28 +225,145 @@ export async function findMarket(ref: string, database: Db = getDb()): Promise<M
   return view ?? null;
 }
 
-export async function listMarkets(
-  q: { status?: 'open' | 'closed' | 'resolved'; challenge?: string; verifier?: string; cursor?: string; limit: number },
-  database: Db = getDb(),
-): Promise<Page<MarketView>> {
-  const now = new Date();
-  const phase =
-    q.status === 'resolved'
-      ? eq(markets.status, 'resolved')
-      : q.status === 'open'
-        ? and(eq(markets.status, 'open'), gt(markets.dueAt, now))
-        : q.status === 'closed'
-          ? and(eq(markets.status, 'open'), lte(markets.dueAt, now))
-          : undefined;
+/** A market list's status filter: one phase (`marketPhase`), or every market. */
+export type MarketStatusFilter = ReturnType<typeof marketPhase> | 'all';
+
+function phaseWhere(status: MarketStatusFilter | undefined): SQL | undefined {
+  switch (status) {
+    case 'resolved':
+      return eq(markets.status, 'resolved');
+    case 'open':
+      return and(eq(markets.status, 'open'), gt(markets.dueAt, sql`now()`));
+    case 'closed':
+      return and(eq(markets.status, 'open'), lte(markets.dueAt, sql`now()`));
+    default:
+      return undefined;
+  }
+}
+
+/** A `to_tsquery` text node of the search syntax, with the prefix alternative when it has one. */
+function tsquery(node: { include: string[]; exclude: string[] }): SQL {
+  const websearch = websearchOf(node);
+  const prefix = prefixOf(node);
+  return prefix
+    ? sql`(websearch_to_tsquery('english', ${websearch}) || to_tsquery('english', ${prefix}))`
+    : sql`websearch_to_tsquery('english', ${websearch})`;
+}
+
+const COMPARE_SQL = { '=': '=', '!=': '<>', '>': '>', '<': '<', '>=': '>=', '<=': '<=' } as const;
+
+/** The YES price in %: the latest fill's, or 100/0 once resolved. */
+const YES_PERCENT = sql`(case when ${markets.status} = 'resolved'
+  then (select case when o.label = 'yes' then 100 else 0 end from ${outcomes} o where o.id = ${markets.resolvedOutcomeId})
+  else ${markets.headline} * 100 end)`;
+
+/** `due` against a day, month or year `[from, to)`: `<` is before it starts, `>` after it ends. */
+function dueWhere(node: Extract<SearchNode, { kind: 'due' }>): SQL {
+  const due = markets.dueAt;
+  const within = sql`(${due} >= ${node.from}::timestamptz and ${due} < ${node.to}::timestamptz)`;
+  return {
+    '=': within,
+    '!=': sql`not ${within}`,
+    '>': sql`${due} >= ${node.to}::timestamptz`,
+    '>=': sql`${due} >= ${node.from}::timestamptz`,
+    '<': sql`${due} < ${node.from}::timestamptz`,
+    '<=': sql`${due} < ${node.to}::timestamptz`,
+  }[node.op];
+}
+
+/**
+ * A parsed search (`lib/query.ts`) as a predicate on a market, joined to its
+ * challenge and verifier. Every value is a bound parameter; operators come
+ * from the fixed map above. Words and phrases match `challenges.search_vector`
+ * (GIN-indexed).
+ */
+function searchPredicate(node: SearchNode): SQL {
+  switch (node.kind) {
+    case 'and':
+    case 'or':
+      return sql`(${sql.join(node.items.map(searchPredicate), node.kind === 'and' ? sql` and ` : sql` or `)})`;
+    case 'not':
+      return sql`not ${searchPredicate(node.item)}`;
+    case 'text':
+      // Only exclusions: the challenge may contain none of them.
+      return node.include.length > 0
+        ? sql`${challenges.searchVector} @@ ${tsquery(node)}`
+        : sql`not (${challenges.searchVector} @@ websearch_to_tsquery('english', ${node.exclude.join(' or ')}))`;
+    case 'match': {
+      const column = {
+        title: sql`${challenges.title}`,
+        theorem: sql`${challenges.theorem}`,
+        module: sql`${challenges.module}`,
+        repo: sql`${challenges.repoUrl}`,
+        verifier: sql`(${verifiers.name} || ' ' || ${verifiers.slug})`,
+        creator: sql`(select a.handle from ${accounts} a where a.id = ${markets.createdBy})`,
+      }[node.field];
+      return sql`coalesce(${column} ${node.op === '=' ? sql`ilike` : sql`not ilike`} ${containsPattern(node.value)}, false)`;
+    }
+    case 'status':
+      return node.op === '=' ? phaseWhere(node.value)! : sql`not ${phaseWhere(node.value)!}`;
+    case 'due':
+      return dueWhere(node);
+    case 'compare': {
+      const [column, value] = {
+        yes: [YES_PERCENT, sql`${node.value}::float8`],
+        // `bigint` against `numeric`: no float touches money (AGENTS.md invariant 2).
+        volume: [sql`${markets.volumeMicro}`, sql`${node.value}::numeric * 1000000`],
+        trades: [sql`${markets.orderCount}`, sql`${node.value}::bigint`],
+      }[node.field];
+      return sql`coalesce(${column} ${sql.raw(COMPARE_SQL[node.op])} ${value}, false)`;
+    }
+  }
+}
+
+/** A query in the search syntax as a predicate; `undefined` when nothing in it searches. */
+function searchWhere(q: string | undefined): SQL | undefined {
+  const node = q ? parseSearch(q).node : null;
+  return node ? searchPredicate(node) : undefined;
+}
+
+const followedBy = (accountId: string) =>
+  exists(
+    sql`(select 1 from ${follows} where ${follows.marketId} = ${markets.id} and ${follows.accountId} = ${accountId})`,
+  );
+
+const heldBy = (accountId: string) =>
+  exists(
+    sql`(select 1 from ${positions} join ${outcomes} on ${outcomes.id} = ${positions.outcomeId}
+         where ${outcomes.marketId} = ${markets.id} and ${positions.accountId} = ${accountId} and ${positions.sharesMicro} > 0)`,
+  );
+
+export interface MarketListFilter {
+  status?: MarketStatusFilter;
+  challenge?: string;
+  verifier?: string;
+  /** A query in the search syntax (`lib/query.ts`), already normalized (`normalizeSearch`). */
+  q?: string;
+  /** Only markets this account follows, or holds shares in; or neither of those. */
+  followedBy?: string;
+  heldBy?: string;
+  exceptFollowedBy?: string;
+  exceptHeldBy?: string;
+  cursor?: string;
+  limit: number;
+}
+
+function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undefined {
+  return and(
+    phaseWhere(q.status),
+    q.challenge ? eq(markets.challengeId, q.challenge) : undefined,
+    q.verifier ? eq(markets.verifierId, q.verifier) : undefined,
+    searchWhere(q.q),
+    q.followedBy ? followedBy(q.followedBy) : undefined,
+    q.heldBy ? heldBy(q.heldBy) : undefined,
+    q.exceptFollowedBy ? not(followedBy(q.exceptFollowedBy)) : undefined,
+    q.exceptHeldBy ? not(heldBy(q.exceptHeldBy)) : undefined,
+  );
+}
+
+export async function listMarkets(q: MarketListFilter, database: Db = getDb()): Promise<Page<MarketView>> {
   const rows = await marketQuery(database)
-    .where(
-      and(
-        phase,
-        q.challenge ? eq(markets.challengeId, q.challenge) : undefined,
-        q.verifier ? eq(markets.verifierId, q.verifier) : undefined,
-        before(markets, q.cursor),
-      ),
-    )
+    .where(and(marketWhere(q), before(markets, q.cursor)))
     .orderBy(desc(markets.createdAt), desc(markets.id))
     .limit(q.limit + 1);
   const more = rows.length > q.limit;
@@ -253,9 +372,39 @@ export async function listMarkets(
   return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
 }
 
-/** The price tape: fills, oldest first, after a cursor. */
-export async function marketOrders(marketId: string, q: { after?: string; limit: number }, database: Db = getDb()) {
+/** How many markets match a list's filter, for a section's heading. */
+export async function countMarkets(
+  q: Omit<MarketListFilter, 'cursor' | 'limit'>,
+  database: Db = getDb(),
+): Promise<number> {
+  const [row] = await database
+    .select({ n: sql<number>`count(*)::int` })
+    .from(markets)
+    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(verifiers, eq(verifiers.id, markets.verifierId))
+    .where(marketWhere(q));
+  return row?.n ?? 0;
+}
+
+/** Whether `accountId` follows the market. */
+export async function isFollowing(accountId: string, marketId: string, database: Db = getDb()): Promise<boolean> {
+  const [row] = await database
+    .select({ one: sql`1` })
+    .from(follows)
+    .where(and(eq(follows.accountId, accountId), eq(follows.marketId, marketId)));
+  return row !== undefined;
+}
+
+/** The price tape: fills after a cursor, oldest first, or newest first with `order: 'desc'`. */
+export async function marketOrders(
+  marketId: string,
+  q: { after?: string; limit: number; order?: 'asc' | 'desc' },
+  database: Db = getDb(),
+) {
   const c = decodeCursor(q.after);
+  const newestFirst = q.order === 'desc';
+  const past = newestFirst ? lt : gt;
+  const dir = newestFirst ? desc : asc;
   const rows = await database
     .select({ order: orders, label: outcomes.label })
     .from(orders)
@@ -264,11 +413,11 @@ export async function marketOrders(marketId: string, q: { after?: string; limit:
       and(
         eq(orders.marketId, marketId),
         c
-          ? or(gt(orders.createdAt, c.createdAt), and(eq(orders.createdAt, c.createdAt), gt(orders.id, c.id)))
+          ? or(past(orders.createdAt, c.createdAt), and(eq(orders.createdAt, c.createdAt), past(orders.id, c.id)))
           : undefined,
       ),
     )
-    .orderBy(asc(orders.createdAt), asc(orders.id))
+    .orderBy(dir(orders.createdAt), dir(orders.id))
     .limit(q.limit + 1);
   const more = rows.length > q.limit;
   const items = rows.slice(0, q.limit).map(({ order, label }) => ({
@@ -332,6 +481,16 @@ export async function accountPositions(accountId: string, database: Db = getDb()
         marketPhase(market) === 'open' ? -costToMicro(costToTrade(q, outcome.ordinal, -shares, market.b)) : null,
     };
   });
+}
+
+/** Whether `accountId` has placed any order: past getting started. */
+export async function hasTraded(accountId: string, database: Db = getDb()): Promise<boolean> {
+  const [row] = await database
+    .select({ one: sql`1` })
+    .from(orders)
+    .where(eq(orders.accountId, accountId))
+    .limit(1);
+  return row !== undefined;
 }
 
 export async function accountOrders(accountId: string, q: { cursor?: string; limit: number }, database: Db = getDb()) {

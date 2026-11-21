@@ -1,7 +1,7 @@
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
-import { user } from '@/db/auth-schema';
+import { apikey, user } from '@/db/auth-schema';
 import { agentCodes, type Account } from '@/db/schema';
 import { agentCodeMail } from '@/lib/auth-mails';
 import { normalizeEmail } from '@/lib/email-address';
@@ -40,6 +40,17 @@ import { mintToken, type MintedToken } from './tokens';
 
 /** The name of the API key an agent code mints, as the account page lists it. */
 export const AGENT_KEY_NAME = 'ai-agent';
+
+/** Whether the account has onboarded an AI agent: it holds a live key an agent code minted. */
+export async function hasAgentKey(account: Account, database: Database = getDb()): Promise<boolean> {
+  if (!account.userId) return false;
+  const [row] = await database
+    .select({ one: sql`1` })
+    .from(apikey)
+    .where(and(eq(apikey.referenceId, account.userId), eq(apikey.name, AGENT_KEY_NAME), eq(apikey.enabled, true)))
+    .limit(1);
+  return row !== undefined;
+}
 
 function siteUrl(): string {
   const url = process.env.BETTER_AUTH_URL ?? process.env.APP_URL;

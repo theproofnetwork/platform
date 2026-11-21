@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ChallengeLocator, Job, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { RunResult } from '@/lib/runner';
 import { TOKEN_SCOPES } from '../tokens';
@@ -98,7 +99,10 @@ export const Challenge = z
     title: z.string(),
     description: z.string().nullable().meta({ description: 'Markdown with TeX math. Never decides anything.' }),
     locator: ChallengeLocator,
-    sourceUrl: z.string().nullable().meta({ description: 'A link to the module’s source, for GitHub and GitLab.' }),
+    sourceUrl: z
+      .string()
+      .nullable()
+      .meta({ description: 'A link to the module’s source on GitHub, at the pinned commit.' }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Challenge' });
@@ -175,11 +179,32 @@ export const Market = z
 
 export const MarketList = z.object({ items: z.array(Market), nextCursor: Cursor }).meta({ id: 'MarketList' });
 
+/** A query-string boolean: `true`/`1` or `false`/`0`. */
+const QueryFlag = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((v) => v === 'true' || v === '1')
+  .optional();
+
 export const MarketListQuery = PageQuery.extend({
-  status: MarketStatus.optional(),
+  status: z
+    .enum([...MarketStatus.options, 'all'])
+    .optional()
+    .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
+  q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
+    description:
+      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names and description (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (credits), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is ignored.',
+  }),
+  following: QueryFlag.meta({
+    description: 'Only markets you follow (`true`), or only ones you do not (`false`). Needs authentication.',
+  }),
+  held: QueryFlag.meta({
+    description: 'Only markets you hold shares in (`true`), or only ones you do not (`false`). Needs authentication.',
+  }),
   challenge: Id.optional().meta({ description: 'Only markets on this challenge.' }),
   verifier: Id.optional().meta({ description: 'Only markets with this verifier.' }),
 });
+
+export const FollowState = z.object({ marketId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
 
 export const CreateMarketRequest = z
   .object({
@@ -258,6 +283,7 @@ export const Tape = z
 export const TapeQuery = z.object({
   after: z.string().max(512).optional().meta({ description: 'A previous page’s `nextCursor`.' }),
   limit: z.coerce.number().int().min(1).max(500).default(200),
+  order: z.enum(['asc', 'desc']).default('asc').meta({ description: '`asc`: oldest first; `desc`: newest first.' }),
 });
 
 // ---------------------------------------------------------------------------

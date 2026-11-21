@@ -11,14 +11,18 @@
 export { Badge } from './Badge';
 export { Button, type ButtonProps } from './Button';
 export { Checkbox } from './Checkbox';
+export { Collapsible } from './Collapsible';
 export { cn } from './cn';
 export { CodeInput } from './CodeInput';
 export { ConfirmDialog } from './ConfirmDialog';
 export { CopyField } from './CopyField';
+export { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from './Dialog';
 export { Field, Input, Textarea } from './Input';
 export { Note } from './Note';
 export { KeyValue, Panel } from './Panel';
+export { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
 export { RuledList } from './RuledList';
+export { SearchInput } from './SearchInput';
 export { SegmentedControl } from './SegmentedControl';
 export { Table, TableBody, TableCaption, Td, Th } from './Table';
 export { BoxHeading, Caption, EmptyState, Fine, SectionHeading } from './Text';

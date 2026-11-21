@@ -109,7 +109,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/markets',
       tags: ['markets'],
       summary: 'List markets',
-      description: 'Newest first.',
+      description:
+        'Newest first. Filter by `status`, search with `q`, and, authenticated, narrow to markets you follow (`following`) or hold shares in (`held`).',
       request: { query: S.MarketListQuery },
       ok: { status: 200, schema: S.MarketList, description: 'A page of markets.' },
     }),
@@ -145,10 +146,48 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/markets/{id}/follow',
+      tags: ['markets'],
+      summary: 'Whether you follow a market',
+      scope: 'read',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.FollowState, description: 'Whether you follow it.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/markets/{id}/follow',
+      tags: ['markets'],
+      summary: 'Follow a market',
+      description: 'Lists it under "Following" on the home page and in `GET /markets?following=true`. Idempotent.',
+      scope: 'trade',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.FollowState, description: 'Now followed.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'delete',
+      path: '/markets/{id}/follow',
+      tags: ['markets'],
+      summary: 'Unfollow a market',
+      description: 'Idempotent.',
+      scope: 'trade',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.FollowState, description: 'No longer followed.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/markets/{id}/orders',
       tags: ['markets'],
       summary: 'The price tape',
-      description: 'Fills, oldest first.',
+      description: 'Fills, oldest first, or newest first with `order=desc`.',
       request: { params: idParam, query: S.TapeQuery },
       ok: { status: 200, schema: S.Tape, description: 'A page of fills.' },
       errors: { 404: 'not_found' },

@@ -14,26 +14,35 @@ import { z } from 'zod';
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** Full git object ids: SHA-1 (40 hex) or SHA-256 (64 hex) repositories. */
 const GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-/** Lean module and theorem names: no whitespace, quotes, shell metacharacters or path separators. */
-const LEAN_NAME = /^[\p{L}_][\p{L}\p{N}_'!?]*(?:\.[\p{L}_][\p{L}\p{N}_'!?]*)*$/u;
+/**
+ * Lean module and theorem names: ASCII only (the runner's pattern), so a
+ * lookalike letter such as a Cyrillic і can't pass for another name. No
+ * whitespace, quotes, shell metacharacters or path separators.
+ */
+const LEAN_NAME = /^[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*$/;
+/**
+ * The runner's machines can reach only GitHub's git ranges, so a repository
+ * anywhere else could never be fetched.
+ */
+const GITHUB_REPO = /^https:\/\/github\.com(?::443)?\/[A-Za-z0-9._~%/-]+$/;
 
 export const GitCommit = z
   .object({
     repoUrl: z
       .url()
       .max(500)
-      .refine((u) => u.startsWith('https://'), 'only https repositories are accepted')
-      .meta({ description: 'A public git repository, over https.', example: 'https://github.com/example/challenges' }),
+      .regex(GITHUB_REPO, 'a public GitHub repository, such as https://github.com/owner/repo')
+      .meta({
+        description: 'A public GitHub repository, over https. Other hosts are not accepted.',
+        example: 'https://github.com/example/challenges',
+      }),
     commit: z
       .string()
       .regex(GIT_OBJECT_ID, 'a full git commit id')
       .meta({ description: 'A full commit id (40 or 64 hex characters).' }),
-    sha256: z
-      .string()
-      .regex(SHA256_HEX, 'a sha256 hex digest')
-      .meta({
-        description: 'sha256 over the commit’s content. The runner refuses to run if the content no longer matches.',
-      }),
+    sha256: z.string().regex(SHA256_HEX, 'a sha256 hex digest').meta({
+      description: 'sha256 over the commit’s content. The runner refuses to run if the content no longer matches.',
+    }),
   })
   .strict()
   .meta({ id: 'GitCommit' });
@@ -95,13 +104,12 @@ export type Verdict = (typeof VERDICTS)[number];
 export const ReasonCode = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, 'a lower_snake_case reason code');
 
 /**
- * A browsable link to a module's source, for GitHub and GitLab repositories;
- * `null` elsewhere. Display only.
+ * A browsable link to a module's source on GitHub; `null` for a URL it can't
+ * make one from. Display only.
  */
 export function sourceUrl(git: { repoUrl: string; commit: string }, module: string): string | null {
   const base = git.repoUrl.replace(/\.git$/, '').replace(/\/+$/, '');
   const path = `${module.split('.').join('/')}.lean`;
   if (/^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(base)) return `${base}/blob/${git.commit}/${path}`;
-  if (/^https:\/\/gitlab\.com\/.+/.test(base)) return `${base}/-/blob/${git.commit}/${path}`;
   return null;
 }

@@ -33,6 +33,7 @@ import { createChallenge, createVerifier } from '@/server/challenges';
 import { postComment } from '@/server/comments';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { createMarket, trade } from '@/server/engine';
+import { follow } from '@/server/follows';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { MemoryAlarms } from '@/server/verification/alarms';
@@ -87,6 +88,11 @@ interface ChallengeSeed {
   theorem: string;
   /** How the crowd leans: the chance a trade buys YES. */
   yesLean: number;
+  /**
+   * A real repository and commit, so the market page can show the statement's
+   * Lean source. Without it, a placeholder commit that doesn't exist.
+   */
+  git?: { repoUrl: string; commit: string };
 }
 
 const CHALLENGES: ChallengeSeed[] = [
@@ -121,9 +127,13 @@ const CHALLENGES: ChallengeSeed[] = [
     title: '√2 is irrational',
     description:
       'There are no integers $p, q$ with $q \\neq 0$ and $p^2 = 2q^2$. A warm-up: expect it to be proved quickly.',
-    module: 'Challenges.SqrtTwo',
-    theorem: 'Challenges.SqrtTwo.irrational_sqrt_two',
+    module: 'Mathlib.NumberTheory.Real.Irrational',
+    theorem: 'irrational_sqrt_two',
     yesLean: 0.85,
+    git: {
+      repoUrl: 'https://github.com/leanprover-community/mathlib4',
+      commit: 'a495318fed6482b3c90df686de5131b46a70fd5b',
+    },
   },
   {
     slug: 'sum-of-odds',
@@ -187,7 +197,7 @@ const REPLIES = [
 async function reset() {
   await db.execute(sql`
     truncate table
-      events, rate_limit_buckets, comment_mentions, comments, verification_evidence, verification_budget, submissions,
+      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, verification_budget, submissions,
       ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
@@ -242,8 +252,8 @@ async function seedChallenges(creators: Account[]) {
         slug: seed.slug,
         locator: {
           git: {
-            repoUrl: 'https://github.com/theproofnetwork/challenges',
-            commit: sha1(`challenge:${seed.slug}`),
+            repoUrl: seed.git?.repoUrl ?? 'https://github.com/theproofnetwork/challenges',
+            commit: seed.git?.commit ?? sha1(`challenge:${seed.slug}`),
             sha256: sha256(`challenge:${seed.slug}`),
           },
           module: seed.module,
@@ -267,6 +277,12 @@ interface SeededMarket {
   noId: string;
   /** Past its due date when seeded: no trades, resolved by settleDue. */
   due: boolean;
+  /**
+   * Ran out of time: traded while open, then moved past its due date by
+   * `closeMarkets`, with a submission still waiting for a verdict, so it is
+   * closed rather than resolved. Days since it closed.
+   */
+  closedDaysAgo?: number;
 }
 
 async function seedMarkets(
@@ -275,7 +291,8 @@ async function seedMarkets(
   creators: Account[],
 ) {
   const now = Date.now();
-  const specs: Array<[slug: string, dueInDays: number]> = [
+  // Closed ones are created due in 30 days, so they can be traded, and closed after.
+  const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number]> = [
     ['collatz', 365],
     ['collatz', 5 * 365], // two due dates on one challenge
     ['twin-primes', 2 * 365],
@@ -285,17 +302,25 @@ async function seedMarkets(
     ['lonely-runner-8', 200],
     ['goldbach-small', 60],
     ['flt-three-counterexample', -3],
+    ['twin-primes', 30, 4],
+    ['erdos-straus', 30, 12],
   ];
   const out: SeededMarket[] = [];
-  for (const [slug, days] of specs) {
+  for (const [slug, days, closedDaysAgo] of specs) {
     const { challenge, seed } = challenges.get(slug)!;
     const due = days < 0;
+    // Named after the due date it will have once closed.
+    const closedSlug =
+      closedDaysAgo === undefined
+        ? undefined
+        : `${slug}-${new Date(now - closedDaysAgo * DAY).toISOString().slice(0, 10)}`;
     const created = await createMarket(
       {
         challengeId: challenge.id,
         verifierId: verifier.id,
         creatorId: pick(creators).id,
         dueAt: new Date(now + days * DAY),
+        slug: closedSlug,
         // A market already past its due date was opened before it.
         now: due ? new Date(now + (days - 60) * DAY) : undefined,
       },
@@ -310,6 +335,7 @@ async function seedMarkets(
       yesId: rows.find((o) => o.label === 'yes')!.id,
       noId: rows.find((o) => o.label === 'no')!.id,
       due,
+      closedDaysAgo,
     });
   }
   return out;
@@ -347,6 +373,29 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
  * Submissions with every kind of verdict, decided by the real verification
  * service against the in-memory fake runner.
  */
+/**
+ * The dev trader holds shares in two open markets and a closed one, and
+ * follows two open markets and a closed one, so the home page shows its "My
+ * positions" and "Following" sections under either filter; a few other
+ * traders follow markets too.
+ */
+async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[]) {
+  const live = open.filter((m) => m.closedDaysAgo === undefined);
+  const closing = open.filter((m) => m.closedDaysAgo !== undefined);
+  // One of each in a market that will close, so the "closed" filter shows the sections too.
+  for (const market of [...live.slice(0, 2), ...closing.slice(0, 1)]) {
+    await trade(dev.id, market.id, market.yesId, unitsToMicro(10), unitsToMicro(1000), null, db, 'web');
+  }
+  const followed = [...live.slice(2, 4), ...closing.slice(1, 2)];
+  for (const market of followed) await follow(dev.id, market.id, db);
+  let count = followed.length;
+  for (const trader of traders.slice(0, 4)) {
+    await follow(trader.id, pick(open).id, db);
+    count++;
+  }
+  return count;
+}
+
 async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Account[]) {
   const bySlug = (slug: string) => open.find((m) => m.challengeSlug === slug)!;
   const solution = (who: string, n: number): SubmissionLocator => ({
@@ -437,6 +486,52 @@ async function spreadHistory() {
   `);
 }
 
+/**
+ * Markets that ran out of time: each gets a submission, then its due date,
+ * trades and that submission move into the past (a seed may rewrite history;
+ * the app never does). The submission was made before the due date and has
+ * no verdict yet, so `settleDue` leaves the market closed, waiting for it.
+ */
+async function closeMarkets(closed: SeededMarket[], people: Account[]) {
+  for (const [i, market] of closed.entries()) {
+    const by = people[(i + 2) % people.length];
+    const n = 100 + i;
+    const locator: SubmissionLocator = {
+      git: {
+        repoUrl: `https://github.com/${by.handle}/proofs`,
+        commit: sha1(`submission:${by.handle}:${n}`),
+        sha256: sha256(`submission:${by.handle}:${n}`),
+      },
+      module: 'Proofs.Main',
+    };
+    const { submission } = await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
+    const ago = sql`interval '1 day' * ${market.closedDaysAgo!}`;
+    await db.execute(sql`update markets set due_at = date_trunc('hour', now() - ${ago}) where id = ${market.id}`);
+    await db.execute(sql`
+      with ranked as (
+        select id, row_number() over (order by created_at, id) as rn, count(*) over () as n
+          from orders where market_id = ${market.id}
+      )
+      update orders o set created_at = m.due_at - interval '1 hour' - interval '35 days' * (1 - ranked.rn::float / ranked.n)
+        from ranked, markets m where o.id = ranked.id and m.id = ${market.id}
+    `);
+    await db.execute(sql`
+      update submissions s set created_at = m.due_at - interval '20 hours'
+        from markets m where s.id = ${submission.id} and m.id = ${market.id}
+    `);
+    await db.execute(sql`
+      update markets m set
+        created_at = coalesce((select min(o.created_at) from orders o where o.market_id = m.id), m.due_at - interval '40 days') - interval '6 hours',
+        last_trade_at = (select max(o.created_at) from orders o where o.market_id = m.id)
+      where m.id = ${market.id}
+    `);
+  }
+  // Nothing may settle them: each still waits for its submission's verdict.
+  const settled = await settleDue(null, db);
+  if (settled.some((id) => closed.some((m) => m.id === id))) throw new Error('a closed market resolved');
+  return closed.length;
+}
+
 // -- main ------------------------------------------------------------------------
 
 async function main() {
@@ -453,17 +548,20 @@ async function main() {
   const challenges = await seedChallenges([...people, dev.admin]);
   const all = await seedMarkets(challenges, verifier, people);
   const open = all.filter((m) => !m.due);
+  const closed = all.filter((m) => m.closedDaysAgo !== undefined);
   const trades = await seedTrades(open, traders);
   const submissions = await seedSubmissions(open, people, bots);
+  const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
   const resolvedNo = await settleDue(null, db);
   await spreadHistory();
+  const closedCount = await closeMarkets(closed, people);
 
   const resolved = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(markets)
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved[0].n} resolved, ${resolvedNo.length} of them NO), ${trades} trades, ${submissions} submissions, ${comments} comments
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved[0].n} resolved, ${resolvedNo.length} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments} comments, ${followCount} follows
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

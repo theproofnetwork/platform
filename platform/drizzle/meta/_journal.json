@@ -15,6 +15,20 @@
       "when": 1795281918920,
       "tag": "0001_email_sign_up",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795286918211,
+      "tag": "0002_challenge_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795288378418,
+      "tag": "0003_home_search_follows",
+      "breakpoints": true
     }
   ]
 }

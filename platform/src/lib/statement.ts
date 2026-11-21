@@ -1,0 +1,119 @@
+/**
+ * The statement a market is checked against, as Lean source: the challenge's
+ * module file at its pinned commit, cut down to the theorem's declaration.
+ * Pure functions; `server/challenge-source.ts` fetches and stores the file.
+ *
+ * The excerpt is for people to read. It never decides anything: the verifier
+ * compares the real statement (F-004).
+ */
+
+/** At most this many lines of the declaration are shown; the rest is on GitHub. */
+export const STATEMENT_MAX_LINES = 14;
+
+/** `owner/repo` of a GitHub repository URL, or null for anything else. */
+function githubRepo(repoUrl: string): string | null {
+  const m = /^https:\/\/github\.com(?::443)?\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/*$/.exec(repoUrl);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+function modulePath(module: string): string {
+  return `${module.split('.').join('/')}.lean`;
+}
+
+/** The module's raw file on GitHub at the commit, or null when the repository isn't on GitHub. */
+export function rawSourceUrl(git: { repoUrl: string; commit: string }, module: string): string | null {
+  const repo = githubRepo(git.repoUrl);
+  return repo ? `https://raw.githubusercontent.com/${repo}/${git.commit}/${modulePath(module)}` : null;
+}
+
+/** The module's page on GitHub at the commit, optionally at a range of lines. */
+export function blobUrl(
+  git: { repoUrl: string; commit: string },
+  module: string,
+  lines?: { start: number; end: number },
+): string | null {
+  const repo = githubRepo(git.repoUrl);
+  if (!repo) return null;
+  const anchor = lines ? `#L${lines.start}-L${lines.end}` : '';
+  return `https://github.com/${repo}/blob/${git.commit}/${modulePath(module)}${anchor}`;
+}
+
+export interface Excerpt {
+  code: string;
+  /** 1-based line numbers in the file, inclusive. */
+  startLine: number;
+  endLine: number;
+  /** Whether the declaration (or, when it wasn't found, the file) goes on past the excerpt. */
+  truncated: boolean;
+  /** Whether the theorem's declaration was found; otherwise the excerpt is the file's start. */
+  found: boolean;
+}
+
+/** What the market page shows: the excerpt and where it comes from. */
+export interface Statement extends Excerpt {
+  /** The excerpt's lines on GitHub at the pinned commit. */
+  url: string;
+  module: string;
+  commit: string;
+}
+
+const MODIFIERS = String.raw`(?:(?:private|protected|noncomputable|nonrec|unsafe|partial)\s+)*`;
+const KEYWORD = String.raw`(?:theorem|lemma|def|abbrev|axiom|opaque|instance)`;
+
+function escape(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * The theorem's declaration in `source`, with the doc comment and attributes
+ * just above it, up to `maxLines` lines. The declaration ends at the first
+ * blank line. A name is matched by any of its dotted suffixes, since a
+ * namespace may supply the rest (`Challenges.Collatz.collatz` is declared as
+ * `theorem collatz` inside `namespace Challenges.Collatz`).
+ *
+ * When no declaration is found, the start of the file.
+ */
+export function excerptDeclaration(source: string, theorem: string, maxLines = STATEMENT_MAX_LINES): Excerpt {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  const parts = theorem.split('.');
+  const names = parts.map((_, i) => parts.slice(i).join('.')).map(escape);
+  const decl = new RegExp(
+    String.raw`^\s*(?:@\[[^\]]*\]\s*)*${MODIFIERS}${KEYWORD}\s+(?:${names.join('|')})(?=[\s:({\[]|$)`,
+  );
+
+  const at = lines.findIndex((line) => decl.test(line));
+  if (at === -1) {
+    const end = Math.min(lines.length, maxLines);
+    return {
+      code: lines.slice(0, end).join('\n'),
+      startLine: 1,
+      endLine: end,
+      truncated: lines.length > end,
+      found: false,
+    };
+  }
+
+  // Walk back over the doc comment and attribute lines directly above.
+  let start = at;
+  for (let i = at - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (line === '') break;
+    start = i;
+    if (line.startsWith('/--')) break;
+  }
+  if (start < at && !lines[start].trim().startsWith('/--') && !lines[start].trim().startsWith('@[')) {
+    // Lines above that aren't a doc comment or attributes belong to something else.
+    start = at;
+  }
+
+  let declEnd = at;
+  while (declEnd + 1 < lines.length && lines[declEnd + 1].trim() !== '') declEnd++;
+  const end = Math.min(declEnd, start + maxLines - 1);
+  return {
+    code: lines.slice(start, end + 1).join('\n'),
+    startLine: start + 1,
+    endLine: end + 1,
+    truncated: end < declEnd,
+    found: true,
+  };
+}
