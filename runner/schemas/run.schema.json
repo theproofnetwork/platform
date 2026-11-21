@@ -1,0 +1,157 @@
+{
+  "$defs": {
+    "InfrastructureErrorView": {
+      "additionalProperties": false,
+      "properties": {
+        "costCents": {
+          "description": "What the failed attempt cost, as far as a machine ran.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message",
+        "costCents"
+      ],
+      "type": "object"
+    },
+    "RunResultView": {
+      "additionalProperties": false,
+      "properties": {
+        "costCents": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "durationMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hashes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "logs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "machineId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "rerun": {
+          "description": "The shell script that repeats the check on any machine with Docker.",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        },
+        "versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason",
+        "message",
+        "hashes",
+        "versions",
+        "logs",
+        "machineId",
+        "durationMs",
+        "costCents",
+        "rerun"
+      ],
+      "type": "object"
+    },
+    "RunStatus": {
+      "oneOf": [
+        {
+          "enum": [
+            "running"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "Accepted, waiting for a free machine.",
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "The result is there.",
+          "type": "string"
+        },
+        {
+          "const": "infrastructure_error",
+          "description": "A failure on our side. Never a verdict; the platform decides whether to try again.",
+          "type": "string"
+        }
+      ]
+    },
+    "Verdict": {
+      "enum": [
+        "passed",
+        "rejected",
+        "couldnt_finish"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`GET /v1/runs/{id}` and the answer to `POST /v1/runs`.",
+  "properties": {
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InfrastructureErrorView"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Present once the status is `infrastructure_error`."
+    },
+    "id": {
+      "type": "string"
+    },
+    "result": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunResultView"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Present once the status is `finished`."
+    },
+    "status": {
+      "$ref": "#/$defs/RunStatus"
+    }
+  },
+  "required": [
+    "id",
+    "status"
+  ],
+  "title": "RunView",
+  "type": "object"
+}

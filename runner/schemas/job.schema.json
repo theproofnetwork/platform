@@ -1,28 +1,7 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Job",
-  "description": "What the platform sends to `POST /v1/runs`.",
-  "type": "object",
-  "properties": {
-    "challenge": {
-      "$ref": "#/$defs/ChallengeLocator"
-    },
-    "submission": {
-      "$ref": "#/$defs/SubmissionLocator"
-    },
-    "verifier": {
-      "$ref": "#/$defs/VerifierLocator"
-    }
-  },
-  "additionalProperties": false,
-  "required": [
-    "challenge",
-    "submission",
-    "verifier"
-  ],
   "$defs": {
     "ChallengeLocator": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "git": {
           "$ref": "#/$defs/GitCommit"
@@ -34,20 +13,20 @@
           "$ref": "#/$defs/LeanName"
         }
       },
-      "additionalProperties": false,
       "required": [
         "git",
         "module",
         "theorem"
-      ]
+      ],
+      "type": "object"
     },
     "CommitId": {
-      "type": "string",
       "maxLength": 64,
-      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+      "type": "string"
     },
     "GitCommit": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "commit": {
           "$ref": "#/$defs/CommitId"
@@ -56,44 +35,44 @@
           "$ref": "#/$defs/RepoUrl"
         },
         "sha256": {
-          "description": "sha256 over the commit's content, fixed when the locator was created.",
-          "$ref": "#/$defs/Sha256"
+          "$ref": "#/$defs/Sha256",
+          "description": "sha256 over the commit's content, fixed when the locator was created."
         }
       },
-      "additionalProperties": false,
       "required": [
         "repoUrl",
         "commit",
         "sha256"
-      ]
+      ],
+      "type": "object"
     },
     "LeanName": {
-      "type": "string",
       "maxLength": 200,
-      "pattern": "^[\\p{L}_][\\p{L}\\p{N}_'!?]*(?:\\.[\\p{L}_][\\p{L}\\p{N}_'!?]*)*$"
+      "pattern": "^[\\p{L}_][\\p{L}\\p{N}_'!?]*(?:\\.[\\p{L}_][\\p{L}\\p{N}_'!?]*)*$",
+      "type": "string"
     },
     "PinnedImage": {
-      "type": "string",
       "maxLength": 300,
-      "pattern": "^(?:[a-z0-9][a-z0-9._/:-]*@)?sha256:[0-9a-f]{64}$"
+      "pattern": "^(?:[a-z0-9][a-z0-9._/:-]*@)?sha256:[0-9a-f]{64}$",
+      "type": "string"
     },
     "RepoFolder": {
-      "type": "string",
       "maxLength": 200,
-      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
+      "type": "string"
     },
     "RepoUrl": {
-      "type": "string",
       "maxLength": 500,
-      "pattern": "^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/-]*)?$"
+      "pattern": "^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/-]*)?$",
+      "type": "string"
     },
     "Sha256": {
-      "type": "string",
       "maxLength": 64,
-      "pattern": "^[0-9a-f]{64}$"
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
     },
     "SubmissionLocator": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "git": {
           "$ref": "#/$defs/GitCommit"
@@ -102,33 +81,54 @@
           "$ref": "#/$defs/LeanName"
         }
       },
-      "additionalProperties": false,
       "required": [
         "git",
         "module"
-      ]
+      ],
+      "type": "object"
     },
     "VerifierLocator": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "folder": {
-          "description": "The verifier's folder in that repository, e.g. `verifiers/lean`.",
-          "$ref": "#/$defs/RepoFolder"
+          "$ref": "#/$defs/RepoFolder",
+          "description": "The verifier's folder in that repository, e.g. `verifiers/lean`."
         },
         "git": {
           "$ref": "#/$defs/GitCommit"
         },
         "image": {
-          "description": "The image built from that folder at that commit. This is what runs.",
-          "$ref": "#/$defs/PinnedImage"
+          "$ref": "#/$defs/PinnedImage",
+          "description": "The image built from that folder at that commit. This is what runs."
         }
       },
-      "additionalProperties": false,
       "required": [
         "git",
         "folder",
         "image"
-      ]
+      ],
+      "type": "object"
     }
-  }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What the platform sends to `POST /v1/runs`.",
+  "properties": {
+    "challenge": {
+      "$ref": "#/$defs/ChallengeLocator"
+    },
+    "submission": {
+      "$ref": "#/$defs/SubmissionLocator"
+    },
+    "verifier": {
+      "$ref": "#/$defs/VerifierLocator"
+    }
+  },
+  "required": [
+    "challenge",
+    "submission",
+    "verifier"
+  ],
+  "title": "Job",
+  "type": "object"
 }

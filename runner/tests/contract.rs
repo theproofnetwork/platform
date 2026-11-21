@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use proofexchange_runner::contract::{Job, SourcesFile, Verdict, VerdictFile, schemas};
+use proofexchange_runner::contract::{Job, SourcesFile, Verdict, VerdictFile};
+use proofexchange_runner::schemas::published;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -162,7 +163,7 @@ fn f003_ac13_published_schemas_match_the_code() {
     if update {
         std::fs::create_dir_all(&dir).unwrap();
     }
-    for (file, schema) in schemas() {
+    for (file, schema) in published() {
         let generated = serde_json::to_string_pretty(&schema).unwrap() + "\n";
         let path = dir.join(file);
         if update {

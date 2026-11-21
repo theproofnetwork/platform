@@ -257,12 +257,3 @@ pub enum ContractError {
 fn truncate(value: &str) -> String {
     value.chars().take(80).collect()
 }
-
-/// The JSON Schemas published in `runner/schemas/`, by file name.
-pub fn schemas() -> BTreeMap<&'static str, Schema> {
-    BTreeMap::from([
-        ("job.schema.json", schemars::schema_for!(Job)),
-        ("verdict.schema.json", schemars::schema_for!(VerdictFile)),
-        ("sources.schema.json", schemars::schema_for!(SourcesFile)),
-    ])
-}

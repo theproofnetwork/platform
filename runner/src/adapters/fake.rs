@@ -45,6 +45,8 @@ struct State {
     live: HashSet<String>,
     calls: Vec<StepCall>,
     fail_destroy: HashSet<String>,
+    /// The most machines that were alive at the same time (F-003-AC12).
+    peak_live: usize,
 }
 
 #[derive(Clone)]
@@ -53,6 +55,7 @@ pub struct FakeProvider {
     state: Arc<Mutex<State>>,
     isolation: Isolation,
     cents_per_hour: u64,
+    step_delay: Duration,
 }
 
 impl FakeProvider {
@@ -62,7 +65,18 @@ impl FakeProvider {
             state: Arc::default(),
             isolation: Isolation::Vm,
             cents_per_hour: 20,
+            step_delay: Duration::ZERO,
         }
+    }
+
+    /// Every step takes this long (real time), so runs overlap in concurrency tests.
+    pub fn with_step_delay(mut self, delay: Duration) -> Self {
+        self.step_delay = delay;
+        self
+    }
+
+    pub fn peak_live(&self) -> usize {
+        self.state.lock().unwrap().peak_live
     }
 
     /// Always the same behavior.
@@ -117,11 +131,13 @@ impl MachineProvider for FakeProvider {
         let id = format!("fake-{index}");
         state.created.push(id.clone());
         state.live.insert(id.clone());
+        state.peak_live = state.peak_live.max(state.live.len());
         Ok(FakeMachine {
             id,
             behavior,
             state: self.state.clone(),
             output: StepOutput::default(),
+            step_delay: self.step_delay,
         })
     }
 
@@ -160,6 +176,7 @@ pub struct FakeMachine {
     behavior: FakeBehavior,
     state: Arc<Mutex<State>>,
     output: StepOutput,
+    step_delay: Duration,
 }
 
 impl Machine for FakeMachine {
@@ -179,6 +196,9 @@ impl Machine for FakeMachine {
             step,
             job_json: job_json.to_owned(),
         });
+        if !self.step_delay.is_zero() {
+            tokio::time::sleep(self.step_delay).await;
+        }
         let ok = StepResult {
             exit_code: Some(0),
             ..Default::default()
