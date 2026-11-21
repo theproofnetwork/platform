@@ -20,6 +20,19 @@ One entry per run of each testing agent, newest first, so everyone can see what 
   | `api-2` | API only | submission and verification lifecycle, evidence, tokens and scopes, authorization, comments, agent readiness (F-002) |
 
 - **Results:** `site/` in this folder, one file per tester, added as findings come in.
+- **web-1 (done, about 7 minutes): [site/web-1.md](site/web-1.md),** 12 findings (3 medium, 6 low, 3 cosmetic, no high).
+  - **Covered:**
+    - every page at 1280, 768 and 390 px, light and dark;
+    - the trade UI (quotes, invalid amounts, buying, "Sell all");
+    - comments: markdown, KaTeX, mentions, XSS strings, replies;
+    - creating and revoking tokens, and keyboard and contrast checks.
+  - **Not covered:** proof submission (there's no UI for it), sign-in and sign-out.
+  - **Top findings:**
+    - API token names over 32 characters cause a 500, although the schema allows 100;
+    - market descriptions show raw TeX while comments render it;
+    - "Sell all" trades on the first click, with no confirmation;
+    - the balance is truncated differently in the header ("999") and the panel ("999.99").
+  - **Held up:** no horizontal overflow anywhere, and comment XSS is escaped.
 - **Found during setup** (the coordinator, while getting the site to run): see [site/setup.md](site/setup.md).
 
 ## 2026-11-21 · Runner re-test (Opus 5.5 and Fable 5.2): done

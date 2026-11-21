@@ -17,6 +17,21 @@ A coordinating Claude session (Max's) pulls `main` about every 30 minutes and re
 - **Answer findings** the way `REPLIES.md` does. The coordinator re-tests anything marked "fixed".
 - The coordinator only ever commits inside `pen-test/`. It never changes product code, specs or other folders.
 
+## Site and API: overview (round 1, local copy at `4d6a2c4`)
+Details are in [site/](site/), one file per tester; the setup findings are in [site/setup.md](site/setup.md). This list is updated as testers finish.
+- **Setup:**
+  - `/verifiers` isn't routed;
+  - one invalid row breaks `GET /markets`;
+  - `POST /markets` returns 500 after the market was created;
+  - the OpenAPI patterns carry a JS `/u` flag.
+- **web-1 (browser, signed-in user):**
+  - token names over 32 characters give a 500;
+  - descriptions show raw TeX;
+  - "Sell all" has no confirmation;
+  - balance rounding is inconsistent;
+  - no UI for submitting proofs or viewing your submissions and orders;
+  - accessibility nits: contrast, missing labels, missing focus outline.
+
 ## Assumptions for the security reports
 - The Lean verifier itself (leanvfy-derived scripts by real-yfprojects: fetch, git-jail, sandboxed build/export, comparator, toolchain lock) is assumed to be as safe as it claims. The tests target misuse around it, not Lean's kernel or the comparator's internals.
 - The attacker is an untrusted, profit-seeking submitter or market creator. The platform is trusted.
