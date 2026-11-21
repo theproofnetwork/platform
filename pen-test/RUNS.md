@@ -60,7 +60,29 @@ One entry per run of each testing agent, newest first, so everyone can see what 
     - no open redirect in any `callbackURL` or `redirectTo` variant tried;
     - `+tag` addresses rejected before any mail is sent;
     - admin status can't be gained by signing up or changing email.
-  - **Not done:** a cryptographic review of the mailed-link JWT. Guessing the secret is out of scope; the secret is only in the local, gitignored `.env`.
+  - **Not done:** a cryptographic review of the mailed-link JWT.
+- **r2-auth-web (done, about 17 minutes): [site/r2-auth-web.md](site/r2-auth-web.md),** 15 findings (3 medium, 7 low, 5 cosmetic).
+  - **F-001 result:** 22 of 24 acceptance criteria pass; AC5 passes only partly, and AC23 (pruning users) was checked in code only, because running it deletes rows. The AC table is at the top of the file.
+  - **Top findings:**
+    - **response timing reveals which addresses have accounts:** `POST /api/v1/onboarding` takes about 7 ms for a confirmed account and about 505 ms for a new one, and password sign-in takes about 85 ms vs 1–2 ms. This complements r2-auth-api's rate-limit signal;
+    - **the display name can only be set once, on the sign-up page,** so whoever skips it stays `trader-xxxx`, unless they use the API;
+    - **entries in the curated domain list skip the public-suffix check,** so a curated `ac.uk` would admit every UK address (r2-auth-api found the missing request-time check);
+    - **sign-in and reset tokens are stored in plain text** in the `verification` table;
+    - **password guessing is limited per IP only,** with no limit per account;
+    - **a password set before confirming the address is silently dropped.**
+  - **Held up:**
+    - no open redirect;
+    - magic links are single-use;
+    - code lockout, logout, tokens and the 5-per-day mail limits behave as the spec says.
+  - **Test note:** locally nobody sets `Cf-Connecting-Ip`, so all testers shared one rate-limit bucket. Lockouts were tested with a separate made-up value per flow.
+- **Round 2 overall:**
+  - **The new sign-in is solid:** 22 of 24 F-001 criteria pass, and no high-severity issue was found.
+  - **Its weak spots:**
+    - account existence leaks through timing and rate limits;
+    - anyone can invalidate another user's agent code;
+    - the public-suffix check doesn't run at request time.
+  - **Round 1's issues are almost all still open** (58 of 68), because the trading and verification code hasn't changed.
+  - **Onboarding:** newcomers get no explanation of what the site is or how markets work. Guessing the secret is out of scope; the secret is only in the local, gitignored `.env`.
 
 ## 2026-11-21 · Site testers, round 1 (4 × Claude Sonnet 5.5): running
 - **Target:** a local copy of the platform at `4d6a2c4`:

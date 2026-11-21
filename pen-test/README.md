@@ -58,6 +58,20 @@ Details are in [site/](site/), one file per tester; the setup findings are in [s
   - **low:** a read-scoped token can revoke tokens; no 413 on a 30 MB body; no `operationId`s;
   - **held up:** the lifecycle and evidence work well.
 
+### Round 2 (local copy at `0993837`, with the new institutional email sign-in)
+- **Sign-in vs F-001:** 22 of 24 acceptance criteria pass, and no high-severity issue was found. Lockouts, single-use links, logout, CSRF and redirect protection all hold.
+- **Medium:**
+  - anyone can invalidate another user's agent code, because the anonymous and session endpoints share a row;
+  - response timing and rate limits reveal which institutional addresses have accounts (AC5);
+  - the display name can't be changed after sign-up;
+  - curated domains skip the public-suffix check, and there's no check at request time (AC17).
+- **Onboarding:**
+  - nothing explains the site, what YES pays or how markets resolve;
+  - no portfolio page, and sign-up is easy to miss;
+  - the first trade is pre-filled with 10 % of a new balance;
+  - signing in by link without a password keeps sending you to "Set a password".
+- **Re-test:** 58 of 68 round-1 findings are still open; the trading and verification code is unchanged.
+
 **Fix first, in our view:**
 1. Voiding during a pending passing submission, or decide it's not wanted and update the notes.
 2. Resolving overdue markets NO.
