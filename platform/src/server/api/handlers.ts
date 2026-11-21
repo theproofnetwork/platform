@@ -19,6 +19,8 @@ import { ApiError } from './errors';
 import { parseBody, parseParam, parseQuery, respond, route, toIso } from './http';
 import { openApiDocument } from './openapi';
 import * as S from './schemas';
+import { normalizeSearch } from '@/lib/search';
+import { follow, unfollow } from '../follows';
 
 /**
  * Every `/api/v1` handler. Route files under `app/api/v1` only bind these to
@@ -93,8 +95,43 @@ export const postVerifier = route(async (req) => {
 
 export const listMarkets = route(async (req) => {
   const principal = await authenticate(req);
-  const q = parseQuery(req, S.MarketListQuery);
-  return respond(S.MarketList, await views.listMarkets(q), { principal });
+  const { following, held, q, ...rest } = parseQuery(req, S.MarketListQuery);
+  const me = principal?.account.id;
+  if ((following !== undefined || held !== undefined) && !me) {
+    throw new ApiError(401, 'unauthorized', '`following` and `held` need authentication', undefined, {
+      'WWW-Authenticate': 'Bearer',
+    });
+  }
+  const page = await views.listMarkets({
+    ...rest,
+    q: normalizeSearch(q) ?? undefined,
+    followedBy: following === true ? me : undefined,
+    exceptFollowedBy: following === false ? me : undefined,
+    heldBy: held === true ? me : undefined,
+    exceptHeldBy: held === false ? me : undefined,
+  });
+  return respond(S.MarketList, page, { principal });
+});
+
+export const getFollow = route(async (req, params) => {
+  const principal = await requireAuth(req, 'read');
+  const market = await marketOr404(ref(params));
+  const following = await views.isFollowing(principal.account.id, market.id);
+  return respond(S.FollowState, { marketId: market.id, following }, { principal });
+});
+
+export const putFollow = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const market = await marketOr404(ref(params));
+  await follow(principal.account.id, market.id);
+  return respond(S.FollowState, { marketId: market.id, following: true }, { principal });
+});
+
+export const deleteFollow = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const market = await marketOr404(ref(params));
+  await unfollow(principal.account.id, market.id);
+  return respond(S.FollowState, { marketId: market.id, following: false }, { principal });
 });
 
 export const getMarket = route(async (req, params) => {

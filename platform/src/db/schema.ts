@@ -4,6 +4,7 @@ import {
   bigserial,
   check,
   boolean,
+  customType,
   doublePrecision,
   type AnyPgColumn,
   index,
@@ -29,6 +30,9 @@ import { user } from './auth-schema';
  * references here, interpreted only by the verifier image a market is pinned to.
  */
 const money = (name: string) => bigint(name, { mode: 'bigint' });
+
+/** A Postgres `tsvector`, for full-text search. Written only by Postgres, as a generated column. */
+const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
 const createdAt = () => timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
 
@@ -117,13 +121,28 @@ export const challenges = pgTable(
     ...gitCommit(),
     module: text('module').notNull(),
     theorem: text('theorem').notNull(),
+    /**
+     * The module's Lean file at the commit, fetched from GitHub the first time
+     * the market page shows it (`server/challenge-source.ts`). Display only,
+     * never decides anything; null until fetched or when it can't be.
+     */
+    source: text('source'),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
+    /**
+     * What the home page's search matches: the title, then the slug and the
+     * Lean names, then the description. Lean names are split on `.` and `_`, so
+     * `Nat.twin_prime` is found by "twin prime".
+     */
+    searchVector: tsvector('search_vector').generatedAlwaysAs(
+      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || coalesce(theorem, '') || ' ' || coalesce(module, ''), '-._', '   ')), 'B') || setweight(to_tsvector('english', coalesce(description, '')), 'C')`,
+    ),
   },
   (t) => [
     uniqueIndex('challenges_slug_key').on(t.slug),
     uniqueIndex('challenges_locator_key').on(t.repoUrl, t.commit, t.module, t.theorem),
     index('challenges_created_idx').on(t.createdAt, t.id),
+    index('challenges_search_idx').using('gin', t.searchVector),
   ],
 );
 
@@ -272,6 +291,24 @@ export const orders = pgTable(
       .on(t.accountId, t.idempotencyKey)
       .where(sql`idempotency_key is not null`),
   ],
+);
+
+/**
+ * Markets an account follows, for the home page's "Following" section. A
+ * preference, not market state: the engine never reads it.
+ */
+export const follows = pgTable(
+  'follows',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.marketId] }), index('follows_market_id_idx').on(t.marketId)],
 );
 
 /** Holdings. Signed in the column, but the engine never lets one go below zero. */

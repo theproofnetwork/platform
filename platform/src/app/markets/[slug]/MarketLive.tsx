@@ -1,13 +1,17 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { PriceChart } from '@/components/PriceChart';
 import { yesHistory, type FillJson, type MarketJson, type PositionJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
-import { Panel, SectionHeading } from '@/components/ui';
+import { Button, Panel, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
+import type { Statement as StatementJson } from '@/lib/statement';
+import { FollowButton } from './FollowButton';
 import { Comments, type CommentListJson } from './Comments';
 import { Positions } from './Positions';
+import { Statement } from './Statement';
 import { TapeTable } from './TapeTable';
 import { TradeBox } from './TradeBox';
 
@@ -17,10 +21,19 @@ export interface Initial {
   fills: FillJson[];
   /** The discussion's first page. */
   comments: CommentListJson;
-  viewer: { signedIn: boolean; handle: string | null; balanceMicro: string | null; positions: PositionJson[] };
+  /** The theorem's Lean source at the pinned commit, when it could be fetched. */
+  statement: StatementJson | null;
+  viewer: {
+    signedIn: boolean;
+    handle: string | null;
+    balanceMicro: string | null;
+    following: boolean;
+    positions: PositionJson[];
+  };
 }
 
-const TAPE_SHOWN = 20;
+/** Fills in the market page's tape; the rest are on `/markets/[slug]/trades`. */
+const TAPE_SHOWN = 7;
 
 async function json<T>(url: string, credentials: RequestCredentials = 'omit'): Promise<T> {
   const res = await fetch(url, { credentials });
@@ -76,17 +89,16 @@ export function MarketLive({ initial }: { initial: Initial }) {
           json<{ balanceMicro: string }>('/api/v1/me', 'same-origin'),
           json<{ items: PositionJson[] }>('/api/v1/me/positions', 'same-origin'),
         ]);
-        setViewer({
-          signedIn: true,
-          handle: initial.viewer.handle,
+        setViewer((v) => ({
+          ...v,
           balanceMicro: me.balanceMicro,
           positions: pos.items.filter((p) => p.marketId === id),
-        });
+        }));
       }
     } catch {
       // A failed poll keeps the last board; the next one tries again.
     }
-  }, [id, initial.viewer.signedIn, initial.viewer.handle]);
+  }, [id, initial.viewer.signedIn]);
 
   const live = market.status !== 'resolved';
   usePoll(refresh, live ? (market.orderCount === 0 ? 15_000 : 5_000) : 0);
@@ -102,6 +114,12 @@ export function MarketLive({ initial }: { initial: Initial }) {
     <>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
         {market.verifier.name} · {statusLine(market)} · due {day(market.dueAt)}
+        {viewer.signedIn && (
+          <>
+            {' · '}
+            <FollowButton marketId={id} initial={initial.viewer.following} />
+          </>
+        )}
       </div>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
         {market.challenge.title}
@@ -111,6 +129,7 @@ export function MarketLive({ initial }: { initial: Initial }) {
           {market.challenge.description}
         </div>
       )}
+      {initial.statement && <Statement statement={initial.statement} />}
 
       <div className="my-7 flex flex-wrap justify-center gap-x-9 gap-y-2 text-[22px]">
         {market.outcomes.map((o) => (
@@ -157,6 +176,13 @@ export function MarketLive({ initial }: { initial: Initial }) {
             <div className="overflow-x-auto">
               <TapeTable fills={recent} n={held.length > 0 ? 2 : 1} />
             </div>
+            {fills.length > TAPE_SHOWN && (
+              <div className="mt-2 text-right font-serif text-sm">
+                <Button asChild variant="quiet">
+                  <Link href={`/markets/${market.slug}/trades`}>all {fills.length.toLocaleString('en')} trades →</Link>
+                </Button>
+              </div>
+            )}
           </div>
         )}
         <div className="max-md:order-first">

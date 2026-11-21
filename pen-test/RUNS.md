@@ -4,6 +4,61 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
+## 2026-11-21 · Site testers, round 4 (2 × Claude Sonnet 5.5): running
+- **Target:** the local site redeployed at `49d4047`: platform, runner (`docker-local`) and worker, with a fresh seed. Smoke test: `Pass` → `passed`.
+- **Why now:** new platform commits touch reported findings:
+  - `2e8d6b0`: follow the runner's job schema and show the exact statement;
+  - `05484ed` and `facab36`: home-page search, filters, positions and following;
+  - `1a9999b`: seeded closed markets.
+- **Testers:**
+  - `r4-retest` re-tests every still-open site finding from rounds 1 and 2.
+  - `r4-new-features` explores the new features:
+    - can the displayed statement be made to differ from what the verifier checks?
+    - can the statement cache go stale or be poisoned?
+    - search syntax and injection;
+    - filters, URL state, and how closed markets look.
+- **r4-new-features (done, about 9 minutes): [site/r4-new-features.md](site/r4-new-features.md),** 15 findings (2 high, 3 medium, 8 low, 2 cosmetic).
+  - **Top findings:**
+    - **closed markets with nothing pending never resolve** (R4N-01, same root cause as W2-03). The `postSettle` handler has no route, and `settleDue` only runs after a verdict. After the due date new submissions are refused, so the market stays "closed" forever, with collateral locked;
+    - **a submission that couldn't be verified resolves the market NO** (R4N-02). After the due date an infrastructure failure, runs that disagree or an invalid challenge can't be retried, despite F-005-AC2, and the page says "no passing submission". A creator could publish a broken challenge, hold NO and win. *Seen locally on the two seeded closed markets, whose verifier image isn't available here, but the logic applies in production too;*
+    - **the "statement checked" box can show something other than what the verifier checks** (R4N-03 to 05). It takes the first regex match in the file, even inside a block comment, a string literal or another namespace. On a real mathlib file, a nonexistent `Foo.irrational_sqrt_two` displays the real `irrational_sqrt_two` theorem. Notation, `variable` and `open` context is missing, and a signature containing a blank line is cut off.
+  - **Lower:**
+    - the statement box can be blank or show the license header, with no explanation;
+    - a page with no stored statement refetches from GitHub on every view;
+    - quotes return 200 on closed markets;
+    - search: inconsistent punctuation and stop-word handling, bad filters and cursors silently ignored, search defaults to open markets only;
+    - `/markets/x%00y` still returns 500.
+  - **Held up:** search resists injection, operators and filters are correct, URL state and back/forward work, and the "?" help works by keyboard.
+- **r4-retest (done, about 12 minutes): [site/r4-retest.md](site/r4-retest.md).**
+  - **Overall:** of 105 earlier findings, 78 are still open, 12 changed (partly fixed), 8 are fixed, and 7 can't be re-tested here.
+  - **Fixed:**
+    - the OpenAPI `/u` patterns (S4);
+    - non-GitHub and IP repo hosts are refused up front (A1-09, A2-01);
+    - names are ASCII-only (A2-16);
+    - password sign-in timing is now equal (R2W-02);
+    - account page font and confirm banner (R2O-15, R2O-16);
+    - sign-in returns to the page you came from (W2-12, still fixed).
+  - **Still open, most important:**
+    - no voiding: a NO bought 1 s after a `Pass` was kept (W2-01/A1-12);
+    - overdue markets without a passing submission never resolve, whether nobody submitted or the only verdict was `Reject` (W2-03/A1-17);
+    - the long-title layout break (W2-05);
+    - `Idempotency-Key` ignored (A1-01, A1-02, A2-02);
+    - 500s on NUL bytes, huge numbers, long token names and malformed URLs;
+    - anonymous invalidation of agent codes (R2A-01);
+    - account existence leaking through timing and rate limits (R2W-01, R2A-02);
+    - no way to change the display name (R2W-04);
+    - signing in by link keeps sending you to "Finish signing up" (R2O-06);
+    - module names with `'`, `!` or `?` are accepted by the platform and runner but rejected by the real Lean verifier's `MODULE_RE` (M4).
+  - **New:**
+    - **an infrastructure failure on a proof submitted in time resolves the market NO** (R4R-2, medium, a spec question; the same as R4N-02);
+    - closed markets with nothing pending say "submissions are still being verified" (R4R-1);
+    - the repo URL pattern accepts `https://github.com/../..` and deep paths (R4R-3).
+- **Round 4 overall:** the team fixed repo-host validation, ASCII names, the OpenAPI patterns and sign-in timing. The market-integrity issues are still open:
+  1. no voiding;
+  2. overdue markets never resolving NO;
+  3. **new:** infrastructure failures resolving NO;
+  4. **new:** the displayed statement can differ from what the verifier checks.
+
 ## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): done
 - **Opus confirmed** that H1, H2, H4 (AWS), M3, M5, L1, L3 and L4 are fixed, and no attempt got around the `/out` fix.
 - **Opus found:**

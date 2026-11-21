@@ -1,42 +1,327 @@
 import Link from 'next/link';
-import { RuledList } from '@/components/ui';
+import { cookies, headers } from 'next/headers';
+import { OUTCOME } from '@/components/outcome';
+import type { OutcomeLabel } from '@/components/market-types';
+import { GettingStarted } from '@/components/GettingStarted';
+import type { MarketJson } from '@/components/market-types';
+import { SearchSyntax } from '@/components/SearchSyntax';
+import {
+  Button,
+  Collapsible,
+  EmptyState,
+  Note,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  RuledList,
+  SearchInput,
+  SectionHeading,
+} from '@/components/ui';
+import { day } from '@/lib/format';
 import { formatMicro } from '@/lib/money';
-import { listMarkets } from '@/server/views';
+import { parseSearch } from '@/lib/query';
+import { EXPLORED_COOKIE } from '@/lib/tutorial';
+import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
+import { startingBalanceMicro } from '@/server/accounts';
+import { hasAgentKey } from '@/server/agent-codes';
+import { toWire } from '@/server/api/http';
+import { viewerFromHeaders } from '@/server/auth';
+import { countMarkets, hasTraded, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
 
-export default async function Home() {
-  const { items } = await listMarkets({ limit: 100 });
+export const dynamic = 'force-dynamic';
+
+/** The status filter, default first. `closed`: past its due date, waiting for verdicts. */
+const STATUSES = ['open', 'closed', 'resolved', 'all'] as const;
+type Status = (typeof STATUSES)[number];
+
+/** Markets per page in the main list, and in each section pinned above it. */
+const PAGE = 50;
+const SECTION_PAGE = 10;
+/** Cookies remembering whether a section was left collapsed. */
+const POSITIONS_COOKIE = 'home_positions_open';
+const FOLLOWING_COOKIE = 'home_following_open';
+
+function one(v: string | string[] | undefined): string | undefined {
+  return Array.isArray(v) ? v[0] : v;
+}
+
+/** A page of a list, and how many match in all. */
+async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, cursor: string | undefined, limit: number) {
+  const [page, total] = await Promise.all([listMarkets({ ...filter, cursor, limit }), countMarkets(filter)]);
+  return { ...page, total, paged: cursor !== undefined };
+}
+
+/**
+ * The home page, after acceptodds': a search, a status filter, and, for a
+ * signed-in viewer who is not searching, the markets they hold shares in and
+ * then the ones they follow, pinned above the rest. A market is listed once:
+ * held beats followed, and both are left out of "All markets".
+ */
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const sp = await searchParams;
+  const status: Status = (STATUSES as readonly string[]).includes(one(sp.status) ?? '')
+    ? (one(sp.status) as Status)
+    : 'open';
+  // The search syntax (`lib/query.ts`). A `status:` in the query says where to
+  // look, so the page's own status filter steps aside.
+  const q = normalizeSearch(one(sp.q)) ?? undefined;
+  const parsed = q ? parseSearch(q) : null;
+  const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
+  const account = (await viewerFromHeaders(await headers()))?.account;
+  const me = account?.id;
+  const pins = me !== undefined && !q;
+
+  const [held, followed, all] = await Promise.all([
+    pins ? section({ status, heldBy: me }, one(sp.hcursor), SECTION_PAGE) : null,
+    pins ? section({ status, followedBy: me, exceptHeldBy: me }, one(sp.fcursor), SECTION_PAGE) : null,
+    section(
+      { status: statusFilter, q, exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined },
+      one(sp.cursor),
+      PAGE,
+    ),
+  ]);
+  // Getting started until the viewer's first trade or "Explore yourself", illustrated with the most traded
+  // open market; then onboarding an AI agent, until they have one.
+  const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
+  const tutorial =
+    account && (await hasAgentKey(account))
+      ? null
+      : explored || (account && (await hasTraded(account.id)))
+        ? 'agent'
+        : 'start';
+  const example = tutorial === 'start' ? await tutorialExample() : undefined;
+  const cookieJar = await cookies();
+  const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';
+  const followingOpen = cookieJar.get(FOLLOWING_COOKIE)?.value !== '0';
+  const pinnedCount = (held?.total ?? 0) + (followed?.total ?? 0);
+
+  // Filter links keep the search and go back to the first page of every list;
+  // a section's "more" link keeps the others' pages.
+  const href = (patch: Record<string, string | undefined>) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries({ status, q, ...patch })) if (v) params.set(k, v);
+    if (params.get('status') === 'open') params.delete('status');
+    const s = params.toString();
+    return s ? `/?${s}` : '/';
+  };
+  const cursors = { cursor: one(sp.cursor), hcursor: one(sp.hcursor), fcursor: one(sp.fcursor) };
+  const pageHref = (key: keyof typeof cursors, anchor: string) => (cursor: string | undefined) =>
+    `${href({ ...cursors, [key]: cursor })}${anchor}`;
+
   return (
     <main>
-      {items.length === 0 ? (
-        <p className="text-muted">
-          No markets yet. Open one through <code className="font-mono text-sm">POST /api/v1/markets</code>.
-        </p>
-      ) : (
-        <RuledList>
-          {items.map((m) => {
-            const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
-            return (
-              <li key={m.id} className="flex items-baseline justify-between gap-4 py-3">
-                <div className="min-w-0">
-                  <Link href={`/markets/${m.slug}`} className="block truncate hover:underline">
-                    {m.challenge.title}
-                  </Link>
-                  <div className="font-sans text-xs text-muted">
-                    {m.verifier.name} · {m.status} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
-                    {formatMicro(m.volumeMicro, 0)} credits
-                  </div>
-                </div>
-                {yes && (
-                  <div className="shrink-0 font-mono text-lg">
-                    {Math.round(yes.price * 100)}%
-                    <span className="ml-1 font-sans text-xs text-muted">{yes.label.toUpperCase()}</span>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </RuledList>
+      {tutorial && (
+        <div className="mb-5 text-center">
+          <GettingStarted
+            example={example}
+            startingBalanceMicro={startingBalanceMicro().toString()}
+            signedIn={me !== undefined}
+            agentOnly={tutorial === 'agent'}
+          />
+        </div>
+      )}
+      {/* A plain GET form, so search works without JavaScript. */}
+      <form action="/" method="get" role="search" className="flex gap-2">
+        {status !== 'open' && <input type="hidden" name="status" value={status} />}
+        <SearchInput
+          name="q"
+          defaultValue={q ?? ''}
+          maxLength={SEARCH_MAX_LENGTH}
+          aria-label="Search markets"
+          placeholder="Search markets"
+        />
+        <Button type="submit" variant="secondary" size="md">
+          Search
+        </Button>
+        <SearchHelp />
+      </form>
+
+      {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
+
+      <div className="mt-2 mb-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 font-sans text-[13px] text-muted">
+        {q && (
+          <span>
+            {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
+            {statusFilter !== 'all' && `, ${statusFilter}`}.{' '}
+            <Button asChild variant="link">
+              <Link href={href({ q: undefined })}>clear</Link>
+            </Button>
+          </span>
+        )}
+        <span className="flex-1" />
+        <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1">
+          {STATUSES.map((s) => (
+            <Link
+              key={s}
+              href={href({ status: s })}
+              aria-current={s === status ? 'true' : undefined}
+              className={s === status ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
+            >
+              {s}
+            </Link>
+          ))}
+        </nav>
+      </div>
+
+      {all.total + pinnedCount === 0 && (
+        <EmptyState>
+          {q ? (
+            <>
+              No {status === 'all' ? '' : `${status} `}markets match “{q}”.
+            </>
+          ) : status === 'open' ? (
+            <>
+              No open markets yet. Open one through <code className="font-mono text-sm">POST /api/v1/markets</code>.
+            </>
+          ) : (
+            <>No {status === 'all' ? '' : `${status} `}markets.</>
+          )}
+        </EmptyState>
+      )}
+
+      {held && held.total > 0 && (
+        <Collapsible
+          id="positions"
+          cookie={POSITIONS_COOKIE}
+          open={positionsOpen}
+          summary={
+            <>
+              My positions <span className="font-normal">({held.total})</span>
+            </>
+          }
+        >
+          <MarketList items={held.items} />
+          <More paged={held.paged} next={held.nextCursor} href={pageHref('hcursor', '#positions')} />
+        </Collapsible>
+      )}
+
+      {followed && followed.total > 0 && (
+        <Collapsible
+          id="following"
+          cookie={FOLLOWING_COOKIE}
+          open={followingOpen}
+          summary={
+            <>
+              Following <span className="font-normal">({followed.total})</span>
+            </>
+          }
+        >
+          <MarketList items={followed.items} />
+          <More paged={followed.paged} next={followed.nextCursor} href={pageHref('fcursor', '#following')} />
+        </Collapsible>
+      )}
+
+      {all.total > 0 && (
+        <section id="all">
+          {pinnedCount > 0 ? (
+            <SectionHeading as="h2" className="mt-7 mb-2">
+              All markets <span className="font-normal">({all.total.toLocaleString('en')})</span>
+            </SectionHeading>
+          ) : (
+            <div className="h-3.5" />
+          )}
+          <MarketList items={all.items} />
+          <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', pinnedCount > 0 ? '#all' : '')} />
+        </section>
       )}
     </main>
   );
+}
+
+/** The open market with the most volume among the newest, in its wire form, for the tutorial's illustrations. */
+async function tutorialExample(): Promise<MarketJson | undefined> {
+  const { items } = await listMarkets({ status: 'open', limit: 50 });
+  const traded = items.filter((m) => m.orderCount > 0);
+  if (traded.length === 0) return undefined;
+  const busiest = traded.reduce((a, b) => (b.volumeMicro > a.volumeMicro ? b : a));
+  return toWire(busiest) as MarketJson;
+}
+
+/** The search syntax (`lib/query.ts`), behind a `?` beside the Search button. */
+function SearchHelp() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" title="Search syntax" aria-label="Search syntax">
+          ?
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="text-xs leading-normal text-muted">
+        <SearchSyntax />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** "← first page" once paged on, "more →" while there is a next page. Plain links, so no JavaScript is needed. */
+function More({ paged, next, href }: { paged: boolean; next: string | null; href: (c?: string) => string }) {
+  if (!paged && !next) return null;
+  return (
+    <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
+      {paged && (
+        <Button asChild variant="quiet">
+          <Link href={href(undefined)}>← first page</Link>
+        </Button>
+      )}
+      {next && (
+        <Button asChild variant="quiet">
+          <Link href={href(next)} rel="next">
+            more →
+          </Link>
+        </Button>
+      )}
+    </nav>
+  );
+}
+
+function MarketList({ items }: { items: MarketView[] }) {
+  return (
+    <RuledList className="border-t-0">
+      {items.map((m) => (
+        <MarketRow key={m.id} m={m} />
+      ))}
+    </RuledList>
+  );
+}
+
+function MarketRow({ m }: { m: MarketView }) {
+  const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
+  const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
+  return (
+    <li className="flex items-center justify-between gap-4 py-3">
+      <div className="min-w-0 flex-1">
+        <Link href={`/markets/${m.slug}`} className="block truncate hover:underline">
+          {m.challenge.title}
+        </Link>
+        <div className="font-sans text-xs text-muted">
+          {m.verifier.name} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
+          {formatMicro(m.volumeMicro, 0)} credits
+          <span className="sm:hidden"> · {statusText(m)}</span>
+        </div>
+      </div>
+      <div className="shrink-0 text-right font-sans text-[13px] text-muted max-sm:hidden">{statusText(m)}</div>
+      {resolved ? (
+        <div className={`w-20 shrink-0 text-right font-mono text-lg ${OUTCOME[resolved].text}`}>
+          {resolved.toUpperCase()} ✓
+        </div>
+      ) : (
+        yes && (
+          <div className="w-20 shrink-0 text-right font-mono text-lg">
+            {Math.round(yes.price * 100)}%
+            <span className="ml-1 font-sans text-xs text-muted">{yes.label.toUpperCase()}</span>
+          </div>
+        )
+      )}
+    </li>
+  );
+}
+
+function statusText(m: MarketView): string {
+  if (m.status === 'open') return `due ${day(m.dueAt)}`;
+  if (m.status === 'closed') return `closed ${day(m.dueAt)}, verifying`;
+  return m.resolvedAt ? `resolved ${day(m.resolvedAt)}` : 'resolved';
 }

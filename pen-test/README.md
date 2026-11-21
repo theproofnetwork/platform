@@ -73,9 +73,18 @@ Details are in [site/](site/), one file per tester; the setup findings are in [s
   - signing in by link without a password keeps sending you to "Set a password".
 - **Re-test:** 58 of 68 round-1 findings are still open; the trading and verification code is unchanged.
 
+### Round 4 (local copy at `49d4047`: statement display, search, closed markets)
+- **Re-test:** of 105 earlier findings, 78 are still open, 12 partly fixed and 8 fixed. Fixed: repo hosts are github.com-only and refused up front, names are ASCII-only, the OpenAPI `/u` patterns are gone, sign-in timing is equal.
+- **New, high:**
+  - **an infrastructure failure on a proof submitted in time resolves the market NO,** because it can't be retried after the due date. A creator could publish a broken challenge, hold NO and win (R4N-02, R4R-2);
+  - **closed markets with nothing pending never resolve** (R4N-01, the same root cause as W2-03).
+- **New, medium:** the "statement checked" box takes the first regex match, even inside comments, strings or another namespace, so it can display a different theorem from the one the verifier checks (R4N-03 to 05).
+- **Held up:** search resists injection, and filters and URL state are correct.
+
 **Fix first, in our view:**
 1. Voiding during a pending passing submission, or decide it's not wanted and update the notes.
-2. Resolving overdue markets NO.
+2. Resolving overdue markets NO, and deciding what an infrastructure failure on a timely submission means (currently it resolves NO).
+2b. Make the displayed statement come from the same source as the verifier's check, for example the comparator's export, not a regex over the file.
 3. `Idempotency-Key` handling.
 4. Validate repo hosts the way the runner does, before queueing.
 5. Long-title layout and NUL-byte 500s.
