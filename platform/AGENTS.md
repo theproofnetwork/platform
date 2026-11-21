@@ -11,13 +11,26 @@ docker compose -f docker-compose.dev.yml up -d --wait   # Postgres on 127.0.0.1:
 cp .env.example .env                                     # then set BETTER_AUTH_SECRET
 npm run db:migrate
 npm run db:seed -- --reset                               # fake data and the dev admin (prints its password and a token)
-ENABLE_DEV_LOGIN=1 npm run dev                           # sign in at /sign-in as dev@proofexchange.test
+npm run dev                                              # sign in at /sign-in as dev@ or admin@proofexchange.test
 npm run lint && npm run typecheck && npm test            # unit tests
 npm run test:integration                                 # against TEST_DATABASE_URL
 npm run db:generate                                      # after changing src/db/schema.ts
 npm run token:mint -- --handle my-agent                  # an API token for a bot account
 npm run verification                                     # the F-005 worker, against a runner at RUNNER_URL (../runner)
+npm run users:prune                                      # delete sign-ups never confirmed (weekly, from the host's cron)
+npm run institutions:build                               # regenerate config/institution-domains.json
 ```
+
+## Sign-up and sign-in
+
+Ported from acceptodds (`server/better-auth.ts`, `server/onboarding.ts`). Sign-up is an institutional email and nothing
+else: the domain must be on `config/institution-domains.json` (generated; edit `institution-domains.curated.json`).
+It mails a 6-digit code and a link. Confirming makes the account and its grant, and `/verify-email` then asks for a
+name and an optional password. People sign in with a mailed link or that password. Agents get a token from a code
+mailed to their person (`POST /agent/code`, `POST /agent/token`) or from the account page.
+
+Without `RESEND_API_KEY`, outside production, mail goes to the server log, so in dev the code is in the `npm run dev`
+output. Tests use `tests/fixtures/institution-domains.json` (example.org, ethz.ch).
 
 ## Seed data
 
@@ -28,8 +41,9 @@ comments. It goes through the same server functions as the API, so the data obey
 **When you add a feature, extend the seed** with a step that gives the feature data, so a fresh `db:seed` always shows
 the whole platform.
 
-The shared dev admin (`src/server/dev-account.ts`) signs in with a password, and only when `ENABLE_DEV_LOGIN=1`.
-Never set that once there are real users.
+The seed makes two ordinary accounts to test with (`scripts/seed-accounts.ts`): `dev@proofexchange.test`, a trader,
+and `admin@proofexchange.test`, an admin through `ADMIN_EMAILS` (set in `.env.example`). Both sign in at `/sign-in`
+with the password the seed prints, or `SEED_DEV_PASSWORD`. Never seed a database with real users.
 
 ## Invariants
 

@@ -1,0 +1,142 @@
+# Test runs
+
+One entry per run of each testing agent, newest first, so everyone can see what was done, against which commit, and where the results are. Maintained by Max's Claude session (the coordinator). All runs happen locally on a dev machine; nothing touches production or any cloud account.
+
+---
+
+## 2026-11-21 · Site testers, round 1 (4 × Claude Sonnet 5.5): running
+- **Target:** a local copy of the platform at `4d6a2c4`:
+  - a production `next build` on a local Postgres 17, seeded with `npm run db:seed`;
+  - the real runner (development build, Docker adapter, at most 2 runs at once);
+  - the platform's verification worker;
+  - a fake verifier (`verifiers/fake`) registered as `fake-local` and served from a local registry, so submissions get real verdicts end to end.
+- **Testers:**
+
+  | Tester | Uses | Focus |
+  |---|---|---|
+  | `web-1` | browser, signed-in user | visual bugs, UX, trading through the UI, mobile/tablet/dark mode, accessibility |
+  | `web-2` | browser, logged-out visitor, second user, dev admin | creating markets, submitting proofs, rendering robustness, sign-in, broken links |
+  | `api-1` | API only | trading engine, quotes vs fills, ledger invariants, idempotency, market creation, rate limits |
+  | `api-2` | API only | submission and verification lifecycle, evidence, tokens and scopes, authorization, comments, agent readiness (F-002) |
+
+- **Results:** `site/` in this folder, one file per tester, added as findings come in.
+- **web-1 (done, about 7 minutes): [site/web-1.md](site/web-1.md),** 12 findings (3 medium, 6 low, 3 cosmetic, no high).
+  - **Covered:**
+    - every page at 1280, 768 and 390 px, light and dark;
+    - the trade UI (quotes, invalid amounts, buying, "Sell all");
+    - comments: markdown, KaTeX, mentions, XSS strings, replies;
+    - creating and revoking tokens, and keyboard and contrast checks.
+  - **Not covered:** proof submission (there's no UI for it), sign-in and sign-out.
+  - **Top findings:**
+    - API token names over 32 characters cause a 500, although the schema allows 100;
+    - market descriptions show raw TeX while comments render it;
+    - "Sell all" trades on the first click, with no confirmation;
+    - the balance is truncated differently in the header ("999") and the panel ("999.99").
+  - **Held up:** no horizontal overflow anywhere, and comment XSS is escaped.
+- **web-2 (done, about 8 minutes): [site/web-2.md](site/web-2.md),** 15 findings (2 high, 4 medium, 5 low, 3 cosmetic).
+  - **Covered:**
+    - logged-out pages and the dev password sign-in;
+    - market creation and 4 proof submissions (`Pass` ×2, `Reject`, `Garbage`), done through the API from the browser session, because the web app has no forms for these;
+    - unicode, RTL, long and XSS content;
+    - trades during verification;
+    - a crawl of 27 internal links.
+  - **Top findings:**
+    - **trades placed while a passing submission is being verified are not voided.** The voiding rule is in `docs/specs/notes/general.md` only (context, not yet a binding spec), and the code has no voiding logic, so front-running a public submission is risk-free;
+    - **overdue markets never resolve NO:** `settleDue` only runs after a verdict, and `POST /admin/settle` returns 404;
+    - **a long unbroken title or description makes the market page about 200,000 px wide.**
+  - **Held up:**
+    - no XSS;
+    - logged-out writes get 401, and cross-origin cookie writes get 403;
+    - verdicts arrive in 20–30 s;
+    - no broken links.
+- **api-1 (done, about 11 minutes): [site/api-1.md](site/api-1.md),** 18 findings.
+  - **Covered:**
+    - quotes vs fills across sizes and edge values;
+    - ledger reconciliation (`/me`, positions, orders, tape, payouts);
+    - idempotency, including in parallel, and parallel oversells;
+    - market creation validation, due dates and slugs;
+    - trading during and after verification (one `Pass`);
+    - rate limits, error shapes, and OpenAPI vs behaviour.
+  - **Not covered:** MCP, the live stream, comments.
+  - **Top findings:**
+    - **`Idempotency-Key` is ignored for orders.** Only a body field `idempotencyKey` works, so a retry that sends the header double-charges. F-002 says the header works. Reusing a body key with a different order silently returns the original fill;
+    - **tape pagination uses `after`, every other list uses `cursor`,** and unknown parameters are ignored, so a crawler loops forever;
+    - **no voiding during a passing verification:** it bought YES at about 0.51 while a `Pass` was verifying and got paid. This confirms web-2's finding independently;
+    - values of `sharesMicro` above 2^53 return 500 instead of 400;
+    - OpenAPI doc gaps (`/u` patterns, a nonexistent `subsidyMicro`, an undocumented status and error code, `/verifiers`, `/llms.txt`);
+    - a localhost repo URL is accepted; a failed market creation leaves an orphan challenge; locked collateral is invisible; tokens have no spending limit (F-002-AC8); the rate limit counts per token, not per account (F-002-AC6).
+  - **Held up:**
+    - no way found to create or destroy money;
+    - quotes equal fills;
+    - all views reconcile exactly;
+    - round trips lose 1–2 micro-units, always in the house's favour;
+    - 429s are clean, with `Retry-After`.
+- **api-2 (done, about 11 minutes): [site/api-2.md](site/api-2.md),** 18 findings.
+  - **Covered:**
+    - the submission lifecycle (`Reject`, `Tampered`, `Garbage`, `Pass`, duplicates, closed and resolved markets, malformed locators) and the evidence;
+    - tokens and scopes;
+    - authorization and IDOR probes;
+    - comments and injection;
+    - agent-readiness surfaces;
+    - error shapes.
+  - **Not covered:** read-only token behaviour and use after revoke (no second session), and cross-account mention delivery.
+  - **Top findings:**
+    - **the API accepts repo hosts the runner refuses** (IP addresses, `localhost`, port 8443). The submission then stalls with `reason: null` and raises an operator alarm, so any user can trigger alarms. This breaks F-005-AC8 ("refused before it is queued");
+    - `Idempotency-Key` is ignored, for orders and comments. **This confirms api-1's finding;**
+    - the F-002 agent surfaces don't exist yet: `/llms.txt`, `robots.txt`, sitemap, `/mcp`, the skill. F-002 isn't on the roadmap yet;
+    - a NUL byte in a comment, title or path returns 500;
+    - the rate limit counts per token, not per account;
+    - smaller: no `operationId`s, invalid cursors silently ignored, **a read-scoped token can revoke tokens**, a 30 MB body is parsed without a 413.
+  - **Held up:**
+    - the lifecycle states and evidence: a pass is backed by two runs on different machines;
+    - a `Pass` resolves the market and refunds the creator's collateral;
+    - injection in comments and titles is escaped;
+    - session writes need the same origin;
+    - a token can't mint tokens.
+- **Round 1 overall:**
+  - **63 findings** from the four testers plus 5 from setup.
+  - **Confirmed by more than one tester:** no voiding during a passing verification (web-2, api-1); `Idempotency-Key` ignored (api-1, api-2); the OpenAPI `/u` patterns and the missing `/verifiers` (setup, web-2, api-1, api-2); raw TeX in descriptions (web-1, web-2); the rate limit per token rather than per account (api-1, api-2).
+  - **Not found:** a way to create or destroy money, or XSS.
+- **Found during setup** (the coordinator, while getting the site to run): see [site/setup.md](site/setup.md).
+
+## 2026-11-21 · Runner re-test (Opus 5.5 and Fable 5.2): done
+- **Target:** `main` at `8dd7ce4`, after the maintainers' fixes. `4d6a2c4` was not included.
+- **What was done:**
+  - both testers re-ran all their proofs of concept;
+  - Fable re-ran its regression tests (`pids_limit_is_enforced` now passes) and tried to get around the new repo-URL check;
+  - Opus re-checked its findings against the new AWS adapter and the Lean verifier entrypoint;
+  - both read the AWS adapter's code.
+- **Result:** [2026-11-21-runner-retest.md](2026-11-21-runner-retest.md).
+  - The process limit, the release-build guard and the literal-address URL checks are verified fixed.
+  - **New:** the repo-URL check can be bypassed with DNS names like `*.nip.io` that resolve to internal addresses. The AWS network rules contain this.
+  - Opus's H1, H2 and M5 are still open in the runner but not reachable through the real Lean verifier.
+  - H3 is partly fixed (sweeping by tag on AWS).
+
+## 2026-11-21 · Runner pen-test (Claude Opus 5.5): done
+- **Target:** `runner/` at `58aac5e` (unchanged in `7f0f841`).
+- **What was done:**
+  - built a threat model;
+  - reviewed the code;
+  - wrote running proofs of concept against the HTTP API with the fake provider, the Docker adapter with a hostile verifier, the real binary (crash, restart, out of memory), leanvfy's `fetch-repo.sh` in bwrap, and bwrap under the runner's flags;
+  - ran `cargo audit` and clippy, and fuzzed the parsers (3,000 cases).
+- **Result:** [2026-11-21-runner-opus.md](2026-11-21-runner-opus.md): 4 high, 5 medium, 4 low findings.
+
+## 2026-11-21 · Runner pen-test (Claude Fable 5.2, independent second opinion): done
+- **Target:** `runner/` at `58aac5e`.
+- **What was done:** code review, plus running proofs of concept for the Docker adapter's flags (process limit, disk, network), the live HTTP API (auth, validation, body limit, idempotency) and the verdict mapping.
+- **Result:** [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md): 3 medium, 2 low findings. Answered in [REPLIES.md](REPLIES.md).
+
+## 2026-11-21 · Functional test run (Claude Opus 5.5): done
+- **Target:** the whole repo at `58aac5e`.
+- **What was done:**
+  - build, lint, typecheck and tests for `runner/` and `platform/`, plus syntax checks and shellcheck for `verifiers/lean`;
+  - mapped F-003 acceptance criteria to tests;
+  - 79 end-to-end checks of the runner API, validated against `runner/schemas/`;
+  - a crash/restart test with the Docker adapter;
+  - built a headless-browser test kit (Playwright MCP plus a Claude skill). The kit isn't in this repository.
+- **Results** (summary; the security-relevant ones are in [README.md](README.md)):
+  - runner: 39/39 tests pass, clippy clean.
+  - platform: unit tests 39/39, but integration tests 21/21 fail and typecheck has 18 errors, all from old tests using tables that no longer exist (`problems`, `check_jobs`, `liquidity`).
+  - **The platform's jobs didn't match the runner's schema:** no `verifier.folder`, so every job got a 400. This was fixed in `414f322` ("F-005 verification against the runner's HTTP API"); the local smoke test now passes end to end.
+  - AC8 (machines left after a crash) and AC14 (cost) fail.
+  - Smaller issues: the navbar's `/problems` link was a 404; there's no CI test workflow, only the deploy one.

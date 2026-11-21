@@ -35,7 +35,7 @@ export default async function MarketPage({ params }: Params) {
     after = page.nextCursor ?? undefined;
   } while (after);
 
-  const account = await viewerFromHeaders(await headers());
+  const account = (await viewerFromHeaders(await headers()))?.account ?? null;
   const positions = account ? (await accountPositions(account.id)).filter((p) => p.marketId === market.id) : [];
   const comments = await listComments(market.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
 

@@ -5,7 +5,6 @@ import { accounts, type Account } from '@/db/schema';
 import { ApiError } from './api/errors';
 import { ensureAccountForUser } from './accounts';
 import { getAuth } from './better-auth';
-import { DEV_ACCOUNT_EMAIL, devLoginEnabled } from './dev-account';
 import { consume, rateLimitConfig, rateLimitHeaders, type RateLimitResult } from './ratelimit';
 import { verifyToken, type TokenScope } from './tokens';
 
@@ -15,8 +14,9 @@ import { verifyToken, type TokenScope } from './tokens';
  *
  *  - `Authorization: Bearer px_live_…`: an API key, carrying its own scopes.
  *    This is how agents use the API;
- *  - the Better Auth session cookie: a signed-in person, who may `read` and
- *    `trade`, and `admin` only if their email is in `ADMIN_EMAILS`.
+ *  - the Better Auth session cookie: a signed-in person whose institutional
+ *    address is confirmed, who may `read` and `trade`, and `admin` only if
+ *    their email is in `ADMIN_EMAILS`.
  *
  * A bearer token wins if both are sent. Routes ask for a principal and a
  * scope; they never read `Authorization` or a cookie themselves.
@@ -36,7 +36,6 @@ export interface Principal {
 export const SESSION_SCOPES: readonly TokenScope[] = ['read', 'trade'];
 
 export function isAdminEmail(email: string): boolean {
-  if (devLoginEnabled() && email.trim().toLowerCase() === DEV_ACCOUNT_EMAIL) return true;
   const list = (process.env.ADMIN_EMAILS ?? '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
@@ -108,9 +107,18 @@ async function authenticateToken(token: string | null): Promise<Principal> {
   return { account, method: 'token', scopes: verified.scopes, credentialId: verified.id, rateLimit };
 }
 
+/**
+ * A session that may act: its address confirmed. Better Auth refuses sign-in
+ * before that; this makes sure an unconfirmed user never reaches an account
+ * or its grant either.
+ */
+function usable(user: { emailVerified: boolean }): boolean {
+  return user.emailVerified;
+}
+
 async function authenticateSession(req: Request): Promise<Principal | null> {
   const session = await getAuth().api.getSession({ headers: req.headers });
-  if (!session) return null;
+  if (!session || !usable(session.user)) return null;
   assertSameOrigin(req);
   const account = await ensureAccountForUser(session.user);
   const scopes: readonly TokenScope[] = isAdminEmail(session.user.email)
@@ -152,33 +160,27 @@ export async function requireSession(req: Request): Promise<Principal> {
   return principal;
 }
 
+/** A page's signed-in viewer. `needsName`: no name yet (an account made by email sign-up or a sign-in link). */
+export interface Viewer {
+  account: Account;
+  email: string;
+  isAdmin: boolean;
+  needsName: boolean;
+}
+
 /** The signed-in viewer of a server-rendered page, or `null`. Read-only: anything that writes goes through the API. */
-export async function viewerFromHeaders(headers: Headers): Promise<Account | null> {
+export async function viewerFromHeaders(headers: Headers): Promise<Viewer | null> {
   const cookie = headers.get('cookie');
   return cookie ? viewerForCookie(cookie) : null;
 }
 
-const viewerForCookie = cache(async (cookie: string): Promise<Account | null> => {
+const viewerForCookie = cache(async (cookie: string): Promise<Viewer | null> => {
   const session = await getAuth().api.getSession({ headers: new Headers({ cookie }) });
-  return session ? ensureAccountForUser(session.user) : null;
+  if (!session || !usable(session.user)) return null;
+  return {
+    account: await ensureAccountForUser(session.user),
+    email: session.user.email,
+    isAdmin: isAdminEmail(session.user.email),
+    needsName: !session.user.name.trim(),
+  };
 });
-
-export interface Viewer {
-  account: Account;
-  user: { name: string; email: string; image: string | null };
-}
-
-/** The signed-in person behind a server-rendered page, with their identity, or `null`. For the account page. */
-export async function viewerWithUserFromHeaders(headers: Headers): Promise<Viewer | null> {
-  const cookie = headers.get('cookie');
-  if (!cookie) return null;
-  const session = await getAuth().api.getSession({ headers: new Headers({ cookie }) });
-  if (!session) return null;
-  const { name, email, image } = session.user;
-  return { account: await ensureAccountForUser(session.user), user: { name, email, image: image ?? null } };
-}
-
-/** Whether people can sign in on the web at all (a GitHub OAuth app is configured). */
-export function webSignInEnabled(): boolean {
-  return Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
-}

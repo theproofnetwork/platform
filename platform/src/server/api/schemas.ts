@@ -291,13 +291,10 @@ export const Submission = z
     status: SubmissionStatus,
     reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or runner.' }),
     message: z.string().nullable(),
-    evidenceUrl: z
-      .string()
-      .nullable()
-      .meta({
-        description:
-          'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): every run’s logs, hashes, versions and re-run command.',
-      }),
+    evidenceUrl: z.string().nullable().meta({
+      description:
+        'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): every run’s logs, hashes, versions and re-run command.',
+    }),
     createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
     decidedAt: TimestampOrNull,
   })
@@ -426,6 +423,10 @@ export const Me = z
     displayName: z.string(),
     isBot: z.boolean(),
     balanceMicro: Micro,
+    institution: z
+      .string()
+      .nullable()
+      .meta({ description: 'The institution of the confirmed address you signed up with; `null` for a bot.' }),
     mentionMailOptIn: z
       .boolean()
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
@@ -436,6 +437,10 @@ export const Me = z
 export const UpdateMeRequest = z
   .object({
     mentionMailOptIn: z.boolean().optional(),
+    displayName: z.string().trim().min(1).max(100).optional().meta({
+      description:
+        'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle.',
+    }),
   })
   .strict()
   .meta({ id: 'UpdateMeRequest' });
@@ -503,3 +508,55 @@ export const MintTokenRequest = z
 export const MintedToken = z
   .object({ token: z.string().meta({ description: 'The secret. Shown once, never again.' }), record: TokenRecord })
   .meta({ id: 'MintedToken' });
+
+// ---------------------------------------------------------------------------
+// sign-up and agent codes
+// ---------------------------------------------------------------------------
+
+export const OnboardingRequest = z
+  .object({
+    email: z.email().max(254).meta({ description: 'An address at an approved institution.', example: 'ada@ethz.ch' }),
+    next: z.string().max(2000).optional().meta({
+      description: 'A same-site path to return to after confirming (`/verify-email?next=`). Anything else is `/`.',
+      example: '/markets/riemann-hypothesis',
+    }),
+  })
+  .strict()
+  .meta({ id: 'OnboardingRequest' });
+
+export const SignUpStarted = z
+  .object({ email: z.string().meta({ description: 'Where the confirmation mail went.' }) })
+  .meta({ id: 'SignUpStarted' });
+
+export const SetPasswordRequest = z
+  .object({ password: z.string().min(12).max(128) })
+  .strict()
+  .meta({ id: 'SetPasswordRequest' });
+
+export const AgentCodeRequest = z
+  .object({ email: z.email().max(320).meta({ description: 'The person’s login address.' }) })
+  .strict()
+  .meta({ id: 'AgentCodeRequest' });
+
+export const AgentCodeSent = z
+  .object({ email: z.string().meta({ description: 'Where the code went.' }) })
+  .meta({ id: 'AgentCodeSent' });
+
+export const AgentPromptCode = z
+  .object({
+    email: z.string().meta({ description: 'Your login address, which the agent sends with the code.' }),
+    code: z.string().meta({ description: 'Six digits. Works once, until `expiresAt`; asking again replaces it.' }),
+    expiresAt: Timestamp,
+  })
+  .meta({ id: 'AgentPromptCode' });
+
+export const RedeemAgentCodeRequest = z
+  .object({
+    email: z.email().max(320),
+    code: z
+      .string()
+      .regex(/^\s*\d{6}\s*$/)
+      .meta({ description: 'The 6-digit code from the mail.', example: '123456' }),
+  })
+  .strict()
+  .meta({ id: 'RedeemAgentCodeRequest' });

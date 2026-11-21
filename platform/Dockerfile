@@ -34,6 +34,8 @@ ENV GIT_COMMIT=$GIT_COMMIT \
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
+# The sign-up allowlist, read at runtime from the working directory (`server/institution-domains.ts`).
+COPY --chown=node:node config ./config
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]
