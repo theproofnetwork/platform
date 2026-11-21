@@ -2,7 +2,7 @@
   "name": "proofexchange-verification",
   "private": true,
   "type": "module",
-  "description": "Platform-side verification (F-005). Still contains the TypeScript run core until the Rust runner (runner/) replaces it.",
+  "description": "Platform-side verification (F-005): queue, budget, reuse, retries, two-run rule, evidence and recovery; runs go to the Rust runner (runner/) through its HTTP API.",
   "engines": {
     "node": ">=24"
   },
@@ -12,9 +12,8 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@aws-sdk/client-ec2": "^3.1175.0",
-    "@aws-sdk/client-s3": "^3.1175.0",
     "@electric-sql/pglite": "^0.5.17",
+    "ajv": "^8.20.0",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
@@ -23,8 +22,6 @@
     "@types/node": "^24.19.2",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
-    "fast-check": "^4.10.3",
-    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
   }

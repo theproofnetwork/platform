@@ -1,11 +1,10 @@
-/** Alarms to the operators (F-003-AC6, and anything else that needs a human). */
-export type AlarmKind = 'runs_disagree' | 'retries_exhausted' | 'machine_left_over';
+/** Alarms to the operators (F-005-AC4, F-005-AC5, and anything else that needs a human). */
+export type AlarmKind = 'runs_disagree' | 'retries_exhausted' | 'runner_refused';
 
 export interface Alarm {
   kind: AlarmKind;
   message: string;
   submissionId?: string;
-  machineId?: string;
 }
 
 export interface Alarms {
@@ -23,6 +22,6 @@ export class MemoryAlarms implements Alarms {
 /** Until the destination is decided (an open question in ai-notes/spec-questions.md). */
 export class ConsoleAlarms implements Alarms {
   async raise(alarm: Alarm): Promise<void> {
-    console.error(`[ALARM] ${alarm.kind}: ${alarm.message}`, { submissionId: alarm.submissionId, machineId: alarm.machineId });
+    console.error(`[ALARM] ${alarm.kind}: ${alarm.message}`, { submissionId: alarm.submissionId });
   }
 }

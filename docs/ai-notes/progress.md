@@ -5,23 +5,18 @@ Maintained by the AI.
 ## Done
 
 ## In progress
-- **F-003 Runner** on the branch `f-003-runner`, code in the top-level folder `runner/` (`platform/` is reserved for the web app). Two agent sessions work on it in parallel, split by file:
-  - **Session A:** `src/service.ts`, `store.ts`, `store-postgres.ts`, `locators.ts`, `src/db/`, `drizzle/`, `test/store-postgres.test.ts`.
-  - **Session B:** `src/adapters/*`, the rest of `test/`, the fixtures, `README.md`.
-  - **Shared:** `contract.ts`, `machines.ts`, `run-once.ts`, `docker-commands.ts`, `budget.ts`, `evidence.ts`, `alarms.ts`, `package.json`. Change these only after telling the other session.
-  - **Done:**
-    - the contract (Zod) and the provider interface
-    - a single run with the runner's rules
-    - budget, evidence and alarms
-    - the service: queue, retries, double run, reuse, tamper check, sweeper, guard against providers without VM isolation
-    - the in-memory and Postgres stores, with migrations
-    - the fake provider and the local Docker adapter, with a fake verifier image
-    - the acceptance tests for AC4–AC12
+- **F-005 Verification** in `verification/` (moves into `platform/` once it works). It talks to the Rust runner only through its HTTP API; the TypeScript run core is deleted.
+  - **Done** (54 tests green; tests named `F-005-ACn`):
+    - `submit`: validates the job against `runner/schemas/job.schema.json` (ajv, AC8) and reuses `passed`/`rejected` (AC2)
+    - `dispatch`: sends in order of submission (AC1), reserving the runner's `maxCostCents` per run, and waits when the budget is used up (AC3)
+    - `poll`: acts on ended runs. It charges `costCents` (or `error.costCents` after a failure), retries `infrastructure_error` up to 3 times and then stalls with an alarm (AC4), applies the two-run rule on different machines (AC5), and publishes evidence with every run's result (AC6).
+    - `recover`: after a restart, sends again with the same idempotency key (`<submission>:<attempt>`), so a run still going is picked up and not counted as a failure (AC7)
+    - the worker loop, the HTTP client (`HttpRunnerClient`), and Postgres stores for submissions and budget (one fresh migration)
+    - a fake runner for tests, checked against the runner's published `run`/`limits` schemas
   - **Still open:**
-    - the AWS adapter (needs an AWS account)
-    - the real content hasher (must run sandboxed)
-    - an entry point that wires service, Postgres and adapter together
-    - AC1–AC3 and the real AC7, which need the Lean verifier image (F-004) or a Docker daemon
+    - an end-to-end test against the real Rust runner (`cargo run` with the Docker provider)
+    - the S3/R2 evidence store
+    - the platform's submit endpoint and market resolution (`onDecided`), which come with the move into `platform/`
 
 - **F-004 Lean verifier:** an agent is porting leanvfy into `verifiers/lean/` (prepare/check, verdict.json, sources.json, prebuilt Mathlib).
 - **Decided 2026-11-21: the runner is written in Rust** (plan in [architecture.md](architecture.md#runner-in-rust-2026-11-21)).

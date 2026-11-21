@@ -6,7 +6,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { assertCents, monthOf, type Budget, type Reservation } from './budget.ts';
-import { runnerBudget } from './db/schema.ts';
+import { verificationBudget } from './db/schema.ts';
 
 export class PostgresBudget<
   THKT extends PgQueryResultHKT = PgQueryResultHKT,
@@ -26,12 +26,12 @@ export class PostgresBudget<
   async tryReserve(cents: number): Promise<Reservation | null> {
     assertCents(cents);
     const month = monthOf(this.now());
-    await this.db.insert(runnerBudget).values({ month, usedCents: 0 }).onConflictDoNothing();
+    await this.db.insert(verificationBudget).values({ month, usedCents: 0 }).onConflictDoNothing();
     const reserved = await this.db
-      .update(runnerBudget)
-      .set({ usedCents: sql`${runnerBudget.usedCents} + ${cents}` })
-      .where(and(eq(runnerBudget.month, month), sql`${runnerBudget.usedCents} + ${cents} <= ${this.limitCents}`))
-      .returning({ month: runnerBudget.month });
+      .update(verificationBudget)
+      .set({ usedCents: sql`${verificationBudget.usedCents} + ${cents}` })
+      .where(and(eq(verificationBudget.month, month), sql`${verificationBudget.usedCents} + ${cents} <= ${this.limitCents}`))
+      .returning({ month: verificationBudget.month });
     return reserved.length === 1 ? { month, cents } : null;
   }
 
@@ -39,14 +39,14 @@ export class PostgresBudget<
     assertCents(actualCents);
     const charged = Math.min(actualCents, reservation.cents);
     await this.db
-      .update(runnerBudget)
-      .set({ usedCents: sql`${runnerBudget.usedCents} - ${reservation.cents} + ${charged}` })
-      .where(eq(runnerBudget.month, reservation.month));
+      .update(verificationBudget)
+      .set({ usedCents: sql`${verificationBudget.usedCents} - ${reservation.cents} + ${charged}` })
+      .where(eq(verificationBudget.month, reservation.month));
   }
 
   /** Reserved plus spent in the current month. */
   async usedThisMonth(): Promise<number> {
-    const [row] = await this.db.select().from(runnerBudget).where(eq(runnerBudget.month, monthOf(this.now()))).limit(1);
+    const [row] = await this.db.select().from(verificationBudget).where(eq(verificationBudget.month, monthOf(this.now()))).limit(1);
     return row?.usedCents ?? 0;
   }
 }

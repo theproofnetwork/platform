@@ -1,15 +1,14 @@
 /**
- * The submission store on Postgres (ai-notes/architecture.md: the queue is a
- * table in Postgres). Works with any Drizzle Postgres driver: node-postgres
- * in production, PGlite in tests.
+ * The submission store on Postgres (F-005). Works with any Drizzle Postgres
+ * driver: node-postgres in production, PGlite in tests.
  */
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
-import { runnerSubmissions } from './db/schema.ts';
+import { verificationSubmissions as submissions } from './db/schema.ts';
 import type { SubmissionRecord, SubmissionStatus, SubmissionStore } from './store.ts';
 
-type Row = typeof runnerSubmissions.$inferSelect;
-type NewRow = typeof runnerSubmissions.$inferInsert;
+type Row = typeof submissions.$inferSelect;
+type NewRow = typeof submissions.$inferInsert;
 
 /** Generic over the Drizzle driver (node-postgres, PGlite, …) and its schema. */
 export class PostgresSubmissionStore<
@@ -23,57 +22,49 @@ export class PostgresSubmissionStore<
   }
 
   async add(record: SubmissionRecord): Promise<void> {
-    await this.db.insert(runnerSubmissions).values(toRow(record));
+    await this.db.insert(submissions).values(toRow(record));
   }
 
   async get(id: string): Promise<SubmissionRecord | undefined> {
-    const [row] = await this.db.select().from(runnerSubmissions).where(eq(runnerSubmissions.id, id)).limit(1);
+    const [row] = await this.db.select().from(submissions).where(eq(submissions.id, id)).limit(1);
     return row && fromRow(row);
   }
 
   async update(record: SubmissionRecord): Promise<void> {
     const { id, ...changes } = toRow(record);
-    const updated = await this.db
-      .update(runnerSubmissions)
-      .set(changes)
-      .where(eq(runnerSubmissions.id, id))
-      .returning({ id: runnerSubmissions.id });
+    const updated = await this.db.update(submissions).set(changes).where(eq(submissions.id, id)).returning({ id: submissions.id });
     if (updated.length === 0) throw new Error(`unknown submission ${id}`);
-  }
-
-  async queued(): Promise<SubmissionRecord[]> {
-    return this.listByStatus('queued');
   }
 
   async listByStatus(status: SubmissionStatus): Promise<SubmissionRecord[]> {
     const rows = await this.db
       .select()
-      .from(runnerSubmissions)
-      .where(eq(runnerSubmissions.status, status))
+      .from(submissions)
+      .where(eq(submissions.status, status))
       // "C" collation, so ties sort by id the same way as in the in-memory store.
-      .orderBy(asc(runnerSubmissions.submittedAt), sql`${runnerSubmissions.id} collate "C"`);
+      .orderBy(asc(submissions.submittedAt), sql`${submissions.id} collate "C"`);
     return rows.map(fromRow);
   }
 
   async findReusable(key: string): Promise<SubmissionRecord | undefined> {
     const [row] = await this.db
       .select()
-      .from(runnerSubmissions)
+      .from(submissions)
       .where(
         and(
-          eq(runnerSubmissions.key, key),
-          eq(runnerSubmissions.status, 'done'),
-          isNull(runnerSubmissions.reusedFrom),
-          inArray(sql`${runnerSubmissions.result} ->> 'verdict'`, ['passed', 'rejected']),
+          eq(submissions.key, key),
+          eq(submissions.status, 'done'),
+          isNull(submissions.reusedFrom),
+          inArray(sql`${submissions.result} ->> 'verdict'`, ['passed', 'rejected']),
         ),
       )
-      .orderBy(asc(runnerSubmissions.submittedAt))
+      .orderBy(asc(submissions.submittedAt))
       .limit(1);
     return row && fromRow(row);
   }
 }
 
-/** Optional fields become NULL, so an update also clears them (e.g. firstRun after a decision). */
+/** Optional fields become NULL, so an update also clears them (e.g. currentRun after a run ends). */
 function toRow(record: SubmissionRecord): NewRow {
   return {
     id: record.id,
@@ -81,11 +72,13 @@ function toRow(record: SubmissionRecord): NewRow {
     job: record.job,
     submittedAt: record.submittedAt,
     status: record.status,
-    firstRun: record.firstRun ?? null,
+    attempts: record.attempts,
     infraFailures: record.infraFailures,
+    currentRun: record.currentRun ?? null,
+    firstRun: record.firstRun ?? null,
     result: record.result ?? null,
-    tamperedLocator: record.tamperedLocator ?? null,
     reusedFrom: record.reusedFrom ?? null,
+    stalledReason: record.stalledReason ?? null,
   };
 }
 
@@ -96,11 +89,13 @@ function fromRow(row: Row): SubmissionRecord {
     job: row.job,
     submittedAt: row.submittedAt,
     status: row.status,
+    attempts: row.attempts,
     infraFailures: row.infraFailures,
   };
+  if (row.currentRun) record.currentRun = row.currentRun;
   if (row.firstRun) record.firstRun = row.firstRun;
   if (row.result) record.result = row.result;
-  if (row.tamperedLocator) record.tamperedLocator = row.tamperedLocator;
   if (row.reusedFrom) record.reusedFrom = row.reusedFrom;
+  if (row.stalledReason) record.stalledReason = row.stalledReason;
   return record;
 }

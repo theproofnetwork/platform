@@ -1,32 +1,23 @@
 /**
- * Evidence for every verdict, published at a permanent URL (F-003, "Evidence").
- * Production will use S3-compatible storage (R2); these two stores cover
- * tests and local development.
+ * Evidence for every verdict, published at a permanent URL, with the
+ * runner's results of every run (F-005-AC6). Production will use
+ * S3-compatible storage (R2); these two stores cover tests and local
+ * development.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Job, Verdict } from './contract.ts';
-
-export interface EvidenceRun {
-  machineId: string;
-  verdict: Verdict;
-  reason: string;
-  hashes: Record<string, string>;
-  versions: Record<string, string>;
-  logs: Record<string, string>;
-  durationMs: number;
-}
+import type { Job } from './job.ts';
+import type { RunResult } from './runner-client.ts';
 
 export interface EvidenceRecord {
   submissionId: string;
   job: Job;
-  verdict: Verdict;
+  verdict: RunResult['verdict'];
   reason: string;
   message: string;
-  runs: EvidenceRun[];
-  /** The script that repeats the check on any machine with Docker. */
-  rerun: string;
+  /** The runner's result of every run, in order (logs, hashes, versions, re-run command). */
+  runs: RunResult[];
   decidedAt: string;
 }
 
