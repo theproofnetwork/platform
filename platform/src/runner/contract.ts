@@ -41,11 +41,14 @@ export type ChallengeLocator = z.infer<typeof ChallengeLocator>;
 export const SubmissionLocator = z.object({ git: GitCommit, module: LeanName }).strict();
 export type SubmissionLocator = z.infer<typeof SubmissionLocator>;
 
-/** A container image reference pinned by digest, never by tag. */
+/**
+ * A container image pinned by content, never by tag: `name@sha256:…` (a
+ * registry digest) or a bare local image id `sha256:…` (local development).
+ */
 export const PinnedImage = z
   .string()
   .max(300)
-  .regex(/^[a-z0-9][a-z0-9._\-/:]*@sha256:[0-9a-f]{64}$/, 'an image pinned by its sha256 digest');
+  .regex(/^(?:[a-z0-9][a-z0-9._\-/:]*@)?sha256:[0-9a-f]{64}$/, 'an image pinned by its sha256 digest');
 
 export const VerifierLocator = z.object({ git: GitCommit, image: PinnedImage }).strict();
 export type VerifierLocator = z.infer<typeof VerifierLocator>;

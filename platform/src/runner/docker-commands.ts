@@ -17,6 +17,10 @@ export interface DockerRunOptions {
   containerName?: string;
   /** Remove the container when it exits (`--rm`). */
   remove?: boolean;
+  /** Run as this `uid:gid`, so files in the mounted folders belong to the caller (local adapter only). */
+  user?: string;
+  /** Memory limit in GB. Defaults to the fixed machine; lower only in tests. */
+  memoryGb?: number;
 }
 
 /** Arguments after `docker`, for one step. Passed as an array, never through a shell. */
@@ -24,7 +28,9 @@ export function dockerRunArgs(step: Step, image: string, dirs: StepDirs, options
   const args = ['run'];
   if (options.remove) args.push('--rm');
   if (options.containerName) args.push('--name', options.containerName);
-  args.push('--cpus', String(MACHINE.vcpus), '--memory', `${MACHINE.memoryGb}g`, '--memory-swap', `${MACHINE.memoryGb}g`);
+  if (options.user) args.push('--user', options.user);
+  const memory = `${options.memoryGb ?? MACHINE.memoryGb}g`;
+  args.push('--cpus', String(MACHINE.vcpus), '--memory', memory, '--memory-swap', memory);
   if (step === 'prepare') {
     args.push('-v', `${dirs.inDir}:/in:ro`, '-v', `${dirs.workDir}:/work`);
   } else {
