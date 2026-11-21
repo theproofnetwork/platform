@@ -111,7 +111,7 @@ export interface CreateVerifierInput {
 
 /** Register a verifier. Admins only (the route checks): the platform builds verifier images itself (F-004). */
 export async function createVerifier(input: CreateVerifierInput, database: Db = getDb()): Promise<Verifier> {
-  const { git, image } = input.locator;
+  const { git, folder, image } = input.locator;
   try {
     const verifier = await withFreeSlug(input.slug ?? slugify(input.name, 'verifier'), !!input.slug, async (slug) => {
       const [row] = await database
@@ -123,6 +123,7 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
           repoUrl: git.repoUrl,
           commit: git.commit,
           sha256: git.sha256,
+          folder,
           image,
           createdBy: input.createdBy,
         })

@@ -1,6 +1,6 @@
 CREATE TYPE "public"."ledger_reason" AS ENUM('grant', 'trade', 'collateral', 'settlement', 'adjustment');--> statement-breakpoint
 CREATE TYPE "public"."market_status" AS ENUM('open', 'resolved');--> statement-breakpoint
-CREATE TYPE "public"."submission_status" AS ENUM('queued', 'verifying', 'passed', 'rejected', 'couldnt_finish');--> statement-breakpoint
+CREATE TYPE "public"."submission_status" AS ENUM('queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled');--> statement-breakpoint
 CREATE TABLE "accounts" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"user_id" text,
@@ -130,8 +130,27 @@ CREATE TABLE "submissions" (
 	"message" text,
 	"evidence_url" text,
 	"created_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-	"claimed_at" timestamp with time zone,
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"infra_failures" integer DEFAULT 0 NOT NULL,
+	"current_run" jsonb,
+	"first_run" jsonb,
+	"stalled_reason" text,
 	"decided_at" timestamp with time zone
+);
+--> statement-breakpoint
+CREATE TABLE "verification_budget" (
+	"month" text PRIMARY KEY NOT NULL,
+	"used_cents" bigint DEFAULT 0 NOT NULL,
+	CONSTRAINT "verification_budget_used_cents" CHECK ("verification_budget"."used_cents" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE "verification_evidence" (
+	"submission_id" uuid PRIMARY KEY NOT NULL,
+	"verdict" text NOT NULL,
+	"reason" text NOT NULL,
+	"message" text NOT NULL,
+	"runs" jsonb NOT NULL,
+	"decided_at" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "verifiers" (
@@ -142,6 +161,7 @@ CREATE TABLE "verifiers" (
 	"repo_url" text NOT NULL,
 	"commit" text NOT NULL,
 	"sha256" text NOT NULL,
+	"folder" text NOT NULL,
 	"image" text NOT NULL,
 	"created_by" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -243,6 +263,7 @@ ALTER TABLE "positions" ADD CONSTRAINT "positions_outcome_id_outcomes_id_fk" FOR
 ALTER TABLE "submissions" ADD CONSTRAINT "submissions_challenge_id_challenges_id_fk" FOREIGN KEY ("challenge_id") REFERENCES "public"."challenges"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "submissions" ADD CONSTRAINT "submissions_verifier_id_verifiers_id_fk" FOREIGN KEY ("verifier_id") REFERENCES "public"."verifiers"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "submissions" ADD CONSTRAINT "submissions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "verification_evidence" ADD CONSTRAINT "verification_evidence_submission_id_submissions_id_fk" FOREIGN KEY ("submission_id") REFERENCES "public"."submissions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "verifiers" ADD CONSTRAINT "verifiers_created_by_accounts_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -270,11 +291,11 @@ CREATE UNIQUE INDEX "outcomes_market_ordinal_key" ON "outcomes" USING btree ("ma
 CREATE UNIQUE INDEX "outcomes_market_label_key" ON "outcomes" USING btree ("market_id","label");--> statement-breakpoint
 CREATE INDEX "positions_outcome_id_idx" ON "positions" USING btree ("outcome_id");--> statement-breakpoint
 CREATE INDEX "submissions_pair_created_idx" ON "submissions" USING btree ("challenge_id","verifier_id","created_at");--> statement-breakpoint
-CREATE INDEX "submissions_queue_idx" ON "submissions" USING btree ("created_at") WHERE status = 'queued';--> statement-breakpoint
+CREATE INDEX "submissions_queue_idx" ON "submissions" USING btree ("created_at","id") WHERE status in ('queued', 'verifying');--> statement-breakpoint
 CREATE INDEX "submissions_account_id_idx" ON "submissions" USING btree ("account_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "submissions_locator_key" ON "submissions" USING btree ("challenge_id","verifier_id","repo_url","commit","module") WHERE status <> 'couldnt_finish';--> statement-breakpoint
 CREATE UNIQUE INDEX "verifiers_slug_key" ON "verifiers" USING btree ("slug");--> statement-breakpoint
-CREATE UNIQUE INDEX "verifiers_locator_key" ON "verifiers" USING btree ("repo_url","commit");--> statement-breakpoint
+CREATE UNIQUE INDEX "verifiers_locator_key" ON "verifiers" USING btree ("repo_url","commit","folder");--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "apikey_configId_idx" ON "apikey" USING btree ("config_id");--> statement-breakpoint
 CREATE INDEX "apikey_referenceId_idx" ON "apikey" USING btree ("reference_id");--> statement-breakpoint

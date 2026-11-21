@@ -1,0 +1,52 @@
+import { renderMail } from '@/lib/mail-html';
+import { sendMail } from '../mail';
+
+/** Alarms to the operators (F-005-AC4, F-005-AC5): anything verification can't settle on its own. */
+export type AlarmKind = 'runs_disagree' | 'retries_exhausted' | 'runner_refused';
+
+export interface Alarm {
+  kind: AlarmKind;
+  message: string;
+  submissionId?: string;
+}
+
+export interface Alarms {
+  raise(alarm: Alarm): Promise<void>;
+}
+
+export class MemoryAlarms implements Alarms {
+  readonly raised: Alarm[] = [];
+
+  async raise(alarm: Alarm): Promise<void> {
+    this.raised.push(alarm);
+  }
+}
+
+/**
+ * One JSON line on stderr (the host ships container logs to Loki), and a mail
+ * to every address in `ADMIN_EMAILS`. A failing mail never stops verification.
+ */
+export class OperatorAlarms implements Alarms {
+  constructor(
+    private readonly recipients: string[],
+    private readonly siteUrl: string,
+  ) {}
+
+  async raise(alarm: Alarm): Promise<void> {
+    console.error(JSON.stringify({ level: 'alarm', ...alarm }));
+    const mail = renderMail({
+      siteUrl: this.siteUrl,
+      subject: `[proofexchange] verification alarm: ${alarm.kind}`,
+      title: `Verification alarm: ${alarm.kind}`,
+      blocks: [
+        { kind: 'p', text: alarm.message },
+        ...(alarm.submissionId ? [{ kind: 'p' as const, text: `Submission ${alarm.submissionId}` }] : []),
+      ],
+    });
+    for (const to of this.recipients) {
+      await sendMail({ to, ...mail }).catch((error: unknown) => {
+        console.error(JSON.stringify({ level: 'error', msg: 'alarm mail failed', to, error: String(error) }));
+      });
+    }
+  }
+}

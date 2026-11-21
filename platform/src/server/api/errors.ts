@@ -28,7 +28,7 @@ export const API_ERROR_CODES = [
   'session_required',
   'rate_limited',
   'locator_conflict',
-  'submission_decided',
+  'invalid_job',
   'method_not_allowed',
   'internal_error',
 ] as const;

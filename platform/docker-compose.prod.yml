@@ -14,7 +14,8 @@
 # origin/main. The GitHub workflow .github/workflows/deploy.yml calls it.
 #
 # Migrations are their own step, never run at app start (src/db/migrate.ts).
-# The runner (../runner, Rust) and the verification service join later.
+# The verification worker (F-005) is the `verification` profile; the runner
+# (../runner, Rust) is deployed on its own.
 
 name: proofexchange
 
@@ -103,6 +104,21 @@ services:
       target: tools
     image: proofexchange-tools
     profiles: [tools]
+    env_file: .env.production
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # F-005: sends submissions to the runner, pays for runs, records verdicts and
+  # resolves markets. One instance (it holds an advisory lock). Off until the
+  # runner is deployed: `--profile verification up -d verification`, with
+  # RUNNER_URL, RUNNER_API_KEY and VERIFICATION_BUDGET_CENTS in .env.production.
+  verification:
+    image: proofexchange-tools
+    profiles: [verification]
+    command: ['npm', 'run', 'verification']
+    restart: unless-stopped
+    logging: *logging
     env_file: .env.production
     depends_on:
       postgres:

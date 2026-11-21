@@ -30,4 +30,8 @@ dc --profile tools build
 dc up -d --wait postgres
 dc --profile tools run --rm tools   # migrations, their own step
 dc up -d --wait app
+# The verification worker runs only where it was turned on; restart it on the new image.
+if dc --profile verification ps --status running --services | grep -qx verification; then
+  dc --profile verification up -d verification
+fi
 echo "deployed $GIT_COMMIT"

@@ -2,11 +2,13 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   bigserial,
+  check,
   boolean,
   doublePrecision,
   type AnyPgColumn,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -15,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { CurrentRun, RunResult } from '@/lib/runner';
 import { user } from './auth-schema';
 
 /**
@@ -102,8 +105,8 @@ export const challenges = pgTable(
 );
 
 /**
- * A verifier: a verifier locator (git commit plus the container image built
- * from it, pinned by digest). The runner runs the image (F-003). Registered by
+ * A verifier: a verifier locator (git commit, the folder in that repository,
+ * and the container image built from it, pinned by digest). The runner runs the image (F-003). Registered by
  * admins only: the platform builds verifier images itself (F-004).
  */
 export const verifiers = pgTable(
@@ -114,6 +117,8 @@ export const verifiers = pgTable(
     name: text('name').notNull(),
     description: text('description'),
     ...gitCommit(),
+    /** The verifier's folder in that repository, e.g. `verifiers/lean`. */
+    folder: text('folder').notNull(),
     /** `<name>@sha256:<digest>`, never a tag. */
     image: text('image').notNull(),
     createdBy: uuid('created_by').references(() => accounts.id),
@@ -121,7 +126,7 @@ export const verifiers = pgTable(
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
-    uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit),
+    uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),
   ],
 );
 
@@ -296,6 +301,8 @@ export const submissionStatus = pgEnum('submission_status', [
   'passed',
   'rejected',
   'couldnt_finish',
+  /** Can't go on without operators (retries used up, the runner refused); they were alarmed. Not a verdict. */
+  'stalled',
 ]);
 
 /**
@@ -305,9 +312,12 @@ export const submissionStatus = pgEnum('submission_status', [
  * due date it was made by. Public from the start; the locator points at a
  * public repository anyway.
  *
- * The verification service (F-003) claims `queued` rows through the API and
- * reports a verdict with an evidence URL. `passed` and `rejected` are final;
- * after `couldnt_finish` the same locator may be submitted again (F-003-AC8).
+ * Verification (F-005, `server/verification/`) sends `queued` rows to the
+ * runner in order of `created_at`; `verifying` means a run is at the runner.
+ * A first pass goes back to `queued` for its confirming second run, as does a
+ * retry after `infrastructure_error`. `passed` and `rejected` are final and
+ * reused for the same locators; after `couldnt_finish` the same locator may be
+ * submitted again.
  */
 export const submissions = pgTable(
   'submissions',
@@ -328,20 +338,29 @@ export const submissions = pgTable(
     /** A stable reason code from the verifier or runner, such as `disallowed_axiom`. */
     reason: text('reason'),
     message: text('message'),
-    /** The verdict's permanent evidence page (F-003, "Evidence"). */
+    /** The verdict's permanent evidence (F-005-AC6): `GET /api/v1/submissions/{id}/evidence`. */
     evidenceUrl: text('evidence_url'),
     /** The submission time that counts against a market's due date. */
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
-    claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }),
+    /** Runs sent to the runner so far: first, second and retries. Numbers the idempotency keys. */
+    attempts: integer('attempts').notNull().default(0),
+    /** `infrastructure_error`s so far; past 3 the submission stalls (F-005-AC4). */
+    infraFailures: integer('infra_failures').notNull().default(0),
+    /** The run at the runner, stored before it is sent, so a restart sends the same key (F-005-AC7). */
+    currentRun: jsonb('current_run').$type<CurrentRun>(),
+    /** The first run's result once it passed, waiting for the confirming second run (F-005-AC5). */
+    firstRun: jsonb('first_run').$type<RunResult>(),
+    /** Why it stalled: `retries_exhausted` or `runner_refused`. */
+    stalledReason: text('stalled_reason'),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }),
   },
   (t) => [
     index('submissions_pair_created_idx').on(t.challengeId, t.verifierId, t.createdAt),
     index('submissions_queue_idx')
-      .on(t.createdAt)
-      .where(sql`status = 'queued'`),
+      .on(t.createdAt, t.id)
+      .where(sql`status in ('queued', 'verifying')`),
     index('submissions_account_id_idx').on(t.accountId),
     // One live submission per locator and pair; a `couldnt_finish` one may be retried.
     uniqueIndex('submissions_locator_key')
@@ -420,6 +439,38 @@ export const commentMentions = pgTable(
     primaryKey({ columns: [t.commentId, t.accountId] }),
     index('comment_mentions_account_id_idx').on(t.accountId, t.commentId),
   ],
+);
+
+/**
+ * The evidence of every verdict (F-005-AC6): the verdict and the runner's
+ * result of every run (logs, hashes, versions, re-run command). Written once,
+ * never changed; served at `GET /api/v1/submissions/{id}/evidence`.
+ */
+export const verificationEvidence = pgTable('verification_evidence', {
+  submissionId: uuid('submission_id')
+    .primaryKey()
+    .references(() => submissions.id),
+  verdict: text('verdict').notNull(),
+  reason: text('reason').notNull(),
+  message: text('message').notNull(),
+  runs: jsonb('runs').$type<RunResult[]>().notNull(),
+  decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
+
+/**
+ * What runs cost per budget month (F-005-AC3), in cents: reserved plus spent.
+ * One row per UTC month, changed only by single conditional updates, so the
+ * limit holds across restarts and concurrent workers. Real money for machines,
+ * not play money: no link to the ledger (AGENTS.md invariant 5).
+ */
+export const verificationBudget = pgTable(
+  'verification_budget',
+  {
+    /** `YYYY-MM`, UTC. */
+    month: text('month').primaryKey(),
+    usedCents: bigint('used_cents', { mode: 'number' }).notNull().default(0),
+  },
+  (t) => [check('verification_budget_used_cents', sql`${t.usedCents} >= 0`)],
 );
 
 /** Per-credential token buckets for the API rate limit. Bookkeeping, no foreign keys. */

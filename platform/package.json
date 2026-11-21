@@ -16,11 +16,12 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "token:mint": "tsx scripts/mint-token.ts",
-    "runner": "tsx runner/runner.ts"
+    "verification": "tsx src/server/verification/main.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",
     "@better-auth/api-key": "^1.7.21",
+    "ajv": "^8.20.0",
     "better-auth": "^1.7.21",
     "drizzle-orm": "^0.45.3",
     "katex": "^0.18.10",
