@@ -52,11 +52,16 @@ fn f003_both_steps_have_the_memory_limit_without_swap() {
 }
 
 #[test]
-fn f003_only_check_runs_without_network_and_reads_work_read_only() {
-    let check = args(Step::Check);
-    assert_eq!(value_after(&check, "--network"), Some("none".into()));
-    assert!(check.contains(&"/work:/work:ro".to_owned()));
-    assert!(!args(Step::Prepare).contains(&"--network".to_owned()));
+fn f003_both_steps_run_without_network_and_check_reads_work_read_only() {
+    for step in [Step::Prepare, Step::Check] {
+        assert_eq!(
+            value_after(&args(step), "--network"),
+            Some("none".into()),
+            "{step:?}"
+        );
+    }
+    assert!(args(Step::Check).contains(&"/work:/work:ro".to_owned()));
+    assert!(args(Step::Prepare).contains(&"/work:/work".to_owned()));
 }
 
 /// The jail permissions are only added when asked for (AWS, re-run script), never by default.

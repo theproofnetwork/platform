@@ -1,7 +1,9 @@
 #!/bin/sh
-# prepare: copies the job into /work (a real verifier fetches the sources here) and, if
-#          /out is mounted, writes /out/sources.json with the locators' own hashes
-#          (module Tampered: a wrong submission hash; module NoSources: no file).
+# prepare: needs /in/Challenge.lean and the snapshot /in/submission.bundle (exits 2
+#          without them), copies the job into /work (a real verifier unpacks the
+#          snapshot and builds the challenge package here) and writes /out/sources.json with the locators' own hashes
+#          (module Tampered: a wrong submission hash; module NoSources: no file;
+#          module PrepareNetProbe: notes in /work whether the network was reachable).
 # check:   decides by the submission module name, which is the last "module" in job.json:
 #   Pass, Reject, Crash, NoVerdict, Garbage, Sleep, NetProbe (passes only if the network is unreachable).
 #   Hostile ones (pen-test 2026-11-21, Opus): StaleVerdict (prepare writes a passing verdict,
@@ -10,7 +12,13 @@
 set -eu
 case "${1:-}" in
   prepare)
+    for f in Challenge.lean submission.bundle; do
+      [ -f "/in/$f" ] || { echo "no /in/$f" >&2; exit 2; }
+    done
     cp /in/job.json /work/job.json
+    if grep -q '"module":"PrepareNetProbe"' /in/job.json && wget -q -T 3 -O /dev/null http://1.1.1.1 2>/dev/null; then
+      touch /work/prepare-had-network
+    fi
     module=$(sed -n 's/.*"module":"\([^"]*\)"}}$/\1/p' /in/job.json)
     if [ -d /out ] && [ "$module" != NoSources ]; then
       # The first sha256 in job.json is the challenge's, the second the submission's.
@@ -53,6 +61,12 @@ case "${1:-}" in
           verdict rejected metadata_reachable "the metadata address was reachable"
         else
           verdict passed ok "metadata address unreachable"
+        fi ;;
+      PrepareNetProbe)
+        if [ -e /work/prepare-had-network ]; then
+          verdict rejected network_reachable "prepare could reach the network"
+        else
+          verdict passed ok "no network in prepare"
         fi ;;
       NetProbe)
         if wget -q -T 3 -O /dev/null http://1.1.1.1 2>/dev/null; then

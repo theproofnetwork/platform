@@ -68,6 +68,23 @@ pub struct StepOutput {
     pub logs: BTreeMap<String, String>,
 }
 
+/// Input file names are fixed by the runner (`Challenge.lean`, `submission.bundle`); this guards the
+/// adapters anyway.
+pub fn check_input_name(name: &str) -> Result<(), InfrastructureError> {
+    let plain = !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
+    if plain {
+        Ok(())
+    } else {
+        Err(InfrastructureError(format!(
+            "not a plain input file name: {name:?}"
+        )))
+    }
+}
+
 /// A failure on our side: a machine didn't start, a connection dropped.
 /// Never reported as the prover's verdict (F-003).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -77,6 +94,14 @@ pub struct InfrastructureError(pub String);
 /// One fresh machine, used for exactly one run and then destroyed.
 pub trait Machine: Send {
     fn id(&self) -> &str;
+
+    /// Puts a file into the machine's `/in` (the snapshots), before `prepare`. `name`
+    /// is a plain file name chosen by the runner, never by a user.
+    fn put_input(
+        &mut self,
+        name: &str,
+        content: &[u8],
+    ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
 
     /// Runs one verifier step. `timeout` is what's left of the run's time limit.
     fn run_step(

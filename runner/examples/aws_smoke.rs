@@ -21,10 +21,13 @@ use std::time::Duration;
 use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider};
 use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::ssh::OpenSsh;
-use proofexchange_runner::contract::Job;
+use proofexchange_runner::contract::{Job, sha256_hex};
 use proofexchange_runner::machines::MachineProvider;
 use proofexchange_runner::run::{RunOptions, run_once};
+use proofexchange_runner::snapshots::SnapshotStore;
 use serde_json::json;
+
+const CHALLENGE: &str = "theorem Challenge.main : True := trivial\n";
 
 fn main() -> Result<(), String> {
     load_env_file(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"))?;
@@ -55,12 +58,8 @@ async fn smoke() -> Result<(), String> {
     let my_ip = own_public_ip().await?;
     let mut config = discover_config(&ec2, format!("{my_ip}/32")).await?;
     eprintln!(
-        "vpc {}, subnet {}, ami {}, ssh from {}, {} git ranges",
-        config.vpc_id,
-        config.subnet_id,
-        config.image_id,
-        config.ssh_ingress_cidr,
-        config.prepare_egress_cidrs.len()
+        "vpc {}, subnet {}, ami {}, ssh from {}",
+        config.vpc_id, config.subnet_id, config.image_id, config.ssh_ingress_cidr
     );
     let alpine = image_digest("alpine:3.22")?;
     config.boot_timeout = Duration::from_secs(900);
@@ -72,7 +71,11 @@ async fn smoke() -> Result<(), String> {
     let provider = AwsProvider::new(ec2, OpenSsh, config).map_err(|e| e.to_string())?;
 
     let started = std::time::Instant::now();
-    let outcome = run_once(&job(&alpine), &provider, &RunOptions::default()).await;
+    // A dummy snapshot: alpine doesn't read it; this checks that inputs reach /in.
+    let job = job(&alpine);
+    let snapshots = SnapshotStore::memory();
+    snapshots.insert(&job.submission.snapshot.sha256, b"submission".to_vec());
+    let outcome = run_once(&job, &provider, &snapshots, &RunOptions::default()).await;
     eprintln!("run took {:?}", started.elapsed());
     match &outcome {
         Ok(r) => eprintln!(
@@ -121,8 +124,8 @@ fn image_digest(image: &str) -> Result<String, String> {
 
 fn job(image: &str) -> Job {
     serde_json::from_value(json!({
-        "challenge": { "git": { "repoUrl": "https://github.com/example/challenge", "commit": "a".repeat(40), "sha256": "1".repeat(64) }, "module": "Challenge", "theorem": "Challenge.main" },
-        "submission": { "git": { "repoUrl": "https://github.com/example/solution", "commit": "b".repeat(40), "sha256": "2".repeat(64) }, "module": "Solution" },
+        "challenge": { "file": { "content": CHALLENGE, "sha256": sha256_hex(CHALLENGE.as_bytes()) }, "theorem": "Challenge.main" },
+        "submission": { "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64) }, "module": "Solution" },
         "verifier": { "git": { "repoUrl": "https://github.com/theproofnetwork/proofexchange.org", "commit": "c".repeat(40), "sha256": "3".repeat(64) }, "folder": "verifiers/fake", "image": image }
     }))
     .expect("valid smoke job")

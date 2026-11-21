@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{job, pinned, verdict};
+use common::{job, pinned, snapshots, verdict};
 use http_body_util::BodyExt;
 use proofexchange_runner::adapters::fake::{FakeBehavior, FakeProvider};
 use proofexchange_runner::api::router;
@@ -26,6 +26,7 @@ async fn app(provider: FakeProvider, max_concurrent_runs: usize) -> (Router, Fak
     let store = Store::open("sqlite::memory:").await.unwrap();
     let config = ServiceConfig {
         max_concurrent_runs,
+        snapshots: snapshots(&job("Solution", &pinned())),
         ..Default::default()
     };
     let service = RunnerService::new(provider.clone(), store, config).unwrap();

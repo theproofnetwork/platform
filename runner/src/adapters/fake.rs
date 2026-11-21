@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::contract::{JobFile, PinnedImage, VerdictFile};
+use crate::contract::{CHALLENGE_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile};
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
 };
@@ -44,6 +44,8 @@ struct State {
     created: Vec<String>,
     live: HashSet<String>,
     calls: Vec<StepCall>,
+    /// (machine id, file name, content) of every `put_input`.
+    inputs: Vec<(String, String, Vec<u8>)>,
     fail_destroy: HashSet<String>,
     /// The most machines that were alive at the same time (F-003-AC12).
     peak_live: usize,
@@ -104,6 +106,11 @@ impl FakeProvider {
 
     pub fn calls(&self) -> Vec<StepCall> {
         self.state.lock().unwrap().calls.clone()
+    }
+
+    /// Every file put into a machine's `/in`: (machine id, name, content).
+    pub fn inputs(&self) -> Vec<(String, String, Vec<u8>)> {
+        self.state.lock().unwrap().inputs.clone()
     }
 }
 
@@ -184,6 +191,15 @@ impl Machine for FakeMachine {
         &self.id
     }
 
+    async fn put_input(&mut self, name: &str, content: &[u8]) -> Result<(), InfrastructureError> {
+        self.state.lock().unwrap().inputs.push((
+            self.id.clone(),
+            name.to_owned(),
+            content.to_vec(),
+        ));
+        Ok(())
+    }
+
     async fn run_step(
         &mut self,
         step: Step,
@@ -232,17 +248,27 @@ impl Machine for FakeMachine {
         );
         match step {
             Step::Prepare => {
-                if !matches!(self.behavior, FakeBehavior::NoSources) {
+                // Like a real verifier: no sources without the challenge file and the snapshot in /in.
+                let has = |name: &str| {
+                    self.state
+                        .lock()
+                        .unwrap()
+                        .inputs
+                        .iter()
+                        .any(|(m, n, _)| *m == self.id && n == name)
+                };
+                let snapshots_delivered = has(CHALLENGE_FILE) && has(SUBMISSION_BUNDLE);
+                if snapshots_delivered && !matches!(self.behavior, FakeBehavior::NoSources) {
                     let job: JobFile =
                         serde_json::from_str(job_json).expect("the runner writes valid job files");
                     let submission = if matches!(self.behavior, FakeBehavior::Tampered) {
                         "f".repeat(64)
                     } else {
-                        job.submission.git.sha256.to_string()
+                        job.submission.snapshot.sha256.to_string()
                     };
                     self.output.sources_json = Some(format!(
                         r#"{{"challenge":"{}","submission":"{}"}}"#,
-                        job.challenge.git.sha256, submission
+                        job.challenge.sha256, submission
                     ));
                 }
                 Ok(ok)

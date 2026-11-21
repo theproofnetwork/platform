@@ -29,7 +29,7 @@ pub trait RemoteShell: Send + Sync {
         &self,
         target: &SshTarget,
         command: &str,
-        stdin: Option<&str>,
+        stdin: Option<&[u8]>,
         timeout: Option<Duration>,
     ) -> impl Future<Output = Result<ShellResult, String>> + Send;
 
@@ -70,7 +70,7 @@ impl RemoteShell for OpenSsh {
         &self,
         target: &SshTarget,
         command: &str,
-        stdin: Option<&str>,
+        stdin: Option<&[u8]>,
         timeout: Option<Duration>,
     ) -> Result<ShellResult, String> {
         let mut child = Command::new("ssh")
@@ -103,7 +103,7 @@ impl RemoteShell for OpenSsh {
             .spawn()
             .map_err(|e| format!("could not start ssh: {e}"))?;
         if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            pipe.write_all(input.as_bytes())
+            pipe.write_all(input)
                 .await
                 .map_err(|e| format!("ssh stdin: {e}"))?;
         }

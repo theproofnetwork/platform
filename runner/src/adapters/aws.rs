@@ -23,7 +23,7 @@ use crate::docker_commands::{
 };
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, MachineSize, Step, StepOutput,
-    StepResult,
+    StepResult, check_input_name,
 };
 use crate::output::{self, MAX_FILE_BYTES, READ_TIMEOUT};
 
@@ -32,17 +32,9 @@ use super::ssh::{RemoteShell, SshTarget, shell_join, shell_quote};
 /// The tag every runner instance and security group carries; its value is the machine id.
 pub const TAG: &str = "proofexchange-runner";
 
-/// AWS's default quotas: outgoing rules per security group, and groups per instance.
-/// Each git range is one rule, and GitHub alone has about 100, so the `prepare` ranges
-/// are spread over extra groups that only have rules while `prepare` runs.
-pub const RULES_PER_GROUP: usize = 60;
-pub const GROUPS_PER_INSTANCE: usize = 5;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Egress {
     All,
-    /// HTTPS (port 443) to these CIDR ranges only.
-    HttpsTo(Vec<String>),
     Nothing,
 }
 
@@ -52,7 +44,7 @@ pub struct InstanceSpec {
     pub image_id: String,
     pub instance_type: String,
     pub subnet_id: String,
-    /// The machine's own groups: the first for SSH and boot, the others for `prepare`.
+    /// The machine's own security group(s).
     pub security_group_ids: Vec<String>,
     pub root_device: String,
     pub disk_gb: u32,
@@ -127,8 +119,6 @@ pub struct AwsConfig {
     pub ssh_user: String,
     /// Where the runner connects from; the only allowed incoming traffic.
     pub ssh_ingress_cidr: String,
-    /// The git hosts' (and nothing else's) ranges, for `prepare`.
-    pub prepare_egress_cidrs: Vec<String>,
     pub boot_timeout: Duration,
     /// The EC2 type and the machine it gives each run.
     pub instance: AwsInstance,
@@ -174,7 +164,6 @@ impl AwsConfig {
         vpc_id: String,
         subnet_id: String,
         ssh_ingress_cidr: String,
-        prepare_egress_cidrs: Vec<String>,
     ) -> Self {
         Self {
             image_id,
@@ -183,7 +172,6 @@ impl AwsConfig {
             root_device: "/dev/sda1".into(),
             ssh_user: "ubuntu".into(),
             ssh_ingress_cidr,
-            prepare_egress_cidrs,
             boot_timeout: Duration::from_secs(600),
             instance: AwsInstance::STANDARD,
         }
@@ -217,13 +205,6 @@ impl<E: Ec2Api, S: RemoteShell> Clone for AwsProvider<E, S> {
 
 impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
     pub fn new(ec2: E, shell: S, config: AwsConfig) -> std::io::Result<Self> {
-        let groups = 1 + prepare_chunks(&config.prepare_egress_cidrs).len();
-        if groups > GROUPS_PER_INSTANCE {
-            return Err(std::io::Error::other(format!(
-                "{} prepare ranges need {groups} security groups; AWS allows {GROUPS_PER_INSTANCE} per instance",
-                config.prepare_egress_cidrs.len()
-            )));
-        }
         Ok(Self {
             ec2: Arc::new(ec2),
             shell: Arc::new(shell),
@@ -292,31 +273,19 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .await
             .map_err(InfrastructureError)?;
 
-        // The main group: SSH in, everything out while booting. The prepare groups
-        // start without rules and only get them while `prepare` runs.
+        // The machine's own group: SSH in from the runner, everything out while it
+        // boots and pulls the verifier image; nothing out once a step runs.
         let mut groups = Vec::new();
-        let chunks = prepare_chunks(&self.config.prepare_egress_cidrs).len();
         let firewall = async {
-            for i in 0..=chunks {
-                let name = match i {
-                    0 => format!("{machine_id}-main"),
-                    i => format!("{machine_id}-git-{i}"),
-                };
-                let group = self
-                    .ec2
-                    .create_security_group(&machine_id, &name, &self.config.vpc_id)
-                    .await?;
-                groups.push(group.clone());
-                if i == 0 {
-                    self.ec2
-                        .allow_ssh_from(&group, &self.config.ssh_ingress_cidr)
-                        .await?;
-                    self.ec2.set_egress(&group, &Egress::All).await?;
-                } else {
-                    self.ec2.set_egress(&group, &Egress::Nothing).await?;
-                }
-            }
-            Ok::<_, String>(())
+            let group = self
+                .ec2
+                .create_security_group(&machine_id, &machine_id, &self.config.vpc_id)
+                .await?;
+            groups.push(group.clone());
+            self.ec2
+                .allow_ssh_from(&group, &self.config.ssh_ingress_cidr)
+                .await?;
+            self.ec2.set_egress(&group, &Egress::All).await
         };
         if let Err(e) = firewall.await {
             return Err(self.abandon(&machine_id, None, &groups, e).await);
@@ -423,7 +392,6 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             groups,
             ec2: Arc::clone(&self.ec2),
             shell: Arc::clone(&self.shell),
-            prepare_egress: prepare_chunks(&self.config.prepare_egress_cidrs),
             size: self.config.instance.size,
             runner_logs: BTreeMap::new(),
         })
@@ -516,11 +484,9 @@ type ShellOk = super::ssh::ShellResult;
 pub struct AwsMachine<E: Ec2Api, S: RemoteShell> {
     id: String,
     target: SshTarget,
-    /// The main group first, then one group per chunk of `prepare_egress`.
     groups: Vec<String>,
     ec2: Arc<E>,
     shell: Arc<S>,
-    prepare_egress: Vec<Vec<String>>,
     size: MachineSize,
     runner_logs: BTreeMap<String, String>,
 }
@@ -528,17 +494,6 @@ pub struct AwsMachine<E: Ec2Api, S: RemoteShell> {
 /// Drops container traffic to link-local addresses (metadata service). Docker's
 /// DOCKER-USER chain is evaluated before its own rules for container traffic.
 pub const BLOCK_LINK_LOCAL: &str = "sudo iptables -I DOCKER-USER -d 169.254.0.0/16 -j DROP";
-
-/// The `prepare` ranges, without duplicates, in chunks that fit one security group each.
-fn prepare_chunks(cidrs: &[String]) -> Vec<Vec<String>> {
-    let mut unique = cidrs.to_vec();
-    unique.sort();
-    unique.dedup();
-    unique
-        .chunks(RULES_PER_GROUP)
-        .map(<[String]>::to_vec)
-        .collect()
-}
 
 /// Pulling the verifier image, before `prepare`'s time limit starts.
 const PULL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -557,7 +512,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
     async fn sh(
         &self,
         command: &str,
-        stdin: Option<&str>,
+        stdin: Option<&[u8]>,
         timeout: Option<Duration>,
     ) -> Result<ShellOk, InfrastructureError> {
         self.shell
@@ -579,6 +534,25 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
         &self.id
     }
 
+    async fn put_input(&mut self, name: &str, content: &[u8]) -> Result<(), InfrastructureError> {
+        check_input_name(name)?;
+        let command = format!(
+            "mkdir -p {0} && cat > {0}/{1}",
+            shell_quote(&self.dir("in")),
+            shell_quote(name)
+        );
+        let written = self
+            .sh(&command, Some(content), Some(Duration::from_secs(600)))
+            .await?;
+        if written.exit_code != Some(0) {
+            return Err(InfrastructureError(format!(
+                "could not put {name} on the machine: {}",
+                written.output.trim()
+            )));
+        }
+        Ok(())
+    }
+
     async fn run_step(
         &mut self,
         step: Step,
@@ -592,7 +566,7 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
                 "mkdir -p {0}/in {0}/work {0}/out/prepare/logs {0}/out/check/logs && cat > {0}/in/job.json",
                 shell_quote(&self.dir(""))
             );
-            self.sh(&mkdir, Some(job_json), None).await?;
+            self.sh(&mkdir, Some(job_json.as_bytes()), None).await?;
             // Still in the boot phase: the verifier image may come from a registry.
             let pull = self
                 .sh(
@@ -607,18 +581,8 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
                     pull.output.trim()
                 )));
             }
-            // Close the main group, then open each prepare group for its git ranges.
-            self.ec2
-                .set_egress(&self.groups[0], &Egress::Nothing)
-                .await
-                .map_err(InfrastructureError)?;
-            for (group, ranges) in self.groups[1..].iter().zip(&self.prepare_egress) {
-                self.ec2
-                    .set_egress(group, &Egress::HttpsTo(ranges.clone()))
-                    .await
-                    .map_err(InfrastructureError)?;
-            }
-        } else {
+            // From here on nothing leaves the machine: both steps run without network
+            // (and their containers with --network none on top).
             for group in &self.groups {
                 self.ec2
                     .set_egress(group, &Egress::Nothing)

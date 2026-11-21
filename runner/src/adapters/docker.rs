@@ -20,6 +20,7 @@ use crate::docker_commands::{
 };
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
+    check_input_name,
 };
 use crate::output::{self, MAX_FILE_BYTES, MAX_LOG_FILE_BYTES, READ_TIMEOUT};
 
@@ -199,6 +200,13 @@ pub struct DockerMachine {
 impl Machine for DockerMachine {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    async fn put_input(&mut self, name: &str, content: &[u8]) -> Result<(), InfrastructureError> {
+        check_input_name(name)?;
+        tokio::fs::write(self.dir.join("in").join(name), content)
+            .await
+            .map_err(|e| InfrastructureError(format!("could not write {name}: {e}")))
     }
 
     async fn run_step(

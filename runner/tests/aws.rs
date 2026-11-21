@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{job, pinned};
+use common::{job, pinned, snapshots};
 use proofexchange_runner::adapters::aws::{
     AwsConfig, AwsInstance, AwsProvider, Ec2Api, Egress, InstanceSpec, TaggedGroup, TaggedInstance,
 };
@@ -174,7 +174,7 @@ impl RemoteShell for FakeShell {
         &self,
         _t: &SshTarget,
         command: &str,
-        stdin: Option<&str>,
+        stdin: Option<&[u8]>,
         _timeout: Option<Duration>,
     ) -> Result<ShellResult, String> {
         self.log.lock().unwrap().push(format!("sh {command}"));
@@ -190,13 +190,27 @@ impl RemoteShell for FakeShell {
                 ..Default::default()
             });
         }
+        if (command.contains(".bundle") || command.contains(".lean")) && command.contains("cat >") {
+            let name = command
+                .rsplit('/')
+                .next()
+                .unwrap()
+                .trim_matches('\'')
+                .to_owned();
+            let content = stdin.expect("bundle via stdin").to_vec();
+            self.files.lock().unwrap().insert(
+                format!("input {name}"),
+                String::from_utf8_lossy(&content).into_owned(),
+            );
+            return Ok(ok(""));
+        }
         if command.contains("cat >") {
             let job: serde_json::Value =
-                serde_json::from_str(stdin.expect("job via stdin")).unwrap();
+                serde_json::from_slice(stdin.expect("job via stdin")).unwrap();
             let sources = format!(
                 r#"{{"challenge":"{}","submission":"{}"}}"#,
-                job["challenge"]["git"]["sha256"].as_str().unwrap(),
-                job["submission"]["git"]["sha256"].as_str().unwrap()
+                job["challenge"]["sha256"].as_str().unwrap(),
+                job["submission"]["snapshot"]["sha256"].as_str().unwrap()
             );
             self.files.lock().unwrap().insert("job".into(), sources);
             return Ok(ok(""));
@@ -247,7 +261,6 @@ fn config() -> AwsConfig {
         "vpc-1".into(),
         "subnet-1".into(),
         "198.51.100.1/32".into(),
-        vec!["140.82.112.0/20".into()],
     );
     c.boot_timeout = Duration::from_millis(50);
     c
@@ -265,6 +278,7 @@ async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_che
     let result = run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -281,18 +295,18 @@ async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_che
     assert!(pos("egress sg-1 All") < pos("docker pull"));
     // Link-local (metadata service) is blocked for containers before anything runs (pen-test M3).
     assert!(pos("DOCKER-USER -d 169.254.0.0/16 -j DROP") < pos(" prepare"));
-    // sg-2 is the prepare group: closed from the start, open only for prepare.
-    assert!(pos("egress sg-2 Nothing") < pos("run_instance"));
+    // One group; nothing leaves the machine once the image is pulled, and both steps
+    // run with --network none on top.
+    assert!(!log.iter().any(|l| l.contains("sg-2")), "{log:#?}");
     assert!(pos("docker pull") < pos("egress sg-1 Nothing"));
-    assert!(pos("egress sg-1 Nothing") < pos("egress sg-2 HttpsTo([\"140.82.112.0/20\"])"));
-    assert!(pos("HttpsTo") < pos(" prepare"));
-    let closed_again = log
-        .iter()
-        .rposition(|l| l == "egress sg-2 Nothing")
-        .unwrap();
-    assert!(pos(" prepare") < closed_again && closed_again < pos(" check"));
-    let check = &log[pos(" check")];
-    assert!(check.contains("--network none"), "{check}");
+    assert!(pos("egress sg-1 Nothing") < pos(" prepare"));
+    for step in [" prepare", " check"] {
+        let line = &log[pos(step)];
+        assert!(line.contains("--network none"), "{line}");
+    }
+    // The challenge file and the snapshot reach /in before prepare runs.
+    assert!(pos("Challenge.lean") < pos(" prepare"));
+    assert!(pos("submission.bundle") < pos(" prepare"));
     assert_eq!(result.logs["check/check.log"], "checking");
     // The verifier may build its jails on the run's own VM, in both steps.
     for step in [" prepare", " check"] {
@@ -312,6 +326,7 @@ async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
     run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -349,6 +364,7 @@ async fn f003_ac8_aws_after_a_run_the_instance_and_its_firewall_are_gone() {
     run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -366,6 +382,7 @@ async fn f003_ac5_aws_a_failed_start_cleans_up_and_is_an_infrastructure_error() 
     let error = run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -387,6 +404,7 @@ async fn f003_ac5_aws_a_machine_that_never_gets_ready_is_terminated() {
     let error = run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -406,6 +424,7 @@ async fn f003_ac5_aws_a_dropped_connection_mid_run_is_an_infrastructure_error_an
     let error = run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -421,6 +440,7 @@ async fn f003_aws_the_job_goes_through_stdin_never_the_command_line() {
     run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
@@ -477,44 +497,6 @@ fn f003_aws_cost_is_per_second_with_a_one_minute_minimum() {
     );
 }
 
-/// GitHub alone has about 100 git ranges; a security group allows 60 rules. The ranges
-/// are spread over several prepare groups, all attached to the instance and deleted after.
-#[tokio::test]
-async fn f003_aws_many_git_ranges_are_spread_over_several_groups() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
-    let mut c = config();
-    c.prepare_egress_cidrs = (0..109).map(|i| format!("10.0.{i}.0/24")).collect();
-    let provider = AwsProvider::new(ec2.clone(), FakeShell::new(&log), c).unwrap();
-    run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &RunOptions::default(),
-    )
-    .await
-    .unwrap();
-    let spec = ec2.state.lock().unwrap().specs[0].clone();
-    assert_eq!(spec.security_group_ids, vec!["sg-1", "sg-2", "sg-3"]);
-    let log = log.lock().unwrap().clone();
-    let opened: Vec<usize> = log
-        .iter()
-        .filter(|l| l.contains("HttpsTo"))
-        .map(|l| l.matches("/24").count())
-        .collect();
-    assert_eq!(opened, vec![60, 49]);
-    assert!(ec2.state.lock().unwrap().groups.is_empty());
-}
-
-#[test]
-fn f003_aws_refuses_more_ranges_than_its_groups_can_hold() {
-    let log: Log = Arc::default();
-    let mut c = config();
-    c.prepare_egress_cidrs = (0..241)
-        .map(|i| format!("10.{}.{}.0/24", i / 256, i % 256))
-        .collect();
-    assert!(AwsProvider::new(FakeEc2::new(&log), FakeShell::new(&log), c).is_err());
-}
-
 /// The machine size is a setting (for now AWS's free plan): the instance type, its
 /// disk, the containers' limits and /v1/limits all follow it.
 #[tokio::test]
@@ -527,6 +509,7 @@ async fn f003_aws_a_smaller_instance_is_used_and_reported_everywhere() {
     run_once(
         &job("Solution", &pinned()),
         &provider,
+        &snapshots(&job("Solution", &pinned())),
         &RunOptions::default(),
     )
     .await
