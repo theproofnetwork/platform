@@ -4,7 +4,13 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
-## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): running
+## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): Fable done, Opus running
+- **Results:** [2026-11-21-runner-retest-round3.md](2026-11-21-runner-retest-round3.md).
+- **Fable verified:**
+  - the DNS bypass is closed (github.com only);
+  - `/out` is now read safely: no symlinks, named pipes rejected, sizes capped, separate folders per step;
+  - instances terminate themselves.
+- **New residual, from a live proof of concept:** with `JAIL_PERMISSIONS`, the container no longer protects anything behind bwrap. A jail escape would mean root on the VM and a forgeable verdict, contained only by the throwaway VM with no IAM role.
 - **Target:** `main` at `d5b6b17`. It includes the maintainers' runner fixes:
   - `d4deb11`: `/out` treated as untrusted;
   - `e57e40c`: leftover machines can't run forever;
