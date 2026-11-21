@@ -4,7 +4,12 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
-## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): Fable done, Opus running
+## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): done
+- **Opus confirmed** that H1, H2, H4 (AWS), M3, M5, L1, L3 and L4 are fixed, and no attempt got around the `/out` fix.
+- **Opus found:**
+  - **a new medium regression (N1):** the H3 sweep finds machines by name prefix or tag key only, so it destroys other runners' live machines on the same Docker daemon or AWS account;
+  - **SSRF through `lake-manifest.json` dependencies (M1):** these are still fetched from any https host;
+  - **module names with `'`, `!` or `?`** pass the runner but fail leanvfy (M4, partly fixed).
 - **Results:** [2026-11-21-runner-retest-round3.md](2026-11-21-runner-retest-round3.md).
 - **Fable verified:**
   - the DNS bypass is closed (github.com only);
