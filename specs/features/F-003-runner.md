@@ -31,6 +31,26 @@ The runner decides whether a submission proves a market's theorem. It runs the m
   - Runs start in order of submission.
   - A monthly budget caps what runs cost. When it's used up, runs wait in the queue instead of failing.
 
+## Verifier contract
+Every verifier is a container image that follows this contract. The runner relies on nothing else, so any verifier that follows it can be plugged in ([F-004](F-004-lean-verifier.md) is the first).
+- **`prepare`:**
+  - Reads `/in/job.json`, which holds the challenge and submission locators.
+  - Fetches everything it needs into `/work`.
+  - Network access is limited to git hosts.
+- **`check`:**
+  - Runs without network, reading only `/work`.
+  - Writes `/out/verdict.json` and its logs to `/out/logs/`.
+  - Exits with 0 whenever it wrote a verdict, including "rejected".
+- **`/out/verdict.json`:**
+  - `verdict`: `passed`, `rejected` or `couldnt_finish`
+  - `reason`: a stable code from the verifier's published list
+  - `message`: a readable explanation
+  - `hashes`: the hashes of what was checked
+  - `versions`: the tool versions that judged it
+- **The runner's own rules:**
+  - A missing or invalid `verdict.json`, or a crash, counts as `couldnt_finish` with the reason `verifier_error`, never as `rejected`.
+  - Time and memory limits are enforced by the runner, not by the verifier.
+
 ## Acceptance criteria
 - **F-003-AC1:** A known-correct proof passes. Each of these known-wrong proofs is rejected with its reason:
   - one that uses `sorry`
@@ -47,5 +67,6 @@ The runner decides whether a submission proves a market's theorem. It runs the m
 - **F-003-AC9:** A locator whose content no longer matches its hash is reported as tampered, and no run starts.
 - **F-003-AC10:** When the monthly budget is used up, new runs wait in the queue and start once budget is available again.
 - **F-003-AC11:** After a run, its machine no longer exists.
+- **F-003-AC12:** A test verifier that crashes, or writes no or invalid `verdict.json`, gives `couldnt_finish` with the reason `verifier_error`.
 
 

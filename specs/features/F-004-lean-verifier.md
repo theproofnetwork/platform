@@ -26,3 +26,47 @@ The lean verifier should be its own github repo to match how this platform handl
 verification locators.
 
 The allowed axioms are `propext`, `Classical.choice` and `Quot.sound`, as in leanvfy. This is the "allowed list" in [F-003](F-003-runner.md) AC1.
+
+### Interface
+The verifier follows the verifier contract in [F-003](F-003-runner.md#verifier-contract). The interface takes over leanvfy's inputs: repository, commit and module for both challenge and solution, plus the theorem name from the challenge locator.
+
+### What challenges and submissions must look like
+As in leanvfy (see its README, "Usage"):
+- A public git repository at a full commit, with the Lean package at its root.
+- A `lakefile.toml` and a committed `lake-manifest.json`.
+- No `.lake` folder and no build outputs.
+- The challenge declares the theorem with `sorry`. The submission declares the same theorem, with the same full name, together with its proof.
+
+### Versions
+- Each verifier commit fixes exactly one Lean version, the versions of all checkers, and one Mathlib release.
+- Challenge and submission must use that Mathlib release.
+- A market keeps its verifier forever, so a market's Lean and Mathlib versions never change.
+
+### Prebuilt Mathlib
+The image contains that Mathlib release prebuilt, compiled from source while the image is built. Unlike leanvfy, a run doesn't compile Mathlib again. Otherwise Mathlib-heavy proofs wouldn't fit the runner's limits. This is safe because the platform builds the image itself.
+
+### Rejected or couldn't finish
+- **`rejected`** only when the submission is wrong:
+  - `build_failed`: the submission doesn't compile
+  - `statement_mismatch`
+  - `disallowed_axiom`
+  - `kernel_rejected`: a kernel positively declares the proof invalid
+  - `mathlib_mismatch`
+  - `invalid_package`: the submission breaks the rules above
+- **`couldnt_finish`** for everything else:
+  - `timeout`
+  - `out_of_memory`
+  - `kernel_unsupported`: a kernel declines because it doesn't support a feature
+  - `challenge_invalid`
+  - `internal_error`
+
+  A correct proof must never end as `rejected`.
+
+## Acceptance criteria
+- **F-004-AC1:** Every test case from leanvfy's existing test suite gives the same result: hostile cases are rejected, and good ones pass.
+- **F-004-AC2:** For each test case, `verdict.json` is valid against the contract in F-003.
+- **F-004-AC3:** `check` reaches its verdict with `--network none`.
+- **F-004-AC4:** The same inputs twice give the identical verdict and identical hashes.
+- **F-004-AC5:** A correct proof that one kernel declines ends as `couldnt_finish` (`kernel_unsupported`), not as `rejected`.
+- **F-004-AC6:** A submission with a different Mathlib release than the verifier's is rejected with `mathlib_mismatch`.
+- **F-004-AC7:** A Mathlib-heavy test case finishes within the runner's limits, thanks to the prebuilt Mathlib.
