@@ -167,7 +167,8 @@ impl Store {
         outcome: &RunOutcome,
     ) -> Result<(), StoreError> {
         let outcome_json = serde_json::to_string(outcome).expect("an outcome serializes");
-        sqlx::query("UPDATE runs SET status = ?, outcome = ?, updated_at = ? WHERE id = ?")
+        // Only a running run can finish, so an ended run never changes again (pen-test Opus L1).
+        sqlx::query("UPDATE runs SET status = ?, outcome = ?, updated_at = ? WHERE id = ? AND status = 'running'")
             .bind(status.as_str())
             .bind(outcome_json)
             .bind(now_ms())
@@ -179,8 +180,9 @@ impl Store {
 
     /// After a restart, runs that were running have lost their machine: they end as
     /// infrastructure errors, and the platform decides whether to try again.
-    pub async fn fail_interrupted(&self) -> Result<u64, StoreError> {
-        let outcome = serde_json::to_string(&RunOutcome::interrupted()).expect("serializes");
+    pub async fn fail_interrupted(&self, cost_cents: u64) -> Result<u64, StoreError> {
+        let outcome =
+            serde_json::to_string(&RunOutcome::interrupted(cost_cents)).expect("serializes");
         let done = sqlx::query("UPDATE runs SET status = 'infrastructure_error', outcome = ?, updated_at = ? WHERE status = 'running'")
             .bind(outcome)
             .bind(now_ms())

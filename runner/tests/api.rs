@@ -16,7 +16,7 @@ use proofexchange_runner::contract::Verdict;
 use proofexchange_runner::machines::{Isolation, MachineProvider, Step};
 use proofexchange_runner::schemas::published;
 use proofexchange_runner::service::{RunnerService, ServiceConfig};
-use proofexchange_runner::store::Store;
+use proofexchange_runner::store::{Inserted, Store};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -315,4 +315,49 @@ fn f003_ac13_the_openapi_description_references_the_published_shapes() {
             "{schema} missing"
         );
     }
+}
+
+/// Pen-test Opus H3: a machine whose destroy failed is swept while no run is active.
+#[tokio::test]
+async fn f003_ac8_leftover_machines_are_swept_periodically_while_idle() {
+    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let config = ServiceConfig {
+        sweep_interval: Duration::from_millis(50),
+        ..Default::default()
+    };
+    let store = Store::open("sqlite::memory:").await.unwrap();
+    let service = RunnerService::new(provider.clone(), store, config).unwrap();
+    service.start().await.unwrap();
+    let leftover = provider.create().await.unwrap();
+    drop(leftover);
+    for _ in 0..100 {
+        if provider.list_machines().await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the leftover machine was never swept");
+}
+
+/// Pen-test Opus H3: a run interrupted by a restart reports the most it can have
+/// cost, not 0, since its machine ran for an unknown time.
+#[tokio::test]
+async fn f003_ac8_an_interrupted_run_reports_the_maximum_cost() {
+    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let store = Store::open("sqlite::memory:").await.unwrap();
+    let Inserted::New(record) = store
+        .insert("k", &job("Solution", &pinned()))
+        .await
+        .unwrap()
+    else {
+        panic!("new run expected");
+    };
+    store.start_next().await.unwrap().unwrap();
+    let config = ServiceConfig::default();
+    let max = provider.max_cost_cents(config.run.time_limit);
+    let service = RunnerService::new(provider, store, config).unwrap();
+    service.start().await.unwrap();
+    let view = serde_json::to_value(service.get(&record.id).await.unwrap().unwrap()).unwrap();
+    assert_eq!(view["status"], "infrastructure_error");
+    assert_eq!(view["error"]["costCents"].as_u64().unwrap(), max);
 }

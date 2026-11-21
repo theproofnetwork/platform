@@ -319,6 +319,11 @@ async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
     )
     .unwrap();
     assert!(user_data.contains("ssh-ed25519 AAAATEST") && user_data.contains("docker.io"));
+    // Its own deadline (pen-test Opus H3): 6 h + 20 min teardown (+ 50 ms boot), in whole minutes.
+    assert!(
+        user_data.contains("bootcmd:\n  - [shutdown, -P, \"+380\"]"),
+        "{user_data}"
+    );
 }
 
 #[tokio::test]
