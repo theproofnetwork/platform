@@ -4,3 +4,4 @@ ai-notes/drafts/
 node_modules/
 .env
 .env.*
+.claude
