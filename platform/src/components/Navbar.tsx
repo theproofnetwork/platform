@@ -11,7 +11,7 @@ export async function Navbar() {
   const viewer = await viewerFromHeaders(await headers());
   return (
     <header>
-      <nav className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+      <nav className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-5 sm:px-6 sm:py-7">
         <Link href="/" aria-label="proofexchange home" className="shrink-0">
           <Logo className="block h-5 w-auto sm:h-7" />
         </Link>

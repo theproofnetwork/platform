@@ -150,9 +150,15 @@ export function Comments({
       {viewer.signedIn ? (
         <CommentForm marketId={marketId} you={you} handles={handles} onPosted={() => void refresh()} />
       ) : (
-        <Fine as="div">
-          <SignInLink className="underline">Sign in</SignInLink> to comment.
-        </Fine>
+        <div className="mt-3 mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border border-rule px-4 py-3">
+          <div>
+            <div className="font-semibold">Join the discussion</div>
+            <div className="text-sm text-muted">Sign in with your institutional email to comment, reply and trade.</div>
+          </div>
+          <Button asChild variant="outline" size="md">
+            <SignInLink>Sign in to comment</SignInLink>
+          </Button>
+        </div>
       )}
 
       {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}

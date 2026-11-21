@@ -283,6 +283,7 @@ export const Tape = z
 export const TapeQuery = z.object({
   after: z.string().max(512).optional().meta({ description: 'A previous page’s `nextCursor`.' }),
   limit: z.coerce.number().int().min(1).max(500).default(200),
+  order: z.enum(['asc', 'desc']).default('asc').meta({ description: '`asc`: oldest first; `desc`: newest first.' }),
 });
 
 // ---------------------------------------------------------------------------
