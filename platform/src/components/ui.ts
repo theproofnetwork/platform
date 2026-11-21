@@ -31,12 +31,14 @@ export const ui = {
     return v > 0n ? 'text-up' : v < 0n ? 'text-down' : 'text-ink';
   },
   note: (ok: boolean) => `mt-2 text-[13px] ${ok ? 'text-up' : 'text-down'}`,
+  input:
+    'mb-2 w-full border border-rule-strong bg-white p-[7px] font-sans text-[15px] leading-[normal] text-ink narrow:text-base',
   linkBtn: 'cursor-pointer text-accent hover:underline disabled:cursor-default disabled:opacity-50',
-  /** `inline`: sized to its label. `fill`: a background class in place of ink. */
-  btn: ({ inline = false, fill = '' } = {}) =>
+  /** `inline`: sized to its label. `fill`: a background class in place of ink. `ghost`: the quieter second choice. */
+  btn: ({ inline = false, fill = '', ghost = false } = {}) =>
     `mt-2 block cursor-pointer text-center font-sans text-sm leading-[normal] font-semibold hover:no-underline disabled:cursor-default disabled:opacity-50 ${
-      fill || 'bg-ink'
-    } text-white ${inline ? 'px-4 py-1.5' : 'w-full p-2'}`,
+      ghost ? 'bg-rule-soft text-ink' : `${fill || 'bg-ink'} text-white`
+    } ${inline ? 'px-4 py-1.5' : 'w-full p-2'}`,
 };
 
 /** The two outcomes' colours: YES green, NO red, as text, a pressed segment, and a buy button. */

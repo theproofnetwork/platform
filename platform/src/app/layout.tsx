@@ -1,7 +1,10 @@
 import type { Metadata } from 'next';
 import { connection } from 'next/server';
 import { Analytics } from '@/components/Analytics';
+import { ConfirmBanner } from '@/components/ConfirmBanner';
 import { Navbar } from '@/components/Navbar';
+import { viewerFromHeaders } from '@/server/auth';
+import { headers } from 'next/headers';
 import 'katex/dist/katex.min.css';
 import './globals.css';
 
@@ -29,9 +32,11 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // Render per request, so the env above is read at runtime, not baked in at build.
   await connection();
   const tracker = analytics();
+  const signedIn = (await viewerFromHeaders(await headers())) !== null;
   return (
     <html lang="en">
       <body>
+        <ConfirmBanner signedIn={signedIn} />
         <Navbar />
         <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">{children}</div>
         {tracker && <Analytics {...tracker} />}

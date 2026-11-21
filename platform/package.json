@@ -17,7 +17,9 @@
     "format:check": "prettier --check .",
     "token:mint": "tsx scripts/mint-token.ts",
     "verification": "tsx src/server/verification/main.ts",
-    "db:seed": "tsx scripts/seed.ts"
+    "db:seed": "tsx scripts/seed.ts",
+    "users:prune": "tsx scripts/prune-unconfirmed-users.ts",
+    "institutions:build": "NODE_OPTIONS=--max-old-space-size=4096 tsx scripts/build-institution-domains.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",
@@ -25,6 +27,7 @@
     "ajv": "^8.20.0",
     "better-auth": "^1.7.21",
     "drizzle-orm": "^0.45.3",
+    "input-otp": "^1.5.0",
     "katex": "^0.18.10",
     "next": "16.4.6",
     "pg": "^8.23.0",

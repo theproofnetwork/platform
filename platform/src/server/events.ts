@@ -24,7 +24,9 @@ export type EventKind =
   | 'submission.created'
   | 'submission.decided'
   | 'comment.posted'
-  | 'comment.mention_mailed';
+  | 'comment.mention_mailed'
+  | 'onboarding.started'
+  | 'token.minted';
 
 export function log(kind: EventKind, refs: { accountId?: string | null; marketId?: string | null } = {}): void {
   getPool()

@@ -1,0 +1,45 @@
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { getDb } from '@/db';
+import { user } from '@/db/auth-schema';
+import { accounts, type Account } from '@/db/schema';
+import { ensureAccountForUser } from '@/server/accounts';
+import { getAuth } from '@/server/better-auth';
+import type { Db } from '@/server/ledger';
+
+/**
+ * The seed's two people for testing: a plain trader and an admin. They are
+ * ordinary accounts with a password, signed in at `/sign-in` like anyone
+ * else; the admin is an admin because `.env.example` lists its address in
+ * `ADMIN_EMAILS`. Their addresses are not on the institution allowlist, so
+ * nobody can sign up as them or mail them a link: they exist only in a
+ * database the seed filled.
+ */
+export const SEED_ACCOUNTS = {
+  dev: { email: 'dev@proofexchange.test', name: 'Dev' },
+  admin: { email: 'admin@proofexchange.test', name: 'Admin' },
+} as const;
+
+export type SeedAccountKind = keyof typeof SEED_ACCOUNTS;
+
+/** Creates the account, confirmed, with this password, or resets the password of the existing one. */
+export async function upsertSeedAccount(
+  kind: SeedAccountKind,
+  password: string,
+  database: Db = getDb(),
+): Promise<Account> {
+  const { email, name } = SEED_ACCOUNTS[kind];
+  const ctx = await getAuth().$context;
+  const hash = await ctx.password.hash(password);
+  let [u] = await database.select().from(user).where(eq(user.email, email));
+  if (!u) {
+    // Inserted directly, as a bot's user is: Better Auth's create hook would refuse an address off the allowlist.
+    [u] = await database.insert(user).values({ id: randomUUID(), name, email, emailVerified: true }).returning();
+    await ctx.internalAdapter.linkAccount({ providerId: 'credential', accountId: u.id, userId: u.id, password: hash });
+  } else {
+    await ctx.internalAdapter.updatePassword(u.id, hash);
+  }
+  await ensureAccountForUser({ id: u.id, name: u.name, email: u.email }, database);
+  const [account] = await database.select().from(accounts).where(eq(accounts.userId, u.id));
+  return account;
+}

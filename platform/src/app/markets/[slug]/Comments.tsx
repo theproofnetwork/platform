@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import { SignInLink } from '@/components/SignInLink';
 import { useCallback, useEffect, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
@@ -150,10 +150,7 @@ export function Comments({
         <CommentForm marketId={marketId} you={you} handles={handles} onPosted={() => void refresh()} />
       ) : (
         <div className={ui.fine}>
-          <Link href="/sign-in" className="underline">
-            Sign in
-          </Link>{' '}
-          to comment.
+          <SignInLink className="underline">Sign in</SignInLink> to comment.
         </div>
       )}
 

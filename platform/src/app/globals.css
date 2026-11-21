@@ -19,7 +19,23 @@
   --font-serif: Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-sans: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+
+  /* The caret in a `CodeInput` box. */
+  --animate-caret-blink: caret-blink 1.2s ease-out infinite;
+  @keyframes caret-blink {
+    0%,
+    70%,
+    100% {
+      opacity: 1;
+    }
+    20%,
+    50% {
+      opacity: 0;
+    }
+  }
 }
+
+@custom-variant narrow (@media (max-width: 720px));
 
 body {
   background: var(--color-bg);

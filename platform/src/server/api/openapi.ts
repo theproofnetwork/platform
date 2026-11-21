@@ -26,10 +26,10 @@ const idParam = z.object({ id: S.Ref });
 
 function op(
   config: Omit<RouteConfig, 'responses'> & {
-    ok: { status: 200 | 201 | 204; schema?: z.ZodType; description: string };
+    ok: { status: 200 | 201 | 202 | 204; schema?: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 413 | 422, string>>;
+    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 413 | 422 | 429, string>>;
   },
 ): RouteConfig {
   const { ok, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -73,7 +73,7 @@ export function buildRegistry(): OpenAPIRegistry {
     in: 'cookie',
     name: 'better-auth.session_token',
     description:
-      'A signed-in browser session (sign in with GitHub at /api/auth). Equivalent to the `read` and `trade` scopes. Writes must come from our own Origin.',
+      'A signed-in browser session (sign up with an institutional email at /sign-up, sign in at /sign-in). Equivalent to the `read` and `trade` scopes. Writes must come from our own Origin.',
   });
   r.registerComponent('securitySchemes', 'bearer', {
     type: 'http',
@@ -375,6 +375,84 @@ export function buildRegistry(): OpenAPIRegistry {
     }),
   );
 
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/password',
+      tags: ['me'],
+      summary: 'Set your first password',
+      description:
+        'For an account made by email sign-up (`POST /onboarding`), which has none. To change a password, reset it from the sign-in page.',
+      sessionOnly: true,
+      request: body(S.SetPasswordRequest),
+      ok: { status: 204, description: 'Set.' },
+      errors: { 403: 'session_required', 409: 'password_already_set' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/agent-code',
+      tags: ['me'],
+      summary: 'A code for your agent',
+      description:
+        'A 6-digit code, with your login address, for an AI agent to trade for a token at `POST /agent/token`. No mail is sent. Works once, for an hour; asking again replaces it.',
+      sessionOnly: true,
+      ok: { status: 201, schema: S.AgentPromptCode, description: 'The code.' },
+      errors: { 403: 'session_required' },
+    }),
+  );
+
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/onboarding',
+      tags: ['sign-up'],
+      summary: 'Sign up',
+      description:
+        'Mails a confirmation link and a 6-digit code to an address at an approved institution (without a `+tag`). ' +
+        'Confirming makes the account, with its starting credits, and signs in. ' +
+        'The answer is the same whether or not the address has an account: one that has gets a sign-in link and code instead.',
+      request: body(S.OnboardingRequest),
+      ok: { status: 202, schema: S.SignUpStarted, description: 'The mail is on its way.' },
+      errors: {
+        422: 'email_domain_not_allowed: not an approved institutional address.',
+        429: 'rate_limited: too many mails to this address today.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/agent/code',
+      tags: ['sign-up'],
+      summary: 'Mail your person a code',
+      description:
+        'How an AI agent signs in for a person: this mails their institutional address a 6-digit code, which the person gives the agent, ' +
+        'and `POST /agent/token` trades for a token. An address with no account gets one when the code is redeemed. Works once, for 30 minutes.',
+      request: body(S.AgentCodeRequest),
+      ok: { status: 200, schema: S.AgentCodeSent, description: 'The mail is on its way.' },
+      errors: {
+        422: 'email_domain_not_allowed: not an approved institutional address.',
+        429: 'rate_limited: too many codes to this address today.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/agent/token',
+      tags: ['sign-up'],
+      summary: 'Trade a code for a token',
+      description:
+        'The address and its code (from `POST /agent/code`, or the person’s `POST /me/agent-code`) for a `read` + `trade` token named `ai-agent`, shown once. ' +
+        'For an unconfirmed address this confirms it and makes the account. Five wrong codes and it is gone.',
+      request: body(S.RedeemAgentCodeRequest),
+      ok: { status: 201, schema: S.MintedToken, description: 'The token, once.' },
+      errors: { 422: 'invalid_code: no live code for that address; ask for a new one.' },
+    }),
+  );
+
   return r;
 }
 
@@ -398,6 +476,7 @@ export function openApiDocument() {
       { name: 'trading', description: 'Quotes and orders.' },
       { name: 'submissions', description: 'Proofs, checked by the market’s verifier in the runner.' },
       { name: 'me', description: 'The authenticated account.' },
+      { name: 'sign-up', description: 'Making an account, for a person or by their agent.' },
       { name: 'meta', description: 'About the server itself.' },
     ],
   });

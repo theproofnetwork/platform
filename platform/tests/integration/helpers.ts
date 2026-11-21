@@ -12,7 +12,7 @@ export async function resetDatabase(): Promise<void> {
     truncate table
       events, rate_limit_buckets, comment_mentions, comments, verification_evidence, verification_budget, submissions,
       ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
-      apikey, session, account, verification, "user"
+      agent_codes, apikey, session, account, verification, "user"
     restart identity cascade
   `);
 }

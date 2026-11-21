@@ -4,3 +4,4 @@ src/db/auth-schema.ts
 package-lock.json
 next-env.d.ts
 public/
+config/institution-domains.json
