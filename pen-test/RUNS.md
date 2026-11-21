@@ -49,6 +49,28 @@ One entry per run of each testing agent, newest first, so everyone can see what 
     - logged-out writes get 401, and cross-origin cookie writes get 403;
     - verdicts arrive in 20–30 s;
     - no broken links.
+- **api-1 (done, about 11 minutes): [site/api-1.md](site/api-1.md),** 18 findings.
+  - **Covered:**
+    - quotes vs fills across sizes and edge values;
+    - ledger reconciliation (`/me`, positions, orders, tape, payouts);
+    - idempotency, including in parallel, and parallel oversells;
+    - market creation validation, due dates and slugs;
+    - trading during and after verification (one `Pass`);
+    - rate limits, error shapes, and OpenAPI vs behaviour.
+  - **Not covered:** MCP, the live stream, comments.
+  - **Top findings:**
+    - **`Idempotency-Key` is ignored for orders.** Only a body field `idempotencyKey` works, so a retry that sends the header double-charges. F-002 says the header works. Reusing a body key with a different order silently returns the original fill;
+    - **tape pagination uses `after`, every other list uses `cursor`,** and unknown parameters are ignored, so a crawler loops forever;
+    - **no voiding during a passing verification:** it bought YES at about 0.51 while a `Pass` was verifying and got paid. This confirms web-2's finding independently;
+    - values of `sharesMicro` above 2^53 return 500 instead of 400;
+    - OpenAPI doc gaps (`/u` patterns, a nonexistent `subsidyMicro`, an undocumented status and error code, `/verifiers`, `/llms.txt`);
+    - a localhost repo URL is accepted; a failed market creation leaves an orphan challenge; locked collateral is invisible; tokens have no spending limit (F-002-AC8); the rate limit counts per token, not per account (F-002-AC6).
+  - **Held up:**
+    - no way found to create or destroy money;
+    - quotes equal fills;
+    - all views reconcile exactly;
+    - round trips lose 1–2 micro-units, always in the house's favour;
+    - 429s are clean, with `Retry-After`.
 - **Found during setup** (the coordinator, while getting the site to run): see [site/setup.md](site/setup.md).
 
 ## 2026-11-21 · Runner re-test (Opus 5.5 and Fable 5.2): done

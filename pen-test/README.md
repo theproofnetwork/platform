@@ -42,6 +42,14 @@ Details are in [site/](site/), one file per tester; the setup findings are in [s
   - no web UI for creating markets, submitting proofs or viewing evidence;
   - titles and descriptions aren't rendered as Markdown or TeX;
   - 500s on malformed URLs such as `/markets/%00`.
+- **api-1 (API, trading and ledger):**
+  - **high:** the `Idempotency-Key` header is ignored for orders, so a retry double-charges; only a body field works, and reusing a body key with a different order returns the old fill;
+  - **medium:** tape pagination (`after` vs `cursor`) makes crawlers loop;
+  - **medium:** no voiding (**confirmed independently, with web-2**);
+  - **medium:** `sharesMicro` above 2^53 returns 500;
+  - OpenAPI gaps;
+  - the per-token money limit (F-002-AC8) and the per-account rate limit (F-002-AC6) aren't met;
+  - **ledger:** no way found to create or destroy money, and all views reconcile.
 
 ## Assumptions for the security reports
 - The Lean verifier itself (leanvfy-derived scripts by real-yfprojects: fetch, git-jail, sandboxed build/export, comparator, toolchain lock) is assumed to be as safe as it claims. The tests target misuse around it, not Lean's kernel or the comparator's internals.
