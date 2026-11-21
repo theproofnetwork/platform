@@ -2,6 +2,18 @@
 
 Maintained by the AI, answered by humans. Log gaps, conflicts, and proposed spec changes here. Name the spec file, the problem, and a suggested fix.
 
+## Platform (2026-11-21)
+- **Where may data be stored, and where are the users?**
+  - **Problem:** "Requirements that limit technical choices" in [specs/platform.md](../specs/platform.md) is empty. We store institution emails (personal data) and trades. The app and database region (Germany or the US) depends on:
+    - which country the operating company is in
+    - whether EU institutions are among the first users (GDPR applies to them wherever the data is stored; US storage needs a transfer mechanism in the provider's contract)
+    - where most traders and AI agents run
+  - **Suggested fix:** State the data-location requirement and the main user regions in `platform.md`.
+  - **Answer (2026-11-21, Tobias):** Location doesn't matter for now; pick the cheapest, most practical option. That turned out to be Neon in the US; see [architecture.md](architecture.md). The users are global, with many in the US.
+    - That means EU institutions will be on the list, so the GDPR applies, along with similar laws elsewhere such as the UK GDPR.
+    - Consequence: the provider's data processing agreement must cover transfers to the US, and we need a privacy policy.
+    - `platform.md` should record "data stored in the US, users worldwide".
+
 ## Proof verification (2026-11-21)
 
 These are for the submission/verification spec, which doesn't exist yet. The market rules are in [specs/notes/README.md](../specs/notes/README.md), which is context only.
