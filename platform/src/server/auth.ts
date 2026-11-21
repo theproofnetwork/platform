@@ -5,6 +5,7 @@ import { accounts, type Account } from '@/db/schema';
 import { ApiError } from './api/errors';
 import { ensureAccountForUser } from './accounts';
 import { getAuth } from './better-auth';
+import { DEV_ACCOUNT_EMAIL, devLoginEnabled } from './dev-account';
 import { consume, rateLimitConfig, rateLimitHeaders, type RateLimitResult } from './ratelimit';
 import { verifyToken, type TokenScope } from './tokens';
 
@@ -35,6 +36,7 @@ export interface Principal {
 export const SESSION_SCOPES: readonly TokenScope[] = ['read', 'trade'];
 
 export function isAdminEmail(email: string): boolean {
+  if (devLoginEnabled() && email.trim().toLowerCase() === DEV_ACCOUNT_EMAIL) return true;
   const list = (process.env.ADMIN_EMAILS ?? '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
