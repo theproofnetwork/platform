@@ -2,9 +2,12 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PostgresBudget } from '../src/budget-postgres.ts';
 import { MIGRATIONS_FOLDER } from '../src/db/migrations.ts';
+
+// Starting PGlite (Postgres in WebAssembly) can take several seconds while other test files run.
+vi.setConfig({ testTimeout: 30_000 });
 
 const clients: PGlite[] = [];
 afterEach(async () => {

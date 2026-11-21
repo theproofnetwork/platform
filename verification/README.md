@@ -1,8 +1,16 @@
 # verification
 
-Platform-side verification, [F-005](../docs/altered-spec/features/F-005-verification.md) (proposed): it decides when and how often a submission is run, pays for it, and turns results into market outcomes. That covers the queue, the monthly budget, reusing verdicts, retries, the two-run rule for a pass, evidence, and recovery after a crash.
+Platform-side verification, [F-005](../docs/specs/features/F-005-verification.md). It decides when and how often a submission is run, pays for it, and keeps the evidence:
+- the queue
+- the monthly budget
+- reusing verdicts
+- retries
+- the two-run rule for a pass
+- recovery after a crash
 
-The runner itself, which runs a verifier in a throwaway machine, is the Rust service in [`../runner/`](../runner/) ([F-003](../docs/altered-spec/features/F-003-runner.md)). Until its API exists, this package still contains the TypeScript run core (`contract.ts`, `run-once.ts`, `machines.ts`, `docker-commands.ts`, `adapters/`). That core is deleted once the service calls the runner's API instead.
+The runner, which runs a verifier in a throwaway machine, is the Rust service in [`../runner/`](../runner/) ([F-003](../docs/specs/features/F-003-runner.md)). This package talks to it only through its HTTP API, and validates submissions against the runner's published job schema (`../runner/schemas/job.schema.json`).
+
+Planned: this package moves into the platform app (`../platform/`), which uses the same stack (TypeScript, Drizzle, Postgres).
 
 Architecture and decisions: [`../docs/ai-notes/architecture.md`](../docs/ai-notes/architecture.md).
 
@@ -11,17 +19,23 @@ Architecture and decisions: [`../docs/ai-notes/architecture.md`](../docs/ai-note
 ```sh
 cd verification
 npm install
-npm test            # vitest; tests are named after acceptance criteria
+npm test            # vitest; tests are named after acceptance criteria (F-005-ACn)
 npm run typecheck
 ```
 
-Node 24 or newer. The code runs as TypeScript directly (`erasableSyntaxOnly`): no enums, namespaces or constructor parameter properties. The Docker tests use the test verifier in [`../verifiers/fake/`](../verifiers/fake/) and skip themselves without Docker. The Postgres tests use PGlite (Postgres in WebAssembly) unless `DATABASE_URL` is set.
+- Node 24 or newer.
+- The code runs as TypeScript directly (`erasableSyntaxOnly`): no enums, namespaces or constructor parameter properties.
+- The Postgres tests use PGlite (Postgres in WebAssembly), so no server is needed.
+- The tests use a fake runner (`test/f005-helpers.ts`). `test/runner-api-contract.test.ts` checks that it answers exactly like the runner's published schemas.
 
 ## Layout
 
 ```
 src/
-  service.ts          queue, budget, retries, double run, reuse, evidence, recovery
+  service.ts          F-005: submit, dispatch (send in order within budget), poll (act on ended runs), recover
+  worker.ts           the loop: recover once at start, then tick at an interval
+  runner-client.ts    the runner API: RunnerClient interface, HttpRunnerClient, response types (Zod)
+  job.ts              the job, validated against the runner's job schema (ajv)
   budget.ts           Budget interface, in-memory monthly budget
   budget-postgres.ts  monthly budget in Postgres
   store.ts            submission store interface, in-memory version
@@ -29,12 +43,6 @@ src/
   db/                 Drizzle schema and migrations helper (migrations in drizzle/)
   evidence.ts         evidence store (in memory, files; S3/R2 later)
   alarms.ts           alarms to operators
-  locators.ts         tamper check (moves into the run: the verifier reports /out/sources.json)
-  contract.ts, run-once.ts, machines.ts, docker-commands.ts, adapters/
-                      TypeScript run core, replaced by the Rust runner
-test/                 tests per acceptance criterion
 ```
 
-## Working in this repo
-
-Several people and their coding agents work here at the same time. Pull before you start, commit small steps by explicit path, and push often.
+To regenerate migrations after a schema change: `npm run db:generate`.

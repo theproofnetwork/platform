@@ -1,14 +1,13 @@
 /**
- * Where submissions and their state live. In memory for now; a Postgres
- * implementation (ai-notes/architecture.md: the queue is a Postgres table)
- * replaces it behind the same interface.
+ * Where submissions and their state live (F-005). In memory for tests;
+ * store-postgres.ts for production.
  */
-import type { Job, Verdict } from './contract.ts';
-import type { LocatorName } from './locators.ts';
-import type { RunResult } from './run-once.ts';
+import type { Reservation } from './budget.ts';
+import type { Job } from './job.ts';
+import type { RunResult } from './runner-client.ts';
 
 export interface FinalResult {
-  verdict: Verdict;
+  verdict: 'passed' | 'rejected' | 'couldnt_finish';
   reason: string;
   message: string;
   evidenceUrl: string;
@@ -16,40 +15,54 @@ export interface FinalResult {
 }
 
 export type SubmissionStatus =
-  /** Waiting for a run: the first, the confirming second, or a retry. */
+  /** Waiting to be sent to the runner: the first run, the confirming second run, or a retry. */
   | 'queued'
+  /** Sent to the runner; the run is waiting, running, or not yet picked up after a restart. */
   | 'running'
   | 'done'
-  /** A locator's content no longer matches its hash; nothing ran. */
-  | 'tampered'
-  /** Failures on our side used up all retries; operators were alarmed. */
+  /** Can't continue without operators (retries used up, the runner refused); they were alarmed. */
   | 'stalled';
+
+/** The run currently at the runner. Stored before the request is sent, so a restart can send it again. */
+export interface CurrentRun {
+  /** 1-based: counts every run sent for this submission (first, second, retries). */
+  attempt: number;
+  /** One per submission and attempt (F-005, "Recovery"). */
+  idempotencyKey: string;
+  /** Set once the runner accepted the run. */
+  runId?: string;
+  /** The budget reserved for this run, settled when it ends. */
+  reservation: Reservation;
+}
 
 export interface SubmissionRecord {
   id: string;
   job: Job;
-  /** Identifies "the same locators" (F-003-AC8). */
+  /** Identifies "the same locators" (F-005-AC2). */
   key: string;
+  /** Orders the queue; compared with the market's due date for the outcome. */
   submittedAt: number;
   status: SubmissionStatus;
-  /** The first run, once it passed and waits for its confirming second run. */
-  firstRun?: RunResult;
+  /** Runs sent so far. */
+  attempts: number;
   infraFailures: number;
+  currentRun?: CurrentRun;
+  /** The first run's result, once it passed and waits for its confirming second run. */
+  firstRun?: RunResult;
   result?: FinalResult;
-  tamperedLocator?: LocatorName;
   /** Set when the verdict was reused from an earlier submission. */
   reusedFrom?: string;
+  /** Why the submission stalled. */
+  stalledReason?: string;
 }
 
 export interface SubmissionStore {
   add(record: SubmissionRecord): Promise<void>;
   get(id: string): Promise<SubmissionRecord | undefined>;
   update(record: SubmissionRecord): Promise<void>;
-  /** Queued submissions, oldest first. */
-  queued(): Promise<SubmissionRecord[]>;
-  /** All submissions with this status, oldest first. */
+  /** All submissions with this status, oldest first (ties by id). */
   listByStatus(status: SubmissionStatus): Promise<SubmissionRecord[]>;
-  /** An earlier "passed" or "rejected" verdict for the same locators, if any. */
+  /** An earlier, not reused "passed" or "rejected" verdict for the same locators, if any. */
   findReusable(key: string): Promise<SubmissionRecord | undefined>;
 }
 
@@ -71,10 +84,6 @@ export class InMemorySubmissionStore implements SubmissionStore {
     this.records.set(record.id, structuredClone(record));
   }
 
-  async queued(): Promise<SubmissionRecord[]> {
-    return this.listByStatus('queued');
-  }
-
   async listByStatus(status: SubmissionStatus): Promise<SubmissionRecord[]> {
     return [...this.records.values()]
       .filter((r) => r.status === status)
@@ -83,11 +92,9 @@ export class InMemorySubmissionStore implements SubmissionStore {
   }
 
   async findReusable(key: string): Promise<SubmissionRecord | undefined> {
-    for (const r of this.records.values()) {
-      if (r.key === key && r.status === 'done' && !r.reusedFrom && (r.result?.verdict === 'passed' || r.result?.verdict === 'rejected')) {
-        return structuredClone(r);
-      }
-    }
-    return undefined;
+    const matches = [...this.records.values()]
+      .filter((r) => r.key === key && r.status === 'done' && !r.reusedFrom && (r.result?.verdict === 'passed' || r.result?.verdict === 'rejected'))
+      .sort((a, b) => a.submittedAt - b.submittedAt);
+    return matches[0] && structuredClone(matches[0]);
   }
 }
