@@ -22,6 +22,20 @@ One entry per run of each testing agent, newest first, so everyone can see what 
   - **Why so little moved:** the only platform change since `4d6a2c4` is the sign-in work in `d70a2a7`, which didn't touch trading, verification or the API schemas.
   - **Re-confirmed live:** no voiding (W2-01/A1-12); overdue markets don't resolve NO (W2-03/A1-17); the long-title layout break (W2-05); `Idempotency-Key` ignored (A1-01/A2-02); the 500s on NUL bytes, huge numbers, long token names and malformed URLs; IP-host submissions stalling (A2-01).
   - **New, minor:** `/version` isn't rate limited (R2R-1), and the evidence and submission routes answer a bad id with 400 and 404 respectively (R2R-2).
+- **r2-onboarding (done, about 6 minutes): [site/r2-onboarding.md](site/r2-onboarding.md),** 16 findings (6 medium, 7 low, 3 cosmetic). The file includes a "first five minutes" narrative.
+  - **Covered:** the journey from landing on the site to signing up, a first trade, a comment, setting up an agent and signing in again, at 1280, 390 and 360 px, light and dark.
+  - **Top findings:**
+    - **nothing explains the site:** what it is, what YES pays, how resolution works, what a verifier is. `/about`, `/help`, `/docs` and `/llms.txt` all return 404;
+    - raw TeX in descriptions (also seen in round 1);
+    - **no portfolio page:** positions appear only inside each market;
+    - **sign-up is easy to miss:** the only call to action is "Sign in", the "Sign up" hint has about 2.3:1 contrast, and the 1,000 starting credits are only mentioned on `/sign-up`;
+    - **the first trade is pre-filled with 100 credits** (10 % of a new balance), which moved the price from 67 % to 84 %, and the trade panel uses undefined jargon ("Mark", "Sells for", "stake");
+    - **signing in by emailed link without a password sends you back to "Set a password" every time.**
+  - **Held up:**
+    - a short sign-up and helpful code errors;
+    - quick trade feedback (about 2.5 s);
+    - the token is shown once, with a Copy button;
+    - **the copy-paste agent prompt and its one-time code worked,** and the code was correctly rejected on reuse.
 
 ## 2026-11-21 · Site testers, round 1 (4 × Claude Sonnet 5.5): running
 - **Target:** a local copy of the platform at `4d6a2c4`:
