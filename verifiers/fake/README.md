@@ -1,0 +1,20 @@
+# verifiers/fake
+
+A trusted test verifier that follows the verifier contract in [F-003](../../altered-spec/features/F-003-runner.md#verifier-contract). The runner's and the platform's tests use it to produce every outcome without Lean.
+
+Its behavior is chosen by the submission's module name (the last `"module"` in `/in/job.json`):
+
+| Module | `check` does |
+|---|---|
+| `Pass` | writes `passed` / `ok` |
+| `Reject` | writes `rejected` / `statement_mismatch` |
+| `Crash` | exits with code 3 and writes nothing |
+| `NoVerdict` | exits 0 and writes nothing |
+| `Garbage` | writes invalid JSON |
+| `Sleep` | sleeps an hour (to test the time limit) |
+| `NetProbe` | passes only if the network is unreachable |
+| anything else | `couldnt_finish` / `unknown_module` |
+
+```sh
+docker build -t proofexchange/fake-verifier:test verifiers/fake
+```

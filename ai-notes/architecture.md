@@ -72,10 +72,36 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 - **The runner has its own top-level directory, `runner/`** (Tobias, 2026-11-21). It's the npm package `proofexchange-runner`: code in `runner/src/`, provider adapters in `runner/src/adapters/`, tests in `runner/test/`.
 - **`platform/` is reserved for the web app** (on the acceptodds stack). It calls the runner through the runner's API and never imports its internals. Separate directories let different people and agents work on each part in parallel.
 - **`verifiers/lean/` holds the Lean verifier** (Tobias, 2026-11-21: in this repository rather than its own, because leanvfy is changed for it). It's a separate component: its own folder and image, which the runner treats like any other verifier.
-- **Proposed in `altered-spec/`, not yet adopted** (2026-11-21):
-  - The runner becomes minimal: an API, one run on a fresh machine, adapters. Its language is open; Rust is being considered, since the API makes it independent of the platform.
-  - Queue, budget, reuse, the two-run rule, evidence and retries move to the platform side (F-005). The service, budget and stores in `runner/` would then move there.
-  - Until Tobias decides, both runner sessions are paused.
+- **The runner is minimal and written in Rust** (Tobias, 2026-11-21). See "Runner in Rust" below. Its spec is the minimal F-003 proposed in `altered-spec/`.
+
+## Runner in Rust (2026-11-21)
+
+**Decision (Tobias):** the runner is a small Rust service behind its own HTTP API. Only the platform calls it.
+
+**Reason:**
+- It has one task (run a verifier safely), so it's small and self-contained.
+- The API and the published JSON Schemas make its language independent of the TypeScript platform.
+- Rust checks at compile time that every run state and verdict is handled, and ships as one static binary.
+
+**Stack:**
+
+| Part | Choice | Why |
+|---|---|---|
+| Toolchain | Rust stable (1.100, installed with rustup on the dev machine), edition 2024 | |
+| Async runtime and HTTP | tokio, axum | standard, small |
+| Data and contract | serde/serde_json, schemars for the JSON Schemas of job, result and `verdict.json` | the schemas are generated from the same types the code uses, so they can't drift |
+| API description | utoipa (OpenAPI) | generated from the handlers |
+| Run state | SQLite via sqlx | minimal: no database server, and the runner never shares a database with the platform |
+| Local adapter | the docker CLI through `tokio::process`, with the same arguments as the published re-run command | re-run parity (F-003) |
+| AWS adapter | aws-sdk-ec2, plus OpenSSH for running the steps on the VM | as planned in "Runner, independent of the provider" |
+| Tests | `cargo test`, proptest; test names carry the criterion (`f003_ac4_…`) | |
+
+**Layout and migration:**
+- **`runner/`** becomes the Rust crate (`Cargo.toml`, `src/`, `tests/`).
+- **The TypeScript code in `runner/` moves to `verification/`** (package `proofexchange-verification`). Its service, budget, stores (Postgres/Drizzle), evidence and alarms are the platform's F-005. They'll be changed to call the runner's API instead of running verifiers in-process.
+- **The TypeScript run core** (`contract.ts`, `run-once.ts`, `machines.ts`, `docker-commands.ts`, adapters) **is deleted** once the Rust runner's tests cover the same criteria.
+- **`platform/` is the web app** (pushed by a teammate on 2026-11-21, "qedmarket stack"). `verification/` (F-005) stays top-level for now, because the app's `tsconfig.json` includes every `.ts` file under `platform/`; the app team integrates it later.
+- **`verifiers/fake/`** is the trusted test verifier image, used by the runner's and the platform's tests. **`verifiers/lean/`** is F-004.
 - **TypeScript files import each other with `.ts` endings,** and only erasable syntax is used (`erasableSyntaxOnly`). So the code runs with Vitest, tsx, and Node's own type stripping.
 - **The sandbox here has Node 24, the target is Node 26** (as acceptodds). `engines` says `>=24`.
 - **Not available in the AI's sandbox:** Docker daemon, Postgres, KVM. Tests that need them skip themselves there.

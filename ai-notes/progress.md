@@ -24,8 +24,9 @@ Maintained by the AI.
     - AC1–AC3 and the real AC7, which need the Lean verifier image (F-004) or a Docker daemon
 
 - **F-004 Lean verifier:** an agent is porting leanvfy into `verifiers/lean/` (prepare/check, verdict.json, sources.json, prebuilt Mathlib).
-- **Paused, waiting for Tobias (2026-11-21):**
-  - Adopt `altered-spec/` (minimal runner F-003, new F-005)?
-  - Runner in Rust or TypeScript?
+- **Decided 2026-11-21: the runner is written in Rust** (plan in [architecture.md](architecture.md#runner-in-rust-2026-11-21)).
+  - The TypeScript code moves to `verification/` (F-005), and the test verifier to `verifiers/fake/`.
+  - The Rust crate starts in `runner/`.
+  - Still waiting for Tobias: copy the minimal F-003 and the new F-005 from `altered-spec/` into `specs/`.
 
 ## Next
