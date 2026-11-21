@@ -99,8 +99,11 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 **Layout and migration:**
 - **`runner/`** becomes the Rust crate (`Cargo.toml`, `src/`, `tests/`).
 - **The TypeScript code in `runner/` moves to `verification/`** (package `proofexchange-verification`). Its service, budget, stores (Postgres/Drizzle), evidence and alarms are the platform's F-005. They'll be changed to call the runner's API instead of running verifiers in-process.
-- **The TypeScript run core** (`contract.ts`, `run-once.ts`, `machines.ts`, `docker-commands.ts`, adapters) **is deleted** once the Rust runner's tests cover the same criteria.
-- **`platform/` is the web app** (pushed by a teammate on 2026-11-21, "qedmarket stack"). `verification/` (F-005) stays top-level for now, because the app's `tsconfig.json` includes every `.ts` file under `platform/`; the app team integrates it later.
+- **The TypeScript run core** (`contract.ts`, `run-once.ts`, `machines.ts`, `docker-commands.ts`, adapters, `locators.ts`) **is deleted** (Tobias, 2026-11-21: "don't need the old verification stuff anymore").
+  - The Rust runner covers the same criteria, and its API is on `main`.
+  - `verification/` talks to the runner only through that API; its tests use a fake runner client.
+- **`platform/` is the web app** (pushed by a teammate on 2026-11-21, "qedmarket stack"). `verification/` (F-005) stays top-level for now, because the app's `tsconfig.json` includes every `.ts` file under `platform/`.
+  - **Once F-005 works, it moves into the platform app** (Tobias, 2026-11-21). It needs the platform's database anyway (markets, submissions, balances), and it's the same stack (TypeScript, Drizzle, Postgres). This needs coordinating with the app team.
 - **`verifiers/fake/`** is the trusted test verifier image, used by the runner's and the platform's tests. **`verifiers/lean/`** is F-004.
 - **TypeScript files import each other with `.ts` endings,** and only erasable syntax is used (`erasableSyntaxOnly`). So the code runs with Vitest, tsx, and Node's own type stripping.
 - **The sandbox here has Node 24, the target is Node 26** (as acceptodds). `engines` says `>=24`.
