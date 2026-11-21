@@ -38,6 +38,11 @@
 #     `.lake` is created empty afterwards, so every olean the run reads was built here.
 # Size and time are deliberately unbounded: the prover pays for the runner, and a failed
 # fetch can never yield an attestation.
+#
+# Exit status (proofexchange; upstream exits 1 for everything): 0 checked out; 2 the commit
+# was fetched but its tree breaks the policy above (the package is invalid, and the checkout
+# is left in place so that its digest can still be taken); 1 anything else (bad arguments,
+# unreachable repository, unknown commit), which says nothing about the package.
 set -euo pipefail
 
 require_toml=0
@@ -100,11 +105,11 @@ fi
 # and nothing inside the tree is ever resolved.
 if git_in_jail ls-tree -r "$commit" | awk '$2 == "commit" { found = 1 } END { exit !found }'; then
     echo "Error: the repository contains submodule entries; only plain trees are accepted" >&2
-    exit 1
+    exit 2
 fi
 if [ -e "$dest/.lake" ] || [ -L "$dest/.lake" ]; then
     echo "Error: the repository contains a top-level .lake entry" >&2
-    exit 1
+    exit 2
 fi
 offending="$(find "$dest" -path "$dest/.git" -prune -o \
     \( -name .lake -o -name '*.olean' -o -name '*.ilean' -o -name '*.trace' -o -name '*.hash' \) -print \
@@ -112,16 +117,16 @@ offending="$(find "$dest" -path "$dest/.git" -prune -o \
 if [ -n "$offending" ]; then
     echo "Error: the repository contains Lake build outputs; only sources are accepted:" >&2
     echo "$offending" >&2
-    exit 1
+    exit 2
 fi
 if [ "$require_toml" = 1 ]; then
     if [ -e "$dest/lakefile.lean" ] || [ -L "$dest/lakefile.lean" ]; then
         echo "Error: lakefile.lean is not accepted here; the package must be configured by lakefile.toml" >&2
-        exit 1
+        exit 2
     fi
     if [ ! -f "$dest/lakefile.toml" ] || [ -L "$dest/lakefile.toml" ]; then
         echo "Error: lakefile.toml is missing or not a regular file" >&2
-        exit 1
+        exit 2
     fi
 fi
 mkdir "$dest/.lake"

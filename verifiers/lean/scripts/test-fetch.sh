@@ -208,14 +208,9 @@ expect_reject "digest refuses submodule trees" bash "$digest" "$work/src/submodu
 d5="$(bash "$digest" "$work/src/two_files" "$two_files_commit")"
 d6="$(bash "$digest" "$work/src/forged_name" "$forged_name_commit")"
 [ "$d5" != "$d6" ] && [[ "$d6" =~ ^[a-f0-9]{64}$ ]] && ok "a newline in a path cannot forge listing records" || bad "digest collision via newline in path: $d5 vs $d6"
-# verify.sh recomputes the subject on the verifier's machine, without the jail;
-# it must agree with the reference implementation byte for byte.
-verify="$here/../verify.sh"
-d4="$(bash "$verify" --challenge "$ref" --challenge-commit "$good_commit" --digest-only)"
-[ "$d4" = "$d1" ] && ok "verify.sh recomputes the same digest" || bad "verify.sh digest differs: $d4 vs $d1"
-d7="$(bash "$verify" --challenge "$work/src/forged_name" --challenge-commit "$forged_name_commit" --digest-only)"
-[ "$d7" = "$d6" ] && ok "verify.sh agrees on a tree with a newline in a path" || bad "verify.sh digest differs on newline path: $d7 vs $d6"
-expect_reject "verify.sh refuses submodule trees" bash "$verify" --challenge "$work/src/submodule" --challenge-commit "$submodule_commit" --digest-only
+# (proofexchange: upstream compares verify.sh's re-implementation of the digest
+# here; verify.sh checks attestations, which the verifier image does not have.
+# test/lib.sh's tree_digest is the re-implementation the image's tests use.)
 
 if [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_SHA:-}" ]; then
     echo "Smart HTTP against GitHub"

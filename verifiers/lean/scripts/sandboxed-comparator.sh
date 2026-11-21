@@ -34,6 +34,19 @@
 # jail probes landrun behaviourally with comparator's own base flags: a write
 # outside the granted paths must be refused, and the same write with the path
 # granted must succeed (to tell "enforced" apart from "broken").
+#
+# Kernel observation (proofexchange): comparator reports only the first failing
+# kernel's exit status, and the kernels' own output, which can quote prover-chosen
+# names, goes to comparator's stdout and stderr. The verdict codes of F-004 need to
+# know how each kernel ended (0 accepted, 1 rejected, 2 declined), so with
+# RESULTS_DIR set (a host directory) and KERNEL_OBSERVER naming
+# verifier/landrun-observed, comparator starts the kernels through that wrapper
+# (COMPARATOR_LANDRUN) instead of landrun directly. It runs the real landrun with
+# exactly comparator's arguments, sends the kernel's output to
+# RESULTS_DIR/kernels.log and afterwards appends "<kernel> <exit status>" to
+# RESULTS_DIR/kernel-exits, which no kernel can write (Landlock grants them no
+# writable path). comparator's own stdout and stderr then hold only comparator's
+# messages. RESULTS_DIR/phase says "comparator" once the self-tests passed.
 set -euo pipefail
 
 challenge_export="${1:-}"
@@ -75,6 +88,7 @@ if landrun --best-effort --ro / --rw /dev -ldd -add-exec \
     exit 1
 fi
 rm -r "$probe"
+if [ -d /results ]; then echo comparator >/results/phase; fi
 exec comparator /config/comparator.json
 '
 
@@ -87,6 +101,19 @@ mkdir -p "$root"/{usr,lib,lib64,bin,opt/bin,exports,config,tmp,proc,dev}
 : >"$root/exports/challenge.export"
 : >"$root/exports/solution.export"
 : >"$root/config/comparator.json"
+
+observe=()
+observe_env=()
+if [ -n "${RESULTS_DIR:-}" ]; then
+    if [ ! -d "$RESULTS_DIR" ] || [ -L "$RESULTS_DIR" ] || [ -z "${KERNEL_OBSERVER:-}" ] || [ ! -f "$KERNEL_OBSERVER" ]; then
+        echo "Error: RESULTS_DIR must be a directory and KERNEL_OBSERVER the landrun-observed script" >&2
+        exit 1
+    fi
+    mkdir -p "$root"/{results,opt/observe}
+    : >"$root/opt/observe/landrun"
+    observe=(--bind "$(realpath "$RESULTS_DIR")" /results --ro-bind "$(realpath "$KERNEL_OBSERVER")" /opt/observe/landrun)
+    observe_env=(COMPARATOR_LANDRUN=/opt/observe/landrun)
+fi
 
 # --unshare-all covers pid, net, ipc and uts namespaces and *tries* a user
 # namespace; --unshare-user makes that one mandatory (--disable-userns needs
@@ -109,10 +136,11 @@ bwrap \
     --ro-bind "$challenge_export" /exports/challenge.export \
     --ro-bind "$solution_export" /exports/solution.export \
     --ro-bind "$config" /config/comparator.json \
+    "${observe[@]}" \
     --tmpfs /tmp \
     --proc /proc \
     --dev /dev \
     --remount-ro /dev \
     --chdir /tmp \
-    env -i PATH="/opt/bin:/usr/bin:/bin" HOME="/tmp" LEAN_ABORT_ON_PANIC=1 \
+    env -i PATH="/opt/bin:/usr/bin:/bin" HOME="/tmp" LEAN_ABORT_ON_PANIC=1 "${observe_env[@]}" \
     /bin/sh -c "$jail_entry"
