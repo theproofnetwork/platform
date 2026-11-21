@@ -118,7 +118,8 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
   - **Jail permissions (decided with Tobias, 2026-11-21):** the Lean verifier runs prover code in bubblewrap jails, which need `--cap-add SYS_ADMIN` and `seccomp`, `apparmor` and `systempaths` set to `unconfined`. The runner grants them only where a throwaway VM per run is the boundary (the AWS adapter, both steps) and in the published re-run script. The local Docker adapter never grants them. `JAIL_PERMISSIONS` in `runner/src/docker_commands.rs`.
   - Every run has a process limit (`--pids-limit 4096`) and a memory limit.
   - On AWS, the disk limit is the run's own 150 GB volume.
-- **Repository URLs must name public hosts:** no IP addresses, no internal names, port 443 only.
+- **Repository URLs must be on `https://github.com`**, the only host `prepare` can reach (its published git ranges). Adding a host means adding it to `RepoUrl` and its ranges to the AWS adapter.
+- **One runner per AWS account and region:** the sweep finds machines and security groups by the `proofexchange-runner` tag, so a second runner in the same region (e.g. a smoke test against production's account) would sweep the first one's machines.
 
 **The Lean verifier image is built by us from source** (Mathlib included), once per verifier version, and published to a registry by digest. Mathlib's prebuilt cache (`lake exe cache get`) is not used: a tampered cache could change what definitions mean in both challenge and submission alike, and the checkers wouldn't notice.
 

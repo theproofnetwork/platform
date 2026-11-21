@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{job, pinned};
 use proofexchange_runner::adapters::aws::{
-    AwsConfig, AwsInstance, AwsProvider, Ec2Api, Egress, InstanceSpec, TaggedInstance,
+    AwsConfig, AwsInstance, AwsProvider, Ec2Api, Egress, InstanceSpec, TaggedGroup, TaggedInstance,
 };
 use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
 use proofexchange_runner::contract::Verdict;
@@ -26,6 +26,7 @@ type Log = Arc<Mutex<Vec<String>>>;
 struct Ec2State {
     instances: HashMap<String, (String, Vec<String>)>, // instance id -> (machine id, group ids)
     groups: Vec<String>,
+    owners: HashMap<String, String>, // group id -> machine id
     names: Vec<String>,
     specs: Vec<InstanceSpec>,
     next: usize,
@@ -67,6 +68,7 @@ impl Ec2Api for FakeEc2 {
         s.next += 1;
         let g = format!("sg-{}", s.next);
         s.groups.push(g.clone());
+        s.owners.insert(g.clone(), machine_id.to_owned());
         drop(s);
         self.note(format!("create_group {machine_id}"));
         Ok(g)
@@ -110,6 +112,16 @@ impl Ec2Api for FakeEc2 {
     }
     async fn wait_terminated(&self, _id: &str) -> Result<(), String> {
         Ok(())
+    }
+    async fn list_tagged_groups(&self) -> Result<Vec<TaggedGroup>, String> {
+        let s = self.state.lock().unwrap();
+        Ok(s.groups
+            .iter()
+            .map(|g| TaggedGroup {
+                group_id: g.clone(),
+                machine_id: s.owners[g].clone(),
+            })
+            .collect())
     }
     async fn list_tagged(&self) -> Result<Vec<TaggedInstance>, String> {
         Ok(self
@@ -433,6 +445,11 @@ async fn f003_ac8_aws_a_machine_left_over_from_a_crash_is_found_by_tag_and_destr
         .instances
         .insert("i-old".into(), ("pxr-old".into(), vec!["sg-old".into()]));
     ec2.state.lock().unwrap().groups.push("sg-old".into());
+    ec2.state
+        .lock()
+        .unwrap()
+        .owners
+        .insert("sg-old".into(), "pxr-old".into());
     let provider = setup(ec2.clone(), FakeShell::new(&log));
     assert_eq!(
         provider.list_machines().await.unwrap(),
@@ -532,4 +549,33 @@ async fn f003_aws_a_smaller_instance_is_used_and_reported_everywhere() {
     let service = RunnerService::new(provider, store, ServiceConfig::default()).unwrap();
     let limits = service.limits();
     assert_eq!((limits.vcpus, limits.memory_gb, limits.disk_gb), (2, 7, 30));
+}
+
+/// A machine that terminated itself (its own deadline) while the runner was gone
+/// leaves its security groups; the sweep finds and deletes them by tag.
+#[tokio::test]
+async fn f003_ac8_aws_groups_of_a_self_terminated_machine_are_swept() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    {
+        let mut s = ec2.state.lock().unwrap();
+        for g in ["sg-a", "sg-b"] {
+            s.groups.push(g.into());
+            s.owners.insert(g.into(), "pxr-gone".into());
+        }
+    }
+    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    assert_eq!(
+        provider.list_machines().await.unwrap(),
+        vec!["pxr-gone".to_owned()]
+    );
+    provider.destroy("pxr-gone").await.unwrap();
+    assert!(ec2.state.lock().unwrap().groups.is_empty());
+    assert!(provider.list_machines().await.unwrap().is_empty());
+    assert!(
+        !log.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("terminate"))
+    );
 }
