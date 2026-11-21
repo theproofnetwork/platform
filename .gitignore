@@ -1,2 +1,6 @@
 # Local spec drafts by the AI; humans copy what they want into specs/. Never committed.
 ai-notes/drafts/
+
+node_modules/
+.env
+.env.*
