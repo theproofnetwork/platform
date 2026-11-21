@@ -17,6 +17,18 @@ One entry per run of each testing agent, newest first, so everyone can see what 
     - can the statement cache go stale or be poisoned?
     - search syntax and injection;
     - filters, URL state, and how closed markets look.
+- **r4-new-features (done, about 9 minutes): [site/r4-new-features.md](site/r4-new-features.md),** 15 findings (2 high, 3 medium, 8 low, 2 cosmetic).
+  - **Top findings:**
+    - **closed markets with nothing pending never resolve** (R4N-01, same root cause as W2-03). The `postSettle` handler has no route, and `settleDue` only runs after a verdict. After the due date new submissions are refused, so the market stays "closed" forever, with collateral locked;
+    - **a submission that couldn't be verified resolves the market NO** (R4N-02). After the due date an infrastructure failure, runs that disagree or an invalid challenge can't be retried, despite F-005-AC2, and the page says "no passing submission". A creator could publish a broken challenge, hold NO and win. *Seen locally on the two seeded closed markets, whose verifier image isn't available here, but the logic applies in production too;*
+    - **the "statement checked" box can show something other than what the verifier checks** (R4N-03 to 05). It takes the first regex match in the file, even inside a block comment, a string literal or another namespace. On a real mathlib file, a nonexistent `Foo.irrational_sqrt_two` displays the real `irrational_sqrt_two` theorem. Notation, `variable` and `open` context is missing, and a signature containing a blank line is cut off.
+  - **Lower:**
+    - the statement box can be blank or show the license header, with no explanation;
+    - a page with no stored statement refetches from GitHub on every view;
+    - quotes return 200 on closed markets;
+    - search: inconsistent punctuation and stop-word handling, bad filters and cursors silently ignored, search defaults to open markets only;
+    - `/markets/x%00y` still returns 500.
+  - **Held up:** search resists injection, operators and filters are correct, URL state and back/forward work, and the "?" help works by keyboard.
 
 ## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): done
 - **Opus confirmed** that H1, H2, H4 (AWS), M3, M5, L1, L3 and L4 are fixed, and no attempt got around the `/out` fix.
