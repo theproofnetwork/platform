@@ -1,0 +1,253 @@
+//! An in-process machine provider for tests. Each run follows a scripted
+//! behavior, so every case in F-003 can be produced without Docker or a cloud.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::contract::{JobFile, PinnedImage, VerdictFile};
+use crate::machines::{
+    InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
+};
+
+#[derive(Clone, Debug)]
+pub enum FakeBehavior {
+    /// `check` exits 0 and writes this verdict.
+    Verdict(VerdictFile),
+    /// `check` exits with `exit_code` and leaves this raw verdict file (or none).
+    Raw {
+        verdict_json: Option<String>,
+        exit_code: Option<i32>,
+    },
+    Timeout(Step),
+    OutOfMemory(Step),
+    /// `prepare` reports a submission hash that differs from the locator's.
+    Tampered,
+    /// `prepare` writes no sources.json.
+    NoSources,
+    /// A failure on our side: when creating the machine (None) or during a step.
+    Infrastructure(Option<Step>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepCall {
+    pub machine_id: String,
+    pub step: Step,
+    pub job_json: String,
+}
+
+type Script = dyn Fn(usize) -> FakeBehavior + Send + Sync;
+
+#[derive(Default)]
+struct State {
+    next: usize,
+    created: Vec<String>,
+    live: HashSet<String>,
+    calls: Vec<StepCall>,
+    fail_destroy: HashSet<String>,
+}
+
+#[derive(Clone)]
+pub struct FakeProvider {
+    script: Arc<Script>,
+    state: Arc<Mutex<State>>,
+    isolation: Isolation,
+    cents_per_hour: u64,
+}
+
+impl FakeProvider {
+    pub fn new(script: impl Fn(usize) -> FakeBehavior + Send + Sync + 'static) -> Self {
+        Self {
+            script: Arc::new(script),
+            state: Arc::default(),
+            isolation: Isolation::Vm,
+            cents_per_hour: 20,
+        }
+    }
+
+    /// Always the same behavior.
+    pub fn always(behavior: FakeBehavior) -> Self {
+        Self::new(move |_| behavior.clone())
+    }
+
+    pub fn with_isolation(mut self, isolation: Isolation) -> Self {
+        self.isolation = isolation;
+        self
+    }
+
+    /// Make destroying this machine fail once (to test the sweeper).
+    pub fn fail_destroy(&self, machine_id: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .fail_destroy
+            .insert(machine_id.to_owned());
+    }
+
+    pub fn created(&self) -> Vec<String> {
+        self.state.lock().unwrap().created.clone()
+    }
+
+    pub fn calls(&self) -> Vec<StepCall> {
+        self.state.lock().unwrap().calls.clone()
+    }
+}
+
+impl MachineProvider for FakeProvider {
+    type Machine = FakeMachine;
+
+    fn name(&self) -> &str {
+        "fake"
+    }
+
+    fn isolation(&self) -> Isolation {
+        self.isolation
+    }
+
+    async fn create(&self) -> Result<FakeMachine, InfrastructureError> {
+        let mut state = self.state.lock().unwrap();
+        let index = state.next;
+        state.next += 1;
+        let behavior = (self.script)(index);
+        if let FakeBehavior::Infrastructure(None) = behavior {
+            return Err(InfrastructureError(format!(
+                "simulated: machine {index} failed to start"
+            )));
+        }
+        let id = format!("fake-{index}");
+        state.created.push(id.clone());
+        state.live.insert(id.clone());
+        Ok(FakeMachine {
+            id,
+            behavior,
+            state: self.state.clone(),
+            output: StepOutput::default(),
+        })
+    }
+
+    async fn destroy(&self, machine_id: &str) -> Result<(), InfrastructureError> {
+        let mut state = self.state.lock().unwrap();
+        if state.fail_destroy.remove(machine_id) {
+            return Err(InfrastructureError(format!(
+                "simulated: could not destroy {machine_id}"
+            )));
+        }
+        state.live.remove(machine_id);
+        Ok(())
+    }
+
+    async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
+        let mut live: Vec<String> = self.state.lock().unwrap().live.iter().cloned().collect();
+        live.sort();
+        Ok(live)
+    }
+
+    fn max_cost_cents(&self, time_limit: Duration) -> u64 {
+        cents(self.cents_per_hour, time_limit)
+    }
+
+    fn cost_cents(&self, duration: Duration) -> u64 {
+        cents(self.cents_per_hour, duration)
+    }
+}
+
+fn cents(per_hour: u64, d: Duration) -> u64 {
+    (u128::from(per_hour) * d.as_millis()).div_ceil(3_600_000) as u64
+}
+
+pub struct FakeMachine {
+    id: String,
+    behavior: FakeBehavior,
+    state: Arc<Mutex<State>>,
+    output: StepOutput,
+}
+
+impl Machine for FakeMachine {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    async fn run_step(
+        &mut self,
+        step: Step,
+        _image: &PinnedImage,
+        job_json: &str,
+        _timeout: Duration,
+    ) -> Result<StepResult, InfrastructureError> {
+        self.state.lock().unwrap().calls.push(StepCall {
+            machine_id: self.id.clone(),
+            step,
+            job_json: job_json.to_owned(),
+        });
+        let ok = StepResult {
+            exit_code: Some(0),
+            ..Default::default()
+        };
+        match &self.behavior {
+            FakeBehavior::Infrastructure(Some(s)) if *s == step => {
+                return Err(InfrastructureError(format!(
+                    "simulated: connection to {} dropped",
+                    self.id
+                )));
+            }
+            FakeBehavior::Timeout(s) if *s == step => {
+                return Ok(StepResult {
+                    exit_code: Some(137),
+                    timed_out: true,
+                    ..Default::default()
+                });
+            }
+            FakeBehavior::OutOfMemory(s) if *s == step => {
+                return Ok(StepResult {
+                    exit_code: Some(137),
+                    out_of_memory: true,
+                    ..Default::default()
+                });
+            }
+            _ => {}
+        }
+        self.output.logs.insert(
+            format!("{}.log", step.as_str()),
+            format!("{} ran on {}", step.as_str(), self.id),
+        );
+        match step {
+            Step::Prepare => {
+                if !matches!(self.behavior, FakeBehavior::NoSources) {
+                    let job: JobFile =
+                        serde_json::from_str(job_json).expect("the runner writes valid job files");
+                    let submission = if matches!(self.behavior, FakeBehavior::Tampered) {
+                        "f".repeat(64)
+                    } else {
+                        job.submission.git.sha256.to_string()
+                    };
+                    self.output.sources_json = Some(format!(
+                        r#"{{"challenge":"{}","submission":"{}"}}"#,
+                        job.challenge.git.sha256, submission
+                    ));
+                }
+                Ok(ok)
+            }
+            Step::Check => match &self.behavior {
+                FakeBehavior::Verdict(v) => {
+                    self.output.verdict_json = Some(serde_json::to_string(v).expect("serializes"));
+                    Ok(ok)
+                }
+                FakeBehavior::Raw {
+                    verdict_json,
+                    exit_code,
+                } => {
+                    self.output.verdict_json = verdict_json.clone();
+                    Ok(StepResult {
+                        exit_code: *exit_code,
+                        ..Default::default()
+                    })
+                }
+                _ => Ok(ok),
+            },
+        }
+    }
+
+    async fn read_output(&mut self) -> Result<StepOutput, InfrastructureError> {
+        Ok(self.output.clone())
+    }
+}
