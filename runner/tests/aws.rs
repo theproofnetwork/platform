@@ -1,0 +1,418 @@
+//! The AWS adapter against fake EC2 and fake SSH: firewall phases, cleanup,
+//! and failures, without an AWS account.
+
+mod common;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use common::{job, pinned};
+use proofexchange_runner::adapters::aws::{
+    AwsConfig, AwsProvider, Ec2Api, Egress, InstanceSpec, TaggedInstance,
+};
+use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
+use proofexchange_runner::contract::Verdict;
+use proofexchange_runner::machines::{Isolation, MachineProvider};
+use proofexchange_runner::run::{RunOptions, run_once};
+
+/// Everything both fakes did, in order.
+type Log = Arc<Mutex<Vec<String>>>;
+
+#[derive(Default)]
+struct Ec2State {
+    instances: HashMap<String, (String, String)>, // instance id -> (machine id, group id)
+    groups: Vec<String>,
+    specs: Vec<InstanceSpec>,
+    next: usize,
+}
+
+#[derive(Clone)]
+struct FakeEc2 {
+    log: Log,
+    state: Arc<Mutex<Ec2State>>,
+    fail_run_instance: bool,
+}
+
+impl FakeEc2 {
+    fn new(log: &Log) -> Self {
+        Self {
+            log: Arc::clone(log),
+            state: Arc::default(),
+            fail_run_instance: false,
+        }
+    }
+    fn note(&self, s: String) {
+        self.log.lock().unwrap().push(s);
+    }
+}
+
+impl Ec2Api for FakeEc2 {
+    async fn create_security_group(&self, machine_id: &str, _vpc: &str) -> Result<String, String> {
+        let mut s = self.state.lock().unwrap();
+        s.next += 1;
+        let g = format!("sg-{}", s.next);
+        s.groups.push(g.clone());
+        drop(s);
+        self.note(format!("create_group {machine_id}"));
+        Ok(g)
+    }
+    async fn allow_ssh_from(&self, group: &str, cidr: &str) -> Result<(), String> {
+        self.note(format!("ssh_in {group} {cidr}"));
+        Ok(())
+    }
+    async fn set_egress(&self, group: &str, egress: &Egress) -> Result<(), String> {
+        self.note(format!("egress {group} {egress:?}"));
+        Ok(())
+    }
+    async fn delete_security_group(&self, group: &str) -> Result<(), String> {
+        self.state.lock().unwrap().groups.retain(|g| g != group);
+        self.note(format!("delete_group {group}"));
+        Ok(())
+    }
+    async fn run_instance(&self, spec: &InstanceSpec) -> Result<String, String> {
+        if self.fail_run_instance {
+            return Err("InsufficientInstanceCapacity".into());
+        }
+        let mut s = self.state.lock().unwrap();
+        s.next += 1;
+        let id = format!("i-{}", s.next);
+        s.instances.insert(
+            id.clone(),
+            (spec.machine_id.clone(), spec.security_group_id.clone()),
+        );
+        s.specs.push(spec.clone());
+        drop(s);
+        self.note(format!("run_instance {id}"));
+        Ok(id)
+    }
+    async fn wait_running(&self, _id: &str) -> Result<String, String> {
+        Ok("203.0.113.7".into())
+    }
+    async fn terminate(&self, id: &str) -> Result<(), String> {
+        self.state.lock().unwrap().instances.remove(id);
+        self.note(format!("terminate {id}"));
+        Ok(())
+    }
+    async fn wait_terminated(&self, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
+    async fn list_tagged(&self) -> Result<Vec<TaggedInstance>, String> {
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .instances
+            .iter()
+            .map(|(i, (m, g))| TaggedInstance {
+                instance_id: i.clone(),
+                machine_id: m.clone(),
+                security_group_id: Some(g.clone()),
+            })
+            .collect())
+    }
+}
+
+/// Simulates the machine: files appear when the verifier steps run.
+#[derive(Clone)]
+struct FakeShell {
+    log: Log,
+    files: Arc<Mutex<HashMap<String, String>>>,
+    never_ready: bool,
+    drop_connection_on: Option<&'static str>,
+    verdict: &'static str,
+}
+
+impl FakeShell {
+    fn new(log: &Log) -> Self {
+        Self {
+            log: Arc::clone(log),
+            files: Arc::default(),
+            never_ready: false,
+            drop_connection_on: None,
+            verdict: r#"{"verdict":"passed","reason":"ok","message":"m","hashes":{},"versions":{}}"#,
+        }
+    }
+}
+
+fn ok(output: &str) -> ShellResult {
+    ShellResult {
+        exit_code: Some(0),
+        output: output.into(),
+        timed_out: false,
+    }
+}
+
+impl RemoteShell for FakeShell {
+    async fn run(
+        &self,
+        _t: &SshTarget,
+        command: &str,
+        stdin: Option<&str>,
+        _timeout: Option<Duration>,
+    ) -> Result<ShellResult, String> {
+        self.log.lock().unwrap().push(format!("sh {command}"));
+        if self
+            .drop_connection_on
+            .is_some_and(|word| command.contains(word))
+        {
+            return Err("ssh: connection reset".into());
+        }
+        if command.starts_with("cloud-init") {
+            return Ok(ShellResult {
+                exit_code: Some(if self.never_ready { 1 } else { 0 }),
+                ..Default::default()
+            });
+        }
+        if command.contains("cat >") {
+            let job: serde_json::Value =
+                serde_json::from_str(stdin.expect("job via stdin")).unwrap();
+            let sources = format!(
+                r#"{{"challenge":"{}","submission":"{}"}}"#,
+                job["challenge"]["git"]["sha256"].as_str().unwrap(),
+                job["submission"]["git"]["sha256"].as_str().unwrap()
+            );
+            self.files.lock().unwrap().insert("job".into(), sources);
+            return Ok(ok(""));
+        }
+        if command.starts_with("docker run") && command.ends_with(" prepare") {
+            let sources = self.files.lock().unwrap()["job"].clone();
+            self.files
+                .lock()
+                .unwrap()
+                .insert("/home/ubuntu/pxr/out/sources.json".into(), sources);
+        }
+        if command.starts_with("docker run") && command.ends_with(" check") {
+            self.files.lock().unwrap().insert(
+                "/home/ubuntu/pxr/out/verdict.json".into(),
+                self.verdict.into(),
+            );
+        }
+        if let Some(path) = command.strip_prefix("head -c 1000000 ") {
+            let path = path.trim_matches('\'');
+            return Ok(match self.files.lock().unwrap().get(path) {
+                Some(content) => ok(content),
+                None => ShellResult {
+                    exit_code: Some(1),
+                    ..Default::default()
+                },
+            });
+        }
+        if command.starts_with("docker inspect") {
+            return Ok(ok("false\n"));
+        }
+        Ok(ok(""))
+    }
+
+    async fn new_key(&self, dir: &Path) -> Result<(PathBuf, String), String> {
+        Ok((
+            dir.join("id_ed25519"),
+            "ssh-ed25519 AAAATEST proofexchange-runner".into(),
+        ))
+    }
+}
+
+fn config() -> AwsConfig {
+    let mut c = AwsConfig::new(
+        "ami-1".into(),
+        "vpc-1".into(),
+        "subnet-1".into(),
+        "198.51.100.1/32".into(),
+        vec!["140.82.112.0/20".into()],
+    );
+    c.boot_timeout = Duration::from_millis(50);
+    c
+}
+
+fn setup(ec2: FakeEc2, shell: FakeShell) -> AwsProvider<FakeEc2, FakeShell> {
+    AwsProvider::new(ec2, shell, config()).unwrap()
+}
+
+#[tokio::test]
+async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_check() {
+    let log: Log = Arc::default();
+    let provider = setup(FakeEc2::new(&log), FakeShell::new(&log));
+    assert_eq!(provider.isolation(), Isolation::Vm);
+    let result = run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.verdict, Verdict::Passed);
+
+    let log = log.lock().unwrap().clone();
+    let pos = |needle: &str| {
+        log.iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} missing in {log:#?}"))
+    };
+    assert!(pos("ssh_in sg-1 198.51.100.1/32") < pos("run_instance"));
+    assert!(pos("egress sg-1 All") < pos("docker pull"));
+    assert!(pos("docker pull") < pos("egress sg-1 HttpsTo([\"140.82.112.0/20\"])"));
+    assert!(pos("HttpsTo") < pos(" prepare"));
+    assert!(pos(" prepare") < pos("egress sg-1 Nothing"));
+    assert!(pos("egress sg-1 Nothing") < pos(" check"));
+    let check = &log[pos(" check")];
+    assert!(check.contains("--network none"), "{check}");
+}
+
+#[tokio::test]
+async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap();
+    let spec = ec2.state.lock().unwrap().specs[0].clone();
+    assert_eq!(
+        (
+            spec.instance_type.as_str(),
+            spec.disk_gb,
+            spec.image_id.as_str()
+        ),
+        ("m7i.xlarge", 150, "ami-1")
+    );
+    assert!(spec.machine_id.starts_with("pxr-"));
+    use base64::Engine;
+    let user_data = String::from_utf8(
+        base64::engine::general_purpose::STANDARD
+            .decode(&spec.user_data)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(user_data.contains("ssh-ed25519 AAAATEST") && user_data.contains("docker.io"));
+}
+
+#[tokio::test]
+async fn f003_ac8_aws_after_a_run_the_instance_and_its_firewall_are_gone() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert!(provider.list_machines().await.unwrap().is_empty());
+    assert!(ec2.state.lock().unwrap().groups.is_empty());
+}
+
+#[tokio::test]
+async fn f003_ac5_aws_a_failed_start_cleans_up_and_is_an_infrastructure_error() {
+    let log: Log = Arc::default();
+    let mut ec2 = FakeEc2::new(&log);
+    ec2.fail_run_instance = true;
+    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    let error = run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.0.contains("InsufficientInstanceCapacity"));
+    assert!(
+        ec2.state.lock().unwrap().groups.is_empty(),
+        "the firewall must be deleted again"
+    );
+}
+
+#[tokio::test]
+async fn f003_ac5_aws_a_machine_that_never_gets_ready_is_terminated() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    let mut shell = FakeShell::new(&log);
+    shell.never_ready = true;
+    let provider = setup(ec2.clone(), shell);
+    let error = run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.0.contains("wasn't ready"));
+    assert!(ec2.list_tagged().await.unwrap().is_empty());
+    assert!(ec2.state.lock().unwrap().groups.is_empty());
+}
+
+#[tokio::test]
+async fn f003_ac5_aws_a_dropped_connection_mid_run_is_an_infrastructure_error_and_cleaned_up() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    let mut shell = FakeShell::new(&log);
+    shell.drop_connection_on = Some(" check");
+    let provider = setup(ec2.clone(), shell);
+    let error = run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.0.contains("connection reset"));
+    assert!(provider.list_machines().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn f003_aws_the_job_goes_through_stdin_never_the_command_line() {
+    let log: Log = Arc::default();
+    let provider = setup(FakeEc2::new(&log), FakeShell::new(&log));
+    run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .all(|l| !l.contains("example/solution")),
+        "the job leaked into a command line"
+    );
+}
+
+#[tokio::test]
+async fn f003_ac8_aws_a_machine_left_over_from_a_crash_is_found_by_tag_and_destroyed() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    // A machine created by an earlier process: only the tags know about it.
+    ec2.state
+        .lock()
+        .unwrap()
+        .instances
+        .insert("i-old".into(), ("pxr-old".into(), "sg-old".into()));
+    ec2.state.lock().unwrap().groups.push("sg-old".into());
+    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    assert_eq!(
+        provider.list_machines().await.unwrap(),
+        vec!["pxr-old".to_owned()]
+    );
+    provider.destroy("pxr-old").await.unwrap();
+    assert!(provider.list_machines().await.unwrap().is_empty());
+    assert!(ec2.state.lock().unwrap().groups.is_empty());
+}
+
+#[test]
+fn f003_aws_cost_is_per_second_with_a_one_minute_minimum() {
+    let log: Log = Arc::default();
+    let provider = setup(FakeEc2::new(&log), FakeShell::new(&log));
+    assert_eq!(
+        provider.cost_cents(Duration::from_secs(1)),
+        provider.cost_cents(Duration::from_secs(60))
+    );
+    assert_eq!(provider.cost_cents(Duration::from_secs(3600)), 23);
+    assert_eq!(provider.max_cost_cents(Duration::from_secs(6 * 3600)), 138);
+}

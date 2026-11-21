@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+aws-config = { version = "1.13.3", features = ["behavior-version-latest"] }
+aws-sdk-ec2 = "1.283.0"
 axum = "0.8.9"
+base64 = "0.23.1"
 regex = "1.13.2"
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
