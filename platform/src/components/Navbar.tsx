@@ -4,9 +4,7 @@ import { formatMicro } from '@/lib/money';
 import { viewerFromHeaders } from '@/server/auth';
 import { Logo } from './Logo';
 
-const LINKS = [
-  { href: '/problems', label: 'Problems' },
-];
+const LINKS = [{ href: '/', label: 'Markets' }];
 
 export async function Navbar() {
   const viewer = await viewerFromHeaders(await headers());
@@ -28,7 +26,10 @@ export async function Navbar() {
               <span className="font-mono text-sm">{formatMicro(viewer.balanceMicro, 0)} credits</span>
             </Link>
           ) : (
-            <Link href="/sign-in" className="shrink-0 border border-ink px-2.5 py-1 text-ink hover:bg-ink hover:text-bg">
+            <Link
+              href="/sign-in"
+              className="shrink-0 border border-ink px-2.5 py-1 text-ink hover:bg-ink hover:text-bg"
+            >
               Sign in
             </Link>
           )}

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { PriceChart } from '@/components/PriceChart';
 import { yesHistory, type FillJson, type MarketJson, type PositionJson } from '@/components/market-types';
 import { OUTCOME, ui } from '@/components/ui';
-import { day, pct, qed, UNIT } from '@/lib/format';
+import { day, pct } from '@/lib/format';
 import { Comments, type CommentListJson } from './Comments';
 import { Positions } from './Positions';
 import { TapeTable } from './TapeTable';
@@ -87,7 +87,7 @@ export function MarketLive({ initial }: { initial: Initial }) {
     }
   }, [id, initial.viewer.signedIn, initial.viewer.handle]);
 
-  const live = market.status === 'open' || market.status === 'pending';
+  const live = market.status !== 'resolved';
   usePoll(refresh, live ? (market.orderCount === 0 ? 15_000 : 5_000) : 0);
 
   const tradable = market.status === 'open';
@@ -100,14 +100,14 @@ export function MarketLive({ initial }: { initial: Initial }) {
   return (
     <>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
-        {market.problem.resolver} · {statusLine(market)} · bounty {qed(market.fundedMicro, 0)} {UNIT}
+        {market.verifier.name} · {statusLine(market)} · due {day(market.dueAt)}
       </div>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {market.problem.title}
+        {market.challenge.title}
       </h1>
-      {market.problem.description && (
+      {market.challenge.description && (
         <div className="mx-auto mt-3 max-w-[640px] text-center text-[14px] leading-[1.55] whitespace-pre-line text-muted">
-          {market.problem.description}
+          {market.challenge.description}
         </div>
       )}
 
@@ -171,21 +171,23 @@ export function MarketLive({ initial }: { initial: Initial }) {
             />
           ) : (
             <div className={ui.box}>
-              <h3 className={ui.boxHeading}>
-                {market.status === 'resolved' ? 'Resolved' : market.status === 'pending' ? 'Not open yet' : 'Void'}
-              </h3>
+              <h3 className={ui.boxHeading}>{market.status === 'resolved' ? 'Resolved' : 'Closed'}</h3>
               {market.status === 'resolved' ? (
                 <div>
                   <b className={market.resolvedOutcome ? OUTCOME[market.resolvedOutcome].text : ''}>
                     {market.resolvedOutcome?.toUpperCase()}
                   </b>
-                  {market.resolvedAt && <span className="text-muted"> on {day(market.resolvedAt)}</span>}, by a verified
-                  submission.
+                  {market.resolvedAt && <span className="text-muted"> on {day(market.resolvedAt)}</span>}
+                  {market.solution ? (
+                    <>, proved by @{market.solution.handle}.</>
+                  ) : (
+                    ', no passing submission by the due date.'
+                  )}
                 </div>
-              ) : market.status === 'pending' ? (
-                <div className="text-muted">The problem is still being validated.</div>
               ) : (
-                <div className="text-muted">The problem failed validation; funding was refunded.</div>
+                <div className="text-muted">
+                  Past its due date: trading has stopped, submissions are still being verified.
+                </div>
               )}
             </div>
           )}
