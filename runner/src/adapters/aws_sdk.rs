@@ -25,6 +25,68 @@ impl SdkEc2 {
             client: Client::new(&config),
         }
     }
+
+    /// The account's default VPC and one of its default subnets.
+    pub async fn default_network(&self) -> Result<(String, String), String> {
+        let vpcs = self
+            .client
+            .describe_vpcs()
+            .filters(Filter::builder().name("is-default").values("true").build())
+            .send()
+            .await
+            .map_err(err)?;
+        let vpc = vpcs
+            .vpcs()
+            .first()
+            .and_then(|v| v.vpc_id())
+            .ok_or_else(|| missing("no default VPC in this region"))?
+            .to_owned();
+        let subnets = self
+            .client
+            .describe_subnets()
+            .filters(Filter::builder().name("vpc-id").values(&vpc).build())
+            .filters(
+                Filter::builder()
+                    .name("default-for-az")
+                    .values("true")
+                    .build(),
+            )
+            .send()
+            .await
+            .map_err(err)?;
+        let subnet = subnets
+            .subnets()
+            .first()
+            .and_then(|s| s.subnet_id())
+            .ok_or_else(|| missing("no default subnet in the default VPC"))?
+            .to_owned();
+        Ok((vpc, subnet))
+    }
+
+    /// The newest official Ubuntu 24.04 (x86-64) image from Canonical.
+    pub async fn latest_ubuntu_2404(&self) -> Result<String, String> {
+        let images = self
+            .client
+            .describe_images()
+            .owners("099720109477")
+            .filters(
+                Filter::builder()
+                    .name("name")
+                    .values("ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*")
+                    .build(),
+            )
+            .filters(Filter::builder().name("state").values("available").build())
+            .send()
+            .await
+            .map_err(err)?;
+        images
+            .images()
+            .iter()
+            .max_by_key(|i| i.creation_date().unwrap_or_default().to_owned())
+            .and_then(|i| i.image_id())
+            .map(str::to_owned)
+            .ok_or_else(|| missing("no Ubuntu 24.04 image found"))
+    }
 }
 
 fn tags(resource: ResourceType, machine_id: &str) -> TagSpecification {
@@ -35,8 +97,13 @@ fn tags(resource: ResourceType, machine_id: &str) -> TagSpecification {
         .build()
 }
 
-fn err(e: impl std::fmt::Display) -> String {
-    format!("EC2: {e}")
+/// The full error chain: the SDK's own Display only says "service error".
+fn err<E: std::error::Error>(e: E) -> String {
+    format!("EC2: {}", aws_sdk_ec2::error::DisplayErrorContext(e))
+}
+
+fn missing(what: &str) -> String {
+    format!("EC2: {what}")
 }
 
 /// Gives up after `limit`; between attempts, waits a few seconds.
@@ -80,7 +147,7 @@ impl Ec2Api for SdkEc2 {
             .map_err(err)?;
         out.group_id()
             .map(str::to_owned)
-            .ok_or_else(|| err("no group id returned"))
+            .ok_or_else(|| missing("no group id returned"))
     }
 
     async fn allow_ssh_from(&self, group_id: &str, cidr: &str) -> Result<(), String> {
@@ -223,7 +290,7 @@ impl Ec2Api for SdkEc2 {
             .first()
             .and_then(|i| i.instance_id())
             .map(str::to_owned)
-            .ok_or_else(|| err("no instance id returned"))
+            .ok_or_else(|| missing("no instance id returned"))
     }
 
     async fn wait_running(&self, instance_id: &str) -> Result<String, String> {
