@@ -71,6 +71,32 @@ One entry per run of each testing agent, newest first, so everyone can see what 
     - all views reconcile exactly;
     - round trips lose 1–2 micro-units, always in the house's favour;
     - 429s are clean, with `Retry-After`.
+- **api-2 (done, about 11 minutes): [site/api-2.md](site/api-2.md),** 18 findings.
+  - **Covered:**
+    - the submission lifecycle (`Reject`, `Tampered`, `Garbage`, `Pass`, duplicates, closed and resolved markets, malformed locators) and the evidence;
+    - tokens and scopes;
+    - authorization and IDOR probes;
+    - comments and injection;
+    - agent-readiness surfaces;
+    - error shapes.
+  - **Not covered:** read-only token behaviour and use after revoke (no second session), and cross-account mention delivery.
+  - **Top findings:**
+    - **the API accepts repo hosts the runner refuses** (IP addresses, `localhost`, port 8443). The submission then stalls with `reason: null` and raises an operator alarm, so any user can trigger alarms. This breaks F-005-AC8 ("refused before it is queued");
+    - `Idempotency-Key` is ignored, for orders and comments. **This confirms api-1's finding;**
+    - the F-002 agent surfaces don't exist yet: `/llms.txt`, `robots.txt`, sitemap, `/mcp`, the skill. F-002 isn't on the roadmap yet;
+    - a NUL byte in a comment, title or path returns 500;
+    - the rate limit counts per token, not per account;
+    - smaller: no `operationId`s, invalid cursors silently ignored, **a read-scoped token can revoke tokens**, a 30 MB body is parsed without a 413.
+  - **Held up:**
+    - the lifecycle states and evidence: a pass is backed by two runs on different machines;
+    - a `Pass` resolves the market and refunds the creator's collateral;
+    - injection in comments and titles is escaped;
+    - session writes need the same origin;
+    - a token can't mint tokens.
+- **Round 1 overall:**
+  - **63 findings** from the four testers plus 5 from setup.
+  - **Confirmed by more than one tester:** no voiding during a passing verification (web-2, api-1); `Idempotency-Key` ignored (api-1, api-2); the OpenAPI `/u` patterns and the missing `/verifiers` (setup, web-2, api-1, api-2); raw TeX in descriptions (web-1, web-2); the rate limit per token rather than per account (api-1, api-2).
+  - **Not found:** a way to create or destroy money, or XSS.
 - **Found during setup** (the coordinator, while getting the site to run): see [site/setup.md](site/setup.md).
 
 ## 2026-11-21 · Runner re-test (Opus 5.5 and Fable 5.2): done

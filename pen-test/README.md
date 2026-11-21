@@ -50,6 +50,21 @@ Details are in [site/](site/), one file per tester; the setup findings are in [s
   - OpenAPI gaps;
   - the per-token money limit (F-002-AC8) and the per-account rate limit (F-002-AC6) aren't met;
   - **ledger:** no way found to create or destroy money, and all views reconcile.
+- **api-2 (API, verification, tokens, authorization):**
+  - **medium:** the API accepts repo hosts the runner refuses, so submissions stall with no reason and any user can trigger operator alarms (F-005-AC8);
+  - **medium:** `Idempotency-Key` ignored (confirms api-1);
+  - **medium:** the F-002 agent surfaces don't exist yet (not on the roadmap yet);
+  - **medium:** a NUL byte returns 500;
+  - **low:** a read-scoped token can revoke tokens; no 413 on a 30 MB body; no `operationId`s;
+  - **held up:** the lifecycle and evidence work well.
+
+**Fix first, in our view:**
+1. Voiding during a pending passing submission, or decide it's not wanted and update the notes.
+2. Resolving overdue markets NO.
+3. `Idempotency-Key` handling.
+4. Validate repo hosts the way the runner does, before queueing.
+5. Long-title layout and NUL-byte 500s.
+6. Render descriptions as Markdown and TeX.
 
 ## Assumptions for the security reports
 - The Lean verifier itself (leanvfy-derived scripts by real-yfprojects: fetch, git-jail, sandboxed build/export, comparator, toolchain lock) is assumed to be as safe as it claims. The tests target misuse around it, not Lean's kernel or the comparator's internals.
