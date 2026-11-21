@@ -4,6 +4,20 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
+## 2026-11-21 · Site testers, round 2 (4 × Claude Sonnet 5.5): running
+- **Target:** the local site redeployed at `0993837`, which includes `d70a2a7`, the institutional email sign-up and sign-in. The database was reseeded with `--reset`.
+- **Mail:** a local mock of the Resend API (through `RESEND_BASE_URL`) captures every email, including confirmation codes and sign-in links. Nothing leaves the machine. The production build otherwise refuses to run without a Resend key.
+- **Testers:**
+
+  | Tester | Focus |
+  |---|---|
+  | `r2-auth-web` | the new sign-up and sign-in in the browser, checked AC by AC against F-001; magic links, password flows, return-to and open redirects |
+  | `r2-auth-api` | auth security at the HTTP level: the full `/api/auth/*` surface, account enumeration, bypassing the domain allowlist, code and link entropy, lockout and expiry, mail-spam rate limits, cookies, CSRF, agent codes, how admin status is granted |
+  | `r2-retest` | re-tests all round-1 findings (S1–S5, W1, W2, A1, A2) against the new build |
+  | `r2-onboarding` | a first-time visitor's journey and setting up an agent, judged against platform.md's "understand at a glance" goal |
+
+- **Results:** `site/r2-*.md`.
+
 ## 2026-11-21 · Site testers, round 1 (4 × Claude Sonnet 5.5): running
 - **Target:** a local copy of the platform at `4d6a2c4`:
   - a production `next build` on a local Postgres 17, seeded with `npm run db:seed`;
