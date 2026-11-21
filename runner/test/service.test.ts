@@ -121,7 +121,7 @@ describe('F-003-AC7', () => {
     expect(check).toContain('/work:ro');
   });
 
-  it.todo('running the published script reproduces the verdict (needs Docker and the fake verifier image; see test/fixtures)');
+  // Running the published script for real: test/docker.test.ts.
 });
 
 describe('F-003-AC8', () => {
