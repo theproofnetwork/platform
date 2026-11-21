@@ -1,0 +1,20 @@
+#!/bin/sh
+# Every jail of the verifier is started through this wrapper: verifier.sh puts
+# its directory first on PATH, and leanvfy's scripts call `bwrap` by name.
+#
+# The image runs as root (README.md, "Docker flags"): on hosts that restrict
+# unprivileged user namespaces, only a process with CAP_SYS_ADMIN may create
+# the namespaces bwrap needs. Started by root, bwrap would hand every
+# capability it has on to the sandboxed process and map it to uid 0 inside its
+# user namespace, i.e. to real root outside. So for root callers this drops all
+# capabilities, from the bounding set too, and runs the sandbox as uid/gid 1000
+# inside its user namespace; then nothing in a jail is root of its namespace or
+# can regain a capability by exec. verifier.sh checks the effect from inside a
+# jail before it trusts any of them (jail_selftest).
+#
+# For a non-root caller bwrap already drops everything and maps the caller's
+# own uid, so the arguments pass through unchanged.
+if [ "$(id -u)" = 0 ]; then
+    exec /usr/bin/bwrap --cap-drop ALL --uid 1000 --gid 1000 "$@"
+fi
+exec /usr/bin/bwrap "$@"
