@@ -165,6 +165,7 @@ impl Machine for DockerMachine {
             container_name: Some(&name),
             user: Some(&self.user),
             memory_gb: self.memory_gb,
+            vcpus: None,
             remove: false,
             // Shares the host kernel: never weaken the container here (see JAIL_PERMISSIONS).
             jail_permissions: false,

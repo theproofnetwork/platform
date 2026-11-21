@@ -21,6 +21,8 @@ pub struct DockerRunOptions<'a> {
     pub user: Option<&'a str>,
     /// Memory limit in GB; lower than the fixed machine only in tests.
     pub memory_gb: Option<u32>,
+    /// CPU limit; lower than the fixed machine only in tests.
+    pub vcpus: Option<u32>,
     /// Add [`JAIL_PERMISSIONS`], so the verifier can build its own sandboxes.
     pub jail_permissions: bool,
 }
@@ -62,7 +64,7 @@ pub fn docker_run_args(
     let memory = format!("{}g", options.memory_gb.unwrap_or(machine::MEMORY_GB));
     args.extend([
         "--cpus".into(),
-        machine::VCPUS.to_string(),
+        options.vcpus.unwrap_or(machine::VCPUS).to_string(),
         "--memory".into(),
         memory.clone(),
         "--memory-swap".into(),

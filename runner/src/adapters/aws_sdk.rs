@@ -133,12 +133,13 @@ impl Ec2Api for SdkEc2 {
     async fn create_security_group(
         &self,
         machine_id: &str,
+        name: &str,
         vpc_id: &str,
     ) -> Result<String, String> {
         let out = self
             .client
             .create_security_group()
-            .group_name(machine_id)
+            .group_name(name)
             .description("proofexchange runner machine (one run)")
             .vpc_id(vpc_id)
             .tag_specifications(tags(ResourceType::SecurityGroup, machine_id))
@@ -249,7 +250,7 @@ impl Ec2Api for SdkEc2 {
         let network = InstanceNetworkInterfaceSpecification::builder()
             .device_index(0)
             .subnet_id(&spec.subnet_id)
-            .groups(&spec.security_group_id)
+            .set_groups(Some(spec.security_group_ids.clone()))
             .associate_public_ip_address(true)
             .delete_on_termination(true)
             .build();
@@ -386,11 +387,12 @@ impl Ec2Api for SdkEc2 {
                 Some(TaggedInstance {
                     instance_id: i.instance_id()?.to_owned(),
                     machine_id,
-                    security_group_id: i
+                    security_group_ids: i
                         .security_groups()
-                        .first()
-                        .and_then(|g| g.group_id())
-                        .map(str::to_owned),
+                        .iter()
+                        .filter_map(|g| g.group_id())
+                        .map(str::to_owned)
+                        .collect(),
                 })
             })
             .collect())

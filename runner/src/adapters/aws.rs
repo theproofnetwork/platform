@@ -28,6 +28,12 @@ use super::ssh::{RemoteShell, SshTarget, shell_join, shell_quote};
 /// The tag every runner instance and security group carries; its value is the machine id.
 pub const TAG: &str = "proofexchange-runner";
 
+/// AWS's default quotas: outgoing rules per security group, and groups per instance.
+/// Each git range is one rule, and GitHub alone has about 100, so the `prepare` ranges
+/// are spread over extra groups that only have rules while `prepare` runs.
+pub const RULES_PER_GROUP: usize = 60;
+pub const GROUPS_PER_INSTANCE: usize = 5;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Egress {
     All,
@@ -42,7 +48,8 @@ pub struct InstanceSpec {
     pub image_id: String,
     pub instance_type: String,
     pub subnet_id: String,
-    pub security_group_id: String,
+    /// The machine's own groups: the first for SSH and boot, the others for `prepare`.
+    pub security_group_ids: Vec<String>,
     pub root_device: String,
     pub disk_gb: u32,
     /// Base64-encoded cloud-init user data.
@@ -53,14 +60,16 @@ pub struct InstanceSpec {
 pub struct TaggedInstance {
     pub instance_id: String,
     pub machine_id: String,
-    pub security_group_id: Option<String>,
+    pub security_group_ids: Vec<String>,
 }
 
 /// The EC2 operations the adapter needs. Errors are messages; they become infrastructure errors.
 pub trait Ec2Api: Send + Sync {
+    /// `name` must be unique in the VPC; the group is tagged with `machine_id`.
     fn create_security_group(
         &self,
         machine_id: &str,
+        name: &str,
         vpc_id: &str,
     ) -> impl Future<Output = Result<String, String>> + Send;
     fn allow_ssh_from(
@@ -110,6 +119,17 @@ pub struct AwsConfig {
     /// Instance plus disk, per hour.
     pub cents_per_hour: u64,
     pub boot_timeout: Duration,
+    /// A smaller machine than F-003's fixed one, for smoke tests only (e.g. on AWS's
+    /// free plan). Production leaves it `None` and gets the fixed machine.
+    pub test_machine: Option<TestMachine>,
+}
+
+/// The limits of a smaller test machine; `instance_type` must match them.
+#[derive(Clone, Copy, Debug)]
+pub struct TestMachine {
+    pub vcpus: u32,
+    pub memory_gb: u32,
+    pub disk_gb: u32,
 }
 
 impl AwsConfig {
@@ -132,13 +152,14 @@ impl AwsConfig {
             // m7i.xlarge (~$0.20/h) plus 150 GB gp3 (~$0.02/h), rounded up.
             cents_per_hour: 23,
             boot_timeout: Duration::from_secs(600),
+            test_machine: None,
         }
     }
 }
 
 struct Live {
     instance_id: String,
-    group_id: String,
+    groups: Vec<String>,
 }
 
 pub struct AwsProvider<E: Ec2Api, S: RemoteShell> {
@@ -163,6 +184,13 @@ impl<E: Ec2Api, S: RemoteShell> Clone for AwsProvider<E, S> {
 
 impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
     pub fn new(ec2: E, shell: S, config: AwsConfig) -> std::io::Result<Self> {
+        let groups = 1 + prepare_chunks(&config.prepare_egress_cidrs).len();
+        if groups > GROUPS_PER_INSTANCE {
+            return Err(std::io::Error::other(format!(
+                "{} prepare ranges need {groups} security groups; AWS allows {GROUPS_PER_INSTANCE} per instance",
+                config.prepare_egress_cidrs.len()
+            )));
+        }
         Ok(Self {
             ec2: Arc::new(ec2),
             shell: Arc::new(shell),
@@ -185,14 +213,14 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
         &self,
         machine_id: &str,
         instance_id: Option<&str>,
-        group_id: Option<&str>,
+        groups: &[String],
         error: String,
     ) -> InfrastructureError {
         if let Some(id) = instance_id {
             let _ = self.ec2.terminate(id).await;
             let _ = self.ec2.wait_terminated(id).await;
         }
-        if let Some(g) = group_id {
+        for g in groups {
             let _ = self.ec2.delete_security_group(g).await;
         }
         self.live.lock().unwrap().remove(machine_id);
@@ -219,19 +247,34 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .await
             .map_err(InfrastructureError)?;
 
-        let group_id = self
-            .ec2
-            .create_security_group(&machine_id, &self.config.vpc_id)
-            .await
-            .map_err(InfrastructureError)?;
+        // The main group: SSH in, everything out while booting. The prepare groups
+        // start without rules and only get them while `prepare` runs.
+        let mut groups = Vec::new();
+        let chunks = prepare_chunks(&self.config.prepare_egress_cidrs).len();
         let firewall = async {
-            self.ec2
-                .allow_ssh_from(&group_id, &self.config.ssh_ingress_cidr)
-                .await?;
-            self.ec2.set_egress(&group_id, &Egress::All).await
+            for i in 0..=chunks {
+                let name = match i {
+                    0 => format!("{machine_id}-main"),
+                    i => format!("{machine_id}-git-{i}"),
+                };
+                let group = self
+                    .ec2
+                    .create_security_group(&machine_id, &name, &self.config.vpc_id)
+                    .await?;
+                groups.push(group.clone());
+                if i == 0 {
+                    self.ec2
+                        .allow_ssh_from(&group, &self.config.ssh_ingress_cidr)
+                        .await?;
+                    self.ec2.set_egress(&group, &Egress::All).await?;
+                } else {
+                    self.ec2.set_egress(&group, &Egress::Nothing).await?;
+                }
+            }
+            Ok::<_, String>(())
         };
         if let Err(e) = firewall.await {
-            return Err(self.abandon(&machine_id, None, Some(&group_id), e).await);
+            return Err(self.abandon(&machine_id, None, &groups, e).await);
         }
 
         let spec = InstanceSpec {
@@ -239,20 +282,23 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             image_id: self.config.image_id.clone(),
             instance_type: self.config.instance_type.clone(),
             subnet_id: self.config.subnet_id.clone(),
-            security_group_id: group_id.clone(),
+            security_group_ids: groups.clone(),
             root_device: self.config.root_device.clone(),
-            disk_gb: machine::DISK_GB,
+            disk_gb: self
+                .config
+                .test_machine
+                .map_or(machine::DISK_GB, |t| t.disk_gb),
             user_data: self.user_data(&public_key),
         };
         let instance_id = match self.ec2.run_instance(&spec).await {
             Ok(id) => id,
-            Err(e) => return Err(self.abandon(&machine_id, None, Some(&group_id), e).await),
+            Err(e) => return Err(self.abandon(&machine_id, None, &groups, e).await),
         };
         self.live.lock().unwrap().insert(
             machine_id.clone(),
             Live {
                 instance_id: instance_id.clone(),
-                group_id: group_id.clone(),
+                groups: groups.clone(),
             },
         );
 
@@ -260,7 +306,7 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             Ok(ip) => ip,
             Err(e) => {
                 return Err(self
-                    .abandon(&machine_id, Some(&instance_id), Some(&group_id), e)
+                    .abandon(&machine_id, Some(&instance_id), &groups, e)
                     .await);
             }
         };
@@ -297,7 +343,7 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
                     self.config.boot_timeout
                 );
                 return Err(self
-                    .abandon(&machine_id, Some(&instance_id), Some(&group_id), why)
+                    .abandon(&machine_id, Some(&instance_id), &groups, why)
                     .await);
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -325,17 +371,18 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         ) {
             let why = format!("could not block link-local addresses on {machine_id}: {block:?}");
             return Err(self
-                .abandon(&machine_id, Some(&instance_id), Some(&group_id), why)
+                .abandon(&machine_id, Some(&instance_id), &groups, why)
                 .await);
         }
 
         Ok(AwsMachine {
             id: machine_id,
             target,
-            group_id,
+            groups,
             ec2: Arc::clone(&self.ec2),
             shell: Arc::clone(&self.shell),
-            prepare_egress: self.config.prepare_egress_cidrs.clone(),
+            prepare_egress: prepare_chunks(&self.config.prepare_egress_cidrs),
+            test_machine: self.config.test_machine,
             runner_logs: BTreeMap::new(),
         })
     }
@@ -346,14 +393,14 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .lock()
             .unwrap()
             .get(machine_id)
-            .map(|l| (l.instance_id.clone(), Some(l.group_id.clone())));
-        let (instance_id, group_id) = match known {
+            .map(|l| (l.instance_id.clone(), l.groups.clone()));
+        let (instance_id, groups) = match known {
             Some(k) => k,
             None => {
                 // Not ours from this process (e.g. left over from a crash): find it by tag.
                 let tagged = self.ec2.list_tagged().await.map_err(InfrastructureError)?;
                 match tagged.into_iter().find(|t| t.machine_id == machine_id) {
-                    Some(t) => (t.instance_id, t.security_group_id),
+                    Some(t) => (t.instance_id, t.security_group_ids),
                     None => return Ok(()),
                 }
             }
@@ -366,7 +413,7 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .wait_terminated(&instance_id)
             .await
             .map_err(InfrastructureError)?;
-        if let Some(group) = group_id {
+        for group in groups {
             self.ec2
                 .delete_security_group(&group)
                 .await
@@ -408,16 +455,29 @@ type ShellOk = super::ssh::ShellResult;
 pub struct AwsMachine<E: Ec2Api, S: RemoteShell> {
     id: String,
     target: SshTarget,
-    group_id: String,
+    /// The main group first, then one group per chunk of `prepare_egress`.
+    groups: Vec<String>,
     ec2: Arc<E>,
     shell: Arc<S>,
-    prepare_egress: Vec<String>,
+    prepare_egress: Vec<Vec<String>>,
+    test_machine: Option<TestMachine>,
     runner_logs: BTreeMap<String, String>,
 }
 
 /// Drops container traffic to link-local addresses (metadata service). Docker's
 /// DOCKER-USER chain is evaluated before its own rules for container traffic.
 pub const BLOCK_LINK_LOCAL: &str = "sudo iptables -I DOCKER-USER -d 169.254.0.0/16 -j DROP";
+
+/// The `prepare` ranges, without duplicates, in chunks that fit one security group each.
+fn prepare_chunks(cidrs: &[String]) -> Vec<Vec<String>> {
+    let mut unique = cidrs.to_vec();
+    unique.sort();
+    unique.dedup();
+    unique
+        .chunks(RULES_PER_GROUP)
+        .map(<[String]>::to_vec)
+        .collect()
+}
 
 /// Upper bound for reading results, terminating the instance and deleting its group.
 const TEARDOWN_ALLOWANCE: Duration = Duration::from_secs(20 * 60);
@@ -487,18 +547,24 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
                     pull.output.trim()
                 )));
             }
+            // Close the main group, then open each prepare group for its git ranges.
             self.ec2
-                .set_egress(
-                    &self.group_id,
-                    &Egress::HttpsTo(self.prepare_egress.clone()),
-                )
+                .set_egress(&self.groups[0], &Egress::Nothing)
                 .await
                 .map_err(InfrastructureError)?;
+            for (group, ranges) in self.groups[1..].iter().zip(&self.prepare_egress) {
+                self.ec2
+                    .set_egress(group, &Egress::HttpsTo(ranges.clone()))
+                    .await
+                    .map_err(InfrastructureError)?;
+            }
         } else {
-            self.ec2
-                .set_egress(&self.group_id, &Egress::Nothing)
-                .await
-                .map_err(InfrastructureError)?;
+            for group in &self.groups {
+                self.ec2
+                    .set_egress(group, &Egress::Nothing)
+                    .await
+                    .map_err(InfrastructureError)?;
+            }
         }
 
         let name = format!("{}-{}", self.id, step.as_str());
@@ -516,6 +582,8 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
                 container_name: Some(&name),
                 // The VM is this run's own and destroyed afterwards (see JAIL_PERMISSIONS).
                 jail_permissions: true,
+                vcpus: self.test_machine.map(|t| t.vcpus),
+                memory_gb: self.test_machine.map(|t| t.memory_gb),
                 ..Default::default()
             },
         );
