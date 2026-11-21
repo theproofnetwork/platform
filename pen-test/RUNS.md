@@ -4,6 +4,20 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
+## 2026-11-21 · Site testers, round 4 (2 × Claude Sonnet 5.5): running
+- **Target:** the local site redeployed at `49d4047`: platform, runner (`docker-local`) and worker, with a fresh seed. Smoke test: `Pass` → `passed`.
+- **Why now:** new platform commits touch reported findings:
+  - `2e8d6b0`: follow the runner's job schema and show the exact statement;
+  - `05484ed` and `facab36`: home-page search, filters, positions and following;
+  - `1a9999b`: seeded closed markets.
+- **Testers:**
+  - `r4-retest` re-tests every still-open site finding from rounds 1 and 2.
+  - `r4-new-features` explores the new features:
+    - can the displayed statement be made to differ from what the verifier checks?
+    - can the statement cache go stale or be poisoned?
+    - search syntax and injection;
+    - filters, URL state, and how closed markets look.
+
 ## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): done
 - **Opus confirmed** that H1, H2, H4 (AWS), M3, M5, L1, L3 and L4 are fixed, and no attempt got around the `/out` fix.
 - **Opus found:**
