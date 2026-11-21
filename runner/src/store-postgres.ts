@@ -6,7 +6,7 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { runnerSubmissions } from './db/schema.ts';
-import type { SubmissionRecord, SubmissionStore } from './store.ts';
+import type { SubmissionRecord, SubmissionStatus, SubmissionStore } from './store.ts';
 
 type Row = typeof runnerSubmissions.$inferSelect;
 type NewRow = typeof runnerSubmissions.$inferInsert;
@@ -42,11 +42,16 @@ export class PostgresSubmissionStore<
   }
 
   async queued(): Promise<SubmissionRecord[]> {
+    return this.listByStatus('queued');
+  }
+
+  async listByStatus(status: SubmissionStatus): Promise<SubmissionRecord[]> {
     const rows = await this.db
       .select()
       .from(runnerSubmissions)
-      .where(eq(runnerSubmissions.status, 'queued'))
-      .orderBy(asc(runnerSubmissions.submittedAt), asc(runnerSubmissions.id));
+      .where(eq(runnerSubmissions.status, status))
+      // "C" collation, so ties sort by id the same way as in the in-memory store.
+      .orderBy(asc(runnerSubmissions.submittedAt), sql`${runnerSubmissions.id} collate "C"`);
     return rows.map(fromRow);
   }
 

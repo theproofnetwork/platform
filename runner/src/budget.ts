@@ -8,7 +8,18 @@ export interface Reservation {
   readonly cents: number;
 }
 
-export class MonthlyBudget {
+/**
+ * What the service needs from a budget. In memory (MonthlyBudget) or in
+ * Postgres (budget-postgres.ts), so a restart doesn't reset the month.
+ */
+export interface Budget {
+  /** Reserves `cents` in the current month, or returns null when that would pass the limit. */
+  tryReserve(cents: number): Reservation | null | Promise<Reservation | null>;
+  /** Replaces a reservation by what the run actually cost (never more than reserved). */
+  settle(reservation: Reservation, actualCents: number): void | Promise<void>;
+}
+
+export class MonthlyBudget implements Budget {
   private readonly committed = new Map<string, number>();
   private readonly limitCents: number;
   private readonly now: () => number;
@@ -47,10 +58,11 @@ export class MonthlyBudget {
   }
 }
 
-function monthOf(ms: number): string {
+/** The budget month of a moment, in UTC: `YYYY-MM`. */
+export function monthOf(ms: number): string {
   return new Date(ms).toISOString().slice(0, 7);
 }
 
-function assertCents(cents: number): void {
+export function assertCents(cents: number): void {
   if (!Number.isInteger(cents) || cents < 0) throw new Error(`invalid amount: ${cents}`);
 }
