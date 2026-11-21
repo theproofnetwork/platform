@@ -1,13 +1,7 @@
 import { z } from 'zod';
 import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
-import {
-  ChallengeLocator,
-  Job,
-  ReasonCode,
-  SubmissionLocator,
-  VERDICTS,
-  VerifierLocator,
-} from '@/lib/locators';
+import { ChallengeLocator, Job, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
+import { RunResult } from '@/lib/runner';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -162,7 +156,9 @@ export const Market = z
     verifier: Verifier,
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
     b: z.number().meta({ description: 'The LMSR liquidity parameter, in micro-units. Fixed at creation.' }),
-    collateralMicro: Micro.meta({ description: 'What the creator paid in: the market maker’s maximum loss, `b · ln 2`.' }),
+    collateralMicro: Micro.meta({
+      description: 'What the creator paid in: the market maker’s maximum loss, `b · ln 2`.',
+    }),
     outcomes: z.array(z.object({ id: Id, label: OutcomeLabel, sharesMicro: Micro, price: Price })),
     volumeMicro: Micro,
     orderCount: z.number().int(),
@@ -187,7 +183,9 @@ export const MarketListQuery = PageQuery.extend({
 
 export const CreateMarketRequest = z
   .object({
-    challenge: Ref.optional().meta({ description: 'An existing challenge, by id or slug. Give this or `newChallenge`.' }),
+    challenge: Ref.optional().meta({
+      description: 'An existing challenge, by id or slug. Give this or `newChallenge`.',
+    }),
     newChallenge: CreateChallengeRequest.optional().meta({
       description: 'A challenge, created with the market (or the existing one with the same locator).',
     }),
@@ -266,12 +264,18 @@ export const TapeQuery = z.object({
 // submissions and verification
 // ---------------------------------------------------------------------------
 
-export const SubmissionStatus = z.enum(['queued', 'verifying', 'passed', 'rejected', 'couldnt_finish']);
+export const SubmissionStatus = z
+  .enum(['queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
+  .meta({
+    description:
+      '`queued`: waiting for the runner (also between a first pass and its confirming second run, and before a retry). `verifying`: a run is at the runner. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (timeout, out of memory, the two runs disagreed, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
+  });
 
 export const SubmitRequest = z
   .object({
     locator: SubmissionLocator.meta({
-      description: 'A Lean package at a full commit declaring the challenge’s theorem, with the same full name, and its proof.',
+      description:
+        'A Lean package at a full commit declaring the challenge’s theorem, with the same full name, and its proof.',
     }),
   })
   .meta({ id: 'SubmitRequest' });
@@ -284,13 +288,16 @@ export const Submission = z
     submitter: z.string().meta({ description: 'The submitter’s handle.' }),
     locator: SubmissionLocator,
     sourceUrl: z.string().nullable(),
-    status: SubmissionStatus.meta({
-      description:
-        '`passed` and `rejected` are final. After `couldnt_finish` (timeout, out of memory, …) the same locator may be submitted again.',
-    }),
+    status: SubmissionStatus,
     reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or runner.' }),
     message: z.string().nullable(),
-    evidenceUrl: z.string().nullable().meta({ description: 'The verdict’s permanent evidence: logs, hashes, re-run command.' }),
+    evidenceUrl: z
+      .string()
+      .nullable()
+      .meta({
+        description:
+          'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): every run’s logs, hashes, versions and re-run command.',
+      }),
     createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
     decidedAt: TimestampOrNull,
   })
@@ -302,21 +309,20 @@ export const SubmissionList = z
 
 export const SubmissionListQuery = PageQuery.extend({ status: SubmissionStatus.optional() });
 
-export const ClaimedJob = z
-  .object({ submission: Submission, job: Job })
-  .meta({ id: 'ClaimedJob', description: '`job` is the runner’s `Job` (runner/src/contract.ts).' });
-
-export const VerdictRequest = z
+export const Evidence = z
   .object({
+    submissionId: Id,
+    job: Job.meta({ description: 'Exactly what the runner was asked to run.' }),
     verdict: z.enum(VERDICTS),
-    reason: ReasonCode,
-    message: z.string().max(20_000),
-    evidenceUrl: z
-      .url()
-      .max(2000)
-      .refine((u) => u.startsWith('https://') || u.startsWith('http://'), 'an http(s) URL'),
+    reason: z.string(),
+    message: z.string(),
+    runs: z.array(RunResult).meta({
+      description:
+        'The runner’s result of every run that decided it, in order: two for a pass (on different machines), one otherwise.',
+    }),
+    decidedAt: Timestamp,
   })
-  .meta({ id: 'VerdictRequest' });
+  .meta({ id: 'Evidence', description: 'A verdict’s permanent evidence (F-005-AC6). Never changes once written.' });
 
 export const Settled = z.object({ resolved: z.array(Id) }).meta({ id: 'Settled' });
 
