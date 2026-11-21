@@ -2,9 +2,22 @@ import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
 import type { OutcomeLabel } from '@/components/market-types';
-import { Button, Collapsible, EmptyState, RuledList, SearchInput, SectionHeading } from '@/components/ui';
+import { SearchSyntax } from '@/components/SearchSyntax';
+import {
+  Button,
+  Collapsible,
+  EmptyState,
+  Note,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  RuledList,
+  SearchInput,
+  SectionHeading,
+} from '@/components/ui';
 import { day } from '@/lib/format';
 import { formatMicro } from '@/lib/money';
+import { parseSearch } from '@/lib/query';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
 import { viewerFromHeaders } from '@/server/auth';
 import { countMarkets, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
@@ -47,7 +60,11 @@ export default async function Home({
   const status: Status = (STATUSES as readonly string[]).includes(one(sp.status) ?? '')
     ? (one(sp.status) as Status)
     : 'open';
+  // The search syntax (`lib/query.ts`). A `status:` in the query says where to
+  // look, so the page's own status filter steps aside.
   const q = normalizeSearch(one(sp.q)) ?? undefined;
+  const parsed = q ? parseSearch(q) : null;
+  const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
   const me = (await viewerFromHeaders(await headers()))?.account.id;
   const pins = me !== undefined && !q;
 
@@ -55,7 +72,7 @@ export default async function Home({
     pins ? section({ status, heldBy: me }, one(sp.hcursor), SECTION_PAGE) : null,
     pins ? section({ status, followedBy: me, exceptHeldBy: me }, one(sp.fcursor), SECTION_PAGE) : null,
     section(
-      { status, q, exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined },
+      { status: statusFilter, q, exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined },
       one(sp.cursor),
       PAGE,
     ),
@@ -93,13 +110,16 @@ export default async function Home({
         <Button type="submit" variant="secondary" size="md">
           Search
         </Button>
+        <SearchHelp />
       </form>
+
+      {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
 
       <div className="mt-2 mb-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 font-sans text-[13px] text-muted">
         {q && (
           <span>
             {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
-            {status !== 'all' && `, ${status}`}.{' '}
+            {statusFilter !== 'all' && `, ${statusFilter}`}.{' '}
             <Button asChild variant="link">
               <Link href={href({ q: undefined })}>clear</Link>
             </Button>
@@ -182,6 +202,22 @@ export default async function Home({
         </section>
       )}
     </main>
+  );
+}
+
+/** The search syntax (`lib/query.ts`), behind a `?` beside the Search button. */
+function SearchHelp() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" title="Search syntax" aria-label="Search syntax">
+          ?
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="text-xs leading-normal text-muted">
+        <SearchSyntax />
+      </PopoverContent>
+    </Popover>
   );
 }
 

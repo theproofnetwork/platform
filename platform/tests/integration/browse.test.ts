@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { challenges, markets } from '@/db/schema';
+import { challenges, markets, verifiers } from '@/db/schema';
 import { createMarket } from '@/server/engine';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
@@ -68,6 +68,48 @@ describe('browsing markets', () => {
     expect(titles((await api('GET', '/markets?status=closed')).body)).toEqual(['Past']);
     expect(titles((await api('GET', '/markets?status=resolved')).body)).toEqual(['Done']);
     expect(titles((await api('GET', '/markets?status=all')).body)).toEqual(['Done', 'Later', 'Past']);
+  });
+
+  it('applies the search syntax: fields, comparisons, dates, OR and negation', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const lean = await makeVerifier('lean');
+    // `makeVerifier` gives every verifier the same locator: move the first one aside.
+    await db.update(verifiers).set({ folder: 'verifiers/lean-1' }).where(eq(verifiers.id, lean.id));
+    const other = await makeVerifier('coq-ish');
+    const twin = await market(alice.account.id, lean.id, 'Twin prime conjecture', 400);
+    await market(bob.account.id, other.id, 'Goldbach conjecture', 40);
+    const past = await market(alice.account.id, lean.id, 'Riemann hypothesis', -2);
+    await db
+      .update(challenges)
+      .set({ repoUrl: 'https://github.com/leanprover-community/mathlib4' })
+      .where(eq(challenges.slug, 'riemann-hypothesis'));
+    for (let i = 0; i < 3; i++) {
+      const fill = await api('POST', `/markets/${twin.id}/orders`, {
+        token: bob.token,
+        body: { outcome: 'yes', sharesMicro: '20000000', maxCostMicro: '100000000' },
+      });
+      expect(fill.status).toBe(201);
+    }
+    const search = async (q: string) => titles((await api('GET', `/markets?q=${encodeURIComponent(q)}`)).body);
+
+    expect(await search('title:goldbach')).toEqual(['Goldbach conjecture']);
+    expect(await search('title!=conjecture')).toEqual(['Riemann hypothesis']);
+    expect(await search('theorem:twin_prime')).toEqual(['Twin prime conjecture']);
+    expect(await search('verifier:coq')).toEqual(['Goldbach conjecture']);
+    expect(await search('by:bob')).toEqual(['Goldbach conjecture']);
+    expect(await search('repo:mathlib4')).toEqual(['Riemann hypothesis']);
+    expect(await search('status:closed')).toEqual(['Riemann hypothesis']);
+    expect(await search('-status:closed conjecture')).toEqual(['Goldbach conjecture', 'Twin prime conjecture']);
+    expect(await search('trades>=3')).toEqual(['Twin prime conjecture']);
+    expect(await search('yes>60')).toEqual(['Twin prime conjecture']);
+    expect(await search('volume>0')).toEqual(['Twin prime conjecture']);
+    const soon = new Date(Date.now() + 40 * DAY).toISOString().slice(0, 10);
+    expect(await search(`due:${soon}`)).toEqual(['Goldbach conjecture']);
+    expect(await search(`due<${soon}`)).toEqual(['Riemann hypothesis']);
+    expect(await search(`due>${soon}`)).toEqual(['Twin prime conjecture']);
+    expect(await search('(verifier:coq OR riemann) -twin')).toEqual(['Goldbach conjecture', 'Riemann hypothesis']);
+    expect(past.status).toBe('open');
   });
 
   it('follows and unfollows, and lists followed and held markets', async () => {

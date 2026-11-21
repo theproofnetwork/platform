@@ -19,6 +19,7 @@ export { CopyField } from './CopyField';
 export { Field, Input, Textarea } from './Input';
 export { Note } from './Note';
 export { KeyValue, Panel } from './Panel';
+export { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
 export { RuledList } from './RuledList';
 export { SearchInput } from './SearchInput';
 export { SegmentedControl } from './SegmentedControl';
