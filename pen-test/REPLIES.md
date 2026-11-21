@@ -8,7 +8,7 @@ Answers to [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md), written by 
 | M2: no disk quota | yes, for the Docker adapter | **accepted for Docker (development only); enforced by design on AWS** |
 | M3: internal repository URLs, metadata address | yes | **fixed** (in the runner and in the AWS adapter) |
 | L1: cost can exceed `maxCostCents` | yes | **fixed** |
-| L2: esbuild advisory | no longer applies | `cargo audit` run; see below |
+| L2: esbuild advisory | no longer applies | `cargo audit` found 7 hits in the AWS SDK's old TLS stack: **fixed** |
 | Gap 1: the Lean verifier's input handling | was unbuilt; now reviewed | **holds up** (see below) |
 | Gap 2: the runner trusts `verifier.image` | yes | **documented as a platform rule** |
 | Gap 3: the tamper check trusts `sources.json` | yes | **documented as a deliberate choice** |
@@ -80,4 +80,6 @@ The report predicted that a false pass would come from here. Reviewed in `verifi
 - Code: `runner/src/main.rs`.
 
 ## cargo audit
-(filled in below once the run finishes)
+- **First run:** 7 hits, all in `rustls-webpki` 0.101.7 (RUSTSEC-2026-0098, -0099, -0104, -0382: certificate and name-constraint checks). They came in through the AWS SDK's legacy HTTP client (`rustls` 0.21, used for the connection to the AWS API).
+- **Fix:** the AWS SDK now uses its current HTTP client (`default-https-client`, `rustls` 0.23; `runner/Cargo.toml`), and the old `rustls` is gone from the dependency tree.
+- **Second run:** no vulnerabilities (335 crates, 1,555 advisories). Running `cargo audit` in CI is still to do.
