@@ -16,10 +16,14 @@ Covers everything that spans multiple features. Details of a single feature belo
 <!-- The most important paths through the platform, step by step. -->
 
 ## Platform-wide rules
-<!-- Rules that apply everywhere. Add a short reason if it isn't obvious. -->
+
+- Everything that a user can do can be done by an agent.
+
 
 ## Requirements that limit technical choices
 <!-- Describe the requirement, not the technology. Examples: "Must work well on phones", "User data stays in the EU", "Hosting costs under X per month". -->
+
+
 
 ## Visual style
 <!-- Optional. The overall feel, colors, or websites whose style you like. If empty, the AI chooses. -->
