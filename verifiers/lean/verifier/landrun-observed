@@ -1,0 +1,26 @@
+#!/bin/sh
+# comparator starts each external kernel as `landrun <flags> -- <kernel> <args>`.
+# scripts/sandboxed-comparator.sh points comparator at this script instead
+# (COMPARATOR_LANDRUN) and mounts it at /opt/observe/landrun inside its jail,
+# together with a writable /results. It runs the real landrun with the same
+# arguments, so the kernel is confined exactly as before, but keeps two things
+# apart that comparator mixes:
+#   - the kernel's stdout and stderr go to /results/kernels.log, not into
+#     comparator's output, whose messages the verdict is read from;
+#   - the kernel's exit status (0 accepted, 1 rejected, 2 declined, anything
+#     else a fault) is appended to /results/kernel-exits, a file this script
+#     opens only after the kernel has exited and that Landlock leaves the
+#     kernels no way to write.
+kernel=unknown
+after_separator=0
+for arg in "$@"; do
+    if [ "$after_separator" = 1 ]; then
+        kernel="$(basename -- "$arg" | tr -c 'A-Za-z0-9_.\n-' '_')"
+        break
+    fi
+    [ "$arg" = "--" ] && after_separator=1
+done
+status=0
+/opt/bin/landrun "$@" >>/results/kernels.log 2>&1 </dev/null || status=$?
+printf '%s %s\n' "$kernel" "$status" >>/results/kernel-exits
+exit "$status"
