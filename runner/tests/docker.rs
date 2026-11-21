@@ -118,7 +118,7 @@ async fn f003_ac9_docker_tampered_content_stops_before_check() {
         (Verdict::CouldntFinish, "tampered")
     );
     assert!(
-        !result.logs.contains_key("check.log"),
+        !result.logs.contains_key("runner/check.log"),
         "check must not have run"
     );
 }

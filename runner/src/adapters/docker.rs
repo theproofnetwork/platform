@@ -1,8 +1,8 @@
 //! A machine provider on the local Docker daemon, for development and tests.
 //!
-//! Isolation is `None`: containers share the host kernel and `prepare` isn't
-//! limited to git hosts. It may only run trusted test verifiers; real
-//! submissions need a VM adapter (AWS).
+//! Isolation is `None`: containers share the host kernel. It may only run trusted
+//! test verifiers; real submissions need a VM adapter (AWS). Release builds refuse
+//! it (main.rs).
 
 use std::collections::{BTreeMap, HashMap};
 use std::os::unix::fs::MetadataExt;
@@ -16,7 +16,7 @@ use tokio::process::Command;
 
 use crate::contract::PinnedImage;
 use crate::docker_commands::{
-    ContainerState, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
+    ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
 };
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
@@ -27,8 +27,6 @@ use crate::output::{self, MAX_FILE_BYTES, MAX_LOG_FILE_BYTES, READ_TIMEOUT};
 /// Every machine's folder and containers start with this, so a later process can
 /// find what an earlier one left behind (pen-test Opus H3).
 const PREFIX: &str = "pxr-";
-/// Docker commands other than the step itself never take longer than this.
-const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct DockerProvider {
@@ -113,11 +111,11 @@ impl MachineProvider for DockerProvider {
         }
         for step in [Step::Prepare, Step::Check] {
             let name = format!("{machine_id}-{}", step.as_str());
-            let removed = run(&self.docker, &["rm", "-f", &name], Some(DOCKER_TIMEOUT)).await;
+            let removed = run(&self.docker, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
             if removed.exit_code != Some(0) && !removed.output.contains("No such container") {
                 return Err(InfrastructureError(format!(
                     "could not remove container {name}: {}",
-                    cut(&removed.output, 500)
+                    output::truncate(&removed.output, 500)
                 )));
             }
         }
@@ -158,13 +156,13 @@ impl MachineProvider for DockerProvider {
                 "--format",
                 "{{.Names}}",
             ],
-            Some(DOCKER_TIMEOUT),
+            DOCKER_TIMEOUT,
         )
         .await;
         if listed.exit_code != Some(0) {
             return Err(InfrastructureError(format!(
                 "could not list containers: {}",
-                cut(&listed.output, 500)
+                output::truncate(&listed.output, 500)
             )));
         }
         for name in listed.output.lines() {
@@ -209,18 +207,17 @@ impl Machine for DockerMachine {
             .map_err(|e| InfrastructureError(format!("could not write {name}: {e}")))
     }
 
+    /// Nothing to do: the image is local, and the steps run with `--network none`.
+    async fn ready(&mut self, _image: &PinnedImage) -> Result<(), InfrastructureError> {
+        Ok(())
+    }
+
     async fn run_step(
         &mut self,
         step: Step,
         image: &PinnedImage,
-        job_json: &str,
         timeout: Duration,
     ) -> Result<StepResult, InfrastructureError> {
-        if step == Step::Prepare {
-            tokio::fs::write(self.dir.join("in/job.json"), job_json)
-                .await
-                .map_err(|e| InfrastructureError(format!("could not write job.json: {e}")))?;
-        }
         let name = format!("{}-{}", self.id, step.as_str());
         let (in_dir, work_dir, out_dir) = (
             path(&self.dir, "in"),
@@ -246,11 +243,11 @@ impl Machine for DockerMachine {
         let result = run(
             &self.docker,
             &args.iter().map(String::as_str).collect::<Vec<_>>(),
-            Some(timeout),
+            timeout,
         )
         .await;
         if result.timed_out {
-            let _ = run(&self.docker, &["kill", &name], Some(DOCKER_TIMEOUT)).await;
+            let _ = run(&self.docker, &["kill", &name], DOCKER_TIMEOUT).await;
         }
         self.runner_logs.insert(
             format!("runner/{}.log", step.as_str()),
@@ -264,10 +261,10 @@ impl Machine for DockerMachine {
         let inspect = run(
             &self.docker,
             &["inspect", "--format", INSPECT_FORMAT, &name],
-            Some(DOCKER_TIMEOUT),
+            DOCKER_TIMEOUT,
         )
         .await;
-        let _ = run(&self.docker, &["rm", "-f", &name], Some(DOCKER_TIMEOUT)).await;
+        let _ = run(&self.docker, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
         let state = ContainerState::parse(&inspect.output);
         // Docker's own failures (exit 125 before the container started) are ours; a
         // verifier that exits 125 itself is the verifier's (pen-test Opus M3).
@@ -275,7 +272,7 @@ impl Machine for DockerMachine {
             return Err(InfrastructureError(format!(
                 "docker could not run the {} container: {}",
                 step.as_str(),
-                cut(&result.output, 500)
+                output::truncate(&result.output, 500)
             )));
         }
         Ok(StepResult {
@@ -290,9 +287,15 @@ impl Machine for DockerMachine {
         let mut logs = self.runner_logs.clone();
         let read = tokio::task::spawn_blocking(move || {
             let out = |step| dir.join(output::out_dir(step));
-            for step in [Step::Prepare, Step::Check] {
-                output::read_logs(&out(step).join("logs"), step.as_str(), &mut logs);
-            }
+            let (prepare_logs, check_logs) = (
+                out(Step::Prepare).join("logs"),
+                out(Step::Check).join("logs"),
+            );
+            // Both steps' logs share one set of limits, as on AWS.
+            output::read_logs(
+                &[(&prepare_logs, "prepare"), (&check_logs, "check")],
+                &mut logs,
+            );
             StepOutput {
                 sources_json: output::read_regular(
                     &out(Step::Prepare).join("sources.json"),
@@ -325,17 +328,6 @@ fn path(dir: &Path, sub: &str) -> String {
     dir.join(sub).to_string_lossy().into_owned()
 }
 
-fn cut(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_owned();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[truncated]", &text[..end])
-}
-
 struct ProcessResult {
     exit_code: Option<i32>,
     output: String,
@@ -344,7 +336,7 @@ struct ProcessResult {
 }
 
 /// Runs a command without a shell, collecting stdout and stderr (capped).
-async fn run(program: &str, args: &[&str], timeout: Option<Duration>) -> ProcessResult {
+async fn run(program: &str, args: &[&str], timeout: Duration) -> ProcessResult {
     let child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -387,43 +379,31 @@ async fn run(program: &str, args: &[&str], timeout: Option<Duration>) -> Process
         let (output, status) = tokio::join!(collect, child.wait());
         (output, status)
     };
-    match timeout {
-        Some(limit) => match tokio::time::timeout(limit, waited).await {
-            Ok((output, status)) => finish(output, status, false),
-            Err(_) => ProcessResult {
-                exit_code: None,
-                output: String::new(),
-                timed_out: true,
-                spawn_error: None,
-            },
+    match tokio::time::timeout(timeout, waited).await {
+        Ok((output, status)) => finish(output, status),
+        Err(_) => ProcessResult {
+            exit_code: None,
+            output: String::new(),
+            timed_out: true,
+            spawn_error: None,
         },
-        None => {
-            let (output, status) = waited.await;
-            finish(output, status, false)
-        }
     }
 }
 
-fn finish(
-    output: Vec<u8>,
-    status: std::io::Result<std::process::ExitStatus>,
-    timed_out: bool,
-) -> ProcessResult {
-    let text = cut(
-        &String::from_utf8_lossy(&output),
-        MAX_LOG_FILE_BYTES as usize,
-    );
+fn finish(output: Vec<u8>, status: std::io::Result<std::process::ExitStatus>) -> ProcessResult {
+    // Each stream is capped already; the two together stay within twice that.
+    let output = String::from_utf8_lossy(&output).into_owned();
     match status {
         Ok(s) => ProcessResult {
             exit_code: s.code(),
-            output: text,
-            timed_out,
+            output,
+            timed_out: false,
             spawn_error: None,
         },
         Err(e) => ProcessResult {
             exit_code: None,
-            output: text,
-            timed_out,
+            output,
+            timed_out: false,
             spawn_error: Some(e.to_string()),
         },
     }

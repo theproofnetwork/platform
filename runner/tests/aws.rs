@@ -1,4 +1,4 @@
-//! The AWS adapter against fake EC2 and fake SSH: firewall phases, cleanup,
+//! The AWS adapter against fake EC2 and fake SSH: the firewall, the inputs, cleanup
 //! and failures, without an AWS account.
 
 mod common;
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{job, pinned, snapshots};
 use proofexchange_runner::adapters::aws::{
-    AwsConfig, AwsInstance, AwsProvider, Ec2Api, Egress, InstanceSpec, TaggedGroup, TaggedInstance,
+    AwsConfig, AwsInstance, AwsProvider, Ec2Api, InstanceSpec, TaggedGroup, TaggedInstance,
 };
 use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
 use proofexchange_runner::contract::Verdict;
@@ -53,18 +53,14 @@ impl FakeEc2 {
 }
 
 impl Ec2Api for FakeEc2 {
-    async fn create_security_group(
-        &self,
-        machine_id: &str,
-        name: &str,
-        _vpc: &str,
-    ) -> Result<String, String> {
+    async fn create_security_group(&self, machine_id: &str, _vpc: &str) -> Result<String, String> {
         let mut s = self.state.lock().unwrap();
+        // Group names are unique per VPC on AWS.
         assert!(
-            !s.names.contains(&name.to_owned()),
-            "duplicate group name {name}"
+            !s.names.contains(&machine_id.to_owned()),
+            "duplicate group name {machine_id}"
         );
-        s.names.push(name.to_owned());
+        s.names.push(machine_id.to_owned());
         s.next += 1;
         let g = format!("sg-{}", s.next);
         s.groups.push(g.clone());
@@ -77,8 +73,8 @@ impl Ec2Api for FakeEc2 {
         self.note(format!("ssh_in {group} {cidr}"));
         Ok(())
     }
-    async fn set_egress(&self, group: &str, egress: &Egress) -> Result<(), String> {
-        self.note(format!("egress {group} {egress:?}"));
+    async fn close_egress(&self, group: &str) -> Result<(), String> {
+        self.note(format!("close_egress {group}"));
         Ok(())
     }
     async fn delete_security_group(&self, group: &str) -> Result<(), String> {
@@ -95,7 +91,10 @@ impl Ec2Api for FakeEc2 {
         let id = format!("i-{}", s.next);
         s.instances.insert(
             id.clone(),
-            (spec.machine_id.clone(), spec.security_group_ids.clone()),
+            (
+                spec.machine_id.clone(),
+                vec![spec.security_group_id.clone()],
+            ),
         );
         s.specs.push(spec.clone());
         drop(s);
@@ -271,7 +270,7 @@ fn setup(ec2: FakeEc2, shell: FakeShell) -> AwsProvider<FakeEc2, FakeShell> {
 }
 
 #[tokio::test]
-async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_check() {
+async fn f003_aws_the_network_is_open_for_boot_and_closed_before_prepare() {
     let log: Log = Arc::default();
     let provider = setup(FakeEc2::new(&log), FakeShell::new(&log));
     assert_eq!(provider.isolation(), Isolation::Vm);
@@ -292,14 +291,13 @@ async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_che
             .unwrap_or_else(|| panic!("{needle} missing in {log:#?}"))
     };
     assert!(pos("ssh_in sg-1 198.51.100.1/32") < pos("run_instance"));
-    assert!(pos("egress sg-1 All") < pos("docker pull"));
     // Link-local (metadata service) is blocked for containers before anything runs (pen-test M3).
     assert!(pos("DOCKER-USER -d 169.254.0.0/16 -j DROP") < pos(" prepare"));
     // One group; nothing leaves the machine once the image is pulled, and both steps
     // run with --network none on top.
     assert!(!log.iter().any(|l| l.contains("sg-2")), "{log:#?}");
-    assert!(pos("docker pull") < pos("egress sg-1 Nothing"));
-    assert!(pos("egress sg-1 Nothing") < pos(" prepare"));
+    assert!(pos("docker pull") < pos("close_egress sg-1"));
+    assert!(pos("close_egress sg-1") < pos(" prepare"));
     for step in [" prepare", " check"] {
         let line = &log[pos(step)];
         assert!(line.contains("--network none"), "{line}");
@@ -349,9 +347,10 @@ async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
     )
     .unwrap();
     assert!(user_data.contains("ssh-ed25519 AAAATEST") && user_data.contains("docker.io"));
-    // Its own deadline (pen-test Opus H3): 30 min pull + 6 h + 20 min teardown (+ 50 ms boot), in whole minutes.
+    // Its own deadline (pen-test Opus H3), in whole minutes: 10 min to run, the boot
+    // timeout (50 ms here), 3 × 5 min inputs, 30 min pull, 6 h, 20 min teardown.
     assert!(
-        user_data.contains("bootcmd:\n  - [shutdown, -P, \"+410\"]"),
+        user_data.contains("bootcmd:\n  - [shutdown, -P, \"+435\"]"),
         "{user_data}"
     );
 }
@@ -387,7 +386,7 @@ async fn f003_ac5_aws_a_failed_start_cleans_up_and_is_an_infrastructure_error() 
     )
     .await
     .unwrap_err();
-    assert!(error.0.contains("InsufficientInstanceCapacity"));
+    assert!(error.error.0.contains("InsufficientInstanceCapacity"));
     assert!(
         ec2.state.lock().unwrap().groups.is_empty(),
         "the firewall must be deleted again"
@@ -409,7 +408,7 @@ async fn f003_ac5_aws_a_machine_that_never_gets_ready_is_terminated() {
     )
     .await
     .unwrap_err();
-    assert!(error.0.contains("wasn't ready"));
+    assert!(error.error.0.contains("wasn't ready"));
     assert!(ec2.list_tagged().await.unwrap().is_empty());
     assert!(ec2.state.lock().unwrap().groups.is_empty());
 }
@@ -429,8 +428,28 @@ async fn f003_ac5_aws_a_dropped_connection_mid_run_is_an_infrastructure_error_an
     )
     .await
     .unwrap_err();
-    assert!(error.0.contains("connection reset"));
+    assert!(error.error.0.contains("connection reset"));
     assert!(provider.list_machines().await.unwrap().is_empty());
+}
+
+/// After a step ran, a connection hiccup while asking Docker about the container must
+/// not turn the step's real result into an infrastructure error (the VM is destroyed
+/// anyway).
+#[tokio::test]
+async fn f003_aws_a_hiccup_after_a_step_keeps_its_result() {
+    let log: Log = Arc::default();
+    let mut shell = FakeShell::new(&log);
+    shell.drop_connection_on = Some("docker inspect");
+    let provider = setup(FakeEc2::new(&log), shell);
+    let result = run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &snapshots(&job("Solution", &pinned())),
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.verdict, Verdict::Passed);
 }
 
 #[tokio::test]
@@ -445,11 +464,15 @@ async fn f003_aws_the_job_goes_through_stdin_never_the_command_line() {
     )
     .await
     .unwrap();
+    // Neither the job nor the challenge appears in any command line.
+    let job = job("Solution", &pinned());
+    let leaked = |l: &String| {
+        l.contains(&job.job_file_json())
+            || l.contains(job.submission.snapshot.sha256.as_str())
+            || l.contains("1 + 1 = 2")
+    };
     assert!(
-        log.lock()
-            .unwrap()
-            .iter()
-            .all(|l| !l.contains("example/solution")),
+        !log.lock().unwrap().iter().any(leaked),
         "the job leaked into a command line"
     );
 }
@@ -542,10 +565,8 @@ async fn f003_ac8_aws_groups_of_a_self_terminated_machine_are_swept() {
     let ec2 = FakeEc2::new(&log);
     {
         let mut s = ec2.state.lock().unwrap();
-        for g in ["sg-a", "sg-b"] {
-            s.groups.push(g.into());
-            s.owners.insert(g.into(), "pxr-gone".into());
-        }
+        s.groups.push("sg-gone".into());
+        s.owners.insert("sg-gone".into(), "pxr-gone".into());
     }
     let provider = setup(ec2.clone(), FakeShell::new(&log));
     assert_eq!(

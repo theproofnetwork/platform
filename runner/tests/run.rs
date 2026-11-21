@@ -104,7 +104,7 @@ async fn f003_ac11_the_machine_is_destroyed_even_when_the_connection_drops() {
     )
     .await
     .unwrap_err();
-    assert!(error.0.contains("connection"));
+    assert!(error.error.0.contains("connection"));
     assert!(provider.list_machines().await.unwrap().is_empty());
 }
 
@@ -155,7 +155,7 @@ async fn f003_the_result_reports_logs_and_cost() {
         "statement_mismatch",
     )))
     .await;
-    assert!(result.logs.contains_key("check.log"));
+    assert!(result.logs.contains_key("runner/check.log"));
     assert_eq!(
         result.cost_cents,
         FakeProvider::always(FakeBehavior::Tampered).cost_cents(result.duration)
@@ -179,7 +179,7 @@ fn f003_verdict_file_serializes_back_to_the_contract() {
     assert_eq!(VerdictFile::parse(&json).unwrap(), v);
 }
 
-/// The verdict's own hashes, where reported, must match what prepare fetched.
+/// The verdict's own hashes, where reported, must match what prepare reported.
 #[tokio::test]
 async fn f003_a_verdict_about_other_sources_counts_as_tampered() {
     let mut matching = verdict(Verdict::Passed, "ok");
@@ -193,17 +193,19 @@ async fn f003_a_verdict_about_other_sources_counts_as_tampered() {
     assert_outcome(&result, Verdict::CouldntFinish, "tampered");
 }
 
-/// The challenge file and the submission's snapshot reach the machine's /in, under
-/// fixed names, before prepare runs.
+/// The job, the challenge file and the submission's snapshot reach the machine's /in,
+/// under fixed names, before prepare runs.
 #[tokio::test]
 async fn f003_the_inputs_are_put_on_the_machine_before_prepare() {
     let (result, provider) = run(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok"))).await;
     assert_outcome(&result, Verdict::Passed, "ok");
     let inputs = provider.inputs();
     let names: Vec<&str> = inputs.iter().map(|(_, name, _)| name.as_str()).collect();
-    assert_eq!(names, ["Challenge.lean", "submission.bundle"]);
-    assert_eq!(inputs[0].2, common::CHALLENGE.as_bytes());
-    assert_eq!(inputs[1].2, b"submission bundle");
+    assert_eq!(names, ["job.json", "Challenge.lean", "submission.bundle"]);
+    let job = job("Solution", &pinned());
+    assert_eq!(inputs[0].2, job.job_file_json().as_bytes());
+    assert_eq!(inputs[1].2, common::CHALLENGE.as_bytes());
+    assert_eq!(inputs[2].2, b"submission bundle");
     assert!(inputs.iter().all(|(m, _, _)| *m == result.machine_id));
 }
 
@@ -217,8 +219,12 @@ async fn f003_a_missing_snapshot_fails_before_a_machine_is_created() {
         .await
         .unwrap_err();
     assert!(
-        error.0.contains(job.submission.snapshot.sha256.as_str()),
+        error
+            .error
+            .0
+            .contains(job.submission.snapshot.sha256.as_str()),
         "{error}"
     );
     assert!(provider.created().is_empty());
+    assert_eq!(error.cost_cents, 0, "no machine, no cost");
 }

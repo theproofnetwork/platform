@@ -11,7 +11,9 @@ use aws_sdk_ec2::types::{
     ResourceType, ShutdownBehavior, Tag, TagSpecification, VolumeType,
 };
 
-use super::aws::{AwsConfig, Ec2Api, Egress, InstanceSpec, TAG, TaggedGroup, TaggedInstance};
+use super::aws::{
+    AwsConfig, Ec2Api, InstanceSpec, TAG, TaggedGroup, TaggedInstance, WAIT_RUNNING_TIMEOUT,
+};
 
 #[derive(Clone)]
 pub struct SdkEc2 {
@@ -133,13 +135,12 @@ impl Ec2Api for SdkEc2 {
     async fn create_security_group(
         &self,
         machine_id: &str,
-        name: &str,
         vpc_id: &str,
     ) -> Result<String, String> {
         let out = self
             .client
             .create_security_group()
-            .group_name(name)
+            .group_name(machine_id)
             .description("proofexchange runner machine (one run)")
             .vpc_id(vpc_id)
             .tag_specifications(tags(ResourceType::SecurityGroup, machine_id))
@@ -168,7 +169,7 @@ impl Ec2Api for SdkEc2 {
         Ok(())
     }
 
-    async fn set_egress(&self, group_id: &str, egress: &Egress) -> Result<(), String> {
+    async fn close_egress(&self, group_id: &str) -> Result<(), String> {
         let groups = self
             .client
             .describe_security_groups()
@@ -186,24 +187,6 @@ impl Ec2Api for SdkEc2 {
                 .revoke_security_group_egress()
                 .group_id(group_id)
                 .set_ip_permissions(Some(existing))
-                .send()
-                .await
-                .map_err(err)?;
-        }
-        let rules: Vec<IpPermission> = match egress {
-            Egress::Nothing => vec![],
-            Egress::All => vec![
-                IpPermission::builder()
-                    .ip_protocol("-1")
-                    .ip_ranges(IpRange::builder().cidr_ip("0.0.0.0/0").build())
-                    .build(),
-            ],
-        };
-        if !rules.is_empty() {
-            self.client
-                .authorize_security_group_egress()
-                .group_id(group_id)
-                .set_ip_permissions(Some(rules))
                 .send()
                 .await
                 .map_err(err)?;
@@ -239,7 +222,7 @@ impl Ec2Api for SdkEc2 {
         let network = InstanceNetworkInterfaceSpecification::builder()
             .device_index(0)
             .subnet_id(&spec.subnet_id)
-            .set_groups(Some(spec.security_group_ids.clone()))
+            .groups(&spec.security_group_id)
             .associate_public_ip_address(true)
             .delete_on_termination(true)
             .build();
@@ -284,7 +267,7 @@ impl Ec2Api for SdkEc2 {
     }
 
     async fn wait_running(&self, instance_id: &str) -> Result<String, String> {
-        let deadline = Deadline::new("the instance to run", Duration::from_secs(600));
+        let deadline = Deadline::new("the instance to run", WAIT_RUNNING_TIMEOUT);
         loop {
             let out = self
                 .client
@@ -418,11 +401,8 @@ pub async fn discover_config(ec2: &SdkEc2, ssh_from: String) -> Result<AwsConfig
 }
 
 /// This machine's public IPv4 address, as AWS sees it.
-pub async fn own_public_ip() -> Result<String, String> {
-    fetch("https://checkip.amazonaws.com").await
-}
-
-async fn fetch(url: &str) -> Result<String, String> {
+pub async fn own_public_ip() -> Result<std::net::Ipv4Addr, String> {
+    let url = "https://checkip.amazonaws.com";
     let out = tokio::process::Command::new("curl")
         .args(["-fsSL", "--max-time", "20", url])
         .output()
@@ -431,5 +411,8 @@ async fn fetch(url: &str) -> Result<String, String> {
     if !out.status.success() {
         return Err(format!("could not fetch {url}"));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim()
+        .parse()
+        .map_err(|_| format!("{url} didn't answer with an IPv4 address"))
 }

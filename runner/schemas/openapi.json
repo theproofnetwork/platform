@@ -536,6 +536,16 @@
               }
             },
             "description": "idempotency_key_mismatch"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "payload_too_large"
           }
         },
         "summary": "Start a run, or return the run started earlier with the same Idempotency-Key"

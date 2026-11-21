@@ -4,7 +4,7 @@
 //! - `RUNNER_DATABASE` (default `sqlite://runner.db`): the run state.
 //! - `RUNNER_ADDR` (default `127.0.0.1:8090`).
 //! - `RUNNER_MAX_CONCURRENT_RUNS` (default 4).
-//! - `RUNNER_SNAPSHOTS` (required): where the challenge and submission snapshots are,
+//! - `RUNNER_SNAPSHOTS` (required): where the submission snapshots are,
 //!   `s3://<bucket>` (production; the AWS variables below) or `dir:<path>`
 //!   (development: `<path>/snapshots/<sha256>.bundle`).
 //! - `RUNNER_PROVIDER`:

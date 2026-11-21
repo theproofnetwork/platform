@@ -368,7 +368,7 @@ async fn f003_ac8_an_interrupted_run_reports_the_maximum_cost() {
 #[tokio::test]
 async fn f003_ac11_every_error_has_a_stable_code() {
     let (app, _) = app(FakeProvider::always(FakeBehavior::Tampered), 4).await;
-    let huge = json!({ "padding": "x".repeat(3_000_000) });
+    let huge = json!({ "padding": "x".repeat(9_000_000) });
     let (status, err) = call(&app, "POST", "/v1/runs", Some(KEY), Some("k"), Some(huge)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(err["error"]["code"], "payload_too_large");

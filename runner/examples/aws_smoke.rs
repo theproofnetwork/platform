@@ -8,12 +8,12 @@
 //! ```
 //!
 //! It reads `runner/.env` (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION),
-//! finds the default VPC and subnet, the newest Ubuntu 24.04 image, this
-//! machine's public IP (for SSH) and GitHub's git ranges (for `prepare`), and
-//! runs plain `alpine` as the "verifier". alpine doesn't follow the contract,
-//! so the expected result is `couldnt_finish / verifier_error`; what this
-//! checks is the machine's whole life: boot, firewall phases, SSH, Docker, and
-//! that nothing is left over afterwards.
+//! finds the default VPC and subnet, the newest Ubuntu 24.04 image and this
+//! machine's public IP (for SSH), and runs plain `alpine` as the "verifier".
+//! alpine doesn't follow the contract, so the expected result is
+//! `couldnt_finish / verifier_error`; what this checks is the machine's whole life:
+//! boot, the inputs, the image pull, closing the network, SSH, Docker, and that
+//! nothing is left over afterwards.
 
 use std::process::Command;
 use std::time::Duration;
@@ -95,7 +95,7 @@ async fn smoke() -> Result<(), String> {
             "machines were left over (now destroyed): {leftover:?}"
         ));
     }
-    outcome.map(|_| ()).map_err(|e| e.0)
+    outcome.map(|_| ()).map_err(|e| e.error.0)
 }
 
 /// `name@sha256:…` of a public image, via the local Docker.

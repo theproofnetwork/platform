@@ -77,30 +77,24 @@ pub fn docker_run_args(
     if options.jail_permissions {
         args.extend(JAIL_PERMISSIONS.map(String::from));
     }
+    // Both steps run without network: the inputs are already in /in.
+    args.extend(["--network".into(), "none".into()]);
+    let mount = |from: &str, to: &str| ["-v".to_owned(), format!("{from}:{to}")];
     match step {
-        // Both steps run without network: the snapshots are already in /in.
-        Step::Prepare => args.extend([
-            "--network".into(),
-            "none".into(),
-            "-v".into(),
-            format!("{}:/in:ro", dirs.in_dir),
-            "-v".into(),
-            format!("{}:/work", dirs.work_dir),
-            "-v".into(),
-            format!("{}:/out", dirs.out_dir),
-        ]),
-        Step::Check => args.extend([
-            "--network".into(),
-            "none".into(),
-            "-v".into(),
-            format!("{}:/work:ro", dirs.work_dir),
-            "-v".into(),
-            format!("{}:/out", dirs.out_dir),
-        ]),
+        Step::Prepare => {
+            args.extend(mount(dirs.in_dir, "/in:ro"));
+            args.extend(mount(dirs.work_dir, "/work"));
+        }
+        Step::Check => args.extend(mount(dirs.work_dir, "/work:ro")),
     }
+    args.extend(mount(dirs.out_dir, "/out"));
     args.extend([image.to_owned(), step.as_str().to_owned()]);
     args
 }
+
+/// Docker commands other than the steps themselves (inspect, kill, rm, mkdir) never
+/// take longer than this.
+pub const DOCKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub const INSPECT_FORMAT: &str = "{{.State.OOMKilled}} {{.State.StartedAt}}";
 
@@ -120,6 +114,14 @@ impl ContainerState {
         Self {
             oom_killed,
             started,
+        }
+    }
+
+    /// When `docker inspect` couldn't be asked: the step's own exit code counts.
+    pub fn unknown() -> Self {
+        Self {
+            oom_killed: false,
+            started: true,
         }
     }
 

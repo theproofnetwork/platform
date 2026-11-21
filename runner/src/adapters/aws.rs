@@ -1,16 +1,18 @@
-//! Machines on AWS EC2 (isolation `Vm`): one fresh instance per run, with its
-//! own security group as the firewall, destroyed afterwards.
+//! Machines on AWS EC2 (isolation `Vm`): one fresh instance per run, with its own
+//! security group as the firewall, destroyed afterwards.
 //!
-//! The firewall goes through three phases:
-//! 1. Boot: outgoing traffic allowed, so cloud-init can install Docker and the
-//!    verifier image can be pulled. No submission code runs yet.
-//! 2. `prepare`: HTTPS to the configured git-host ranges only.
-//! 3. `check`: no outgoing traffic at all (and the container has no network).
+//! The firewall has two phases:
+//! 1. Boot: outgoing traffic allowed (a new security group's default), so cloud-init
+//!    can install Docker and the verifier image can be pulled. Nothing from the job
+//!    runs yet.
+//! 2. From `ready` on: no outgoing traffic at all. Both steps also run with
+//!    `--network none`, and containers can't reach the metadata service.
 //!
-//! AWS and SSH sit behind the `Ec2Api` and `RemoteShell` traits, so all of this
-//! is tested without an account (tests/aws.rs).
+//! The machine has its own deadline (it powers off and terminates itself), so it can't
+//! outlive a dead runner. AWS and SSH sit behind the `Ec2Api` and `RemoteShell`
+//! traits, so all of this is tested without an account (tests/aws.rs).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,7 +21,7 @@ use base64::Engine;
 
 use crate::contract::{PinnedImage, machine};
 use crate::docker_commands::{
-    ContainerState, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
+    ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
 };
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, MachineSize, Step, StepOutput,
@@ -27,16 +29,30 @@ use crate::machines::{
 };
 use crate::output::{self, MAX_FILE_BYTES, READ_TIMEOUT};
 
-use super::ssh::{RemoteShell, SshTarget, shell_join, shell_quote};
+use super::ssh::{RemoteShell, ShellResult, SshTarget, shell_join, shell_quote};
 
 /// The tag every runner instance and security group carries; its value is the machine id.
 pub const TAG: &str = "proofexchange-runner";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Egress {
-    All,
-    Nothing,
-}
+/// Waiting for a new instance to run (see `Ec2Api::wait_running`).
+pub const WAIT_RUNNING_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Putting the inputs (job, challenge, submission snapshot) on the machine.
+const INPUT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const INPUTS: u32 = 3;
+/// Pulling the verifier image, in `ready`, before the time limit starts.
+const PULL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Reading results, terminating the instance and deleting its group.
+const TEARDOWN_ALLOWANCE: Duration = Duration::from_secs(20 * 60);
+/// One readiness probe (SSH up, cloud-init done, Docker running).
+const READY_PROBE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Drops container traffic to link-local addresses (metadata service). Security
+/// groups don't filter link-local traffic, and Docker's DOCKER-USER chain is
+/// evaluated before its own rules for container traffic.
+pub const BLOCK_LINK_LOCAL: &str = "sudo iptables -I DOCKER-USER -d 169.254.0.0/16 -j DROP";
+
+/// Where a run's files live on the machine.
+const BASE: &str = "pxr";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceSpec {
@@ -44,8 +60,8 @@ pub struct InstanceSpec {
     pub image_id: String,
     pub instance_type: String,
     pub subnet_id: String,
-    /// The machine's own security group(s).
-    pub security_group_ids: Vec<String>,
+    /// The machine's own security group.
+    pub security_group_id: String,
     pub root_device: String,
     pub disk_gb: u32,
     /// Base64-encoded cloud-init user data.
@@ -68,11 +84,11 @@ pub struct TaggedGroup {
 
 /// The EC2 operations the adapter needs. Errors are messages; they become infrastructure errors.
 pub trait Ec2Api: Send + Sync {
-    /// `name` must be unique in the VPC; the group is tagged with `machine_id`.
+    /// A new group, named and tagged with `machine_id`. Like every new security group
+    /// it allows all outgoing traffic and no incoming traffic.
     fn create_security_group(
         &self,
         machine_id: &str,
-        name: &str,
         vpc_id: &str,
     ) -> impl Future<Output = Result<String, String>> + Send;
     fn allow_ssh_from(
@@ -80,12 +96,8 @@ pub trait Ec2Api: Send + Sync {
         group_id: &str,
         cidr: &str,
     ) -> impl Future<Output = Result<(), String>> + Send;
-    /// Replaces all outgoing rules of the group.
-    fn set_egress(
-        &self,
-        group_id: &str,
-        egress: &Egress,
-    ) -> impl Future<Output = Result<(), String>> + Send;
+    /// Removes every outgoing rule: nothing leaves the machine anymore.
+    fn close_egress(&self, group_id: &str) -> impl Future<Output = Result<(), String>> + Send;
     fn delete_security_group(
         &self,
         group_id: &str,
@@ -94,7 +106,8 @@ pub trait Ec2Api: Send + Sync {
         &self,
         spec: &InstanceSpec,
     ) -> impl Future<Output = Result<String, String>> + Send;
-    /// Waits until the instance runs; returns its public IP address.
+    /// Waits (at most `WAIT_RUNNING_TIMEOUT`) until the instance runs; returns its
+    /// public IP address.
     fn wait_running(
         &self,
         instance_id: &str,
@@ -119,6 +132,7 @@ pub struct AwsConfig {
     pub ssh_user: String,
     /// Where the runner connects from; the only allowed incoming traffic.
     pub ssh_ingress_cidr: String,
+    /// From the instance running until SSH, cloud-init and Docker are ready.
     pub boot_timeout: Duration,
     /// The EC2 type and the machine it gives each run.
     pub instance: AwsInstance,
@@ -178,9 +192,10 @@ impl AwsConfig {
     }
 }
 
+/// A machine this process created: what `destroy` removes.
 struct Live {
-    instance_id: String,
-    groups: Vec<String>,
+    instance_id: Option<String>,
+    group_id: String,
 }
 
 pub struct AwsProvider<E: Ec2Api, S: RemoteShell> {
@@ -214,9 +229,19 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
         })
     }
 
-    /// The longest a machine may live: boot, the longest run, teardown.
+    /// Everything around the steps: starting, booting, inputs, the image pull and
+    /// teardown. Each is bounded by its own timeout.
+    fn overhead(&self) -> Duration {
+        WAIT_RUNNING_TIMEOUT
+            + self.config.boot_timeout
+            + INPUT_TIMEOUT * INPUTS
+            + PULL_TIMEOUT
+            + TEARDOWN_ALLOWANCE
+    }
+
+    /// The longest a machine may live: the overhead plus the longest time limit.
     pub fn max_machine_life(&self) -> Duration {
-        self.config.boot_timeout + PULL_TIMEOUT + machine::TIME_LIMIT + TEARDOWN_ALLOWANCE
+        self.overhead() + machine::TIME_LIMIT
     }
 
     fn user_data(&self, public_key: &str) -> String {
@@ -230,23 +255,113 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
         base64::engine::general_purpose::STANDARD.encode(cloud_config)
     }
 
-    /// Cleans up everything `create` made so far, then reports the failure.
-    async fn abandon(
+    /// Starts the instance and waits until it's ready for a run. Everything it made
+    /// is in `live`, so `create` can clean up on any failure.
+    async fn start(
         &self,
         machine_id: &str,
-        instance_id: Option<&str>,
-        groups: &[String],
-        error: String,
-    ) -> InfrastructureError {
-        if let Some(id) = instance_id {
-            let _ = self.ec2.terminate(id).await;
-            let _ = self.ec2.wait_terminated(id).await;
+        public_key: &str,
+        key_path: std::path::PathBuf,
+    ) -> Result<SshTarget, String> {
+        let group_id = self
+            .ec2
+            .create_security_group(machine_id, &self.config.vpc_id)
+            .await?;
+        self.live.lock().unwrap().insert(
+            machine_id.to_owned(),
+            Live {
+                instance_id: None,
+                group_id: group_id.clone(),
+            },
+        );
+        self.ec2
+            .allow_ssh_from(&group_id, &self.config.ssh_ingress_cidr)
+            .await?;
+
+        let spec = InstanceSpec {
+            machine_id: machine_id.to_owned(),
+            image_id: self.config.image_id.clone(),
+            instance_type: self.config.instance.instance_type.to_owned(),
+            subnet_id: self.config.subnet_id.clone(),
+            security_group_id: group_id,
+            root_device: self.config.root_device.clone(),
+            disk_gb: self.config.instance.size.disk_gb,
+            user_data: self.user_data(public_key),
+        };
+        let instance_id = self.ec2.run_instance(&spec).await?;
+        if let Some(live) = self.live.lock().unwrap().get_mut(machine_id) {
+            live.instance_id = Some(instance_id.clone());
         }
-        for g in groups {
-            let _ = self.ec2.delete_security_group(g).await;
+        let target = SshTarget {
+            host: self.ec2.wait_running(&instance_id).await?,
+            user: self.config.ssh_user.clone(),
+            key_path,
+        };
+        self.wait_ready(&target).await?;
+        // With IMDSv2 and a hop limit of 1 (aws_sdk.rs), nothing a verifier runs can
+        // reach the metadata service (pen-test M3).
+        run_ok(
+            &*self.shell,
+            &target,
+            BLOCK_LINK_LOCAL,
+            None,
+            DOCKER_TIMEOUT,
+        )
+        .await
+        .map_err(|e| format!("could not block link-local addresses: {e}"))?;
+        Ok(target)
+    }
+
+    /// Probes until SSH answers, cloud-init is done and Docker runs, within
+    /// `boot_timeout` overall.
+    async fn wait_ready(&self, target: &SshTarget) -> Result<(), String> {
+        let deadline = tokio::time::Instant::now() + self.config.boot_timeout;
+        let probe = "cloud-init status --wait >/dev/null 2>&1; docker info >/dev/null";
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return Err(format!(
+                    "the machine wasn't ready within {:?}",
+                    self.config.boot_timeout
+                ));
+            }
+            let timeout = left.min(READY_PROBE_TIMEOUT);
+            if run_ok(&*self.shell, target, probe, None, timeout)
+                .await
+                .is_ok()
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_secs(5).min(left)).await;
         }
-        self.live.lock().unwrap().remove(machine_id);
-        InfrastructureError(error)
+    }
+
+    /// The instance and groups of a machine this process doesn't know (left over
+    /// from a crash), found by tag. The instance may have terminated itself already.
+    async fn find_by_tag(
+        &self,
+        machine_id: &str,
+    ) -> Result<(Option<String>, Vec<String>), InfrastructureError> {
+        let tagged = self.ec2.list_tagged().await.map_err(InfrastructureError)?;
+        let instance = tagged.into_iter().find(|t| t.machine_id == machine_id);
+        let mut groups: BTreeSet<String> = instance
+            .as_ref()
+            .map(|t| t.security_group_ids.iter().cloned().collect())
+            .unwrap_or_default();
+        for g in self
+            .ec2
+            .list_tagged_groups()
+            .await
+            .map_err(InfrastructureError)?
+        {
+            if g.machine_id == machine_id {
+                groups.insert(g.group_id);
+            }
+        }
+        Ok((
+            instance.map(|t| t.instance_id),
+            groups.into_iter().collect(),
+        ))
     }
 }
 
@@ -272,129 +387,25 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .new_key(&self.keys.path().join(&machine_id))
             .await
             .map_err(InfrastructureError)?;
-
-        // The machine's own group: SSH in from the runner, everything out while it
-        // boots and pulls the verifier image; nothing out once a step runs.
-        let mut groups = Vec::new();
-        let firewall = async {
-            let group = self
-                .ec2
-                .create_security_group(&machine_id, &machine_id, &self.config.vpc_id)
-                .await?;
-            groups.push(group.clone());
-            self.ec2
-                .allow_ssh_from(&group, &self.config.ssh_ingress_cidr)
-                .await?;
-            self.ec2.set_egress(&group, &Egress::All).await
-        };
-        if let Err(e) = firewall.await {
-            return Err(self.abandon(&machine_id, None, &groups, e).await);
-        }
-
-        let spec = InstanceSpec {
-            machine_id: machine_id.clone(),
-            image_id: self.config.image_id.clone(),
-            instance_type: self.config.instance.instance_type.to_owned(),
-            subnet_id: self.config.subnet_id.clone(),
-            security_group_ids: groups.clone(),
-            root_device: self.config.root_device.clone(),
-            disk_gb: self.config.instance.size.disk_gb,
-            user_data: self.user_data(&public_key),
-        };
-        let instance_id = match self.ec2.run_instance(&spec).await {
-            Ok(id) => id,
-            Err(e) => return Err(self.abandon(&machine_id, None, &groups, e).await),
-        };
-        self.live.lock().unwrap().insert(
-            machine_id.clone(),
-            Live {
-                instance_id: instance_id.clone(),
-                groups: groups.clone(),
-            },
-        );
-
-        let host = match self.ec2.wait_running(&instance_id).await {
-            Ok(ip) => ip,
-            Err(e) => {
-                return Err(self
-                    .abandon(&machine_id, Some(&instance_id), &groups, e)
-                    .await);
-            }
-        };
-        let target = SshTarget {
-            host,
-            user: self.config.ssh_user.clone(),
-            key_path,
-        };
-
-        // Wait until SSH answers and cloud-init has installed Docker.
-        let deadline = tokio::time::Instant::now() + self.config.boot_timeout;
-        loop {
-            let ready = self
-                .shell
-                .run(
-                    &target,
-                    "cloud-init status --wait >/dev/null 2>&1; docker info >/dev/null",
-                    None,
-                    Some(Duration::from_secs(120)),
-                )
-                .await;
-            if matches!(
-                ready,
-                Ok(ShellOk {
-                    exit_code: Some(0),
-                    ..
+        match self.start(&machine_id, &public_key, key_path).await {
+            Ok(target) => {
+                let group_id = self.live.lock().unwrap()[&machine_id].group_id.clone();
+                Ok(AwsMachine {
+                    id: machine_id,
+                    target,
+                    group_id,
+                    ec2: Arc::clone(&self.ec2),
+                    shell: Arc::clone(&self.shell),
+                    size: self.config.instance.size,
+                    runner_logs: BTreeMap::new(),
                 })
-            ) {
-                break;
             }
-            if tokio::time::Instant::now() >= deadline {
-                let why = format!(
-                    "machine {machine_id} wasn't ready within {:?}",
-                    self.config.boot_timeout
-                );
-                return Err(self
-                    .abandon(&machine_id, Some(&instance_id), &groups, why)
-                    .await);
+            Err(why) => {
+                // Clean up whatever was made; the error is the reason, not the cleanup.
+                let _ = self.destroy(&machine_id).await;
+                Err(InfrastructureError(format!("machine {machine_id}: {why}")))
             }
-            tokio::time::sleep(Duration::from_secs(5)).await;
         }
-
-        // Security groups don't filter link-local traffic, so the metadata service
-        // (169.254.169.254) is reachable regardless of the firewall phases. Block the
-        // whole link-local range for containers (pen-test M3). Combined with IMDSv2 and
-        // a hop limit of 1, nothing a verifier runs can reach the metadata service.
-        let block = self
-            .shell
-            .run(
-                &target,
-                BLOCK_LINK_LOCAL,
-                None,
-                Some(Duration::from_secs(60)),
-            )
-            .await;
-        if !matches!(
-            block,
-            Ok(ShellOk {
-                exit_code: Some(0),
-                ..
-            })
-        ) {
-            let why = format!("could not block link-local addresses on {machine_id}: {block:?}");
-            return Err(self
-                .abandon(&machine_id, Some(&instance_id), &groups, why)
-                .await);
-        }
-
-        Ok(AwsMachine {
-            id: machine_id,
-            target,
-            groups,
-            ec2: Arc::clone(&self.ec2),
-            shell: Arc::clone(&self.shell),
-            size: self.config.instance.size,
-            runner_logs: BTreeMap::new(),
-        })
     }
 
     async fn destroy(&self, machine_id: &str) -> Result<(), InfrastructureError> {
@@ -403,30 +414,10 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .lock()
             .unwrap()
             .get(machine_id)
-            .map(|l| (Some(l.instance_id.clone()), l.groups.clone()));
+            .map(|l| (l.instance_id.clone(), vec![l.group_id.clone()]));
         let (instance_id, groups) = match known {
-            Some(k) => k,
-            None => {
-                // Not ours from this process (e.g. left over from a crash): find its
-                // instance, if it hasn't terminated itself, and its groups by tag.
-                let tagged = self.ec2.list_tagged().await.map_err(InfrastructureError)?;
-                let instance = tagged.into_iter().find(|t| t.machine_id == machine_id);
-                let mut groups: Vec<String> = instance
-                    .as_ref()
-                    .map(|t| t.security_group_ids.clone())
-                    .unwrap_or_default();
-                for g in self
-                    .ec2
-                    .list_tagged_groups()
-                    .await
-                    .map_err(InfrastructureError)?
-                {
-                    if g.machine_id == machine_id && !groups.contains(&g.group_id) {
-                        groups.push(g.group_id);
-                    }
-                }
-                (instance.map(|t| t.instance_id), groups)
-            }
+            Some(known) => known,
+            None => self.find_by_tag(machine_id).await?,
         };
         if let Some(instance_id) = &instance_id {
             self.ec2
@@ -457,7 +448,7 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .list_tagged_groups()
             .await
             .map_err(InfrastructureError)?;
-        let ids: std::collections::BTreeSet<String> = instances
+        let ids: BTreeSet<String> = instances
             .into_iter()
             .map(|t| t.machine_id)
             .chain(groups.into_iter().map(|g| g.machine_id))
@@ -465,10 +456,10 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         Ok(ids.into_iter().collect())
     }
 
-    /// The whole machine life: boot, the image pull, the steps (`time_limit`) and
-    /// teardown, so a run's real cost can never exceed it (pen-test L1, Opus M2).
+    /// The whole machine life (overhead plus `time_limit`), so a run's real cost can
+    /// never exceed it (pen-test L1, Opus M2).
     fn max_cost_cents(&self, time_limit: Duration) -> u64 {
-        self.cost_cents(self.config.boot_timeout + PULL_TIMEOUT + time_limit + TEARDOWN_ALLOWANCE)
+        self.cost_cents(self.overhead() + time_limit)
     }
 
     /// Billed per second, with a one-minute minimum.
@@ -479,30 +470,36 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
     }
 }
 
-type ShellOk = super::ssh::ShellResult;
+/// Runs a command and requires exit code 0; anything else is an error message.
+async fn run_ok<S: RemoteShell>(
+    shell: &S,
+    target: &SshTarget,
+    command: &str,
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<ShellResult, String> {
+    let result = shell.run(target, command, stdin, Some(timeout)).await?;
+    if result.exit_code == Some(0) {
+        Ok(result)
+    } else {
+        Err(format!(
+            "{} (exit {:?}): {}",
+            command.split_whitespace().next().unwrap_or_default(),
+            result.exit_code,
+            output::truncate(result.output.trim(), 500)
+        ))
+    }
+}
 
 pub struct AwsMachine<E: Ec2Api, S: RemoteShell> {
     id: String,
     target: SshTarget,
-    groups: Vec<String>,
+    group_id: String,
     ec2: Arc<E>,
     shell: Arc<S>,
     size: MachineSize,
     runner_logs: BTreeMap<String, String>,
 }
-
-/// Drops container traffic to link-local addresses (metadata service). Docker's
-/// DOCKER-USER chain is evaluated before its own rules for container traffic.
-pub const BLOCK_LINK_LOCAL: &str = "sudo iptables -I DOCKER-USER -d 169.254.0.0/16 -j DROP";
-
-/// Pulling the verifier image, before `prepare`'s time limit starts.
-const PULL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-
-/// Upper bound for reading results, terminating the instance and deleting its group.
-const TEARDOWN_ALLOWANCE: Duration = Duration::from_secs(20 * 60);
-
-/// Where a run's files live on the machine.
-const BASE: &str = "pxr";
 
 impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
     fn dir(&self, sub: &str) -> String {
@@ -512,11 +509,21 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
     async fn sh(
         &self,
         command: &str,
-        stdin: Option<&[u8]>,
-        timeout: Option<Duration>,
-    ) -> Result<ShellOk, InfrastructureError> {
+        timeout: Duration,
+    ) -> Result<ShellResult, InfrastructureError> {
         self.shell
-            .run(&self.target, command, stdin, timeout)
+            .run(&self.target, command, None, Some(timeout))
+            .await
+            .map_err(InfrastructureError)
+    }
+
+    async fn sh_ok(
+        &self,
+        command: &str,
+        stdin: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Result<ShellResult, InfrastructureError> {
+        run_ok(&*self.shell, &self.target, command, stdin, timeout)
             .await
             .map_err(InfrastructureError)
     }
@@ -524,8 +531,34 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
     /// One regular file (no symlink, pipe or device), at most `MAX_FILE_BYTES`.
     async fn read(&self, path: &str) -> Result<Option<String>, InfrastructureError> {
         let script = output::remote_file_script(&shell_quote(path), MAX_FILE_BYTES);
-        let r = self.sh(&script, None, Some(READ_TIMEOUT)).await?;
+        let r = self.sh(&script, READ_TIMEOUT).await?;
         Ok((r.exit_code == Some(0)).then_some(r.output))
+    }
+
+    /// The verifier logs of both steps, within the shared limits. Contents come
+    /// base64-encoded, so a NUL inside a log can't fake an entry; an entry cut by the
+    /// total limit doesn't decode and is dropped.
+    async fn read_logs(&self) -> Result<BTreeMap<String, String>, InfrastructureError> {
+        let mut logs = BTreeMap::new();
+        for step in [Step::Prepare, Step::Check] {
+            let dir = shell_quote(&format!("{}/logs", self.dir(&output::out_dir(step))));
+            let listed = self
+                .sh(&output::remote_logs_script(&dir), READ_TIMEOUT)
+                .await?;
+            let mut parts = listed.output.split('\0');
+            while let (Some(name), Some(encoded)) = (parts.next(), parts.next()) {
+                let Ok(content) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+                    continue;
+                };
+                if !name.is_empty() {
+                    logs.insert(
+                        format!("{}/{name}", step.as_str()),
+                        String::from_utf8_lossy(&content).into_owned(),
+                    );
+                }
+            }
+        }
+        Ok(output::cap_logs(logs))
     }
 }
 
@@ -541,56 +574,38 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
             shell_quote(&self.dir("in")),
             shell_quote(name)
         );
-        let written = self
-            .sh(&command, Some(content), Some(Duration::from_secs(600)))
-            .await?;
-        if written.exit_code != Some(0) {
-            return Err(InfrastructureError(format!(
-                "could not put {name} on the machine: {}",
-                written.output.trim()
-            )));
-        }
-        Ok(())
+        self.sh_ok(&command, Some(content), INPUT_TIMEOUT)
+            .await
+            .map(|_| ())
+            .map_err(|e| {
+                InfrastructureError(format!("could not put {name} on the machine: {}", e.0))
+            })
+    }
+
+    /// Pulls the verifier image (the last thing that needs the network), then closes
+    /// the machine's network for good.
+    async fn ready(&mut self, image: &PinnedImage) -> Result<(), InfrastructureError> {
+        let dirs = format!(
+            "mkdir -p {0}/work {0}/out/prepare/logs {0}/out/check/logs",
+            shell_quote(&self.dir(""))
+        );
+        self.sh_ok(&dirs, None, DOCKER_TIMEOUT).await?;
+        let pull = format!("docker pull {}", shell_quote(image.as_str()));
+        self.sh_ok(&pull, None, PULL_TIMEOUT).await.map_err(|e| {
+            InfrastructureError(format!("could not pull the verifier image: {}", e.0))
+        })?;
+        self.ec2
+            .close_egress(&self.group_id)
+            .await
+            .map_err(InfrastructureError)
     }
 
     async fn run_step(
         &mut self,
         step: Step,
         image: &PinnedImage,
-        job_json: &str,
         timeout: Duration,
     ) -> Result<StepResult, InfrastructureError> {
-        let image = image.as_str();
-        if step == Step::Prepare {
-            let mkdir = format!(
-                "mkdir -p {0}/in {0}/work {0}/out/prepare/logs {0}/out/check/logs && cat > {0}/in/job.json",
-                shell_quote(&self.dir(""))
-            );
-            self.sh(&mkdir, Some(job_json.as_bytes()), None).await?;
-            // Still in the boot phase: the verifier image may come from a registry.
-            let pull = self
-                .sh(
-                    &format!("docker pull {}", shell_quote(image)),
-                    None,
-                    Some(PULL_TIMEOUT),
-                )
-                .await?;
-            if pull.exit_code != Some(0) {
-                return Err(InfrastructureError(format!(
-                    "could not pull the verifier image: {}",
-                    pull.output.trim()
-                )));
-            }
-            // From here on nothing leaves the machine: both steps run without network
-            // (and their containers with --network none on top).
-            for group in &self.groups {
-                self.ec2
-                    .set_egress(group, &Egress::Nothing)
-                    .await
-                    .map_err(InfrastructureError)?;
-            }
-        }
-
         let name = format!("{}-{}", self.id, step.as_str());
         let (in_dir, work_dir, out_dir) = (
             self.dir("in"),
@@ -602,57 +617,48 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
             work_dir: &work_dir,
             out_dir: &out_dir,
         };
-        let args = docker_run_args(
-            step,
-            image,
-            &dirs,
-            &DockerRunOptions {
-                container_name: Some(&name),
-                // The VM is this run's own and destroyed afterwards (see JAIL_PERMISSIONS).
-                jail_permissions: true,
-                vcpus: Some(self.size.vcpus),
-                memory_gb: Some(self.size.memory_gb),
-                ..Default::default()
-            },
+        let options = DockerRunOptions {
+            container_name: Some(&name),
+            // The VM is this run's own and destroyed afterwards (see JAIL_PERMISSIONS).
+            jail_permissions: true,
+            vcpus: Some(self.size.vcpus),
+            memory_gb: Some(self.size.memory_gb),
+            ..Default::default()
+        };
+        let command = format!(
+            "docker {}",
+            shell_join(&docker_run_args(step, image.as_str(), &dirs, &options))
         );
-        let command = format!("docker {}", shell_join(&args));
-
-        let result = self.sh(&command, None, Some(timeout)).await?;
-        if result.timed_out {
-            self.sh(
-                &format!("docker kill {}", shell_quote(&name)),
-                None,
-                Some(Duration::from_secs(60)),
-            )
-            .await?;
-        }
+        let result = self.sh(&command, timeout).await?;
         self.runner_logs.insert(
             format!("runner/{}.log", step.as_str()),
             result.output.clone(),
         );
-        let inspect = self
-            .sh(
-                &format!(
-                    "docker inspect --format {} {}",
-                    shell_quote(INSPECT_FORMAT),
-                    shell_quote(&name)
-                ),
-                None,
-                Some(Duration::from_secs(60)),
-            )
-            .await?;
-        let state = ContainerState::parse(&inspect.output);
-        self.sh(
-            &format!("docker rm -f {}", shell_quote(&name)),
-            None,
-            Some(Duration::from_secs(60)),
-        )
-        .await?;
+
+        // After the step, a connection hiccup must not turn a real verdict (a timeout,
+        // say) into an infrastructure error: the VM is destroyed anyway.
+        let name = shell_quote(&name);
+        if result.timed_out {
+            let _ = self
+                .sh(&format!("docker kill {name}"), DOCKER_TIMEOUT)
+                .await;
+        }
+        let inspect = format!(
+            "docker inspect --format {} {name}",
+            shell_quote(INSPECT_FORMAT)
+        );
+        let state = match self.sh(&inspect, DOCKER_TIMEOUT).await {
+            Ok(r) => ContainerState::parse(&r.output),
+            Err(_) => ContainerState::unknown(),
+        };
+        let _ = self
+            .sh(&format!("docker rm -f {name}"), DOCKER_TIMEOUT)
+            .await;
         if state.docker_failed(result.exit_code, result.timed_out) {
             return Err(InfrastructureError(format!(
                 "docker could not run the {} container: {}",
                 step.as_str(),
-                result.output.chars().take(500).collect::<String>()
+                output::truncate(&result.output, 500)
             )));
         }
         Ok(StepResult {
@@ -670,28 +676,7 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
         let verdict_json = self
             .read(&format!("{}/verdict.json", out(Step::Check)))
             .await?;
-        let mut verifier_logs = BTreeMap::new();
-        for step in [Step::Prepare, Step::Check] {
-            let dir = shell_quote(&format!("{}/logs", out(step)));
-            let listed = self
-                .sh(&output::remote_logs_script(&dir), None, Some(READ_TIMEOUT))
-                .await?;
-            let mut parts = listed.output.split('\0');
-            while let (Some(name), Some(encoded)) = (parts.next(), parts.next()) {
-                // Contents are base64, so a NUL inside a log can't fake an entry. An
-                // entry cut by the total limit doesn't decode and is dropped.
-                let Ok(content) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
-                    continue;
-                };
-                if !name.is_empty() {
-                    verifier_logs.insert(
-                        format!("{}/{name}", step.as_str()),
-                        String::from_utf8_lossy(&content).into_owned(),
-                    );
-                }
-            }
-        }
-        let mut logs = output::cap_logs(verifier_logs);
+        let mut logs = self.read_logs().await?;
         logs.extend(self.runner_logs.clone());
         Ok(StepOutput {
             sources_json,

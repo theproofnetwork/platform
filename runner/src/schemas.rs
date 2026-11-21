@@ -87,7 +87,7 @@ pub fn openapi() -> Value {
                             "201": { "description": "A new run was accepted", "content": { "application/json": { "schema": run } } },
                             "200": { "description": "The run started earlier with this Idempotency-Key", "content": { "application/json": { "schema": run } } }
                         }),
-                        errors(&[("400", "invalid_job or missing_idempotency_key"), ("401", "unauthorized"), ("409", "idempotency_key_mismatch")]),
+                        errors(&[("400", "invalid_job or missing_idempotency_key"), ("401", "unauthorized"), ("409", "idempotency_key_mismatch"), ("413", "payload_too_large")]),
                     )
                 }
             },

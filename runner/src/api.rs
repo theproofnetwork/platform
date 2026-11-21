@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -18,6 +18,9 @@ use crate::service::{RunnerService, ServiceError};
 use crate::views::{ErrorCode, ErrorDetail, ErrorView};
 
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
+/// The largest request body. A job holds a challenge file of up to 1 MB, which JSON
+/// escaping can make several times larger.
+pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_KEY_LEN: usize = 200;
 
 pub fn router<P: MachineProvider + 'static>(
@@ -26,7 +29,10 @@ pub fn router<P: MachineProvider + 'static>(
 ) -> Router {
     let key: Arc<str> = api_key.into().into();
     let protected = Router::new()
-        .route("/v1/runs", post(submit::<P>))
+        .route(
+            "/v1/runs",
+            post(submit::<P>).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
+        )
         .route("/v1/runs/{id}", get(get_run::<P>))
         .route("/v1/limits", get(limits::<P>))
         .with_state(service)
