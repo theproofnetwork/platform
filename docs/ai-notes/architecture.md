@@ -107,6 +107,20 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 
 **Tests that need Docker** skip themselves when no Docker daemon is reachable (e.g. in a command sandbox).
 
+**Trust rules** (from the pen-test, `pen-test/REPLIES.md`):
+- **The runner runs `job.verifier.image` exactly as given.** The platform must guarantee that it's the market's pinned verifier:
+  - fixed when the market is created;
+  - built by us from `verifiers/<name>` at that commit, and published by digest;
+  - never influenced by a submitter.
+- **The tamper check trusts the verifier's `/out/sources.json`.** That's deliberate: the verifier is trusted, pinned code. The runner itself never fetches untrusted repositories; that's leanvfy's jailed fetch inside the run.
+- **Isolation for untrusted jobs comes only from the AWS adapter:** a VM per run, a security group per run, link-local traffic blocked for containers, IMDSv2 with a hop limit of 1, and no instance role.
+  - The Docker adapter is refused in release builds.
+  - Every run has a process limit (`--pids-limit 4096`) and a memory limit.
+  - On AWS, the disk limit is the run's own 150 GB volume.
+- **Repository URLs must name public hosts:** no IP addresses, no internal names, port 443 only.
+
+**The Lean verifier image is built by us from source** (Mathlib included), once per verifier version, and published to a registry by digest. Mathlib's prebuilt cache (`lake exe cache get`) is not used: a tampered cache could change what definitions mean in both challenge and submission alike, and the checkers wouldn't notice.
+
 ## The addition: Lean verification (2026-11-21)
 
 ### Verification service

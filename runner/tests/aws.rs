@@ -251,6 +251,8 @@ async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_che
     };
     assert!(pos("ssh_in sg-1 198.51.100.1/32") < pos("run_instance"));
     assert!(pos("egress sg-1 All") < pos("docker pull"));
+    // Link-local (metadata service) is blocked for containers before anything runs (pen-test M3).
+    assert!(pos("DOCKER-USER -d 169.254.0.0/16 -j DROP") < pos(" prepare"));
     assert!(pos("docker pull") < pos("egress sg-1 HttpsTo([\"140.82.112.0/20\"])"));
     assert!(pos("HttpsTo") < pos(" prepare"));
     assert!(pos(" prepare") < pos("egress sg-1 Nothing"));
@@ -414,5 +416,10 @@ fn f003_aws_cost_is_per_second_with_a_one_minute_minimum() {
         provider.cost_cents(Duration::from_secs(60))
     );
     assert_eq!(provider.cost_cents(Duration::from_secs(3600)), 23);
-    assert_eq!(provider.max_cost_cents(Duration::from_secs(6 * 3600)), 138);
+    // The announced maximum covers boot and teardown too (pen-test L1).
+    let max = provider.max_cost_cents(Duration::from_secs(6 * 3600));
+    assert!(
+        max >= provider.cost_cents(Duration::from_secs(6 * 3600 + 20 * 60)),
+        "{max}"
+    );
 }

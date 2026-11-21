@@ -36,6 +36,19 @@ fn f003_contract_accepts_a_well_formed_job() {
 }
 
 #[test]
+fn f003_contract_accepts_public_hosts_with_or_without_port_443() {
+    for url in [
+        "https://github.com/x/y",
+        "https://gitlab.com:443/group/sub/repo.git",
+        "https://git.example-uni.ac.uk/a/b",
+    ] {
+        let mut j = job_json();
+        j["submission"]["git"]["repoUrl"] = json!(url);
+        parse(j).unwrap_or_else(|e| panic!("{url}: {e}"));
+    }
+}
+
+#[test]
 fn f003_contract_accepts_unicode_lean_names_and_local_image_ids() {
     let mut j = job_json();
     j["submission"]["module"] = json!("Lösung.Hauptsatz_α");
@@ -50,6 +63,27 @@ fn f003_contract_rejects_untrusted_input() {
     let cases: Vec<(&str, Mutation)> = vec![
         ("an http repository", |j| {
             j["submission"]["git"]["repoUrl"] = json!("http://github.com/x/y")
+        }),
+        ("the metadata address", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://169.254.169.254/latest/meta-data")
+        }),
+        ("a private IP address", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://10.0.0.5/x/y")
+        }),
+        ("an IPv6 address", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://[::1]/x/y")
+        }),
+        ("localhost", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://localhost/x/y")
+        }),
+        ("an internal host name", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://metadata.google.internal/x")
+        }),
+        ("a .local host", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://nas.local/x/y")
+        }),
+        ("a port other than 443", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://github.com:8080/x/y")
         }),
         ("a repository URL with credentials", |j| {
             j["submission"]["git"]["repoUrl"] = json!("https://user:pw@github.com/x/y")

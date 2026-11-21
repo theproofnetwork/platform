@@ -29,6 +29,13 @@ case "${1:-}" in
       NoVerdict) exit 0 ;;
       Garbage) echo '{"verdict":' > /out/verdict.json ;;
       Sleep) sleep 3600 ;;
+      PidsMax) verdict passed ok "pids.max=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo unknown)" ;;
+      MetadataProbe)
+        if wget -q -T 3 -O /dev/null http://169.254.169.254/ 2>/dev/null; then
+          verdict rejected metadata_reachable "the metadata address was reachable"
+        else
+          verdict passed ok "metadata address unreachable"
+        fi ;;
       NetProbe)
         if wget -q -T 3 -O /dev/null http://1.1.1.1 2>/dev/null; then
           verdict rejected network_reachable "check could reach the network"
