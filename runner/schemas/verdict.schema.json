@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VerdictFile",
+  "description": "`/out/verdict.json` as the verifier must write it.",
+  "type": "object",
+  "properties": {
+    "hashes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 20000
+    },
+    "reason": {
+      "$ref": "#/$defs/ReasonCode"
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict"
+    },
+    "versions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "verdict",
+    "reason",
+    "message",
+    "hashes",
+    "versions"
+  ],
+  "$defs": {
+    "ReasonCode": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "Verdict": {
+      "type": "string",
+      "enum": [
+        "passed",
+        "rejected",
+        "couldnt_finish"
+      ]
+    }
+  }
+}

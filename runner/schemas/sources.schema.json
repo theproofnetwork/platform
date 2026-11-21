@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SourcesFile",
+  "description": "`/out/sources.json`: the content hashes of what `prepare` fetched, for the tamper check.",
+  "type": "object",
+  "properties": {
+    "challenge": {
+      "$ref": "#/$defs/Sha256"
+    },
+    "submission": {
+      "$ref": "#/$defs/Sha256"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "challenge",
+    "submission"
+  ],
+  "$defs": {
+    "Sha256": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}
