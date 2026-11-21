@@ -1,9 +1,6 @@
-CREATE TYPE "public"."check_kind" AS ENUM('validate', 'check');--> statement-breakpoint
-CREATE TYPE "public"."check_status" AS ENUM('queued', 'running', 'done');--> statement-breakpoint
-CREATE TYPE "public"."ledger_reason" AS ENUM('grant', 'trade', 'subsidy', 'liquidity', 'settlement', 'refund', 'deposit', 'withdrawal', 'adjustment');--> statement-breakpoint
-CREATE TYPE "public"."market_status" AS ENUM('pending', 'open', 'resolved', 'void');--> statement-breakpoint
-CREATE TYPE "public"."problem_status" AS ENUM('validating', 'valid', 'invalid');--> statement-breakpoint
-CREATE TYPE "public"."submission_status" AS ENUM('queued', 'checking', 'accepted', 'rejected');--> statement-breakpoint
+CREATE TYPE "public"."ledger_reason" AS ENUM('grant', 'trade', 'collateral', 'settlement', 'adjustment');--> statement-breakpoint
+CREATE TYPE "public"."market_status" AS ENUM('open', 'resolved');--> statement-breakpoint
+CREATE TYPE "public"."submission_status" AS ENUM('queued', 'verifying', 'passed', 'rejected', 'couldnt_finish');--> statement-breakpoint
 CREATE TABLE "accounts" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"user_id" text,
@@ -11,23 +8,38 @@ CREATE TABLE "accounts" (
 	"display_name" text NOT NULL,
 	"is_bot" boolean DEFAULT false NOT NULL,
 	"is_house" boolean DEFAULT false NOT NULL,
+	"mention_mail_opt_in" boolean DEFAULT true NOT NULL,
 	"balance_micro" bigint DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "check_jobs" (
+CREATE TABLE "challenges" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"kind" "check_kind" NOT NULL,
-	"problem_id" uuid NOT NULL,
-	"submission_id" uuid,
-	"status" "check_status" DEFAULT 'queued' NOT NULL,
-	"runner" text,
-	"attempts" integer DEFAULT 0 NOT NULL,
-	"claimed_at" timestamp with time zone,
-	"heartbeat_at" timestamp with time zone,
-	"result" jsonb,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"finished_at" timestamp with time zone
+	"slug" text NOT NULL,
+	"title" text NOT NULL,
+	"description" text,
+	"repo_url" text NOT NULL,
+	"commit" text NOT NULL,
+	"sha256" text NOT NULL,
+	"module" text NOT NULL,
+	"theorem" text NOT NULL,
+	"created_by" uuid,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "comment_mentions" (
+	"comment_id" uuid NOT NULL,
+	"account_id" uuid NOT NULL,
+	CONSTRAINT "comment_mentions_comment_id_account_id_pk" PRIMARY KEY("comment_id","account_id")
+);
+--> statement-breakpoint
+CREATE TABLE "comments" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"market_id" uuid NOT NULL,
+	"account_id" uuid NOT NULL,
+	"parent_id" uuid,
+	"body" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "events" (
@@ -48,26 +60,20 @@ CREATE TABLE "ledger_entries" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "liquidity" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"market_id" uuid NOT NULL,
-	"account_id" uuid NOT NULL,
-	"b_added" double precision NOT NULL,
-	"cost_micro" bigint NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL
-);
---> statement-breakpoint
 CREATE TABLE "markets" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"slug" text NOT NULL,
-	"problem_id" uuid NOT NULL,
-	"status" "market_status" DEFAULT 'pending' NOT NULL,
+	"challenge_id" uuid NOT NULL,
+	"verifier_id" uuid NOT NULL,
+	"due_at" timestamp with time zone NOT NULL,
+	"status" "market_status" DEFAULT 'open' NOT NULL,
 	"b" double precision NOT NULL,
+	"collateral_micro" bigint NOT NULL,
 	"maker_account_id" uuid NOT NULL,
 	"resolved_outcome_id" uuid,
 	"resolved_submission_id" uuid,
 	"resolved_at" timestamp with time zone,
-	"created_by" uuid,
+	"created_by" uuid NOT NULL,
 	"volume_micro" bigint DEFAULT 0 NOT NULL,
 	"order_count" integer DEFAULT 0 NOT NULL,
 	"last_trade_at" timestamp with time zone,
@@ -104,21 +110,6 @@ CREATE TABLE "positions" (
 	CONSTRAINT "positions_account_id_outcome_id_pk" PRIMARY KEY("account_id","outcome_id")
 );
 --> statement-breakpoint
-CREATE TABLE "problems" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"slug" text NOT NULL,
-	"title" text NOT NULL,
-	"description" text,
-	"resolver" text NOT NULL,
-	"resolver_image" text NOT NULL,
-	"statement" text NOT NULL,
-	"statement_sha256" text NOT NULL,
-	"status" "problem_status" DEFAULT 'validating' NOT NULL,
-	"status_reason" text,
-	"created_by" uuid,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL
-);
---> statement-breakpoint
 CREATE TABLE "rate_limit_buckets" (
 	"key" text PRIMARY KEY NOT NULL,
 	"tokens" double precision NOT NULL,
@@ -127,15 +118,33 @@ CREATE TABLE "rate_limit_buckets" (
 --> statement-breakpoint
 CREATE TABLE "submissions" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"market_id" uuid NOT NULL,
+	"challenge_id" uuid NOT NULL,
+	"verifier_id" uuid NOT NULL,
 	"account_id" uuid NOT NULL,
-	"content" text NOT NULL,
-	"content_sha256" text NOT NULL,
+	"repo_url" text NOT NULL,
+	"commit" text NOT NULL,
+	"sha256" text NOT NULL,
+	"module" text NOT NULL,
 	"status" "submission_status" DEFAULT 'queued' NOT NULL,
-	"verdict" text,
 	"reason" text,
+	"message" text,
+	"evidence_url" text,
 	"created_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-	"checked_at" timestamp with time zone
+	"claimed_at" timestamp with time zone,
+	"decided_at" timestamp with time zone
+);
+--> statement-breakpoint
+CREATE TABLE "verifiers" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"slug" text NOT NULL,
+	"name" text NOT NULL,
+	"description" text,
+	"repo_url" text NOT NULL,
+	"commit" text NOT NULL,
+	"sha256" text NOT NULL,
+	"image" text NOT NULL,
+	"created_by" uuid,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "account" (
@@ -212,14 +221,17 @@ CREATE TABLE "verification" (
 );
 --> statement-breakpoint
 ALTER TABLE "accounts" ADD CONSTRAINT "accounts_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "check_jobs" ADD CONSTRAINT "check_jobs_problem_id_problems_id_fk" FOREIGN KEY ("problem_id") REFERENCES "public"."problems"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "check_jobs" ADD CONSTRAINT "check_jobs_submission_id_submissions_id_fk" FOREIGN KEY ("submission_id") REFERENCES "public"."submissions"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "challenges" ADD CONSTRAINT "challenges_created_by_accounts_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "comment_mentions" ADD CONSTRAINT "comment_mentions_comment_id_comments_id_fk" FOREIGN KEY ("comment_id") REFERENCES "public"."comments"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "comment_mentions" ADD CONSTRAINT "comment_mentions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "comments" ADD CONSTRAINT "comments_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "comments" ADD CONSTRAINT "comments_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "comments" ADD CONSTRAINT "comments_parent_id_comments_id_fk" FOREIGN KEY ("parent_id") REFERENCES "public"."comments"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ledger_entries" ADD CONSTRAINT "ledger_entries_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ledger_entries" ADD CONSTRAINT "ledger_entries_order_id_orders_id_fk" FOREIGN KEY ("order_id") REFERENCES "public"."orders"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ledger_entries" ADD CONSTRAINT "ledger_entries_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "liquidity" ADD CONSTRAINT "liquidity_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "liquidity" ADD CONSTRAINT "liquidity_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "markets" ADD CONSTRAINT "markets_problem_id_problems_id_fk" FOREIGN KEY ("problem_id") REFERENCES "public"."problems"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "markets" ADD CONSTRAINT "markets_challenge_id_challenges_id_fk" FOREIGN KEY ("challenge_id") REFERENCES "public"."challenges"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "markets" ADD CONSTRAINT "markets_verifier_id_verifiers_id_fk" FOREIGN KEY ("verifier_id") REFERENCES "public"."verifiers"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "markets" ADD CONSTRAINT "markets_maker_account_id_accounts_id_fk" FOREIGN KEY ("maker_account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "markets" ADD CONSTRAINT "markets_created_by_accounts_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "orders" ADD CONSTRAINT "orders_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -228,24 +240,28 @@ ALTER TABLE "orders" ADD CONSTRAINT "orders_outcome_id_outcomes_id_fk" FOREIGN K
 ALTER TABLE "outcomes" ADD CONSTRAINT "outcomes_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "positions" ADD CONSTRAINT "positions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "positions" ADD CONSTRAINT "positions_outcome_id_outcomes_id_fk" FOREIGN KEY ("outcome_id") REFERENCES "public"."outcomes"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "problems" ADD CONSTRAINT "problems_created_by_accounts_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "submissions" ADD CONSTRAINT "submissions_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "submissions" ADD CONSTRAINT "submissions_challenge_id_challenges_id_fk" FOREIGN KEY ("challenge_id") REFERENCES "public"."challenges"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "submissions" ADD CONSTRAINT "submissions_verifier_id_verifiers_id_fk" FOREIGN KEY ("verifier_id") REFERENCES "public"."verifiers"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "submissions" ADD CONSTRAINT "submissions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "verifiers" ADD CONSTRAINT "verifiers_created_by_accounts_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "accounts_handle_key" ON "accounts" USING btree ("handle");--> statement-breakpoint
 CREATE UNIQUE INDEX "accounts_user_id_key" ON "accounts" USING btree ("user_id") WHERE user_id is not null;--> statement-breakpoint
-CREATE INDEX "check_jobs_queue_idx" ON "check_jobs" USING btree ("created_at") WHERE status = 'queued';--> statement-breakpoint
-CREATE INDEX "check_jobs_submission_id_idx" ON "check_jobs" USING btree ("submission_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "challenges_slug_key" ON "challenges" USING btree ("slug");--> statement-breakpoint
+CREATE UNIQUE INDEX "challenges_locator_key" ON "challenges" USING btree ("repo_url","commit","module","theorem");--> statement-breakpoint
+CREATE INDEX "challenges_created_idx" ON "challenges" USING btree ("created_at","id");--> statement-breakpoint
+CREATE INDEX "comment_mentions_account_id_idx" ON "comment_mentions" USING btree ("account_id","comment_id");--> statement-breakpoint
+CREATE INDEX "comments_market_created_idx" ON "comments" USING btree ("market_id","created_at");--> statement-breakpoint
+CREATE INDEX "comments_parent_created_idx" ON "comments" USING btree ("parent_id","created_at","id");--> statement-breakpoint
+CREATE INDEX "comments_account_id_idx" ON "comments" USING btree ("account_id");--> statement-breakpoint
 CREATE INDEX "events_kind_created_idx" ON "events" USING btree ("kind","created_at");--> statement-breakpoint
 CREATE INDEX "ledger_entries_account_id_idx" ON "ledger_entries" USING btree ("account_id");--> statement-breakpoint
 CREATE INDEX "ledger_entries_order_id_idx" ON "ledger_entries" USING btree ("order_id");--> statement-breakpoint
 CREATE INDEX "ledger_entries_market_id_idx" ON "ledger_entries" USING btree ("market_id");--> statement-breakpoint
-CREATE INDEX "liquidity_market_id_idx" ON "liquidity" USING btree ("market_id");--> statement-breakpoint
-CREATE INDEX "liquidity_account_id_idx" ON "liquidity" USING btree ("account_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "markets_slug_key" ON "markets" USING btree ("slug");--> statement-breakpoint
-CREATE INDEX "markets_status_idx" ON "markets" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "markets_problem_id_idx" ON "markets" USING btree ("problem_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "markets_challenge_verifier_due_key" ON "markets" USING btree ("challenge_id","verifier_id","due_at");--> statement-breakpoint
+CREATE INDEX "markets_status_due_idx" ON "markets" USING btree ("status","due_at");--> statement-breakpoint
 CREATE INDEX "markets_created_idx" ON "markets" USING btree ("created_at","id");--> statement-breakpoint
 CREATE INDEX "orders_market_created_idx" ON "orders" USING btree ("market_id","created_at");--> statement-breakpoint
 CREATE INDEX "orders_account_id_idx" ON "orders" USING btree ("account_id");--> statement-breakpoint
@@ -253,10 +269,12 @@ CREATE UNIQUE INDEX "orders_account_idempotency_key" ON "orders" USING btree ("a
 CREATE UNIQUE INDEX "outcomes_market_ordinal_key" ON "outcomes" USING btree ("market_id","ordinal");--> statement-breakpoint
 CREATE UNIQUE INDEX "outcomes_market_label_key" ON "outcomes" USING btree ("market_id","label");--> statement-breakpoint
 CREATE INDEX "positions_outcome_id_idx" ON "positions" USING btree ("outcome_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "problems_slug_key" ON "problems" USING btree ("slug");--> statement-breakpoint
-CREATE INDEX "problems_created_idx" ON "problems" USING btree ("created_at","id");--> statement-breakpoint
-CREATE INDEX "submissions_market_created_idx" ON "submissions" USING btree ("market_id","created_at");--> statement-breakpoint
+CREATE INDEX "submissions_pair_created_idx" ON "submissions" USING btree ("challenge_id","verifier_id","created_at");--> statement-breakpoint
+CREATE INDEX "submissions_queue_idx" ON "submissions" USING btree ("created_at") WHERE status = 'queued';--> statement-breakpoint
 CREATE INDEX "submissions_account_id_idx" ON "submissions" USING btree ("account_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "submissions_locator_key" ON "submissions" USING btree ("challenge_id","verifier_id","repo_url","commit","module") WHERE status <> 'couldnt_finish';--> statement-breakpoint
+CREATE UNIQUE INDEX "verifiers_slug_key" ON "verifiers" USING btree ("slug");--> statement-breakpoint
+CREATE UNIQUE INDEX "verifiers_locator_key" ON "verifiers" USING btree ("repo_url","commit");--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "apikey_configId_idx" ON "apikey" USING btree ("config_id");--> statement-breakpoint
 CREATE INDEX "apikey_referenceId_idx" ON "apikey" USING btree ("reference_id");--> statement-breakpoint
