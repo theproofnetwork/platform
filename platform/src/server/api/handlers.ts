@@ -1,0 +1,337 @@
+import { eq } from 'drizzle-orm';
+import { getDb } from '@/db';
+import { accounts } from '@/db/schema';
+import { authenticate, requireAuth, requireSession } from '../auth';
+import { getComment, listComments, listMentions, listReplies, postComment } from '../comments';
+import * as engine from '../engine';
+import * as events from '../events';
+import { mailMentions } from '../mentions';
+import { createChallenge, createVerifier } from '../challenges';
+import { createSubmission } from '../submissions';
+import { claimNext, reportVerdict, settleDue } from '../verification';
+import { listTokens, mintToken, revokeToken } from '../tokens';
+import { runningVersion } from '../version';
+import * as views from '../views';
+import { ApiError } from './errors';
+import { parseBody, parseParam, parseQuery, respond, route } from './http';
+import { openApiDocument } from './openapi';
+import * as S from './schemas';
+
+/**
+ * Every `/api/v1` handler. Route files under `app/api/v1` only bind these to
+ * methods. The UI uses exactly these endpoints: there are no private ones.
+ */
+
+function ref(params: Record<string, string | string[]>, name = 'id'): string {
+  return parseParam(params[name], S.Ref, name);
+}
+
+async function marketOr404(id: string) {
+  const market = await views.findMarket(id);
+  if (!market) throw new ApiError(404, 'not_found', `no market ${id}`);
+  return market;
+}
+
+function outcomeId(market: views.MarketView, label: 'yes' | 'no'): string {
+  const outcome = market.outcomes.find((o) => o.label === label);
+  if (!outcome) throw new ApiError(409, 'invalid_market', `market ${market.id} has no outcome ${label}`);
+  return outcome.id;
+}
+
+// -- meta ---------------------------------------------------------------------
+
+export const getVersion = route(async () => respond(S.Version, runningVersion()));
+
+export const getOpenApi = route(async () => Response.json(openApiDocument()));
+
+// -- challenges and verifiers -------------------------------------------------
+
+export const listChallenges = route(async (req) => {
+  const principal = await authenticate(req);
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.ChallengeList, await views.listChallenges(q), { principal });
+});
+
+export const getChallenge = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const challenge = await views.findChallenge(ref(params));
+  if (!challenge) throw new ApiError(404, 'not_found', 'no such challenge');
+  return respond(S.Challenge, views.presentChallenge(challenge), { principal });
+});
+
+/** 201 for a new challenge, 200 with the existing one when the locator is already registered. */
+export const postChallenge = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.CreateChallengeRequest);
+  const { challenge, created } = await createChallenge({ ...body, createdBy: principal.account.id });
+  return respond(S.Challenge, views.presentChallenge(challenge), { status: created ? 201 : 200, principal });
+});
+
+export const listVerifiers = route(async (req) => {
+  const principal = await authenticate(req);
+  return respond(S.VerifierList, await views.listVerifiers(), { principal });
+});
+
+export const getVerifier = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  return respond(S.Verifier, views.presentVerifier(verifier), { principal });
+});
+
+export const postVerifier = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.CreateVerifierRequest);
+  const verifier = await createVerifier({ ...body, createdBy: principal.account.id });
+  return respond(S.Verifier, views.presentVerifier(verifier), { status: 201, principal });
+});
+
+// -- markets ------------------------------------------------------------------
+
+export const listMarkets = route(async (req) => {
+  const principal = await authenticate(req);
+  const q = parseQuery(req, S.MarketListQuery);
+  return respond(S.MarketList, await views.listMarkets(q), { principal });
+});
+
+export const getMarket = route(async (req, params) => {
+  const principal = await authenticate(req);
+  return respond(S.Market, await marketOr404(ref(params)), { principal });
+});
+
+export const postMarket = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.CreateMarketRequest);
+  const verifier = await views.findVerifier(body.verifier);
+  if (!verifier) throw new ApiError(404, 'not_found', `no verifier ${body.verifier}`);
+  let challengeId: string;
+  if (body.newChallenge) {
+    challengeId = (await createChallenge({ ...body.newChallenge, createdBy: principal.account.id })).challenge.id;
+  } else {
+    const challenge = await views.findChallenge(body.challenge!);
+    if (!challenge) throw new ApiError(404, 'not_found', `no challenge ${body.challenge}`);
+    challengeId = challenge.id;
+  }
+  const created = await engine.createMarket({
+    challengeId,
+    verifierId: verifier.id,
+    dueAt: new Date(body.dueAt),
+    creatorId: principal.account.id,
+    slug: body.slug,
+  });
+  return respond(S.Market, await marketOr404(created.marketId), { status: 201, principal });
+});
+
+export const postQuote = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const body = await parseBody(req, S.TradeRequest);
+  const q = await engine.quote(market.id, outcomeId(market, body.outcome), body.sharesMicro);
+  return respond(S.Quote, { ...q, outcome: q.outcomeLabel }, { principal });
+});
+
+export const listMarketOrders = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.TapeQuery);
+  return respond(S.Tape, await views.marketOrders(market.id, q), { principal });
+});
+
+export const postOrder = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const market = await marketOr404(ref(params));
+  const body = await parseBody(req, S.OrderRequest);
+  const fill = await engine.trade(
+    principal.account.id,
+    market.id,
+    outcomeId(market, body.outcome),
+    body.sharesMicro,
+    body.maxCostMicro,
+    body.idempotencyKey ?? null,
+    undefined,
+    principal.method === 'token' ? 'api' : 'web',
+  );
+  return respond(S.Fill, { ...fill, outcome: fill.outcomeLabel }, { status: fill.replayed ? 200 : 201, principal });
+});
+
+// -- submissions --------------------------------------------------------------
+
+/** 201 for a new submission, 200 with the live one when the same locator was already submitted. */
+export const postSubmission = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const market = await marketOr404(ref(params));
+  const body = await parseBody(req, S.SubmitRequest);
+  const { submission, created } = await createSubmission({
+    marketId: market.id,
+    accountId: principal.account.id,
+    locator: body.locator,
+  });
+  const view = await views.findSubmission(submission.id);
+  return respond(S.Submission, view, { status: created ? 201 : 200, principal });
+});
+
+/** The submissions that count for a market: its pair's, made by its due date. */
+export const listMarketSubmissions = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.SubmissionListQuery);
+  const page = await views.listSubmissions({
+    ...q,
+    challengeId: market.challenge.id,
+    verifierId: market.verifier.id,
+  });
+  return respond(S.SubmissionList, page, { principal });
+});
+
+export const listSubmissions = route(async (req) => {
+  const principal = await authenticate(req);
+  const q = parseQuery(req, S.SubmissionListQuery);
+  return respond(S.SubmissionList, await views.listSubmissions(q), { principal });
+});
+
+export const getSubmission = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const submission = await views.findSubmission(ref(params));
+  if (!submission) throw new ApiError(404, 'not_found', 'no such submission');
+  return respond(S.Submission, submission, { principal });
+});
+
+// -- verification (the verification service, admin scope) --------------------
+
+/** Claim the oldest queued submission, with the runner job for it. 204 when the queue is empty. */
+export const postClaim = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const claimed = await claimNext();
+  if (!claimed) return new Response(null, { status: 204 });
+  const submission = await views.findSubmission(claimed.submission.id);
+  return respond(S.ClaimedJob, { submission, job: claimed.job }, { principal });
+});
+
+/** Record a verdict and settle what it decides. Idempotent for the same verdict. */
+export const postVerdict = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const id = parseParam(params.id, S.Id, 'id');
+  const body = await parseBody(req, S.VerdictRequest);
+  await reportVerdict(id, body);
+  return respond(S.Submission, await views.findSubmission(id), { principal });
+});
+
+/** Resolve every market whose due date has passed and whose outcome is certain. For the ops schedule. */
+export const postSettle = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  return respond(S.Settled, { resolved: await settleDue() }, { principal });
+});
+
+// -- comments -----------------------------------------------------------------
+
+/** A page of a market's top-level comments, newest first, with a preview of the replies under them. */
+export const getComments = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.CommentListQuery);
+  const page = await listComments(market.id, { ...q, viewerAccountId: principal?.account.id ?? null });
+  return respond(S.CommentList, page, { principal });
+});
+
+/** A page of a comment's direct replies, each with a preview of the replies under it. */
+export const getCommentReplies = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const commentId = parseParam(params.id, S.Id, 'id');
+  const q = parseQuery(req, S.CommentRepliesQuery);
+  const page = await listReplies(commentId, { ...q, viewerAccountId: principal?.account.id ?? null });
+  return respond(S.CommentReplies, { replies: page.replies }, { principal });
+});
+
+/**
+ * Post a comment, or a reply. A `trade`-scope action: anyone who can trade
+ * may discuss, on a market in any state. Mentions are mailed after the
+ * commit, never awaited: a mail failure must not fail the post.
+ */
+export const postMarketComment = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const market = await marketOr404(ref(params));
+  const body = await parseBody(req, S.CommentRequest);
+  const created = await postComment({
+    marketId: market.id,
+    accountId: principal.account.id,
+    body: body.body,
+    parentId: body.parentId ?? null,
+  });
+  events.log('comment.posted', { accountId: principal.account.id, marketId: market.id });
+  void mailMentions(created.id).catch((err) => console.error('[mentions] mail failed', err));
+  const view = await getComment(created.id, principal.account.id);
+  return respond(S.Comment, view, { status: 201, principal });
+});
+
+// -- me -----------------------------------------------------------------------
+
+function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
+  return { ...views.presentAccount(account), mentionMailOptIn: account.mentionMailOptIn, scopes: [...scopes] };
+}
+
+export const getMe = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const [account] = await getDb().select().from(accounts).where(eq(accounts.id, principal.account.id));
+  return respond(S.Me, presentMe(account, principal.scopes), { principal });
+});
+
+/** Change the caller's settings. Only `mentionMailOptIn` for now. */
+export const patchMe = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.UpdateMeRequest);
+  const db = getDb();
+  if (body.mentionMailOptIn !== undefined) {
+    await db
+      .update(accounts)
+      .set({ mentionMailOptIn: body.mentionMailOptIn })
+      .where(eq(accounts.id, principal.account.id));
+  }
+  const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
+  return respond(S.Me, presentMe(account, principal.scopes), { principal });
+});
+
+/** The comments that `@`-mention the caller, newest first: what an agent checks for what it missed. */
+export const getMyMentions = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.MentionsQuery);
+  return respond(S.MentionList, await listMentions(principal.account.id, q), { principal });
+});
+
+export const getMyPositions = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  return respond(S.Positions, { items: await views.accountPositions(principal.account.id) }, { principal });
+});
+
+export const getMyOrders = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.Orders, await views.accountOrders(principal.account.id, q), { principal });
+});
+
+export const getMySubmissions = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.SubmissionListQuery);
+  const page = await views.listSubmissions({ ...q, accountId: principal.account.id });
+  return respond(S.SubmissionList, page, { principal });
+});
+
+export const getMyTokens = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const userId = principal.account.userId;
+  return respond(S.TokenList, { items: userId ? await listTokens(userId) : [] }, { principal });
+});
+
+export const postMyToken = route(async (req) => {
+  const principal = await requireSession(req);
+  const body = await parseBody(req, S.MintTokenRequest);
+  const minted = await mintToken({ account: principal.account, name: body.name, scopes: body.scopes });
+  return respond(S.MintedToken, minted, { status: 201, principal });
+});
+
+export const deleteMyToken = route(async (req, params) => {
+  const principal = await requireAuth(req, 'read');
+  const tokenId = parseParam(params.id, S.Ref, 'id');
+  const userId = principal.account.userId;
+  if (!userId || !(await revokeToken(userId, tokenId))) throw new ApiError(404, 'not_found', 'no such token');
+  return new Response(null, { status: 204 });
+});

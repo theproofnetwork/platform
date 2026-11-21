@@ -1,0 +1,6 @@
+# Generated: rewritten by their tools, never by hand.
+drizzle/
+src/db/auth-schema.ts
+package-lock.json
+next-env.d.ts
+public/

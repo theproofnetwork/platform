@@ -1,0 +1,416 @@
+import { and, asc, desc, eq, gt, inArray, lt, lte, or, type AnyColumn, type SQL } from 'drizzle-orm';
+import { getDb } from '@/db';
+import {
+  accounts,
+  challenges,
+  markets,
+  orders,
+  outcomes,
+  positions,
+  submissions,
+  verifiers,
+  type Challenge,
+  type Market,
+  type Outcome,
+  type Submission,
+  type Verifier,
+} from '@/db/schema';
+import { sourceUrl } from '@/lib/locators';
+import { costToTrade, prices } from '@/lib/lmsr';
+import { costToMicro, microToFloat } from '@/lib/money';
+import type { Db } from './ledger';
+
+/**
+ * Read models for the API and the pages. Reads only: every write goes through
+ * the engine, `challenges.ts`, `submissions.ts` or `verification.ts`.
+ */
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// ---------------------------------------------------------------------------
+// keyset pagination: newest first, by (created_at, id)
+// ---------------------------------------------------------------------------
+
+export function encodeCursor(createdAt: Date, id: string): string {
+  return Buffer.from(`${createdAt.toISOString()}|${id}`).toString('base64url');
+}
+
+function decodeCursor(cursor: string | undefined): { createdAt: Date; id: string } | null {
+  if (!cursor) return null;
+  const [iso, id] = Buffer.from(cursor, 'base64url').toString().split('|');
+  const createdAt = new Date(iso);
+  return id && !Number.isNaN(createdAt.getTime()) && UUID.test(id) ? { createdAt, id } : null;
+}
+
+function before(col: { createdAt: AnyColumn; id: AnyColumn }, cursor: string | undefined): SQL | undefined {
+  const c = decodeCursor(cursor);
+  if (!c) return undefined;
+  return or(lt(col.createdAt, c.createdAt), and(eq(col.createdAt, c.createdAt), lt(col.id, c.id)));
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+function page<T extends { createdAt: Date; id: string }, U>(rows: T[], limit: number, map: (r: T) => U): Page<U> {
+  const more = rows.length > limit;
+  const items = rows.slice(0, limit);
+  const last = items[items.length - 1];
+  return { items: items.map(map), nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
+}
+
+// ---------------------------------------------------------------------------
+// challenges and verifiers
+// ---------------------------------------------------------------------------
+
+export function presentChallenge(c: Challenge) {
+  return {
+    id: c.id,
+    slug: c.slug,
+    title: c.title,
+    description: c.description,
+    locator: {
+      git: { repoUrl: c.repoUrl, commit: c.commit, sha256: c.sha256 },
+      module: c.module,
+      theorem: c.theorem,
+    },
+    sourceUrl: sourceUrl(c, c.module),
+    createdAt: c.createdAt,
+  };
+}
+
+export function presentVerifier(v: Verifier) {
+  return {
+    id: v.id,
+    slug: v.slug,
+    name: v.name,
+    description: v.description,
+    locator: { git: { repoUrl: v.repoUrl, commit: v.commit, sha256: v.sha256 }, image: v.image },
+    createdAt: v.createdAt,
+  };
+}
+
+function byRef<T extends AnyColumn>(id: T, slug: AnyColumn, ref: string): SQL {
+  return UUID.test(ref) ? eq(id, ref) : eq(slug, ref);
+}
+
+export async function findChallenge(ref: string, database: Db = getDb()): Promise<Challenge | null> {
+  const [row] = await database.select().from(challenges).where(byRef(challenges.id, challenges.slug, ref));
+  return row ?? null;
+}
+
+export async function findVerifier(ref: string, database: Db = getDb()): Promise<Verifier | null> {
+  const [row] = await database.select().from(verifiers).where(byRef(verifiers.id, verifiers.slug, ref));
+  return row ?? null;
+}
+
+export async function listChallenges(q: { cursor?: string; limit: number }, database: Db = getDb()) {
+  const rows = await database
+    .select()
+    .from(challenges)
+    .where(before(challenges, q.cursor))
+    .orderBy(desc(challenges.createdAt), desc(challenges.id))
+    .limit(q.limit + 1);
+  return page(rows, q.limit, presentChallenge);
+}
+
+export async function listVerifiers(database: Db = getDb()) {
+  const rows = await database.select().from(verifiers).orderBy(desc(verifiers.createdAt), desc(verifiers.id));
+  return { items: rows.map(presentVerifier) };
+}
+
+// ---------------------------------------------------------------------------
+// markets
+// ---------------------------------------------------------------------------
+
+/** `closed`: past its due date, waiting for verdicts on the submissions made by then. Derived, not stored. */
+export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'resolved' {
+  if (m.status === 'resolved') return 'resolved';
+  return now.getTime() >= m.dueAt.getTime() ? 'closed' : 'open';
+}
+
+function presentMarket(
+  m: Market,
+  c: Challenge,
+  v: Verifier,
+  rows: Outcome[],
+  solution: { submissionId: string; handle: string } | null,
+) {
+  const sorted = [...rows].sort((a, b) => a.ordinal - b.ordinal);
+  const ps = prices(
+    sorted.map((r) => microToFloat(r.sharesMicro)),
+    m.b,
+  );
+  const resolved = sorted.find((r) => r.id === m.resolvedOutcomeId);
+  return {
+    id: m.id,
+    slug: m.slug,
+    status: marketPhase(m),
+    challenge: presentChallenge(c),
+    verifier: presentVerifier(v),
+    dueAt: m.dueAt,
+    b: m.b,
+    collateralMicro: m.collateralMicro,
+    outcomes: sorted.map((r, i) => ({
+      id: r.id,
+      label: r.label as 'yes' | 'no',
+      sharesMicro: r.sharesMicro,
+      price: m.status === 'resolved' ? (r.id === m.resolvedOutcomeId ? 1 : 0) : ps[i],
+    })),
+    volumeMicro: m.volumeMicro,
+    orderCount: m.orderCount,
+    lastTradeAt: m.lastTradeAt,
+    resolvedOutcome: (resolved?.label ?? null) as 'yes' | 'no' | null,
+    resolvedAt: m.resolvedAt,
+    solution,
+    createdAt: m.createdAt,
+  };
+}
+
+export type MarketView = ReturnType<typeof presentMarket>;
+
+type MarketRow = { market: Market; challenge: Challenge; verifier: Verifier };
+
+async function hydrate(rows: MarketRow[], database: Db): Promise<MarketView[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.market.id);
+  const outcomeRows = await database.select().from(outcomes).where(inArray(outcomes.marketId, ids));
+  const solutionIds = rows.map((r) => r.market.resolvedSubmissionId).filter((x): x is string => !!x);
+  const solvers = solutionIds.length
+    ? await database
+        .select({ id: submissions.id, handle: accounts.handle })
+        .from(submissions)
+        .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+        .where(inArray(submissions.id, solutionIds))
+    : [];
+  const solverBy = new Map(solvers.map((s) => [s.id, s.handle]));
+  return rows.map((r) => {
+    const sid = r.market.resolvedSubmissionId;
+    return presentMarket(
+      r.market,
+      r.challenge,
+      r.verifier,
+      outcomeRows.filter((o) => o.marketId === r.market.id),
+      sid ? { submissionId: sid, handle: solverBy.get(sid) ?? '' } : null,
+    );
+  });
+}
+
+function marketQuery(database: Db) {
+  return database
+    .select({ market: markets, challenge: challenges, verifier: verifiers })
+    .from(markets)
+    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(verifiers, eq(verifiers.id, markets.verifierId));
+}
+
+export async function findMarket(ref: string, database: Db = getDb()): Promise<MarketView | null> {
+  const rows = await marketQuery(database).where(byRef(markets.id, markets.slug, ref));
+  const [view] = await hydrate(rows, database);
+  return view ?? null;
+}
+
+export async function listMarkets(
+  q: { status?: 'open' | 'closed' | 'resolved'; challenge?: string; verifier?: string; cursor?: string; limit: number },
+  database: Db = getDb(),
+): Promise<Page<MarketView>> {
+  const now = new Date();
+  const phase =
+    q.status === 'resolved'
+      ? eq(markets.status, 'resolved')
+      : q.status === 'open'
+        ? and(eq(markets.status, 'open'), gt(markets.dueAt, now))
+        : q.status === 'closed'
+          ? and(eq(markets.status, 'open'), lte(markets.dueAt, now))
+          : undefined;
+  const rows = await marketQuery(database)
+    .where(
+      and(
+        phase,
+        q.challenge ? eq(markets.challengeId, q.challenge) : undefined,
+        q.verifier ? eq(markets.verifierId, q.verifier) : undefined,
+        before(markets, q.cursor),
+      ),
+    )
+    .orderBy(desc(markets.createdAt), desc(markets.id))
+    .limit(q.limit + 1);
+  const more = rows.length > q.limit;
+  const items = await hydrate(rows.slice(0, q.limit), database);
+  const last = items[items.length - 1];
+  return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
+}
+
+/** The price tape: fills, oldest first, after a cursor. */
+export async function marketOrders(marketId: string, q: { after?: string; limit: number }, database: Db = getDb()) {
+  const c = decodeCursor(q.after);
+  const rows = await database
+    .select({ order: orders, label: outcomes.label })
+    .from(orders)
+    .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+    .where(
+      and(
+        eq(orders.marketId, marketId),
+        c
+          ? or(gt(orders.createdAt, c.createdAt), and(eq(orders.createdAt, c.createdAt), gt(orders.id, c.id)))
+          : undefined,
+      ),
+    )
+    .orderBy(asc(orders.createdAt), asc(orders.id))
+    .limit(q.limit + 1);
+  const more = rows.length > q.limit;
+  const items = rows.slice(0, q.limit).map(({ order, label }) => ({
+    id: order.id,
+    outcome: label,
+    sharesMicro: order.sharesMicro,
+    costMicro: order.costMicro,
+    priceBefore: order.priceBefore,
+    priceAfter: order.priceAfter,
+    createdAt: order.createdAt,
+  }));
+  const last = rows[q.limit - 1]?.order;
+  return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
+}
+
+// ---------------------------------------------------------------------------
+// the authenticated account
+// ---------------------------------------------------------------------------
+
+export function presentAccount(a: typeof accounts.$inferSelect) {
+  return { id: a.id, handle: a.handle, displayName: a.displayName, isBot: a.isBot, balanceMicro: a.balanceMicro };
+}
+
+/**
+ * Open positions, each with its mark (`shares × price`) and, separately, what
+ * selling it all now would pay (`saleValueMicro`, slippage included). The two
+ * are different numbers and stay differently named (AGENTS.md invariant 6).
+ */
+export async function accountPositions(accountId: string, database: Db = getDb()) {
+  const held = await database
+    .select({ position: positions, outcome: outcomes, market: markets })
+    .from(positions)
+    .innerJoin(outcomes, eq(outcomes.id, positions.outcomeId))
+    .innerJoin(markets, eq(markets.id, outcomes.marketId))
+    .where(and(eq(positions.accountId, accountId), gt(positions.sharesMicro, 0n)))
+    .orderBy(desc(markets.createdAt));
+  if (held.length === 0) return [];
+  const boards = await database
+    .select()
+    .from(outcomes)
+    .where(
+      inArray(
+        outcomes.marketId,
+        held.map((h) => h.market.id),
+      ),
+    );
+  return held.map(({ position, outcome, market }) => {
+    const board = boards.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
+    const q = board.map((o) => microToFloat(o.sharesMicro));
+    const price = prices(q, market.b)[outcome.ordinal];
+    const shares = microToFloat(position.sharesMicro);
+    return {
+      marketId: market.id,
+      marketSlug: market.slug,
+      marketStatus: marketPhase(market),
+      outcome: outcome.label,
+      sharesMicro: position.sharesMicro,
+      price,
+      markMicro: BigInt(Math.floor(shares * price)),
+      saleValueMicro:
+        marketPhase(market) === 'open' ? -costToMicro(costToTrade(q, outcome.ordinal, -shares, market.b)) : null,
+    };
+  });
+}
+
+export async function accountOrders(accountId: string, q: { cursor?: string; limit: number }, database: Db = getDb()) {
+  const rows = await database
+    .select({ order: orders, label: outcomes.label, slug: markets.slug })
+    .from(orders)
+    .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+    .innerJoin(markets, eq(markets.id, orders.marketId))
+    .where(and(eq(orders.accountId, accountId), before(orders, q.cursor)))
+    .orderBy(desc(orders.createdAt), desc(orders.id))
+    .limit(q.limit + 1);
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.order.createdAt, id: r.order.id })),
+    q.limit,
+    ({ order, label, slug }) => ({
+      id: order.id,
+      marketId: order.marketId,
+      marketSlug: slug,
+      outcome: label,
+      sharesMicro: order.sharesMicro,
+      costMicro: order.costMicro,
+      priceBefore: order.priceBefore,
+      priceAfter: order.priceAfter,
+      createdAt: order.createdAt,
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// submissions
+// ---------------------------------------------------------------------------
+
+/** Submissions are public: the locator points at a public repository anyway. */
+export function presentSubmission(s: Submission, handle: string) {
+  return {
+    id: s.id,
+    challengeId: s.challengeId,
+    verifierId: s.verifierId,
+    submitter: handle,
+    locator: { git: { repoUrl: s.repoUrl, commit: s.commit, sha256: s.sha256 }, module: s.module },
+    sourceUrl: sourceUrl(s, s.module),
+    status: s.status,
+    reason: s.reason,
+    message: s.message,
+    evidenceUrl: s.evidenceUrl,
+    createdAt: s.createdAt,
+    decidedAt: s.decidedAt,
+  };
+}
+
+export type SubmissionView = ReturnType<typeof presentSubmission>;
+
+export async function findSubmission(id: string, database: Db = getDb()): Promise<SubmissionView | null> {
+  if (!UUID.test(id)) return null;
+  const [row] = await database
+    .select({ submission: submissions, handle: accounts.handle })
+    .from(submissions)
+    .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+    .where(eq(submissions.id, id));
+  return row ? presentSubmission(row.submission, row.handle) : null;
+}
+
+export async function listSubmissions(
+  q: {
+    challengeId?: string;
+    verifierId?: string;
+    accountId?: string;
+    status?: Submission['status'];
+    cursor?: string;
+    limit: number;
+  },
+  database: Db = getDb(),
+) {
+  const rows = await database
+    .select({ submission: submissions, handle: accounts.handle })
+    .from(submissions)
+    .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+    .where(
+      and(
+        q.challengeId ? eq(submissions.challengeId, q.challengeId) : undefined,
+        q.verifierId ? eq(submissions.verifierId, q.verifierId) : undefined,
+        q.accountId ? eq(submissions.accountId, q.accountId) : undefined,
+        q.status ? eq(submissions.status, q.status) : undefined,
+        before(submissions, q.cursor),
+      ),
+    )
+    .orderBy(desc(submissions.createdAt), desc(submissions.id))
+    .limit(q.limit + 1);
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.submission.createdAt, id: r.submission.id })),
+    q.limit,
+    (r) => presentSubmission(r.submission, r.handle),
+  );
+}

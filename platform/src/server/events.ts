@@ -1,0 +1,39 @@
+import { getPool } from '@/db';
+
+/**
+ * The global log, never a source of truth (acceptodds invariant 1.4).
+ *
+ * Two rules, both absolute:
+ *
+ *  1. **Never log a payload.** The table has no payload column and must not
+ *     grow one: a payload makes the log a shadow copy that disagrees with the
+ *     real tables.
+ *  2. **A logging failure never raises into the caller.** A trade that
+ *     succeeded and then failed to be logged is a successful trade.
+ *
+ * It writes on the pool, after the caller's commit, and the table has no
+ * foreign keys, so a log write can never take a lock the engine holds.
+ */
+export type EventKind =
+  | 'market.created'
+  | 'market.resolved'
+  | 'order.placed'
+  | 'account.created'
+  | 'challenge.created'
+  | 'verifier.created'
+  | 'submission.created'
+  | 'submission.decided'
+  | 'comment.posted'
+  | 'comment.mention_mailed';
+
+export function log(kind: EventKind, refs: { accountId?: string | null; marketId?: string | null } = {}): void {
+  getPool()
+    .query('insert into events (kind, account_id, market_id) values ($1, $2, $3)', [
+      kind,
+      refs.accountId ?? null,
+      refs.marketId ?? null,
+    ])
+    .catch((err: unknown) => {
+      console.error(`events: failed to log ${kind}`, err);
+    });
+}

@@ -1,0 +1,499 @@
+import { z } from 'zod';
+import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import {
+  ChallengeLocator,
+  Job,
+  ReasonCode,
+  SubmissionLocator,
+  VERDICTS,
+  VerifierLocator,
+} from '@/lib/locators';
+import { TOKEN_SCOPES } from '../tokens';
+import { API_ERROR_CODES } from './errors';
+
+/**
+ * The `/api/v1` contract, as Zod. **One schema per boundary**, used three ways:
+ * to parse requests, to validate every response on its way out, and to
+ * generate the OpenAPI document (`server/api/openapi.ts`). A field that is not
+ * here does not exist in the API.
+ *
+ * Conventions, as in acceptodds:
+ * - Amounts and share quantities are integer **micro-units** (1 credit =
+ *   1,000,000), named `…Micro`, serialised as decimal strings so no client
+ *   parses them into a float. Requests accept a string or a JSON integer.
+ * - Prices are probabilities in [0, 1], as JSON numbers.
+ * - Timestamps are ISO 8601 strings in UTC.
+ */
+
+// ---------------------------------------------------------------------------
+// primitives
+// ---------------------------------------------------------------------------
+
+const MICRO_DESCRIPTION = 'Integer micro-units (1 credit = 1,000,000), as a decimal string.';
+
+/** Output: a bigint, sent as a decimal string (`http.respond` converts it). */
+export const Micro = z
+  .string()
+  .regex(/^-?\d+$/)
+  .meta({ description: MICRO_DESCRIPTION, example: '1500000' });
+
+const MAX_INT64 = 9_223_372_036_854_775_807n;
+
+/** Input: a decimal string or a JSON integer, parsed to a `bigint`. */
+export const MicroInput = z
+  .union([z.string().regex(/^-?\d{1,19}$/), z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER)])
+  .transform((v, ctx) => {
+    const n = BigInt(v);
+    if (n > MAX_INT64 || n < -MAX_INT64) {
+      ctx.addIssue({ code: 'custom', message: 'out of range' });
+      return z.NEVER;
+    }
+    return n;
+  })
+  .meta({ description: `${MICRO_DESCRIPTION} A JSON integer is also accepted.`, example: '10000000' });
+
+export const Id = z.uuid();
+/** Output: a Date, sent as ISO 8601 (`http.respond` converts it). */
+export const Timestamp = z.iso.datetime({ offset: true });
+export const TimestampOrNull = Timestamp.nullable();
+export const Price = z.number().min(0).max(1).meta({ description: 'Implied probability.' });
+export const Cursor = z
+  .string()
+  .nullable()
+  .meta({ description: 'Opaque. Pass as `cursor` for the next page; `null` on the last page.' });
+export const Ref = z.string().min(1).max(200).meta({ description: 'An id (UUID) or a slug.' });
+
+export const PageQuery = z.object({
+  cursor: z.string().max(512).optional().meta({ description: 'From a previous page’s `nextCursor`.' }),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const OutcomeLabel = z.enum(['yes', 'no']);
+
+export const ErrorResponse = z
+  .object({
+    error: z.object({
+      code: z.enum(API_ERROR_CODES),
+      message: z.string(),
+      details: z.record(z.string(), z.unknown()).optional(),
+    }),
+  })
+  .meta({ id: 'Error' });
+
+// ---------------------------------------------------------------------------
+// meta
+// ---------------------------------------------------------------------------
+
+export const Version = z
+  .object({ version: z.string(), commit: z.string().nullable(), startedAt: Timestamp })
+  .meta({ id: 'Version' });
+
+// ---------------------------------------------------------------------------
+// challenges and verifiers
+// ---------------------------------------------------------------------------
+
+const Slug = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{0,59}$/)
+  .meta({ description: 'Lower case `a-z0-9-`. Defaults to one made from the title.' });
+
+export const Challenge = z
+  .object({
+    id: Id,
+    slug: z.string(),
+    title: z.string(),
+    description: z.string().nullable().meta({ description: 'Markdown with TeX math. Never decides anything.' }),
+    locator: ChallengeLocator,
+    sourceUrl: z.string().nullable().meta({ description: 'A link to the module’s source, for GitHub and GitLab.' }),
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'Challenge' });
+
+export const ChallengeList = z.object({ items: z.array(Challenge), nextCursor: Cursor }).meta({ id: 'ChallengeList' });
+
+export const CreateChallengeRequest = z
+  .object({
+    title: z.string().trim().min(1).max(300),
+    description: z.string().max(20_000).optional(),
+    locator: ChallengeLocator.meta({
+      description: 'The theorem, stated with `sorry`, in a Lean package at a full commit (F-004).',
+    }),
+    slug: Slug.optional(),
+  })
+  .meta({ id: 'CreateChallengeRequest' });
+
+export const Verifier = z
+  .object({
+    id: Id,
+    slug: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    locator: VerifierLocator,
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'Verifier' });
+
+export const VerifierList = z.object({ items: z.array(Verifier) }).meta({ id: 'VerifierList' });
+
+export const CreateVerifierRequest = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    description: z.string().max(20_000).optional(),
+    locator: VerifierLocator,
+    slug: Slug.optional(),
+  })
+  .meta({ id: 'CreateVerifierRequest' });
+
+// ---------------------------------------------------------------------------
+// markets
+// ---------------------------------------------------------------------------
+
+export const MarketStatus = z.enum(['open', 'closed', 'resolved']).meta({
+  description:
+    '`open` for trading until the due date; `closed` after it, while the submissions made by then are verified; `resolved` YES or NO.',
+});
+
+export const Market = z
+  .object({
+    id: Id,
+    slug: z.string(),
+    status: MarketStatus,
+    challenge: Challenge,
+    verifier: Verifier,
+    dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
+    b: z.number().meta({ description: 'The LMSR liquidity parameter, in micro-units. Fixed at creation.' }),
+    collateralMicro: Micro.meta({ description: 'What the creator paid in: the market maker’s maximum loss, `b · ln 2`.' }),
+    outcomes: z.array(z.object({ id: Id, label: OutcomeLabel, sharesMicro: Micro, price: Price })),
+    volumeMicro: Micro,
+    orderCount: z.number().int(),
+    lastTradeAt: TimestampOrNull,
+    resolvedOutcome: OutcomeLabel.nullable(),
+    resolvedAt: TimestampOrNull,
+    solution: z
+      .object({ submissionId: Id, handle: z.string() })
+      .nullable()
+      .meta({ description: 'On YES: the passing submission and who submitted it.' }),
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'Market' });
+
+export const MarketList = z.object({ items: z.array(Market), nextCursor: Cursor }).meta({ id: 'MarketList' });
+
+export const MarketListQuery = PageQuery.extend({
+  status: MarketStatus.optional(),
+  challenge: Id.optional().meta({ description: 'Only markets on this challenge.' }),
+  verifier: Id.optional().meta({ description: 'Only markets with this verifier.' }),
+});
+
+export const CreateMarketRequest = z
+  .object({
+    challenge: Ref.optional().meta({ description: 'An existing challenge, by id or slug. Give this or `newChallenge`.' }),
+    newChallenge: CreateChallengeRequest.optional().meta({
+      description: 'A challenge, created with the market (or the existing one with the same locator).',
+    }),
+    verifier: Ref.meta({ description: 'A verifier, by id or slug. See `GET /verifiers`.' }),
+    dueAt: Timestamp.meta({ description: 'In the future.' }),
+    slug: Slug.optional(),
+  })
+  .refine((v) => (v.challenge ? 1 : 0) + (v.newChallenge ? 1 : 0) === 1, {
+    message: 'give exactly one of challenge, newChallenge',
+  })
+  .meta({ id: 'CreateMarketRequest' });
+
+export const TradeRequest = z
+  .object({
+    outcome: OutcomeLabel,
+    sharesMicro: MicroInput.meta({ description: 'Signed: positive buys, negative sells.' }),
+  })
+  .meta({ id: 'QuoteRequest' });
+
+export const Quote = z
+  .object({
+    marketId: Id,
+    outcome: OutcomeLabel,
+    sharesMicro: Micro,
+    costMicro: Micro.meta({
+      description: 'For the whole size, slippage included. Positive is paid, negative is received.',
+    }),
+    priceBefore: Price,
+    priceAfter: Price,
+  })
+  .meta({ id: 'Quote' });
+
+export const OrderRequest = TradeRequest.extend({
+  maxCostMicro: MicroInput.meta({
+    description: 'Slippage limit, signed like `costMicro`: the order fails if it would cost more.',
+  }),
+  idempotencyKey: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .meta({ description: 'Retrying with the same key returns the original fill.' }),
+}).meta({ id: 'OrderRequest' });
+
+export const Fill = Quote.extend({
+  orderId: Id,
+  balanceAfterMicro: Micro,
+  positionAfterMicro: Micro,
+  createdAt: Timestamp,
+  replayed: z.boolean(),
+}).meta({ id: 'Fill' });
+
+export const Tape = z
+  .object({
+    items: z.array(
+      z.object({
+        id: Id,
+        outcome: OutcomeLabel,
+        sharesMicro: Micro,
+        costMicro: Micro,
+        priceBefore: Price,
+        priceAfter: Price,
+        createdAt: Timestamp,
+      }),
+    ),
+    nextCursor: Cursor,
+  })
+  .meta({ id: 'Tape' });
+
+export const TapeQuery = z.object({
+  after: z.string().max(512).optional().meta({ description: 'A previous page’s `nextCursor`.' }),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+});
+
+// ---------------------------------------------------------------------------
+// submissions and verification
+// ---------------------------------------------------------------------------
+
+export const SubmissionStatus = z.enum(['queued', 'verifying', 'passed', 'rejected', 'couldnt_finish']);
+
+export const SubmitRequest = z
+  .object({
+    locator: SubmissionLocator.meta({
+      description: 'A Lean package at a full commit declaring the challenge’s theorem, with the same full name, and its proof.',
+    }),
+  })
+  .meta({ id: 'SubmitRequest' });
+
+export const Submission = z
+  .object({
+    id: Id,
+    challengeId: Id,
+    verifierId: Id,
+    submitter: z.string().meta({ description: 'The submitter’s handle.' }),
+    locator: SubmissionLocator,
+    sourceUrl: z.string().nullable(),
+    status: SubmissionStatus.meta({
+      description:
+        '`passed` and `rejected` are final. After `couldnt_finish` (timeout, out of memory, …) the same locator may be submitted again.',
+    }),
+    reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or runner.' }),
+    message: z.string().nullable(),
+    evidenceUrl: z.string().nullable().meta({ description: 'The verdict’s permanent evidence: logs, hashes, re-run command.' }),
+    createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
+    decidedAt: TimestampOrNull,
+  })
+  .meta({ id: 'Submission' });
+
+export const SubmissionList = z
+  .object({ items: z.array(Submission), nextCursor: Cursor })
+  .meta({ id: 'SubmissionList' });
+
+export const SubmissionListQuery = PageQuery.extend({ status: SubmissionStatus.optional() });
+
+export const ClaimedJob = z
+  .object({ submission: Submission, job: Job })
+  .meta({ id: 'ClaimedJob', description: '`job` is the runner’s `Job` (runner/src/contract.ts).' });
+
+export const VerdictRequest = z
+  .object({
+    verdict: z.enum(VERDICTS),
+    reason: ReasonCode,
+    message: z.string().max(20_000),
+    evidenceUrl: z
+      .url()
+      .max(2000)
+      .refine((u) => u.startsWith('https://') || u.startsWith('http://'), 'an http(s) URL'),
+  })
+  .meta({ id: 'VerdictRequest' });
+
+export const Settled = z.object({ resolved: z.array(Id) }).meta({ id: 'Settled' });
+
+// ---------------------------------------------------------------------------
+// comments
+// ---------------------------------------------------------------------------
+
+export const CommentAuthor = z
+  .object({
+    handle: z.string(),
+    displayName: z.string(),
+    isBot: z.boolean(),
+    isYou: z.boolean().meta({ description: 'True when the caller wrote it.' }),
+    stake: z.array(z.object({ outcome: OutcomeLabel, sharesMicro: Micro })).meta({
+      description:
+        'What the author holds in this market now, rounded down to two significant figures. Empty when nothing.',
+    }),
+  })
+  .meta({ id: 'CommentAuthor' });
+
+export const Comment = z
+  .object({
+    id: Id,
+    parentId: Id.nullable().meta({ description: 'The comment this answers; `null` on a top-level comment.' }),
+    body: z.string().meta({ description: 'Markdown (GFM) with TeX math in `$…$` and `$$…$$`, as written.' }),
+    createdAt: Timestamp,
+    replyCount: z.number().int().meta({ description: 'Direct replies.' }),
+    mentions: z
+      .array(z.string())
+      .meta({ description: 'Handles `@`-mentioned in the body that name an account, in order of first mention.' }),
+    author: CommentAuthor,
+  })
+  .meta({ id: 'Comment' });
+
+export const CommentList = z
+  .object({
+    comments: z.array(Comment).meta({ description: 'Top-level comments, newest first.' }),
+    replies: z.array(Comment).meta({
+      description:
+        'A preview of the replies under them: the first 3 replies to each comment, 3 levels down, oldest first. Flat: build the tree from `parentId`.',
+    }),
+    nextCursor: Cursor,
+    total: z.number().int().meta({ description: 'Every comment on the market, replies included.' }),
+  })
+  .meta({ id: 'CommentList' });
+
+export const CommentListQuery = PageQuery.extend({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export const CommentRepliesQuery = z.object({
+  after: Id.optional().meta({ description: 'The last reply you have; the page starts after it.' }),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export const CommentReplies = z
+  .object({
+    replies: z.array(Comment).meta({
+      description:
+        'Direct replies, oldest first, each followed by a preview of the replies under it (2 levels). Flat: build the tree from `parentId`.',
+    }),
+  })
+  .meta({ id: 'CommentReplies' });
+
+export const CommentRequest = z
+  .object({
+    body: z
+      .string()
+      .min(1)
+      .max(MAX_COMMENT_LENGTH)
+      .meta({ description: 'Markdown with TeX math. `@handle` mentions an account and emails them.' }),
+    parentId: Id.nullish().meta({ description: 'Reply to this comment, on the same market.' }),
+  })
+  .meta({ id: 'CommentRequest' });
+
+export const Mention = z
+  .object({
+    commentId: Id,
+    parentId: Id.nullable(),
+    body: z.string(),
+    createdAt: Timestamp,
+    market: z.object({ id: Id, slug: z.string(), title: z.string() }),
+    author: z.object({ handle: z.string(), displayName: z.string(), isBot: z.boolean() }),
+  })
+  .meta({ id: 'Mention' });
+
+export const MentionList = z.object({ items: z.array(Mention), nextCursor: Cursor }).meta({ id: 'MentionList' });
+
+export const MentionsQuery = PageQuery.extend({
+  since: Timestamp.optional().meta({ description: 'Only mentions in comments posted after this time.' }),
+});
+
+// ---------------------------------------------------------------------------
+// me
+// ---------------------------------------------------------------------------
+
+export const Me = z
+  .object({
+    id: Id,
+    handle: z.string(),
+    displayName: z.string(),
+    isBot: z.boolean(),
+    balanceMicro: Micro,
+    mentionMailOptIn: z
+      .boolean()
+      .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
+    scopes: z.array(z.enum(TOKEN_SCOPES)),
+  })
+  .meta({ id: 'Me' });
+
+export const UpdateMeRequest = z
+  .object({
+    mentionMailOptIn: z.boolean().optional(),
+  })
+  .strict()
+  .meta({ id: 'UpdateMeRequest' });
+
+export const Positions = z
+  .object({
+    items: z.array(
+      z.object({
+        marketId: Id,
+        marketSlug: z.string(),
+        marketStatus: MarketStatus,
+        outcome: OutcomeLabel,
+        sharesMicro: Micro,
+        price: Price,
+        markMicro: Micro.meta({ description: '`shares × price`. Not what selling pays: see `saleValueMicro`.' }),
+        saleValueMicro: Micro.nullable().meta({ description: 'What selling it all now would pay, slippage included.' }),
+      }),
+    ),
+  })
+  .meta({ id: 'Positions' });
+
+export const Orders = z
+  .object({
+    items: z.array(
+      z.object({
+        id: Id,
+        marketId: Id,
+        marketSlug: z.string(),
+        outcome: OutcomeLabel,
+        sharesMicro: Micro,
+        costMicro: Micro,
+        priceBefore: Price,
+        priceAfter: Price,
+        createdAt: Timestamp,
+      }),
+    ),
+    nextCursor: Cursor,
+  })
+  .meta({ id: 'Orders' });
+
+export const TokenRecord = z
+  .object({
+    id: z.string(),
+    name: z.string().nullable(),
+    start: z.string().nullable().meta({ description: 'The first characters, to recognise it by.' }),
+    scopes: z.array(z.enum(TOKEN_SCOPES)),
+    createdAt: Timestamp,
+    lastUsedAt: TimestampOrNull,
+    enabled: z.boolean(),
+  })
+  .meta({ id: 'Token' });
+
+export const TokenList = z.object({ items: z.array(TokenRecord) }).meta({ id: 'TokenList' });
+
+export const MintTokenRequest = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+    scopes: z
+      .array(z.enum(['read', 'trade']))
+      .min(1)
+      .default(['read', 'trade']),
+  })
+  .meta({ id: 'MintTokenRequest' });
+
+export const MintedToken = z
+  .object({ token: z.string().meta({ description: 'The secret. Shown once, never again.' }), record: TokenRecord })
+  .meta({ id: 'MintedToken' });
