@@ -1,0 +1,24 @@
+/**
+ * The shared UI kit: every generic control and text style the site uses, in
+ * our tokens (`app/globals.css`). Interactive pieces are built on Radix
+ * (`radix-ui`), so focus, keyboard and screen-reader behaviour come for free.
+ *
+ * Use these rather than styling raw elements, and add to them when a pattern
+ * shows up in a second place (see `AGENTS.md`, "UI components"). Every
+ * component takes `className`, merged last with `cn`, so a caller can adjust
+ * any part of its look.
+ */
+export { Badge } from './Badge';
+export { Button, type ButtonProps } from './Button';
+export { Checkbox } from './Checkbox';
+export { cn } from './cn';
+export { CodeInput } from './CodeInput';
+export { ConfirmDialog } from './ConfirmDialog';
+export { CopyField } from './CopyField';
+export { Field, Input, Textarea } from './Input';
+export { Note } from './Note';
+export { KeyValue, Panel } from './Panel';
+export { RuledList } from './RuledList';
+export { SegmentedControl } from './SegmentedControl';
+export { Table, TableBody, TableCaption, Td, Th } from './Table';
+export { BoxHeading, Caption, EmptyState, Fine, SectionHeading } from './Text';

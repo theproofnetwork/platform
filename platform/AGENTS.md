@@ -45,6 +45,23 @@ The seed makes two ordinary accounts to test with (`scripts/seed-accounts.ts`): 
 and `admin@proofexchange.test`, an admin through `ADMIN_EMAILS` (set in `.env.example`). Both sign in at `/sign-in`
 with the password the seed prints, or `SEED_DEV_PASSWORD`. Never seed a database with real users.
 
+## UI components
+
+Shared UI lives in `src/components/ui/` (import from `@/components/ui`): `Button`, `Input`, `Textarea`, `Field`,
+`Checkbox`, `SegmentedControl`, `ConfirmDialog`, `CopyField`, `Note`, `Panel`, `KeyValue`, `Table`/`Th`/`Td`, `Fine`,
+`SectionHeading` and so on. Interactive pieces are built on Radix (the `radix-ui` package) and styled with our tokens
+from `app/globals.css`. Every component merges its caller's `className` last with `cn()`, so a caller can override any
+part of its look.
+
+- **Use the kit, not raw elements.** Never style a bare `<button>`, `<input>`, `<table>` or error line by hand when a
+  component covers it. Never use `window.confirm` or `alert`: use `ConfirmDialog`.
+- **Make a shared component when it's reasonable.** When a pattern shows up a second time, or a new control is
+  generic (a dialog, a menu, a tooltip, tabs), add it to `src/components/ui/` and export it from `index.ts`. Build
+  it on the Radix primitive if one exists. Give it a variant or a prop instead of copying it with small changes.
+  Keep domain logic out of `ui/`: product components such as `TradeBox` and `Comments` stay next to their pages and
+  are composed from the kit.
+- `OUTCOME` (`src/components/outcome.ts`) holds the YES/NO colours to pass to the kit.
+
 ## Invariants
 
 These come from acceptodds, where each one was once got wrong.

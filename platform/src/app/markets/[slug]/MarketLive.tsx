@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { PriceChart } from '@/components/PriceChart';
 import { yesHistory, type FillJson, type MarketJson, type PositionJson } from '@/components/market-types';
-import { OUTCOME, ui } from '@/components/ui';
+import { OUTCOME } from '@/components/outcome';
+import { Panel, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
 import { Comments, type CommentListJson } from './Comments';
 import { Positions } from './Positions';
@@ -136,7 +137,7 @@ export function MarketLive({ initial }: { initial: Initial }) {
 
       {held.length > 0 && (
         <div className="mt-10">
-          <h3 className={`${ui.section} mb-3`}>Your positions</h3>
+          <SectionHeading className="mb-3">Your positions</SectionHeading>
           <Positions
             marketId={id}
             positions={held}
@@ -152,7 +153,7 @@ export function MarketLive({ initial }: { initial: Initial }) {
       <div className={untraded ? 'mx-auto mt-10 max-w-[480px]' : 'mt-10 grid grid-cols-2 gap-10 max-md:grid-cols-1'}>
         {!untraded && (
           <div>
-            <h3 className={`${ui.section} mb-3`}>Recent trades</h3>
+            <SectionHeading className="mb-3">Recent trades</SectionHeading>
             <div className="overflow-x-auto">
               <TapeTable fills={recent} n={held.length > 0 ? 2 : 1} />
             </div>
@@ -170,8 +171,7 @@ export function MarketLive({ initial }: { initial: Initial }) {
               }}
             />
           ) : (
-            <div className={ui.box}>
-              <h3 className={ui.boxHeading}>{market.status === 'resolved' ? 'Resolved' : 'Closed'}</h3>
+            <Panel title={market.status === 'resolved' ? 'Resolved' : 'Closed'}>
               {market.status === 'resolved' ? (
                 <div>
                   <b className={market.resolvedOutcome ? OUTCOME[market.resolvedOutcome].text : ''}>
@@ -189,7 +189,7 @@ export function MarketLive({ initial }: { initial: Initial }) {
                   Past its due date: trading has stopped, submissions are still being verified.
                 </div>
               )}
-            </div>
+            </Panel>
           )}
         </div>
       </div>

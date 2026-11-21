@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { OnboardingCard } from '@/components/OnboardingCard';
-import { ui } from '@/components/ui';
+import { Button, Input, Note } from '@/components/ui';
 
 /**
  * What a signed-in account still owes after confirming its address, a view
@@ -80,7 +80,7 @@ export function Finish({
         {view === 'name' ? (
           <>
             <p className="mb-3 text-sm text-muted">Shown with your trades and comments, and it makes your handle.</p>
-            <input
+            <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
@@ -91,16 +91,14 @@ export function Finish({
               autoFocus
               placeholder="Name"
               aria-label="Name"
-              className={ui.input}
+              className="mb-2"
             />
-            <button className={ui.btn()} disabled={busy || !name.trim()}>
-              {busy ? '…' : needsPassword ? 'Continue' : 'Finish'}
-            </button>
+            <Button disabled={busy || !name.trim()}>{busy ? '…' : needsPassword ? 'Continue' : 'Finish'}</Button>
           </>
         ) : (
           <>
             <p className="mb-3 text-sm text-muted">Optional: without one, you sign in with a link we email you.</p>
-            <input
+            <Input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -110,17 +108,15 @@ export function Finish({
               autoComplete="new-password"
               placeholder="Choose a password (12+ characters)"
               aria-label="Password"
-              className={ui.input}
+              className="mb-2"
             />
-            <button className={ui.btn()} disabled={busy || !password}>
-              {busy ? '…' : 'Finish'}
-            </button>
-            <button type="button" className={`${ui.linkBtn} mt-3 text-sm`} disabled={busy} onClick={leave}>
+            <Button disabled={busy || !password}>{busy ? '…' : 'Finish'}</Button>
+            <Button type="button" variant="link" className="mt-3 text-sm" disabled={busy} onClick={leave}>
               Skip for now
-            </button>
+            </Button>
           </>
         )}
-        {error && <div className={ui.note(false)}>{error}</div>}
+        {error && <Note ok={false}>{error}</Note>}
       </form>
     </OnboardingCard>
   );

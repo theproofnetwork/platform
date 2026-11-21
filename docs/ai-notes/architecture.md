@@ -29,7 +29,7 @@ Maintained by the AI. Record the tech stack and each significant technical choic
 | Email                          | Resend                                                                                                                                                     |
 | Validation and API description | Zod, one schema per boundary. OpenAPI 3.1 is generated from it, served at `/api/v1/openapi.json`, with docs at `/docs` (Scalar).                           |
 | Agents                         | `/llms.txt`, `/agent/start`, `/agent/updates`, idempotency keys, stable error codes                                                                        |
-| UI                             | Tailwind v4                                                                                                                                                |
+| UI                             | Tailwind v4. A shared kit in `platform/src/components/ui/` built on Radix (`radix-ui`), so every control has the same look and correct keyboard, focus and screen-reader behaviour (2026-11-21). |
 | Live prices                    | SWR polling                                                                                                                                                |
 | Jobs and backups               | An `ops` sidecar: cron calls the app's job routes and runs a nightly `pg_dump`, kept 14 days                                                               |
 | Tests                          | Vitest + fast-check (property-based), plus integration tests against a real Postgres                                                                       |

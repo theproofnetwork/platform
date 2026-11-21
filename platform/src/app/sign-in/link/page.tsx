@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { OnboardingCard } from '@/components/OnboardingCard';
-import { ui } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { MAIL_LINK_TARGETS, type MailLinkTarget } from '@/lib/links';
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +32,7 @@ export default async function SignInLink({
         {target.query.map((key) =>
           typeof params[key] === 'string' ? <input key={key} type="hidden" name={key} value={params[key]} /> : null,
         )}
-        <button className={ui.btn()}>{COPY[to].button}</button>
+        <Button>{COPY[to].button}</Button>
       </form>
     </OnboardingCard>
   );

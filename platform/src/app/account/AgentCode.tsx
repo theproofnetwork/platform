@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Button, CopyField, Note } from '@/components/ui';
 
 /**
  * A code to give an AI agent (`POST /me/agent-code`): with the address, it
@@ -38,30 +39,14 @@ export function AgentCode() {
       {code ? (
         <div className="border border-rule bg-white p-3">
           <p>Give this to your agent. The code works once, until {new Date(code.expiresAt).toLocaleTimeString()}.</p>
-          <div className="mt-2 flex items-start gap-2">
-            <code className="flex-1 overflow-x-auto bg-highlight px-2 py-1 font-mono text-xs whitespace-pre-wrap">
-              {prompt}
-            </code>
-            <button
-              type="button"
-              className="border border-rule px-2 py-1 hover:border-ink"
-              onClick={() => void navigator.clipboard.writeText(prompt)}
-            >
-              Copy
-            </button>
-          </div>
+          <CopyField value={prompt} wrap className="mt-2" />
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={issue}
-          disabled={busy}
-          className="border border-ink px-3 py-1.5 hover:bg-ink hover:text-bg disabled:opacity-50"
-        >
+        <Button variant="outline" size="md" onClick={issue} disabled={busy}>
           {busy ? '…' : 'Get a code for my agent'}
-        </button>
+        </Button>
       )}
-      {error && <p className="text-down">{error}</p>}
+      {error && <Note ok={false}>{error}</Note>}
     </div>
   );
 }

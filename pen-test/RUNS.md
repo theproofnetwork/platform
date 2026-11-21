@@ -17,6 +17,40 @@ One entry per run of each testing agent, newest first, so everyone can see what 
   | `r2-onboarding` | a first-time visitor's journey and setting up an agent, judged against platform.md's "understand at a glance" goal |
 
 - **Results:** `site/r2-*.md`.
+- **r2-retest (done, about 6 minutes): [site/r2-retest.md](site/r2-retest.md).**
+  - **Overall:** of 68 round-1 findings, 58 are still open, 1 is fixed (W2-12: sign-in now returns to the page you came from), 4 changed in part, 1 can't be reproduced, and 4 can't be re-tested here.
+  - **Why so little moved:** the only platform change since `4d6a2c4` is the sign-in work in `d70a2a7`, which didn't touch trading, verification or the API schemas.
+  - **Re-confirmed live:** no voiding (W2-01/A1-12); overdue markets don't resolve NO (W2-03/A1-17); the long-title layout break (W2-05); `Idempotency-Key` ignored (A1-01/A2-02); the 500s on NUL bytes, huge numbers, long token names and malformed URLs; IP-host submissions stalling (A2-01).
+  - **New, minor:** `/version` isn't rate limited (R2R-1), and the evidence and submission routes answer a bad id with 400 and 404 respectively (R2R-2).
+- **r2-onboarding (done, about 6 minutes): [site/r2-onboarding.md](site/r2-onboarding.md),** 16 findings (6 medium, 7 low, 3 cosmetic). The file includes a "first five minutes" narrative.
+  - **Covered:** the journey from landing on the site to signing up, a first trade, a comment, setting up an agent and signing in again, at 1280, 390 and 360 px, light and dark.
+  - **Top findings:**
+    - **nothing explains the site:** what it is, what YES pays, how resolution works, what a verifier is. `/about`, `/help`, `/docs` and `/llms.txt` all return 404;
+    - raw TeX in descriptions (also seen in round 1);
+    - **no portfolio page:** positions appear only inside each market;
+    - **sign-up is easy to miss:** the only call to action is "Sign in", the "Sign up" hint has about 2.3:1 contrast, and the 1,000 starting credits are only mentioned on `/sign-up`;
+    - **the first trade is pre-filled with 100 credits** (10 % of a new balance), which moved the price from 67 % to 84 %, and the trade panel uses undefined jargon ("Mark", "Sells for", "stake");
+    - **signing in by emailed link without a password sends you back to "Set a password" every time.**
+  - **Held up:**
+    - a short sign-up and helpful code errors;
+    - quick trade feedback (about 2.5 s);
+    - the token is shown once, with a Copy button;
+    - **the copy-paste agent prompt and its one-time code worked,** and the code was correctly rejected on reuse.
+- **r2-auth-api (done, about 9 minutes): [site/r2-auth-api.md](site/r2-auth-api.md),** 5 findings.
+  - **Top findings:**
+    - **anyone who knows a signed-in user's email can silently invalidate their agent code (medium).** The anonymous `POST /api/v1/agent/code` and the session-only `POST /api/v1/me/agent-code` share one `agent_codes` row per user. The victim's code just stops working;
+    - **existing accounts can be told apart from unknown ones (low).** Calling `/api/v1/onboarding` and then the magic-link endpoint directly hits the 5-per-day mail limit sooner for existing accounts. Individual responses don't leak this (AC5);
+    - **the public-suffix guard (AC17) runs only when the domain list is built (low).** No public suffix is in today's 58,156 domains, but there's no check at request time, so a bad hand edit would go unnoticed.
+  - **Held up:**
+    - OTP lockout after 3 wrong codes, even with 30 parallel guesses;
+    - agent-code lockout after 5;
+    - codes and links are single-use;
+    - sign-out and password reset end all sessions;
+    - strict origin and CSRF checks, no permissive CORS;
+    - no open redirect in any `callbackURL` or `redirectTo` variant tried;
+    - `+tag` addresses rejected before any mail is sent;
+    - admin status can't be gained by signing up or changing email.
+  - **Not done:** a cryptographic review of the mailed-link JWT. Guessing the secret is out of scope; the secret is only in the local, gitignored `.env`.
 
 ## 2026-11-21 · Site testers, round 1 (4 × Claude Sonnet 5.5): running
 - **Target:** a local copy of the platform at `4d6a2c4`:

@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { ui } from '@/components/ui';
+import { Button, Field, Fine, Input, Note } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 import { hasSubaddress, SUBADDRESS_REFUSED } from '@/lib/email-address';
 import { setPasswordPath } from '@/lib/links';
@@ -128,29 +128,23 @@ export function SignInForm({ next }: { next: string }) {
       }}
       className="relative"
     >
-      <label className="mt-2.5 block font-sans text-[13px] text-muted">
-        Email
-        <input
+      <Field label="Email">
+        <Input
           ref={emailField}
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           required
           autoComplete="username"
-          className="w-full border border-rule-strong bg-white p-[7px] font-sans text-[15px] leading-[normal] text-ink narrow:text-base"
         />
-      </label>
+      </Field>
       {/* Always rendered so a password manager finds it; until asked for, invisible and out of the flow. */}
-      <label
+      <Field
+        label="Password"
         aria-hidden={!withPassword}
-        className={
-          withPassword
-            ? 'mt-2.5 block font-sans text-[13px] text-muted'
-            : 'pointer-events-none absolute inset-x-0 top-0 -z-10 block font-sans text-[13px] text-muted opacity-0'
-        }
+        className={withPassword ? undefined : 'pointer-events-none absolute inset-x-0 top-0 -z-10 mt-0 opacity-0'}
       >
-        Password
-        <input
+        <Input
           ref={passwordField}
           type="password"
           value={password}
@@ -161,62 +155,47 @@ export function SignInForm({ next }: { next: string }) {
           required={withPassword}
           tabIndex={withPassword ? undefined : -1}
           autoComplete="current-password"
-          className="w-full border border-rule-strong bg-white p-[7px] font-sans text-[15px] leading-[normal] text-ink narrow:text-base"
         />
-      </label>
+      </Field>
       {withPassword ? (
         <>
           <div className="mt-1 text-right font-sans text-[13px]">
-            <button
-              type="button"
-              className="cursor-pointer text-muted hover:underline disabled:cursor-default disabled:opacity-50"
-              disabled={busy}
-              onClick={sendReset}
-            >
+            <Button type="button" variant="quiet" disabled={busy} onClick={sendReset}>
               Forgot your password?
-            </button>
+            </Button>
           </div>
-          <button className={ui.btn()} disabled={busy}>
-            Sign in
-          </button>
+          <Button disabled={busy}>Sign in</Button>
           <div className="my-3 text-center font-sans text-[13px] text-faint">or, without a password</div>
-          <button type="button" className={ui.btn({ ghost: true })} disabled={busy} onClick={sendLink}>
+          <Button type="button" variant="secondary" disabled={busy} onClick={sendLink}>
             Email me a sign-in link
-          </button>
+          </Button>
         </>
       ) : (
         <>
-          <p className={ui.fine}>
+          <Fine>
             We email you a link that signs you in. No account yet? The same link makes one, for an institutional
             address.
-          </p>
-          <button className={ui.btn()} disabled={busy}>
-            Email me a sign-in link
-          </button>
+          </Fine>
+          <Button disabled={busy}>Email me a sign-in link</Button>
           <div className="my-3 text-center font-sans text-[13px] text-faint">or</div>
-          <button
-            type="button"
-            className={ui.btn({ ghost: true })}
-            disabled={busy}
-            onClick={() => setWithPassword(true)}
-          >
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => setWithPassword(true)}>
             Use a password
-          </button>
+          </Button>
         </>
       )}
       {linkSent && (
-        <div className={ui.note(true)}>
+        <Note ok>
           Sent to <b>{linkSent}</b>. Open the link in it to sign in; it works for an hour. No account yet? The link
           makes one.
-        </div>
+        </Note>
       )}
       {resetSent && (
-        <div className={ui.note(true)}>
+        <Note ok>
           If <b>{resetSent}</b> has an account, a link to choose a new password is on its way. It works once, for an
           hour.
-        </div>
+        </Note>
       )}
-      {error && <div className={ui.note(false)}>{error}</div>}
+      {error && <Note ok={false}>{error}</Note>}
     </form>
   );
 }

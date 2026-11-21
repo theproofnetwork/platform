@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { ui } from '@/components/ui';
+import { Button, Caption } from '@/components/ui';
 import { stepIndexAt } from '@/lib/chart';
 import { clock, day, dayMonth, pct } from '@/lib/format';
 
@@ -194,7 +194,7 @@ export function PriceChart({
         )}
       </div>
       {lines.length > 1 && (
-        <div className={`${ui.caption} text-right`}>
+        <Caption className="text-right">
           {lines.map((i) => (
             <span
               key={i}
@@ -208,14 +208,14 @@ export function PriceChart({
               <span style={{ color: colorOf(i) }}>━</span> {labels[i]}
             </span>
           ))}
-        </div>
+        </Caption>
       )}
-      <div className={ui.caption}>
+      <Caption>
         {caption}{' '}
-        <button type="button" className="cursor-pointer text-muted hover:underline" onClick={() => setLinear(!linear)}>
+        <Button type="button" variant="quiet" onClick={() => setLinear(!linear)}>
           {linear ? 'space by trade' : 'space by time'}
-        </button>
-      </div>
+        </Button>
+      </Caption>
     </div>
   );
 }

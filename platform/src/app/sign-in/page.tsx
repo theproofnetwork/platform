@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { ui } from '@/components/ui';
+import { Fine, Note } from '@/components/ui';
 import { linkErrorMessage } from '@/lib/link-errors';
 import { authHref, safeReturnTo } from '@/lib/return-to';
 import { viewerFromHeaders } from '@/server/auth';
@@ -25,10 +25,14 @@ export default async function SignInPage({
   return (
     <main className="mx-auto max-w-[360px] py-8">
       <h1 className="text-2xl">Sign in</h1>
-      <p className={`${ui.fine} mb-3`}>
+      <Fine className="mb-3">
         New here? <Link href={authHref('/sign-up', next)}>Sign up with your institutional email</Link>.
-      </p>
-      {linkError && <div className={`${ui.note(false)} mb-3`}>{linkError}</div>}
+      </Fine>
+      {linkError && (
+        <Note ok={false} className="mb-3">
+          {linkError}
+        </Note>
+      )}
       <SignInForm next={next} />
     </main>
   );

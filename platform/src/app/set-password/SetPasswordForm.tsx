@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { ui } from '@/components/ui';
+import { Button, Input, Note } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 import { setPasswordPath } from '@/lib/links';
 
@@ -66,13 +66,13 @@ export function SetPasswordForm({
       <>
         <p className="mb-3">This link has expired or was already used.</p>
         {resendTo ? (
-          <button type="button" className={ui.btn()} disabled={busy} onClick={resend}>
+          <Button type="button" disabled={busy} onClick={resend}>
             Send a new link to {resendTo}
-          </button>
+          </Button>
         ) : (
           <Link href="/sign-in">Sign in</Link>
         )}
-        {note && <div className={ui.note(note.ok)}>{note.text}</div>}
+        {note && <Note ok={note.ok}>{note.text}</Note>}
       </>
     );
   }
@@ -83,14 +83,14 @@ export function SetPasswordForm({
         For the account <b className="text-ink">{target.email}</b>. You are signed in as it once the password is set.
       </p>
       {signedInAs && (
-        <div className={`${ui.note(false)} mb-3`}>
+        <Note ok={false} className="mb-3">
           You are signed in as <b>{signedInAs}</b>, not {target.email}. This sets the password of <b>{target.email}</b>{' '}
           and signs you in as it instead.
-        </div>
+        </Note>
       )}
       {/* For password managers: which account the new password belongs to. */}
       <input type="email" value={target.email} readOnly hidden autoComplete="username" />
-      <input
+      <Input
         type="password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
@@ -100,12 +100,12 @@ export function SetPasswordForm({
         autoComplete="new-password"
         placeholder="Password (12+ characters)"
         aria-label="Password"
-        className={ui.input}
+        className="mb-2"
       />
-      <button className={ui.btn()} disabled={busy}>
+      <Button disabled={busy}>
         {busy ? '…' : signedInAs ? `Set password and switch to ${target.email}` : 'Set password and sign in'}
-      </button>
-      {note && <div className={ui.note(note.ok)}>{note.text}</div>}
+      </Button>
+      {note && <Note ok={note.ok}>{note.text}</Note>}
     </form>
   );
 }
