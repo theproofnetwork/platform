@@ -1,0 +1,96 @@
+{
+  "$comment": "Pinned verifier toolchain. Every artifact is fetched over HTTPS and checked against its sha256 at run time by scripts/provision-toolchain.sh. This file is read from the trusted checkout at job.workflow_sha, so the hashes below are what the attestation vouches for; sha256 of this file is recorded as toolchain.lock.digest.sha256 in the predicate and the lean/tools entries are copied into toolchain.lean / toolchain.tools. The `tools` entries are also the build recipe consumed by scripts/build-tools.sh (workflow build-tools.yml), which publishes them under `release_tag` and prints an updated copy of this file with the real hashes; an optional `patches` list names diffs from this repository's patches/ directory that build-tools.sh applies to the pinned checkout before building, so a patched tool is still fully described by this file plus the attested workflow commit. All-zero sha256 values mark tools that have not been built for `release_tag` yet; leanvfy.yml fails hash verification on purpose until they are. Every kernel here consumes the lean4export NDJSON stream produced by comparator (exit 0 accept / 1 reject / 2 decline), the contract of https://arena.lean-lang.org, whose published rounds are the evidence used to pick and pin them.",
+  "release_tag": "tools-v4.34.0-rc2-4",
+  "lean": {
+    "$comment": "Release candidate on purpose: comparator master targets it, and the export format (3.1.0) is unchanged from v4.33.0. sha256 is GitHub's digest for the release asset.",
+    "version": "v4.34.0-rc2",
+    "url": "https://github.com/leanprover/lean4/releases/download/v4.34.0-rc2/lean-4.34.0-rc2-linux.tar.zst",
+    "sha256": "3d011041203acacf300d343a39673f7d233743397993797c941346ae9e5df1a8"
+  },
+  "build_toolchains": {
+    "$comment": "Compilers used by scripts/build-tools.sh (workflow build-tools.yml) for the non-Lean tools; Lean-based tools are compiled with the `lean` release above. Pinned the same way as `lean` -- official tarball + sha256 -- so the published binaries never depend on whatever compilers the runner image happens to ship. Bumping any of them requires rebuilding under a new `release_tag`. GHC is the ubuntu22_04 bindist (the closest to the ubuntu-latest runner; it needs the runner's libgmp, libtinfo and libffi at build time), the last release of the 9.6 series eink0rn was developed against.",
+    "ghc": {
+      "version": "9.6.7",
+      "url": "https://downloads.haskell.org/~ghc/9.6.7/ghc-9.6.7-x86_64-ubuntu22_04-linux.tar.xz",
+      "sha256": "a1fa8c17692b229e3cb46515750f621e52d8914be999b61b50cb0b244eb03e6a"
+    },
+    "rust": {
+      "version": "1.98.1",
+      "url": "https://static.rust-lang.org/dist/rust-1.98.1-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "5326b36c53de11d148c8f8dab6553a3d1006c2cfd32123683073fad3c302605b"
+    },
+    "go": {
+      "version": "go1.24.13",
+      "url": "https://go.dev/dl/go1.24.13.linux-amd64.tar.gz",
+      "sha256": "1fc94b57134d51669c72173ad5d49fd62afb0f1db9bf3f798fd98ee423f8d730"
+    }
+  },
+  "tools": [
+    {
+      "$comment": "Tag v4.34.0-rc2, the commit comparator's lake-manifest pins. Emits the NDJSON export format 3.1.0; linked dynamically against libleanshared.so (supportInterpreter), so it must run with the toolchain's lib/lean reachable, which is why it is installed into the toolchain's bin. Invariant checked at this commit and to be re-checked on every bump: it imports the module with `importModules imports {}` (no `loadExts`) and never enables initializer execution, so no `initialize` block of an untrusted module runs inside the exporter; the export is a pure function of the oleans.",
+      "name": "lean4export",
+      "repo": "leanprover/lean4export",
+      "commit": "cacf989bd75f608700820f6afc595f32e7a99a4d",
+      "build": "lake",
+      "target": "lean4export",
+      "artifact": ".lake/build/bin/lean4export",
+      "url": "https://github.com/theproofnetwork/leanvfy/releases/download/tools-v4.34.0-rc2-4/lean4export",
+      "sha256": "4fa9e14cada304109e85da5048bcd411cf781a03539b3e50953e5c537074bd9e",
+      "install": "toolchain",
+      "engine": false
+    },
+    {
+      "$comment": "master HEAD 2026-08-30 (lean-toolchain v4.34.0-rc2). Built with patches/comparator/supply-exports.patch, which adds the `challenge_export` / `solution_export` config fields (paths to lean4export outputs produced elsewhere; comparator then neither builds nor exports, needs no Lean toolchain, and only compares the statement's closure, checks the axiom whitelist and runs the kernels) and `comparator --print-export-targets <config>`, which lists the declarations such an export must contain. leanvfy builds and exports each workspace in its own jail (scripts/sandboxed-build-export.sh) and hands comparator the two files; comparator rejects an export missing any target, primitive or closure constant. Configured through a JSON file, not CLI flags; needs landrun and the kernel binaries in PATH (or COMPARATOR_LANDRUN). Hands the solution export to every entry of `external_kernels` (each run under landrun, export path appended; names containing `noda` get a nanoda-style config instead) and finally replays it through the Lean kernel in-process. Any non-zero kernel exit, including a decline, is a rejection. TODO: add con-leche (Lean, machine-checked consistency proof, an independent lineage) to `external_kernels` once it implements the language features it currently declines on the arena (dependent `let` / `let` reduction, primitive projections outside elaborator-generated projection functions and mutually recursive structures).",
+      "name": "comparator",
+      "repo": "leanprover/comparator",
+      "commit": "2312244ac716564a61cc0bf4e107d9abf1757a61",
+      "patches": [
+        "patches/comparator/supply-exports.patch"
+      ],
+      "build": "lake",
+      "target": "comparator",
+      "artifact": ".lake/build/bin/comparator",
+      "url": "https://github.com/theproofnetwork/leanvfy/releases/download/tools-v4.34.0-rc2-4/comparator",
+      "sha256": "cf2b5cee02036662cb0d530567e33f2da2a3db41d5c40976adc4e43f33f76cb0",
+      "install": "verifier",
+      "engine": true
+    },
+    {
+      "$comment": "master HEAD 2026-09-09, the commit the arena runs (0 wrong verdicts; its declines are hand-crafted exports lean4export cannot produce). Independent Rust implementation of the C++ kernel's algorithm. Reads the export path from the JSON config comparator writes for it (`export_file_path`, `permitted_axioms`, `unpermitted_axiom_hard_error`, `num_threads`, ...). Registered in comparator's `external_kernels` under the name `nanoda`, which is what selects that config style.",
+      "name": "nanoda_bin",
+      "repo": "ammkrn/nanoda_lib",
+      "commit": "4c544ed4099c8227f07d5de77ad1e69fb0740a27",
+      "build": "cargo",
+      "artifact": "target/release/nanoda_bin",
+      "url": "https://github.com/theproofnetwork/leanvfy/releases/download/tools-v4.34.0-rc2-4/nanoda_bin",
+      "sha256": "88a8a4ed7164d817913ba9963b2eda30531b4f0218a8cd8c4dfa513ecb7e0790",
+      "install": "verifier",
+      "engine": true
+    },
+    {
+      "$comment": "Tag v1.1.6. Clean-room Lean 4 kernel in Haskell with a different checking strategy (normalises the export to a small core, re-derives recursors, re-typechecks every iota rule); the engine whose bugs are least likely to coincide with the C++ kernel's and nanoda's. 0 wrong verdicts on the arena, but young (created 2026-08-28), so a false rejection until the next bump is possible; that costs an honest prover a re-run, never soundness. The `script` is upstream's tools/arena-build.sh build line (a bare `ghc --make` with the ghc-options of eink0rn.cabal, which must stay in sync when bumping) spelled out here so it always uses the GHC pinned in `build_toolchains` and can never fall back to downloading a compiler as the upstream script would. It deliberately diverges from upstream in two places: `-rtsopts=ignoreAll` instead of `-rtsopts`, so the baked-in `-with-rtsopts` limits cannot be overridden by `+RTS` arguments or a GHCRTS variable at run time (upstream's flag honours both), and full-RELRO / non-executable-stack linker flags. PIE is not requested: GHC bindist libraries are not PIC, so eink0rn stays a non-PIE executable (build-tools.sh only warns about that). Runs with --enforce-mutual-univ so it checks the same language as Lean does. Takes the export path as its last argument; no axiom list, the whitelist is enforced by comparator and nanoda.",
+      "name": "eink0rn",
+      "repo": "Timeroot/eink0rn",
+      "commit": "ca5c1d24691011daba4c064f989f18d2d16cabd1",
+      "build": "script",
+      "script": "mkdir -p arena/obj && ghc -O2 -threaded -rtsopts=ignoreAll \"-with-rtsopts=-K512m -A1g -Mgrace=256m -T\" -optl-Wl,-z,relro,-z,now -optl-Wl,-z,noexecstack -j -isrc -iapp -outputdir arena/obj -o arena/eink0rn app/Main.hs && ./arena/eink0rn --help >/dev/null",
+      "artifact": "arena/eink0rn",
+      "url": "https://github.com/theproofnetwork/leanvfy/releases/download/tools-v4.34.0-rc2-4/eink0rn",
+      "sha256": "6cc626b9005ccc80709ed73a06f8e280a8fe60e65014b519f3962a60f1cfb47e",
+      "install": "verifier",
+      "engine": true
+    },
+    {
+      "$comment": "main HEAD, as comparator's README requires. Landlock-based sandbox that comparator uses to run the external kernels; static Go binary.",
+      "name": "landrun",
+      "repo": "Zouuup/landrun",
+      "commit": "811cfff51ceaf3d9843708aa6d22e9b84ccac8b4",
+      "build": "go",
+      "package": "./cmd/landrun",
+      "url": "https://github.com/theproofnetwork/leanvfy/releases/download/tools-v4.34.0-rc2-4/landrun",
+      "sha256": "3c8c5891e594abb8c1797ba165452ef65b2f57d40d64179258231b15ba20d645",
+      "install": "verifier",
+      "engine": false
+    }
+  ]
+}
