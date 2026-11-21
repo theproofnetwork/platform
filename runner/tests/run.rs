@@ -174,3 +174,17 @@ fn f003_verdict_file_serializes_back_to_the_contract() {
     let json = serde_json::to_string(&v).unwrap();
     assert_eq!(VerdictFile::parse(&json).unwrap(), v);
 }
+
+/// The verdict's own hashes, where reported, must match what prepare fetched.
+#[tokio::test]
+async fn f003_a_verdict_about_other_sources_counts_as_tampered() {
+    let mut matching = verdict(Verdict::Passed, "ok");
+    matching.hashes = [("submission".to_owned(), "2".repeat(64))].into();
+    let (result, _) = run(FakeBehavior::Verdict(matching)).await;
+    assert_outcome(&result, Verdict::Passed, "ok");
+
+    let mut other = verdict(Verdict::Passed, "ok");
+    other.hashes = [("submission".to_owned(), "f".repeat(64))].into();
+    let (result, _) = run(FakeBehavior::Verdict(other)).await;
+    assert_outcome(&result, Verdict::CouldntFinish, "tampered");
+}

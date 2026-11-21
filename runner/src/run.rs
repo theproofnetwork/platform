@@ -72,7 +72,10 @@ pub async fn run_once<P: MachineProvider>(
     let mut machine = provider.create().await?;
     let machine_id = machine.id().to_owned();
 
-    let steps = run_steps(job, &mut machine, options, started).await;
+    // One deadline for both steps, from when `prepare` starts. Booting and destroying
+    // the machine are bounded by the provider and counted in its `max_cost_cents`
+    // (pen-test Opus M2).
+    let steps = run_steps(job, &mut machine, options, Instant::now()).await;
     let logs = match &steps {
         Ok(_) => machine
             .read_output()
@@ -103,7 +106,7 @@ async fn run_steps<M: Machine>(
     job: &Job,
     machine: &mut M,
     options: &RunOptions,
-    started: Instant,
+    prepare_started: Instant,
 ) -> Result<Outcome, InfrastructureError> {
     let image = &job.verifier.image;
     let job_json = job.job_file_json();
@@ -152,7 +155,7 @@ async fn run_steps<M: Machine>(
 
     let Some(remaining) = options
         .time_limit
-        .checked_sub(started.elapsed())
+        .checked_sub(prepare_started.elapsed())
         .filter(|d| !d.is_zero())
     else {
         return Ok(Outcome::couldnt_finish(
@@ -166,7 +169,27 @@ async fn run_steps<M: Machine>(
     if let Some(problem) = limit_or_crash(&checked, Step::Check) {
         return Ok(problem);
     }
-    Ok(parse_verdict(machine.read_output().await?.verdict_json))
+    let outcome = parse_verdict(machine.read_output().await?.verdict_json);
+    Ok(check_hashes(outcome, &sources))
+}
+
+/// The verdict's own hashes of the challenge and submission, where it reports them,
+/// must be what `prepare` fetched; otherwise check judged something else.
+fn check_hashes(outcome: Outcome, sources: &SourcesFile) -> Outcome {
+    for (name, fetched) in [
+        ("challenge", &sources.challenge),
+        ("submission", &sources.submission),
+    ] {
+        if let Some(reported) = outcome.hashes.get(name)
+            && reported != fetched.as_str()
+        {
+            return Outcome::couldnt_finish(
+                runner_reasons::TAMPERED,
+                format!("check reports the {name} as {reported}, but prepare fetched {fetched}."),
+            );
+        }
+    }
+    outcome
 }
 
 /// Limits first, then crashes. None when the step ended normally.

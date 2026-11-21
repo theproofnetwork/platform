@@ -110,8 +110,10 @@ checked_string!(
 checked_string!(
     /// A Lean module or theorem name. Conservative on purpose: no whitespace, quotes,
     /// shell metacharacters or path separators, so a name can never change the
-    /// meaning of a file path or a command line.
-    LeanName, pattern: r"^[\p{L}_][\p{L}\p{N}_'!?]*(?:\.[\p{L}_][\p{L}\p{N}_'!?]*)*$", max: 200
+    /// meaning of a file path or a command line. ASCII only, so a lookalike letter
+    /// (Cyrillic і for Latin i) can't point a market at a different theorem, and so
+    /// every accepted module name also passes leanvfy's own check (pen-test Opus M4).
+    LeanName, pattern: r"^[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*$", max: 200
 );
 checked_string!(
     /// A folder inside a repository, e.g. `verifiers/lean`. No `..`, no leading slash.

@@ -361,3 +361,23 @@ async fn f003_ac8_an_interrupted_run_reports_the_maximum_cost() {
     assert_eq!(view["status"], "infrastructure_error");
     assert_eq!(view["error"]["costCents"].as_u64().unwrap(), max);
 }
+
+/// Pen-test Opus L4: oversized requests, unknown routes and wrong methods get JSON
+/// errors with stable codes too (F-003-AC11).
+#[tokio::test]
+async fn f003_ac11_every_error_has_a_stable_code() {
+    let (app, _) = app(FakeProvider::always(FakeBehavior::Tampered), 4).await;
+    let huge = json!({ "padding": "x".repeat(3_000_000) });
+    let (status, err) = call(&app, "POST", "/v1/runs", Some(KEY), Some("k"), Some(huge)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(err["error"]["code"], "payload_too_large");
+    validate("error.schema.json", &err);
+
+    let (status, err) = call(&app, "GET", "/v1/nothing", Some(KEY), None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(err["error"]["code"], "not_found");
+
+    let (status, err) = call(&app, "DELETE", "/v1/limits", Some(KEY), None, None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(err["error"]["code"], "method_not_allowed");
+}
