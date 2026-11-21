@@ -19,9 +19,9 @@ Our part is the runner and the Lean verifier; the platform team builds the web a
 - **F-005 Verification (platform, `platform/src/server/verification/`):** the worker that sends submissions to the runner's HTTP API in order, within the monthly budget, retries `infrastructure_error` up to 3 times then stalls with an alarm, needs two agreeing runs on different machines for a pass, publishes evidence at `GET /api/v1/submissions/{id}/evidence`, recovers after a restart with the same idempotency keys, and resolves markets. Tests `F-005-AC1`…`AC8` in `platform/tests/integration/verification.test.ts` (Postgres, fake runner) and `platform/tests/unit/runner-contract.test.ts` (the runner's published schemas). Not yet running in production: it needs a deployed runner (`RUNNER_URL`, `RUNNER_API_KEY`) and a budget.
 
 ## In progress
-- **F-003 AWS adapter** (`runner/src/adapters/aws.rs`, `aws_sdk.rs`, `ssh.rs`): written, not yet compiled or tested.
-  - The credentials are in `runner/.env`.
-  - Still needed for a live test: a VPC and subnet (the default VPC works), an Ubuntu 24.04 AMI, the runner's own IP for SSH, and the git-host IP ranges for `prepare`.
+- **F-003 AWS adapter** (`runner/src/adapters/aws.rs`, `aws_sdk.rs`, `ssh.rs`): done and tested against fake EC2 and fake SSH (9 tests).
+  - The live test is `cargo run --example aws_smoke`. It's blocked by the AWS Organization's service control policy, which explicitly denies `ec2:DescribeVpcs`; the IAM policy itself is set.
+- **Pen-test 2026-11-21** answered in `pen-test/REPLIES.md`; M1, M3, L1 and gap 4 are fixed. 54 runner tests.
 - **F-004 Lean verifier** (`verifiers/lean/`): an agent is porting leanvfy (prepare/check, verdict.json, sources.json, prebuilt Mathlib).
 
 ## Next
