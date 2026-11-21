@@ -26,11 +26,14 @@
     "@better-auth/api-key": "^1.7.21",
     "ajv": "^8.20.0",
     "better-auth": "^1.7.21",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.3",
     "input-otp": "^1.5.0",
     "katex": "^0.18.10",
     "next": "16.4.6",
     "pg": "^8.23.0",
+    "radix-ui": "^1.8.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-markdown": "^10.1.0",
@@ -38,6 +41,7 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "resend": "^6.38.1",
+    "tailwind-merge": "^3.7.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {

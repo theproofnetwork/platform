@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { RuledList } from '@/components/ui';
 import { formatMicro } from '@/lib/money';
 import { listMarkets } from '@/server/views';
 
@@ -11,7 +12,7 @@ export default async function Home() {
           No markets yet. Open one through <code className="font-mono text-sm">POST /api/v1/markets</code>.
         </p>
       ) : (
-        <ul className="divide-y divide-rule border-y border-rule">
+        <RuledList>
           {items.map((m) => {
             const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
             return (
@@ -34,7 +35,7 @@ export default async function Home() {
               </li>
             );
           })}
-        </ul>
+        </RuledList>
       )}
     </main>
   );

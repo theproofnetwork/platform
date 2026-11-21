@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Checkbox, Note } from '@/components/ui';
 
 /** Whether an `@` mention in a comment emails you. Saved through `PATCH /api/v1/me`. */
 export function MentionMail({ initial }: { initial: boolean }) {
@@ -23,11 +24,10 @@ export function MentionMail({ initial }: { initial: boolean }) {
 
   return (
     <div className="mt-3 font-sans text-sm">
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={on} disabled={busy} onChange={(e) => void toggle(e.target.checked)} />
+      <Checkbox checked={on} disabled={busy} onCheckedChange={(c) => void toggle(c)}>
         Email me when someone mentions @me in a comment
-      </label>
-      {error && <p className="mt-1 text-down">{error}</p>}
+      </Checkbox>
+      {error && <Note ok={false}>{error}</Note>}
     </div>
   );
 }

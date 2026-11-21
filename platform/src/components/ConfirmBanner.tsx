@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { clearPending, parsePending, readPendingRaw, subscribePending } from '@/lib/pending-confirmation';
 import { AUTH_PAGES, authHref, VERIFY_EMAIL } from '@/lib/return-to';
+import { Button } from './ui';
 
 /**
  * "Confirm your email" across the site while a sign-up waits for its code
@@ -31,9 +32,9 @@ export function ConfirmBanner({ signedIn }: { signedIn: boolean }) {
         enter code
       </Link>
       <span className="flex-1" />
-      <button className="cursor-pointer text-faint" onClick={clearPending} aria-label="dismiss">
+      <Button variant="quiet" className="text-faint" onClick={clearPending} aria-label="dismiss">
         ×
-      </button>
+      </Button>
     </div>
   );
 }

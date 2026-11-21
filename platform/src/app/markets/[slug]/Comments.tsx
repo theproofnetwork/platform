@@ -4,7 +4,8 @@ import { SignInLink } from '@/components/SignInLink';
 import { useCallback, useEffect, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
-import { OUTCOME, ui } from '@/components/ui';
+import { OUTCOME } from '@/components/outcome';
+import { Badge, Button, Fine, Note, SectionHeading } from '@/components/ui';
 import { COMMENT_PAGE, REPLY_PAGE } from '@/lib/comment-limits';
 import { ago, shares } from '@/lib/format';
 
@@ -144,14 +145,14 @@ export function Comments({
 
   return (
     <section className="mt-12">
-      <h3 className={`${ui.section} mb-2`}>Discussion{first.total > 0 ? ` (${first.total})` : ''}</h3>
+      <SectionHeading className="mb-2">Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
 
       {viewer.signedIn ? (
         <CommentForm marketId={marketId} you={you} handles={handles} onPosted={() => void refresh()} />
       ) : (
-        <div className={ui.fine}>
+        <Fine as="div">
           <SignInLink className="underline">Sign in</SignInLink> to comment.
-        </div>
+        </Fine>
       )}
 
       {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}
@@ -164,14 +165,9 @@ export function Comments({
       ))}
 
       {last.nextCursor && (
-        <button
-          type="button"
-          className={`${ui.linkBtn} mt-3 font-sans text-sm`}
-          disabled={loadingMore}
-          onClick={loadMore}
-        >
+        <Button variant="link" className="mt-3 font-sans text-sm" disabled={loadingMore} onClick={loadMore}>
           Load more comments
-        </button>
+        </Button>
       )}
     </section>
   );
@@ -231,16 +227,11 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
             <Thread key={r.id} c={r} tree={tree} />
           ))}
           {remaining > 0 && (
-            <button
-              type="button"
-              className="cursor-pointer py-1.5 font-sans text-xs text-muted underline disabled:opacity-50"
-              disabled={busy}
-              onClick={more}
-            >
+            <Button variant="quiet" className="py-1.5 font-sans text-xs underline" disabled={busy} onClick={more}>
               {remaining === 1 ? '1 more reply' : `${remaining} more replies`}
-            </button>
+            </Button>
           )}
-          {note && <div className={ui.note(false)}>{note}</div>}
+          {note && <Note ok={false}>{note}</Note>}
           {replying && (
             <div className="py-2">
               <CommentForm
@@ -308,7 +299,6 @@ function CommentForm({
     }
   }
 
-  const ghost = 'mt-2 cursor-pointer px-3 py-1.5 font-sans text-sm text-subtle hover:text-ink disabled:opacity-50';
   return (
     <div className="mt-2">
       <MarkdownEditor
@@ -321,34 +311,30 @@ function CommentForm({
         you={you}
       />
       <div className="flex flex-wrap items-start justify-between gap-x-3">
-        <span className={ui.fine}>
+        <Fine as="span">
           Shown as @{you}, with your position in this market. @handle mentions someone and emails them. {MARKDOWN_HINT}
-        </span>
+        </Fine>
         <span className="flex gap-1">
           {onCancel && (
-            <button type="button" className={ghost} disabled={busy} onClick={onCancel}>
+            <Button variant="ghost" size="md" className="mt-2" disabled={busy} onClick={onCancel}>
               Cancel
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className={ghost}
+          <Button
+            variant="ghost"
+            size="md"
+            className="mt-2"
             disabled={body.trim().length === 0 && !preview}
             onClick={() => setPreview((p) => !p)}
           >
             {preview ? 'Edit' : 'Preview'}
-          </button>
-          <button
-            type="button"
-            className={ui.btn({ inline: true })}
-            disabled={busy || body.trim().length === 0}
-            onClick={post}
-          >
+          </Button>
+          <Button size="md" className="mt-2 px-4" disabled={busy || body.trim().length === 0} onClick={post}>
             {parentId ? 'Reply' : 'Post'}
-          </button>
+          </Button>
         </span>
       </div>
-      {error && <div className={ui.note(false)}>{error}</div>}
+      {error && <Note ok={false}>{error}</Note>}
     </div>
   );
 }
@@ -360,7 +346,7 @@ function CommentItem({ c, you, onReply }: { c: CommentJson; you: string | null; 
         <span className="font-semibold text-ink">{c.author.displayName}</span>
         <span className="font-mono text-xs">@{c.author.handle}</span>
         {c.author.isYou && <span>(you)</span>}
-        {c.author.isBot && <span className="border border-rule px-1 text-[11px] leading-tight uppercase">bot</span>}
+        {c.author.isBot && <Badge>bot</Badge>}
         <span>
           {c.author.stake.length === 0 ? (
             'no position'
@@ -384,9 +370,9 @@ function CommentItem({ c, you, onReply }: { c: CommentJson; you: string | null; 
       </Markdown>
       {onReply && (
         <div className="mt-1 font-sans text-xs text-muted">
-          <button type="button" className="cursor-pointer underline" onClick={onReply}>
+          <Button variant="quiet" className="underline" onClick={onReply}>
             reply
-          </button>
+          </Button>
         </div>
       )}
     </div>

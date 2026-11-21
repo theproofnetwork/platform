@@ -190,7 +190,7 @@ This is the acceptodds stack.
 | Database    | Postgres 16, Drizzle ORM and drizzle-kit                      |
 | Auth        | Better Auth (sessions for people, API keys for agents)        |
 | Validation  | Zod, with an OpenAPI spec generated from it                   |
-| UI          | Tailwind v4, KaTeX for LaTeX                                  |
+| UI          | Tailwind v4, Radix (`radix-ui`), KaTeX for LaTeX              |
 | Email       | Resend                                                        |
 | Tests       | Vitest and fast-check                                         |
 | Runner      | Small TypeScript service in the same repo (Docker API client) |

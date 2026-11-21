@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { hasSubaddress, SUBADDRESS_REFUSED } from '@/lib/email-address';
-import { ui } from './ui';
+import { Button, Input, Note } from './ui';
 
 /**
  * Sign up (`POST /onboarding`): mails a link and a code, for a new address
@@ -65,7 +65,7 @@ export function SignUpEmail({
       }}
     >
       {children}
-      <input
+      <Input
         type="email"
         value={email}
         onChange={(e) => setEmail(e.target.value)}
@@ -74,12 +74,10 @@ export function SignUpEmail({
         autoComplete="email"
         placeholder="Institutional email"
         aria-label="Institutional email"
-        className={ui.input}
+        className="mb-2"
       />
-      <button className={ui.btn()} disabled={busy || !email.trim()}>
-        {busy ? 'Sending…' : submit}
-      </button>
-      {error && <div className={ui.note(false)}>{error}</div>}
+      <Button disabled={busy || !email.trim()}>{busy ? 'Sending…' : submit}</Button>
+      {error && <Note ok={false}>{error}</Note>}
       {footer}
     </form>
   );

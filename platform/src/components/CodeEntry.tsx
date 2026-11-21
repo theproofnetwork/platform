@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { authClient } from '@/lib/auth-client';
-import { CodeInput } from './CodeInput';
-import { ui } from './ui';
+import { Button, CodeInput, Fine, Note } from './ui';
 
 /**
  * The 6-digit code from a confirmation mail, checked with Better Auth
@@ -96,17 +95,15 @@ export function CodeEntry({
         disabled={busy}
         aria-label="6-digit code"
       />
-      <button className={ui.btn()} disabled={busy || code.length !== 6 || !email}>
-        {busy ? 'Confirming…' : 'Confirm'}
-      </button>
-      {note && <div className={ui.note(note.ok)}>{note.text}</div>}
-      <p className={`${ui.fine} mb-3`}>
+      <Button disabled={busy || code.length !== 6 || !email}>{busy ? 'Confirming…' : 'Confirm'}</Button>
+      {note && <Note ok={note.ok}>{note.text}</Note>}
+      <Fine className="mb-3">
         No mail? Check spam, or{' '}
-        <button type="button" className={ui.linkBtn} onClick={sendAgain} disabled={busy || !email}>
+        <Button type="button" variant="link" onClick={sendAgain} disabled={busy || !email}>
           send a new code
-        </button>
+        </Button>
         . {footer}
-      </p>
+      </Fine>
     </form>
   );
 }

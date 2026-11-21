@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { formatMicro } from '@/lib/money';
 import { viewerFromHeaders } from '@/server/auth';
 import { Logo } from './Logo';
+import { Button } from './ui';
 
 const LINKS = [{ href: '/', label: 'Markets' }];
 
@@ -26,12 +27,9 @@ export async function Navbar() {
               <span className="font-mono text-sm">{formatMicro(viewer.account.balanceMicro, 0)} credits</span>
             </Link>
           ) : (
-            <Link
-              href="/sign-in"
-              className="shrink-0 border border-ink px-2.5 py-1 text-ink hover:bg-ink hover:text-bg"
-            >
-              Sign in
-            </Link>
+            <Button asChild variant="outline" size="sm" className="shrink-0 px-2.5 font-serif text-[15px]">
+              <Link href="/sign-in">Sign in</Link>
+            </Button>
           )}
         </div>
       </nav>
