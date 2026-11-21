@@ -14,6 +14,7 @@ The runner has one task: run a verifier on a submission in an isolated machine t
   - `running`
   - `finished`: the result is there
   - `infrastructure_error`: a failure on our side (a machine didn't start, a connection dropped). This is never a verdict; the platform decides whether to try again.
+- **`GET /v1/limits`** answers with the fixed machine, the time limit and the most one run can cost (`maxCostCents`), so the platform can reserve budget before a run.
 - The job, the result and `verdict.json` are described by published JSON Schemas, the API by an OpenAPI description. Requests that don't match are refused with a stable error code.
 
 ### Running
@@ -30,6 +31,7 @@ The runner has one task: run a verifier on a submission in an isolated machine t
   - A missing or invalid `verdict.json`, or a crash, gives `couldnt_finish` with the reason `verifier_error`, never `rejected`.
   - Exceeding the time or memory limit gives `couldnt_finish` with the reason `timeout` or `out_of_memory`.
 - **Evidence:** every checker's log, the hashes of what was checked, the tool versions, the machine's id, the duration, and the command that repeats the check locally (`docker run <image>@<digest> …`).
+- **Cost:** what the run actually cost (`costCents`), from the machine's price and the duration. Also reported for `infrastructure_error`, as far as a machine ran.
 
 ## Verifier contract
 Every verifier is a container image that follows this contract. The runner relies on nothing else, so any verifier that follows it can be plugged in ([F-004](F-004-lean-verifier.md) is the first).
@@ -68,6 +70,7 @@ Every verifier is a container image that follows this contract. The runner relie
 - **F-003-AC11:** A request without the platform's key, or one that doesn't match the published schema, is refused with a stable error code, and nothing runs.
 - **F-003-AC12:** With the limit at N runs at once, run N+1 waits until one finishes, and waiting runs start in the order they arrived.
 - **F-003-AC13:** The published JSON Schemas and the OpenAPI description match what the API accepts and returns.
+- **F-003-AC14:** A finished run reports its cost, and it's never more than the `maxCostCents` that `GET /v1/limits` announces.
 
 ## Out of scope
 - Deciding when and how often to run: queue of submissions, budget, reusing verdicts, the two-run rule, retries, publishing evidence ([F-005](F-005-verification.md)).
