@@ -4,7 +4,7 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
-## 2026-11-21 · Round 5: onboarding re-check (Sonnet 5.5) and a review of the new runner contract (Fable 5.2): running
+## 2026-11-21 · Round 5: onboarding re-check (Sonnet 5.5) and a review of the new runner contract (Fable 5.2): Fable done, onboarding running
 - **Local site:** the web app and worker now run `main`'s platform at `2524811` (`0697d8e`: getting-started tutorial, trades page, home list polish). The runner stays at `49d4047`, because `7a0be3a` changes the job contract (challenge as a single file, submission as an S3 git bundle), and neither the platform nor the Lean verifier uses it yet.
 - **`r5-onboarding`:**
   - re-checks R2O-01 to R2O-16 against the tutorial and the new pages;
@@ -17,6 +17,16 @@ One entry per run of each testing agent, newest first, so everyone can see what 
   - `--network none` and the single AWS security group;
   - IAM scope;
   - and a list of what the coming Lean-verifier commit must enforce.
+- **Fable done:** [2026-11-22-runner-snapshot-contract.md](2026-11-22-runner-snapshot-contract.md).
+  - **Main finding:** no path to YES without a proof, but **one medium design finding: the snapshot bytes aren't bound to the job.** The object is named by the commit's tree digest, not the bundle's hash, and nothing is checked after reading. Two submissions with the same tree but different commits collide, and an overwrite or a new S3 version changes what run 2 sees.
+  - **Low:**
+    - S3 reads without a length are read fully before the size check;
+    - the folder store has a check/open race (dev only);
+    - oversized snapshots cause retries;
+    - the schema and the runner disagree on the challenge size (characters vs bytes).
+  - **Info:** challenges may contain bidirectional and invisible control characters, and SSH runs with `StrictHostKeyChecking=no`.
+  - **Held up:** lookup, challenge checks, `--network none`, IAM scope.
+  - **For the coming verifier commit:** an 11-point list of what it must enforce for bundles (objects only, no refs from the header, no prerequisites, verify the commit, compute hashes itself, cap the unpacked size, `.gitattributes`, dependencies, and how `Challenge` is built and protected).
 
 ## 2026-11-21 · Site testers, round 4 (2 × Claude Sonnet 5.5): running
 - **Target:** the local site redeployed at `49d4047`: platform, runner (`docker-local`) and worker, with a fresh seed. Smoke test: `Pass` → `passed`.

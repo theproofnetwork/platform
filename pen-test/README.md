@@ -9,6 +9,7 @@ Security reviews and test runs for the proof runner (`runner/`, F-003), its use 
   - [2026-11-21-runner-opus.md](2026-11-21-runner-opus.md): Opus 5.5, at `58aac5e`, independent of the Fable run.
   - [2026-11-21-runner-retest.md](2026-11-21-runner-retest.md): both re-ran their tests against `8dd7ce4`.
   - [2026-11-21-runner-retest-round3.md](2026-11-21-runner-retest-round3.md): both re-tested the maintainers' fixes at `d5b6b17`. **This is the latest runner status; it supersedes the Status column below.**
+  - [2026-11-22-runner-snapshot-contract.md](2026-11-22-runner-snapshot-contract.md): review of the new job contract `7a0be3a` (challenge as a file, submission as an S3 snapshot), plus a checklist for the coming Lean-verifier commit.
 - **[site/](site/):** the website and API testers, one file per tester, plus [site/setup.md](site/setup.md).
 
 ## How to steer the testers (for Tobias, Benedict, anyone)
