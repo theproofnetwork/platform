@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import { SignInLink } from '@/components/SignInLink';
 import { useState } from 'react';
 import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
@@ -125,9 +125,7 @@ export function TradeBox({
       )}
 
       {!signedIn ? (
-        <Link href="/sign-in" className={ui.btn()}>
-          Sign in to trade
-        </Link>
+        <SignInLink className={ui.btn()}>Sign in to trade</SignInLink>
       ) : (
         <button
           className={ui.btn({ fill: look.strong })}
@@ -137,7 +135,9 @@ export function TradeBox({
           {busy ? '…' : `Stake ${cost !== null ? qed(cost) : ''} ${UNIT} on ${label}`}
         </button>
       )}
-      {cost !== null && signedIn && <div className={ui.fine}>Refused if the price moves against you before it fills.</div>}
+      {cost !== null && signedIn && (
+        <div className={ui.fine}>Refused if the price moves against you before it fills.</div>
+      )}
       {note && <div className={ui.note(note.ok)}>{note.text}</div>}
     </div>
   );

@@ -22,8 +22,8 @@ export async function Navbar() {
           ))}
           {viewer ? (
             <Link href="/account" className="text-ink hover:underline" title="Your account">
-              <span className="hidden sm:inline">@{viewer.handle} · </span>
-              <span className="font-mono text-sm">{formatMicro(viewer.balanceMicro, 0)} credits</span>
+              <span className="hidden sm:inline">@{viewer.account.handle} · </span>
+              <span className="font-mono text-sm">{formatMicro(viewer.account.balanceMicro, 0)} credits</span>
             </Link>
           ) : (
             <Link

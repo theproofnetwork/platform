@@ -8,6 +8,13 @@
       "when": 1795279852102,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795281918920,
+      "tag": "0001_email_sign_up",
+      "breakpoints": true
     }
   ]
 }

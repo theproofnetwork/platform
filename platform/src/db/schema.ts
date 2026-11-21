@@ -51,6 +51,11 @@ export const accounts = pgTable(
     displayName: text('display_name').notNull(),
     isBot: boolean('is_bot').notNull().default(false),
     isHouse: boolean('is_house').notNull().default(false),
+    /**
+     * The institution of the confirmed address this account signed up with
+     * (`server/institution-domains.ts`), as the allowlist named it then; `null` for bots.
+     */
+    institution: text('institution'),
     /** Whether a `@` mention in a comment may be mailed (`server/mentions.ts`). On by default. */
     mentionMailOptIn: boolean('mention_mail_opt_in').notNull().default(true),
     balanceMicro: money('balance_micro')
@@ -65,6 +70,24 @@ export const accounts = pgTable(
       .where(sql`user_id is not null`),
   ],
 );
+
+/**
+ * One-time codes an AI agent trades in for an API key (`server/agent-codes.ts`,
+ * which alone writes it): one per Better Auth user, replaced by every new one,
+ * deleted when used. Keyed on the user, not the trader account, because a
+ * code mailed to a new address comes before the account: redeeming it
+ * confirms the address, which makes the account. Only the SHA-256 is stored.
+ */
+export const agentCodes = pgTable('agent_codes', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  codeHash: text('code_hash').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+  /** Wrong codes tried against this one. */
+  attempts: integer('attempts').notNull().default(0),
+  createdAt: createdAt(),
+});
 
 /**
  * The columns of a git commit (specs/platform.md, "Core concepts"): a public

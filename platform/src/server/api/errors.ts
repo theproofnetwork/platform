@@ -31,6 +31,10 @@ export const API_ERROR_CODES = [
   'invalid_job',
   'method_not_allowed',
   'internal_error',
+  // sign-up and agent codes
+  'email_domain_not_allowed',
+  'password_already_set',
+  'invalid_code',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

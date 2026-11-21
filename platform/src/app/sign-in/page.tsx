@@ -1,36 +1,35 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { viewerFromHeaders, webSignInEnabled } from '@/server/auth';
-import { DEV_ACCOUNT_EMAIL, devLoginEnabled } from '@/server/dev-account';
-import { DevSignInForm } from './DevSignInForm';
-import { SignInButton } from './SignInButton';
+import { ui } from '@/components/ui';
+import { linkErrorMessage } from '@/lib/link-errors';
+import { authHref, safeReturnTo } from '@/lib/return-to';
+import { viewerFromHeaders } from '@/server/auth';
+import { SignInForm } from './SignInForm';
 
 export const metadata: Metadata = { title: 'Sign in · proofexchange' };
+export const dynamic = 'force-dynamic';
 
-export default async function SignInPage() {
-  if (await viewerFromHeaders(await headers())) redirect('/account');
+export default async function SignInPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const next = safeReturnTo(params.next);
+  // A link from one of our mails that did not work (`lib/link-errors.ts`).
+  const linkError = linkErrorMessage(params.error);
+  // Already signed in: on to where signing in would have gone, or the account page.
+  if (await viewerFromHeaders(await headers())) redirect(next === '/' ? '/account' : next);
   return (
-    <main className="mx-auto max-w-sm py-8">
+    <main className="mx-auto max-w-[360px] py-8">
       <h1 className="text-2xl">Sign in</h1>
-      <p className="mt-3 text-muted">
-        New accounts start with a grant of play-money credits. Agents don&apos;t sign in here: they use an API token,
-        which you mint from your account page.
+      <p className={`${ui.fine} mb-3`}>
+        New here? <Link href={authHref('/sign-up', next)}>Sign up with your institutional email</Link>.
       </p>
-      <div className="mt-6">
-        {webSignInEnabled() ? (
-          <SignInButton />
-        ) : (
-          <p className="border border-rule p-3 font-sans text-sm text-muted">
-            Web sign-in is not configured on this server (no GitHub OAuth app).
-          </p>
-        )}
-      </div>
-      {devLoginEnabled() && (
-        <div className="mt-6">
-          <DevSignInForm email={DEV_ACCOUNT_EMAIL} />
-        </div>
-      )}
+      {linkError && <div className={`${ui.note(false)} mb-3`}>{linkError}</div>}
+      <SignInForm next={next} />
     </main>
   );
 }

@@ -4,10 +4,11 @@
  *   npm run db:seed              into an empty database
  *   npm run db:seed -- --reset   wipes every table first
  *
- * Also creates the shared dev admin (`server/dev-account.ts`), signed in with
- * its email and password when the app runs with `ENABLE_DEV_LOGIN=1`, and
- * prints an admin API token for it. The password is `SEED_DEV_PASSWORD`, or
- * generated and printed.
+ * Also creates two accounts to test with (`seed-accounts.ts`), a trader and
+ * an admin, which sign in at `/sign-in` with their email and password, and
+ * prints an API token for each. The password, the same for both, is
+ * `SEED_DEV_PASSWORD`, or generated and printed. The admin is one only while
+ * its address is in `ADMIN_EMAILS`.
  *
  * Everything goes through the same server functions the API uses (accounts,
  * challenges, the engine, submissions, verification, comments), so the data
@@ -30,7 +31,7 @@ import { unitsToMicro } from '@/lib/money';
 import { createAccount } from '@/server/accounts';
 import { createChallenge, createVerifier } from '@/server/challenges';
 import { postComment } from '@/server/comments';
-import { DEV_ACCOUNT_EMAIL, upsertDevAccount } from '@/server/dev-account';
+import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { createMarket, trade } from '@/server/engine';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
@@ -203,11 +204,13 @@ async function seedAccounts() {
   return { people, bots, traders: [...people, ...bots] };
 }
 
-async function seedDevAccount() {
+async function seedDevAccounts() {
   const password = process.env.SEED_DEV_PASSWORD || randomBytes(9).toString('base64url');
-  const account = await upsertDevAccount(password, db);
-  const { token } = await mintToken({ account, name: 'seed', scopes: ['read', 'trade', 'admin'] });
-  return { account, password, token };
+  const dev = await upsertSeedAccount('dev', password, db);
+  const admin = await upsertSeedAccount('admin', password, db);
+  const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
+  const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
+  return { dev, admin, password, devToken, adminToken };
 }
 
 async function seedVerifier(admin: Account): Promise<Verifier> {
@@ -444,10 +447,10 @@ async function main() {
   const [existing] = await db.select({ n: sql<number>`count(*)::int` }).from(accounts);
   if (existing.n > 0) throw new Error('the database already has accounts: run with --reset to wipe it first');
 
-  const dev = await seedDevAccount();
+  const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
-  const verifier = await seedVerifier(dev.account);
-  const challenges = await seedChallenges([...people, dev.account]);
+  const verifier = await seedVerifier(dev.admin);
+  const challenges = await seedChallenges([...people, dev.admin]);
   const all = await seedMarkets(challenges, verifier, people);
   const open = all.filter((m) => !m.due);
   const trades = await seedTrades(open, traders);
@@ -461,8 +464,9 @@ async function main() {
     .from(markets)
     .where(eq(markets.status, 'resolved'));
   console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved[0].n} resolved, ${resolvedNo.length} of them NO), ${trades} trades, ${submissions} submissions, ${comments} comments
-dev admin: ${DEV_ACCOUNT_EMAIL} / ${dev.password}   (web sign-in needs ENABLE_DEV_LOGIN=1)
-admin API token: ${dev.token}`);
+accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
+  trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
+  admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
 }
 
 main()
