@@ -74,10 +74,11 @@ impl RunOutcome {
         })
     }
 
-    pub fn interrupted() -> Self {
+    /// `cost_cents` is the most the run can have cost: how long its machine ran is unknown.
+    pub fn interrupted(cost_cents: u64) -> Self {
         RunOutcome::InfrastructureError(InfrastructureErrorView {
-            message: "The runner restarted while this run was in progress.".into(),
-            cost_cents: 0,
+            message: "The runner restarted while this run was in progress; its cost is the announced maximum.".into(),
+            cost_cents,
         })
     }
 }

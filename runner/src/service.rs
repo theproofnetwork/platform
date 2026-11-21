@@ -20,6 +20,8 @@ pub struct ServiceConfig {
     pub run: RunOptions,
     /// Allows a provider without VM isolation. Only for development with trusted test verifiers.
     pub allow_unisolated: bool,
+    /// How often leftover machines are swept while no run is active (pen-test Opus H3).
+    pub sweep_interval: Duration,
 }
 
 impl Default for ServiceConfig {
@@ -28,6 +30,7 @@ impl Default for ServiceConfig {
             max_concurrent_runs: 4,
             run: RunOptions::default(),
             allow_unisolated: false,
+            sweep_interval: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -99,14 +102,33 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
 
     /// Cleans up after a restart, then starts the dispatcher in the background.
     pub async fn start(self: &Arc<Self>) -> Result<(), StoreError> {
-        let interrupted = self.store.fail_interrupted().await?;
+        // Their machines ran for an unknown time: count the most they can have cost.
+        let max_cost = self.provider.max_cost_cents(self.config.run.time_limit);
+        let interrupted = self.store.fail_interrupted(max_cost).await?;
         if interrupted > 0 {
             eprintln!("runner: {interrupted} interrupted run(s) ended as infrastructure errors");
         }
         self.sweep().await;
         let service = Arc::clone(self);
         tokio::spawn(async move { service.dispatch().await });
+        let service = Arc::clone(self);
+        tokio::spawn(async move { service.sweep_periodically().await });
         Ok(())
+    }
+
+    /// Sweeps whenever no run is active, holding every slot so none starts meanwhile.
+    /// A machine whose destroy failed is removed here at the latest.
+    async fn sweep_periodically(self: Arc<Self>) {
+        let slots = self.config.max_concurrent_runs.max(1) as u32;
+        loop {
+            tokio::time::sleep(self.config.sweep_interval).await;
+            if let Ok(_all) = Arc::clone(&self.slots).try_acquire_many_owned(slots) {
+                let swept = self.sweep().await;
+                if !swept.is_empty() {
+                    eprintln!("runner: swept leftover machines {swept:?}");
+                }
+            }
+        }
     }
 
     /// Destroys every machine the provider still has. Only called while nothing runs.

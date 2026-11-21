@@ -203,10 +203,18 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
         })
     }
 
+    /// The longest a machine may live: boot, the longest run, teardown.
+    pub fn max_machine_life(&self) -> Duration {
+        self.config.boot_timeout + machine::TIME_LIMIT + TEARDOWN_ALLOWANCE
+    }
+
     fn user_data(&self, public_key: &str) -> String {
         let user = &self.config.ssh_user;
+        // The machine's own deadline: it powers off, and so terminates, by itself even
+        // if the runner died and nobody destroys it (pen-test Opus H3).
+        let minutes = self.max_machine_life().as_secs().div_ceil(60);
         let cloud_config = format!(
-            "#cloud-config\nssh_authorized_keys:\n  - {public_key}\npackages:\n  - docker.io\nruncmd:\n  - systemctl enable --now docker\n  - usermod -aG docker {user}\n"
+            "#cloud-config\nbootcmd:\n  - [shutdown, -P, \"+{minutes}\"]\nssh_authorized_keys:\n  - {public_key}\npackages:\n  - docker.io\nruncmd:\n  - systemctl enable --now docker\n  - usermod -aG docker {user}\n"
         );
         base64::engine::general_purpose::STANDARD.encode(cloud_config)
     }
