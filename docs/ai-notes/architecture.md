@@ -123,19 +123,20 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 
 ## The addition: Lean verification (2026-11-21)
 
-### Verification service
+### Verification service (F-005, 2026-11-21)
 
-**Choice:** A fourth compose service, `verifier`, playing the role of acceptodds' `../research`: an API client holding an admin key.
+**Choice (Benedict's platform side):** F-005 is a worker process inside the platform app, `platform/src/server/verification/`, run as `npm run verification` and in production as the compose service `verification` (profile `verification`, on the tools image). It talks to the runner only through the runner's HTTP API, and it reads and writes the platform's Postgres directly.
 
-- It takes queued submissions from the API.
-- It runs them through the `Runner`.
-- It posts the verdict and evidence back, settling the market through the same admin call acceptodds uses.
+- **State is on the `submissions` row:** `queued` → `verifying` (a run is at the runner) → `passed` / `rejected` / `couldnt_finish`, or `stalled` (operators alarmed; not a verdict, so it holds a market open). Each run's idempotency key is `<submission id>:<attempt>`; it is stored with the reserved budget *before* the request is sent, so a restart repeats exactly what was in flight (F-005-AC7).
+- **Reuse (AC2)** is the existing rule in `submissions.ts`: the same locators on the same pair return the existing submission; after `couldnt_finish` a new one is queued.
+- **The job is checked against `runner/schemas/job.schema.json`** (ajv) before anything is queued (AC8). The schema is copied into `platform/` because the image is built from `platform/` alone; a unit test fails when the copy drifts.
+- **Budget (AC3):** the `verification_budget` table, one row per UTC month, reserved by a single conditional `UPDATE`. Real money, no link to the play-money ledger (AGENTS.md invariant 5).
+- **Evidence (AC6):** the `verification_evidence` table, written once in the verdict's transaction, served at `GET /api/v1/submissions/{id}/evidence`. That URL is the permanent one; R2 can come later behind the same URL.
+- **Alarms:** a JSON line on stderr (Loki) and a mail to `ADMIN_EMAILS`.
+- **One worker at a time:** it holds a Postgres advisory lock for its lifetime.
+- Ported from Tobias's standalone version (`verification/` at `7c17a55`); same logic, with the platform's tables as its store.
 
-**Reason:**
-
-- The platform stays as generic as acceptodds' engine: it knows nothing about Lean.
-- The Hetzner token stays out of the app container.
-- The service has no database access, only the API.
+**Supersedes** the earlier plan of a `verifier` service that claimed submissions through an admin API and posted verdicts back. That plan predates the runner becoming its own service with its own API: the runner now does the isolation and holds the cloud credentials, so the platform side only does bookkeeping, and that is simplest next to the data. The claim and verdict endpoints are removed.
 
 ### Runner, independent of the provider
 
@@ -166,9 +167,9 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
   - Run the job over SSH, copy out the results, and destroy the VM.
   - Report its cost per hour.
   - An adapter that can't block outgoing traffic at the provider level, or can't give each job its own kernel, must not run untrusted jobs.
-- **The queue, budget and tier logic belong to the verification service.** The queue is a table in Postgres, accessed through the API, so no extra queue service is needed.
+- **The queue, budget and tier logic belong to the verification service** (F-005, above). The queue is the `submissions` table, so no extra queue service is needed.
 - **The machine never changes the verdict.** For now every run uses one fixed size: 4 vCPU, 16 GB RAM, 150 GB disk, 6 h. Tiers come later; then a tier maps to the smallest machine that meets it.
-- **Evidence** (exports, logs) goes to S3-compatible storage, R2 at first, so results can be published and checked by anyone.
+- **Evidence** (logs, hashes, versions, re-run command) is published by the platform at a permanent URL (F-005, above).
 
 **Adapters:**
 

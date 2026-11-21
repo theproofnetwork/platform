@@ -2,8 +2,9 @@ import { z } from 'zod';
 
 /**
  * Locators (specs/platform.md, "Core concepts"), as Zod. These are the same
- * shapes as the runner's `runner/src/contract.ts`, so the job this
- * platform hands the verification service parses there unchanged. Keep the two
+ * shapes as the runner's `runner/schemas/job.schema.json`, so the job this
+ * platform sends the runner parses there unchanged; `server/verification/job.ts`
+ * also validates every job against the runner's published job schema. Keep the two
  * in step until they share a package.
  *
  * Everything here comes from untrusted users, so the patterns are strict: no
@@ -30,7 +31,9 @@ export const GitCommit = z
     sha256: z
       .string()
       .regex(SHA256_HEX, 'a sha256 hex digest')
-      .meta({ description: 'sha256 over the commit’s content. The runner refuses to run if the content no longer matches.' }),
+      .meta({
+        description: 'sha256 over the commit’s content. The runner refuses to run if the content no longer matches.',
+      }),
   })
   .strict()
   .meta({ id: 'GitCommit' });
@@ -60,13 +63,26 @@ export const PinnedImage = z
   .max(300)
   .regex(/^[a-z0-9][a-z0-9._\-/:]*@sha256:[0-9a-f]{64}$/, 'an image pinned by its sha256 digest');
 
+/** A folder in a repository, relative, without `..` (the runner's `RepoFolder`). */
+export const RepoFolder = z
+  .string()
+  .max(200)
+  .regex(
+    /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/,
+    'a relative folder such as verifiers/lean',
+  );
+
 export const VerifierLocator = z
-  .object({ git: GitCommit, image: PinnedImage })
+  .object({
+    git: GitCommit,
+    folder: RepoFolder.meta({ description: 'The verifier’s folder in that repository.', example: 'verifiers/lean' }),
+    image: PinnedImage,
+  })
   .strict()
   .meta({ id: 'VerifierLocator' });
 export type VerifierLocator = z.infer<typeof VerifierLocator>;
 
-/** What the verification service runs: exactly the runner's `Job`. */
+/** What the platform sends to the runner's `POST /v1/runs`: exactly the runner's `Job`. */
 export const Job = z
   .object({ challenge: ChallengeLocator, submission: SubmissionLocator, verifier: VerifierLocator })
   .strict()

@@ -8,7 +8,7 @@ import * as events from '../events';
 import { mailMentions } from '../mentions';
 import { createChallenge, createVerifier } from '../challenges';
 import { createSubmission } from '../submissions';
-import { claimNext, reportVerdict, settleDue } from '../verification';
+import { settleDue } from '../verification/outcome';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { runningVersion } from '../version';
 import * as views from '../views';
@@ -196,25 +196,15 @@ export const getSubmission = route(async (req, params) => {
   return respond(S.Submission, submission, { principal });
 });
 
-// -- verification (the verification service, admin scope) --------------------
-
-/** Claim the oldest queued submission, with the runner job for it. 204 when the queue is empty. */
-export const postClaim = route(async (req) => {
-  const principal = await requireAuth(req, 'admin');
-  const claimed = await claimNext();
-  if (!claimed) return new Response(null, { status: 204 });
-  const submission = await views.findSubmission(claimed.submission.id);
-  return respond(S.ClaimedJob, { submission, job: claimed.job }, { principal });
+/** A verdict's permanent evidence: the runner's result of every run (F-005-AC6). */
+export const getEvidence = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const evidence = await views.findEvidence(parseParam(params.id, S.Id, 'id'));
+  if (!evidence) throw new ApiError(404, 'not_found', 'no evidence for this submission (yet)');
+  return respond(S.Evidence, evidence, { principal });
 });
 
-/** Record a verdict and settle what it decides. Idempotent for the same verdict. */
-export const postVerdict = route(async (req, params) => {
-  const principal = await requireAuth(req, 'admin');
-  const id = parseParam(params.id, S.Id, 'id');
-  const body = await parseBody(req, S.VerdictRequest);
-  await reportVerdict(id, body);
-  return respond(S.Submission, await views.findSubmission(id), { principal });
-});
+// -- verification (admin scope) -------------------------------------------------
 
 /** Resolve every market whose due date has passed and whose outcome is certain. For the ops schedule. */
 export const postSettle = route(async (req) => {

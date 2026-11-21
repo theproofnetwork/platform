@@ -25,7 +25,7 @@ The specs win until changed. The full table was in earlier versions of this file
 - **The fixed collateral per market** (the creator pays it; Tobias, 2026-11-21): how much play money? It sets `b`. acceptodds starts each wallet with 1,000. With `b` = 100 the collateral is ~69, so a new account can open many markets.
 - The allowed axioms (F-003 AC1).
 - Which hash secures a git commit.
-- The monthly budget, and where alarms go (F-003).
+- **The monthly budget** (F-005): how much? It's `VERIFICATION_BUDGET_CENTS`. Alarms go to the log and to `ADMIN_EMAILS` until someone decides otherwise.
 - No spec yet for creating a market or submitting a proof.
 - Hosting: our own VM or Benedict's host?
 - **Roadmap Phase 1 is empty,** so nothing may be built.

@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
-import { accounts, problems } from '@/db/schema';
+import { accounts, challenges, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
 
 export const db = getDb();
@@ -11,8 +10,8 @@ export const STARTING_MICRO = 1_000_000_000n; // 1000 credits
 export async function resetDatabase(): Promise<void> {
   await db.execute(sql`
     truncate table
-      events, rate_limit_buckets, comment_mentions, comments, check_jobs, submissions, ledger_entries, positions, orders,
-      liquidity, outcomes, markets, problems, accounts,
+      events, rate_limit_buckets, comment_mentions, comments, verification_evidence, verification_budget, submissions,
+      ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
   `);
@@ -28,18 +27,35 @@ export async function makeTrader(handle: string, grantMicro = STARTING_MICRO) {
   return createAccount({ handle, displayName: handle, grantMicro }, db);
 }
 
-export async function makeProblem(slug: string, status: 'validating' | 'valid' | 'invalid' = 'valid') {
-  const statement = `theorem ${slug} : True`;
+const hex = (char: string, length: number) => char.repeat(length);
+
+export async function makeChallenge(slug: string) {
   const [row] = await db
-    .insert(problems)
+    .insert(challenges)
     .values({
       slug,
       title: slug,
-      resolver: 'lean',
-      resolverImage: 'proofexchange-resolver-lean:test',
-      statement,
-      statementSha256: createHash('sha256').update(statement).digest('hex'),
-      status,
+      repoUrl: 'https://github.com/example/challenges',
+      commit: hex('a', 40),
+      sha256: hex('1', 64),
+      module: 'Challenges',
+      theorem: `Challenges.${slug.replace(/[^A-Za-z0-9_]/g, '_')}`,
+    })
+    .returning();
+  return row;
+}
+
+export async function makeVerifier(slug = 'lean') {
+  const [row] = await db
+    .insert(verifiers)
+    .values({
+      slug,
+      name: slug,
+      repoUrl: 'https://github.com/theproofnetwork/proofexchange.org',
+      commit: hex('c', 40),
+      sha256: hex('3', 64),
+      folder: 'verifiers/lean',
+      image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${hex('d', 64)}`,
     })
     .returning();
   return row;

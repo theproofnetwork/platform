@@ -29,7 +29,7 @@ function op(
     ok: { status: 200 | 201 | 204; schema?: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 413, string>>;
+    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 413 | 422, string>>;
   },
 ): RouteConfig {
   const { ok, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -192,13 +192,17 @@ export function buildRegistry(): OpenAPIRegistry {
       method: 'post',
       path: '/markets/{id}/submissions',
       tags: ['submissions'],
-      summary: 'Submit a resolution',
+      summary: 'Submit a proof',
       description:
-        'For `lean`, a proof or disproof of the statement. Stored privately and checked by the resolver; the earliest accepted submission resolves the market.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. A pass takes two agreeing runs on different machines. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
       ok: { status: 201, schema: S.Submission, description: 'The submission, queued for checking.' },
-      errors: { 404: 'not_found', 409: 'market_not_open', 413: 'too_large' },
+      errors: {
+        404: 'not_found',
+        409: 'market_not_open or market_closed (past its due date).',
+        422: 'invalid_job: the job doesn’t match the runner’s published job schema; nothing was queued.',
+      },
     }),
   );
   r.registerPath(
@@ -207,10 +211,23 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/submissions/{id}',
       tags: ['submissions'],
       summary: 'A submission',
-      description: 'Its content is visible to its author, and to everyone once accepted.',
+      description: 'Public, like its locator.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Submission, description: 'The submission.' },
       errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/submissions/{id}/evidence',
+      tags: ['submissions'],
+      summary: 'A verdict’s evidence',
+      description:
+        'Permanent: the job, the verdict, and the runner’s result of every run (logs, hashes, tool versions, machine, cost, and the script that repeats the check locally).',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Evidence, description: 'The evidence.' },
+      errors: { 404: 'not_found: no such submission, or no verdict yet.' },
     }),
   );
 
@@ -379,7 +396,7 @@ export function openApiDocument() {
     tags: [
       { name: 'markets', description: 'Markets on problems, and funding them.' },
       { name: 'trading', description: 'Quotes and orders.' },
-      { name: 'submissions', description: 'Proofs and disproofs, checked by the resolver.' },
+      { name: 'submissions', description: 'Proofs, checked by the market’s verifier in the runner.' },
       { name: 'me', description: 'The authenticated account.' },
       { name: 'meta', description: 'About the server itself.' },
     ],
