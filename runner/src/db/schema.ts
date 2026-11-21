@@ -1,6 +1,6 @@
 /**
- * Database tables. For now only the runner's queue
- * (ai-notes/architecture.md: the queue is a table in Postgres).
+ * Database tables: the runner's queue (ai-notes/architecture.md: the queue is
+ * a table in Postgres) and its monthly budget.
  */
 import { sql } from 'drizzle-orm';
 import { bigint, check, index, integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core';
@@ -31,4 +31,15 @@ export const runnerSubmissions = pgTable(
     check('runner_submissions_status', sql`${t.status} in ('queued', 'running', 'done', 'tampered', 'stalled')`),
     check('runner_submissions_infra_failures', sql`${t.infraFailures} >= 0`),
   ],
+);
+
+/** Reserved plus spent per budget month (F-003-AC10). One row per month, updated atomically. */
+export const runnerBudget = pgTable(
+  'runner_budget',
+  {
+    /** `YYYY-MM` in UTC. */
+    month: text('month').primaryKey(),
+    usedCents: bigint('used_cents', { mode: 'number' }).notNull().default(0),
+  },
+  (t) => [check('runner_budget_used_cents', sql`${t.usedCents} >= 0`)],
 );

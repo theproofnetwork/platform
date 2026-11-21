@@ -8,6 +8,13 @@
       "when": 1795275941996,
       "tag": "0000_runner_submissions",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795276249961,
+      "tag": "0001_runner_budget",
+      "breakpoints": true
     }
   ]
 }

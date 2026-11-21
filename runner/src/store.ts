@@ -47,6 +47,8 @@ export interface SubmissionStore {
   update(record: SubmissionRecord): Promise<void>;
   /** Queued submissions, oldest first. */
   queued(): Promise<SubmissionRecord[]>;
+  /** All submissions with this status, oldest first. */
+  listByStatus(status: SubmissionStatus): Promise<SubmissionRecord[]>;
   /** An earlier "passed" or "rejected" verdict for the same locators, if any. */
   findReusable(key: string): Promise<SubmissionRecord | undefined>;
 }
@@ -70,9 +72,13 @@ export class InMemorySubmissionStore implements SubmissionStore {
   }
 
   async queued(): Promise<SubmissionRecord[]> {
+    return this.listByStatus('queued');
+  }
+
+  async listByStatus(status: SubmissionStatus): Promise<SubmissionRecord[]> {
     return [...this.records.values()]
-      .filter((r) => r.status === 'queued')
-      .sort((a, b) => a.submittedAt - b.submittedAt || a.id.localeCompare(b.id))
+      .filter((r) => r.status === status)
+      .sort((a, b) => a.submittedAt - b.submittedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .map((r) => structuredClone(r));
   }
 
