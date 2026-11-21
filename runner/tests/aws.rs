@@ -259,6 +259,14 @@ async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_che
     assert!(pos("egress sg-1 Nothing") < pos(" check"));
     let check = &log[pos(" check")];
     assert!(check.contains("--network none"), "{check}");
+    // The verifier may build its jails on the run's own VM, in both steps.
+    for step in [" prepare", " check"] {
+        let line = &log[pos(step)];
+        assert!(
+            line.contains("--cap-add SYS_ADMIN") && line.contains("seccomp=unconfined"),
+            "{line}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -1,7 +1,11 @@
 //! The docker run arguments every Docker-based adapter uses.
 
+mod common;
+
 use proofexchange_runner::contract::machine;
-use proofexchange_runner::docker_commands::{DockerRunOptions, StepDirs, docker_run_args};
+use proofexchange_runner::docker_commands::{
+    DockerRunOptions, JAIL_PERMISSIONS, StepDirs, docker_run_args, rerun_script,
+};
 use proofexchange_runner::machines::Step;
 
 fn args(step: Step) -> Vec<String> {
@@ -53,4 +57,35 @@ fn f003_only_check_runs_without_network_and_reads_work_read_only() {
     assert_eq!(value_after(&check, "--network"), Some("none".into()));
     assert!(check.contains(&"/work:/work:ro".to_owned()));
     assert!(!args(Step::Prepare).contains(&"--network".to_owned()));
+}
+
+/// The jail permissions are only added when asked for (AWS, re-run script), never by default.
+#[test]
+fn f003_jail_permissions_only_when_asked_for() {
+    for step in [Step::Prepare, Step::Check] {
+        assert!(!args(step).contains(&"SYS_ADMIN".to_owned()), "{step:?}");
+        let dirs = StepDirs {
+            in_dir: "/in",
+            work_dir: "/work",
+            out_dir: "/out",
+        };
+        let options = DockerRunOptions {
+            jail_permissions: true,
+            ..Default::default()
+        };
+        let granted = docker_run_args(step, "img@sha256:0", &dirs, &options);
+        let joined = granted.join(" ");
+        assert!(joined.contains(&JAIL_PERMISSIONS.join(" ")), "{joined}");
+        // Never more than that: no --privileged, and check keeps having no network.
+        assert!(!granted.contains(&"--privileged".to_owned()));
+        if step == Step::Check {
+            assert_eq!(value_after(&granted, "--network"), Some("none".into()));
+        }
+    }
+}
+
+#[test]
+fn f003_the_rerun_script_grants_the_jail_permissions() {
+    let script = rerun_script(&common::job("Pass", &common::pinned()));
+    assert_eq!(script.matches("--cap-add SYS_ADMIN").count(), 2, "{script}");
 }
