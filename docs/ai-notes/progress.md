@@ -26,7 +26,11 @@ Maintained by the AI.
 - **F-004 Lean verifier:** an agent is porting leanvfy into `verifiers/lean/` (prepare/check, verdict.json, sources.json, prebuilt Mathlib).
 - **Decided 2026-11-21: the runner is written in Rust** (plan in [architecture.md](architecture.md#runner-in-rust-2026-11-21)).
   - The TypeScript code moves to `verification/` (F-005), and the test verifier to `verifiers/fake/`.
-  - The Rust crate exists in `runner/`. It has the verifier contract as validating types, plus JSON Schemas generated from them in `runner/schemas/` (9 tests, clippy clean).
+  - The Rust crate exists in `runner/` (27 tests, clippy clean). It has:
+    - the verifier contract as validating types, with JSON Schemas generated from them in `runner/schemas/`;
+    - a single run (`prepare`, the tamper check against `sources.json`, `check`, the runner's rules, the machine always destroyed, the cost);
+    - the fake and the local Docker adapters, tested for real against `verifiers/fake/`.
+  - Not built yet, because it's only in the proposed spec: the API with run state in SQLite, and the AWS adapter.
   - Done: the TypeScript code is in `verification/` (79 tests green), and the test verifier is in `verifiers/fake/`.
   - Waiting for Tobias: copy the minimal F-003 and the new F-005 from `docs/altered-spec/` into `docs/specs/`. Until then neither runner session builds beyond the contract (AGENTS.md: only what is in the specs and on the roadmap).
 
