@@ -1,8 +1,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { FakeProvider } from '../../src/runner/adapters/fake.ts';
-import { MonthlyBudget } from '../../src/runner/budget.ts';
-import { MACHINE } from '../../src/runner/contract.ts';
+import { FakeProvider } from '../src/adapters/fake.ts';
+import { MonthlyBudget } from '../src/budget.ts';
+import { MACHINE } from '../src/contract.ts';
 import { makeJob, pass, reject, setup } from './helpers.ts';
 
 describe('F-003 service basics', () => {

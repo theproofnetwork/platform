@@ -4,10 +4,10 @@
  */
 import { sql } from 'drizzle-orm';
 import { bigint, check, index, integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core';
-import type { Job } from '../runner/contract.ts';
-import type { LocatorName } from '../runner/locators.ts';
-import type { RunResult } from '../runner/run-once.ts';
-import type { FinalResult, SubmissionStatus } from '../runner/store.ts';
+import type { Job } from '../contract.ts';
+import type { LocatorName } from '../locators.ts';
+import type { RunResult } from '../run-once.ts';
+import type { FinalResult, SubmissionStatus } from '../store.ts';
 
 export const runnerSubmissions = pgTable(
   'runner_submissions',
