@@ -1,3 +1,43 @@
 # Spec questions
 
 Maintained by the AI, answered by humans. Log gaps, conflicts, and proposed spec changes here. Name the spec file, the problem, and a suggested fix.
+
+## Proof verification (2026-11-21)
+
+These are for the submission/verification spec, which doesn't exist yet. The market rules are in [specs/notes/README.md](../specs/notes/README.md), which is context only.
+
+- **Verifier:** [leanvfy](https://github.com/theproofnetwork/leanvfy).
+- **Stress test:** the Riemann Hypothesis Lean proof from 2026-11-20 ([note](https://alpo.ge/remark.pdf), [checks](https://math.mit.edu/~drew/grh/)). It has 175k files and a 61.5 GB export, needs ~100 GB RAM, and Lean's kernel took more than a day.
+
+### Decided
+- **Each market's verifier is fixed forever** (Tobias): the leanvfy commit, and with it the Lean version, Mathlib version, kernels and allowed axioms. If a version turns out to be flawed, its verdict still stands, and traders price that risk in. The market page shows the pinned versions.
+
+### Open
+1. **Where verification runs and who pays.**
+   - GitHub Actions doesn't work for this. Its terms allow it only "to develop and test your application(s)", and its runners stop after 6 h with 16 GB RAM and 14 GB disk.
+   - *Suggestion:* one throwaway VM per submission, with network access only while fetching. Add a compute budget to [specs/platform.md](../specs/platform.md).
+   - Tobias: not tied to one provider. This is recorded in [architecture.md](architecture.md). It should also go into [specs/platform.md](../specs/platform.md) under "Requirements that limit technical choices".
+   - Costs grow with the number of attempts, not with revenue (play money). At ~€0.12 per S run on Hetzner, 1,000 runs a day is ~€3.6k per month. An RH-sized run is ~€55–85.
+   - *Suggestion:*
+     - A hard monthly budget and a queue, so load raises the waiting time, not the bill. Waiting is fair because trades are voided from the submission time.
+     - Submissions that bring their own leanvfy attestation from GitHub are free for the platform.
+     - Identical solutions reuse the cached verdict.
+     - Real money only for M and L.
+     - What decides the order in the queue?
+2. **Result states.**
+   - *Suggestion:* passed / rejected (counts as a failed attempt) / couldn't finish (timeout, out of memory, unsupported feature; can be retried).
+   - On the RH proof, two checkers would have failed a proof that the others accept.
+3. **Resource tiers chosen at submission.**
+   - *Suggestion:* S, M or L, from 4 vCPU / 16 GB / 2 h up to 48 vCPU / 192 GB / 72 h.
+   - The tier never changes pass or fail, only how long a run may take and how much memory it gets.
+   - Resubmitting the same commit on a bigger tier keeps the original submission time.
+   - A deposit, refunded only on a pass, plus a monthly quota for L.
+   - Still open: who pays for L in the long run, and are the limits platform-wide or set per market?
+4. **What a submission points to.**
+   - *Suggestion:* repo + commit (resolved from the branch when submitted) + module. No packages in subdirectories unless leanvfy adds support.
+   - Must the solution pin the market's Mathlib commit? *Suggestion:* yes.
+5. **Mathlib cache.**
+   - *Suggestion:* the platform builds Mathlib once per market version and reuses it, instead of compiling it on every run.
+6. **Published evidence.**
+   - *Suggestion:* the exports with hashes, each kernel's log, and a re-run command. Sutherland's page is the template.
+7. **Admin voiding.** Does "the verifier is final" also forbid voiding a market because of a broken toolchain?
