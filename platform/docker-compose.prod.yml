@@ -10,10 +10,11 @@
 #   docker compose -f docker-compose.prod.yml --env-file .env.production run --rm tools
 #   docker compose -f docker-compose.prod.yml --env-file .env.production up -d app
 #
+# Or run scripts/deploy.sh on the host, which does all of the above for
+# origin/main. The GitHub workflow .github/workflows/deploy.yml calls it.
+#
 # Migrations are their own step, never run at app start (src/db/migrate.ts).
-# The runner checks submissions in resolver containers, through a socket proxy
-# that allows container and image calls only. Add runners on another Docker
-# host with docker-compose.runner.yml. The chain service joins later.
+# The runner (../runner, Rust) and the verification service join later.
 
 name: proofexchange
 
@@ -71,7 +72,7 @@ services:
       retries: 3
       start_period: 20s
     labels:
-      - proofexchange.orgmit=${GIT_COMMIT:-unknown}
+      - proofexchange.commit=${GIT_COMMIT:-unknown}
       - traefik.enable=true
       - traefik.docker.network=web
       - traefik.http.routers.proofexchange.rule=Host(`${APP_HOST}`)
@@ -107,53 +108,9 @@ services:
       postgres:
         condition: service_healthy
 
-  # The only service with Docker access, and that only through the proxy.
-  runner:
-    build:
-      context: .
-      dockerfile: runner/Dockerfile
-    image: proofexchange-runner:${GIT_COMMIT:-latest}
-    restart: unless-stopped
-    logging: *logging
-    environment:
-      APP_URL: http://app:3000
-      RUNNER_TOKEN: ${RUNNER_TOKEN}
-      RUNNER_CONCURRENCY: ${RUNNER_CONCURRENCY:-2}
-      RESOLVER_RUNTIME: ${RESOLVER_RUNTIME:-}
-      DOCKER_HOST: tcp://docker-proxy:2375
-      # The CLI writes its config here: the root filesystem is read-only.
-      DOCKER_CONFIG: /tmp/.docker
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: ['no-new-privileges:true']
-    depends_on:
-      - app
-      - docker-proxy
-    networks:
-      - default
-      - docker
-
-  docker-proxy:
-    image: tecnativa/docker-socket-proxy:v0.5.0
-    restart: unless-stopped
-    logging: *logging
-    environment:
-      CONTAINERS: 1
-      IMAGES: 1
-      POST: 1
-      DELETE: 1
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    # Reachable from the runner only.
-    networks:
-      - docker
-
 volumes:
   pgdata:
 
 networks:
   web:
     external: true
-  docker:
-    internal: true
