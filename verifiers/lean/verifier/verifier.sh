@@ -43,7 +43,7 @@ say() { printf '%s\n' "$*"; }
 # bounded length.
 clean() { tr -d '\000-\010\013-\037\177' | tr '\n\t' '  ' | cut -c1-"${1:-2000}"; }
 # The "Error: ..." lines a leanvfy script printed into <log>, as one line.
-errors_of() { grep -E '^(Error|Mathlib mismatch|jq: error)' "$1" 2>/dev/null | tail -5 | clean 2000 || true; }
+errors_of() { grep -E '^(Error:|Mathlib mismatch:|jq: error|fatal:|error:)' "$1" 2>/dev/null | tail -5 | clean 2000 || true; }
 sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
 # Number of processes the kernel's OOM killer has killed in this container so far.
 oom_kills() { awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0; }
@@ -136,7 +136,7 @@ prepare() {
 
     [ -f "$IN/job.json" ] || fail "no $IN/job.json"
     validate_job "$IN/job.json" || fail "$IN/job.json does not have the shape of the F-003 job"
-    if [ -n "$(ls -A "$WORK" | grep -vx logs)" ]; then fail "$WORK is not empty"; fi
+    if [ -n "$(find "$WORK" -mindepth 1 -maxdepth 1 ! -name logs | head -1)" ]; then fail "$WORK is not empty"; fi
     cp "$IN/job.json" "$WORK/job.json"
     local j="$WORK/job.json"
     local c_url c_commit c_module theorem s_url s_commit s_module
@@ -364,9 +364,11 @@ classify_submission_build() {
 classify_comparator() {
     local rc="$1" oom0="$2" S="$3"
     local out="$S/comparator.out" err="$S/comparator.err" exits="$S/results/kernel-exits"
-    local nanoda eink0rn
-    nanoda="$(awk '$1 == "nanoda_bin" { print $2 }' "$exits" 2>/dev/null | tail -1)"
-    eink0rn="$(awk '$1 == "eink0rn" { print $2 }' "$exits" 2>/dev/null | tail -1)"
+    local nanoda="" eink0rn=""
+    if [ -f "$exits" ]; then
+        nanoda="$(awk '$1 == "nanoda_bin" { print $2 }' "$exits" | tail -1)"
+        eink0rn="$(awk '$1 == "eink0rn" { print $2 }' "$exits" | tail -1)"
+    fi
     local lean_ok=0 lean_rejects=0
     grep -qx "Lean default kernel accepts the solution" "$out" && lean_ok=1
     grep -qxE "Lean default kernel rejects the solution|Quotient post-check rejects the solution" "$out" && lean_rejects=1
