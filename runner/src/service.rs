@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{Notify, Semaphore};
-use tokio::time::Instant;
 
 use crate::contract::Job;
 use crate::machines::{Isolation, MachineProvider};
@@ -23,7 +22,7 @@ pub struct ServiceConfig {
     pub allow_unisolated: bool,
     /// How often leftover machines are swept while no run is active (pen-test Opus H3).
     pub sweep_interval: Duration,
-    /// Where the challenge and submission snapshots come from.
+    /// Where the submission snapshots come from.
     pub snapshots: SnapshotStore,
 }
 
@@ -176,7 +175,6 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
     }
 
     async fn execute(&self, record: RunRecord) {
-        let started = Instant::now();
         let (status, outcome) = match run_once(
             &record.job,
             &self.provider,
@@ -193,18 +191,18 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
                     );
                     if self.provider.destroy(&run.machine_id).await.is_err() {
                         eprintln!(
-                            "runner: machine {} is left over; the next start's sweep removes it",
+                            "runner: machine {} is left over; the periodic sweep removes it",
                             run.machine_id
                         );
                     }
                 }
                 (RunStatus::Finished, RunOutcome::finished(&record.job, run))
             }
-            Err(error) => (
+            Err(failed) => (
                 RunStatus::InfrastructureError,
                 RunOutcome::InfrastructureError(InfrastructureErrorView {
-                    message: error.0,
-                    cost_cents: self.provider.cost_cents(started.elapsed()),
+                    message: failed.error.0,
+                    cost_cents: failed.cost_cents,
                 }),
             ),
         };

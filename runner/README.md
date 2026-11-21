@@ -19,11 +19,13 @@ Every request needs `Authorization: Bearer <platform key>`. Errors are `{"error"
 ```
 src/
   contract.rs         the verifier contract as validating types (locators, job, verdict.json, sources.json)
-  run.rs              one run on one fresh machine: prepare, tamper check, check, the runner's rules
+  run.rs              one run on one fresh machine: inputs, prepare, tamper check, check, the runner's rules
+  snapshots.rs        the submission snapshots (S3, or a folder for development)
+  output.rs           reading /out safely: regular files only, size limits, per-step folders
   machines.rs         the provider interface: one adapter per place machines come from
-  adapters/           fake (tests), docker (local, trusted verifiers only), aws + ssh (in progress)
+  adapters/           fake (tests), docker (local, trusted verifiers only), aws + ssh (one EC2 machine per run)
   docker_commands.rs  the exact docker run arguments, shared with the published re-run script
-  service.rs          at most N runs at once in arrival order; cleanup after a restart
+  service.rs          at most N runs at once in arrival order; cleanup at start and every 10 minutes
   store.rs            run state in SQLite
   api.rs, views.rs    the HTTP API and its response shapes
   schemas.rs          generates schemas/ (JSON Schemas and OpenAPI) from the types

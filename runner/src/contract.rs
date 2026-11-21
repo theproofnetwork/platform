@@ -242,9 +242,9 @@ pub struct Job {
     pub verifier: VerifierLocator,
 }
 
-/// The files in the verifier's `/in`, next to `job.json`.
+/// The files in the verifier's `/in`. The challenge file is the module `Challenge`.
+pub const JOB_FILE: &str = "job.json";
 pub const CHALLENGE_FILE: &str = "Challenge.lean";
-pub const CHALLENGE_MODULE: &str = "Challenge";
 pub const SUBMISSION_BUNDLE: &str = "submission.bundle";
 
 /// The challenge as the verifier's `job.json` describes it; its content is in
@@ -299,7 +299,7 @@ pub struct VerdictFile {
     pub versions: BTreeMap<String, String>,
 }
 
-/// `/out/sources.json`: the content hashes of what `prepare` fetched, for the tamper check.
+/// `/out/sources.json`: the content hashes of what `prepare` unpacked, for the tamper check.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourcesFile {

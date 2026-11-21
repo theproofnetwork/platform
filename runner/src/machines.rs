@@ -9,9 +9,9 @@ use crate::contract::{PinnedImage, machine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
-    /// Fetches sources and dependencies; network limited to git hosts.
+    /// Unpacks the inputs and builds what `check` needs; no network.
     Prepare,
-    /// Judges the submission; no network at all.
+    /// Judges the submission; no network, `/work` read-only.
     Check,
 }
 
@@ -95,12 +95,20 @@ pub struct InfrastructureError(pub String);
 pub trait Machine: Send {
     fn id(&self) -> &str;
 
-    /// Puts a file into the machine's `/in` (the snapshots), before `prepare`. `name`
-    /// is a plain file name chosen by the runner, never by a user.
+    /// Puts a file into the machine's `/in` (`job.json`, the challenge file, the
+    /// submission's snapshot), before `prepare`. `name` is a plain file name chosen by
+    /// the runner, never by a user.
     fn put_input(
         &mut self,
         name: &str,
         content: &[u8],
+    ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
+
+    /// Gets the machine ready for the steps once the inputs are in: makes the verifier
+    /// image available and cuts the network. Not counted against the time limit.
+    fn ready(
+        &mut self,
+        image: &PinnedImage,
     ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
 
     /// Runs one verifier step. `timeout` is what's left of the run's time limit.
@@ -108,7 +116,6 @@ pub trait Machine: Send {
         &mut self,
         step: Step,
         image: &PinnedImage,
-        job_json: &str,
         timeout: Duration,
     ) -> impl Future<Output = Result<StepResult, InfrastructureError>> + Send;
 

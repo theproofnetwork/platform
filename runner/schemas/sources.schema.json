@@ -8,7 +8,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`/out/sources.json`: the content hashes of what `prepare` fetched, for the tamper check.",
+  "description": "`/out/sources.json`: the content hashes of what `prepare` unpacked, for the tamper check.",
   "properties": {
     "challenge": {
       "$ref": "#/$defs/Sha256"

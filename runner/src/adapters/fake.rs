@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::contract::{CHALLENGE_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile};
+use crate::contract::{
+    CHALLENGE_FILE, JOB_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile,
+};
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
 };
@@ -186,6 +188,20 @@ pub struct FakeMachine {
     step_delay: Duration,
 }
 
+impl FakeMachine {
+    /// The last content put into this machine's `/in/<name>`.
+    fn input(&self, name: &str) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .inputs
+            .iter()
+            .rev()
+            .find(|(m, n, _)| *m == self.id && n == name)
+            .map(|(_, _, content)| String::from_utf8_lossy(content).into_owned())
+    }
+}
+
 impl Machine for FakeMachine {
     fn id(&self) -> &str {
         &self.id
@@ -200,17 +216,21 @@ impl Machine for FakeMachine {
         Ok(())
     }
 
+    async fn ready(&mut self, _image: &PinnedImage) -> Result<(), InfrastructureError> {
+        Ok(())
+    }
+
     async fn run_step(
         &mut self,
         step: Step,
         _image: &PinnedImage,
-        job_json: &str,
         _timeout: Duration,
     ) -> Result<StepResult, InfrastructureError> {
+        let job_json = self.input(JOB_FILE).unwrap_or_default();
         self.state.lock().unwrap().calls.push(StepCall {
             machine_id: self.id.clone(),
             step,
-            job_json: job_json.to_owned(),
+            job_json: job_json.clone(),
         });
         if !self.step_delay.is_zero() {
             tokio::time::sleep(self.step_delay).await;
@@ -242,25 +262,19 @@ impl Machine for FakeMachine {
             }
             _ => {}
         }
+        // Named like the real adapters' runner logs.
         self.output.logs.insert(
-            format!("{}.log", step.as_str()),
+            format!("runner/{}.log", step.as_str()),
             format!("{} ran on {}", step.as_str(), self.id),
         );
         match step {
             Step::Prepare => {
                 // Like a real verifier: no sources without the challenge file and the snapshot in /in.
-                let has = |name: &str| {
-                    self.state
-                        .lock()
-                        .unwrap()
-                        .inputs
-                        .iter()
-                        .any(|(m, n, _)| *m == self.id && n == name)
-                };
-                let snapshots_delivered = has(CHALLENGE_FILE) && has(SUBMISSION_BUNDLE);
+                let snapshots_delivered =
+                    self.input(CHALLENGE_FILE).is_some() && self.input(SUBMISSION_BUNDLE).is_some();
                 if snapshots_delivered && !matches!(self.behavior, FakeBehavior::NoSources) {
                     let job: JobFile =
-                        serde_json::from_str(job_json).expect("the runner writes valid job files");
+                        serde_json::from_str(&job_json).expect("the runner writes valid job files");
                     let submission = if matches!(self.behavior, FakeBehavior::Tampered) {
                         "f".repeat(64)
                     } else {

@@ -2,8 +2,15 @@
 //! bug, or prover code that escaped the verifier's jails, may have written it
 //! (pen-test 2026-11-21, Opus H1, H2, M5).
 //!
-//! - Every step gets its own, empty `/out` (`out/prepare`, `out/check`), so the
-//!   verdict can only come from `check` and `sources.json` only from `prepare`.
+//! - Every step gets its own, empty `/out` (`out/prepare`, `out/check`), so a
+//!   container can only write the verdict while `check` runs and `sources.json` while
+//!   `prepare` runs.
+//!
+//! Limits of this: on AWS the verifier's container runs as root with the jail
+//! permissions (docker_commands.rs), so code that escapes the verifier's own jails
+//! controls the machine and could write any of these files. What stops that is the
+//! verifier's jails; what bounds the damage is the throwaway VM, its closed network
+//! and the runner reading everything here as untrusted.
 //! - Only regular files are read: no symlinks (they would resolve on the runner's
 //!   side), no named pipes or devices (they would block or never end).
 //! - Every read has a size limit, and there are limits on the number and total
@@ -29,6 +36,18 @@ pub const MAX_LOG_DEPTH: usize = 8;
 /// Reading a machine's output never takes longer than this.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// `text` cut to at most `max` bytes, on a character boundary.
+pub fn truncate(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// The folder a step's `/out` is mounted from, relative to the machine's folder.
 pub fn out_dir(step: Step) -> String {
     format!("out/{}", step.as_str())
@@ -51,11 +70,13 @@ pub fn read_regular(path: &Path, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// Adds the regular files below `dir` as `<prefix>/<relative path>`, within the
-/// limits. Symlinked folders aren't entered.
-pub fn read_logs(dir: &Path, prefix: &str, logs: &mut BTreeMap<String, String>) {
+/// Adds the regular files below each `(dir, prefix)` as `<prefix>/<relative path>`,
+/// all within one set of limits. Symlinked folders aren't entered.
+pub fn read_logs(dirs: &[(&Path, &str)], logs: &mut BTreeMap<String, String>) {
     let mut budget = Budget::default();
-    walk(dir, dir, prefix, 0, &mut budget, logs);
+    for (dir, prefix) in dirs {
+        walk(dir, dir, prefix, 0, &mut budget, logs);
+    }
 }
 
 #[derive(Default)]
@@ -115,13 +136,8 @@ pub fn cap_logs(logs: BTreeMap<String, String>) -> BTreeMap<String, String> {
             break;
         }
         let max = MAX_LOG_FILE_BYTES.min(MAX_LOG_TOTAL_BYTES - budget.bytes) as usize;
-        if content.len() > max {
-            let mut end = max;
-            while !content.is_char_boundary(end) {
-                end -= 1;
-            }
-            content.truncate(end);
-        }
+        let keep = truncate(&content, max).len();
+        content.truncate(keep);
         budget.files += 1;
         budget.bytes += content.len() as u64;
         capped.insert(name, content);
