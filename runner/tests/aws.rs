@@ -10,12 +10,14 @@ use std::time::Duration;
 
 use common::{job, pinned};
 use proofexchange_runner::adapters::aws::{
-    AwsConfig, AwsProvider, Ec2Api, Egress, InstanceSpec, TaggedInstance,
+    AwsConfig, AwsInstance, AwsProvider, Ec2Api, Egress, InstanceSpec, TaggedInstance,
 };
 use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
 use proofexchange_runner::contract::Verdict;
 use proofexchange_runner::machines::{Isolation, MachineProvider};
 use proofexchange_runner::run::{RunOptions, run_once};
+use proofexchange_runner::service::{RunnerService, ServiceConfig};
+use proofexchange_runner::store::Store;
 
 /// Everything both fakes did, in order.
 type Log = Arc<Mutex<Vec<String>>>;
@@ -214,7 +216,7 @@ impl RemoteShell for FakeShell {
             return Ok(ok("false 2026-11-21T00:00:00Z\n"));
         }
         if command.starts_with("find ") && command.contains("/out/check/logs") {
-            return Ok(ok("check.log\0checking\0"));
+            return Ok(ok("check.log\0Y2hlY2tpbmc=\0")); // "checking"
         }
         Ok(ok(""))
     }
@@ -279,6 +281,7 @@ async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_che
     assert!(pos(" prepare") < closed_again && closed_again < pos(" check"));
     let check = &log[pos(" check")];
     assert!(check.contains("--network none"), "{check}");
+    assert_eq!(result.logs["check/check.log"], "checking");
     // The verifier may build its jails on the run's own VM, in both steps.
     for step in [" prepare", " check"] {
         let line = &log[pos(step)];
@@ -319,9 +322,9 @@ async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
     )
     .unwrap();
     assert!(user_data.contains("ssh-ed25519 AAAATEST") && user_data.contains("docker.io"));
-    // Its own deadline (pen-test Opus H3): 6 h + 20 min teardown (+ 50 ms boot), in whole minutes.
+    // Its own deadline (pen-test Opus H3): 30 min pull + 6 h + 20 min teardown (+ 50 ms boot), in whole minutes.
     assert!(
-        user_data.contains("bootcmd:\n  - [shutdown, -P, \"+380\"]"),
+        user_data.contains("bootcmd:\n  - [shutdown, -P, \"+410\"]"),
         "{user_data}"
     );
 }
@@ -493,4 +496,40 @@ fn f003_aws_refuses_more_ranges_than_its_groups_can_hold() {
         .map(|i| format!("10.{}.{}.0/24", i / 256, i % 256))
         .collect();
     assert!(AwsProvider::new(FakeEc2::new(&log), FakeShell::new(&log), c).is_err());
+}
+
+/// The machine size is a setting (for now AWS's free plan): the instance type, its
+/// disk, the containers' limits and /v1/limits all follow it.
+#[tokio::test]
+async fn f003_aws_a_smaller_instance_is_used_and_reported_everywhere() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    let mut c = config();
+    c.instance = AwsInstance::FREE_PLAN;
+    let provider = AwsProvider::new(ec2.clone(), FakeShell::new(&log), c).unwrap();
+    run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap();
+    let spec = ec2.state.lock().unwrap().specs[0].clone();
+    assert_eq!(
+        (spec.instance_type.as_str(), spec.disk_gb),
+        ("m7i-flex.large", 30)
+    );
+    let check = log
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|l| l.ends_with(" check"))
+        .cloned()
+        .unwrap();
+    assert!(check.contains("--cpus 2 --memory 7g"), "{check}");
+
+    let store = Store::open("sqlite::memory:").await.unwrap();
+    let service = RunnerService::new(provider, store, ServiceConfig::default()).unwrap();
+    let limits = service.limits();
+    assert_eq!((limits.vcpus, limits.memory_gb, limits.disk_gb), (2, 7, 30));
 }

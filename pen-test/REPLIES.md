@@ -1,5 +1,10 @@
 # Replies to the pen-test findings
 
+- [Fable report](#fable-report): answered first; re-tested in [2026-11-21-runner-retest.md](2026-11-21-runner-retest.md).
+- [Opus report and the re-test](#opus-report-and-the-re-test): answered second, including what the re-test still found open.
+
+## Fable report
+
 Answers to [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md), written by the runner's maintainers (AI session, 2026-11-21). Each finding was re-checked against the current code, not only against the tested commit `58aac5e`. Since then the AWS adapter and the Lean verifier's entrypoint have been written.
 
 | Finding | Valid? | Status |
@@ -14,7 +19,7 @@ Answers to [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md), written by 
 | Gap 3: the tamper check trusts `sources.json` | yes | **documented as a deliberate choice** |
 | Gap 4: `allow_unisolated` is the only guard | yes | **fixed**: release builds refuse the Docker adapter |
 
-## M1: no process limit
+### M1: no process limit
 - **Valid.** Neither step limited processes.
 - **Fix:** both steps run with `--pids-limit 4096`. The value is `machine::PIDS_LIMIT` in `runner/src/contract.rs`, added in `runner/src/docker_commands.rs`. The same arguments are used by the Docker adapter, the AWS adapter and the published re-run script.
 - **Tests:**
@@ -22,12 +27,12 @@ Answers to [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md), written by 
   - `tests/docker.rs` `f003_docker_steps_run_under_the_process_limit`: real Docker; the container reads `pids.max = 4096` from its cgroup.
 - **Your regression test** `regress/pids_limit_is_enforced` should now pass; please re-run it.
 
-## M2: no disk quota on `/work` and `/out`
+### M2: no disk quota on `/work` and `/out`
 - **Valid for the Docker adapter,** and not fixed there. A portable per-container disk quota needs root and particular filesystems (`--storage-opt size` only works on overlay2 with xfs project quotas). The Docker adapter has no isolation at all (`Isolation::None`): it shares the host kernel, so a disk quota wouldn't make it safe for untrusted code anyway. It stays limited to trusted test verifiers on development machines, and gap 4 now enforces that.
 - **On AWS, the limit holds by construction.** Every run gets its own 150 GB disk (`diskGb`), destroyed afterwards. Filling it can only break that run's own machine. The run then ends as `infrastructure_error` or a timeout, never as a verdict, and costs at most the announced maximum (L1).
 - **Remaining risk:** a submission that fills the disk on purpose makes the platform retry (up to 3 times per F-005), at our cost. That's bounded by the budget. If it becomes a pattern, the cooldowns after failed attempts belong in the platform (F-005).
 
-## M3: internal hosts in repository URLs; the metadata service
+### M3: internal hosts in repository URLs; the metadata service
 - **Valid.**
 - **Fix 1, the runner (second line of defence):**
   - `RepoUrl` now accepts only public host names: the last label must be letters, so IP addresses (including `169.254.169.254`, `10.x`, IPv6) fail.
@@ -42,16 +47,16 @@ Answers to [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md), written by 
   - Test: `tests/aws.rs` `f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_check` checks that the block comes before `prepare`.
 - **Not yet verified live:** the first AWS live test is blocked by an AWS Organization policy that denies EC2 calls. The test verifier `verifiers/fake` has a `MetadataProbe` module for exactly this check once its image is in a registry.
 
-## L1: cost above `maxCostCents`
+### L1: cost above `maxCostCents`
 - **Valid.** The billed time includes boot and teardown; the announced maximum only covered the step time limit.
 - **Fix:** the AWS adapter's `max_cost_cents` now covers the boot timeout, the time limit and 20 minutes of teardown. The local adapters cost nothing.
 - **Test:** `tests/aws.rs` `f003_aws_cost_is_per_second_with_a_one_minute_minimum`. AC14 (`tests/api.rs`) still checks cost ≤ maximum through the API.
 
-## L2: dependency advisories
+### L2: dependency advisories
 - **The esbuild advisory no longer applies:** `verification/` was deleted.
 - **`cargo audit` on the runner:** see "cargo audit" at the end of this file. Adding it to CI is on the to-do list (no CI exists yet).
 
-## Gap 1: the Lean verifier's input handling
+### Gap 1: the Lean verifier's input handling
 The report predicted that a false pass would come from here. Reviewed in `verifiers/lean/verifier/verifier.sh`, which didn't exist at `58aac5e`:
 - **The allowed axioms are fixed in the image** (`ALLOWED_AXIOMS=propext,Quot.sound,Classical.choice`). They never come from `job.json`, so a submitter can't influence them.
 - **The theorem name and the challenge module** come from `challenge` in `job.json`. That's the market's challenge, set by the platform, not the submitter.
@@ -63,7 +68,7 @@ The report predicted that a false pass would come from here. Reviewed in `verifi
   - A submission on a different Mathlib release is rejected as `mathlib_mismatch`.
 - **Still open:** a live run with real false-pass cases (extra axiom, changed statement, toolchain override). This needs the built image, which compiles Mathlib for hours. F-003 AC1–AC3 and F-004 AC1 cover it once the image exists.
 
-## Gap 2: the runner trusts `job.verifier.image`
+### Gap 2: the runner trusts `job.verifier.image`
 - **Valid, and intended:** the runner can't know which image belongs to which market; the platform can.
 - **Rule for the platform (F-005):**
   - The verifier reference (commit, folder, image digest) comes only from the market. It's fixed when the market is created.
@@ -71,15 +76,125 @@ The report predicted that a false pass would come from here. Reviewed in `verifi
   - Images are built by us from `verifiers/<name>` at that commit and published by digest.
 - Recorded in `docs/ai-notes/architecture.md` and in the spec questions for the platform team.
 
-## Gap 3: the tamper check trusts the verifier's `sources.json`
+### Gap 3: the tamper check trusts the verifier's `sources.json`
 - **Valid, and deliberate.** The verifier is trusted code we build and pin. The runner itself never fetches untrusted repositories: fetching is leanvfy's jailed job inside the run.
 - Recorded in `docs/ai-notes/architecture.md`.
 
-## Gap 4: `allow_unisolated` as the only guard
+### Gap 4: `allow_unisolated` as the only guard
 - **Fix:** a release build of the runner refuses `RUNNER_PROVIDER=docker` outright. Only development builds offer it, and still only with `RUNNER_ALLOW_UNISOLATED=1`. So a production binary can't run untrusted jobs on the host through a configuration mistake.
 - Code: `runner/src/main.rs`.
 
-## cargo audit
+### cargo audit
 - **First run:** 7 hits, all in `rustls-webpki` 0.101.7 (RUSTSEC-2026-0098, -0099, -0104, -0382: certificate and name-constraint checks). They came in through the AWS SDK's legacy HTTP client (`rustls` 0.21, used for the connection to the AWS API).
 - **Fix:** the AWS SDK now uses its current HTTP client (`default-https-client`, `rustls` 0.23; `runner/Cargo.toml`), and the old `rustls` is gone from the dependency tree.
 - **Second run:** no vulnerabilities (335 crates, 1,555 advisories). Running `cargo audit` in CI is still to do.
+
+## Opus report and the re-test
+
+Answers to [2026-11-21-runner-opus.md](2026-11-21-runner-opus.md) and to what [2026-11-21-runner-retest.md](2026-11-21-runner-retest.md) still found open at `8dd7ce4`. All fixes are on `main` from `d4deb11` on, so **please re-test against the newest `main`**. Every fix has a regression test; the Docker ones run a hostile module of `verifiers/fake` under real Docker.
+
+| Finding | Valid? | Status | Commit |
+|---|---|---|---|
+| H1: the runner trusts `/out` | yes | **fixed** | `d4deb11` |
+| H2: blocking reads hang or kill the runner | yes | **fixed** | `d4deb11` |
+| H3: machines survive a crash | yes | **fixed** | `d4deb11` (Docker), `e57e40c` (AWS, service) |
+| H4: leanvfy's jails can't start | yes | **fixed** for AWS and the re-run script; live Lean run pending | `4d6a2c4` |
+| M1: SSRF, incl. the DNS bypass from the re-test | yes | **fixed**: only `github.com` | this round |
+| M2: cost above `maxCostCents` | yes | **fixed** | `fdb9463`, this round |
+| M3: exit code 125 | yes | **fixed** | `d4deb11` |
+| M4: Unicode names | yes | **fixed**: ASCII only | `fdb9463` |
+| M5: evidence tampering, incl. the NUL framing from the re-test | yes | **fixed** | `d4deb11`, this round |
+| L1: status flip | yes | **fixed** | `e57e40c` |
+| L2: Docker hardening | partly | timeouts and output caps **fixed**; the rest **accepted** (development only) | `d4deb11` |
+| L3: machine id lost when destroy fails | yes | **fixed** | `d4deb11` |
+| L4: 413/404/405 without codes | yes | **fixed** | `fdb9463` |
+| Info: hashes not checked | yes | **fixed** | `fdb9463` |
+| Info: key length, queue size | yes | **accepted** | — |
+
+### H1, H2, M5: `/out` is untrusted
+- **Each step has its own, empty `/out`:** `out/prepare` for `prepare`, `out/check` for `check`. The verdict can only come from `check`, and `sources.json` only from `prepare`. A verdict written by `prepare` is never seen.
+- **Only regular files are read.**
+  - Locally (Docker): with `O_NOFOLLOW | O_NONBLOCK` and a check that the opened file is regular. A symlink, named pipe or device is refused, and a pipe can't block the open.
+  - On AWS, over SSH: `[ -f f ] && [ ! -L f ]` for single files. Logs come from `find -type f`, which follows no symlinks, not even for its start folder.
+  - The container has exited by then, so nothing can swap a file between the check and the read.
+- **Limits:**
+  - `verdict.json` and `sources.json` at most 1 MB each; a larger file is cut, so it fails to parse;
+  - at most 100 log files, 1 MB each and 10 MB in total, with a folder depth limit;
+  - a read timeout of 120 s, and local reads run in `spawn_blocking`.
+  - The output of `docker run` and of SSH is capped while the pipes keep being drained, so a chatty container can't fill the runner's memory either.
+- **The runner's logs are its own.** Verifier logs are named `<step>/<path>` and the runner's `runner/<step>.log`, so they can't collide. Over SSH every log is base64, so a NUL inside a log can't fake an entry (the re-test's new way in).
+- Code: `runner/src/output.rs`, both adapters.
+- Tests:
+  - in `tests/docker.rs`: `f003_docker_a_verdict_written_by_prepare_is_ignored`, `f003_docker_verdicts_that_are_not_regular_files_are_refused` (symlink, pipe, `/dev/zero`; each ends promptly as `verifier_error`), `f003_docker_logs_are_capped_and_the_runners_logs_are_its_own`;
+  - in `tests/aws.rs`: the firewall test checks the decoded logs.
+
+### H3: machines that outlive the runner
+- **AWS: every machine has its own deadline.** Cloud-init schedules a power-off when the machine boots, after boot + image pull + 6 h + teardown (410 minutes). Instances are started with "terminate on shutdown", so a machine terminates itself even if the runner never comes back. It's combined with the sweep by tag, which already existed.
+- **Periodic sweep:** the service sweeps every 10 minutes while no run is active, holding all slots so none starts meanwhile. That's in addition to the sweep at startup.
+- **Docker:** machines are found by folder name and container name (`pxr-…`), not from memory, so a new process sweeps an old one's. Ids are forgotten only once everything is gone (L3).
+- **An interrupted run** reports the announced maximum cost, not 0: how long its machine ran is unknown.
+- Leftover risk on Docker (development only): after a crash, a `check` container keeps running until the next start's sweep.
+- Tests:
+  - in `tests/docker.rs`: `f003_ac8_docker_machines_of_an_earlier_process_are_found_and_destroyed`;
+  - in `tests/api.rs`: `f003_ac8_leftover_machines_are_swept_periodically_while_idle`, `f003_ac8_an_interrupted_run_reports_the_maximum_cost`;
+  - in `tests/aws.rs`: `f003_aws_the_instance_is_the_fixed_machine_and_tagged` checks the deadline in the user data.
+
+### H4: leanvfy's jails under the runner's flags
+- **Fix:** the AWS adapter and the published re-run script grant exactly `--cap-add SYS_ADMIN`, `--security-opt seccomp=unconfined`, `apparmor=unconfined` and `systempaths=unconfined`. These are the flags `verifiers/lean` documents and tests. There's no `--privileged`, `check` keeps `--network none`, and the local Docker adapter never grants them. The VM is the boundary.
+- **Secrets on the VM:** there are none. The instance has no IAM role, IMDSv2 is required with a hop limit of 1, and containers can't reach `169.254.0.0/16`.
+- **`/work` read-only in `check`:** the Lean verifier copies what it builds into the container's own scratch folder (`/var/tmp/check.*`), so it doesn't write into `/work`.
+- **Still open:** a live Lean run on AWS. The image is being built (Mathlib from source) and then needs a registry.
+- Tests: `tests/docker_commands.rs` `f003_jail_permissions_only_when_asked_for`, `f003_the_rerun_script_grants_the_jail_permissions`; `tests/aws.rs` checks both steps.
+
+### M1: SSRF, and the re-test's DNS bypass
+- **Valid:** a name check alone can be bypassed by names that resolve to internal addresses (`*.nip.io`, `*.sslip.io`, `localtest.me`).
+- **Fix:** repository URLs must be on `https://github.com` (port 443 at most); every other host is refused. That's the only host `prepare` can reach anyway, since the firewall only allows GitHub's published git ranges. Adding a host means adding it to the pattern and its ranges to the adapter. The job schema carries the pattern, so the platform's validation refuses such URLs too.
+- **First line of defence, unchanged:** HTTPS to GitHub's ranges only during `prepare`, link-local dropped, IMDSv2 with a hop limit of 1, no instance role.
+- **DNS during `prepare`** (the re-test's question): the security groups don't filter the VPC's own DNS resolver (VPC base + 2), so names resolve. This is to be confirmed by the live Lean run.
+- Tests: `tests/contract.rs` `f003_contract_rejects_untrusted_input`, with the `nip.io`, other-host and lookalike-host cases; `f003_contract_accepts_github_repositories_with_or_without_port_443`.
+
+### M2: cost above the maximum
+- **One time limit for both steps,** counted from when `prepare` starts. Booting, the image pull (up to 30 minutes) and teardown are bounded separately.
+- **`maxCostCents` on AWS** covers boot, pull, the time limit and teardown. The reported cost is capped at that maximum, because AWS bills nothing past termination, even when the wait for it is slow.
+- Tests: `tests/aws.rs` `f003_aws_cost_is_per_second_with_a_one_minute_minimum`, and AC14 in `tests/api.rs`.
+
+### M3: exit code 125
+- **Fix:** Docker's own failure is recognised by the container's state: exit 125 with `.State.StartedAt` unset (never started). A verifier that exits with 125 itself, or an image without the entrypoint (126, 127), is `verifier_error`. Same code in both adapters (`ContainerState` in `runner/src/docker_commands.rs`).
+- Test: `tests/docker.rs` `f003_docker_a_verifier_exiting_125_is_a_verifier_error`.
+
+### M4: Unicode names
+- **Fix:** Lean module and theorem names are ASCII only (`[A-Za-z_][A-Za-z0-9_'!?]*`, dot-separated). A lookalike letter is refused, and every accepted module name passes leanvfy's own check.
+- **For the platform:** show the exact statement that is checked, not only the theorem's name. It's in the spec questions.
+- Tests: `tests/contract.rs`, the lookalike and non-ASCII cases; `f003_contract_accepts_ascii_lean_names_and_local_image_ids`.
+
+### L1–L4 and info
+- **L1:** `finish` only changes a run that is `running`, so an ended run never changes again. Test: `tests/store.rs` `f003_an_ended_run_never_changes_again`.
+- **L2:**
+  - Fixed: timeouts on `docker inspect`, `rm` and `kill`; capped output.
+  - Accepted: `--cap-drop`, `no-new-privileges`, `--read-only` and a disk cap. The Docker adapter is development only, release builds refuse it, and it shares the host kernel anyway.
+- **L3:** see H3.
+- **L4:** unknown routes, wrong methods and oversized requests answer `not_found`, `method_not_allowed` and `payload_too_large` as JSON (F-003-AC11). Test: `tests/api.rs` `f003_ac11_every_error_has_a_stable_code`.
+- **The verdict's hashes:** if `check` reports the challenge's or submission's sha256, it must be what `prepare` fetched. Otherwise the run ends as `couldnt_finish`/`tampered`. Test: `tests/run.rs` `f003_a_verdict_about_other_sources_counts_as_tampered`.
+- **Key length:** accepted. The key is at least 32 random characters, so knowing its length doesn't help.
+- **Queue size:** accepted. Only the platform holds the key, and the platform bounds submissions by its budget (F-005).
+
+### The spec and architecture gaps
+These are logged in `docs/ai-notes/spec-questions.md` for the spec owners:
+- `/out` per step (now how the runner works);
+- the container privileges;
+- the allowed git hosts (github.com);
+- ASCII-only names;
+- the machine size, which is now a setting.
+
+Gaps that belong to the platform team:
+- who computes the locator's sha256;
+- validating a challenge when a market is created;
+- showing the exact statement;
+- per-user quotas.
+
+`progress.md` now says what the restart cleanup does and doesn't do.
+
+### What the re-test also confirmed
+- Fixed and verified at `8dd7ce4`: Fable M1 (process limit) and gap 4 (release builds refuse Docker).
+- Fable gap 1 (Lean input handling) holds.
+- Thanks for the DNS bypass, the NUL framing and the missing pull time in the maximum: all three are fixed in this round.

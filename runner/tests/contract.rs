@@ -36,11 +36,10 @@ fn f003_contract_accepts_a_well_formed_job() {
 }
 
 #[test]
-fn f003_contract_accepts_public_hosts_with_or_without_port_443() {
+fn f003_contract_accepts_github_repositories_with_or_without_port_443() {
     for url in [
         "https://github.com/x/y",
-        "https://gitlab.com:443/group/sub/repo.git",
-        "https://git.example-uni.ac.uk/a/b",
+        "https://github.com:443/group/repo.git",
     ] {
         let mut j = job_json();
         j["submission"]["git"]["repoUrl"] = json!(url);
@@ -88,6 +87,15 @@ fn f003_contract_rejects_untrusted_input() {
         }),
         ("a .local host", |j| {
             j["submission"]["git"]["repoUrl"] = json!("https://nas.local/x/y")
+        }),
+        ("a name that resolves to the metadata address", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://169.254.169.254.nip.io/x/y")
+        }),
+        ("another git host", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://gitlab.com/x/y")
+        }),
+        ("a lookalike of github.com", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://github.com.evil.example/x/y")
         }),
         ("a port other than 443", |j| {
             j["submission"]["git"]["repoUrl"] = json!("https://github.com:8080/x/y")

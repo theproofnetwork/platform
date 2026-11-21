@@ -97,7 +97,11 @@ pub async fn run_once<P: MachineProvider>(
         versions: outcome.versions,
         logs,
         duration,
-        cost_cents: provider.cost_cents(duration),
+        // Never above the announced maximum: that already covers boot, pull and
+        // teardown, and a slow teardown *wait* bills nothing past termination.
+        cost_cents: provider
+            .cost_cents(duration)
+            .min(provider.max_cost_cents(options.time_limit)),
         destroy_error,
     })
 }

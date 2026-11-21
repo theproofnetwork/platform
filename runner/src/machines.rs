@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
-use crate::contract::PinnedImage;
+use crate::contract::{PinnedImage, machine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
@@ -22,6 +22,23 @@ impl Step {
             Step::Check => "check",
         }
     }
+}
+
+/// The machine every run gets: what a provider starts, and what `/v1/limits` reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MachineSize {
+    pub vcpus: u32,
+    pub memory_gb: u32,
+    pub disk_gb: u32,
+}
+
+impl MachineSize {
+    /// F-003's fixed machine.
+    pub const SPEC: Self = Self {
+        vcpus: machine::VCPUS,
+        memory_gb: machine::MEMORY_GB,
+        disk_gb: machine::DISK_GB,
+    };
 }
 
 /// How well an adapter isolates a run. Only `Vm` (its own kernel, provider
@@ -80,6 +97,10 @@ pub trait MachineProvider: Send + Sync {
 
     fn name(&self) -> &str;
     fn isolation(&self) -> Isolation;
+    /// The machine each run gets.
+    fn machine_size(&self) -> MachineSize {
+        MachineSize::SPEC
+    }
     fn create(&self) -> impl Future<Output = Result<Self::Machine, InfrastructureError>> + Send;
     /// Destroys a machine. Safe to call twice.
     fn destroy(

@@ -30,7 +30,7 @@ pub mod machine {
 
 /// A validated string type: a pattern, a maximum length, and a schema made from both.
 macro_rules! checked_string {
-    ($(#[$doc:meta])* $name:ident, pattern: $pattern:expr, max: $max:expr $(, extra: $extra:expr)?) => {
+    ($(#[$doc:meta])* $name:ident, pattern: $pattern:expr, max: $max:expr) => {
         $(#[$doc])*
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[serde(try_from = "String", into = "String")]
@@ -52,12 +52,6 @@ macro_rules! checked_string {
                 if value.chars().count() > $max || !RE.is_match(&value) {
                     return Err(ContractError::Invalid { field: stringify!($name), value: truncate(&value) });
                 }
-                $(
-                    let extra: fn(&str) -> bool = $extra;
-                    if !extra(&value) {
-                        return Err(ContractError::Invalid { field: stringify!($name), value: truncate(&value) });
-                    }
-                )?
                 Ok(Self(value))
             }
         }
@@ -93,11 +87,15 @@ macro_rules! checked_string {
 }
 
 checked_string!(
-    /// A public https repository URL. No credentials, no other schemes.
+    /// A repository on an allowed git host, over https on port 443. No credentials,
+    /// no other hosts: `prepare` may only reach these hosts' published ranges, so any
+    /// other URL couldn't be fetched anyway, and a name that resolves to an internal
+    /// address (`*.nip.io`, …) can't get in (pen-test M3/M1 and their DNS bypass).
+    /// Allowed hosts: github.com. Adding one means adding it here and its ranges to
+    /// the AWS adapter's `prepare_egress_cidrs`.
     RepoUrl,
-    pattern: r"^https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}(?::443)?(?:/[A-Za-z0-9._~%/-]*)?$",
-    max: 500,
-    extra: is_public_host
+    pattern: r"^https://github\.com(?::443)?/[A-Za-z0-9._~%/-]+$",
+    max: 500
 );
 checked_string!(
     /// A full git object id: SHA-1 (40 hex) or SHA-256 (64 hex) repositories.
@@ -266,33 +264,6 @@ pub enum ContractError {
     Json(String),
     #[error("{0} is too large")]
     TooLarge(&'static str),
-}
-
-/// Repository URLs reach a network fetch, so they must name a public host by name:
-/// the pattern already rules out IP addresses (the last label must be letters), hosts
-/// without a dot such as `localhost`, and ports other than 443. This also rules out
-/// internal-only names. It's a second line of defence; the machine's firewall is the
-/// first (pen-test M3).
-fn is_public_host(url: &str) -> bool {
-    const INTERNAL_SUFFIXES: [&str; 8] = [
-        ".local",
-        ".localhost",
-        ".internal",
-        ".intranet",
-        ".lan",
-        ".home",
-        ".corp",
-        ".home.arpa",
-    ];
-    let host = url
-        .trim_start_matches("https://")
-        .split(['/', ':'])
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    !INTERNAL_SUFFIXES
-        .iter()
-        .any(|suffix| host.ends_with(suffix))
 }
 
 fn truncate(value: &str) -> String {

@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, Semaphore};
 use tokio::time::Instant;
 
-use crate::contract::{Job, machine};
+use crate::contract::Job;
 use crate::machines::{Isolation, MachineProvider};
 use crate::run::{RunOptions, run_once};
 use crate::store::{Inserted, RunRecord, RunStatus, Store, StoreError};
@@ -90,10 +90,11 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
     }
 
     pub fn limits(&self) -> LimitsView {
+        let size = self.provider.machine_size();
         LimitsView {
-            vcpus: machine::VCPUS,
-            memory_gb: machine::MEMORY_GB,
-            disk_gb: machine::DISK_GB,
+            vcpus: size.vcpus,
+            memory_gb: size.memory_gb,
+            disk_gb: size.disk_gb,
             time_limit_ms: self.config.run.time_limit.as_millis() as u64,
             max_cost_cents: self.provider.max_cost_cents(self.config.run.time_limit),
             max_concurrent_runs: self.config.max_concurrent_runs.max(1),

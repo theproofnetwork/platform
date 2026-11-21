@@ -1,17 +1,28 @@
 //! Starts the runner service. Configuration comes from the environment:
 //!
-//! - `RUNNER_API_KEY` (required): the platform's key.
+//! - `RUNNER_API_KEY` (required): the platform's key, at least 32 characters.
 //! - `RUNNER_DATABASE` (default `sqlite://runner.db`): the run state.
 //! - `RUNNER_ADDR` (default `127.0.0.1:8090`).
-//! - `RUNNER_PROVIDER`: only `docker` is wired up so far (AWS next). Docker needs
-//!   `RUNNER_ALLOW_UNISOLATED=1`, because it may only run trusted test verifiers,
-//!   and it is refused in release builds altogether.
 //! - `RUNNER_MAX_CONCURRENT_RUNS` (default 4).
+//! - `RUNNER_PROVIDER`:
+//!   - `aws`: one EC2 machine per run. Credentials and region come from the usual
+//!     AWS variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
+//!     - `RUNNER_AWS_INSTANCE`: `free-plan` (default for now: m7i-flex.large,
+//!       2 vCPUs, 7 GB) or `standard` (F-003's machine: m7i.xlarge, 4 vCPUs, 16 GB).
+//!     - `RUNNER_AWS_SSH_CIDR`: where the runner connects to its machines from
+//!       (default: this machine's public IPv4 address, `/32`).
+//!   - `docker`: the local Docker daemon, for development only. It needs
+//!     `RUNNER_ALLOW_UNISOLATED=1`, and release builds refuse it altogether.
 
 use std::env;
+use std::sync::Arc;
 
+use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider};
+use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::docker::DockerProvider;
+use proofexchange_runner::adapters::ssh::OpenSsh;
 use proofexchange_runner::api::router;
+use proofexchange_runner::machines::MachineProvider;
 use proofexchange_runner::service::{RunnerService, ServiceConfig};
 use proofexchange_runner::store::Store;
 
@@ -24,43 +35,74 @@ async fn main() -> Result<(), String> {
     }
     let database = env::var("RUNNER_DATABASE").unwrap_or_else(|_| "sqlite://runner.db".into());
     let addr = env::var("RUNNER_ADDR").unwrap_or_else(|_| "127.0.0.1:8090".into());
-    let provider = env::var("RUNNER_PROVIDER").unwrap_or_default();
-    let allow_unisolated = env::var("RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1");
     let max_concurrent_runs = match env::var("RUNNER_MAX_CONCURRENT_RUNS") {
         Ok(v) => v
             .parse()
             .map_err(|_| "RUNNER_MAX_CONCURRENT_RUNS must be a number".to_owned())?,
         Err(_) => 4,
     };
-
-    let store = Store::open(&database).await.map_err(|e| e.to_string())?;
     let config = ServiceConfig {
         max_concurrent_runs,
-        allow_unisolated,
+        allow_unisolated: env::var("RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1"),
         ..Default::default()
     };
-    let service = match provider.as_str() {
+    let store = Store::open(&database).await.map_err(|e| e.to_string())?;
+
+    match env::var("RUNNER_PROVIDER").unwrap_or_default().as_str() {
+        "aws" => {
+            let instance = match env::var("RUNNER_AWS_INSTANCE").as_deref() {
+                Ok("free-plan") | Err(_) => AwsInstance::FREE_PLAN,
+                Ok("standard") => AwsInstance::STANDARD,
+                Ok(other) => {
+                    return Err(format!(
+                        "RUNNER_AWS_INSTANCE {other:?} is unknown (free-plan, standard)"
+                    ));
+                }
+            };
+            let ssh_from = match env::var("RUNNER_AWS_SSH_CIDR") {
+                Ok(cidr) => cidr,
+                Err(_) => format!("{}/32", own_public_ip().await?),
+            };
+            let ec2 = SdkEc2::from_env().await;
+            let mut aws = discover_config(&ec2, ssh_from).await?;
+            aws.instance = instance;
+            let provider = AwsProvider::new(ec2, OpenSsh, aws).map_err(|e| e.to_string())?;
+            serve(provider, store, config, api_key, &addr).await
+        }
         // The Docker adapter shares the host kernel. A release build never offers it,
         // so a production binary can't run untrusted jobs on it by a config mistake.
         "docker" if !cfg!(debug_assertions) => {
-            return Err("RUNNER_PROVIDER=docker is only available in development builds".into());
+            Err("RUNNER_PROVIDER=docker is only available in development builds".into())
         }
-        "docker" => RunnerService::new(DockerProvider::new(env::temp_dir()), store, config)?,
-        other => {
-            return Err(format!(
-                "RUNNER_PROVIDER {other:?} is not supported (only \"docker\" so far; AWS is next)"
-            ));
+        "docker" => {
+            let provider = DockerProvider::new(env::temp_dir());
+            serve(provider, store, config, api_key, &addr).await
         }
-    };
-    service.start().await.map_err(|e| e.to_string())?;
+        other => Err(format!(
+            "RUNNER_PROVIDER {other:?} is not supported (\"aws\", or \"docker\" for development)"
+        )),
+    }
+}
 
-    let listener = tokio::net::TcpListener::bind(&addr)
+async fn serve<P: MachineProvider + 'static>(
+    provider: P,
+    store: Store,
+    config: ServiceConfig,
+    api_key: String,
+    addr: &str,
+) -> Result<(), String> {
+    let name = provider.name().to_owned();
+    let size = provider.machine_size();
+    let max = config.max_concurrent_runs;
+    let service = RunnerService::new(provider, store, config)?;
+    service.start().await.map_err(|e| e.to_string())?;
+    let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| format!("cannot listen on {addr}: {e}"))?;
     eprintln!(
-        "runner: listening on {addr} (provider {provider}, at most {max_concurrent_runs} runs at once)"
+        "runner: listening on {addr} (provider {name}, {size:?}, at most {max} runs at once)"
     );
-    axum::serve(listener, router(service, api_key))
+    axum::serve(listener, router(Arc::clone(&service), api_key))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

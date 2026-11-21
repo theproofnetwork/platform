@@ -22,7 +22,8 @@ use crate::docker_commands::{
     ContainerState, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
 };
 use crate::machines::{
-    InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
+    InfrastructureError, Isolation, Machine, MachineProvider, MachineSize, Step, StepOutput,
+    StepResult,
 };
 use crate::output::{self, MAX_FILE_BYTES, READ_TIMEOUT};
 
@@ -112,27 +113,49 @@ pub struct AwsConfig {
     pub image_id: String,
     pub vpc_id: String,
     pub subnet_id: String,
-    pub instance_type: String,
     pub root_device: String,
     pub ssh_user: String,
     /// Where the runner connects from; the only allowed incoming traffic.
     pub ssh_ingress_cidr: String,
     /// The git hosts' (and nothing else's) ranges, for `prepare`.
     pub prepare_egress_cidrs: Vec<String>,
-    /// Instance plus disk, per hour.
-    pub cents_per_hour: u64,
     pub boot_timeout: Duration,
-    /// A smaller machine than F-003's fixed one, for smoke tests only (e.g. on AWS's
-    /// free plan). Production leaves it `None` and gets the fixed machine.
-    pub test_machine: Option<TestMachine>,
+    /// The EC2 type and the machine it gives each run.
+    pub instance: AwsInstance,
 }
 
-/// The limits of a smaller test machine; `instance_type` must match them.
-#[derive(Clone, Copy, Debug)]
-pub struct TestMachine {
-    pub vcpus: u32,
-    pub memory_gb: u32,
-    pub disk_gb: u32,
+/// An EC2 instance type, the machine a run gets on it, and what it costs. Adding a
+/// size is adding a constant here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AwsInstance {
+    pub instance_type: &'static str,
+    /// What the verifier's containers get (memory a little below the instance's,
+    /// for the OS and Docker), and the run's own disk.
+    pub size: MachineSize,
+    /// Instance plus disk, per hour, rounded up.
+    pub cents_per_hour: u64,
+}
+
+impl AwsInstance {
+    /// F-003's fixed machine: 4 vCPUs, 16 GB, 150 GB disk. m7i.xlarge (~$0.20/h)
+    /// plus 150 GB gp3 (~$0.02/h).
+    pub const STANDARD: Self = Self {
+        instance_type: "m7i.xlarge",
+        size: MachineSize::SPEC,
+        cents_per_hour: 23,
+    };
+    /// The largest type AWS's free plan allows: 2 vCPUs, 8 GB (7 for the verifier),
+    /// 30 GB disk. m7i-flex.large (~$0.10/h) plus 30 GB gp3. Enough for proofs that
+    /// don't need much memory; used until the account has a paid plan.
+    pub const FREE_PLAN: Self = Self {
+        instance_type: "m7i-flex.large",
+        size: MachineSize {
+            vcpus: 2,
+            memory_gb: 7,
+            disk_gb: 30,
+        },
+        cents_per_hour: 11,
+    };
 }
 
 impl AwsConfig {
@@ -147,15 +170,12 @@ impl AwsConfig {
             image_id,
             vpc_id,
             subnet_id,
-            instance_type: "m7i.xlarge".into(),
             root_device: "/dev/sda1".into(),
             ssh_user: "ubuntu".into(),
             ssh_ingress_cidr,
             prepare_egress_cidrs,
-            // m7i.xlarge (~$0.20/h) plus 150 GB gp3 (~$0.02/h), rounded up.
-            cents_per_hour: 23,
             boot_timeout: Duration::from_secs(600),
-            test_machine: None,
+            instance: AwsInstance::STANDARD,
         }
     }
 }
@@ -205,7 +225,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
 
     /// The longest a machine may live: boot, the longest run, teardown.
     pub fn max_machine_life(&self) -> Duration {
-        self.config.boot_timeout + machine::TIME_LIMIT + TEARDOWN_ALLOWANCE
+        self.config.boot_timeout + PULL_TIMEOUT + machine::TIME_LIMIT + TEARDOWN_ALLOWANCE
     }
 
     fn user_data(&self, public_key: &str) -> String {
@@ -250,6 +270,10 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         Isolation::Vm
     }
 
+    fn machine_size(&self) -> MachineSize {
+        self.config.instance.size
+    }
+
     async fn create(&self) -> Result<Self::Machine, InfrastructureError> {
         let machine_id = format!("pxr-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         let (key_path, public_key) = self
@@ -291,14 +315,11 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         let spec = InstanceSpec {
             machine_id: machine_id.clone(),
             image_id: self.config.image_id.clone(),
-            instance_type: self.config.instance_type.clone(),
+            instance_type: self.config.instance.instance_type.to_owned(),
             subnet_id: self.config.subnet_id.clone(),
             security_group_ids: groups.clone(),
             root_device: self.config.root_device.clone(),
-            disk_gb: self
-                .config
-                .test_machine
-                .map_or(machine::DISK_GB, |t| t.disk_gb),
+            disk_gb: self.config.instance.size.disk_gb,
             user_data: self.user_data(&public_key),
         };
         let instance_id = match self.ec2.run_instance(&spec).await {
@@ -393,7 +414,7 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             ec2: Arc::clone(&self.ec2),
             shell: Arc::clone(&self.shell),
             prepare_egress: prepare_chunks(&self.config.prepare_egress_cidrs),
-            test_machine: self.config.test_machine,
+            size: self.config.instance.size,
             runner_logs: BTreeMap::new(),
         })
     }
@@ -448,16 +469,17 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         Ok(ids)
     }
 
-    /// The whole machine life: boot (up to `boot_timeout`), the steps (`time_limit`)
-    /// and teardown, so a run's real cost can never exceed it (pen-test L1).
+    /// The whole machine life: boot, the image pull, the steps (`time_limit`) and
+    /// teardown, so a run's real cost can never exceed it (pen-test L1, Opus M2).
     fn max_cost_cents(&self, time_limit: Duration) -> u64 {
-        self.cost_cents(time_limit + self.config.boot_timeout + TEARDOWN_ALLOWANCE)
+        self.cost_cents(self.config.boot_timeout + PULL_TIMEOUT + time_limit + TEARDOWN_ALLOWANCE)
     }
 
     /// Billed per second, with a one-minute minimum.
     fn cost_cents(&self, duration: Duration) -> u64 {
         let billed = duration.max(Duration::from_secs(60));
-        (u128::from(self.config.cents_per_hour) * billed.as_millis()).div_ceil(3_600_000) as u64
+        (u128::from(self.config.instance.cents_per_hour) * billed.as_millis()).div_ceil(3_600_000)
+            as u64
     }
 }
 
@@ -471,7 +493,7 @@ pub struct AwsMachine<E: Ec2Api, S: RemoteShell> {
     ec2: Arc<E>,
     shell: Arc<S>,
     prepare_egress: Vec<Vec<String>>,
-    test_machine: Option<TestMachine>,
+    size: MachineSize,
     runner_logs: BTreeMap<String, String>,
 }
 
@@ -489,6 +511,9 @@ fn prepare_chunks(cidrs: &[String]) -> Vec<Vec<String>> {
         .map(<[String]>::to_vec)
         .collect()
 }
+
+/// Pulling the verifier image, before `prepare`'s time limit starts.
+const PULL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Upper bound for reading results, terminating the instance and deleting its group.
 const TEARDOWN_ALLOWANCE: Duration = Duration::from_secs(20 * 60);
@@ -545,7 +570,7 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
                 .sh(
                     &format!("docker pull {}", shell_quote(image)),
                     None,
-                    Some(Duration::from_secs(1800)),
+                    Some(PULL_TIMEOUT),
                 )
                 .await?;
             if pull.exit_code != Some(0) {
@@ -593,8 +618,8 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
                 container_name: Some(&name),
                 // The VM is this run's own and destroyed afterwards (see JAIL_PERMISSIONS).
                 jail_permissions: true,
-                vcpus: self.test_machine.map(|t| t.vcpus),
-                memory_gb: self.test_machine.map(|t| t.memory_gb),
+                vcpus: Some(self.size.vcpus),
+                memory_gb: Some(self.size.memory_gb),
                 ..Default::default()
             },
         );
@@ -660,9 +685,17 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
                 .sh(&output::remote_logs_script(&dir), None, Some(READ_TIMEOUT))
                 .await?;
             let mut parts = listed.output.split('\0');
-            while let (Some(name), Some(content)) = (parts.next(), parts.next()) {
+            while let (Some(name), Some(encoded)) = (parts.next(), parts.next()) {
+                // Contents are base64, so a NUL inside a log can't fake an entry. An
+                // entry cut by the total limit doesn't decode and is dropped.
+                let Ok(content) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+                    continue;
+                };
                 if !name.is_empty() {
-                    verifier_logs.insert(format!("{}/{name}", step.as_str()), content.to_owned());
+                    verifier_logs.insert(
+                        format!("{}/{name}", step.as_str()),
+                        String::from_utf8_lossy(&content).into_owned(),
+                    );
                 }
             }
         }
