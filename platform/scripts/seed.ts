@@ -1,0 +1,473 @@
+/**
+ * Fills the database with semi-realistic fake data, for development and demos:
+ *
+ *   npm run db:seed              into an empty database
+ *   npm run db:seed -- --reset   wipes every table first
+ *
+ * Also creates the shared dev admin (`server/dev-account.ts`), signed in with
+ * its email and password when the app runs with `ENABLE_DEV_LOGIN=1`, and
+ * prints an admin API token for it. The password is `SEED_DEV_PASSWORD`, or
+ * generated and printed.
+ *
+ * Everything goes through the same server functions the API uses (accounts,
+ * challenges, the engine, submissions, verification, comments), so the data
+ * obeys every invariant real data does. Only `spreadHistory` writes directly:
+ * it moves timestamps into the past so charts and threads look lived-in.
+ * Random choices come from a fixed seed, so every run gives the same data.
+ *
+ * **When you add a feature, add a step here** that gives it data, so a fresh
+ * `db:seed` always shows the whole platform (platform/AGENTS.md).
+ *
+ * Refuses to run with NODE_ENV=production unless `--allow-production` is given.
+ */
+import 'dotenv/config';
+import { createHash, randomBytes } from 'node:crypto';
+import { eq, sql } from 'drizzle-orm';
+import { getDb, getPool } from '@/db';
+import { accounts, markets, outcomes, type Account, type Challenge, type Verifier } from '@/db/schema';
+import type { SubmissionLocator } from '@/lib/locators';
+import { unitsToMicro } from '@/lib/money';
+import { createAccount } from '@/server/accounts';
+import { createChallenge, createVerifier } from '@/server/challenges';
+import { postComment } from '@/server/comments';
+import { DEV_ACCOUNT_EMAIL, upsertDevAccount } from '@/server/dev-account';
+import { createMarket, trade } from '@/server/engine';
+import { createSubmission } from '@/server/submissions';
+import { mintToken } from '@/server/tokens';
+import { MemoryAlarms } from '@/server/verification/alarms';
+import { Budget } from '@/server/verification/budget';
+import { FakeRunner, type ScriptedOutcome } from '@/server/verification/fake-runner';
+import { settleDue } from '@/server/verification/outcome';
+import { Verification } from '@/server/verification/service';
+
+const db = getDb();
+const DAY = 86_400_000;
+const has = (flag: string) => process.argv.includes(`--${flag}`);
+
+// -- deterministic randomness --------------------------------------------------
+
+let state = 0x5eed;
+/** mulberry32: small, fast, and the same sequence every run. */
+function random(): number {
+  state = (state + 0x6d2b79f5) | 0;
+  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+}
+const between = (lo: number, hi: number) => lo + Math.floor(random() * (hi - lo + 1));
+const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+
+/** Locator fields derived from a name: stable, well-formed, and fake. */
+const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+// -- the data ------------------------------------------------------------------
+
+const PEOPLE = [
+  ['emmy', 'Emmy N.'],
+  ['sophie-g', 'Sophie Germain'],
+  ['kurt', 'Kurt G.'],
+  ['ada', 'Ada L.'],
+  ['srini', 'S. Ramanujan'],
+  ['paul-e', 'Paul E.'],
+  ['grace', 'Grace H.'],
+  ['terry-t', 'Terry T.'],
+] as const;
+const BOTS = [
+  ['prover-bot', 'Prover Bot'],
+  ['market-maker-7', 'MM-7 (agent)'],
+] as const;
+
+interface ChallengeSeed {
+  slug: string;
+  title: string;
+  description: string;
+  module: string;
+  theorem: string;
+  /** How the crowd leans: the chance a trade buys YES. */
+  yesLean: number;
+}
+
+const CHALLENGES: ChallengeSeed[] = [
+  {
+    slug: 'collatz',
+    title: 'The Collatz conjecture',
+    description:
+      'For every $n \\ge 1$, iterating $n \\mapsto n/2$ (even) and $n \\mapsto 3n+1$ (odd) eventually reaches $1$.\n\nStated in Lean as `∀ n ≥ 1, ∃ k, collatz^[k] n = 1`.',
+    module: 'Challenges.Collatz',
+    theorem: 'Challenges.Collatz.collatz',
+    yesLean: 0.25,
+  },
+  {
+    slug: 'twin-primes',
+    title: 'Infinitely many twin primes',
+    description: 'There are infinitely many primes $p$ such that $p + 2$ is also prime.',
+    module: 'Challenges.TwinPrimes',
+    theorem: 'Challenges.TwinPrimes.infinite',
+    yesLean: 0.3,
+  },
+  {
+    slug: 'erdos-straus',
+    title: 'The Erdős–Straus conjecture',
+    description:
+      'For every integer $n \\ge 2$ there are positive integers $x, y, z$ with $\\frac{4}{n} = \\frac1x + \\frac1y + \\frac1z$.',
+    module: 'Challenges.ErdosStraus',
+    theorem: 'Challenges.ErdosStraus.erdos_straus',
+    yesLean: 0.35,
+  },
+  {
+    slug: 'sqrt-two-irrational',
+    title: '√2 is irrational',
+    description:
+      'There are no integers $p, q$ with $q \\neq 0$ and $p^2 = 2q^2$. A warm-up: expect it to be proved quickly.',
+    module: 'Challenges.SqrtTwo',
+    theorem: 'Challenges.SqrtTwo.irrational_sqrt_two',
+    yesLean: 0.85,
+  },
+  {
+    slug: 'sum-of-odds',
+    title: 'The sum of the first n odd numbers is n²',
+    description: '$\\sum_{i=0}^{n-1} (2i+1) = n^2$ for every natural number $n$.',
+    module: 'Challenges.SumOfOdds',
+    theorem: 'Challenges.SumOfOdds.sum_odds',
+    yesLean: 0.9,
+  },
+  {
+    slug: 'lonely-runner-8',
+    title: 'The lonely runner conjecture for 8 runners',
+    description:
+      'Eight runners with distinct constant speeds on a unit circular track: each one is, at some time, at distance at least $1/8$ from all the others. Known up to seven runners.',
+    module: 'Challenges.LonelyRunner',
+    theorem: 'Challenges.LonelyRunner.eight',
+    yesLean: 0.45,
+  },
+  {
+    slug: 'goldbach-small',
+    title: 'Goldbach up to 10⁶',
+    description:
+      'Every even number $4 \\le n \\le 10^6$ is a sum of two primes. Decidable, but the proof has to be checked efficiently.',
+    module: 'Challenges.GoldbachSmall',
+    theorem: 'Challenges.GoldbachSmall.goldbach_le_million',
+    yesLean: 0.7,
+  },
+  {
+    slug: 'flt-three-counterexample',
+    title: 'A counterexample to Fermat for n = 3',
+    description:
+      'There are positive integers with $a^3 + b^3 = c^3$. (Euler proved there are none; this market was due and resolved NO.)',
+    module: 'Challenges.FermatThree',
+    theorem: 'Challenges.FermatThree.counterexample',
+    yesLean: 0.05,
+  },
+];
+
+const COMMENTS = [
+  'Has anyone tried formalising the known partial results first? That might be the realistic path.',
+  'I think the market is underpricing this. The Mathlib API for this area improved a lot recently.',
+  'The statement in the challenge repo looks right to me; checked it against the paper.',
+  'Selling here. A full proof by the due date seems very unlikely.',
+  'Is `Nat.find` allowed? The axiom list only mentions `propext`, `Classical.choice` and `Quot.sound`.',
+  '@prover-bot is your submission using `native_decide`? That would be rejected.',
+  'Bought YES. There is a preprint that claims a reduction to a finite computation.',
+  'The verifier rejected my first attempt for a changed statement. Careful with implicit arguments.',
+  'Interesting that the price barely moved after the rejected submission.',
+  'Wouldn’t a longer due date make more sense for this one?',
+];
+const REPLIES = [
+  'Agreed.',
+  'Not sure. The hard part is still open.',
+  'Good catch, thanks!',
+  'The leanvfy docs say it isn’t, so it would be rejected.',
+  'I’d take the other side of that at these prices.',
+];
+
+// -- steps -----------------------------------------------------------------------
+
+async function reset() {
+  await db.execute(sql`
+    truncate table
+      events, rate_limit_buckets, comment_mentions, comments, verification_evidence, verification_budget, submissions,
+      ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
+      apikey, session, account, verification, "user"
+    restart identity cascade
+  `);
+}
+
+async function seedAccounts() {
+  const people: Account[] = [];
+  for (const [handle, displayName] of PEOPLE) people.push(await createAccount({ handle, displayName }, db));
+  const bots: Account[] = [];
+  for (const [handle, displayName] of BOTS) {
+    bots.push(await createAccount({ handle, displayName, isBot: true, grantMicro: unitsToMicro(5000) }, db));
+  }
+  return { people, bots, traders: [...people, ...bots] };
+}
+
+async function seedDevAccount() {
+  const password = process.env.SEED_DEV_PASSWORD || randomBytes(9).toString('base64url');
+  const account = await upsertDevAccount(password, db);
+  const { token } = await mintToken({ account, name: 'seed', scopes: ['read', 'trade', 'admin'] });
+  return { account, password, token };
+}
+
+async function seedVerifier(admin: Account): Promise<Verifier> {
+  const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
+  return createVerifier(
+    {
+      name: 'Lean 4 + Mathlib (leanvfy)',
+      slug: 'lean',
+      description:
+        'Lean 4 with a prebuilt Mathlib, checked by leanvfy: no `sorry`, standard axioms only, statement unchanged.',
+      locator: {
+        git: { repoUrl, commit: sha1('verifier:lean'), sha256: sha256('verifier:lean') },
+        folder: 'verifiers/lean',
+        image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256('image:lean')}`,
+      },
+      createdBy: admin.id,
+    },
+    db,
+  );
+}
+
+async function seedChallenges(creators: Account[]) {
+  const out = new Map<string, { challenge: Challenge; seed: ChallengeSeed }>();
+  for (const seed of CHALLENGES) {
+    const { challenge } = await createChallenge(
+      {
+        title: seed.title,
+        description: seed.description,
+        slug: seed.slug,
+        locator: {
+          git: {
+            repoUrl: 'https://github.com/theproofnetwork/challenges',
+            commit: sha1(`challenge:${seed.slug}`),
+            sha256: sha256(`challenge:${seed.slug}`),
+          },
+          module: seed.module,
+          theorem: seed.theorem,
+        },
+        createdBy: pick(creators).id,
+      },
+      db,
+    );
+    out.set(seed.slug, { challenge, seed });
+  }
+  return out;
+}
+
+interface SeededMarket {
+  id: string;
+  slug: string;
+  challengeSlug: string;
+  yesLean: number;
+  yesId: string;
+  noId: string;
+  /** Past its due date when seeded: no trades, resolved by settleDue. */
+  due: boolean;
+}
+
+async function seedMarkets(
+  challenges: Awaited<ReturnType<typeof seedChallenges>>,
+  verifier: Verifier,
+  creators: Account[],
+) {
+  const now = Date.now();
+  const specs: Array<[slug: string, dueInDays: number]> = [
+    ['collatz', 365],
+    ['collatz', 5 * 365], // two due dates on one challenge
+    ['twin-primes', 2 * 365],
+    ['erdos-straus', 540],
+    ['sqrt-two-irrational', 30],
+    ['sum-of-odds', 14],
+    ['lonely-runner-8', 200],
+    ['goldbach-small', 60],
+    ['flt-three-counterexample', -3],
+  ];
+  const out: SeededMarket[] = [];
+  for (const [slug, days] of specs) {
+    const { challenge, seed } = challenges.get(slug)!;
+    const due = days < 0;
+    const created = await createMarket(
+      {
+        challengeId: challenge.id,
+        verifierId: verifier.id,
+        creatorId: pick(creators).id,
+        dueAt: new Date(now + days * DAY),
+        // A market already past its due date was opened before it.
+        now: due ? new Date(now + (days - 60) * DAY) : undefined,
+      },
+      db,
+    );
+    const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, created.marketId));
+    out.push({
+      id: created.marketId,
+      slug: created.slug,
+      challengeSlug: slug,
+      yesLean: seed.yesLean,
+      yesId: rows.find((o) => o.label === 'yes')!.id,
+      noId: rows.find((o) => o.label === 'no')!.id,
+      due,
+    });
+  }
+  return out;
+}
+
+async function seedTrades(open: SeededMarket[], traders: Account[]) {
+  let count = 0;
+  for (const market of open) {
+    const n = between(12, 40);
+    for (let i = 0; i < n; i++) {
+      const trader = pick(traders);
+      const outcomeId = random() < market.yesLean ? market.yesId : market.noId;
+      const shares = unitsToMicro(between(2, 40));
+      try {
+        await trade(
+          trader.id,
+          market.id,
+          outcomeId,
+          shares,
+          unitsToMicro(1000),
+          null,
+          db,
+          random() < 0.3 ? 'api' : 'web',
+        );
+        count++;
+      } catch {
+        // Out of credits, for instance: skip it, as a real trader would.
+      }
+    }
+  }
+  return count;
+}
+
+/**
+ * Submissions with every kind of verdict, decided by the real verification
+ * service against the in-memory fake runner.
+ */
+async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Account[]) {
+  const bySlug = (slug: string) => open.find((m) => m.challengeSlug === slug)!;
+  const solution = (who: string, n: number): SubmissionLocator => ({
+    git: {
+      repoUrl: `https://github.com/${who}/proofs`,
+      commit: sha1(`submission:${who}:${n}`),
+      sha256: sha256(`submission:${who}:${n}`),
+    },
+    module: 'Proofs.Main',
+  });
+  const plan: Array<[market: SeededMarket, by: Account, n: number, outcome: ScriptedOutcome | 'queued']> = [
+    [bySlug('sqrt-two-irrational'), people[3], 1, { verdict: 'rejected', reason: 'sorry' }],
+    [bySlug('sqrt-two-irrational'), people[4], 1, { verdict: 'passed', reason: 'ok' }],
+    [bySlug('sum-of-odds'), bots[0], 1, { verdict: 'passed', reason: 'ok' }],
+    [bySlug('lonely-runner-8'), people[1], 1, { verdict: 'rejected', reason: 'statement_changed' }],
+    [bySlug('lonely-runner-8'), bots[0], 2, { verdict: 'couldnt_finish', reason: 'timeout' }],
+    [bySlug('collatz'), people[5], 1, { verdict: 'rejected', reason: 'disallowed_axiom' }],
+    [bySlug('goldbach-small'), people[7], 1, 'queued'],
+  ];
+
+  const outcomesByCommit = new Map<string, ScriptedOutcome>();
+  for (const [market, by, n, outcome] of plan) {
+    if (outcome === 'queued') continue;
+    const locator = solution(by.handle, n);
+    await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
+    outcomesByCommit.set(locator.git.commit, outcome);
+  }
+  const runner = new FakeRunner((_i, job) => outcomesByCommit.get(job.submission.git.commit) ?? 'infrastructure_error');
+  const verification = new Verification({ db, runner, budget: new Budget(db, 100_000), alarms: new MemoryAlarms() });
+  for (let i = 0; i < 30; i++) {
+    const { ended, sent } = await verification.tick();
+    if (ended === 0 && sent === 0) break;
+  }
+  // Submitted after the run, so it stays in the queue for the real worker.
+  for (const [market, by, n, outcome] of plan) {
+    if (outcome === 'queued')
+      await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
+  }
+  return plan.length;
+}
+
+async function seedComments(all: SeededMarket[], traders: Account[]) {
+  let count = 0;
+  for (const market of all) {
+    const n = market.due ? 2 : between(2, 6);
+    for (let i = 0; i < n; i++) {
+      const top = await postComment({ marketId: market.id, accountId: pick(traders).id, body: pick(COMMENTS) }, db);
+      count++;
+      if (random() < 0.5) {
+        await postComment(
+          { marketId: market.id, accountId: pick(traders).id, body: pick(REPLIES), parentId: top.id },
+          db,
+        );
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
+/**
+ * Spreads orders and comments over the last six weeks, keeping their order,
+ * and moves each market's opening before its first order. Seed-only: real
+ * timestamps are never rewritten.
+ */
+async function spreadHistory() {
+  await db.execute(sql`
+    with ranked as (
+      select id, row_number() over (order by created_at, id) as rn, count(*) over () as n from orders
+    )
+    update orders o set created_at = now() - interval '42 days' * (1 - ranked.rn::float / ranked.n)
+    from ranked where o.id = ranked.id
+  `);
+  await db.execute(sql`
+    with ranked as (
+      select id, row_number() over (order by created_at, id) as rn, count(*) over () as n from comments
+    )
+    update comments c set created_at = now() - interval '40 days' * (1 - ranked.rn::float / ranked.n)
+    from ranked where c.id = ranked.id
+  `);
+  await db.execute(sql`
+    update markets m set
+      created_at = least(
+        m.created_at,
+        coalesce((select min(o.created_at) from orders o where o.market_id = m.id) - interval '6 hours', m.due_at - interval '60 days')
+      ),
+      last_trade_at = (select max(o.created_at) from orders o where o.market_id = m.id)
+  `);
+}
+
+// -- main ------------------------------------------------------------------------
+
+async function main() {
+  if (process.env.NODE_ENV === 'production' && !has('allow-production')) {
+    throw new Error('NODE_ENV is production: pass --allow-production to seed this database anyway');
+  }
+  if (has('reset')) await reset();
+  const [existing] = await db.select({ n: sql<number>`count(*)::int` }).from(accounts);
+  if (existing.n > 0) throw new Error('the database already has accounts: run with --reset to wipe it first');
+
+  const dev = await seedDevAccount();
+  const { people, bots, traders } = await seedAccounts();
+  const verifier = await seedVerifier(dev.account);
+  const challenges = await seedChallenges([...people, dev.account]);
+  const all = await seedMarkets(challenges, verifier, people);
+  const open = all.filter((m) => !m.due);
+  const trades = await seedTrades(open, traders);
+  const submissions = await seedSubmissions(open, people, bots);
+  const comments = await seedComments(all, traders);
+  const resolvedNo = await settleDue(null, db);
+  await spreadHistory();
+
+  const resolved = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(markets)
+    .where(eq(markets.status, 'resolved'));
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved[0].n} resolved, ${resolvedNo.length} of them NO), ${trades} trades, ${submissions} submissions, ${comments} comments
+dev admin: ${DEV_ACCOUNT_EMAIL} / ${dev.password}   (web sign-in needs ENABLE_DEV_LOGIN=1)
+admin API token: ${dev.token}`);
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(() => getPool().end());

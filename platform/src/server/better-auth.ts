@@ -12,7 +12,9 @@ import { ensureAccountForUser } from './accounts';
  * as in acceptodds. It owns identity: users, sessions and API keys. It does
  * **not** own traders: `accounts` is ours, one row per Better Auth `user`.
  *
- * People sign in with GitHub (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`).
+ * People sign in with GitHub (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`), or,
+ * with `ENABLE_DEV_LOGIN=1`, as the shared dev admin with a password
+ * (`dev-account.ts`).
  * Agents use API keys, which a signed-in person mints at `POST /api/v1/me/tokens`.
  *
  * Nothing outside `server/auth.ts` should ask this module who a request is.
@@ -56,7 +58,8 @@ export function createAuth(database: Database) {
     trustedOrigins: [new URL(baseURL()).origin],
     database: drizzleAdapter(database, { provider: 'pg', schema: authSchema }),
     socialProviders: github(),
-    emailAndPassword: { enabled: false },
+    // Password sign-in only for the shared dev account (`dev-account.ts`), never sign-up.
+    emailAndPassword: { enabled: process.env.ENABLE_DEV_LOGIN === '1', disableSignUp: true },
     user: { changeEmail: { enabled: false } },
     databaseHooks: {
       user: {

@@ -16,7 +16,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "token:mint": "tsx scripts/mint-token.ts",
-    "verification": "tsx src/server/verification/main.ts"
+    "verification": "tsx src/server/verification/main.ts",
+    "db:seed": "tsx scripts/seed.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",

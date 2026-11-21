@@ -7,25 +7,29 @@ When in doubt, look at how acceptodds does it.
 ## Commands
 
 ```sh
-docker compose -f docker-compose.dev.yml up -d --wait   # Postgres on 127.0.0.1:55442 (+ qedmarket_test)
+docker compose -f docker-compose.dev.yml up -d --wait   # Postgres on 127.0.0.1:55442 (+ proofexchange_test)
 cp .env.example .env                                     # then set BETTER_AUTH_SECRET
 npm run db:migrate
-npm run dev
+npm run db:seed -- --reset                               # fake data and the dev admin (prints its password and a token)
+ENABLE_DEV_LOGIN=1 npm run dev                           # sign in at /sign-in as dev@proofexchange.test
 npm run lint && npm run typecheck && npm test            # unit tests
 npm run test:integration                                 # against TEST_DATABASE_URL
 npm run db:generate                                      # after changing src/db/schema.ts
 npm run token:mint -- --handle my-agent                  # an API token for a bot account
-docker build -t qedmarket-resolver-test-prime resolvers/test-prime   # the toy resolver the tests use
-npm run runner                                           # a local runner (APP_URL, RUNNER_TOKEN)
+npm run verification                                     # the F-005 worker, against a runner at RUNNER_URL (../runner)
 ```
 
-The end-to-end path, with a toy resolver instead of Lean:
+## Seed data
 
-1. Set `ENABLE_TEST_RESOLVERS=1` and `RUNNER_TOKENS=local:dev-runner-token`.
-2. Start the app.
-3. Start the runner with `RUNNER_TOKEN=dev-runner-token`.
-4. Open a market on a `test-prime` problem through the API.
-5. Submit a divisor and watch the runner resolve it.
+`scripts/seed.ts` fills a database with semi-realistic fake data: traders and agents, challenges, markets with trades,
+submissions with every verdict (decided by the real verification service against the fake runner), evidence and
+comments. It goes through the same server functions as the API, so the data obeys every invariant below.
+
+**When you add a feature, extend the seed** with a step that gives the feature data, so a fresh `db:seed` always shows
+the whole platform.
+
+The shared dev admin (`src/server/dev-account.ts`) signs in with a password, and only when `ENABLE_DEV_LOGIN=1`.
+Never set that once there are real users.
 
 ## Invariants
 

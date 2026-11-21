@@ -9,17 +9,20 @@ export type OutcomeLabel = 'yes' | 'no';
 export interface MarketJson {
   id: string;
   slug: string;
-  status: 'pending' | 'open' | 'resolved' | 'void';
-  problem: { id: string; slug: string; title: string; description: string | null; resolver: string; status: string };
+  /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
+  status: 'open' | 'closed' | 'resolved';
+  challenge: { id: string; slug: string; title: string; description: string | null; sourceUrl: string | null };
+  verifier: { id: string; slug: string; name: string };
+  dueAt: string;
   b: number;
-  fundedMicro: string;
+  collateralMicro: string;
   outcomes: { id: string; label: OutcomeLabel; sharesMicro: string; price: number }[];
   volumeMicro: string;
   orderCount: number;
   lastTradeAt: string | null;
   resolvedOutcome: OutcomeLabel | null;
-  resolvedSubmissionId: string | null;
   resolvedAt: string | null;
+  solution: { submissionId: string; handle: string } | null;
   createdAt: string;
 }
 
