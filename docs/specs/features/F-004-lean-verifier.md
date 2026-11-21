@@ -9,7 +9,7 @@ The platform is trusted to run exactly the verifier code. However submissions ar
 not trusted and shouldn't interfer with the verification.
 
 Our thread model matches the one specified in https://github.com/theproofnetwork/leanvfy.
-One difference: in leanvfy the prover pays for the run, so denial of service is out of scope. Here the platform pays, so using up CPU, memory or disk is in scope. The runner's limits and budget bound it ([F-003](F-003-runner.md)).
+One difference: in leanvfy the prover pays for the run, so denial of service is out of scope. Here the platform pays, so using up CPU, memory or disk is in scope. The runner's limits ([F-003](F-003-runner.md)) and the platform's budget ([F-005](F-005-verification.md)) bound it.
 
 This file describes one platform provided verifier, the Lean verifier.
 There us a seperate feature file describing how the runner system works.
@@ -22,13 +22,12 @@ Basically we want to port the https://github.com/theproofnetwork/leanvfy code
 We no longer want to run on github actions or provide attestations but keep the same
 thread model and verification logic.
 
-The lean verifier should be its own github repo to match how this platform handles
-verification locators.
+The Lean verifier lives in this repository, in `verifiers/lean/`, because we change leanvfy for it (the contract, the prebuilt Mathlib, the classification below). It stays a separate component: its own folder and image, and the runner treats it like any other verifier. Its verifier locator is this repository's commit, the folder `verifiers/lean`, and the digest of the image built from it ([platform.md](../platform.md#core-concepts)).
 
 The allowed axioms are `propext`, `Classical.choice` and `Quot.sound`, as in leanvfy. This is the "allowed list" in [F-003](F-003-runner.md) AC1.
 
 ### Interface
-The verifier follows the verifier contract in [F-003](F-003-runner.md#verifier-contract). The interface takes over leanvfy's inputs: repository, commit and module for both challenge and solution, plus the theorem name from the challenge locator.
+The verifier follows the verifier contract in [F-003](F-003-runner.md#verifier-contract). The interface takes over leanvfy's inputs: repository, commit and module for both challenge and solution, plus the theorem name from the challenge locator. `prepare` writes the content hashes of the fetched challenge and submission to `/out/sources.json`, computed like leanvfy's tree digest.
 
 ### What challenges and submissions must look like
 As in leanvfy (see its README, "Usage"):
@@ -70,3 +69,4 @@ The image contains that Mathlib release prebuilt, compiled from source while the
 - **F-004-AC5:** A correct proof that one kernel declines ends as `couldnt_finish` (`kernel_unsupported`), not as `rejected`.
 - **F-004-AC6:** A submission with a different Mathlib release than the verifier's is rejected with `mathlib_mismatch`.
 - **F-004-AC7:** A Mathlib-heavy test case finishes within the runner's limits, thanks to the prebuilt Mathlib.
+- **F-004-AC8:** `/out/sources.json` holds the same hashes that leanvfy's tree digest computes for the challenge and the submission.

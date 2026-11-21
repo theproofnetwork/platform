@@ -25,7 +25,8 @@ submission locator
 
 verifier locator
 \- git commit
-\- container image digest (the image built from that commit; this is what the runner runs)
+\- folder in that repository (e.g. verifiers/lean)
+\- container image digest (the image built from that folder at that commit; this is what the runner runs)
 
 user
 \- pseudonym
@@ -55,6 +56,11 @@ Solved markets should also remember the solution and who submitted it.
 Markets are priced by an LMSR market maker, not an order book, so every market can be traded from the start. The person who creates a market pays its collateral: the market maker's maximum loss (`b · ln 2` for a YES/NO market). For now the collateral is the same fixed amount for every market, and `b` never changes after creation. When the market resolves, whatever the market maker has left after paying the winning shares goes back to the creator.
 
 A market with the verifier can have different due dates.
+
+Verification has three separate parts, each replaceable on its own:
+- **Verifiers** judge one submission against one challenge. Each is a container image built from its own folder (e.g. `verifiers/lean/` in this repository), pinned per market forever ([F-004](features/F-004-lean-verifier.md) is the Lean verifier).
+- **The runner** has one task: run a verifier on a submission in a throwaway machine and report what happened ([F-003](features/F-003-runner.md)). It is a separate service with its own API and knows nothing about markets.
+- **The platform** decides when and how often to run, pays for it, and turns results into market outcomes ([F-005](features/F-005-verification.md)).
 
 
 ## Main user journeys

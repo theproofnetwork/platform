@@ -1,41 +1,44 @@
-# F-003: Runner (proof verification)
+# F-003: Runner
 
 ## Purpose
-The runner decides whether a submission proves a market's theorem. It runs the market's fixed verifier on the submission in an isolated machine that is thrown away afterwards, and returns a verdict with evidence anyone can check again. It knows nothing about trading. The verification service settles markets through the API, like any other client ([platform.md](../platform.md#core-concepts)).
+The runner has one task: run a verifier on a submission in an isolated machine that is thrown away afterwards, and report what happened. It knows nothing about markets, budgets, queues of submissions or retries; the platform decides when to run what ([F-005](F-005-verification.md)). It is a separate service with its own API, so it can be built, deployed and secured on its own ([platform.md](../platform.md#core-concepts)).
 
 ## How it works
-- **Input:**
-  - the challenge locator
-  - the submission locator
-  - the verifier locator ([platform.md](../platform.md#core-concepts)): the runner runs its container image, pinned by its digest
-- **Before running:** the content behind each locator is checked against its stored hash. A mismatch is reported as tampered, and nothing runs.
-- **Running:**
-  - Every run gets a fresh machine with 4 vCPU, 16 GB RAM and 150 GB disk, and a 6-hour time limit. The machine is destroyed afterwards.
-  - The verifier runs in two steps:
-    - `prepare` fetches sources and dependencies, with network access to git hosts only.
-    - `check` runs without any network.
-- **Tiers:** later we will extend to more ressource intense tiers. For now we only consider some small job like 4vCPU, 16GB RAM and 6h
-- **Verdict:**
-  - **passed**
-  - **rejected**, with a reason: statement mismatch, disallowed axiom, kernel rejection, …
-  - **couldn't finish**, with a reason: timeout, out of memory, unsupported feature
-- **Failures on our side** (a machine doesn't start, the connection drops) are retried automatically, up to 3 times. They are never reported as the prover's verdict.
-- **A pass needs two runs that agree,** on two different machines. If they disagree, the result is "couldn't finish", and an alarm goes to the operators. 
-- **The same locators give the same verdict.** A "passed" or "rejected" verdict is reused instead of running again. "Couldn't finish" isn't reused, so the same submission can be tried again.
-- **Evidence:** every verdict is published at a permanent URL, with:
-  - the verdict and its reason
-  - every checker's log
-  - the hashes of what was checked
-  - the command that repeats the check locally (`docker run <image>@<digest> …`)
-- **Queue and budget:**
-  - Runs start in order of submission.
-  - A monthly budget caps what runs cost. When it's used up, runs wait in the queue instead of failing.
+
+### API
+- Only the platform may call it; every request carries the platform's key.
+- **`POST /v1/runs`** with a job: the challenge, submission and verifier locators. Answers with the run's id.
+  - Requests carry an idempotency key. The same key returns the same run instead of starting a second one.
+- **`GET /v1/runs/{id}`** answers with the run's status and, once finished, its result:
+  - `waiting`: accepted, waiting for a free machine
+  - `running`
+  - `finished`: the result is there
+  - `infrastructure_error`: a failure on our side (a machine didn't start, a connection dropped). This is never a verdict; the platform decides whether to try again.
+- **`GET /v1/limits`** answers with the fixed machine, the time limit and the most one run can cost (`maxCostCents`), so the platform can reserve budget before a run.
+- The job, the result and `verdict.json` are described by published JSON Schemas, the API by an OpenAPI description. Requests that don't match are refused with a stable error code.
+
+### Running
+- Every run gets a fresh machine with 4 vCPU, 16 GB RAM and 150 GB disk, and a 6-hour time limit. The machine is destroyed afterwards. Machines left over after a crash are found and destroyed.
+- At most a configured number of runs happen at once. Further runs wait, in the order they arrived.
+- The verifier runs in two steps:
+  - `prepare` fetches sources and dependencies, with network access to git hosts only.
+  - `check` runs without any network.
+- **Tamper check:** after `prepare`, the content the verifier fetched must match the hashes in the challenge and submission locators. If it doesn't, `check` doesn't run, and the result is `couldnt_finish` with the reason `tampered`. The verifier image itself is pinned by its digest.
+
+### Result
+- **Verdict:** `passed`, `rejected` or `couldnt_finish`, with a reason and a message.
+- **The runner's own rules:**
+  - A missing or invalid `verdict.json`, or a crash, gives `couldnt_finish` with the reason `verifier_error`, never `rejected`.
+  - Exceeding the time or memory limit gives `couldnt_finish` with the reason `timeout` or `out_of_memory`.
+- **Evidence:** every checker's log, the hashes of what was checked, the tool versions, the machine's id, the duration, and the command that repeats the check locally (`docker run <image>@<digest> …`).
+- **Cost:** what the run actually cost (`costCents`), from the machine's price and the duration. Also reported for `infrastructure_error`, as far as a machine ran.
 
 ## Verifier contract
 Every verifier is a container image that follows this contract. The runner relies on nothing else, so any verifier that follows it can be plugged in ([F-004](F-004-lean-verifier.md) is the first).
 - **`prepare`:**
   - Reads `/in/job.json`, which holds the challenge and submission locators.
   - Fetches everything it needs into `/work`.
+  - Writes `/out/sources.json`: the sha256 of the challenge's and the submission's content as fetched (`{"challenge": "…", "submission": "…"}`), computed like the locators' hashes.
   - Network access is limited to git hosts.
 - **`check`:**
   - Runs without network, reading only `/work`.
@@ -47,9 +50,7 @@ Every verifier is a container image that follows this contract. The runner relie
   - `message`: a readable explanation
   - `hashes`: the hashes of what was checked
   - `versions`: the tool versions that judged it
-- **The runner's own rules:**
-  - A missing or invalid `verdict.json`, or a crash, counts as `couldnt_finish` with the reason `verifier_error`, never as `rejected`.
-  - Time and memory limits are enforced by the runner, not by the verifier.
+- Time and memory limits are enforced by the runner, not by the verifier.
 
 ## Acceptance criteria
 - **F-003-AC1:** A known-correct proof passes. Each of these known-wrong proofs is rejected with its reason:
@@ -59,14 +60,19 @@ Every verifier is a container image that follows this contract. The runner relie
   - one that redefines a definition of the challenge
 - **F-003-AC2:** Every case in the attack test suite is rejected. The suite lives in the repository, and every newly found attack is added to it before it's fixed.
 - **F-003-AC3:** A submission whose build tries to reach the network, the platform or other runs fails to do so. This is tested with a hostile test repository.
-- **F-003-AC4:** A run that exceeds the time or memory limit ends as "couldn't finish" with the reason `timeout` or `out_of_memory`.
-- **F-003-AC5:** A simulated machine failure is retried automatically, and no verdict is reported until a run completes.
-- **F-003-AC6:** A pass is only reported after two runs on different machines both pass. When the second run is made to disagree, the result is "couldn't finish", and an alarm is raised.
-- **F-003-AC7:** Running the published re-run command gives the same verdict.
-- **F-003-AC8:** Submitting the same locators again returns a stored "passed" or "rejected" verdict without starting a run. After "couldn't finish", it starts a new run.
-- **F-003-AC9:** A locator whose content no longer matches its hash is reported as tampered, and no run starts.
-- **F-003-AC10:** When the monthly budget is used up, new runs wait in the queue and start once budget is available again.
-- **F-003-AC11:** After a run, its machine no longer exists.
-- **F-003-AC12:** A test verifier that crashes, or writes no or invalid `verdict.json`, gives `couldnt_finish` with the reason `verifier_error`.
+- **F-003-AC4:** A run that exceeds the time or memory limit ends as `couldnt_finish` with the reason `timeout` or `out_of_memory`.
+- **F-003-AC5:** A simulated machine failure gives the status `infrastructure_error` and no verdict.
+- **F-003-AC6:** Running the result's re-run command gives the same verdict.
+- **F-003-AC7:** When the fetched content doesn't match a locator's hash, `check` doesn't run, and the result is `couldnt_finish` with the reason `tampered`.
+- **F-003-AC8:** After a run, its machine no longer exists. A machine left over from a crash is destroyed.
+- **F-003-AC9:** A test verifier that crashes, or writes no or invalid `verdict.json`, gives `couldnt_finish` with the reason `verifier_error`.
+- **F-003-AC10:** Two requests with the same idempotency key start one run.
+- **F-003-AC11:** A request without the platform's key, or one that doesn't match the published schema, is refused with a stable error code, and nothing runs.
+- **F-003-AC12:** With the limit at N runs at once, run N+1 waits until one finishes, and waiting runs start in the order they arrived.
+- **F-003-AC13:** The published JSON Schemas and the OpenAPI description match what the API accepts and returns.
+- **F-003-AC14:** A finished run reports its cost, and it's never more than the `maxCostCents` that `GET /v1/limits` announces.
 
-
+## Out of scope
+- Deciding when and how often to run: queue of submissions, budget, reusing verdicts, the two-run rule, retries, publishing evidence ([F-005](F-005-verification.md)).
+- Choosing a machine size (tiers). For now every run gets the same machine.
+- Accepting a verification the prover ran themselves on GitHub.
