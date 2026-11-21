@@ -125,6 +125,29 @@ describe('HttpRunnerClient', () => {
     await expect(client.limits()).rejects.toBeInstanceOf(RunnerUnavailableError);
   });
 
+  it.each([
+    [405, 'method_not_allowed'],
+    [413, 'payload_too_large'],
+    [422, 'invalid_job'],
+  ] as const)("reads the runner's error code from a %i answer (%s): refused, not retried", async (status, code) => {
+    const { client } = await serve(() => ({
+      status,
+      body: JSON.stringify({ error: { code, message: 'nope' } }),
+    }));
+    const error = await client.limits().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RunnerRefusedError);
+    expect((error as RunnerRefusedError).code).toBe(code);
+    expect((error as RunnerRefusedError).status).toBe(status);
+    expect((error as Error).message).toContain(`${code}: nope`);
+  });
+
+  it('keeps a refusal without the published error shape, with no code', async () => {
+    const { client } = await serve(() => ({ status: 400, body: 'bad request' }));
+    const error = await client.limits().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RunnerRefusedError);
+    expect((error as RunnerRefusedError).code).toBeNull();
+  });
+
   it("treats an answer that doesn't match the API as unavailable, never as a verdict", async () => {
     const { client } = await serve(() => ({
       status: 200,

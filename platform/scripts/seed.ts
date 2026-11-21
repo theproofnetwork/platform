@@ -87,6 +87,11 @@ interface ChallengeSeed {
   theorem: string;
   /** How the crowd leans: the chance a trade buys YES. */
   yesLean: number;
+  /**
+   * A real repository and commit, so the market page can show the statement's
+   * Lean source. Without it, a placeholder commit that doesn't exist.
+   */
+  git?: { repoUrl: string; commit: string };
 }
 
 const CHALLENGES: ChallengeSeed[] = [
@@ -121,9 +126,13 @@ const CHALLENGES: ChallengeSeed[] = [
     title: '√2 is irrational',
     description:
       'There are no integers $p, q$ with $q \\neq 0$ and $p^2 = 2q^2$. A warm-up: expect it to be proved quickly.',
-    module: 'Challenges.SqrtTwo',
-    theorem: 'Challenges.SqrtTwo.irrational_sqrt_two',
+    module: 'Mathlib.NumberTheory.Real.Irrational',
+    theorem: 'irrational_sqrt_two',
     yesLean: 0.85,
+    git: {
+      repoUrl: 'https://github.com/leanprover-community/mathlib4',
+      commit: 'a495318fed6482b3c90df686de5131b46a70fd5b',
+    },
   },
   {
     slug: 'sum-of-odds',
@@ -242,8 +251,8 @@ async function seedChallenges(creators: Account[]) {
         slug: seed.slug,
         locator: {
           git: {
-            repoUrl: 'https://github.com/theproofnetwork/challenges',
-            commit: sha1(`challenge:${seed.slug}`),
+            repoUrl: seed.git?.repoUrl ?? 'https://github.com/theproofnetwork/challenges',
+            commit: seed.git?.commit ?? sha1(`challenge:${seed.slug}`),
             sha256: sha256(`challenge:${seed.slug}`),
           },
           module: seed.module,

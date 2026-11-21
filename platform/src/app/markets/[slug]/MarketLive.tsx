@@ -6,8 +6,10 @@ import { yesHistory, type FillJson, type MarketJson, type PositionJson } from '@
 import { OUTCOME } from '@/components/outcome';
 import { Panel, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
+import type { Statement as StatementJson } from '@/lib/statement';
 import { Comments, type CommentListJson } from './Comments';
 import { Positions } from './Positions';
+import { Statement } from './Statement';
 import { TapeTable } from './TapeTable';
 import { TradeBox } from './TradeBox';
 
@@ -17,6 +19,8 @@ export interface Initial {
   fills: FillJson[];
   /** The discussion's first page. */
   comments: CommentListJson;
+  /** The theorem's Lean source at the pinned commit, when it could be fetched. */
+  statement: StatementJson | null;
   viewer: { signedIn: boolean; handle: string | null; balanceMicro: string | null; positions: PositionJson[] };
 }
 
@@ -111,6 +115,7 @@ export function MarketLive({ initial }: { initial: Initial }) {
           {market.challenge.description}
         </div>
       )}
+      {initial.statement && <Statement statement={initial.statement} />}
 
       <div className="my-7 flex flex-wrap justify-center gap-x-9 gap-y-2 text-[22px]">
         {market.outcomes.map((o) => (

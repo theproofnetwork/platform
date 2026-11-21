@@ -6,7 +6,8 @@
 import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
-import { RunnerLimits, RunView } from '@/lib/runner';
+import { GitCommit, LeanName, SubmissionLocator } from '@/lib/locators';
+import { RUNNER_ERROR_CODES, RunnerLimits, RunView } from '@/lib/runner';
 import { InvalidJobError, parseJob } from '@/server/verification/job';
 import platformJobSchema from '@/server/verification/job.schema.json';
 import { FakeRunner } from '../fake-runner';
@@ -50,6 +51,11 @@ describe('the runner API contract', () => {
     expect(platformJobSchema).toEqual(runnerSchema('job'));
   });
 
+  it('the platform knows exactly the runner’s published error codes', () => {
+    const schema = runnerSchema('error') as { $defs: { ErrorCode: { enum: string[] } } };
+    expect([...RUNNER_ERROR_CODES].sort()).toEqual([...schema.$defs.ErrorCode.enum].sort());
+  });
+
   it('the fake runner answers like the published API: running, finished, infrastructure_error', async () => {
     const runner = new FakeRunner((i) => (i === 0 ? { verdict: 'passed' } : 'infrastructure_error'), {
       autoFinish: false,
@@ -89,6 +95,27 @@ describe('F-005-AC8: parseJob', () => {
       'a short commit id',
       (j) => ({ ...j, submission: { ...j.submission, git: { ...j.submission.git, commit: 'abc123' } } }),
     ],
+    [
+      'a repository outside GitHub',
+      (j) => ({
+        ...j,
+        submission: { ...j.submission, git: { ...j.submission.git, repoUrl: 'https://gitlab.com/x/y' } },
+      }),
+    ],
+    [
+      'a GitHub lookalike host',
+      (j) => ({
+        ...j,
+        submission: {
+          ...j.submission,
+          git: { ...j.submission.git, repoUrl: 'https://github.com.127.0.0.1.nip.io/x/y' },
+        },
+      }),
+    ],
+    [
+      'a non-ASCII theorem name (Cyrillic і)',
+      (j) => ({ ...j, challenge: { ...j.challenge, theorem: 'Challenge.ma\u0456n' } }),
+    ],
     ['not an object at all', () => 'job'],
   ];
 
@@ -98,5 +125,39 @@ describe('F-005-AC8: parseJob', () => {
 
   it('F-005-AC8 accepts a job that matches the schema', () => {
     expect(parseJob(job())).toEqual(job());
+  });
+});
+
+/**
+ * The same rules in the API's own validation (`lib/locators.ts`), so a user
+ * sees the error when they submit, not as `invalid_job` from the runner later.
+ */
+describe('F-005-AC8: locators refuse what the runner would', () => {
+  const git = { repoUrl: 'https://github.com/example/solution', commit: hex('b', 40), sha256: hex('2', 64) };
+
+  it.each([
+    'https://gitlab.com/example/solution',
+    'https://github.com.127.0.0.1.nip.io/example/solution',
+    'https://github.com:8443/example/solution',
+    'http://github.com/example/solution',
+  ])('refuses the repository %s', (repoUrl) => {
+    const parsed = GitCommit.safeParse({ ...git, repoUrl });
+    expect(parsed.success).toBe(false);
+  });
+
+  it('accepts a GitHub repository, with or without :443', () => {
+    expect(GitCommit.safeParse(git).success).toBe(true);
+    expect(GitCommit.safeParse({ ...git, repoUrl: 'https://github.com:443/example/solution' }).success).toBe(true);
+  });
+
+  it.each(['Solution.ma\u0456n', 'Lösung', 'α'])('refuses the non-ASCII Lean name %s', (name) => {
+    expect(LeanName.safeParse(name).success).toBe(false);
+    expect(SubmissionLocator.safeParse({ git, module: name }).success).toBe(false);
+  });
+
+  it("accepts ASCII Lean names with ', ! and ?", () => {
+    for (const name of ['Solution', 'Mathlib.Data.Nat.Basic', "foo'", 'bar!', 'baz?', '_x.y_1']) {
+      expect(LeanName.safeParse(name).success, name).toBe(true);
+    }
   });
 });

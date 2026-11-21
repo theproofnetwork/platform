@@ -98,7 +98,10 @@ export const Challenge = z
     title: z.string(),
     description: z.string().nullable().meta({ description: 'Markdown with TeX math. Never decides anything.' }),
     locator: ChallengeLocator,
-    sourceUrl: z.string().nullable().meta({ description: 'A link to the module’s source, for GitHub and GitLab.' }),
+    sourceUrl: z
+      .string()
+      .nullable()
+      .meta({ description: 'A link to the module’s source on GitHub, at the pinned commit.' }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Challenge' });
