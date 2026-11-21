@@ -1,0 +1,108 @@
+//! The exact `docker run` invocations for the two verifier steps. Shared by the
+//! Docker-based adapters and the published re-run command, so the command a
+//! person runs locally is the command the runner ran (F-003).
+
+use crate::contract::{Job, machine};
+use crate::machines::Step;
+
+pub struct StepDirs<'a> {
+    pub in_dir: &'a str,
+    pub work_dir: &'a str,
+    pub out_dir: &'a str,
+}
+
+#[derive(Default)]
+pub struct DockerRunOptions<'a> {
+    /// Name the container, so it can be inspected (out of memory?) and removed.
+    pub container_name: Option<&'a str>,
+    /// `--rm`: remove the container when it exits.
+    pub remove: bool,
+    /// `uid:gid`, so files in the mounted folders belong to the caller (local adapter).
+    pub user: Option<&'a str>,
+    /// Memory limit in GB; lower than the fixed machine only in tests.
+    pub memory_gb: Option<u32>,
+}
+
+/// Arguments after `docker`. Always passed as an argument list, never through a shell.
+pub fn docker_run_args(
+    step: Step,
+    image: &str,
+    dirs: &StepDirs<'_>,
+    options: &DockerRunOptions<'_>,
+) -> Vec<String> {
+    let mut args = vec!["run".to_owned()];
+    if options.remove {
+        args.push("--rm".into());
+    }
+    if let Some(name) = options.container_name {
+        args.extend(["--name".into(), name.to_owned()]);
+    }
+    if let Some(user) = options.user {
+        args.extend(["--user".into(), user.to_owned()]);
+    }
+    let memory = format!("{}g", options.memory_gb.unwrap_or(machine::MEMORY_GB));
+    args.extend([
+        "--cpus".into(),
+        machine::VCPUS.to_string(),
+        "--memory".into(),
+        memory.clone(),
+        "--memory-swap".into(),
+        memory,
+    ]);
+    match step {
+        Step::Prepare => args.extend([
+            "-v".into(),
+            format!("{}:/in:ro", dirs.in_dir),
+            "-v".into(),
+            format!("{}:/work", dirs.work_dir),
+            "-v".into(),
+            format!("{}:/out", dirs.out_dir),
+        ]),
+        Step::Check => args.extend([
+            "--network".into(),
+            "none".into(),
+            "-v".into(),
+            format!("{}:/work:ro", dirs.work_dir),
+            "-v".into(),
+            format!("{}:/out", dirs.out_dir),
+        ]),
+    }
+    args.extend([image.to_owned(), step.as_str().to_owned()]);
+    args
+}
+
+const HEREDOC: &str = "PROOFEXCHANGE_JOB";
+
+/// A shell script that repeats a run on any machine with Docker.
+///
+/// The job JSON is a single line and the heredoc delimiter is quoted, so the
+/// shell expands nothing in it; the image and the paths are validated or
+/// fixed. Locally, `prepare` uses Docker's normal network; only the runner's
+/// machines restrict it to git hosts.
+pub fn rerun_script(job: &Job) -> String {
+    let dirs = StepDirs {
+        in_dir: "\"$PWD/in\"",
+        work_dir: "\"$PWD/work\"",
+        out_dir: "\"$PWD/out\"",
+    };
+    let options = DockerRunOptions {
+        remove: true,
+        ..Default::default()
+    };
+    let line = |step| {
+        format!(
+            "docker {}",
+            docker_run_args(step, job.verifier.image.as_str(), &dirs, &options).join(" ")
+        )
+    };
+    [
+        "mkdir -p in work out".to_owned(),
+        format!("cat > in/job.json <<'{HEREDOC}'"),
+        job.job_file_json(),
+        HEREDOC.to_owned(),
+        line(Step::Prepare),
+        line(Step::Check),
+        "cat out/verdict.json".to_owned(),
+    ]
+    .join("\n")
+}

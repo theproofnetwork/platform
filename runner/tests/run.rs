@@ -1,0 +1,176 @@
+//! F-003 "Running" and the runner's own rules, with the scripted fake provider.
+
+mod common;
+
+use common::{job, pinned, verdict};
+use proofexchange_runner::adapters::fake::{FakeBehavior, FakeProvider};
+use proofexchange_runner::contract::{Verdict, VerdictFile};
+use proofexchange_runner::machines::{MachineProvider, Step};
+use proofexchange_runner::run::{RunOptions, RunResult, run_once};
+use proptest::prelude::*;
+
+async fn run(behavior: FakeBehavior) -> (RunResult, FakeProvider) {
+    let provider = FakeProvider::always(behavior);
+    let result = run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .expect("no infrastructure failure");
+    (result, provider)
+}
+
+fn assert_outcome(result: &RunResult, verdict: Verdict, reason: &str) {
+    assert_eq!(
+        (result.verdict, result.reason.as_str()),
+        (verdict, reason),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn f003_running_prepare_then_check_on_one_machine_with_the_job_as_input() {
+    let (result, provider) = run(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok"))).await;
+    assert_outcome(&result, Verdict::Passed, "ok");
+    let calls = provider.calls();
+    assert_eq!(
+        calls.iter().map(|c| c.step).collect::<Vec<_>>(),
+        vec![Step::Prepare, Step::Check]
+    );
+    assert!(calls.iter().all(|c| c.machine_id == calls[0].machine_id));
+    let file: serde_json::Value = serde_json::from_str(&calls[0].job_json).unwrap();
+    assert_eq!(file["submission"]["module"], "Solution");
+    assert!(
+        file.get("verifier").is_none(),
+        "the verifier never sees its own locator"
+    );
+}
+
+#[tokio::test]
+async fn f003_ac4_timeouts_and_memory_limits_end_as_couldnt_finish() {
+    for step in [Step::Prepare, Step::Check] {
+        let (result, _) = run(FakeBehavior::Timeout(step)).await;
+        assert_outcome(&result, Verdict::CouldntFinish, "timeout");
+        let (result, _) = run(FakeBehavior::OutOfMemory(step)).await;
+        assert_outcome(&result, Verdict::CouldntFinish, "out_of_memory");
+    }
+}
+
+#[tokio::test]
+async fn f003_ac9_tampered_content_stops_the_run_before_check() {
+    let (result, provider) = run(FakeBehavior::Tampered).await;
+    assert_outcome(&result, Verdict::CouldntFinish, "tampered");
+    assert!(
+        provider.calls().iter().all(|c| c.step == Step::Prepare),
+        "check must not run"
+    );
+}
+
+#[tokio::test]
+async fn f003_ac9_a_prepare_without_sources_json_is_a_verifier_error() {
+    let (result, provider) = run(FakeBehavior::NoSources).await;
+    assert_outcome(&result, Verdict::CouldntFinish, "verifier_error");
+    assert!(provider.calls().iter().all(|c| c.step == Step::Prepare));
+}
+
+#[tokio::test]
+async fn f003_ac11_the_machine_no_longer_exists_after_any_run() {
+    for behavior in [
+        FakeBehavior::Verdict(verdict(Verdict::Rejected, "statement_mismatch")),
+        FakeBehavior::Timeout(Step::Check),
+        FakeBehavior::Raw {
+            verdict_json: None,
+            exit_code: Some(2),
+        },
+        FakeBehavior::Tampered,
+    ] {
+        let (_, provider) = run(behavior).await;
+        assert_eq!(provider.created().len(), 1);
+        assert!(provider.list_machines().await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn f003_ac11_the_machine_is_destroyed_even_when_the_connection_drops() {
+    let provider = FakeProvider::always(FakeBehavior::Infrastructure(Some(Step::Check)));
+    let error = run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.0.contains("connection"));
+    assert!(provider.list_machines().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn f003_ac11_a_failed_destroy_is_reported_not_hidden() {
+    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    provider.fail_destroy("fake-0");
+    let result = run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert_outcome(&result, Verdict::Passed, "ok");
+    assert!(result.destroy_error.is_some());
+    assert_eq!(
+        provider.list_machines().await.unwrap(),
+        vec!["fake-0".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn f003_ac12_broken_verifiers_give_verifier_error() {
+    let rejected = serde_json::to_string(&verdict(Verdict::Rejected, "x")).unwrap();
+    for (verdict_json, exit_code) in [
+        (None, Some(3)),                                         // crashes
+        (None, Some(0)),                                         // writes no verdict.json
+        (Some(r#"{"verdict":"#.to_owned()), Some(0)),            // invalid JSON
+        (Some(r#"{"verdict":"rejected"}"#.to_owned()), Some(0)), // breaks the contract
+        (Some(rejected), Some(1)),                               // valid rejection, but crashed
+        (None, None),                                            // killed by a signal
+    ] {
+        let (result, _) = run(FakeBehavior::Raw {
+            verdict_json,
+            exit_code,
+        })
+        .await;
+        assert_outcome(&result, Verdict::CouldntFinish, "verifier_error");
+    }
+}
+
+#[tokio::test]
+async fn f003_the_result_reports_logs_and_cost() {
+    let (result, _) = run(FakeBehavior::Verdict(verdict(
+        Verdict::Rejected,
+        "statement_mismatch",
+    )))
+    .await;
+    assert!(result.logs.contains_key("check.log"));
+    assert_eq!(
+        result.cost_cents,
+        FakeProvider::always(FakeBehavior::Tampered).cost_cents(result.duration)
+    );
+}
+
+proptest! {
+    /// Only a well-formed verdict file with exit code 0 can ever produce "rejected".
+    #[test]
+    fn f003_ac12_a_broken_verifier_never_yields_rejected(raw in proptest::option::of("\\PC{0,120}"), code in 1i32..=255) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (result, _) = rt.block_on(run(FakeBehavior::Raw { verdict_json: raw, exit_code: Some(code) }));
+        prop_assert_ne!(result.verdict, Verdict::Rejected);
+    }
+}
+
+#[test]
+fn f003_verdict_file_serializes_back_to_the_contract() {
+    let v = verdict(Verdict::CouldntFinish, "kernel_unsupported");
+    let json = serde_json::to_string(&v).unwrap();
+    assert_eq!(VerdictFile::parse(&json).unwrap(), v);
+}

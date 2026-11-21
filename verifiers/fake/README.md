@@ -2,7 +2,9 @@
 
 A trusted test verifier that follows the verifier contract in [F-003](../../docs/altered-spec/features/F-003-runner.md#verifier-contract). The runner's and the platform's tests use it to produce every outcome without Lean.
 
-Its behavior is chosen by the submission's module name (the last `"module"` in `/in/job.json`):
+In `prepare` it writes `/out/sources.json` with the locators' own hashes, when `/out` is mounted (module `Tampered`: a wrong submission hash; module `NoSources`: no file).
+
+In `check`, its behavior is chosen by the submission's module name (the last `"module"` in `/in/job.json`):
 
 | Module | `check` does |
 |---|---|

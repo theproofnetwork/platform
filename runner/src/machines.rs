@@ -1,0 +1,97 @@
+//! The provider interface: one adapter per place machines come from (local
+//! Docker, AWS, …). The rest of the runner never talks to a cloud directly.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::time::Duration;
+
+use crate::contract::PinnedImage;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Step {
+    /// Fetches sources and dependencies; network limited to git hosts.
+    Prepare,
+    /// Judges the submission; no network at all.
+    Check,
+}
+
+impl Step {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Step::Prepare => "prepare",
+            Step::Check => "check",
+        }
+    }
+}
+
+/// How well an adapter isolates a run. Only `Vm` (its own kernel, provider
+/// firewall) may run untrusted submissions; `None` is for development with
+/// trusted test verifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Isolation {
+    Vm,
+    None,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepResult {
+    /// None when the process was killed by a signal.
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub out_of_memory: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepOutput {
+    /// `/out/sources.json`, once `prepare` wrote it.
+    pub sources_json: Option<String>,
+    /// `/out/verdict.json`, once `check` wrote it.
+    pub verdict_json: Option<String>,
+    /// Files under `/out/logs/` plus the runner's own step logs, by name.
+    pub logs: BTreeMap<String, String>,
+}
+
+/// A failure on our side: a machine didn't start, a connection dropped.
+/// Never reported as the prover's verdict (F-003).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("infrastructure failure: {0}")]
+pub struct InfrastructureError(pub String);
+
+/// One fresh machine, used for exactly one run and then destroyed.
+pub trait Machine: Send {
+    fn id(&self) -> &str;
+
+    /// Runs one verifier step. `timeout` is what's left of the run's time limit.
+    fn run_step(
+        &mut self,
+        step: Step,
+        image: &PinnedImage,
+        job_json: &str,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<StepResult, InfrastructureError>> + Send;
+
+    fn read_output(
+        &mut self,
+    ) -> impl Future<Output = Result<StepOutput, InfrastructureError>> + Send;
+}
+
+pub trait MachineProvider: Send + Sync {
+    type Machine: Machine;
+
+    fn name(&self) -> &str;
+    fn isolation(&self) -> Isolation;
+    fn create(&self) -> impl Future<Output = Result<Self::Machine, InfrastructureError>> + Send;
+    /// Destroys a machine. Safe to call twice.
+    fn destroy(
+        &self,
+        machine_id: &str,
+    ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
+    /// Machines this provider still has, for the sweeper.
+    fn list_machines(
+        &self,
+    ) -> impl Future<Output = Result<Vec<String>, InfrastructureError>> + Send;
+    /// The most a run with this time limit can cost, in cents.
+    fn max_cost_cents(&self, time_limit: Duration) -> u64;
+    /// What a run that took `duration` cost, in cents.
+    fn cost_cents(&self, duration: Duration) -> u64;
+}

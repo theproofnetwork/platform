@@ -1,0 +1,42 @@
+#![allow(dead_code)]
+
+use proofexchange_runner::contract::{Job, ReasonCode, Verdict, VerdictFile};
+use serde_json::json;
+
+/// A valid job whose submission module picks the fake verifier's behavior.
+pub fn job(module: &str, image: &str) -> Job {
+    serde_json::from_value(json!({
+        "challenge": {
+            "git": { "repoUrl": "https://github.com/example/challenge", "commit": "a".repeat(40), "sha256": "1".repeat(64) },
+            "module": "Challenge",
+            "theorem": "Challenge.main"
+        },
+        "submission": {
+            "git": { "repoUrl": "https://github.com/example/solution", "commit": "b".repeat(40), "sha256": "2".repeat(64) },
+            "module": module
+        },
+        "verifier": {
+            "git": { "repoUrl": "https://github.com/theproofnetwork/proofexchange.org", "commit": "c".repeat(40), "sha256": "3".repeat(64) },
+            "folder": "verifiers/fake",
+            "image": image
+        }
+    }))
+    .expect("valid test job")
+}
+
+pub fn pinned() -> String {
+    format!(
+        "ghcr.io/theproofnetwork/fake-verifier@sha256:{}",
+        "d".repeat(64)
+    )
+}
+
+pub fn verdict(verdict: Verdict, reason: &str) -> VerdictFile {
+    VerdictFile {
+        verdict,
+        reason: ReasonCode::try_from(reason).unwrap(),
+        message: "test".into(),
+        hashes: Default::default(),
+        versions: [("fake".to_owned(), "1".to_owned())].into(),
+    }
+}
