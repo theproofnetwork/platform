@@ -4,7 +4,7 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
-## 2026-11-21 · Round 5: onboarding re-check (Sonnet 5.5) and a review of the new runner contract (Fable 5.2): Fable done, onboarding running
+## 2026-11-21 · Round 5: onboarding re-check (Sonnet 5.5) and a review of the new runner contract (Fable 5.2): done
 - **Local site:** the web app and worker now run `main`'s platform at `2524811` (`0697d8e`: getting-started tutorial, trades page, home list polish). The runner stays at `49d4047`, because `7a0be3a` changes the job contract (challenge as a single file, submission as an S3 git bundle), and neither the platform nor the Lean verifier uses it yet.
 - **`r5-onboarding`:**
   - re-checks R2O-01 to R2O-16 against the tutorial and the new pages;
@@ -17,6 +17,23 @@ One entry per run of each testing agent, newest first, so everyone can see what 
   - `--network none` and the single AWS security group;
   - IAM scope;
   - and a list of what the coming Lean-verifier commit must enforce.
+- **r5-onboarding (done, about 11 minutes): [site/r5-onboarding.md](site/r5-onboarding.md),** 11 new findings (3 medium, 6 low, 2 cosmetic).
+  - **Round 2's onboarding findings:** 11 still open, 3 changed, 1 partly fixed, 1 fixed. **Correction to round 4:** R2O-15 is only partly fixed; just the headings are serif.
+  - **Top findings:**
+    - **the tutorial promises behaviour that doesn't exist:**
+      - "Sell your shares at any time", but sells after the due date return `409 market_closed`;
+      - "otherwise each NO share pays", but overdue markets without a pending submission stay `closed` with no outcome. `r4-short` and `r4-rej` had been closed for more than 25 minutes.
+    - **the signed-out tutorial says "Create an account" but has no sign-up button,** and the header still shows only "Sign in";
+    - **the tutorial explains nothing about the verifier, the statement, or who submits proofs.** "Explore yourself", or a first trade, hides the explanatory steps for a year, and there's no tutorial link on market pages.
+  - **Lower:**
+    - the tutorial sketches use different terms from the real table;
+    - "pays 1 credits";
+    - the "All markets" count leaves out your own positions;
+    - at 390 px the trades page cuts off columns;
+    - small accessibility issues.
+  - **Held up:**
+    - the tutorial opens, closes and handles focus cleanly;
+    - **the trades page paginates 123 fills exactly** (50, 50, 23), every row matches `GET /orders`, and empty and junk-cursor URLs are handled well.
 - **Fable done:** [2026-11-22-runner-snapshot-contract.md](2026-11-22-runner-snapshot-contract.md).
   - **Main finding:** no path to YES without a proof, but **one medium design finding: the snapshot bytes aren't bound to the job.** The object is named by the commit's tree digest, not the bundle's hash, and nothing is checked after reading. Two submissions with the same tree but different commits collide, and an overwrite or a new S3 version changes what run 2 sees.
   - **Low:**

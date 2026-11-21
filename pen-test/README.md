@@ -82,6 +82,11 @@ Details are in [site/](site/), one file per tester; the setup findings are in [s
 - **New, medium:** the "statement checked" box takes the first regex match, even inside comments, strings or another namespace, so it can display a different theorem from the one the verifier checks (R4N-03 to 05).
 - **Held up:** search resists injection, and filters and URL state are correct.
 
+### Round 5 (tutorial and trades page, `0697d8e`)
+- **The new tutorial promises things the platform doesn't do yet:** "sell at any time" (but not after the due date), and NO paying out (overdue markets never resolve).
+- **Gaps:** no sign-up button in it, and no explanation of the verifier or the statement.
+- **The trades page is correct:** it paginates 123 fills exactly, and the rows match the API.
+
 **Fix first, in our view:**
 1. Voiding during a pending passing submission, or decide it's not wanted and update the notes.
 2. Resolving overdue markets NO, and deciding what an infrastructure failure on a timely submission means (currently it resolves NO).
