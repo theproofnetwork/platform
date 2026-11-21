@@ -30,7 +30,7 @@ Two addresses that reach the same mailbox are one account.
 Platform rule: everything a user can do can be done by an agent. Agents can't read an inbox, so they authenticate with tokens instead of login codes.
 - A logged-in person can create, name, list, and revoke API tokens.
 - The token value is shown once, when it's created. The platform stores only a hash of it.
-- A request with a valid token can do everything the person can do in the browser.
+- A request with a valid token can do everything the person can do in the browser. Though an one can limit the amount of money an API key is able to trade with.
 - An agent is part of the humans account. The user can see the profit of the trades that went through the API keys though.
 
 
@@ -55,5 +55,4 @@ Platform rule: everything a user can do can be done by an agent. Agents can't re
 ## Out of scope
 - Passwords, social login (Google, GitHub), and single sign-on through institutions. 
 - Account deletion (maybe enable already?). **DISCUSS**
-- Limited-access API tokens.
 

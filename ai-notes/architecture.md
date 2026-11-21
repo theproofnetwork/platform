@@ -23,6 +23,27 @@ Guiding rule from Tobias: the cheapest, most practical option, without being tie
 - **The orchestrator holds the Hetzner API token on the app VM.** It moves to its own machine once real money is involved.
 - **Resend's limit of 100 emails per day** may be too low on launch day.
 
+## Built to AgentReady v2.0 (2026-11-21)
+
+**Choice:** The web layer follows [AgentReady v2.0](https://github.com/agentready-org/standard/blob/main/spec/spec.md). The requirement-by-requirement mapping is in [agentready.md](agentready.md).
+
+**Constraints this puts on the stack:**
+- **Every page is server-rendered.** Its content is in the initial HTML (AR-READ-01). The framework must support this. A client-only single-page app is ruled out.
+- **Every page is also available as markdown** (`<link rel="alternate" type="text/markdown">`) and carries JSON-LD. Key facts also appear as visible text.
+- **Fixed paths:**
+  - `/robots.txt`: allow all, with the sitemap linked
+  - `/sitemap.xml`
+  - `/llms.txt`
+  - `/.well-known/ai-catalog.json`
+  - `/.well-known/oauth-authorization-server`
+  - `/.well-known/oauth-protected-resource`
+  - `/v1/…` for the API
+  - `/mcp` for the MCP server (Streamable HTTP, with a server card)
+- **Bot protection:** Cloudflare must never show agents a challenge page. Bot Fight Mode stays off. Rate limits answer with HTTP 429 and `Retry-After`.
+- **SDKs (npm, PyPI) and a CLI** are generated from the OpenAPI description, not written by hand.
+
+**Reason:** Tobias wants to max out the AgentReady score. Server rendering and not blocking agents are the two things the standard's studies found make agents fail outright, so they have to be decided before the framework is chosen.
+
 ## Database: PostgreSQL on Neon (2026-11-21)
 
 **Choice:** Plain PostgreSQL, with no provider-specific extensions or features. It's hosted on Neon, region AWS us-east-1.

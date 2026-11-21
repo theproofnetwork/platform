@@ -14,6 +14,31 @@ Maintained by the AI, answered by humans. Log gaps, conflicts, and proposed spec
     - Consequence: the provider's data processing agreement must cover transfers to the US, and we need a privacy policy.
     - `platform.md` should record "data stored in the US, users worldwide".
 
+## Agents (2026-11-21)
+- **F-001 vs. limits per agent.**
+  - **Problem:** [F-001](../specs/features/F-001-login.md#out-of-scope) puts "limited-access API tokens" out of scope. Letting an agent "make money" safely needs limits per token (stake, allowed actions); see the minimal draft [drafts/F-002-agents.md](drafts/F-002-agents.md).
+  - **Suggested fix:** Move limited tokens into F-002 and remove them from F-001's out-of-scope list.
+  - **Answered (2026-11-21, Tobias):** F-001 now allows a money limit per API key and no longer lists limited tokens as out of scope. Still to decide: F-002's "allowed actions" and "stop all agents" go further than a money limit. Keep them in F-002, or drop them?
+- **Maxing out AgentReady.** Mapping: [agentready.md](agentready.md).
+  - **Problem:** Several requirements aren't covered by any spec. One contradicts F-002:
+    - **Contradiction:** F-002 puts "client libraries" out of scope, but AgentReady asks for SDKs on npm and PyPI plus a CLI (AR-ACT-06, SHOULD).
+    - **Not covered:**
+      - docs pages that answer agent tasks (FIND-02, READ-04)
+      - a homepage linking docs, markets and costs (READ-03)
+      - a "costs and limits" page (READ-11)
+      - WebMCP tools on the trade and submit pages (ACT-07, SHOULD)
+      - an MCP Apps view (ACT-05, MAY)
+  - **Suggested fix:**
+    - Add one rule to "Platform-wide rules" in [specs/platform.md](../specs/platform.md): "Meets every MUST and SHOULD of AgentReady v2.0, plus the MAYs that apply."
+    - Remove client libraries from F-002's out-of-scope list.
+    - Write a short docs/homepage feature spec.
+- **Left out of the minimal F-002 draft, decide later:**
+  - Are trades made by agents publicly marked "via agent"?
+  - Higher read limits for agents?
+  - How long old API versions keep working.
+  - Webhooks, a sandbox, and short notes on orders.
+  - A local proof check with the market's verifier. This belongs in the verification spec.
+
 ## Proof verification (2026-11-21)
 
 These are for the submission/verification spec, which doesn't exist yet. The market rules are in [specs/notes/README.md](../specs/notes/README.md), which is context only.
