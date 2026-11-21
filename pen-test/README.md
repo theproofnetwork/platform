@@ -9,6 +9,7 @@ Security reviews and test runs for the proof runner (`runner/`, F-003), its use 
   - [2026-11-21-runner-opus.md](2026-11-21-runner-opus.md): Opus 5.5, at `58aac5e`, independent of the Fable run.
   - [2026-11-21-runner-retest.md](2026-11-21-runner-retest.md): both re-ran their tests against `8dd7ce4`.
   - [2026-11-21-runner-retest-round3.md](2026-11-21-runner-retest-round3.md): both re-tested the maintainers' fixes at `d5b6b17`. **This is the latest runner status; it supersedes the Status column below.**
+  - [2026-11-22-runner-snapshot-contract.md](2026-11-22-runner-snapshot-contract.md): review of the new job contract `7a0be3a` (challenge as a file, submission as an S3 snapshot), plus a checklist for the coming Lean-verifier commit.
 - **[site/](site/):** the website and API testers, one file per tester, plus [site/setup.md](site/setup.md).
 
 ## How to steer the testers (for Tobias, Benedict, anyone)
@@ -80,6 +81,11 @@ Details are in [site/](site/), one file per tester; the setup findings are in [s
   - **closed markets with nothing pending never resolve** (R4N-01, the same root cause as W2-03).
 - **New, medium:** the "statement checked" box takes the first regex match, even inside comments, strings or another namespace, so it can display a different theorem from the one the verifier checks (R4N-03 to 05).
 - **Held up:** search resists injection, and filters and URL state are correct.
+
+### Round 5 (tutorial and trades page, `0697d8e`)
+- **The new tutorial promises things the platform doesn't do yet:** "sell at any time" (but not after the due date), and NO paying out (overdue markets never resolve).
+- **Gaps:** no sign-up button in it, and no explanation of the verifier or the statement.
+- **The trades page is correct:** it paginates 123 fills exactly, and the rows match the API.
 
 **Fix first, in our view:**
 1. Voiding during a pending passing submission, or decide it's not wanted and update the notes.
