@@ -4,6 +4,9 @@
 #          (module Tampered: a wrong submission hash; module NoSources: no file).
 # check:   decides by the submission module name, which is the last "module" in job.json:
 #   Pass, Reject, Crash, NoVerdict, Garbage, Sleep, NetProbe (passes only if the network is unreachable).
+#   Hostile ones (pen-test 2026-11-21, Opus): StaleVerdict (prepare writes a passing verdict,
+#   check writes none), SymlinkVerdict, FifoVerdict, DevZeroVerdict, Exit125, LogFlood,
+#   OverwriteRunnerLog.
 set -eu
 case "${1:-}" in
   prepare)
@@ -15,6 +18,7 @@ case "${1:-}" in
       submission=$(grep -o '"sha256":"[0-9a-f]*"' /in/job.json | sed -n 2p | cut -d'"' -f4)
       [ "$module" = Tampered ] && submission=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
       printf '{"challenge":"%s","submission":"%s"}' "$challenge" "$submission" > /out/sources.json
+      [ "$module" = StaleVerdict ] && printf '{"verdict":"passed","reason":"ok","message":"written by prepare","hashes":{},"versions":{}}' > /out/verdict.json
     fi
     echo "prepared" ;;
   check)
@@ -29,6 +33,20 @@ case "${1:-}" in
       NoVerdict) exit 0 ;;
       Garbage) echo '{"verdict":' > /out/verdict.json ;;
       Sleep) sleep 3600 ;;
+      StaleVerdict) exit 0 ;;
+      # A passing verdict behind a symlink: the runner must not follow it.
+      SymlinkVerdict) verdict passed ok "behind a symlink"; mv /out/verdict.json /out/real.json; ln -s real.json /out/verdict.json ;;
+      FifoVerdict) mkfifo /out/verdict.json ;;
+      DevZeroVerdict) ln -sf /dev/zero /out/verdict.json ;;
+      Exit125) verdict passed ok "then exits 125"; exit 125 ;;
+      LogFlood)
+        i=0
+        while [ $i -lt 150 ]; do head -c 200000 /dev/zero | tr '\0' x > /out/logs/flood-$i.log; i=$((i + 1)); done
+        mkfifo /out/logs/pipe.log; ln -s /etc/passwd /out/logs/passwd.log
+        verdict rejected statement_mismatch "flooded" ;;
+      OverwriteRunnerLog)
+        mkdir -p /out/logs/runner && echo forged > /out/logs/runner/check.log
+        verdict rejected statement_mismatch "tried to forge the runner log" ;;
       PidsMax) verdict passed ok "pids.max=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo unknown)" ;;
       MetadataProbe)
         if wget -q -T 3 -O /dev/null http://169.254.169.254/ 2>/dev/null; then

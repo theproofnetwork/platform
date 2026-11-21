@@ -97,6 +97,36 @@ pub fn docker_run_args(
     args
 }
 
+pub const INSPECT_FORMAT: &str = "{{.State.OOMKilled}} {{.State.StartedAt}}";
+
+/// What `docker inspect` says about a finished container.
+pub struct ContainerState {
+    pub oom_killed: bool,
+    /// False when Docker never started the container's process.
+    pub started: bool,
+}
+
+impl ContainerState {
+    pub fn parse(inspect: &str) -> Self {
+        let mut parts = inspect.split_whitespace();
+        let oom_killed = parts.next() == Some("true");
+        // Docker's zero time means "never started".
+        let started = parts.next().is_some_and(|t| !t.starts_with("0001-01-01"));
+        Self {
+            oom_killed,
+            started,
+        }
+    }
+
+    /// Exit code 125 from `docker run` for a container that never started means
+    /// Docker itself failed: our problem, not the verifier's. A verifier that exits
+    /// with 125 itself, or an image without the entrypoint (126, 127), is the
+    /// verifier's (pen-test Opus M3).
+    pub fn docker_failed(&self, run_exit_code: Option<i32>, timed_out: bool) -> bool {
+        !timed_out && !self.started && run_exit_code == Some(125)
+    }
+}
+
 const HEREDOC: &str = "PROOFEXCHANGE_JOB";
 
 /// A shell script that repeats a run on any machine with Docker.
@@ -107,30 +137,31 @@ const HEREDOC: &str = "PROOFEXCHANGE_JOB";
 /// machines restrict it to git hosts. It grants the jail permissions like the
 /// runner's machines do, or a verifier with jails couldn't run at all.
 pub fn rerun_script(job: &Job) -> String {
-    let dirs = StepDirs {
-        in_dir: "\"$PWD/in\"",
-        work_dir: "\"$PWD/work\"",
-        out_dir: "\"$PWD/out\"",
-    };
     let options = DockerRunOptions {
         remove: true,
         jail_permissions: true,
         ..Default::default()
     };
-    let line = |step| {
+    let line = |step: Step| {
+        let out = format!("\"$PWD/out/{}\"", step.as_str());
+        let dirs = StepDirs {
+            in_dir: "\"$PWD/in\"",
+            work_dir: "\"$PWD/work\"",
+            out_dir: &out,
+        };
         format!(
             "docker {}",
             docker_run_args(step, job.verifier.image.as_str(), &dirs, &options).join(" ")
         )
     };
     [
-        "mkdir -p in work out".to_owned(),
+        "mkdir -p in work out/prepare out/check".to_owned(),
         format!("cat > in/job.json <<'{HEREDOC}'"),
         job.job_file_json(),
         HEREDOC.to_owned(),
         line(Step::Prepare),
         line(Step::Check),
-        "cat out/verdict.json".to_owned(),
+        "cat out/check/verdict.json".to_owned(),
     ]
     .join("\n")
 }

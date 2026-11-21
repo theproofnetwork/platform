@@ -18,10 +18,13 @@ use std::time::Duration;
 use base64::Engine;
 
 use crate::contract::{PinnedImage, machine};
-use crate::docker_commands::{DockerRunOptions, StepDirs, docker_run_args};
+use crate::docker_commands::{
+    ContainerState, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
+};
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
 };
+use crate::output::{self, MAX_FILE_BYTES, READ_TIMEOUT};
 
 use super::ssh::{RemoteShell, SshTarget, shell_join, shell_quote};
 
@@ -502,14 +505,10 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
             .map_err(InfrastructureError)
     }
 
+    /// One regular file (no symlink, pipe or device), at most `MAX_FILE_BYTES`.
     async fn read(&self, path: &str) -> Result<Option<String>, InfrastructureError> {
-        let r = self
-            .sh(
-                &format!("head -c 1000000 {}", shell_quote(path)),
-                None,
-                None,
-            )
-            .await?;
+        let script = output::remote_file_script(&shell_quote(path), MAX_FILE_BYTES);
+        let r = self.sh(&script, None, Some(READ_TIMEOUT)).await?;
         Ok((r.exit_code == Some(0)).then_some(r.output))
     }
 }
@@ -529,7 +528,7 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
         let image = image.as_str();
         if step == Step::Prepare {
             let mkdir = format!(
-                "mkdir -p {0}/in {0}/work {0}/out/logs && cat > {0}/in/job.json",
+                "mkdir -p {0}/in {0}/work {0}/out/prepare/logs {0}/out/check/logs && cat > {0}/in/job.json",
                 shell_quote(&self.dir(""))
             );
             self.sh(&mkdir, Some(job_json), None).await?;
@@ -568,7 +567,11 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
         }
 
         let name = format!("{}-{}", self.id, step.as_str());
-        let (in_dir, work_dir, out_dir) = (self.dir("in"), self.dir("work"), self.dir("out"));
+        let (in_dir, work_dir, out_dir) = (
+            self.dir("in"),
+            self.dir("work"),
+            self.dir(&output::out_dir(step)),
+        );
         let dirs = StepDirs {
             in_dir: &in_dir,
             work_dir: &work_dir,
@@ -602,46 +605,61 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
             format!("runner/{}.log", step.as_str()),
             result.output.clone(),
         );
-        let oom = self
+        let inspect = self
             .sh(
                 &format!(
-                    "docker inspect --format '{{{{.State.OOMKilled}}}}' {}",
+                    "docker inspect --format {} {}",
+                    shell_quote(INSPECT_FORMAT),
                     shell_quote(&name)
                 ),
                 None,
                 Some(Duration::from_secs(60)),
             )
             .await?;
+        let state = ContainerState::parse(&inspect.output);
         self.sh(
             &format!("docker rm -f {}", shell_quote(&name)),
             None,
             Some(Duration::from_secs(60)),
         )
         .await?;
+        if state.docker_failed(result.exit_code, result.timed_out) {
+            return Err(InfrastructureError(format!(
+                "docker could not run the {} container: {}",
+                step.as_str(),
+                result.output.chars().take(500).collect::<String>()
+            )));
+        }
         Ok(StepResult {
             exit_code: result.exit_code,
             timed_out: result.timed_out,
-            out_of_memory: oom.output.trim() == "true",
+            out_of_memory: state.oom_killed,
         })
     }
 
     async fn read_output(&mut self) -> Result<StepOutput, InfrastructureError> {
-        let out = self.dir("out");
-        let sources_json = self.read(&format!("{out}/sources.json")).await?;
-        let verdict_json = self.read(&format!("{out}/verdict.json")).await?;
-        let mut logs = self.runner_logs.clone();
-        // Each log file as "name NUL content NUL", at most 1 MB each.
-        let list = format!(
-            "cd {} 2>/dev/null && find . -type f | head -n 100 | while read -r f; do printf '%s\\0' \"$f\"; head -c 1000000 \"$f\"; printf '\\0'; done",
-            shell_quote(&format!("{out}/logs"))
-        );
-        let listed = self.sh(&list, None, Some(Duration::from_secs(120))).await?;
-        let mut parts = listed.output.split('\0');
-        while let (Some(name), Some(content)) = (parts.next(), parts.next()) {
-            if !name.is_empty() {
-                logs.insert(name.trim_start_matches("./").to_owned(), content.to_owned());
+        let out = |step| self.dir(&output::out_dir(step));
+        let sources_json = self
+            .read(&format!("{}/sources.json", out(Step::Prepare)))
+            .await?;
+        let verdict_json = self
+            .read(&format!("{}/verdict.json", out(Step::Check)))
+            .await?;
+        let mut verifier_logs = BTreeMap::new();
+        for step in [Step::Prepare, Step::Check] {
+            let dir = shell_quote(&format!("{}/logs", out(step)));
+            let listed = self
+                .sh(&output::remote_logs_script(&dir), None, Some(READ_TIMEOUT))
+                .await?;
+            let mut parts = listed.output.split('\0');
+            while let (Some(name), Some(content)) = (parts.next(), parts.next()) {
+                if !name.is_empty() {
+                    verifier_logs.insert(format!("{}/{name}", step.as_str()), content.to_owned());
+                }
             }
         }
+        let mut logs = output::cap_logs(verifier_logs);
+        logs.extend(self.runner_logs.clone());
         Ok(StepOutput {
             sources_json,
             verdict_json,

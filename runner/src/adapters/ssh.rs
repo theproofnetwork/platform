@@ -111,7 +111,23 @@ impl RemoteShell for OpenSsh {
         let mut stderr = child.stderr.take().expect("piped");
         let work = async {
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let _ = tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err));
+            // Keep at most MAX_OUTPUT of each stream, discard the rest, never stop draining.
+            let _ = tokio::join!(
+                async {
+                    let _ = (&mut stdout)
+                        .take(MAX_OUTPUT as u64)
+                        .read_to_end(&mut out)
+                        .await;
+                    tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await
+                },
+                async {
+                    let _ = (&mut stderr)
+                        .take(MAX_OUTPUT as u64)
+                        .read_to_end(&mut err)
+                        .await;
+                    tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await
+                },
+            );
             let status = child.wait().await;
             (out, err, status)
         };
