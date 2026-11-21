@@ -1,10 +1,10 @@
 # verification
 
-Platform-side verification, [F-005](../altered-spec/features/F-005-verification.md) (proposed): it decides when and how often a submission is run, pays for it, and turns results into market outcomes. That covers the queue, the monthly budget, reusing verdicts, retries, the two-run rule for a pass, evidence, and recovery after a crash.
+Platform-side verification, [F-005](../docs/altered-spec/features/F-005-verification.md) (proposed): it decides when and how often a submission is run, pays for it, and turns results into market outcomes. That covers the queue, the monthly budget, reusing verdicts, retries, the two-run rule for a pass, evidence, and recovery after a crash.
 
-The runner itself, which runs a verifier in a throwaway machine, is the Rust service in [`../runner/`](../runner/) ([F-003](../altered-spec/features/F-003-runner.md)). Until its API exists, this package still contains the TypeScript run core (`contract.ts`, `run-once.ts`, `machines.ts`, `docker-commands.ts`, `adapters/`). That core is deleted once the service calls the runner's API instead.
+The runner itself, which runs a verifier in a throwaway machine, is the Rust service in [`../runner/`](../runner/) ([F-003](../docs/altered-spec/features/F-003-runner.md)). Until its API exists, this package still contains the TypeScript run core (`contract.ts`, `run-once.ts`, `machines.ts`, `docker-commands.ts`, `adapters/`). That core is deleted once the service calls the runner's API instead.
 
-Architecture and decisions: [`../ai-notes/architecture.md`](../ai-notes/architecture.md).
+Architecture and decisions: [`../docs/ai-notes/architecture.md`](../docs/ai-notes/architecture.md).
 
 ## Run
 
