@@ -12,7 +12,7 @@ export async function Navbar() {
     <header>
       <nav className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
         <Link href="/" aria-label="proofexchange home" className="shrink-0">
-          <Logo />
+          <Logo className="block h-5 w-auto sm:h-7" />
         </Link>
         <div className="flex items-center gap-3 text-[15px] sm:gap-6">
           {LINKS.map((l) => (
