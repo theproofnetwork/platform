@@ -102,44 +102,6 @@ export function buildRegistry(): OpenAPIRegistry {
     }),
   );
 
-  // -- problems ---------------------------------------------------------------
-  r.registerPath(
-    op({
-      method: 'get',
-      path: '/problems',
-      tags: ['problems'],
-      summary: 'List problems',
-      description: 'Newest first.',
-      request: { query: S.PageQuery },
-      ok: { status: 200, schema: S.ProblemList, description: 'A page of problems.' },
-    }),
-  );
-  r.registerPath(
-    op({
-      method: 'post',
-      path: '/problems',
-      tags: ['problems'],
-      summary: 'Create a problem',
-      description:
-        'Stores the statement, pinned to the resolver type’s current image, and queues its validation. It is `validating` until the resolver has checked the statement.',
-      scope: 'trade',
-      request: body(S.CreateProblemRequest),
-      ok: { status: 201, schema: S.Problem, description: 'The problem.' },
-      errors: { 409: 'slug_taken', 413: 'too_large: the statement is over the resolver type’s limit.' },
-    }),
-  );
-  r.registerPath(
-    op({
-      method: 'get',
-      path: '/problems/{id}',
-      tags: ['problems'],
-      summary: 'A problem',
-      request: { params: idParam },
-      ok: { status: 200, schema: S.Problem, description: 'The problem.' },
-      errors: { 404: 'not_found' },
-    }),
-  );
-
   // -- markets ----------------------------------------------------------------
   r.registerPath(
     op({
@@ -178,20 +140,6 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam },
       ok: { status: 200, schema: S.Market, description: 'The market, with its problem and prices.' },
       errors: { 404: 'not_found' },
-    }),
-  );
-  r.registerPath(
-    op({
-      method: 'post',
-      path: '/markets/{id}/liquidity',
-      tags: ['markets'],
-      summary: 'Fund a market',
-      description:
-        'Adds credits to the market maker. `b` grows and no price moves. At resolution you get your pro rata share of what the maker has left.',
-      scope: 'trade',
-      request: { params: idParam, ...body(S.FundRequest) },
-      ok: { status: 200, schema: S.Funded, description: 'The new `b` and what it cost.' },
-      errors: { 404: 'not_found', 409: 'market_not_open or insufficient_balance.' },
     }),
   );
   r.registerPath(
@@ -429,7 +377,6 @@ export function openApiDocument() {
     },
     servers: [{ url: '/api/v1' }],
     tags: [
-      { name: 'problems', description: 'Verifiable problems: statements pinned to a resolver image.' },
       { name: 'markets', description: 'Markets on problems, and funding them.' },
       { name: 'trading', description: 'Quotes and orders.' },
       { name: 'submissions', description: 'Proofs and disproofs, checked by the resolver.' },
