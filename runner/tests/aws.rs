@@ -22,8 +22,9 @@ type Log = Arc<Mutex<Vec<String>>>;
 
 #[derive(Default)]
 struct Ec2State {
-    instances: HashMap<String, (String, String)>, // instance id -> (machine id, group id)
+    instances: HashMap<String, (String, Vec<String>)>, // instance id -> (machine id, group ids)
     groups: Vec<String>,
+    names: Vec<String>,
     specs: Vec<InstanceSpec>,
     next: usize,
 }
@@ -49,8 +50,18 @@ impl FakeEc2 {
 }
 
 impl Ec2Api for FakeEc2 {
-    async fn create_security_group(&self, machine_id: &str, _vpc: &str) -> Result<String, String> {
+    async fn create_security_group(
+        &self,
+        machine_id: &str,
+        name: &str,
+        _vpc: &str,
+    ) -> Result<String, String> {
         let mut s = self.state.lock().unwrap();
+        assert!(
+            !s.names.contains(&name.to_owned()),
+            "duplicate group name {name}"
+        );
+        s.names.push(name.to_owned());
         s.next += 1;
         let g = format!("sg-{}", s.next);
         s.groups.push(g.clone());
@@ -80,7 +91,7 @@ impl Ec2Api for FakeEc2 {
         let id = format!("i-{}", s.next);
         s.instances.insert(
             id.clone(),
-            (spec.machine_id.clone(), spec.security_group_id.clone()),
+            (spec.machine_id.clone(), spec.security_group_ids.clone()),
         );
         s.specs.push(spec.clone());
         drop(s);
@@ -108,7 +119,7 @@ impl Ec2Api for FakeEc2 {
             .map(|(i, (m, g))| TaggedInstance {
                 instance_id: i.clone(),
                 machine_id: m.clone(),
-                security_group_id: Some(g.clone()),
+                security_group_ids: g.clone(),
             })
             .collect())
     }
@@ -253,10 +264,16 @@ async fn f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_che
     assert!(pos("egress sg-1 All") < pos("docker pull"));
     // Link-local (metadata service) is blocked for containers before anything runs (pen-test M3).
     assert!(pos("DOCKER-USER -d 169.254.0.0/16 -j DROP") < pos(" prepare"));
-    assert!(pos("docker pull") < pos("egress sg-1 HttpsTo([\"140.82.112.0/20\"])"));
+    // sg-2 is the prepare group: closed from the start, open only for prepare.
+    assert!(pos("egress sg-2 Nothing") < pos("run_instance"));
+    assert!(pos("docker pull") < pos("egress sg-1 Nothing"));
+    assert!(pos("egress sg-1 Nothing") < pos("egress sg-2 HttpsTo([\"140.82.112.0/20\"])"));
     assert!(pos("HttpsTo") < pos(" prepare"));
-    assert!(pos(" prepare") < pos("egress sg-1 Nothing"));
-    assert!(pos("egress sg-1 Nothing") < pos(" check"));
+    let closed_again = log
+        .iter()
+        .rposition(|l| l == "egress sg-2 Nothing")
+        .unwrap();
+    assert!(pos(" prepare") < closed_again && closed_again < pos(" check"));
     let check = &log[pos(" check")];
     assert!(check.contains("--network none"), "{check}");
     // The verifier may build its jails on the run's own VM, in both steps.
@@ -403,7 +420,7 @@ async fn f003_ac8_aws_a_machine_left_over_from_a_crash_is_found_by_tag_and_destr
         .lock()
         .unwrap()
         .instances
-        .insert("i-old".into(), ("pxr-old".into(), "sg-old".into()));
+        .insert("i-old".into(), ("pxr-old".into(), vec!["sg-old".into()]));
     ec2.state.lock().unwrap().groups.push("sg-old".into());
     let provider = setup(ec2.clone(), FakeShell::new(&log));
     assert_eq!(
@@ -430,4 +447,42 @@ fn f003_aws_cost_is_per_second_with_a_one_minute_minimum() {
         max >= provider.cost_cents(Duration::from_secs(6 * 3600 + 20 * 60)),
         "{max}"
     );
+}
+
+/// GitHub alone has about 100 git ranges; a security group allows 60 rules. The ranges
+/// are spread over several prepare groups, all attached to the instance and deleted after.
+#[tokio::test]
+async fn f003_aws_many_git_ranges_are_spread_over_several_groups() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    let mut c = config();
+    c.prepare_egress_cidrs = (0..109).map(|i| format!("10.0.{i}.0/24")).collect();
+    let provider = AwsProvider::new(ec2.clone(), FakeShell::new(&log), c).unwrap();
+    run_once(
+        &job("Solution", &pinned()),
+        &provider,
+        &RunOptions::default(),
+    )
+    .await
+    .unwrap();
+    let spec = ec2.state.lock().unwrap().specs[0].clone();
+    assert_eq!(spec.security_group_ids, vec!["sg-1", "sg-2", "sg-3"]);
+    let log = log.lock().unwrap().clone();
+    let opened: Vec<usize> = log
+        .iter()
+        .filter(|l| l.contains("HttpsTo"))
+        .map(|l| l.matches("/24").count())
+        .collect();
+    assert_eq!(opened, vec![60, 49]);
+    assert!(ec2.state.lock().unwrap().groups.is_empty());
+}
+
+#[test]
+fn f003_aws_refuses_more_ranges_than_its_groups_can_hold() {
+    let log: Log = Arc::default();
+    let mut c = config();
+    c.prepare_egress_cidrs = (0..241)
+        .map(|i| format!("10.{}.{}.0/24", i / 256, i % 256))
+        .collect();
+    assert!(AwsProvider::new(FakeEc2::new(&log), FakeShell::new(&log), c).is_err());
 }

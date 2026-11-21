@@ -89,3 +89,25 @@ fn f003_the_rerun_script_grants_the_jail_permissions() {
     let script = rerun_script(&common::job("Pass", &common::pinned()));
     assert_eq!(script.matches("--cap-add SYS_ADMIN").count(), 2, "{script}");
 }
+
+/// Smaller limits exist only for smoke tests on smaller machines; the default is the fixed machine.
+#[test]
+fn f003_smaller_limits_only_when_set() {
+    assert_eq!(
+        value_after(&args(Step::Check), "--cpus"),
+        Some(machine::VCPUS.to_string())
+    );
+    let dirs = StepDirs {
+        in_dir: "/in",
+        work_dir: "/work",
+        out_dir: "/out",
+    };
+    let options = DockerRunOptions {
+        vcpus: Some(2),
+        memory_gb: Some(7),
+        ..Default::default()
+    };
+    let small = docker_run_args(Step::Check, "img@sha256:0", &dirs, &options);
+    assert_eq!(value_after(&small, "--cpus"), Some("2".into()));
+    assert_eq!(value_after(&small, "--memory"), Some("7g".into()));
+}

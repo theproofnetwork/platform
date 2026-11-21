@@ -4,6 +4,7 @@
 //!
 //! ```sh
 //! cd runner && cargo run --example aws_smoke
+//! cd runner && SMOKE_SMALL=1 cargo run --example aws_smoke   # free plan: m7i-flex.large
 //! ```
 //!
 //! It reads `runner/.env` (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION),
@@ -17,7 +18,7 @@
 use std::process::Command;
 use std::time::Duration;
 
-use proofexchange_runner::adapters::aws::{AwsConfig, AwsProvider};
+use proofexchange_runner::adapters::aws::{AwsConfig, AwsProvider, TestMachine};
 use proofexchange_runner::adapters::aws_sdk::SdkEc2;
 use proofexchange_runner::adapters::ssh::OpenSsh;
 use proofexchange_runner::contract::Job;
@@ -83,6 +84,16 @@ async fn smoke() -> Result<(), String> {
     let alpine = image_digest("alpine:3.22")?;
     let mut config = AwsConfig::new(ami, vpc, subnet, format!("{my_ip}/32"), git_ranges);
     config.boot_timeout = Duration::from_secs(900);
+    // SMOKE_SMALL=1: AWS's free plan only allows small types such as m7i-flex.large.
+    if std::env::var("SMOKE_SMALL").is_ok_and(|v| v == "1") {
+        config.instance_type = "m7i-flex.large".into();
+        config.test_machine = Some(TestMachine {
+            vcpus: 2,
+            memory_gb: 7,
+            disk_gb: 30,
+        });
+        eprintln!("small test machine: m7i-flex.large, 2 vCPUs, 7 GB, 30 GB disk");
+    }
     let provider = AwsProvider::new(ec2, OpenSsh, config).map_err(|e| e.to_string())?;
 
     let started = std::time::Instant::now();
