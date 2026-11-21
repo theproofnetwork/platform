@@ -16,7 +16,7 @@ type Params = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const market = await findMarket(decodeURIComponent((await params).slug));
-  return market ? { title: `${market.problem.title} · proofexchange` } : {};
+  return market ? { title: `${market.challenge.title} · proofexchange` } : {};
 }
 
 /**

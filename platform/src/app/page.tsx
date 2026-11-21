@@ -18,10 +18,10 @@ export default async function Home() {
               <li key={m.id} className="flex items-baseline justify-between gap-4 py-3">
                 <div className="min-w-0">
                   <Link href={`/markets/${m.slug}`} className="block truncate hover:underline">
-                    {m.problem.title}
+                    {m.challenge.title}
                   </Link>
                   <div className="font-sans text-xs text-muted">
-                    {m.problem.resolver} · {m.status} · bounty {formatMicro(m.fundedMicro, 0)} credits · volume{' '}
+                    {m.verifier.name} · {m.status} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
                     {formatMicro(m.volumeMicro, 0)} credits
                   </div>
                 </div>

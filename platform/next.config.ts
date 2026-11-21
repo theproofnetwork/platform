@@ -6,6 +6,8 @@ const nextConfig: NextConfig = {
   // Not optional: the production image copies .next/standalone and is ~200 MB
   // instead of ~1 GB.
   output: 'standalone',
+  // The build checks the app only; `npm run typecheck` covers tests and scripts too.
+  typescript: { tsconfigPath: 'tsconfig.build.json' },
 };
 
 export default nextConfig;

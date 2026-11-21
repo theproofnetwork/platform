@@ -1,0 +1,46 @@
+# Deploys origin/main of platform/ to production (qedmarket.com on ben-docker-1).
+# Manual for now: Actions → Deploy → Run workflow.
+#
+# The host is reachable only over Tailscale. The runner joins the tailnet as an
+# ephemeral tag:ci node and SSHes in with a key that can do one thing: run
+# ~/bin/proofexchange-deploy (a forced command; see platform/scripts/deploy.sh).
+# Whatever command the client sends is ignored, so the key cannot open a shell.
+#
+# Repository secrets:
+#   TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET  Tailscale OAuth client, scope auth_keys, tag tag:ci
+#   DEPLOY_SSH_KEY                       private half of the deploy key
+#   DEPLOY_KNOWN_HOSTS                   the host's key line for 100.88.111.41
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Deploy
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            administrator@100.88.111.41 deploy
