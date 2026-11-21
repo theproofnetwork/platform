@@ -21,7 +21,26 @@ pub struct DockerRunOptions<'a> {
     pub user: Option<&'a str>,
     /// Memory limit in GB; lower than the fixed machine only in tests.
     pub memory_gb: Option<u32>,
+    /// Add [`JAIL_PERMISSIONS`], so the verifier can build its own sandboxes.
+    pub jail_permissions: bool,
 }
+
+/// What a verifier needs to start bubblewrap jails inside its container (user, mount
+/// and pid namespaces, `pivot_root`, a fresh procfs). The Lean verifier runs every
+/// piece of prover code in such a jail; only its own trusted code runs outside one.
+/// This weakens the container itself, so the runner only grants it where a throwaway
+/// VM per run is the real boundary (the AWS adapter) and in the re-run script, never
+/// in the local Docker adapter. See `verifiers/lean/README.md` ("Docker flags").
+pub const JAIL_PERMISSIONS: [&str; 8] = [
+    "--cap-add",
+    "SYS_ADMIN",
+    "--security-opt",
+    "seccomp=unconfined",
+    "--security-opt",
+    "apparmor=unconfined",
+    "--security-opt",
+    "systempaths=unconfined",
+];
 
 /// Arguments after `docker`. Always passed as an argument list, never through a shell.
 pub fn docker_run_args(
@@ -51,6 +70,9 @@ pub fn docker_run_args(
         "--pids-limit".into(),
         machine::PIDS_LIMIT.to_string(),
     ]);
+    if options.jail_permissions {
+        args.extend(JAIL_PERMISSIONS.map(String::from));
+    }
     match step {
         Step::Prepare => args.extend([
             "-v".into(),
@@ -80,7 +102,8 @@ const HEREDOC: &str = "PROOFEXCHANGE_JOB";
 /// The job JSON is a single line and the heredoc delimiter is quoted, so the
 /// shell expands nothing in it; the image and the paths are validated or
 /// fixed. Locally, `prepare` uses Docker's normal network; only the runner's
-/// machines restrict it to git hosts.
+/// machines restrict it to git hosts. It grants the jail permissions like the
+/// runner's machines do, or a verifier with jails couldn't run at all.
 pub fn rerun_script(job: &Job) -> String {
     let dirs = StepDirs {
         in_dir: "\"$PWD/in\"",
@@ -89,6 +112,7 @@ pub fn rerun_script(job: &Job) -> String {
     };
     let options = DockerRunOptions {
         remove: true,
+        jail_permissions: true,
         ..Default::default()
     };
     let line = |step| {

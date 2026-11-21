@@ -166,6 +166,8 @@ impl Machine for DockerMachine {
             user: Some(&self.user),
             memory_gb: self.memory_gb,
             remove: false,
+            // Shares the host kernel: never weaken the container here (see JAIL_PERMISSIONS).
+            jail_permissions: false,
         };
         let args = docker_run_args(step, image.as_str(), &dirs, &options);
 

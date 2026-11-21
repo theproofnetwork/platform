@@ -21,8 +21,8 @@ Our part is the runner and the Lean verifier; the platform team builds the web a
 ## In progress
 - **F-003 AWS adapter** (`runner/src/adapters/aws.rs`, `aws_sdk.rs`, `ssh.rs`): done and tested against fake EC2 and fake SSH (9 tests).
   - The live test is `cargo run --example aws_smoke`. In `eu-north-1` the permissions work (network discovery, security group created and cleaned up), but launching `m7i.xlarge` is refused: the account is on AWS's Free plan, which only allows free-tier instance types. The account must be upgraded to a paid plan.
-- **Pen-test 2026-11-21** answered in `pen-test/REPLIES.md`; M1, M3, L1 and gap 4 are fixed; `cargo audit` is clean. 53 runner tests, clippy clean.
-- **F-004 Lean verifier** (`verifiers/lean/`): an agent is porting leanvfy (prepare/check, verdict.json, sources.json; Mathlib compiled from source in the image, no prebuilt cache). The image isn't built yet.
+- **Pen-test 2026-11-21** answered in `pen-test/REPLIES.md`; M1, M3, L1 and gap 4 are fixed; `cargo audit` is clean. 55 runner tests, clippy clean. The AWS adapter grants the Lean verifier the permissions its jails need.
+- **F-004 Lean verifier** (`verifiers/lean/`): an agent is porting leanvfy (prepare/check, verdict.json, sources.json; Mathlib compiled from source in the image, no prebuilt cache). The image is being built on Tobias's machine (2026-11-21).
 
 ## Next
 - F-003 AC1–AC3, once the Lean verifier image exists.

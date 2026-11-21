@@ -115,6 +115,7 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 - **The tamper check trusts the verifier's `/out/sources.json`.** That's deliberate: the verifier is trusted, pinned code. The runner itself never fetches untrusted repositories; that's leanvfy's jailed fetch inside the run.
 - **Isolation for untrusted jobs comes only from the AWS adapter:** a VM per run, a security group per run, link-local traffic blocked for containers, IMDSv2 with a hop limit of 1, and no instance role.
   - The Docker adapter is refused in release builds.
+  - **Jail permissions (decided with Tobias, 2026-11-21):** the Lean verifier runs prover code in bubblewrap jails, which need `--cap-add SYS_ADMIN` and `seccomp`, `apparmor` and `systempaths` set to `unconfined`. The runner grants them only where a throwaway VM per run is the boundary (the AWS adapter, both steps) and in the published re-run script. The local Docker adapter never grants them. `JAIL_PERMISSIONS` in `runner/src/docker_commands.rs`.
   - Every run has a process limit (`--pids-limit 4096`) and a memory limit.
   - On AWS, the disk limit is the run's own 150 GB volume.
 - **Repository URLs must name public hosts:** no IP addresses, no internal names, port 443 only.

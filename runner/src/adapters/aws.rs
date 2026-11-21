@@ -514,6 +514,8 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
             &dirs,
             &DockerRunOptions {
                 container_name: Some(&name),
+                // The VM is this run's own and destroyed afterwards (see JAIL_PERMISSIONS).
+                jail_permissions: true,
                 ..Default::default()
             },
         );
