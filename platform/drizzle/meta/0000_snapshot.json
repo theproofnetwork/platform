@@ -1,5 +1,5 @@
 {
-  "id": "55f4126c-8f19-4aa6-9fc6-52faf07dd43c",
+  "id": "8b3fe432-153c-4c71-b2b3-5faba304f83d",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -46,6 +46,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "mention_mail_opt_in": {
+          "name": "mention_mail_opt_in",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "balance_micro": {
           "name": "balance_micro",
@@ -116,8 +123,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.check_jobs": {
-      "name": "check_jobs",
+    "public.challenges": {
+      "name": "challenges",
       "schema": "",
       "columns": {
         "id": {
@@ -127,61 +134,57 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "kind": {
-          "name": "kind",
-          "type": "check_kind",
-          "typeSchema": "public",
+        "slug": {
+          "name": "slug",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "problem_id": {
-          "name": "problem_id",
-          "type": "uuid",
+        "title": {
+          "name": "title",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "submission_id": {
-          "name": "submission_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "check_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'queued'"
-        },
-        "runner": {
-          "name": "runner",
+        "description": {
+          "name": "description",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
+        "repo_url": {
+          "name": "repo_url",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": 0
+          "notNull": true
         },
-        "claimed_at": {
-          "name": "claimed_at",
-          "type": "timestamp with time zone",
+        "commit": {
+          "name": "commit",
+          "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "heartbeat_at": {
-          "name": "heartbeat_at",
-          "type": "timestamp with time zone",
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "result": {
-          "name": "result",
-          "type": "jsonb",
+        "module": {
+          "name": "module",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "theorem": {
+          "name": "theorem",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -191,36 +194,68 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "finished_at": {
-          "name": "finished_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
-        "check_jobs_queue_idx": {
-          "name": "check_jobs_queue_idx",
+        "challenges_slug_key": {
+          "name": "challenges_slug_key",
+          "columns": [
+            {
+              "expression": "slug",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "challenges_locator_key": {
+          "name": "challenges_locator_key",
+          "columns": [
+            {
+              "expression": "repo_url",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "commit",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "module",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "theorem",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "challenges_created_idx": {
+          "name": "challenges_created_idx",
           "columns": [
             {
               "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "status = 'queued'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "check_jobs_submission_id_idx": {
-          "name": "check_jobs_submission_id_idx",
-          "columns": [
+            },
             {
-              "expression": "submission_id",
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -233,12 +268,73 @@
         }
       },
       "foreignKeys": {
-        "check_jobs_problem_id_problems_id_fk": {
-          "name": "check_jobs_problem_id_problems_id_fk",
-          "tableFrom": "check_jobs",
-          "tableTo": "problems",
+        "challenges_created_by_accounts_id_fk": {
+          "name": "challenges_created_by_accounts_id_fk",
+          "tableFrom": "challenges",
+          "tableTo": "accounts",
           "columnsFrom": [
-            "problem_id"
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.comment_mentions": {
+      "name": "comment_mentions",
+      "schema": "",
+      "columns": {
+        "comment_id": {
+          "name": "comment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "comment_mentions_account_id_idx": {
+          "name": "comment_mentions_account_id_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "comment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "comment_mentions_comment_id_comments_id_fk": {
+          "name": "comment_mentions_comment_id_comments_id_fk",
+          "tableFrom": "comment_mentions",
+          "tableTo": "comments",
+          "columnsFrom": [
+            "comment_id"
           ],
           "columnsTo": [
             "id"
@@ -246,12 +342,175 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "check_jobs_submission_id_submissions_id_fk": {
-          "name": "check_jobs_submission_id_submissions_id_fk",
-          "tableFrom": "check_jobs",
-          "tableTo": "submissions",
+        "comment_mentions_account_id_accounts_id_fk": {
+          "name": "comment_mentions_account_id_accounts_id_fk",
+          "tableFrom": "comment_mentions",
+          "tableTo": "accounts",
           "columnsFrom": [
-            "submission_id"
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "comment_mentions_comment_id_account_id_pk": {
+          "name": "comment_mentions_comment_id_account_id_pk",
+          "columns": [
+            "comment_id",
+            "account_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.comments": {
+      "name": "comments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "market_id": {
+          "name": "market_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        }
+      },
+      "indexes": {
+        "comments_market_created_idx": {
+          "name": "comments_market_created_idx",
+          "columns": [
+            {
+              "expression": "market_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "comments_parent_created_idx": {
+          "name": "comments_parent_created_idx",
+          "columns": [
+            {
+              "expression": "parent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "comments_account_id_idx": {
+          "name": "comments_account_id_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "comments_market_id_markets_id_fk": {
+          "name": "comments_market_id_markets_id_fk",
+          "tableFrom": "comments",
+          "tableTo": "markets",
+          "columnsFrom": [
+            "market_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "comments_account_id_accounts_id_fk": {
+          "name": "comments_account_id_accounts_id_fk",
+          "tableFrom": "comments",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "comments_parent_id_comments_id_fk": {
+          "name": "comments_parent_id_comments_id_fk",
+          "tableFrom": "comments",
+          "tableTo": "comments",
+          "columnsFrom": [
+            "parent_id"
           ],
           "columnsTo": [
             "id"
@@ -476,115 +735,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.liquidity": {
-      "name": "liquidity",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "market_id": {
-          "name": "market_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "b_added": {
-          "name": "b_added",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cost_micro": {
-          "name": "cost_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "liquidity_market_id_idx": {
-          "name": "liquidity_market_id_idx",
-          "columns": [
-            {
-              "expression": "market_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "liquidity_account_id_idx": {
-          "name": "liquidity_account_id_idx",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "liquidity_market_id_markets_id_fk": {
-          "name": "liquidity_market_id_markets_id_fk",
-          "tableFrom": "liquidity",
-          "tableTo": "markets",
-          "columnsFrom": [
-            "market_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "liquidity_account_id_accounts_id_fk": {
-          "name": "liquidity_account_id_accounts_id_fk",
-          "tableFrom": "liquidity",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.markets": {
       "name": "markets",
       "schema": "",
@@ -602,9 +752,21 @@
           "primaryKey": false,
           "notNull": true
         },
-        "problem_id": {
-          "name": "problem_id",
+        "challenge_id": {
+          "name": "challenge_id",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verifier_id": {
+          "name": "verifier_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "due_at": {
+          "name": "due_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
@@ -614,11 +776,17 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
-          "default": "'pending'"
+          "default": "'open'"
         },
         "b": {
           "name": "b",
           "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "collateral_micro": {
+          "name": "collateral_micro",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": true
         },
@@ -650,7 +818,7 @@
           "name": "created_by",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "volume_micro": {
           "name": "volume_micro",
@@ -702,26 +870,44 @@
           "method": "btree",
           "with": {}
         },
-        "markets_status_idx": {
-          "name": "markets_status_idx",
+        "markets_challenge_verifier_due_key": {
+          "name": "markets_challenge_verifier_due_key",
+          "columns": [
+            {
+              "expression": "challenge_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "verifier_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "due_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "markets_status_due_idx": {
+          "name": "markets_status_due_idx",
           "columns": [
             {
               "expression": "status",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "markets_problem_id_idx": {
-          "name": "markets_problem_id_idx",
-          "columns": [
+            },
             {
-              "expression": "problem_id",
+              "expression": "due_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -755,12 +941,25 @@
         }
       },
       "foreignKeys": {
-        "markets_problem_id_problems_id_fk": {
-          "name": "markets_problem_id_problems_id_fk",
+        "markets_challenge_id_challenges_id_fk": {
+          "name": "markets_challenge_id_challenges_id_fk",
           "tableFrom": "markets",
-          "tableTo": "problems",
+          "tableTo": "challenges",
           "columnsFrom": [
-            "problem_id"
+            "challenge_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "markets_verifier_id_verifiers_id_fk": {
+          "name": "markets_verifier_id_verifiers_id_fk",
+          "tableFrom": "markets",
+          "tableTo": "verifiers",
+          "columnsFrom": [
+            "verifier_id"
           ],
           "columnsTo": [
             "id"
@@ -1166,146 +1365,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.problems": {
-      "name": "problems",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "slug": {
-          "name": "slug",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "resolver": {
-          "name": "resolver",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "resolver_image": {
-          "name": "resolver_image",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "statement": {
-          "name": "statement",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "statement_sha256": {
-          "name": "statement_sha256",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "problem_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'validating'"
-        },
-        "status_reason": {
-          "name": "status_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "problems_slug_key": {
-          "name": "problems_slug_key",
-          "columns": [
-            {
-              "expression": "slug",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "problems_created_idx": {
-          "name": "problems_created_idx",
-          "columns": [
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "problems_created_by_accounts_id_fk": {
-          "name": "problems_created_by_accounts_id_fk",
-          "tableFrom": "problems",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.rate_limit_buckets": {
       "name": "rate_limit_buckets",
       "schema": "",
@@ -1348,8 +1407,14 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "market_id": {
-          "name": "market_id",
+        "challenge_id": {
+          "name": "challenge_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verifier_id": {
+          "name": "verifier_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1360,14 +1425,26 @@
           "primaryKey": false,
           "notNull": true
         },
-        "content": {
-          "name": "content",
+        "repo_url": {
+          "name": "repo_url",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "content_sha256": {
-          "name": "content_sha256",
+        "commit": {
+          "name": "commit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "module": {
+          "name": "module",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -1380,14 +1457,20 @@
           "notNull": true,
           "default": "'queued'"
         },
-        "verdict": {
-          "name": "verdict",
+        "reason": {
+          "name": "reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "reason": {
-          "name": "reason",
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "evidence_url": {
+          "name": "evidence_url",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1399,19 +1482,31 @@
           "notNull": true,
           "default": "clock_timestamp()"
         },
-        "checked_at": {
-          "name": "checked_at",
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_at": {
+          "name": "decided_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }
       },
       "indexes": {
-        "submissions_market_created_idx": {
-          "name": "submissions_market_created_idx",
+        "submissions_pair_created_idx": {
+          "name": "submissions_pair_created_idx",
           "columns": [
             {
-              "expression": "market_id",
+              "expression": "challenge_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "verifier_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1424,6 +1519,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "submissions_queue_idx": {
+          "name": "submissions_queue_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "status = 'queued'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1442,20 +1553,73 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "submissions_locator_key": {
+          "name": "submissions_locator_key",
+          "columns": [
+            {
+              "expression": "challenge_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "verifier_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "repo_url",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "commit",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "module",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "status <> 'couldnt_finish'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
-        "submissions_market_id_markets_id_fk": {
-          "name": "submissions_market_id_markets_id_fk",
+        "submissions_challenge_id_challenges_id_fk": {
+          "name": "submissions_challenge_id_challenges_id_fk",
           "tableFrom": "submissions",
-          "tableTo": "markets",
+          "tableTo": "challenges",
           "columnsFrom": [
-            "market_id"
+            "challenge_id"
           ],
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "submissions_verifier_id_verifiers_id_fk": {
+          "name": "submissions_verifier_id_verifiers_id_fk",
+          "tableFrom": "submissions",
+          "tableTo": "verifiers",
+          "columnsFrom": [
+            "verifier_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
           "onUpdate": "no action"
         },
         "submissions_account_id_accounts_id_fk": {
@@ -1464,6 +1628,132 @@
           "tableTo": "accounts",
           "columnsFrom": [
             "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.verifiers": {
+      "name": "verifiers",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "repo_url": {
+          "name": "repo_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "commit": {
+          "name": "commit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "image": {
+          "name": "image",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "verifiers_slug_key": {
+          "name": "verifiers_slug_key",
+          "columns": [
+            {
+              "expression": "slug",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "verifiers_locator_key": {
+          "name": "verifiers_locator_key",
+          "columns": [
+            {
+              "expression": "repo_url",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "commit",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "verifiers_created_by_accounts_id_fk": {
+          "name": "verifiers_created_by_accounts_id_fk",
+          "tableFrom": "verifiers",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "created_by"
           ],
           "columnsTo": [
             "id"
@@ -2032,35 +2322,14 @@
     }
   },
   "enums": {
-    "public.check_kind": {
-      "name": "check_kind",
-      "schema": "public",
-      "values": [
-        "validate",
-        "check"
-      ]
-    },
-    "public.check_status": {
-      "name": "check_status",
-      "schema": "public",
-      "values": [
-        "queued",
-        "running",
-        "done"
-      ]
-    },
     "public.ledger_reason": {
       "name": "ledger_reason",
       "schema": "public",
       "values": [
         "grant",
         "trade",
-        "subsidy",
-        "liquidity",
+        "collateral",
         "settlement",
-        "refund",
-        "deposit",
-        "withdrawal",
         "adjustment"
       ]
     },
@@ -2068,19 +2337,8 @@
       "name": "market_status",
       "schema": "public",
       "values": [
-        "pending",
         "open",
-        "resolved",
-        "void"
-      ]
-    },
-    "public.problem_status": {
-      "name": "problem_status",
-      "schema": "public",
-      "values": [
-        "validating",
-        "valid",
-        "invalid"
+        "resolved"
       ]
     },
     "public.submission_status": {
@@ -2088,9 +2346,10 @@
       "schema": "public",
       "values": [
         "queued",
-        "checking",
-        "accepted",
-        "rejected"
+        "verifying",
+        "passed",
+        "rejected",
+        "couldnt_finish"
       ]
     }
   },
