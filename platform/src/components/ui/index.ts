@@ -16,6 +16,7 @@ export { cn } from './cn';
 export { CodeInput } from './CodeInput';
 export { ConfirmDialog } from './ConfirmDialog';
 export { CopyField } from './CopyField';
+export { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from './Dialog';
 export { Field, Input, Textarea } from './Input';
 export { Note } from './Note';
 export { KeyValue, Panel } from './Panel';
