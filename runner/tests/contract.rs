@@ -1,0 +1,178 @@
+//! F-003 "Verifier contract": locators and verifier output are untrusted input.
+
+use std::path::Path;
+
+use proofexchange_runner::contract::{Job, SourcesFile, Verdict, VerdictFile, schemas};
+use proptest::prelude::*;
+use serde_json::{Value, json};
+
+fn job_json() -> Value {
+    json!({
+        "challenge": {
+            "git": { "repoUrl": "https://github.com/example/challenge", "commit": "a".repeat(40), "sha256": "1".repeat(64) },
+            "module": "Challenge",
+            "theorem": "Challenge.main"
+        },
+        "submission": {
+            "git": { "repoUrl": "https://github.com/example/solution", "commit": "b".repeat(40), "sha256": "2".repeat(64) },
+            "module": "Solution"
+        },
+        "verifier": {
+            "git": { "repoUrl": "https://github.com/theproofnetwork/proofexchange.org", "commit": "c".repeat(40), "sha256": "3".repeat(64) },
+            "folder": "verifiers/lean",
+            "image": format!("ghcr.io/theproofnetwork/lean-verifier@sha256:{}", "d".repeat(64))
+        }
+    })
+}
+
+fn parse(value: Value) -> Result<Job, serde_json::Error> {
+    serde_json::from_value(value)
+}
+
+#[test]
+fn f003_contract_accepts_a_well_formed_job() {
+    parse(job_json()).expect("valid job");
+}
+
+#[test]
+fn f003_contract_accepts_unicode_lean_names_and_local_image_ids() {
+    let mut j = job_json();
+    j["submission"]["module"] = json!("Lösung.Hauptsatz_α");
+    j["verifier"]["image"] = json!(format!("sha256:{}", "e".repeat(64)));
+    parse(j).expect("valid job");
+}
+
+type Mutation = fn(&mut Value);
+
+#[test]
+fn f003_contract_rejects_untrusted_input() {
+    let cases: Vec<(&str, Mutation)> = vec![
+        ("an http repository", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("http://github.com/x/y")
+        }),
+        ("a repository URL with credentials", |j| {
+            j["submission"]["git"]["repoUrl"] = json!("https://user:pw@github.com/x/y")
+        }),
+        ("a short commit id", |j| {
+            j["submission"]["git"]["commit"] = json!("abc123")
+        }),
+        ("an uppercase sha256", |j| {
+            j["submission"]["git"]["sha256"] = json!("A".repeat(64))
+        }),
+        ("an image pinned by tag", |j| {
+            j["verifier"]["image"] = json!("ghcr.io/x/verifier:latest")
+        }),
+        ("a module name with a space", |j| {
+            j["submission"]["module"] = json!("Solution; rm -rf /")
+        }),
+        ("a module name with a newline", |j| {
+            j["submission"]["module"] = json!("Solution\nEOF")
+        }),
+        ("a theorem name with a quote", |j| {
+            j["challenge"]["theorem"] = json!("main'\"$(id)")
+        }),
+        ("a verifier folder with ..", |j| {
+            j["verifier"]["folder"] = json!("verifiers/../etc")
+        }),
+        ("an absolute verifier folder", |j| {
+            j["verifier"]["folder"] = json!("/etc")
+        }),
+        ("an unknown extra field", |j| {
+            j["submission"]["extra"] = json!(1)
+        }),
+        ("a missing field", |j| {
+            j["challenge"].as_object_mut().unwrap().remove("theorem");
+        }),
+    ];
+    for (name, mutate) in cases {
+        let mut j = job_json();
+        mutate(&mut j);
+        assert!(parse(j).is_err(), "should reject {name}");
+    }
+}
+
+#[test]
+fn f003_contract_job_file_holds_only_challenge_and_submission() {
+    let job = parse(job_json()).unwrap();
+    let file: Value = serde_json::from_str(&job.job_file_json()).unwrap();
+    assert_eq!(
+        file.as_object().unwrap().keys().collect::<Vec<_>>(),
+        vec!["challenge", "submission"]
+    );
+}
+
+proptest! {
+    /// Whatever names pass validation, /in/job.json is a single line.
+    #[test]
+    fn f003_contract_job_file_is_always_one_line(name in "\\PC{1,40}") {
+        let mut j = job_json();
+        j["submission"]["module"] = json!(name);
+        if let Ok(job) = parse(j) {
+            prop_assert!(!job.job_file_json().contains('\n'));
+        }
+    }
+
+    /// Arbitrary text never parses as a verdict unless it is a well-formed verdict file.
+    #[test]
+    fn f003_ac9_random_output_is_never_a_verdict(raw in "\\PC{0,200}") {
+        if let Ok(v) = VerdictFile::parse(&raw) {
+            prop_assert!(matches!(v.verdict, Verdict::Passed | Verdict::Rejected | Verdict::CouldntFinish));
+        }
+    }
+}
+
+#[test]
+fn f003_ac9_verdict_file_must_follow_the_contract() {
+    let ok = r#"{"verdict":"rejected","reason":"statement_mismatch","message":"m","hashes":{},"versions":{"lean":"v4"}}"#;
+    assert_eq!(VerdictFile::parse(ok).unwrap().verdict, Verdict::Rejected);
+    for bad in [
+        "",
+        r#"{"verdict":"#,
+        r#"{"verdict":"rejected"}"#,
+        r#"{"verdict":"maybe","reason":"x","message":"","hashes":{},"versions":{}}"#,
+        r#"{"verdict":"passed","reason":"Not Snake","message":"","hashes":{},"versions":{}}"#,
+        r#"{"verdict":"passed","reason":"ok","message":"","hashes":{},"versions":{},"extra":1}"#,
+    ] {
+        assert!(VerdictFile::parse(bad).is_err(), "should reject {bad:?}");
+    }
+    let huge = format!(
+        r#"{{"verdict":"passed","reason":"ok","message":"{}","hashes":{{}},"versions":{{}}}}"#,
+        "x".repeat(20_001)
+    );
+    assert!(VerdictFile::parse(&huge).is_err());
+}
+
+#[test]
+fn f003_sources_file_holds_two_sha256_hashes() {
+    let ok = format!(
+        r#"{{"challenge":"{}","submission":"{}"}}"#,
+        "1".repeat(64),
+        "2".repeat(64)
+    );
+    SourcesFile::parse(&ok).unwrap();
+    assert!(SourcesFile::parse(r#"{"challenge":"x","submission":"y"}"#).is_err());
+}
+
+/// The published schemas in runner/schemas/ are generated from the types above and must
+/// not drift. Run with UPDATE_SCHEMAS=1 to rewrite them after changing a type.
+#[test]
+fn f003_ac13_published_schemas_match_the_code() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas");
+    let update = std::env::var_os("UPDATE_SCHEMAS").is_some();
+    if update {
+        std::fs::create_dir_all(&dir).unwrap();
+    }
+    for (file, schema) in schemas() {
+        let generated = serde_json::to_string_pretty(&schema).unwrap() + "\n";
+        let path = dir.join(file);
+        if update {
+            std::fs::write(&path, &generated).unwrap();
+        }
+        let published = std::fs::read_to_string(&path)
+            .unwrap_or_else(|_| panic!("{file} missing; run with UPDATE_SCHEMAS=1"));
+        assert_eq!(
+            published, generated,
+            "{file} is out of date; run with UPDATE_SCHEMAS=1"
+        );
+    }
+}
