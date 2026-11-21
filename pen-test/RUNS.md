@@ -4,6 +4,16 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
+## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): running
+- **Target:** `main` at `d5b6b17`. It includes the maintainers' runner fixes:
+  - `d4deb11`: `/out` treated as untrusted;
+  - `e57e40c`: leftover machines can't run forever;
+  - `fdb9463`: M2, M4, L4 and the hash check;
+  - `4f3c4a3`: re-test fixes and replies;
+  - `4d6a2c4`: jail permissions.
+- **Opus:** re-runs all its `vuln_*` proofs of concept and tries to get around each fix (races on `/out`, hard links, named pipes, confusable ASCII names, a lost runner database).
+- **Fable:** re-runs its regression tests and the DNS-bypass test, and checks independently what code that escapes leanvfy's jail could do under the new `JAIL_PERMISSIONS` (`SYS_ADMIN` plus unconfined seccomp and AppArmor). It also reviews the new `/out` handling and instance self-termination.
+
 ## 2026-11-21 · Site testers, round 2 (4 × Claude Sonnet 5.5): running
 - **Target:** the local site redeployed at `0993837`, which includes `d70a2a7`, the institutional email sign-up and sign-in. The database was reseeded with `--reset`.
 - **Mail:** a local mock of the Resend API (through `RESEND_BASE_URL`) captures every email, including confirmation codes and sign-in links. Nothing leaves the machine. The production build otherwise refuses to run without a Resend key.
