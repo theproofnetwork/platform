@@ -1,0 +1,182 @@
+//! Accepts runs, starts them in arrival order with at most N at once
+//! (F-003-AC12), and records how each ended. After a restart, interrupted runs
+//! end as infrastructure errors and leftover machines are destroyed (F-003-AC8).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{Notify, Semaphore};
+use tokio::time::Instant;
+
+use crate::contract::{Job, machine};
+use crate::machines::{Isolation, MachineProvider};
+use crate::run::{RunOptions, run_once};
+use crate::store::{Inserted, RunRecord, RunStatus, Store, StoreError};
+use crate::views::{InfrastructureErrorView, LimitsView, RunOutcome, RunView};
+
+#[derive(Clone, Debug)]
+pub struct ServiceConfig {
+    pub max_concurrent_runs: usize,
+    pub run: RunOptions,
+    /// Allows a provider without VM isolation. Only for development with trusted test verifiers.
+    pub allow_unisolated: bool,
+}
+
+impl Default for ServiceConfig {
+    fn default() -> Self {
+        Self {
+            max_concurrent_runs: 4,
+            run: RunOptions::default(),
+            allow_unisolated: false,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    #[error("the idempotency key was already used for a different job")]
+    IdempotencyKeyMismatch,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+pub struct RunnerService<P: MachineProvider> {
+    provider: P,
+    store: Store,
+    config: ServiceConfig,
+    wake: Notify,
+    slots: Arc<Semaphore>,
+}
+
+impl<P: MachineProvider + 'static> RunnerService<P> {
+    pub fn new(provider: P, store: Store, config: ServiceConfig) -> Result<Arc<Self>, String> {
+        if provider.isolation() != Isolation::Vm && !config.allow_unisolated {
+            return Err(format!(
+                "provider {:?} doesn't isolate runs in their own VM; it may only run trusted test verifiers (allow_unisolated)",
+                provider.name()
+            ));
+        }
+        let slots = Arc::new(Semaphore::new(config.max_concurrent_runs.max(1)));
+        Ok(Arc::new(Self {
+            provider,
+            store,
+            config,
+            wake: Notify::new(),
+            slots,
+        }))
+    }
+
+    /// Accepts a run. The same idempotency key returns the same run (F-003-AC10).
+    pub async fn submit(
+        &self,
+        idempotency_key: &str,
+        job: &Job,
+    ) -> Result<(RunView, bool), ServiceError> {
+        match self.store.insert(idempotency_key, job).await? {
+            Inserted::New(record) => {
+                self.wake.notify_one();
+                Ok((RunView::from(&record), true))
+            }
+            Inserted::Existing(record) if record.job == *job => Ok((RunView::from(&record), false)),
+            Inserted::Existing(_) => Err(ServiceError::IdempotencyKeyMismatch),
+        }
+    }
+
+    pub async fn get(&self, id: &str) -> Result<Option<RunView>, ServiceError> {
+        Ok(self.store.get(id).await?.as_ref().map(RunView::from))
+    }
+
+    pub fn limits(&self) -> LimitsView {
+        LimitsView {
+            vcpus: machine::VCPUS,
+            memory_gb: machine::MEMORY_GB,
+            disk_gb: machine::DISK_GB,
+            time_limit_ms: self.config.run.time_limit.as_millis() as u64,
+            max_cost_cents: self.provider.max_cost_cents(self.config.run.time_limit),
+            max_concurrent_runs: self.config.max_concurrent_runs.max(1),
+        }
+    }
+
+    /// Cleans up after a restart, then starts the dispatcher in the background.
+    pub async fn start(self: &Arc<Self>) -> Result<(), StoreError> {
+        let interrupted = self.store.fail_interrupted().await?;
+        if interrupted > 0 {
+            eprintln!("runner: {interrupted} interrupted run(s) ended as infrastructure errors");
+        }
+        self.sweep().await;
+        let service = Arc::clone(self);
+        tokio::spawn(async move { service.dispatch().await });
+        Ok(())
+    }
+
+    /// Destroys every machine the provider still has. Only called while nothing runs.
+    pub async fn sweep(&self) -> Vec<String> {
+        let leftover = self.provider.list_machines().await.unwrap_or_default();
+        for id in &leftover {
+            if let Err(e) = self.provider.destroy(id).await {
+                eprintln!("runner: could not destroy leftover machine {id}: {e}");
+            }
+        }
+        leftover
+    }
+
+    async fn dispatch(self: Arc<Self>) {
+        loop {
+            let permit = Arc::clone(&self.slots)
+                .acquire_owned()
+                .await
+                .expect("the semaphore is never closed");
+            match self.store.start_next().await {
+                Ok(Some(record)) => {
+                    let service = Arc::clone(&self);
+                    tokio::spawn(async move {
+                        service.execute(record).await;
+                        drop(permit);
+                        service.wake.notify_one();
+                    });
+                }
+                Ok(None) => {
+                    drop(permit);
+                    self.wake.notified().await;
+                }
+                Err(e) => {
+                    drop(permit);
+                    eprintln!("runner: could not read the queue: {e}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
+
+    async fn execute(&self, record: RunRecord) {
+        let started = Instant::now();
+        let (status, outcome) = match run_once(&record.job, &self.provider, &self.config.run).await
+        {
+            Ok(run) => {
+                if let Some(error) = &run.destroy_error {
+                    eprintln!(
+                        "runner: machine {} not destroyed ({error}); trying once more",
+                        run.machine_id
+                    );
+                    if self.provider.destroy(&run.machine_id).await.is_err() {
+                        eprintln!(
+                            "runner: machine {} is left over; the next start's sweep removes it",
+                            run.machine_id
+                        );
+                    }
+                }
+                (RunStatus::Finished, RunOutcome::finished(&record.job, run))
+            }
+            Err(error) => (
+                RunStatus::InfrastructureError,
+                RunOutcome::InfrastructureError(InfrastructureErrorView {
+                    message: error.0,
+                    cost_cents: self.provider.cost_cents(started.elapsed()),
+                }),
+            ),
+        };
+        if let Err(e) = self.store.finish(&record.id, status, &outcome).await {
+            eprintln!("runner: could not record the end of run {}: {e}", record.id);
+        }
+    }
+}
