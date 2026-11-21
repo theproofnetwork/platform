@@ -1,6 +1,6 @@
 /**
  * Runs the F-003 contract for real, with the local Docker adapter and the
- * fake verifier image in test/fixtures/fake-verifier. Skipped where Docker
+ * fake verifier image in verifiers/fake. Skipped where Docker
  * isn't usable (e.g. sandboxes without access to the daemon).
  */
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -20,7 +20,7 @@ import { InMemorySubmissionStore } from '../src/store.ts';
 import { makeJob } from './helpers.ts';
 
 const dockerUsable = spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0;
-const FIXTURE = join(import.meta.dirname, 'fixtures', 'fake-verifier');
+const FIXTURE = join(import.meta.dirname, '..', '..', 'verifiers', 'fake');
 
 let image = '';
 const job = (module: string) => {

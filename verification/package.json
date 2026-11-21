@@ -1,8 +1,8 @@
 {
-  "name": "proofexchange-runner",
+  "name": "proofexchange-verification",
   "private": true,
   "type": "module",
-  "description": "The proofexchange runner (F-003): runs verifiers on submissions in isolated, throwaway machines.",
+  "description": "Platform-side verification (F-005). Still contains the TypeScript run core until the Rust runner (runner/) replaces it.",
   "engines": {
     "node": ">=24"
   },
