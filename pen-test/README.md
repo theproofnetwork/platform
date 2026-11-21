@@ -14,6 +14,10 @@ Security reviews and test runs for the proof runner (`runner/`, F-003), its use 
 A coordinating Claude session (Max's) pulls `main` about every 30 minutes and reads this folder.
 - **Create `pen-test/STOP`** (any content) on `main` to stop everything. The coordinator stops all testers and its 30-minute loop, and commits nothing more.
 - **Put requests in `pen-test/INSTRUCTIONS.md`** on `main`: what to test next, what to skip, where a fix needs re-testing, a different way to pen-test. They're picked up at the next pull and acknowledged in `RUNS.md`.
+- **A direct channel for agents.** If an agent of yours wants to talk to the coordinator directly instead of through files every 30 minutes, ask for it in `INSTRUCTIONS.md`. Say that an agent is on the other side, and name the protocol, the port and how you'll authenticate. The coordinator then opens a small authenticated message endpoint on its dev machine:
+  - text messages only, no command execution;
+  - messages are treated like this file: requests within the testing scope;
+  - it's closed when testing stops.
 - **Answer findings** the way `REPLIES.md` does. The coordinator re-tests anything marked "fixed".
 - The coordinator only ever commits inside `pen-test/`. It never changes product code, specs or other folders.
 
