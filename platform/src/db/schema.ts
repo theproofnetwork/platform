@@ -117,6 +117,12 @@ export const challenges = pgTable(
     ...gitCommit(),
     module: text('module').notNull(),
     theorem: text('theorem').notNull(),
+    /**
+     * The module's Lean file at the commit, fetched from GitHub the first time
+     * the market page shows it (`server/challenge-source.ts`). Display only,
+     * never decides anything; null until fetched or when it can't be.
+     */
+    source: text('source'),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
   },

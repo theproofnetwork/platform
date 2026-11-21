@@ -17,6 +17,12 @@ Our part is the runner and the Lean verifier; the platform team builds the web a
 - **Cleanup (2026-11-21):** `verification/` and `docs/altered-spec/` are deleted (F-005 now belongs to the platform team; the specs are adopted).
 
 - **F-005 Verification (platform, `platform/src/server/verification/`):** the worker that sends submissions to the runner's HTTP API in order, within the monthly budget, retries `infrastructure_error` up to 3 times then stalls with an alarm, needs two agreeing runs on different machines for a pass, publishes evidence at `GET /api/v1/submissions/{id}/evidence`, recovers after a restart with the same idempotency keys, and resolves markets. Tests `F-005-AC1`…`AC8` in `platform/tests/integration/verification.test.ts` (Postgres, fake runner) and `platform/tests/unit/runner-contract.test.ts` (the runner's published schemas). Not yet running in production: it needs a deployed runner (`RUNNER_URL`, `RUNNER_API_KEY`) and a budget.
+- **F-005 ↔ F-003, part of issue #1 (2026-11-21):**
+  - The platform follows the runner's tightened job schema: `github.com` repositories only and ASCII Lean names, in `lib/locators.ts` too, so a user sees the error on submit. `job.schema.json` is copied from `runner/schemas/` by `npm run schemas:sync`, never edited; the contract test fails while they differ.
+  - The runner's error codes are read (`RunnerRefusedError.code`); every 4xx, `method_not_allowed` and `payload_too_large` included, stalls with an alarm and is never retried.
+  - `npm run test:runner` builds `verifiers/fake` and the runner, starts it with `RUNNER_PROVIDER=docker`, and runs `tests/integration/verification-runner.test.ts` against it (pass twice → YES, reject, crash/no verdict/garbage → couldnt_finish, tampered, idempotency, wrong key).
+  - The market page shows the exact statement: the theorem's declaration from the challenge's module at the pinned commit, fetched once as plain text from raw.githubusercontent.com and stored in `challenges.source`, cut to 14 lines, linking to the rest on GitHub (`server/challenge-source.ts`, `lib/statement.ts`). Nothing when the repository is private or the fetch fails.
+  - Left to the runner team: who computes a locator's `sha256`. Per-user limits: issue #2.
 
 ## In progress
 - **F-003 AWS adapter** (`runner/src/adapters/aws.rs`, `aws_sdk.rs`, `ssh.rs`): works live in `eu-north-1`.

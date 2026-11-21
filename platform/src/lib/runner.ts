@@ -56,6 +56,29 @@ export const RunnerLimits = z.object({
 });
 export type RunnerLimits = z.infer<typeof RunnerLimits>;
 
+/**
+ * The runner's error codes (`runner/schemas/error.schema.json`). Every one of
+ * them is a refusal the platform can't fix by retrying: either a bug on our
+ * side (`invalid_job`, `method_not_allowed`, `payload_too_large`, …) or a
+ * wrong key. `internal` comes with a 5xx and is retried.
+ */
+export const RUNNER_ERROR_CODES = [
+  'unauthorized',
+  'invalid_job',
+  'missing_idempotency_key',
+  'idempotency_key_mismatch',
+  'not_found',
+  'method_not_allowed',
+  'payload_too_large',
+  'internal',
+] as const;
+export type RunnerErrorCode = (typeof RUNNER_ERROR_CODES)[number];
+
+/** Every error answer: `{"error": {"code", "message"}}`. */
+export const RunnerErrorBody = z.object({
+  error: z.object({ code: z.enum(RUNNER_ERROR_CODES), message: z.string() }),
+});
+
 /** Budget reserved for one run, in a UTC month (F-005, "Budget"). */
 export interface Reservation {
   month: string;
