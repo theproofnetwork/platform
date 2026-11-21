@@ -18,8 +18,8 @@
 use std::process::Command;
 use std::time::Duration;
 
-use proofexchange_runner::adapters::aws::{AwsConfig, AwsProvider, TestMachine};
-use proofexchange_runner::adapters::aws_sdk::SdkEc2;
+use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider};
+use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::ssh::OpenSsh;
 use proofexchange_runner::contract::Job;
 use proofexchange_runner::machines::MachineProvider;
@@ -50,49 +50,24 @@ fn load_env_file(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn fetch(url: &str) -> Result<String, String> {
-    let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", "20", url])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!("could not fetch {url}"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
 async fn smoke() -> Result<(), String> {
     let ec2 = SdkEc2::from_env().await;
-    let (vpc, subnet) = ec2.default_network().await?;
-    let ami = ec2.latest_ubuntu_2404().await?;
-    let my_ip = fetch("https://checkip.amazonaws.com")?;
-    let meta: serde_json::Value =
-        serde_json::from_str(&fetch("https://api.github.com/meta")?).map_err(|e| e.to_string())?;
-    let git_ranges: Vec<String> = meta["git"]
-        .as_array()
-        .ok_or("no git ranges in GitHub's meta")?
-        .iter()
-        .filter_map(|v| v.as_str())
-        .filter(|c| !c.contains(':'))
-        .map(str::to_owned)
-        .collect();
+    let my_ip = own_public_ip().await?;
+    let mut config = discover_config(&ec2, format!("{my_ip}/32")).await?;
     eprintln!(
-        "vpc {vpc}, subnet {subnet}, ami {ami}, ssh from {my_ip}/32, {} git ranges",
-        git_ranges.len()
+        "vpc {}, subnet {}, ami {}, ssh from {}, {} git ranges",
+        config.vpc_id,
+        config.subnet_id,
+        config.image_id,
+        config.ssh_ingress_cidr,
+        config.prepare_egress_cidrs.len()
     );
-
     let alpine = image_digest("alpine:3.22")?;
-    let mut config = AwsConfig::new(ami, vpc, subnet, format!("{my_ip}/32"), git_ranges);
     config.boot_timeout = Duration::from_secs(900);
     // SMOKE_SMALL=1: AWS's free plan only allows small types such as m7i-flex.large.
     if std::env::var("SMOKE_SMALL").is_ok_and(|v| v == "1") {
-        config.instance_type = "m7i-flex.large".into();
-        config.test_machine = Some(TestMachine {
-            vcpus: 2,
-            memory_gb: 7,
-            disk_gb: 30,
-        });
-        eprintln!("small test machine: m7i-flex.large, 2 vCPUs, 7 GB, 30 GB disk");
+        config.instance = AwsInstance::FREE_PLAN;
+        eprintln!("small test machine: {:?}", config.instance);
     }
     let provider = AwsProvider::new(ec2, OpenSsh, config).map_err(|e| e.to_string())?;
 
