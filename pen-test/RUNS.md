@@ -33,6 +33,22 @@ One entry per run of each testing agent, newest first, so everyone can see what 
     - "Sell all" trades on the first click, with no confirmation;
     - the balance is truncated differently in the header ("999") and the panel ("999.99").
   - **Held up:** no horizontal overflow anywhere, and comment XSS is escaped.
+- **web-2 (done, about 8 minutes): [site/web-2.md](site/web-2.md),** 15 findings (2 high, 4 medium, 5 low, 3 cosmetic).
+  - **Covered:**
+    - logged-out pages and the dev password sign-in;
+    - market creation and 4 proof submissions (`Pass` ×2, `Reject`, `Garbage`), done through the API from the browser session, because the web app has no forms for these;
+    - unicode, RTL, long and XSS content;
+    - trades during verification;
+    - a crawl of 27 internal links.
+  - **Top findings:**
+    - **trades placed while a passing submission is being verified are not voided.** The voiding rule is in `docs/specs/notes/general.md` only (context, not yet a binding spec), and the code has no voiding logic, so front-running a public submission is risk-free;
+    - **overdue markets never resolve NO:** `settleDue` only runs after a verdict, and `POST /admin/settle` returns 404;
+    - **a long unbroken title or description makes the market page about 200,000 px wide.**
+  - **Held up:**
+    - no XSS;
+    - logged-out writes get 401, and cross-origin cookie writes get 403;
+    - verdicts arrive in 20–30 s;
+    - no broken links.
 - **Found during setup** (the coordinator, while getting the site to run): see [site/setup.md](site/setup.md).
 
 ## 2026-11-21 · Runner re-test (Opus 5.5 and Fable 5.2): done

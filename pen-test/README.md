@@ -31,6 +31,13 @@ Details are in [site/](site/), one file per tester; the setup findings are in [s
   - balance rounding is inconsistent;
   - no UI for submitting proofs or viewing your submissions and orders;
   - accessibility nits: contrast, missing labels, missing focus outline.
+- **web-2 (browser, visitor, second user, dev admin):**
+  - **high:** trades made during a pending passing submission aren't voided (the notes' rule; not yet in the specs, and not implemented);
+  - **high:** overdue markets never resolve NO, because no settle job is reachable;
+  - **high (layout):** a long unbroken title or description breaks the market page width;
+  - no web UI for creating markets, submitting proofs or viewing evidence;
+  - titles and descriptions aren't rendered as Markdown or TeX;
+  - 500s on malformed URLs such as `/markets/%00`.
 
 ## Assumptions for the security reports
 - The Lean verifier itself (leanvfy-derived scripts by real-yfprojects: fetch, git-jail, sandboxed build/export, comparator, toolchain lock) is assumed to be as safe as it claims. The tests target misuse around it, not Lean's kernel or the comparator's internals.
