@@ -33,6 +33,7 @@ import { createChallenge, createVerifier } from '@/server/challenges';
 import { postComment } from '@/server/comments';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { createMarket, trade } from '@/server/engine';
+import { follow } from '@/server/follows';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { MemoryAlarms } from '@/server/verification/alarms';
@@ -196,7 +197,7 @@ const REPLIES = [
 async function reset() {
   await db.execute(sql`
     truncate table
-      events, rate_limit_buckets, comment_mentions, comments, verification_evidence, verification_budget, submissions,
+      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, verification_budget, submissions,
       ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
@@ -356,6 +357,24 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
  * Submissions with every kind of verdict, decided by the real verification
  * service against the in-memory fake runner.
  */
+/**
+ * The dev trader holds shares in two open markets and follows two others, so
+ * the home page shows its "My positions" and "Following" sections; a few other
+ * traders follow markets too.
+ */
+async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[]) {
+  for (const market of open.slice(0, 2)) {
+    await trade(dev.id, market.id, market.yesId, unitsToMicro(10), unitsToMicro(1000), null, db, 'web');
+  }
+  for (const market of open.slice(2, 4)) await follow(dev.id, market.id, db);
+  let count = 2;
+  for (const trader of traders.slice(0, 4)) {
+    await follow(trader.id, pick(open).id, db);
+    count++;
+  }
+  return count;
+}
+
 async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Account[]) {
   const bySlug = (slug: string) => open.find((m) => m.challengeSlug === slug)!;
   const solution = (who: string, n: number): SubmissionLocator => ({
@@ -464,6 +483,7 @@ async function main() {
   const open = all.filter((m) => !m.due);
   const trades = await seedTrades(open, traders);
   const submissions = await seedSubmissions(open, people, bots);
+  const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
   const resolvedNo = await settleDue(null, db);
   await spreadHistory();
@@ -472,7 +492,7 @@ async function main() {
     .select({ n: sql<number>`count(*)::int` })
     .from(markets)
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved[0].n} resolved, ${resolvedNo.length} of them NO), ${trades} trades, ${submissions} submissions, ${comments} comments
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved[0].n} resolved, ${resolvedNo.length} of them NO), ${trades} trades, ${submissions} submissions, ${comments} comments, ${followCount} follows
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

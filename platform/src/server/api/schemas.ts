@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ChallengeLocator, Job, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { RunResult } from '@/lib/runner';
 import { TOKEN_SCOPES } from '../tokens';
@@ -178,11 +179,32 @@ export const Market = z
 
 export const MarketList = z.object({ items: z.array(Market), nextCursor: Cursor }).meta({ id: 'MarketList' });
 
+/** A query-string boolean: `true`/`1` or `false`/`0`. */
+const QueryFlag = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((v) => v === 'true' || v === '1')
+  .optional();
+
 export const MarketListQuery = PageQuery.extend({
-  status: MarketStatus.optional(),
+  status: z
+    .enum([...MarketStatus.options, 'all'])
+    .optional()
+    .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
+  q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
+    description:
+      'Full-text search of the challenge’s title, slug, Lean names and description. Quotes, `or` and `-word` work; the last word also matches as a prefix.',
+  }),
+  following: QueryFlag.meta({
+    description: 'Only markets you follow (`true`), or only ones you do not (`false`). Needs authentication.',
+  }),
+  held: QueryFlag.meta({
+    description: 'Only markets you hold shares in (`true`), or only ones you do not (`false`). Needs authentication.',
+  }),
   challenge: Id.optional().meta({ description: 'Only markets on this challenge.' }),
   verifier: Id.optional().meta({ description: 'Only markets with this verifier.' }),
 });
+
+export const FollowState = z.object({ marketId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
 
 export const CreateMarketRequest = z
   .object({

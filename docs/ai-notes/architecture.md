@@ -68,6 +68,10 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 | ESLint | 9.39 | **stays on 9** | ESLint 10 exists, but Next.js's ESLint config still uses plugins (`eslint-plugin-import` 2.x, `eslint-plugin-react` 7.x) without confirmed ESLint 10 support |
 | Prettier | 3.9.9 | 3.10.1 | |
 
+### Search: Postgres full-text search (2026-11-21)
+
+The home page's search is Postgres full-text search, as in acceptodds: a generated, GIN-indexed `tsvector` on `challenges` queried with `websearch_to_tsquery` plus a prefix match on the last word. No search service to run, and it is plenty at our size. Results are newest first; a relevance sort can come later.
+
 ## Code layout (2026-11-21)
 **Ownership (Tobias, 2026-11-21):** our part is the runner and the Lean verifier; the platform team builds everything else. The two parts share no code.
 
