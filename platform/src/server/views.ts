@@ -20,7 +20,7 @@ import {
 import { sourceUrl, type Verdict } from '@/lib/locators';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat } from '@/lib/money';
-import { prefixTsquery } from '@/lib/search';
+import { containsPattern, parseSearch, prefixOf, websearchOf, type SearchNode } from '@/lib/query';
 import type { Db } from './ledger';
 import { jobOf } from './verification/job';
 
@@ -241,19 +241,85 @@ function phaseWhere(status: MarketStatusFilter | undefined): SQL | undefined {
   }
 }
 
+/** A `to_tsquery` text node of the search syntax, with the prefix alternative when it has one. */
+function tsquery(node: { include: string[]; exclude: string[] }): SQL {
+  const websearch = websearchOf(node);
+  const prefix = prefixOf(node);
+  return prefix
+    ? sql`(websearch_to_tsquery('english', ${websearch}) || to_tsquery('english', ${prefix}))`
+    : sql`websearch_to_tsquery('english', ${websearch})`;
+}
+
+const COMPARE_SQL = { '=': '=', '!=': '<>', '>': '>', '<': '<', '>=': '>=', '<=': '<=' } as const;
+
+/** The YES price in %: the latest fill's, or 100/0 once resolved. */
+const YES_PERCENT = sql`(case when ${markets.status} = 'resolved'
+  then (select case when o.label = 'yes' then 100 else 0 end from ${outcomes} o where o.id = ${markets.resolvedOutcomeId})
+  else ${markets.headline} * 100 end)`;
+
+/** `due` against a day, month or year `[from, to)`: `<` is before it starts, `>` after it ends. */
+function dueWhere(node: Extract<SearchNode, { kind: 'due' }>): SQL {
+  const due = markets.dueAt;
+  const within = sql`(${due} >= ${node.from}::timestamptz and ${due} < ${node.to}::timestamptz)`;
+  return {
+    '=': within,
+    '!=': sql`not ${within}`,
+    '>': sql`${due} >= ${node.to}::timestamptz`,
+    '>=': sql`${due} >= ${node.from}::timestamptz`,
+    '<': sql`${due} < ${node.from}::timestamptz`,
+    '<=': sql`${due} < ${node.to}::timestamptz`,
+  }[node.op];
+}
+
 /**
- * Full-text search over the market's challenge (`challenges.search_vector`):
- * `websearch_to_tsquery`, so quotes, `or` and `-word` work, OR-ed with a
- * prefix match of the last word (`lib/search.ts`) so a half-typed word finds
- * something. The text is always a bound parameter.
+ * A parsed search (`lib/query.ts`) as a predicate on a market, joined to its
+ * challenge and verifier. Every value is a bound parameter; operators come
+ * from the fixed map above. Words and phrases match `challenges.search_vector`
+ * (GIN-indexed).
  */
+function searchPredicate(node: SearchNode): SQL {
+  switch (node.kind) {
+    case 'and':
+    case 'or':
+      return sql`(${sql.join(node.items.map(searchPredicate), node.kind === 'and' ? sql` and ` : sql` or `)})`;
+    case 'not':
+      return sql`not ${searchPredicate(node.item)}`;
+    case 'text':
+      // Only exclusions: the challenge may contain none of them.
+      return node.include.length > 0
+        ? sql`${challenges.searchVector} @@ ${tsquery(node)}`
+        : sql`not (${challenges.searchVector} @@ websearch_to_tsquery('english', ${node.exclude.join(' or ')}))`;
+    case 'match': {
+      const column = {
+        title: sql`${challenges.title}`,
+        theorem: sql`${challenges.theorem}`,
+        module: sql`${challenges.module}`,
+        repo: sql`${challenges.repoUrl}`,
+        verifier: sql`(${verifiers.name} || ' ' || ${verifiers.slug})`,
+        creator: sql`(select a.handle from ${accounts} a where a.id = ${markets.createdBy})`,
+      }[node.field];
+      return sql`coalesce(${column} ${node.op === '=' ? sql`ilike` : sql`not ilike`} ${containsPattern(node.value)}, false)`;
+    }
+    case 'status':
+      return node.op === '=' ? phaseWhere(node.value)! : sql`not ${phaseWhere(node.value)!}`;
+    case 'due':
+      return dueWhere(node);
+    case 'compare': {
+      const [column, value] = {
+        yes: [YES_PERCENT, sql`${node.value}::float8`],
+        // `bigint` against `numeric`: no float touches money (AGENTS.md invariant 2).
+        volume: [sql`${markets.volumeMicro}`, sql`${node.value}::numeric * 1000000`],
+        trades: [sql`${markets.orderCount}`, sql`${node.value}::bigint`],
+      }[node.field];
+      return sql`coalesce(${column} ${sql.raw(COMPARE_SQL[node.op])} ${value}, false)`;
+    }
+  }
+}
+
+/** A query in the search syntax as a predicate; `undefined` when nothing in it searches. */
 function searchWhere(q: string | undefined): SQL | undefined {
-  if (!q) return undefined;
-  const prefix = prefixTsquery(q);
-  const tq = prefix
-    ? sql`(websearch_to_tsquery('english', ${q}) || to_tsquery('english', ${prefix}))`
-    : sql`websearch_to_tsquery('english', ${q})`;
-  return sql`${challenges.searchVector} @@ ${tq}`;
+  const node = q ? parseSearch(q).node : null;
+  return node ? searchPredicate(node) : undefined;
 }
 
 const followedBy = (accountId: string) =>
@@ -271,7 +337,7 @@ export interface MarketListFilter {
   status?: MarketStatusFilter;
   challenge?: string;
   verifier?: string;
-  /** Free text, already normalized (`normalizeSearch`). */
+  /** A query in the search syntax (`lib/query.ts`), already normalized (`normalizeSearch`). */
   q?: string;
   /** Only markets this account follows, or holds shares in; or neither of those. */
   followedBy?: string;
@@ -315,6 +381,7 @@ export async function countMarkets(
     .select({ n: sql<number>`count(*)::int` })
     .from(markets)
     .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(verifiers, eq(verifiers.id, markets.verifierId))
     .where(marketWhere(q));
   return row?.n ?? 0;
 }

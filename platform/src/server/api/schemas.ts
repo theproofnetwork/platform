@@ -192,7 +192,7 @@ export const MarketListQuery = PageQuery.extend({
     .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
   q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
     description:
-      'Full-text search of the challenge’s title, slug, Lean names and description. Quotes, `or` and `-word` work; the last word also matches as a prefix.',
+      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names and description (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (credits), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is ignored.',
   }),
   following: QueryFlag.meta({
     description: 'Only markets you follow (`true`), or only ones you do not (`false`). Needs authentication.',
