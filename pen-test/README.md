@@ -8,6 +8,7 @@ Security reviews and test runs for the proof runner (`runner/`, F-003), its use 
   - [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md): Fable 5.2, at `58aac5e`.
   - [2026-11-21-runner-opus.md](2026-11-21-runner-opus.md): Opus 5.5, at `58aac5e`, independent of the Fable run.
   - [2026-11-21-runner-retest.md](2026-11-21-runner-retest.md): both re-ran their tests against `8dd7ce4`.
+  - [2026-11-21-runner-retest-round3.md](2026-11-21-runner-retest-round3.md): both re-tested the maintainers' fixes at `d5b6b17`. **This is the latest runner status; it supersedes the Status column below.**
 - **[site/](site/):** the website and API testers, one file per tester, plus [site/setup.md](site/setup.md).
 
 ## How to steer the testers (for Tobias, Benedict, anyone)
