@@ -130,17 +130,19 @@ pub fn cap_logs(logs: BTreeMap<String, String>) -> BTreeMap<String, String> {
 }
 
 /// A shell script for a remote machine that prints each regular file below `dir`
-/// as `relative path NUL content NUL`, within the limits. `find` doesn't follow
-/// symlinks (not even `dir` itself), and `-type f` skips pipes and devices.
+/// as `relative path NUL base64(content) NUL`, within the limits. File names can't
+/// contain NUL and base64 has none, so a log can't fake entries. `find` doesn't
+/// follow symlinks (not even `dir` itself), and `-type f` skips pipes and devices.
 pub fn remote_logs_script(dir: &str) -> String {
     format!(
         "find {dir} -mindepth 1 -maxdepth {depth} -type f -print0 2>/dev/null | sort -z | head -z -n {files} \
-         | while IFS= read -r -d '' f; do printf '%s\\0' \"${{f#{dir}/}}\"; head -c {each} -- \"$f\"; printf '\\0'; done \
+         | while IFS= read -r -d '' f; do printf '%s\\0' \"${{f#{dir}/}}\"; head -c {each} -- \"$f\" | base64 -w0; printf '\\0'; done \
          | head -c {total}",
         depth = MAX_LOG_DEPTH + 1,
         files = MAX_LOG_FILES,
         each = MAX_LOG_FILE_BYTES,
-        total = MAX_LOG_TOTAL_BYTES,
+        // base64 is 4/3 the size.
+        total = MAX_LOG_TOTAL_BYTES / 3 * 4 + 4096,
     )
 }
 

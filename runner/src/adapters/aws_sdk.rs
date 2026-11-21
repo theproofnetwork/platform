@@ -11,7 +11,7 @@ use aws_sdk_ec2::types::{
     ResourceType, ShutdownBehavior, Tag, TagSpecification, VolumeType,
 };
 
-use super::aws::{Ec2Api, Egress, InstanceSpec, TAG, TaggedInstance};
+use super::aws::{AwsConfig, Ec2Api, Egress, InstanceSpec, TAG, TaggedInstance};
 
 #[derive(Clone)]
 pub struct SdkEc2 {
@@ -397,4 +397,41 @@ impl Ec2Api for SdkEc2 {
             })
             .collect())
     }
+}
+
+/// What a runner on this account needs, discovered: the default VPC and subnet, the
+/// newest Ubuntu 24.04 image and GitHub's git ranges for `prepare` (IPv4; the machines
+/// have no IPv6). `ssh_from` is the CIDR the runner connects from.
+pub async fn discover_config(ec2: &SdkEc2, ssh_from: String) -> Result<AwsConfig, String> {
+    let (vpc, subnet) = ec2.default_network().await?;
+    let ami = ec2.latest_ubuntu_2404().await?;
+    let meta: serde_json::Value =
+        serde_json::from_str(&fetch("https://api.github.com/meta").await?)
+            .map_err(|e| format!("GitHub's meta isn't JSON: {e}"))?;
+    let git_ranges: Vec<String> = meta["git"]
+        .as_array()
+        .ok_or("no git ranges in GitHub's meta")?
+        .iter()
+        .filter_map(|v| v.as_str())
+        .filter(|c| !c.contains(':'))
+        .map(str::to_owned)
+        .collect();
+    Ok(AwsConfig::new(ami, vpc, subnet, ssh_from, git_ranges))
+}
+
+/// This machine's public IPv4 address, as AWS sees it.
+pub async fn own_public_ip() -> Result<String, String> {
+    fetch("https://checkip.amazonaws.com").await
+}
+
+async fn fetch(url: &str) -> Result<String, String> {
+    let out = tokio::process::Command::new("curl")
+        .args(["-fsSL", "--max-time", "20", url])
+        .output()
+        .await
+        .map_err(|e| format!("could not run curl: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("could not fetch {url}"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
