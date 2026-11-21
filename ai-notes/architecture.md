@@ -68,6 +68,14 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 | ESLint | 9.39 | **stays on 9** | ESLint 10 exists, but Next.js's ESLint config still uses plugins (`eslint-plugin-import` 2.x, `eslint-plugin-react` 7.x) without confirmed ESLint 10 support |
 | Prettier | 3.9.9 | 3.10.1 | |
 
+## Code layout (2026-11-21)
+- **Everything lives in `platform/`** (Tobias). It's one npm package for now, `proofexchange-platform`.
+- **`platform/src/runner/`** is the F-003 runner, with provider adapters in `adapters/` and tests in `platform/test/`.
+- **TypeScript files import each other with `.ts` endings,** and only erasable syntax is used (`erasableSyntaxOnly`). So the code runs with Vitest, tsx, and Node's own type stripping.
+- **The sandbox here has Node 24, the target is Node 26** (as acceptodds). `engines` says `>=24`.
+- **Not available in the AI's sandbox:** Docker daemon, Postgres, KVM. Tests that need them skip themselves there.
+- **The submission store is in memory for now,** behind an interface. A Postgres implementation (Drizzle) replaces it.
+
 ## The addition: Lean verification (2026-11-21)
 
 ### Verification service
