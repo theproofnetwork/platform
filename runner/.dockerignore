@@ -1,0 +1,4 @@
+# Never send credentials or build output into an image.
+.env
+.env.*
+target/
