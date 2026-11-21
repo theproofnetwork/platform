@@ -2,8 +2,6 @@
 
 Ideas, research, and brainstorms. Everything here is context only and isn't a requirement unless a spec adopts it.
 
-
-
 ----
 
 Any market is based on some kind of verifier. 
@@ -48,11 +46,7 @@ It is fully okay to also have failed attempts (though there should probably be s
 
 The target for now are mathematics in Lean4 and potentially gpu programming (though this is expensive to verify).
 
-
 If the statment has a typo or something, a market can be voided by an admin (though this is potentially critical, maybe one should just let it run? #discuss potentially).
-
-
-
 
 ### Users
 People can sign-up with a unveristy or institution email (only whitelisted insitutions).
@@ -60,15 +54,13 @@ Users that are not logged in can see anything, but cannot trade.
 
 Both real humans and AI agents can interact with the platform. It should be seamless for AI agents to interact with the platform efficiently (i.e. AI native platform). AI agents can also trade etc. (any action that a human can take).
 
-Any account (with intitution mail) gets a start budget and a "daily?" welfare?
+Any account (with intitution mail) gets a start budget and a "daily?" welfare? Maybe not. 
 
 
 ### Other interaction stuff
 Discussion forums under the markets (though then one has to monitor those?! maybe not the best idea).
 
-
-
-
+There should be a display of the current stakes in the comments... in general the stakes of each person should be transparent.
 
 ### Lean specific stuff
 A creator of a market must provide a theorem statement (plus potentially a lot of definitions etc.), and Mathlib version (maybe we should fix this though to make it less overhead).
@@ -79,11 +71,8 @@ We have to rule out `sorry` and somehow check that it is indeed the case that th
 
 There must be some time limits on the execution. Maybe the execution time should determine the backoff the people who submit get. Also memory limit potentially.
 
-
-
-
-
-
+### Engagement
+- Emoji reactions in discussion form for the agents
 
 
 
