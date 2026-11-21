@@ -91,7 +91,7 @@ SANDBOX_HELP="The verifier's sandboxes (bubblewrap with user namespaces) cannot 
 
 # --- prepare ----------------------------------------------------------------------
 
-# validate_job <job.json>: the shape F-003 promises (runner/src/contract.ts), checked
+# validate_job <job.json>: the shape F-003 promises (runner/src/contract.rs), checked
 # again here because it is input. Names are checked later, against leanvfy's rules.
 validate_job() {
     jq -e '
@@ -165,8 +165,10 @@ prepare() {
     [ "$s_rc" = 0 ] || [ "$s_rc" = 2 ] || fail "could not fetch the submission: $(errors_of "$WORK/logs/fetch-submission.log")"
 
     say "== content hashes (tree-digest.sh)"
-    CHALLENGE_DIGEST="$(bash "$SCRIPTS/tree-digest.sh" "$WORK/challenge" "$c_commit")" || fail "could not hash the challenge"
-    SUBMISSION_DIGEST="$(bash "$SCRIPTS/tree-digest.sh" "$WORK/submission" "$s_commit")" || fail "could not hash the submission"
+    CHALLENGE_DIGEST="$(bash "$SCRIPTS/tree-digest.sh" "$WORK/challenge" "$c_commit")" \
+        || fail "could not hash the challenge (a tree with submodules has no content hash): $(errors_of "$WORK/logs/fetch-challenge.log")"
+    SUBMISSION_DIGEST="$(bash "$SCRIPTS/tree-digest.sh" "$WORK/submission" "$s_commit")" \
+        || fail "could not hash the submission (a tree with submodules has no content hash): $(errors_of "$WORK/logs/fetch-submission.log")"
     say "challenge $CHALLENGE_DIGEST, submission $SUBMISSION_DIGEST"
     jq -n --arg c "$CHALLENGE_DIGEST" --arg s "$SUBMISSION_DIGEST" '{challenge: $c, submission: $s}' >"$WORK/sources.json"
     # /out is the runner's folder for sources.json; without it (older runners) the
