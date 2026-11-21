@@ -1,0 +1,29 @@
+/**
+ * One error shape for the whole platform. The `code` strings are part of the
+ * public API contract: agents branch on them, so treat a change as breaking.
+ */
+export type EngineErrorCode =
+  | 'not_found'
+  | 'market_not_open'
+  | 'market_already_resolved'
+  | 'market_closed'
+  | 'market_exists'
+  | 'invalid_due_date'
+  | 'slug_taken'
+  | 'invalid_size'
+  | 'insufficient_balance'
+  | 'insufficient_shares'
+  | 'slippage_exceeded'
+  | 'invalid_market';
+
+export class EngineError extends Error {
+  readonly code: EngineErrorCode;
+  readonly details?: Record<string, unknown>;
+
+  constructor(code: EngineErrorCode, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'EngineError';
+    this.code = code;
+    this.details = details;
+  }
+}

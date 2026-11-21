@@ -1,0 +1,438 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  bigserial,
+  boolean,
+  doublePrecision,
+  type AnyPgColumn,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { user } from './auth-schema';
+
+/**
+ * Every monetary column below is a `BIGINT` of micro-units read as a `bigint`
+ * (AGENTS.md invariant 2). The `double precision` columns are `markets.b` (a
+ * cost-function parameter, not money) and probabilities.
+ *
+ * The core knows nothing about Lean (AGENTS.md): locators are opaque
+ * references here, interpreted only by the verifier image a market is pinned to.
+ */
+const money = (name: string) => bigint(name, { mode: 'bigint' });
+
+const createdAt = () => timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
+
+/**
+ * Accounts: traders (people and agents), the house treasury, and one market
+ * maker per market. Ours, not Better Auth's: `user_id` references its `user`
+ * table, `on delete set null`, because deleting an identity must never delete
+ * a ledger.
+ *
+ * `balance_micro` is a cache of `sum(ledger_entries.delta_micro)` over the
+ * account's rows, written in the same transaction, always. There is one currency,
+ * so there is one balance per account (acceptodds had one wallet per venue).
+ */
+export const accounts = pgTable(
+  'accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    handle: text('handle').notNull(),
+    displayName: text('display_name').notNull(),
+    isBot: boolean('is_bot').notNull().default(false),
+    isHouse: boolean('is_house').notNull().default(false),
+    /** Whether a `@` mention in a comment may be mailed (`server/mentions.ts`). On by default. */
+    mentionMailOptIn: boolean('mention_mail_opt_in').notNull().default(true),
+    balanceMicro: money('balance_micro')
+      .notNull()
+      .default(sql`0`),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('accounts_handle_key').on(t.handle),
+    uniqueIndex('accounts_user_id_key')
+      .on(t.userId)
+      .where(sql`user_id is not null`),
+  ],
+);
+
+/**
+ * The columns of a git commit (specs/platform.md, "Core concepts"): a public
+ * repository URL, a full commit id, and a sha256 over the commit's content,
+ * fixed when the locator was created. The runner checks the content against
+ * the hash before every run (F-003, "Before running").
+ */
+const gitCommit = () => ({
+  repoUrl: text('repo_url').notNull(),
+  commit: text('commit').notNull(),
+  sha256: text('sha256').notNull(),
+});
+
+/**
+ * A challenge: a challenge locator (git commit, Lean module, theorem name)
+ * plus a human title and description. The locator is what decides; the title
+ * and description never do. Immutable once created, and unique by locator.
+ */
+export const challenges = pgTable(
+  'challenges',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    slug: text('slug').notNull(),
+    title: text('title').notNull(),
+    /** Markdown with TeX math. Never decides anything. */
+    description: text('description'),
+    ...gitCommit(),
+    module: text('module').notNull(),
+    theorem: text('theorem').notNull(),
+    createdBy: uuid('created_by').references(() => accounts.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('challenges_slug_key').on(t.slug),
+    uniqueIndex('challenges_locator_key').on(t.repoUrl, t.commit, t.module, t.theorem),
+    index('challenges_created_idx').on(t.createdAt, t.id),
+  ],
+);
+
+/**
+ * A verifier: a verifier locator (git commit plus the container image built
+ * from it, pinned by digest). The runner runs the image (F-003). Registered by
+ * admins only: the platform builds verifier images itself (F-004).
+ */
+export const verifiers = pgTable(
+  'verifiers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    description: text('description'),
+    ...gitCommit(),
+    /** `<name>@sha256:<digest>`, never a tag. */
+    image: text('image').notNull(),
+    createdBy: uuid('created_by').references(() => accounts.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('verifiers_slug_key').on(t.slug),
+    uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit),
+  ],
+);
+
+export const marketStatus = pgEnum('market_status', ['open', 'resolved']);
+
+/**
+ * A market: "is the challenge proved, as judged by the verifier, by the due
+ * date?" Unique per (challenge, verifier, due date) (specs/platform.md).
+ *
+ * `open` until it resolves. Trading stops at `due_at`; the market then stays
+ * `open` (shown as closed) until every submission made before the due date
+ * has a verdict. It resolves YES on the first passing submission made by the
+ * due date, and NO once none can pass any more.
+ *
+ * `b` is the LMSR liquidity parameter, fixed at creation from the platform's
+ * fixed collateral (`collateral = b · ln 2`) and never changed.
+ */
+export const markets = pgTable(
+  'markets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    slug: text('slug').notNull(),
+    challengeId: uuid('challenge_id')
+      .notNull()
+      .references(() => challenges.id),
+    verifierId: uuid('verifier_id')
+      .notNull()
+      .references(() => verifiers.id),
+    dueAt: timestamp('due_at', { withTimezone: true, mode: 'date' }).notNull(),
+    status: marketStatus('status').notNull().default('open'),
+    b: doublePrecision('b').notNull(),
+    /** What the creator paid in: the market maker's maximum loss. Back to the creator, less payouts, at resolution. */
+    collateralMicro: money('collateral_micro').notNull(),
+    /** This market's maker: the account holding its collateral and its takings. */
+    makerAccountId: uuid('maker_account_id')
+      .notNull()
+      .references(() => accounts.id),
+    /** No FK: `outcomes` references `markets`. */
+    resolvedOutcomeId: uuid('resolved_outcome_id'),
+    /** The passing submission that resolved it YES: the solution, and who submitted it. */
+    resolvedSubmissionId: uuid('resolved_submission_id'),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true, mode: 'date' }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => accounts.id),
+    /** Caches of the fills, for sorting lists: written in the fill's own transaction. */
+    volumeMicro: money('volume_micro')
+      .notNull()
+      .default(sql`0`),
+    orderCount: integer('order_count').notNull().default(0),
+    lastTradeAt: timestamp('last_trade_at', { withTimezone: true, mode: 'date' }),
+    /** The YES price after the latest fill, for sorting. A probability, not money. */
+    headline: doublePrecision('headline'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('markets_slug_key').on(t.slug),
+    uniqueIndex('markets_challenge_verifier_due_key').on(t.challengeId, t.verifierId, t.dueAt),
+    index('markets_status_due_idx').on(t.status, t.dueAt),
+    index('markets_created_idx').on(t.createdAt, t.id),
+  ],
+);
+
+/** The share vector: `shares_micro` is the `q_i` the cost function is a function of. */
+export const outcomes = pgTable(
+  'outcomes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    /** `yes` or `no`. */
+    label: text('label').notNull(),
+    /** Position in the share vector. Stable; the cost function is indexed by it. */
+    ordinal: integer('ordinal').notNull(),
+    sharesMicro: money('shares_micro')
+      .notNull()
+      .default(sql`0`),
+  },
+  (t) => [
+    uniqueIndex('outcomes_market_ordinal_key').on(t.marketId, t.ordinal),
+    uniqueIndex('outcomes_market_label_key').on(t.marketId, t.label),
+  ],
+);
+
+/**
+ * Fills, one row per accepted trade. `shares_micro` and `cost_micro` are both
+ * signed: a sell is a trade with negative shares and negative cost.
+ */
+export const orders = pgTable(
+  'orders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    outcomeId: uuid('outcome_id')
+      .notNull()
+      .references(() => outcomes.id, { onDelete: 'cascade' }),
+    sharesMicro: money('shares_micro').notNull(),
+    costMicro: money('cost_micro').notNull(),
+    priceBefore: doublePrecision('price_before').notNull(),
+    priceAfter: doublePrecision('price_after').notNull(),
+    idempotencyKey: text('idempotency_key'),
+    /** How the order arrived: `web` for a session, `api` for an API key. A record, never read by the engine. */
+    via: text('via', { enum: ['web', 'api'] }),
+    /** `clock_timestamp()`, not `now()`: the time the row was written under the market lock, so the tape is monotonic. */
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    index('orders_market_created_idx').on(t.marketId, t.createdAt),
+    index('orders_account_id_idx').on(t.accountId),
+    // Agents retry: a retry returns the original fill rather than trading twice.
+    uniqueIndex('orders_account_idempotency_key')
+      .on(t.accountId, t.idempotencyKey)
+      .where(sql`idempotency_key is not null`),
+  ],
+);
+
+/** Holdings. Signed in the column, but the engine never lets one go below zero. */
+export const positions = pgTable(
+  'positions',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    outcomeId: uuid('outcome_id')
+      .notNull()
+      .references(() => outcomes.id, { onDelete: 'cascade' }),
+    sharesMicro: money('shares_micro')
+      .notNull()
+      .default(sql`0`),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.outcomeId] }), index('positions_outcome_id_idx').on(t.outcomeId)],
+);
+
+export const ledgerReason = pgEnum('ledger_reason', ['grant', 'trade', 'collateral', 'settlement', 'adjustment']);
+
+/**
+ * The ledger, the source of truth; `accounts.balance_micro` caches its sum per
+ * account. Every movement is a balanced pair of rows (trader and maker,
+ * creator and maker, ...), so the table's total is exactly what was granted.
+ */
+export const ledgerEntries = pgTable(
+  'ledger_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    deltaMicro: money('delta_micro').notNull(),
+    reason: ledgerReason('reason').notNull(),
+    orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
+    marketId: uuid('market_id').references(() => markets.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('ledger_entries_account_id_idx').on(t.accountId),
+    index('ledger_entries_order_id_idx').on(t.orderId),
+    index('ledger_entries_market_id_idx').on(t.marketId),
+  ],
+);
+
+export const submissionStatus = pgEnum('submission_status', [
+  'queued',
+  'verifying',
+  'passed',
+  'rejected',
+  'couldnt_finish',
+]);
+
+/**
+ * A submission: a submission locator (git commit, Lean module) claimed to
+ * prove a challenge under a verifier. It belongs to the (challenge, verifier)
+ * pair, not to one market: a pass resolves YES every market on the pair whose
+ * due date it was made by. Public from the start; the locator points at a
+ * public repository anyway.
+ *
+ * The verification service (F-003) claims `queued` rows through the API and
+ * reports a verdict with an evidence URL. `passed` and `rejected` are final;
+ * after `couldnt_finish` the same locator may be submitted again (F-003-AC8).
+ */
+export const submissions = pgTable(
+  'submissions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    challengeId: uuid('challenge_id')
+      .notNull()
+      .references(() => challenges.id),
+    verifierId: uuid('verifier_id')
+      .notNull()
+      .references(() => verifiers.id),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    ...gitCommit(),
+    module: text('module').notNull(),
+    status: submissionStatus('status').notNull().default('queued'),
+    /** A stable reason code from the verifier or runner, such as `disallowed_axiom`. */
+    reason: text('reason'),
+    message: text('message'),
+    /** The verdict's permanent evidence page (F-003, "Evidence"). */
+    evidenceUrl: text('evidence_url'),
+    /** The submission time that counts against a market's due date. */
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }),
+  },
+  (t) => [
+    index('submissions_pair_created_idx').on(t.challengeId, t.verifierId, t.createdAt),
+    index('submissions_queue_idx')
+      .on(t.createdAt)
+      .where(sql`status = 'queued'`),
+    index('submissions_account_id_idx').on(t.accountId),
+    // One live submission per locator and pair; a `couldnt_finish` one may be retried.
+    uniqueIndex('submissions_locator_key')
+      .on(t.challengeId, t.verifierId, t.repoUrl, t.commit, t.module)
+      .where(sql`status <> 'couldnt_finish'`),
+  ],
+);
+
+/**
+ * The global log, never a source of truth. No payload and no foreign keys, as
+ * in acceptodds: a log insert must never take a lock the engine holds.
+ */
+export const events = pgTable(
+  'events',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    kind: text('kind').notNull(),
+    accountId: uuid('account_id'),
+    marketId: uuid('market_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('events_kind_created_idx').on(t.kind, t.createdAt)],
+);
+
+/**
+ * Market discussion, ported from acceptodds without its pseudonyms or
+ * backings: a comment is text attached to a market by an account, shown
+ * under the author's handle (`server/comments.ts`). Not market state: the
+ * engine never reads it.
+ *
+ * **Replies nest.** `parent_id` is null on a top-level comment and names the
+ * comment answered, on the same market, at any depth.
+ */
+export const comments = pgTable(
+  'comments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    parentId: uuid('parent_id').references((): AnyPgColumn => comments.id, { onDelete: 'cascade' }),
+    /** Markdown with TeX math, as written. Rendered by the client. */
+    body: text('body').notNull(),
+    /** `clock_timestamp()`: two comments in one transaction still order. */
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    index('comments_market_created_idx').on(t.marketId, t.createdAt),
+    index('comments_parent_created_idx').on(t.parentId, t.createdAt, t.id),
+    index('comments_account_id_idx').on(t.accountId),
+  ],
+);
+
+/**
+ * Who a comment `@`-mentions: one row per (comment, account), for the
+ * mentioned account's inbox (`GET /me/mentions`) and its mail. Resolved once,
+ * when the comment is posted, from the handles in its body. Never the author.
+ * Written by `server/comments.ts` only, in the comment's own transaction.
+ */
+export const commentMentions = pgTable(
+  'comment_mentions',
+  {
+    commentId: uuid('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.accountId] }),
+    index('comment_mentions_account_id_idx').on(t.accountId, t.commentId),
+  ],
+);
+
+/** Per-credential token buckets for the API rate limit. Bookkeeping, no foreign keys. */
+export const rateLimitBuckets = pgTable('rate_limit_buckets', {
+  key: text('key').primaryKey(),
+  tokens: doublePrecision('tokens').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
+
+export type Account = typeof accounts.$inferSelect;
+export type Challenge = typeof challenges.$inferSelect;
+export type Verifier = typeof verifiers.$inferSelect;
+export type Market = typeof markets.$inferSelect;
+export type Outcome = typeof outcomes.$inferSelect;
+export type Submission = typeof submissions.$inferSelect;
+export type Comment = typeof comments.$inferSelect;

@@ -1,0 +1,78 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useRef, useState } from 'react';
+import { qed, UNIT, shares } from '@/lib/format';
+import type { OutcomeLabel } from './market-types';
+
+/** What the order endpoint's error codes mean, to a person. */
+export const MESSAGES: Record<string, string> = {
+  slippage_exceeded: 'The price moved before your order arrived. Check the new quote and try again.',
+  insufficient_balance: 'Not enough credits for this order.',
+  insufficient_shares: 'You can only sell shares you hold.',
+  market_not_open: 'This market is not open.',
+  unauthorized: 'Sign in to trade.',
+  rate_limited: 'Too many requests. Wait a moment.',
+};
+
+export type OrderResult = { ok: boolean; text: string; code?: string };
+
+/**
+ * Ported from acceptodds. Sends orders to one market: positive `sharesMicro`
+ * buys, negative sells. Every order carries the quote its sender showed as
+ * `maxCostMicro`, so it fills at the shown price or better, or not at all.
+ *
+ * One idempotency key per order: the same order retried after a network error
+ * keeps it, so it cannot fill twice; any other order gets a new one.
+ */
+export function useOrder(marketId: string, onFilled: () => void) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<OrderResult | null>(null);
+  const idempotencyKey = useRef<{ order: string; key: string } | null>(null);
+
+  async function send(outcome: OutcomeLabel, sharesMicro: string, maxCostMicro: string): Promise<OrderResult> {
+    setBusy(true);
+    setNote(null);
+    const order = `${outcome}:${sharesMicro}:${maxCostMicro}`;
+    if (idempotencyKey.current?.order !== order) idempotencyKey.current = { order, key: crypto.randomUUID() };
+    let result: OrderResult;
+    try {
+      const res = await fetch(`/api/v1/markets/${marketId}/orders`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ outcome, sharesMicro, maxCostMicro, idempotencyKey: idempotencyKey.current.key }),
+      });
+      const body = await res.json();
+      const label = outcome.toUpperCase();
+      if (res.ok) {
+        const c = BigInt(body.costMicro);
+        const sell = sharesMicro.startsWith('-');
+        result = {
+          ok: true,
+          text: sell
+            ? `Sold ${shares(sharesMicro.slice(1), 2)} ${label} for ${qed(-c)} ${UNIT}.`
+            : `Staked ${qed(c)} ${UNIT} on ${label}: pays ${qed(BigInt(sharesMicro))} ${UNIT} if it resolves ${label}.`,
+        };
+        idempotencyKey.current = null;
+        onFilled();
+        router.refresh(); // the balance in the navbar
+      } else {
+        result = {
+          ok: false,
+          code: body.error?.code,
+          text: MESSAGES[body.error?.code] ?? body.error?.message ?? 'Something went wrong.',
+        };
+        // A refused order is final; the next attempt is a new order.
+        if (res.status !== 429) idempotencyKey.current = null;
+      }
+    } catch {
+      result = { ok: false, text: 'Network error. Your order may or may not have gone through; check your trades.' };
+    }
+    setBusy(false);
+    setNote(result);
+    return result;
+  }
+
+  return { send, busy, note };
+}

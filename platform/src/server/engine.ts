@@ -1,0 +1,520 @@
+import { randomBytes } from 'node:crypto';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { getDb } from '@/db';
+import { isUniqueViolation } from '@/db/errors';
+import * as schema from '@/db/schema';
+import { accounts, challenges, markets, orders, outcomes, positions, verifiers } from '@/db/schema';
+import { cost, costToTrade, prices } from '@/lib/lmsr';
+import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
+import { EngineError } from './errors';
+import * as events from './events';
+import { credit, type Db, type Executor } from './ledger';
+
+/**
+ * The engine. **The only module that writes market state** (`markets`,
+ * `outcomes`, `orders`, `positions`, and the ledger rows they cause). Ported
+ * from acceptodds via qedmarket; what differs is where the money comes from
+ * and how a market ends.
+ *
+ * ## How the money moves, and why it is conserved
+ *
+ * Every market has its own **maker account** (`markets.maker_account_id`), and
+ * the maker's balance is always `C(q)`, the cost function's current value:
+ *
+ *   - at creation the creator pays the fixed collateral `C(0) = b·ln 2` into
+ *     the maker (specs/platform.md);
+ *   - every trade moves its cost between the trader and the maker;
+ *   - at resolution the maker pays 1 credit per winning share, which is at
+ *     most `C(q)`, and what is left goes back to the creator.
+ *
+ * `b` is fixed at creation and never changes. Every movement is a balanced
+ * pair of ledger rows, so the sum of all balances is exactly what was granted
+ * and never moves, and the maker never goes negative.
+ *
+ * ## Lock order
+ *
+ * Market rows before account rows, always. Two transactions that took them the
+ * other way round would deadlock.
+ */
+
+export const OUTCOMES = ['yes', 'no'] as const;
+export type Verdict = (typeof OUTCOMES)[number];
+
+export interface Quote {
+  marketId: string;
+  outcomeId: string;
+  outcomeLabel: string;
+  /** Signed: negative is a sell. */
+  sharesMicro: bigint;
+  /** Priced for the whole size, slippage included; not `shares × price`. Positive is paid, negative received. */
+  costMicro: bigint;
+  priceBefore: number;
+  priceAfter: number;
+}
+
+export interface Fill extends Quote {
+  orderId: string;
+  accountId: string;
+  balanceAfterMicro: bigint;
+  positionAfterMicro: bigint;
+  createdAt: Date;
+  /** True when an `idempotencyKey` replay returned the original fill. */
+  replayed: boolean;
+}
+
+export type OrderVia = 'web' | 'api' | null;
+
+// ---------------------------------------------------------------------------
+// the share vector
+// ---------------------------------------------------------------------------
+
+interface Board {
+  /** Share quantities as floats, indexed by `ordinal`. */
+  q: number[];
+  /** Outcome rows in `ordinal` order. */
+  rows: schema.Outcome[];
+  b: number;
+}
+
+async function readBoard(ex: Executor, market: schema.Market): Promise<Board> {
+  const rows = await ex.select().from(outcomes).where(eq(outcomes.marketId, market.id)).orderBy(asc(outcomes.ordinal));
+  if (rows.length !== OUTCOMES.length) {
+    throw new EngineError('invalid_market', `market ${market.id} has ${rows.length} outcomes`);
+  }
+  // The cost function is indexed by ordinal: a gap would reprice the wrong outcome.
+  rows.forEach((row, i) => {
+    if (row.ordinal !== i) throw new EngineError('invalid_market', `market ${market.id} has a gap in its ordinals`);
+  });
+  return { rows, b: market.b, q: rows.map((r) => microToFloat(r.sharesMicro)) };
+}
+
+/** The YES price, for sorting. */
+function headline(q: number[], b: number): number {
+  return prices(q, b)[0];
+}
+
+async function lockMarket(tx: Executor, marketId: string): Promise<schema.Market> {
+  const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
+  if (!market) throw new EngineError('not_found', `no market ${marketId}`);
+  return market;
+}
+
+async function lockAccount(tx: Executor, accountId: string): Promise<schema.Account> {
+  const [account] = await tx.select().from(accounts).where(eq(accounts.id, accountId)).for('update');
+  if (!account) throw new EngineError('not_found', `no account ${accountId}`);
+  return account;
+}
+
+function requireBalance(account: schema.Account, costMicro: bigint): void {
+  if (account.balanceMicro < costMicro) {
+    throw new EngineError('insufficient_balance', 'not enough credits', {
+      costMicro: costMicro.toString(),
+      balanceMicro: account.balanceMicro.toString(),
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// creating a market
+// ---------------------------------------------------------------------------
+
+/**
+ * The collateral every market's creator pays: the market maker's maximum
+ * loss, `b · ln 2` (specs/platform.md). The same fixed amount for every
+ * market for now, so `b` is the same too.
+ */
+export function marketCollateralMicro(): bigint {
+  const raw = process.env.MARKET_COLLATERAL_MICRO?.trim();
+  return raw ? BigInt(raw) : unitsToMicro(100);
+}
+
+export interface CreateMarketInput {
+  challengeId: string;
+  verifierId: string;
+  dueAt: Date;
+  creatorId: string;
+  /** Defaults to the challenge's slug and the due date. */
+  slug?: string;
+  now?: Date;
+}
+
+/**
+ * Open a market on (challenge, verifier, due date), funded by its creator's
+ * collateral. `b` follows from the collateral and never changes.
+ */
+export async function createMarket(input: CreateMarketInput, database: Db = getDb()) {
+  const now = input.now ?? new Date();
+  if (!(input.dueAt.getTime() > now.getTime())) {
+    throw new EngineError('invalid_due_date', 'the due date must be in the future');
+  }
+
+  // C(0, b) = b·ln 2: the collateral fixes b. Rounded once, in the house's favour.
+  const b = microToFloat(marketCollateralMicro()) / Math.LN2;
+  const opening = [0, 0];
+  const collateralMicro = costToMicro(cost(opening, b));
+
+  const [challenge] = await database.select().from(challenges).where(eq(challenges.id, input.challengeId));
+  if (!challenge) throw new EngineError('not_found', `no challenge ${input.challengeId}`);
+  const [verifier] = await database.select().from(verifiers).where(eq(verifiers.id, input.verifierId));
+  if (!verifier) throw new EngineError('not_found', `no verifier ${input.verifierId}`);
+
+  const wanted = input.slug ?? `${challenge.slug}-${input.dueAt.toISOString().slice(0, 10)}`.slice(0, 60);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const slug = attempt === 0 ? wanted : `${wanted.slice(0, 53)}-${randomBytes(3).toString('hex')}`;
+    try {
+      const created = await insertMarket(database, { ...input, slug, b, collateralMicro });
+      events.log('market.created', { accountId: input.creatorId, marketId: created.marketId });
+      return created;
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      if ((err as { cause?: { constraint?: string } }).cause?.constraint === 'markets_challenge_verifier_due_key') {
+        throw new EngineError('market_exists', 'a market on this challenge, verifier and due date already exists');
+      }
+      if (input.slug) throw new EngineError('slug_taken', `the slug "${input.slug}" is taken`);
+    }
+  }
+  throw new EngineError('slug_taken', 'could not find a free slug');
+}
+
+async function insertMarket(
+  database: Db,
+  input: CreateMarketInput & { slug: string; b: number; collateralMicro: bigint },
+) {
+  return database.transaction(async (tx) => {
+    const creator = await lockAccount(tx, input.creatorId);
+    requireBalance(creator, input.collateralMicro);
+
+    const [maker] = await tx
+      .insert(accounts)
+      .values({ handle: `market:${input.slug}`, displayName: `Maker of ${input.slug}`, isHouse: true })
+      .returning();
+
+    const opening = [0, 0];
+    const [market] = await tx
+      .insert(markets)
+      .values({
+        slug: input.slug,
+        challengeId: input.challengeId,
+        verifierId: input.verifierId,
+        dueAt: input.dueAt,
+        b: input.b,
+        collateralMicro: input.collateralMicro,
+        makerAccountId: maker.id,
+        createdBy: creator.id,
+        headline: headline(opening, input.b),
+      })
+      .returning();
+
+    const outcomeRows = await tx
+      .insert(outcomes)
+      .values(OUTCOMES.map((label, ordinal) => ({ marketId: market.id, label, ordinal, sharesMicro: 0n })))
+      .returning();
+
+    await credit(tx, creator.id, -input.collateralMicro, 'collateral', { marketId: market.id });
+    await credit(tx, maker.id, input.collateralMicro, 'collateral', { marketId: market.id });
+
+    return {
+      marketId: market.id,
+      slug: market.slug,
+      outcomeIds: outcomeRows.sort((x, y) => x.ordinal - y.ordinal).map((r) => r.id),
+      b: input.b,
+      collateralMicro: input.collateralMicro,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// quote and trade
+// ---------------------------------------------------------------------------
+
+function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: string): Quote {
+  if (sharesMicro === 0n) throw new EngineError('invalid_size', 'a trade of zero shares is not a trade');
+  const delta = microToFloat(sharesMicro);
+  const after = board.q.slice();
+  after[index] += delta;
+  return {
+    marketId,
+    outcomeId: board.rows[index].id,
+    outcomeLabel: board.rows[index].label,
+    sharesMicro,
+    // Rounded exactly once, here, on the way to the database.
+    costMicro: costToMicro(costToTrade(board.q, index, delta, board.b)),
+    priceBefore: prices(board.q, board.b)[index],
+    priceAfter: prices(after, board.b)[index],
+  };
+}
+
+function outcomeIndex(board: Board, outcomeId: string, marketId: string): number {
+  const index = board.rows.findIndex((r) => r.id === outcomeId);
+  if (index < 0) throw new EngineError('not_found', `outcome ${outcomeId} is not on market ${marketId}`);
+  return index;
+}
+
+/**
+ * Price a hypothetical trade. **Never writes.** Advisory: `trade()` re-prices
+ * under the lock and checks the caller's `maxCostMicro`.
+ */
+export async function quote(marketId: string, outcomeId: string, sharesMicro: bigint, database: Db = getDb()) {
+  const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
+  if (!market) throw new EngineError('not_found', `no market ${marketId}`);
+  const board = await readBoard(database, market);
+  return priceTrade(board, outcomeIndex(board, outcomeId, marketId), sharesMicro, marketId);
+}
+
+/**
+ * Buy or sell. **Selling is a trade with negative `sharesMicro`**; there is no
+ * separate path. `maxCostMicro` is the slippage limit in the same signed
+ * convention as `Quote.costMicro`.
+ */
+export async function trade(
+  accountId: string,
+  marketId: string,
+  outcomeId: string,
+  sharesMicro: bigint,
+  maxCostMicro: bigint,
+  idempotencyKey: string | null = null,
+  database: Db = getDb(),
+  via: OrderVia = null,
+): Promise<Fill> {
+  try {
+    const fill = await runTrade(
+      accountId,
+      marketId,
+      outcomeId,
+      sharesMicro,
+      maxCostMicro,
+      idempotencyKey,
+      database,
+      via,
+    );
+    if (!fill.replayed) events.log('order.placed', { accountId, marketId });
+    return fill;
+  } catch (err) {
+    // Two retries raced past the in-transaction check: the loser returns the winner's fill.
+    if (idempotencyKey && isUniqueViolation(err)) {
+      const replay = await findFillByIdempotencyKey(database, accountId, idempotencyKey);
+      if (replay) return replay;
+    }
+    throw err;
+  }
+}
+
+async function runTrade(
+  accountId: string,
+  marketId: string,
+  outcomeId: string,
+  sharesMicro: bigint,
+  maxCostMicro: bigint,
+  idempotencyKey: string | null,
+  database: Db,
+  via: OrderVia,
+): Promise<Fill> {
+  if (sharesMicro === 0n) throw new EngineError('invalid_size', 'a trade of zero shares is not a trade');
+
+  return database.transaction(async (tx) => {
+    // The lock that makes concurrent trades correct: it serializes this market only.
+    const market = await lockMarket(tx, marketId);
+
+    if (idempotencyKey) {
+      const replay = await findFillByIdempotencyKey(tx, accountId, idempotencyKey);
+      if (replay) return replay;
+    }
+    if (market.status !== 'open') {
+      throw new EngineError('market_not_open', `market ${marketId} is ${market.status}`);
+    }
+    // Trading stops at the due date; the market resolves once its submissions are verified.
+    if (Date.now() >= market.dueAt.getTime()) {
+      throw new EngineError('market_closed', `market ${marketId} closed for trading at its due date`);
+    }
+
+    const account = await lockAccount(tx, accountId);
+    const board = await readBoard(tx, market);
+    const index = outcomeIndex(board, outcomeId, marketId);
+    const priced = priceTrade(board, index, sharesMicro, marketId);
+
+    if (priced.costMicro > maxCostMicro) {
+      throw new EngineError('slippage_exceeded', 'price moved past the limit', {
+        costMicro: priced.costMicro.toString(),
+        maxCostMicro: maxCostMicro.toString(),
+      });
+    }
+    requireBalance(account, priced.costMicro);
+
+    const [held] = await tx
+      .select()
+      .from(positions)
+      .where(and(eq(positions.accountId, accountId), eq(positions.outcomeId, outcomeId)))
+      .for('update');
+    const heldMicro = held?.sharesMicro ?? 0n;
+    // No naked shorts: an unbacked short takes proceeds now and owes later, which
+    // is how a balance goes negative and a maker becomes unable to pay.
+    if (sharesMicro < 0n && heldMicro + sharesMicro < 0n) {
+      throw new EngineError('insufficient_shares', 'cannot sell more shares than are held', {
+        heldMicro: heldMicro.toString(),
+        sellingMicro: (-sharesMicro).toString(),
+      });
+    }
+
+    await tx
+      .update(outcomes)
+      .set({ sharesMicro: sql`${outcomes.sharesMicro} + ${sharesMicro}` })
+      .where(eq(outcomes.id, outcomeId));
+
+    const [order] = await tx
+      .insert(orders)
+      .values({
+        accountId,
+        marketId,
+        outcomeId,
+        sharesMicro,
+        costMicro: priced.costMicro,
+        priceBefore: priced.priceBefore,
+        priceAfter: priced.priceAfter,
+        idempotencyKey,
+        via,
+      })
+      .returning();
+
+    const after = board.q.slice();
+    after[index] += microToFloat(sharesMicro);
+    await tx
+      .update(markets)
+      .set({
+        volumeMicro: sql`${markets.volumeMicro} + ${priced.costMicro < 0n ? -priced.costMicro : priced.costMicro}`,
+        orderCount: sql`${markets.orderCount} + 1`,
+        lastTradeAt: order.createdAt,
+        headline: headline(after, board.b),
+      })
+      .where(eq(markets.id, marketId));
+
+    const balanceAfterMicro = await credit(tx, accountId, -priced.costMicro, 'trade', { orderId: order.id, marketId });
+    await credit(tx, market.makerAccountId, priced.costMicro, 'trade', { orderId: order.id, marketId });
+
+    const [position] = await tx
+      .insert(positions)
+      .values({ accountId, outcomeId, sharesMicro })
+      .onConflictDoUpdate({
+        target: [positions.accountId, positions.outcomeId],
+        set: { sharesMicro: sql`${positions.sharesMicro} + ${sharesMicro}` },
+      })
+      .returning();
+
+    return {
+      ...priced,
+      orderId: order.id,
+      accountId,
+      balanceAfterMicro,
+      positionAfterMicro: position.sharesMicro,
+      createdAt: order.createdAt,
+      replayed: false,
+    };
+  });
+}
+
+export async function findFillByIdempotencyKey(
+  ex: Executor,
+  accountId: string,
+  idempotencyKey: string,
+): Promise<Fill | null> {
+  const [existing] = await ex
+    .select({ order: orders, label: outcomes.label })
+    .from(orders)
+    .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+    .where(and(eq(orders.accountId, accountId), eq(orders.idempotencyKey, idempotencyKey)));
+  if (!existing) return null;
+  const { order } = existing;
+  const [account] = await ex.select().from(accounts).where(eq(accounts.id, accountId));
+  const [position] = await ex
+    .select()
+    .from(positions)
+    .where(and(eq(positions.accountId, accountId), eq(positions.outcomeId, order.outcomeId)));
+  return {
+    marketId: order.marketId,
+    outcomeId: order.outcomeId,
+    outcomeLabel: existing.label,
+    sharesMicro: order.sharesMicro,
+    costMicro: order.costMicro,
+    priceBefore: order.priceBefore,
+    priceAfter: order.priceAfter,
+    orderId: order.id,
+    accountId,
+    balanceAfterMicro: account?.balanceMicro ?? 0n,
+    positionAfterMicro: position?.sharesMicro ?? 0n,
+    createdAt: order.createdAt,
+    replayed: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// resolution
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolve a market: pay 1 credit per winning share from the maker, zero every
+ * position, return what the maker has left to the market's creator, and mark
+ * the market resolved. `submissionId` is the passing submission on YES.
+ *
+ * **Idempotent**: a second call on a resolved market changes nothing and
+ * returns `false`. Deciding *whether* a market resolves is `verification.ts`'s
+ * job; this only moves the money.
+ */
+export async function resolve(
+  marketId: string,
+  verdict: Verdict,
+  submissionId: string | null,
+  database: Db = getDb(),
+): Promise<boolean> {
+  const resolved = await database.transaction(async (tx) => {
+    const market = await lockMarket(tx, marketId);
+    if (market.status === 'resolved') return false;
+
+    const board = await readBoard(tx, market);
+    const winner = board.rows.find((r) => r.label === verdict);
+    if (!winner) throw new EngineError('invalid_market', `market ${marketId} has no outcome ${verdict}`);
+    const outcomeIds = board.rows.map((r) => r.id);
+
+    const held = await tx
+      .select()
+      .from(positions)
+      .where(inArray(positions.outcomeId, outcomeIds))
+      .orderBy(asc(positions.accountId), asc(positions.outcomeId))
+      .for('update');
+    for (const position of held) {
+      if (position.outcomeId === winner.id && position.sharesMicro > 0n) {
+        await credit(tx, position.accountId, position.sharesMicro, 'settlement', { marketId });
+        await credit(tx, market.makerAccountId, -position.sharesMicro, 'settlement', { marketId });
+      }
+    }
+    await tx.update(positions).set({ sharesMicro: 0n }).where(inArray(positions.outcomeId, outcomeIds));
+
+    // What the market maker has left goes back to the creator (specs/platform.md).
+    const [maker] = await tx.select().from(accounts).where(eq(accounts.id, market.makerAccountId));
+    if (maker.balanceMicro > 0n) {
+      await credit(tx, market.makerAccountId, -maker.balanceMicro, 'settlement', { marketId });
+      await credit(tx, market.createdBy, maker.balanceMicro, 'settlement', { marketId });
+    }
+
+    await tx
+      .update(markets)
+      .set({
+        status: 'resolved',
+        resolvedOutcomeId: winner.id,
+        resolvedSubmissionId: verdict === 'yes' ? submissionId : null,
+        resolvedAt: new Date(),
+        headline: verdict === 'yes' ? 1 : 0,
+      })
+      .where(eq(markets.id, marketId));
+    return true;
+  });
+
+  if (resolved) events.log('market.resolved', { marketId });
+  return resolved;
+}
+
+/** `C(q)` for a market, in micro-units. While it is open, the maker's balance equals it. */
+export async function makerValueMicro(marketId: string, database: Db = getDb()): Promise<bigint> {
+  const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
+  if (!market) throw new EngineError('not_found', `no market ${marketId}`);
+  const board = await readBoard(database, market);
+  return costToMicro(cost(board.q, board.b));
+}

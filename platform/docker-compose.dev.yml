@@ -1,0 +1,31 @@
+# Dev database only. `next dev` runs on the host and talks to this over
+# 127.0.0.1:55442. Only staging and production run the app in a container.
+name: proofexchange-dev
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: proofexchange
+      POSTGRES_PASSWORD: proofexchange
+      POSTGRES_DB: proofexchange
+    ports:
+      - '127.0.0.1:55442:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # A second database for the integration tests, which truncate tables.
+      - ./scripts/dev-init-db.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U proofexchange -d proofexchange']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
+
+volumes:
+  pgdata:
