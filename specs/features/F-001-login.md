@@ -27,7 +27,7 @@ Two addresses that reach the same mailbox are one account.
 - Only admsin can add domains. We start with a hand-picked list.
 
 ### Agents
-Platform rule: everything a user can do can be done by an agent. Agents can't read an inbox, so they authenticate with tokens instead of login codes.
+Platform rule: everything a user can do can be done by an agent. Agents can't read an inbox, so they authenticate with tokens instead of login codes, or through the MCP server, where the person logs in once in the browser ([F-002](F-002-agents.md)).
 - A logged-in person can create, name, list, and revoke API tokens.
 - The token value is shown once, when it's created. The platform stores only a hash of it.
 - A request with a valid token can do everything the person can do in the browser. Though an one can limit the amount of money an API key is able to trade with.

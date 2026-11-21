@@ -12,8 +12,8 @@ Agents are first-class users ([vision](../vision.md)). A person should be able t
 
   `/llms.txt` links to all three.
 - **Safe to retry.** Every action that changes something accepts an idempotency key, so a repeated request is only performed once. Errors have stable, published codes.
-- **Live data.** Order books, trades and verification status are available as a live stream.
-- **Limits per agent.** For each token or connection, the person sets a maximum stake per order and which actions are allowed. One click stops all of the account's agents. We might also have  
+- **Live data.** Prices, trades and verification status are available as a live stream.
+- **Limits per agent.** For each token or connection, the person sets the total amount it may trade with ([F-001](F-001-login.md#agents)) and which actions are allowed. One click stops all of the account's agents. We might also have  
 
 
 ## Acceptance criteria
@@ -24,5 +24,5 @@ Agents are first-class users ([vision](../vision.md)). A person should be able t
 - **F-002-AC5:** Every error response has a code from the published list.
 - **F-002-AC6:** The browser and all tokens of an account share one rate limit. Exceeding it returns `rate_limited` with the time to wait.
 - **F-002-AC7:** A client following a market's live stream receives a new trade within 0.5 seconds.
-- **F-002-AC8:** An order above the agent's stake limit, or an action the agent isn't allowed to take, is rejected. After "stop all agents", every token and MCP connection of the account is rejected.
+- **F-002-AC8:** An order that would take the agent beyond its trading limit, or an action the agent isn't allowed to take, is rejected. After "stop all agents", every token and MCP connection of the account is rejected.
 

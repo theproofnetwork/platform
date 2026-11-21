@@ -11,7 +11,7 @@ Prediction markets aggregate exactly this kind of information in prices.
 The central observation: formal verifiability of a proof gives a prediction market an objective settlement criterion.
 Ordinary event markets lack this, because their outcome depends on an oracle that must interpret the world.
 
-Thus we want to build an open order-book market where anyone can create a market for a formalized statement,
+Thus we want to build an open market with an automated market maker ([platform.md](platform.md#core-concepts)), where anyone with an account from an allowed institution ([F-001](features/F-001-login.md)) can create a market for a formalized statement,
 trade on it and submit a formal proof to settle it. The Platform is considered trusted.
 Users are untrusted and profit-seeking. They might try to exploit the system.
 

@@ -24,7 +24,7 @@ Maintained by the AI. Record the tech stack and each significant technical choic
 | Framework                      | Next.js 16 (App Router, server-rendered), React 19, `output: 'standalone'`                                                                                 |
 | Database                       | PostgreSQL 19 in its own container, no published port (acceptodds: 16, see Versions)                                                                                                     |
 | Data access                    | Drizzle ORM + drizzle-kit, plain `pg` driver: real transactions, so `SELECT … FOR UPDATE` works                                                            |
-| Market maker                   | LMSR, as in acceptodds' `lib/lmsr.ts`. A YES/NO market is a market with two outcomes.                                                                      |
+| Market maker                   | LMSR, as in acceptodds' `lib/lmsr.ts`. A YES/NO market is a market with two outcomes. **One difference** (Tobias, 2026-11-21): every market gets the same fixed collateral, i.e. a constant `b` (the house puts up `b · ln 2`). acceptodds instead derives `b` per market from the expected number of traders. As in acceptodds, `b` never changes after creation. |
 | Auth                           | Better Auth with the API-key plugin (scopes `read`, `trade`, `admin`). Institution-email signup with codes. Agents sign in by a code mailed to the person. |
 | Email                          | Resend                                                                                                                                                     |
 | Validation and API description | Zod, one schema per boundary. OpenAPI 3.1 is generated from it, served at `/api/v1/openapi.json`, with docs at `/docs` (Scalar).                           |
@@ -44,6 +44,7 @@ The rules that matter most are taken over unchanged:
 - **The house is an account,** and a test checks that no play money is created or lost.
 - **Settlement is an idempotent admin API call** carrying an evidence link.
 - **The platform doesn't know what is traded.**
+- **Every page works well on phones and desktops** ([platform.md](../specs/platform.md): "Excellent mobile and desktop support"). Pages are tested at both widths.
 
 ### Versions (checked 2026-11-21)
 
@@ -166,7 +167,7 @@ Phase 1 is the runner ([F-003](../specs/features/F-003-runner.md)), the part Tob
 
 ### Step 1: decisions and accounts (humans)
 1. **Finish F-003 and put it on the roadmap.**
-   - F-003 still mentions "the tier" in its input list and in AC4, although tiers were postponed. Remove both.
+   - F-003 still mentions "the tier" (input list, "of the chosen tier", AC4), although tiers were postponed. Remove these, and add the 150 GB disk.
    - Put `- F-003 Runner` under Phase 1 in [specs/roadmap.md](../specs/roadmap.md). Until then the AI may not build anything.
 2. **Benedict:** a written OK or a license to reuse acceptodds code. The runner itself doesn't need it; the app later does.
 3. **Yannick: leanvfy as a container image** following the contract above:

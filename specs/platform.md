@@ -25,6 +25,7 @@ submission locator
 
 verifier locator
 \- git commit
+\- container image digest (the image built from that commit; this is what the runner runs)
 
 user
 \- pseudonym
@@ -42,7 +43,7 @@ market
 ```
 
 
-Each market is a unique combination of a challenge and a verifier.
+Each market is a unique combination of a challenge and a verifier and due date.
 A market resolved if there is a submission by the due date that verifies using the specified verifier.
 Therefore locators must be immutable and cryptographically verifiable. Such that locators or
 the resource they specify cannot be forged or tampered with.
@@ -50,6 +51,10 @@ A submission is a different entity than a submission locator. Locators just refe
 an immutable resource, while submissions could also store information about the runner, the time of submission, and the result of the verification, etc.
 
 Solved markets should also remember the solution and who submitted it.
+
+Markets are priced by an LMSR market maker, not an order book, so every market can be traded from the start. For now every market gets the same fixed collateral: when a market is created, the platform puts up the market maker's maximum loss (`b · ln 2` for a YES/NO market). `b` never changes after that.
+
+A market with the verifier can have different due dates.
 
 
 ## Main user journeys
