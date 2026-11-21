@@ -69,8 +69,8 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 | Prettier | 3.9.9 | 3.10.1 | |
 
 ## Code layout (2026-11-21)
-- **Everything lives in `platform/`** (Tobias). It's one npm package for now, `proofexchange-platform`.
-- **`platform/src/runner/`** is the F-003 runner, with provider adapters in `adapters/` and tests in `platform/test/`.
+- **The runner has its own top-level directory, `runner/`** (Tobias, 2026-11-21). It's the npm package `proofexchange-runner`: code in `runner/src/`, provider adapters in `runner/src/adapters/`, tests in `runner/test/`.
+- **`platform/` is reserved for the web app** (on the acceptodds stack). It calls the runner through the runner's API and never imports its internals. Separate directories let different people and agents work on each part in parallel.
 - **TypeScript files import each other with `.ts` endings,** and only erasable syntax is used (`erasableSyntaxOnly`). So the code runs with Vitest, tsx, and Node's own type stripping.
 - **The sandbox here has Node 24, the target is Node 26** (as acceptodds). `engines` says `>=24`.
 - **Not available in the AI's sandbox:** Docker daemon, Postgres, KVM. Tests that need them skip themselves there.

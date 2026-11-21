@@ -1,11 +1,11 @@
-import { FakeClock, FakeProvider, type FakeBehavior, type FakeProviderOptions } from '../../src/runner/adapters/fake.ts';
-import { MemoryAlarms } from '../../src/runner/alarms.ts';
-import { MonthlyBudget } from '../../src/runner/budget.ts';
-import type { Job, VerdictFile } from '../../src/runner/contract.ts';
-import { InMemoryEvidenceStore } from '../../src/runner/evidence.ts';
-import { TableHasher } from '../../src/runner/locators.ts';
-import { VerificationService, type ServiceConfig } from '../../src/runner/service.ts';
-import { InMemorySubmissionStore } from '../../src/runner/store.ts';
+import { FakeClock, FakeProvider, type FakeBehavior, type FakeProviderOptions } from '../src/adapters/fake.ts';
+import { MemoryAlarms } from '../src/alarms.ts';
+import { MonthlyBudget } from '../src/budget.ts';
+import type { Job, VerdictFile } from '../src/contract.ts';
+import { InMemoryEvidenceStore } from '../src/evidence.ts';
+import { TableHasher } from '../src/locators.ts';
+import { VerificationService, type ServiceConfig } from '../src/service.ts';
+import { InMemorySubmissionStore } from '../src/store.ts';
 
 const hex = (char: string, length: number) => char.repeat(length);
 

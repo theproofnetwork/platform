@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { Job, jobFileContent } from '../../src/runner/contract.ts';
-import { rerunScript } from '../../src/runner/docker-commands.ts';
+import { Job, jobFileContent } from '../src/contract.ts';
+import { rerunScript } from '../src/docker-commands.ts';
 import { makeJob } from './helpers.ts';
 
 describe('F-003 contract: locators are untrusted input', () => {

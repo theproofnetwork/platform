@@ -1,8 +1,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { FakeProvider, type FakeBehavior } from '../../src/runner/adapters/fake.ts';
-import { MACHINE } from '../../src/runner/contract.ts';
-import { runOnce } from '../../src/runner/run-once.ts';
+import { FakeProvider, type FakeBehavior } from '../src/adapters/fake.ts';
+import { MACHINE } from '../src/contract.ts';
+import { runOnce } from '../src/run-once.ts';
 import { makeJob, pass } from './helpers.ts';
 
 const run = async (behavior: FakeBehavior) => {
