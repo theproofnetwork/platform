@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { user } from '@/db/auth-schema';
-import { accounts, commentMentions, comments, markets, problems } from '@/db/schema';
+import { accounts, commentMentions, comments, markets, challenges } from '@/db/schema';
 import { renderMentionMail } from '@/lib/mention-mail';
 import * as events from './events';
 import { sendMail } from './mail';
@@ -38,12 +38,12 @@ export async function mailMentions(commentId: string, database: Database = getDb
       displayName: accounts.displayName,
       marketId: markets.id,
       marketSlug: markets.slug,
-      title: problems.title,
+      title: challenges.title,
     })
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
     .innerJoin(markets, eq(markets.id, comments.marketId))
-    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
     .where(eq(comments.id, commentId));
   if (!c) return 0;
 
