@@ -23,4 +23,9 @@ Maintained by the AI.
     - an entry point that wires service, Postgres and adapter together
     - AC1–AC3 and the real AC7, which need the Lean verifier image (F-004) or a Docker daemon
 
+- **F-004 Lean verifier:** an agent is porting leanvfy into `verifiers/lean/` (prepare/check, verdict.json, sources.json, prebuilt Mathlib).
+- **Paused, waiting for Tobias (2026-11-21):**
+  - Adopt `altered-spec/` (minimal runner F-003, new F-005)?
+  - Runner in Rust or TypeScript?
+
 ## Next

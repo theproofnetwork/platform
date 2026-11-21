@@ -71,6 +71,11 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 ## Code layout (2026-11-21)
 - **The runner has its own top-level directory, `runner/`** (Tobias, 2026-11-21). It's the npm package `proofexchange-runner`: code in `runner/src/`, provider adapters in `runner/src/adapters/`, tests in `runner/test/`.
 - **`platform/` is reserved for the web app** (on the acceptodds stack). It calls the runner through the runner's API and never imports its internals. Separate directories let different people and agents work on each part in parallel.
+- **`verifiers/lean/` holds the Lean verifier** (Tobias, 2026-11-21: in this repository rather than its own, because leanvfy is changed for it). It's a separate component: its own folder and image, which the runner treats like any other verifier.
+- **Proposed in `altered-spec/`, not yet adopted** (2026-11-21):
+  - The runner becomes minimal: an API, one run on a fresh machine, adapters. Its language is open; Rust is being considered, since the API makes it independent of the platform.
+  - Queue, budget, reuse, the two-run rule, evidence and retries move to the platform side (F-005). The service, budget and stores in `runner/` would then move there.
+  - Until Tobias decides, both runner sessions are paused.
 - **TypeScript files import each other with `.ts` endings,** and only erasable syntax is used (`erasableSyntaxOnly`). So the code runs with Vitest, tsx, and Node's own type stripping.
 - **The sandbox here has Node 24, the target is Node 26** (as acceptodds). `engines` says `>=24`.
 - **Not available in the AI's sandbox:** Docker daemon, Postgres, KVM. Tests that need them skip themselves there.

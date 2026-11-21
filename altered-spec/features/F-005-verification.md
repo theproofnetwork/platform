@@ -1,0 +1,27 @@
+# F-005: Verification
+
+## Purpose
+Turns submitted proofs into market outcomes. The platform decides when and how often to run a submission, pays for it, and keeps the evidence; the runner only runs ([F-003](F-003-runner.md)). This keeps the runner minimal and puts every decision about money and markets in the platform.
+
+## How it works
+- **Queue:** submissions are sent to the runner in order of submission.
+- **Reuse:** the same locators give the same verdict. A stored `passed` or `rejected` verdict is reused instead of running again. `couldnt_finish` isn't reused, so the same submission can be tried again.
+- **Budget:** a monthly budget caps what runs cost. Before a run, the most it could cost is reserved; afterwards the real cost is charged. When the budget is used up, submissions wait in the queue instead of failing.
+- **Retries:** after `infrastructure_error`, the run is retried automatically, up to 3 times. Failures on our side are never reported as the prover's verdict. After the third retry, the submission stalls and the operators are alarmed.
+- **A pass needs two runs that agree,** on two different machines. If they disagree, the result is `couldnt_finish` with the reason `runs_disagree`, and an alarm goes to the operators. `rejected` and `couldnt_finish` are final after one run.
+- **Evidence:** every verdict is published at a permanent URL, with the runner's results for each run (logs, hashes, versions, re-run command).
+- **Outcome:** a passing submission made before the market's due date resolves the market ([platform.md](../platform.md#core-concepts)).
+- **Recovery:** after a crash of the platform, submissions that were being run are sent again, without losing their place in the queue.
+
+## Acceptance criteria
+- **F-005-AC1:** Submissions are sent to the runner in order of submission.
+- **F-005-AC2:** Submitting the same locators again returns a stored `passed` or `rejected` verdict without a new run. After `couldnt_finish`, it starts a new run.
+- **F-005-AC3:** When the monthly budget is used up, submissions wait in the queue and are sent once budget is available again. The month's spending never exceeds the budget, also across restarts.
+- **F-005-AC4:** An `infrastructure_error` is retried automatically, and no verdict is reported until a run finishes. After the third retry, the submission stalls and an alarm is raised.
+- **F-005-AC5:** A pass is only reported after two runs on different machines both pass. When the second run disagrees, the result is `couldnt_finish` with the reason `runs_disagree`, and an alarm is raised.
+- **F-005-AC6:** Every verdict is published at a permanent URL with the runner's results of every run.
+- **F-005-AC7:** After a restart, submissions that were being run are sent again and keep their place in the queue.
+
+## Out of scope
+- Running verifiers and isolating them ([F-003](F-003-runner.md)).
+- Creating markets and trading.
