@@ -29,6 +29,35 @@ One entry per run of each testing agent, newest first, so everyone can see what 
     - search: inconsistent punctuation and stop-word handling, bad filters and cursors silently ignored, search defaults to open markets only;
     - `/markets/x%00y` still returns 500.
   - **Held up:** search resists injection, operators and filters are correct, URL state and back/forward work, and the "?" help works by keyboard.
+- **r4-retest (done, about 12 minutes): [site/r4-retest.md](site/r4-retest.md).**
+  - **Overall:** of 105 earlier findings, 78 are still open, 12 changed (partly fixed), 8 are fixed, and 7 can't be re-tested here.
+  - **Fixed:**
+    - the OpenAPI `/u` patterns (S4);
+    - non-GitHub and IP repo hosts are refused up front (A1-09, A2-01);
+    - names are ASCII-only (A2-16);
+    - password sign-in timing is now equal (R2W-02);
+    - account page font and confirm banner (R2O-15, R2O-16);
+    - sign-in returns to the page you came from (W2-12, still fixed).
+  - **Still open, most important:**
+    - no voiding: a NO bought 1 s after a `Pass` was kept (W2-01/A1-12);
+    - overdue markets without a passing submission never resolve, whether nobody submitted or the only verdict was `Reject` (W2-03/A1-17);
+    - the long-title layout break (W2-05);
+    - `Idempotency-Key` ignored (A1-01, A1-02, A2-02);
+    - 500s on NUL bytes, huge numbers, long token names and malformed URLs;
+    - anonymous invalidation of agent codes (R2A-01);
+    - account existence leaking through timing and rate limits (R2W-01, R2A-02);
+    - no way to change the display name (R2W-04);
+    - signing in by link keeps sending you to "Finish signing up" (R2O-06);
+    - module names with `'`, `!` or `?` are accepted by the platform and runner but rejected by the real Lean verifier's `MODULE_RE` (M4).
+  - **New:**
+    - **an infrastructure failure on a proof submitted in time resolves the market NO** (R4R-2, medium, a spec question; the same as R4N-02);
+    - closed markets with nothing pending say "submissions are still being verified" (R4R-1);
+    - the repo URL pattern accepts `https://github.com/../..` and deep paths (R4R-3).
+- **Round 4 overall:** the team fixed repo-host validation, ASCII names, the OpenAPI patterns and sign-in timing. The market-integrity issues are still open:
+  1. no voiding;
+  2. overdue markets never resolving NO;
+  3. **new:** infrastructure failures resolving NO;
+  4. **new:** the displayed statement can differ from what the verifier checks.
 
 ## 2026-11-21 · Runner re-test, round 3 (Opus 5.5 and Fable 5.2): done
 - **Opus confirmed** that H1, H2, H4 (AWS), M3, M5, L1, L3 and L4 are fixed, and no attempt got around the `/out` fix.
