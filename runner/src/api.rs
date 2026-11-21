@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -33,12 +34,22 @@ pub fn router<P: MachineProvider + 'static>(
             let key = Arc::clone(&key);
             async move { authorize(&key, req, next).await }
         }));
+    // Every answer, including unknown routes and wrong methods, is a JSON error with
+    // a stable code (F-003-AC11, pen-test Opus L4).
     Router::new()
         .route(
             "/v1/openapi.json",
             get(|| async { Json(schemas::openapi()) }),
         )
         .merge(protected)
+        .method_not_allowed_fallback(|| async {
+            error(
+                StatusCode::METHOD_NOT_ALLOWED,
+                ErrorCode::MethodNotAllowed,
+                "this route doesn't take that method",
+            )
+        })
+        .fallback(|| async { error(StatusCode::NOT_FOUND, ErrorCode::NotFound, "no such route") })
 }
 
 async fn authorize(key: &str, req: Request, next: Next) -> Response {
@@ -60,8 +71,25 @@ async fn authorize(key: &str, req: Request, next: Next) -> Response {
 async fn submit<P: MachineProvider + 'static>(
     State(service): State<Arc<RunnerService<P>>>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
 ) -> Response {
+    let body = match body {
+        Ok(body) => body,
+        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                ErrorCode::PayloadTooLarge,
+                "the job is too large",
+            );
+        }
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidJob,
+                &e.body_text(),
+            );
+        }
+    };
     let key = headers
         .get(IDEMPOTENCY_HEADER)
         .and_then(|v| v.to_str().ok())

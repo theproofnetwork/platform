@@ -49,9 +49,10 @@ fn f003_contract_accepts_public_hosts_with_or_without_port_443() {
 }
 
 #[test]
-fn f003_contract_accepts_unicode_lean_names_and_local_image_ids() {
+fn f003_contract_accepts_ascii_lean_names_and_local_image_ids() {
     let mut j = job_json();
-    j["submission"]["module"] = json!("Lösung.Hauptsatz_α");
+    j["submission"]["module"] = json!("Solution.Main_thm'");
+    j["challenge"]["theorem"] = json!("Challenge.riemann_hypothesis");
     j["verifier"]["image"] = json!(format!("sha256:{}", "e".repeat(64)));
     parse(j).expect("valid job");
 }
@@ -63,6 +64,12 @@ fn f003_contract_rejects_untrusted_input() {
     let cases: Vec<(&str, Mutation)> = vec![
         ("an http repository", |j| {
             j["submission"]["git"]["repoUrl"] = json!("http://github.com/x/y")
+        }),
+        ("a lookalike (Cyrillic) letter in the theorem name", |j| {
+            j["challenge"]["theorem"] = json!("r\u{0456}emann_hypothesis")
+        }),
+        ("a non-ASCII module name", |j| {
+            j["submission"]["module"] = json!("Lösung")
         }),
         ("the metadata address", |j| {
             j["submission"]["git"]["repoUrl"] = json!("https://169.254.169.254/latest/meta-data")

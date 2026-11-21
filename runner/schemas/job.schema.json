@@ -48,7 +48,7 @@
     },
     "LeanName": {
       "maxLength": 200,
-      "pattern": "^[\\p{L}_][\\p{L}\\p{N}_'!?]*(?:\\.[\\p{L}_][\\p{L}\\p{N}_'!?]*)*$",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_'!?]*(?:\\.[A-Za-z_][A-Za-z0-9_'!?]*)*$",
       "type": "string"
     },
     "PinnedImage": {

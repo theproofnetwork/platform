@@ -133,5 +133,7 @@ pub enum ErrorCode {
     MissingIdempotencyKey,
     IdempotencyKeyMismatch,
     NotFound,
+    MethodNotAllowed,
+    PayloadTooLarge,
     Internal,
 }
