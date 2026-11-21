@@ -17,6 +17,11 @@ One entry per run of each testing agent, newest first, so everyone can see what 
   | `r2-onboarding` | a first-time visitor's journey and setting up an agent, judged against platform.md's "understand at a glance" goal |
 
 - **Results:** `site/r2-*.md`.
+- **r2-retest (done, about 6 minutes): [site/r2-retest.md](site/r2-retest.md).**
+  - **Overall:** of 68 round-1 findings, 58 are still open, 1 is fixed (W2-12: sign-in now returns to the page you came from), 4 changed in part, 1 can't be reproduced, and 4 can't be re-tested here.
+  - **Why so little moved:** the only platform change since `4d6a2c4` is the sign-in work in `d70a2a7`, which didn't touch trading, verification or the API schemas.
+  - **Re-confirmed live:** no voiding (W2-01/A1-12); overdue markets don't resolve NO (W2-03/A1-17); the long-title layout break (W2-05); `Idempotency-Key` ignored (A1-01/A2-02); the 500s on NUL bytes, huge numbers, long token names and malformed URLs; IP-host submissions stalling (A2-01).
+  - **New, minor:** `/version` isn't rate limited (R2R-1), and the evidence and submission routes answer a bad id with 400 and 404 respectively (R2R-2).
 
 ## 2026-11-21 · Site testers, round 1 (4 × Claude Sonnet 5.5): running
 - **Target:** a local copy of the platform at `4d6a2c4`:
