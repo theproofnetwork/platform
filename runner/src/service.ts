@@ -3,7 +3,7 @@
  * submission within the monthly budget, retries failures on our side, needs
  * two agreeing runs for a pass, and publishes evidence for every verdict.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Alarms } from './alarms.ts';
 import type { MonthlyBudget } from './budget.ts';
 import { Job, MACHINE, RUNNER_REASONS } from './contract.ts';
@@ -66,7 +66,7 @@ export class VerificationService {
   /** Validates and records a submission. Same locators reuse a stored pass or rejection (F-003-AC8). */
   async submit(input: unknown): Promise<SubmissionView> {
     const job = Job.parse(input);
-    const key = canonicalJson(job);
+    const key = jobKey(job);
     const record: SubmissionRecord = {
       id: this.deps.newId(),
       job,
@@ -221,6 +221,11 @@ function view(record: SubmissionRecord): SubmissionView {
   if (record.tamperedLocator) v.tamperedLocator = record.tamperedLocator;
   if (record.reusedFrom) v.reusedFrom = record.reusedFrom;
   return v;
+}
+
+/** Identifies "the same locators" (F-003-AC8): sha256 of the job's canonical JSON. */
+export function jobKey(job: Job): string {
+  return createHash('sha256').update(canonicalJson(job)).digest('hex');
 }
 
 /** JSON with sorted keys, so equal jobs give equal strings. */
