@@ -36,6 +36,21 @@ One entry per run of each testing agent, newest first, so everyone can see what 
     - quick trade feedback (about 2.5 s);
     - the token is shown once, with a Copy button;
     - **the copy-paste agent prompt and its one-time code worked,** and the code was correctly rejected on reuse.
+- **r2-auth-api (done, about 9 minutes): [site/r2-auth-api.md](site/r2-auth-api.md),** 5 findings.
+  - **Top findings:**
+    - **anyone who knows a signed-in user's email can silently invalidate their agent code (medium).** The anonymous `POST /api/v1/agent/code` and the session-only `POST /api/v1/me/agent-code` share one `agent_codes` row per user. The victim's code just stops working;
+    - **existing accounts can be told apart from unknown ones (low).** Calling `/api/v1/onboarding` and then the magic-link endpoint directly hits the 5-per-day mail limit sooner for existing accounts. Individual responses don't leak this (AC5);
+    - **the public-suffix guard (AC17) runs only when the domain list is built (low).** No public suffix is in today's 58,156 domains, but there's no check at request time, so a bad hand edit would go unnoticed.
+  - **Held up:**
+    - OTP lockout after 3 wrong codes, even with 30 parallel guesses;
+    - agent-code lockout after 5;
+    - codes and links are single-use;
+    - sign-out and password reset end all sessions;
+    - strict origin and CSRF checks, no permissive CORS;
+    - no open redirect in any `callbackURL` or `redirectTo` variant tried;
+    - `+tag` addresses rejected before any mail is sent;
+    - admin status can't be gained by signing up or changing email.
+  - **Not done:** a cryptographic review of the mailed-link JWT. Guessing the secret is out of scope; the secret is only in the local, gitignored `.env`.
 
 ## 2026-11-21 · Site testers, round 1 (4 × Claude Sonnet 5.5): running
 - **Target:** a local copy of the platform at `4d6a2c4`:
