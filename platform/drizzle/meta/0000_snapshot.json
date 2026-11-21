@@ -1,5 +1,5 @@
 {
-  "id": "8b3fe432-153c-4c71-b2b3-5faba304f83d",
+  "id": "b2f60e55-b3e4-4b7f-9adb-be7bf3269323",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1482,9 +1482,35 @@
           "notNull": true,
           "default": "clock_timestamp()"
         },
-        "claimed_at": {
-          "name": "claimed_at",
-          "type": "timestamp with time zone",
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "infra_failures": {
+          "name": "infra_failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "current_run": {
+          "name": "current_run",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "first_run": {
+          "name": "first_run",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stalled_reason": {
+          "name": "stalled_reason",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -1531,10 +1557,16 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "status = 'queued'",
+          "where": "status in ('queued', 'verifying')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1642,6 +1674,100 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.verification_budget": {
+      "name": "verification_budget",
+      "schema": "",
+      "columns": {
+        "month": {
+          "name": "month",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "used_cents": {
+          "name": "used_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "verification_budget_used_cents": {
+          "name": "verification_budget_used_cents",
+          "value": "\"verification_budget\".\"used_cents\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.verification_evidence": {
+      "name": "verification_evidence",
+      "schema": "",
+      "columns": {
+        "submission_id": {
+          "name": "submission_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "verdict": {
+          "name": "verdict",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "runs": {
+          "name": "runs",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "verification_evidence_submission_id_submissions_id_fk": {
+          "name": "verification_evidence_submission_id_submissions_id_fk",
+          "tableFrom": "verification_evidence",
+          "tableTo": "submissions",
+          "columnsFrom": [
+            "submission_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.verifiers": {
       "name": "verifiers",
       "schema": "",
@@ -1685,6 +1811,12 @@
         },
         "sha256": {
           "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "folder": {
+          "name": "folder",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -1736,6 +1868,12 @@
             },
             {
               "expression": "commit",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "folder",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2349,7 +2487,8 @@
         "verifying",
         "passed",
         "rejected",
-        "couldnt_finish"
+        "couldnt_finish",
+        "stalled"
       ]
     }
   },

@@ -8,6 +8,7 @@ import {
   outcomes,
   positions,
   submissions,
+  verificationEvidence,
   verifiers,
   type Challenge,
   type Market,
@@ -15,14 +16,15 @@ import {
   type Submission,
   type Verifier,
 } from '@/db/schema';
-import { sourceUrl } from '@/lib/locators';
+import { sourceUrl, type Verdict } from '@/lib/locators';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat } from '@/lib/money';
 import type { Db } from './ledger';
+import { jobOf } from './verification/job';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
- * the engine, `challenges.ts`, `submissions.ts` or `verification.ts`.
+ * the engine, `challenges.ts`, `submissions.ts` or `verification/`.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -86,7 +88,11 @@ export function presentVerifier(v: Verifier) {
     slug: v.slug,
     name: v.name,
     description: v.description,
-    locator: { git: { repoUrl: v.repoUrl, commit: v.commit, sha256: v.sha256 }, image: v.image },
+    locator: {
+      git: { repoUrl: v.repoUrl, commit: v.commit, sha256: v.sha256 },
+      folder: v.folder,
+      image: v.image,
+    },
     createdAt: v.createdAt,
   };
 }
@@ -96,12 +102,18 @@ function byRef<T extends AnyColumn>(id: T, slug: AnyColumn, ref: string): SQL {
 }
 
 export async function findChallenge(ref: string, database: Db = getDb()): Promise<Challenge | null> {
-  const [row] = await database.select().from(challenges).where(byRef(challenges.id, challenges.slug, ref));
+  const [row] = await database
+    .select()
+    .from(challenges)
+    .where(byRef(challenges.id, challenges.slug, ref));
   return row ?? null;
 }
 
 export async function findVerifier(ref: string, database: Db = getDb()): Promise<Verifier | null> {
-  const [row] = await database.select().from(verifiers).where(byRef(verifiers.id, verifiers.slug, ref));
+  const [row] = await database
+    .select()
+    .from(verifiers)
+    .where(byRef(verifiers.id, verifiers.slug, ref));
   return row ?? null;
 }
 
@@ -413,4 +425,26 @@ export async function listSubmissions(
     q.limit,
     (r) => presentSubmission(r.submission, r.handle),
   );
+}
+
+/** A verdict's evidence (F-005-AC6), or null before the verdict. */
+export async function findEvidence(submissionId: string, database: Db = getDb()) {
+  const [row] = await database
+    .select({ evidence: verificationEvidence, submission: submissions, challenge: challenges, verifier: verifiers })
+    .from(verificationEvidence)
+    .innerJoin(submissions, eq(submissions.id, verificationEvidence.submissionId))
+    .innerJoin(challenges, eq(challenges.id, submissions.challengeId))
+    .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
+    .where(eq(verificationEvidence.submissionId, submissionId));
+  if (!row) return null;
+  const { evidence: e } = row;
+  return {
+    submissionId: e.submissionId,
+    job: jobOf(row.submission, row.challenge, row.verifier),
+    verdict: e.verdict as Verdict,
+    reason: e.reason,
+    message: e.message,
+    runs: e.runs,
+    decidedAt: e.decidedAt,
+  };
 }
