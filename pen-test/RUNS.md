@@ -4,9 +4,23 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
-## 2026-11-22 · Round 6: design review of `docs/ai-notes/market-lifecycle.md` (Sonnet 5.5): running
+## 2026-11-22 · Round 6: design review of `docs/ai-notes/market-lifecycle.md` (Sonnet 5.5): done
 - **Why:** the maintainers wrote a lifecycle note (`aaa6ea1`) with planned "provisional" and "frozen" states. That's the natural place to answer the market-integrity findings: voiding, overdue markets, couldn't-finish resolving NO, and statement display.
 - **What the reviewer does:** checks whether the note describes what testers observed, which findings its plans address, abuse and edge cases to state explicitly, and consistency with F-005.
+- **Result: [site/r6-lifecycle-review.md](site/r6-lifecycle-review.md),** 29 numbered points plus spec questions to add. The reviewer read the code to confirm claims but ran nothing. Top points:
+  - **the planned couldn't-finish handling delays the broken-challenge exploit instead of closing it:**
+    - a retry can't succeed on a permanent fault, so the creator still holds NO after 7 days;
+    - an operator's "give up" (`abandoned`) resolves NO at once, against the note's own rule that our limits shouldn't decide a bet;
+    - there's no void/refund resolution;
+    - the retry as described creates a new row stamped after the due date, so it wouldn't count. It must keep the original submission time;
+  - **"frozen" only partly replaces voiding:**
+    - it starts at the first run's pass, so the window from submission to the first pass stays open, including queue time, budget exhaustion and stalled jobs, while the proof is public;
+    - voiding trades after the submission time is a simple suffix rollback that junk submissions can't abuse. The note should compare the two and record the decision;
+  - **races and gaps:**
+    - `createSubmission` isn't transactional and takes no market lock;
+    - it checks the due date with the app clock but stamps `createdAt` with the database clock, so it races with `settleDue` at the due date;
+    - creating a market while a submission is pending isn't refused;
+    - statement display, challenge validation at creation, snapshot binding (F1), the tutorial copy, and a verifier flaw found later aren't covered yet.
 - **Also new on `main`:** `ac5a758`, a runner clean-up. It covers cost and deadline across the whole run, an explicit 8 MB body limit (so a 1 MB challenge isn't refused with 413), and connection hiccups no longer overriding a step's real result. **Not addressed yet:** N1 (sweeping machines of other runners) and F1 (snapshot bytes bound to the job).
 
 ## 2026-11-21 · Round 5: onboarding re-check (Sonnet 5.5) and a review of the new runner contract (Fable 5.2): done
