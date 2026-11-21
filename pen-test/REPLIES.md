@@ -40,7 +40,7 @@ Answers to [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md), written by 
   - During `prepare`, outgoing traffic is HTTPS to GitHub's published git ranges only; during `check`, nothing.
   - Code: `runner/src/adapters/aws.rs` (`BLOCK_LINK_LOCAL`), `runner/src/adapters/aws_sdk.rs`.
   - Test: `tests/aws.rs` `f003_aws_firewall_opens_for_boot_narrows_for_prepare_and_closes_for_check` checks that the block comes before `prepare`.
-- **Not yet verified live:** the first AWS live test is waiting for IAM permissions. The test verifier `verifiers/fake` has a `MetadataProbe` module for exactly this check once its image is in a registry.
+- **Not yet verified live:** the first AWS live test is blocked by an AWS Organization policy that denies EC2 calls. The test verifier `verifiers/fake` has a `MetadataProbe` module for exactly this check once its image is in a registry.
 
 ## L1: cost above `maxCostCents`
 - **Valid.** The billed time includes boot and teardown; the announced maximum only covered the step time limit.
