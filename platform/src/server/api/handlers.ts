@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
+import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
+import { setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
 import { getComment, listComments, listMentions, listReplies, postComment } from '../comments';
 import * as engine from '../engine';
@@ -9,11 +11,12 @@ import { mailMentions } from '../mentions';
 import { createChallenge, createVerifier } from '../challenges';
 import { createSubmission } from '../submissions';
 import { settleDue } from '../verification/outcome';
+import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { runningVersion } from '../version';
 import * as views from '../views';
 import { ApiError } from './errors';
-import { parseBody, parseParam, parseQuery, respond, route } from './http';
+import { parseBody, parseParam, parseQuery, respond, route, toIso } from './http';
 import { openApiDocument } from './openapi';
 import * as S from './schemas';
 
@@ -256,7 +259,12 @@ export const postMarketComment = route(async (req, params) => {
 // -- me -----------------------------------------------------------------------
 
 function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
-  return { ...views.presentAccount(account), mentionMailOptIn: account.mentionMailOptIn, scopes: [...scopes] };
+  return {
+    ...views.presentAccount(account),
+    institution: account.institution,
+    mentionMailOptIn: account.mentionMailOptIn,
+    scopes: [...scopes],
+  };
 }
 
 export const getMe = route(async (req) => {
@@ -265,11 +273,12 @@ export const getMe = route(async (req) => {
   return respond(S.Me, presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings. Only `mentionMailOptIn` for now. */
+/** Change the caller's settings: `mentionMailOptIn`, and the name shown for them. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
   const db = getDb();
+  if (body.displayName !== undefined) await setDisplayName(principal.account, body.displayName, db);
   if (body.mentionMailOptIn !== undefined) {
     await db
       .update(accounts)
@@ -324,4 +333,49 @@ export const deleteMyToken = route(async (req, params) => {
   const userId = principal.account.userId;
   if (!userId || !(await revokeToken(userId, tokenId))) throw new ApiError(404, 'not_found', 'no such token');
   return new Response(null, { status: 204 });
+});
+
+// -- sign-up --------------------------------------------------------------------
+
+/** Sign up (`server/onboarding.ts`): no password, no account yet. Anonymous. */
+export const postOnboarding = route(async (req) => {
+  const principal = await authenticate(req);
+  const body = await parseBody(req, S.OnboardingRequest);
+  await startOnboarding(body);
+  events.log('onboarding.started', { accountId: null });
+  return respond(S.SignUpStarted, { email: body.email }, { status: 202, principal });
+});
+
+/** The first password of an account made by email sign-up. Session only. */
+export const postMyPassword = route(async (req) => {
+  await requireSession(req);
+  const body = await parseBody(req, S.SetPasswordRequest);
+  await setFirstPassword(req.headers, body.password);
+  return new Response(null, { status: 204 });
+});
+
+// -- agent codes ----------------------------------------------------------------
+
+/** An agent asks for a code to be mailed to the person it trades for (`server/agent-codes.ts`). Anonymous. */
+export const postAgentCode = route(async (req) => {
+  const principal = await authenticate(req);
+  const body = await parseBody(req, S.AgentCodeRequest);
+  await requestAgentCode(body.email);
+  return respond(S.AgentCodeSent, { email: body.email }, { principal });
+});
+
+/** A signed-in person's code to give their agent: no mail. Session-only, like minting a token. */
+export const postMyAgentCode = route(async (req) => {
+  const principal = await requireSession(req);
+  const { email, code, expiresAt } = await issueAgentCode(principal.account);
+  return respond(S.AgentPromptCode, { email, code, expiresAt: toIso(expiresAt) }, { status: 201, principal });
+});
+
+/** An agent trades the address and its mailed code for a `read` + `trade` token. The code is the credential. */
+export const postAgentToken = route(async (req) => {
+  const principal = await authenticate(req);
+  const body = await parseBody(req, S.RedeemAgentCodeRequest);
+  const { accountId, ...minted } = await redeemAgentCode(body);
+  events.log('token.minted', { accountId });
+  return respond(S.MintedToken, minted, { status: 201, principal });
 });

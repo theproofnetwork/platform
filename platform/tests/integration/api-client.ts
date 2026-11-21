@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '@/db';
 import { user } from '@/db/auth-schema';
 import { ensureAccountForUser } from '@/server/accounts';
+import { MAIL_LINK_TARGETS, SIGN_IN_LINK_PATH } from '@/lib/links';
 import { mintToken, type TokenScope } from '@/server/tokens';
+import * as authRoute from '@/app/api/auth/[...all]/route';
+
+const ORIGIN = 'http://test.local';
 
 /**
  * Calls the real route modules under `src/app/api/v1` with real `Request`s and
@@ -33,6 +37,11 @@ const ROUTES = [
   'me/submissions',
   'me/tokens',
   'me/tokens/[id]',
+  'me/password',
+  'me/agent-code',
+  'onboarding',
+  'agent/code',
+  'agent/token',
 ];
 
 export const ROUTE_FILES = ROUTES;
@@ -69,15 +78,19 @@ export interface ApiResult {
 export async function api(
   method: string,
   path: string,
-  opts: { token?: string; body?: unknown; headers?: Record<string, string> } = {},
+  opts: { token?: string; cookie?: string; body?: unknown; headers?: Record<string, string> } = {},
 ): Promise<ApiResult> {
-  const url = new URL(`http://test.local/api/v1${path}`);
+  const url = new URL(`${ORIGIN}/api/v1${path}`);
   const found = match(url.pathname.replace(/^\/api\/v1/, ''));
   if (!found) throw new Error(`no route for ${path}`);
   const mod = (await import(/* @vite-ignore */ `@/app/api/v1/${found.route}/route`)) as Record<string, Handler>;
   const handler = mod[method];
   const headers: Record<string, string> = { ...opts.headers };
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;
+  if (opts.cookie) {
+    headers.cookie = opts.cookie;
+    headers.origin = ORIGIN;
+  }
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
   const req = new Request(url, {
     method,
@@ -98,4 +111,38 @@ export async function personWithToken(name: string, scopes: TokenScope[] = ['rea
   const account = await ensureAccountForUser({ id, name, email: `${name}@example.org` });
   const { token } = await mintToken({ account, name: `${name}'s agent`, scopes });
   return { account, token };
+}
+
+/** The Better Auth path a mailed link opens: our landing page's `?to=`, or a reset link as it is. */
+export function authPathOf(link: URL): string {
+  // A password-reset link is Better Auth's own: its GET only checks the token.
+  if (link.pathname.startsWith('/api/auth/reset-password/')) return link.pathname.replace(/^\/api\/auth/, '');
+  if (link.pathname !== SIGN_IN_LINK_PATH) throw new Error(`not a mailed auth link: ${link}`);
+  const to = link.searchParams.get('to') === 'confirm' ? 'confirm' : 'magic-link';
+  return MAIL_LINK_TARGETS[to].action.replace(/^\/api\/auth/, '');
+}
+
+/** Better Auth's own endpoints, under /api/auth. */
+export async function authCall(
+  method: string,
+  path: string,
+  opts: { body?: unknown; cookie?: string; headers?: Record<string, string> } = {},
+): Promise<Response> {
+  const headers: Record<string, string> = { ...opts.headers, origin: ORIGIN };
+  if (opts.cookie) headers.cookie = opts.cookie;
+  if (opts.body !== undefined) headers['content-type'] = 'application/json';
+  const req = new Request(new URL(`/api/auth${path}`, ORIGIN), {
+    method,
+    headers,
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+  });
+  return (method === 'GET' ? authRoute.GET : authRoute.POST)(req);
+}
+
+/** `name=value; …` from a response's Set-Cookie headers. */
+export function cookieFrom(res: Response): string {
+  return res.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .join('; ');
 }

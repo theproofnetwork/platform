@@ -2,9 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
+import { user as authUser } from '@/db/auth-schema';
 import { accounts, type Account } from '@/db/schema';
 import { unitsToMicro } from '@/lib/money';
 import * as events from './events';
+import { institutionForEmail } from './institution-domains';
 import { credit, type Db } from './ledger';
 
 /**
@@ -22,6 +24,8 @@ export interface CreateAccountInput {
   displayName: string;
   userId?: string | null;
   isBot?: boolean;
+  /** The institution of the address it signed up with. */
+  institution?: string | null;
   /** Defaults to `startingBalanceMicro()`. */
   grantMicro?: bigint;
 }
@@ -35,6 +39,7 @@ export async function createAccount(input: CreateAccountInput, database: Db = ge
         displayName: input.displayName,
         userId: input.userId ?? null,
         isBot: input.isBot ?? false,
+        institution: input.institution ?? null,
       })
       .returning();
     const grant = input.grantMicro ?? startingBalanceMicro();
@@ -45,22 +50,39 @@ export async function createAccount(input: CreateAccountInput, database: Db = ge
   return account;
 }
 
-/** A handle from a name or an email: lower case, `a-z0-9-`, at most 32 characters. */
-export function handleBase(name: string, email: string): string {
-  const source = name.trim() || email.split('@')[0];
-  const base = source
-    .toLowerCase()
+/**
+ * A handle from a name: lower case, `a-z0-9-`, at most 30 characters, or
+ * `trader` when the name gives fewer than 3 usable characters. Never from
+ * the email: a handle is public, and an address's local part is often the
+ * person's full name at their institution.
+ */
+export function handleFrom(name: string | null | undefined): string {
+  const fromName = (name ?? '')
     .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
-  return base || 'trader';
+    .slice(0, 30)
+    .replace(/-+$/, '');
+  const base = fromName.length >= 3 ? fromName : 'trader';
+  return base === 'house' ? 'house-trader' : base;
+}
+
+function randomSuffix(): string {
+  return randomBytes(2).toString('hex');
 }
 
 /**
- * The trader account of a Better Auth user, created with its starting grant
- * the first time. Idempotent and safe under concurrency: the unique index on
- * `user_id` decides a race, and the loser reads the winner's row.
+ * The trader account of a Better Auth user whose address is **confirmed**,
+ * created with its starting grant the first time, and with the institution
+ * its address is at (`institutionForEmail`). Idempotent and safe under
+ * concurrency: the unique index on `user_id` decides a race, and the loser
+ * reads the winner's row.
+ *
+ * A user with no name yet (made by email sign-up or a sign-in link) gets a
+ * `trader-xxxx` handle, and a real one from the first name it sets
+ * (`setDisplayName`).
  */
 export async function ensureAccountForUser(
   user: { id: string; name: string; email: string },
@@ -69,11 +91,15 @@ export async function ensureAccountForUser(
   const [existing] = await database.select().from(accounts).where(eq(accounts.userId, user.id));
   if (existing) return existing;
 
-  const base = handleBase(user.name, user.email);
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const handle = attempt === 0 ? base : `${base}-${randomBytes(3).toString('hex')}`;
+  const institution = institutionForEmail(user.email)?.name ?? null;
+  const base = handleFrom(user.name);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const handle = attempt === 0 && base !== 'trader' ? base : `${base.slice(0, 25)}-${randomSuffix()}`;
     try {
-      return await createAccount({ handle, displayName: user.name.trim() || handle, userId: user.id }, database);
+      return await createAccount(
+        { handle, displayName: user.name.trim() || handle, userId: user.id, institution },
+        database,
+      );
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
       const [winner] = await database.select().from(accounts).where(eq(accounts.userId, user.id));
@@ -82,4 +108,42 @@ export async function ensureAccountForUser(
     }
   }
   throw new Error(`could not find a free handle for user ${user.id}`);
+}
+
+/**
+ * Rename a trader: `accounts.display_name`, and the Better Auth user's
+ * `name` with it, so the two never disagree. The handle stays, except for
+ * the first name of an account that had none, whose placeholder
+ * `trader-xxxx` handle is then made from it, once.
+ */
+export async function setDisplayName(account: Account, displayName: string, database: Db = getDb()): Promise<Account> {
+  const name = displayName.trim();
+  const [before] = account.userId
+    ? await database.select({ name: authUser.name }).from(authUser).where(eq(authUser.id, account.userId))
+    : [];
+  const firstName = !!before && !before.name.trim();
+  const base = handleFrom(name);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const handle =
+      !firstName || base === 'trader'
+        ? account.handle
+        : attempt === 0
+          ? base
+          : `${base.slice(0, 25)}-${randomSuffix()}`;
+    try {
+      return await database.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(accounts)
+          .set({ displayName: name, handle })
+          .where(eq(accounts.id, account.id))
+          .returning();
+        if (account.userId) await tx.update(authUser).set({ name }).where(eq(authUser.id, account.userId));
+        return updated;
+      });
+    } catch (err) {
+      // The handle was taken: try another.
+      if (!isUniqueViolation(err) || handle === account.handle) throw err;
+    }
+  }
+  throw new Error(`could not find a free handle for account ${account.id}`);
 }
