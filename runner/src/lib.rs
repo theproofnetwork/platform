@@ -6,6 +6,7 @@ pub mod api;
 pub mod contract;
 pub mod docker_commands;
 pub mod machines;
+pub mod output;
 pub mod run;
 pub mod schemas;
 pub mod service;

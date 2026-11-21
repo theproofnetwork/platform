@@ -13,7 +13,8 @@ use common::job;
 use proofexchange_runner::adapters::docker::DockerProvider;
 use proofexchange_runner::contract::Verdict;
 use proofexchange_runner::docker_commands::rerun_script;
-use proofexchange_runner::machines::MachineProvider;
+use proofexchange_runner::machines::{Machine, MachineProvider};
+use proofexchange_runner::output;
 use proofexchange_runner::run::{RunOptions, RunResult, run_once};
 
 /// Builds the test verifier once and returns its local image id, or None without Docker.
@@ -85,7 +86,7 @@ async fn f003_docker_passing_and_rejecting_verifiers_give_their_verdicts() {
         (rejected.verdict, rejected.reason.as_str()),
         (Verdict::Rejected, "statement_mismatch")
     );
-    assert!(rejected.logs["check.log"].contains("checking module Reject"));
+    assert!(rejected.logs["check/check.log"].contains("checking module Reject"));
 }
 
 #[tokio::test]
@@ -171,7 +172,14 @@ async fn f003_ac11_docker_no_machine_folder_or_container_is_left() {
     let Some((result, provider)) = run("Reject", RunOptions::default()).await else {
         return;
     };
-    assert!(provider.list_machines().await.unwrap().is_empty());
+    // Other tests run machines in the same folder at the same time: only check this one.
+    assert!(
+        !provider
+            .list_machines()
+            .await
+            .unwrap()
+            .contains(&result.machine_id)
+    );
     assert!(!root().join(&result.machine_id).exists());
     let containers = Command::new("docker")
         .args([
@@ -209,7 +217,7 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
         String::from_utf8_lossy(&status.stderr)
     );
     let rerun: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.path().join("out/verdict.json")).unwrap(),
+        &std::fs::read_to_string(dir.path().join("out/check/verdict.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(rerun["verdict"], "rejected");
@@ -221,4 +229,94 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
         .args([image, "-c", "rm -rf /d/in /d/work /d/out"])
         .output()
         .unwrap();
+}
+
+/// Pen-test Opus H1: a verdict written by `prepare` doesn't count; only `check`'s does.
+#[tokio::test]
+async fn f003_docker_a_verdict_written_by_prepare_is_ignored() {
+    let Some((result, _)) = run("StaleVerdict", RunOptions::default()).await else {
+        return;
+    };
+    assert_eq!(
+        (result.verdict, result.reason.as_str()),
+        (Verdict::CouldntFinish, "verifier_error")
+    );
+}
+
+/// Pen-test Opus H1, H2: a verdict behind a symlink, a named pipe or /dev/zero is not
+/// read; the run ends promptly as the verifier's error.
+#[tokio::test]
+async fn f003_docker_verdicts_that_are_not_regular_files_are_refused() {
+    for module in ["SymlinkVerdict", "FifoVerdict", "DevZeroVerdict"] {
+        let started = std::time::Instant::now();
+        let Some((result, _)) = run(module, RunOptions::default()).await else {
+            return;
+        };
+        assert_eq!(
+            (result.verdict, result.reason.as_str()),
+            (Verdict::CouldntFinish, "verifier_error"),
+            "{module}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(60), "{module}");
+    }
+}
+
+/// Pen-test Opus M3: a verifier exiting with 125 is the verifier's error, not ours.
+#[tokio::test]
+async fn f003_docker_a_verifier_exiting_125_is_a_verifier_error() {
+    let Some((result, _)) = run("Exit125", RunOptions::default()).await else {
+        return;
+    };
+    assert_eq!(
+        (result.verdict, result.reason.as_str()),
+        (Verdict::CouldntFinish, "verifier_error")
+    );
+}
+
+/// Pen-test Opus M5: logs are capped, pipes and symlinks skipped, and the runner's own
+/// logs can't be overwritten.
+#[tokio::test]
+async fn f003_docker_logs_are_capped_and_the_runners_logs_are_its_own() {
+    let Some((flood, _)) = run("LogFlood", RunOptions::default()).await else {
+        return;
+    };
+    let verifier: Vec<_> = flood
+        .logs
+        .keys()
+        .filter(|k| !k.starts_with("runner/"))
+        .collect();
+    assert!(
+        verifier.len() <= output::MAX_LOG_FILES,
+        "{}",
+        verifier.len()
+    );
+    let total: usize = flood.logs.values().map(String::len).sum();
+    assert!(total as u64 <= output::MAX_LOG_TOTAL_BYTES + 2 * output::MAX_LOG_FILE_BYTES);
+    assert!(!flood.logs.contains_key("check/pipe.log"));
+    assert!(!flood.logs.contains_key("check/passwd.log"));
+
+    let (forged, _) = run("OverwriteRunnerLog", RunOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(forged.logs["check/runner/check.log"].trim(), "forged");
+    assert_ne!(forged.logs["runner/check.log"].trim(), "forged");
+}
+
+/// Pen-test Opus H3: a machine of an earlier (crashed) process is found and destroyed.
+#[tokio::test]
+async fn f003_ac8_docker_machines_of_an_earlier_process_are_found_and_destroyed() {
+    if image().is_none() {
+        return;
+    }
+    let earlier = DockerProvider::new(root());
+    let machine = earlier.create().await.unwrap();
+    let id = machine.id().to_owned();
+    // The earlier process dies: its provider and machine handles are gone.
+    std::mem::forget(machine);
+    std::mem::forget(earlier);
+    let later = DockerProvider::new(root());
+    assert!(later.list_machines().await.unwrap().contains(&id));
+    later.destroy(&id).await.unwrap();
+    assert!(!later.list_machines().await.unwrap().contains(&id));
+    assert!(!root().join(&id).exists());
 }

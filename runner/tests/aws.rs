@@ -192,16 +192,16 @@ impl RemoteShell for FakeShell {
             self.files
                 .lock()
                 .unwrap()
-                .insert("/home/ubuntu/pxr/out/sources.json".into(), sources);
+                .insert("/home/ubuntu/pxr/out/prepare/sources.json".into(), sources);
         }
         if command.starts_with("docker run") && command.ends_with(" check") {
             self.files.lock().unwrap().insert(
-                "/home/ubuntu/pxr/out/verdict.json".into(),
+                "/home/ubuntu/pxr/out/check/verdict.json".into(),
                 self.verdict.into(),
             );
         }
-        if let Some(path) = command.strip_prefix("head -c 1000000 ") {
-            let path = path.trim_matches('\'');
+        if let Some(rest) = command.strip_prefix("if [ -f ") {
+            let path = rest.split(" ]").next().unwrap().trim_matches('\'');
             return Ok(match self.files.lock().unwrap().get(path) {
                 Some(content) => ok(content),
                 None => ShellResult {
@@ -211,7 +211,10 @@ impl RemoteShell for FakeShell {
             });
         }
         if command.starts_with("docker inspect") {
-            return Ok(ok("false\n"));
+            return Ok(ok("false 2026-11-21T00:00:00Z\n"));
+        }
+        if command.starts_with("find ") && command.contains("/out/check/logs") {
+            return Ok(ok("check.log\0checking\0"));
         }
         Ok(ok(""))
     }
