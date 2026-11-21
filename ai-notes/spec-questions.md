@@ -2,79 +2,97 @@
 
 Maintained by the AI, answered by humans. Log gaps, conflicts, and proposed spec changes here. Name the spec file, the problem, and a suggested fix.
 
+## acceptodds alignment (2026-11-21)
+
+Tobias decided that proofexchange is [acceptodds](https://github.com/PotentialHedge/acceptodds) plus Lean verification, and nothing else ([architecture.md](architecture.md)). These spec points ask for more than acceptodds does. For each one: drop it from the spec, or keep it as a deliberate addition.
+
+| # | Spec asks for | acceptodds has | Suggestion |
+|---|---|---|---|
+| 1 | MCP server with browser login ([F-002](../specs/features/F-002-agents.md), AC3) | No MCP. Agents sign in with a code mailed to the person and get an API key. | Drop for now. acceptodds' agent sign-in already makes connecting easy. |
+| 2 | A skill in Agent Skills format (F-002) | `/agent/start`: plain Markdown instructions, linked from `/llms.txt` | Point F-002 at `/agent/start`. |
+| 3 | Rate limit per account, shared by the browser and all tokens (F-002 AC6) | Rate limit per token | Take acceptodds' behavior and change AC6. |
+| 4 | A live stream within 2 seconds (F-002 AC7) | SWR polling | Change AC7 to "prices refresh by polling". |
+| 5 | Money limit per API key ([F-001](../specs/features/F-001-login.md#agents)), allowed actions and "stop all agents" (F-002 AC8) | Scopes `read` / `trade` / `admin`; keys are revoked one at a time | Scopes cover "allowed actions". Drop the money limit and "stop all", or keep them as a small addition. |
+| 6 | "Open order-book market" ([vision.md](../specs/vision.md)) | LMSR market maker, no order book | Change the vision to "a market with an automated market maker". |
+| 7 | Anyone can create a market ([notes](../specs/notes/general.md)) | Only admins create markets | Users submit a theorem to the verification service, which checks it and creates the market with its admin key. This keeps acceptodds' boundary and belongs to the Lean addition. |
+| 8 | Off-site backups (our earlier rule) | Backups on the VM's own disk | Add a nightly copy to R2: one line in the `ops` sidecar. Otherwise losing the disk loses the data. |
+| 9 | Hosting | Benedict's own host | Our own Hetzner VM, or share Benedict's host? |
+| 10 | Maxing out AgentReady ([agentready.md](agentready.md)) | robots, sitemap, `llms.txt`, JSON-LD, OpenAPI, server-rendered pages, 429 with `Retry-After` | Under the new principle, the extras (MCP, markdown versions of pages, AI catalog, SDKs, WebMCP) are dropped unless you want them back. |
+
 ## Platform (2026-11-21)
 - **Where may data be stored, and where are the users?**
-  - **Problem:** "Requirements that limit technical choices" in [specs/platform.md](../specs/platform.md) is empty. We store institution emails (personal data) and trades. The app and database region (Germany or the US) depends on:
-    - which country the operating company is in
-    - whether EU institutions are among the first users (GDPR applies to them wherever the data is stored; US storage needs a transfer mechanism in the provider's contract)
-    - where most traders and AI agents run
-  - **Suggested fix:** State the data-location requirement and the main user regions in `platform.md`.
-  - **Answer (2026-11-21, Tobias):** Location doesn't matter for now; pick the cheapest, most practical option. That turned out to be Neon in the US; see [architecture.md](architecture.md). The users are global, with many in the US.
-    - That means EU institutions will be on the list, so the GDPR applies, along with similar laws elsewhere such as the UK GDPR.
-    - Consequence: the provider's data processing agreement must cover transfers to the US, and we need a privacy policy.
-    - `platform.md` should record "data stored in the US, users worldwide".
+  - **Answer (2026-11-21, Tobias):** Location doesn't matter; pick the cheapest, most practical option. Users are global, with many in the US.
+  - The database now runs on our own VM, as in acceptodds (replacing Neon), so data lives wherever that VM is.
+  - Because users are global, the GDPR applies to EU users. We need a privacy policy, and a data processing agreement with each provider.
+  - `platform.md` should record "users worldwide; data location: no constraint".
+- **The market in "Core concepts" has no deadline, and it conflicts with uniqueness.**
+  - **Problem:** [specs/platform.md](../specs/platform.md#core-concepts) defines a market as a unique pair of challenge and verifier, with no deadline. The notes describe markets as "Theorem T is proven by deadline D". If the pair is unique, the same theorem can't have markets with different deadlines.
+  - **Suggested fix:** Add the deadline to the market in `platform.md`, and decide whether uniqueness is (challenge, verifier) or (challenge, verifier, deadline).
+- **The verifier locator should be a container image digest.**
+  - **Problem:** `platform.md` defines the verifier locator as a git commit. Tobias decided (2026-11-21) that a verifier is a container image.
+  - **Suggested fix:** Verifier locator = image digest (`sha256:…`) plus the git commit it was built from. The contract is in [architecture.md](architecture.md).
+- **What exactly the "crypto secure hash" of a git commit is.**
+  - **Problem:** Git commit ids are SHA-1, which isn't considered secure.
+  - **Suggested fix:** Use leanvfy's tree digest (sha256 over every file of the commit), and name it in `platform.md`.
 
 ## Agents (2026-11-21)
-- **F-001 vs. limits per agent.**
-  - **Problem:** [F-001](../specs/features/F-001-login.md#out-of-scope) puts "limited-access API tokens" out of scope. Letting an agent "make money" safely needs limits per token (stake, allowed actions); see the minimal draft [drafts/F-002-agents.md](drafts/F-002-agents.md).
-  - **Suggested fix:** Move limited tokens into F-002 and remove them from F-001's out-of-scope list.
-  - **Answered (2026-11-21, Tobias):** F-001 now allows a money limit per API key and no longer lists limited tokens as out of scope. Still to decide: F-002's "allowed actions" and "stop all agents" go further than a money limit. Keep them in F-002, or drop them?
-- **Maxing out AgentReady.** Mapping: [agentready.md](agentready.md).
-  - **Problem:** Several requirements aren't covered by any spec. One contradicts F-002:
-    - **Contradiction:** F-002 puts "client libraries" out of scope, but AgentReady asks for SDKs on npm and PyPI plus a CLI (AR-ACT-06, SHOULD).
-    - **Not covered:**
-      - docs pages that answer agent tasks (FIND-02, READ-04)
-      - a homepage linking docs, markets and costs (READ-03)
-      - a "costs and limits" page (READ-11)
-      - WebMCP tools on the trade and submit pages (ACT-07, SHOULD)
-      - an MCP Apps view (ACT-05, MAY)
-  - **Suggested fix:**
-    - Add one rule to "Platform-wide rules" in [specs/platform.md](../specs/platform.md): "Meets every MUST and SHOULD of AgentReady v2.0, plus the MAYs that apply."
-    - Remove client libraries from F-002's out-of-scope list.
-    - Write a short docs/homepage feature spec.
-- **Left out of the minimal F-002 draft, decide later:**
-  - Are trades made by agents publicly marked "via agent"?
-  - Higher read limits for agents?
+- **Mostly superseded by the acceptodds table above** (rows 1–5 and 10).
+- **Still open after that:**
+  - Are trades made by agents publicly marked "via agent"? acceptodds records web vs. API on every order, but doesn't show it publicly.
   - How long old API versions keep working.
-  - Webhooks, a sandbox, and short notes on orders.
-  - A local proof check with the market's verifier. This belongs in the verification spec.
+
+## Trading (2026-11-21)
+- **acceptodds' LMSR engine replaces the Manifold idea.** The earlier Manifold-style draft (constant-product market maker plus limit orders) is obsolete.
+  - The house account funds each market's maker, so **creating a market costs the creator nothing.** That settles the notes' worry about a creation cost.
+  - There's no order book, so **"cancel open orders when a submission arrives" no longer applies.**
+- **The market maker during verification.**
+  - **Problem:** The LMSR always offers a price. Anyone who has read a public proof could buy cheap YES before the verdict.
+  - **Suggested fix:** The market stops trading while a submission is being verified. That's acceptodds' "close", reopened if the submission fails. It belongs in the proving spec.
 
 ## Proof verification (2026-11-21)
 
-These are for the submission/verification spec, which doesn't exist yet. The market rules are in [specs/notes/README.md](../specs/notes/README.md), which is context only.
+Market rules: [specs/notes/general.md](../specs/notes/general.md) (context only). Verifier: [leanvfy](https://github.com/theproofnetwork/leanvfy). Stress test: the Riemann Hypothesis Lean proof from 2026-11-20 ([note](https://alpo.ge/remark.pdf), [checks](https://math.mit.edu/~drew/grh/)). It has 175k files and a 61.5 GB export, needs ~100 GB RAM, and Lean's kernel took more than a day.
 
-- **Verifier:** [leanvfy](https://github.com/theproofnetwork/leanvfy).
-- **Stress test:** the Riemann Hypothesis Lean proof from 2026-11-20 ([note](https://alpo.ge/remark.pdf), [checks](https://math.mit.edu/~drew/grh/)). It has 175k files and a 61.5 GB export, needs ~100 GB RAM, and Lean's kernel took more than a day.
+The specs for creating a theorem (F-003, draft) and proving one (F-004, deleted) are still to be written.
 
 ### Decided
-- **Each market's verifier is fixed forever** (Tobias): the leanvfy commit, and with it the Lean version, Mathlib version, kernels and allowed axioms. If a version turns out to be flawed, its verdict still stands, and traders price that risk in. The market page shows the pinned versions.
+- **A market resolves when grading finishes** (Tobias). No trades are voided, which replaces the voiding rule in the notes. Trading pauses while a submission is being verified (see Trading) and stops at the deadline.
+- **Each market's verifier is fixed forever** (Tobias): the verifier image, and with it the Lean version, Mathlib version, kernels and allowed axioms. If a version turns out to be flawed, its verdict still stands, and traders price that risk in. The market page shows the pinned versions.
+- **A verifier is a container image pinned by digest** (Tobias). Details are in [architecture.md](architecture.md).
+- **Machine size: one fixed size for now** (Tobias, 2026-11-21): 4 vCPU, 16 GB RAM, 150 GB disk, 6 h (Hetzner CCX23, ~€0.12/h). **Tiers come later.** The sizes below are kept for then (Tobias asked the AI to pick them):
+
+  | Tier | CPU | RAM | Disk | Time limit |
+  |---|---|---|---|---|
+  | XS | 2 vCPU | 8 GB | 80 GB | 1 h |
+  | S | 4 vCPU | 16 GB | 150 GB | 6 h |
+  | M | 16 vCPU | 64 GB | 360 GB | 24 h |
+  | L | 48 vCPU | 192 GB | 960 GB | 96 h |
+
+  The tier never changes pass or fail. XS was proposed on 2026-11-21 at Tobias's request: Hetzner CCX13, ~€0.06/h, half of S. Because "couldn't finish" counts as a failed attempt, the local check should report run time and peak memory, and name the smallest tier that fits.
 
 ### Open
-1. **Where verification runs and who pays.**
-   - GitHub Actions doesn't work for this. Its terms allow it only "to develop and test your application(s)", and its runners stop after 6 h with 16 GB RAM and 14 GB disk.
-   - *Suggestion:* one throwaway VM per submission, with network access only while fetching. Add a compute budget to [specs/platform.md](../specs/platform.md).
-   - Tobias: not tied to one provider. This is recorded in [architecture.md](architecture.md). It should also go into [specs/platform.md](../specs/platform.md) under "Requirements that limit technical choices".
+1. **Who pays for verification.**
    - Costs grow with the number of attempts, not with revenue (play money). At ~€0.12 per S run on Hetzner, 1,000 runs a day is ~€3.6k per month. An RH-sized run is ~€55–85.
    - *Suggestion:*
-     - A hard monthly budget and a queue, so load raises the waiting time, not the bill. Waiting is fair because trades are voided from the submission time.
-     - Submissions that bring their own leanvfy attestation from GitHub are free for the platform.
+     - A hard monthly budget and a queue, so load raises the waiting time, not the bill.
      - Identical solutions reuse the cached verdict.
-     - Real money only for M and L.
-     - What decides the order in the queue?
-2. **Result states.**
-   - *Suggestion:* passed / rejected (counts as a failed attempt) / couldn't finish (timeout, out of memory, unsupported feature; can be retried).
-   - On the RH proof, two checkers would have failed a proof that the others accept.
-3. **Resource tiers chosen at submission.**
-   - *Suggestion:* S, M or L, from 4 vCPU / 16 GB / 2 h up to 48 vCPU / 192 GB / 72 h.
-   - The tier never changes pass or fail, only how long a run may take and how much memory it gets.
-   - Resubmitting the same commit on a bigger tier keeps the original submission time.
-   - A deposit, refunded only on a pass, plus a monthly quota for L.
-   - Still open: who pays for L in the long run, and are the limits platform-wide or set per market?
-4. **What a submission points to.**
-   - *Suggestion:* repo + commit (resolved from the branch when submitted) + module. No packages in subdirectories unless leanvfy adds support.
-   - Must the solution pin the market's Mathlib commit? *Suggestion:* yes.
-5. **Mathlib cache.**
-   - *Suggestion:* the platform builds Mathlib once per market version and reuses it, instead of compiling it on every run.
-6. **Published evidence.**
-   - *Suggestion:* the exports with hashes, each kernel's log, and a re-run command. Sutherland's page is the template.
-7. **Admin voiding.** Does "the verifier is final" also forbid voiding a market because of a broken toolchain?
+     - Submissions that bring their own leanvfy attestation from GitHub are free for the platform.
+   - What decides the order in the queue?
+2. **Result states.** *Suggestion:* passed / rejected / couldn't finish. Tobias's later edit counts "couldn't finish" as a failed attempt too. Infrastructure errors on our side should never count.
+3. **Numbers:** the deposit per tier, the cooldown after a failed attempt, and how many theorems an account may submit for new markets per day.
+4. **What a submission points to.** *Suggestion:* repo + commit (resolved from the branch when submitted) + module. The solution must pin the market's Mathlib version.
+5. **Published evidence.** *Suggestion:* the exports with hashes, each checker's log, and the `docker run` command to re-run the check.
+6. **Admin voiding.** Does "the verifier is final" also forbid voiding a market because of a broken toolchain?
+7. **Making verification robust:**
+   - a collection of attacks as tests
+   - canary markets on false statements
+   - two independent runs before a YES counts
+   - an alarm when checkers disagree
+
+   Should these become acceptance criteria in the proving spec?
+
+**Changes we need in leanvfy** (for its author):
+1. **Package it as a container image** following the contract in [architecture.md](architecture.md): `prepare` / `check`, with a verdict JSON.
+2. **A machine-readable verdict** that tells *rejected* apart from *couldn't finish*, with a reason. Today any non-zero exit simply fails the run.
+3. **The prebuilt Mathlib of a paired release inside the image,** instead of compiling Mathlib from source twice per run.
+4. **Published pairs of leanvfy and Mathlib releases** that build with leanvfy's pinned Lean (currently `v4.34.0-rc2`).

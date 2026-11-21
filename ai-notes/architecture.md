@@ -2,105 +2,202 @@
 
 Maintained by the AI. Record the tech stack and each significant technical choice, with the reason.
 
-## Infrastructure overview (2026-11-21)
+## Principle: acceptodds plus Lean verification (2026-11-21)
 
-Guiding rule from Tobias: the cheapest, most practical option, without being tied to one provider. Rows marked *proposed* aren't decided yet. Prices were checked on 2026-11-21; confirm them before signing up.
+**Decision (Tobias):** proofexchange is [acceptodds](https://github.com/PotentialHedge/acceptodds) (Benedict's play-money prediction market) plus Lean verification, and nothing else.
 
-| Need | Status | Choice | Cost at the start |
+- Reference state: commit `ebd3033` (2026-11-12).
+- acceptodds' `AGENTS.md` and `IMPLEMENTATION.md` explain the reasons behind its rules. They apply here unless this file says otherwise.
+
+**Consequences:**
+
+- **Same stack, same rules, same deployment.** Where acceptodds already answers a question, we take its answer and don't redesign it.
+- **The only new architecture** is the verification service and its runner (sections below).
+- **Spec requirements that acceptodds doesn't cover** are logged in [spec-questions.md](spec-questions.md#acceptodds-alignment-2026-11-21). Each one is either dropped from the spec or becomes a deliberate addition; neither is decided here.
+- **Before copying code:** acceptodds has no license file, so get Benedict's written OK, or a license, first.
+
+## Stack (from acceptodds)
+
+| Layer                          | Choice                                                                                                                                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runtime                        | Node 26, TypeScript strict                                                                                                                                 |
+| Framework                      | Next.js 16 (App Router, server-rendered), React 19, `output: 'standalone'`                                                                                 |
+| Database                       | PostgreSQL 19 in its own container, no published port (acceptodds: 16, see Versions)                                                                                                     |
+| Data access                    | Drizzle ORM + drizzle-kit, plain `pg` driver: real transactions, so `SELECT … FOR UPDATE` works                                                            |
+| Market maker                   | LMSR, as in acceptodds' `lib/lmsr.ts`. A YES/NO market is a market with two outcomes.                                                                      |
+| Auth                           | Better Auth with the API-key plugin (scopes `read`, `trade`, `admin`). Institution-email signup with codes. Agents sign in by a code mailed to the person. |
+| Email                          | Resend                                                                                                                                                     |
+| Validation and API description | Zod, one schema per boundary. OpenAPI 3.1 is generated from it, served at `/api/v1/openapi.json`, with docs at `/docs` (Scalar).                           |
+| Agents                         | `/llms.txt`, `/agent/start`, `/agent/updates`, idempotency keys, stable error codes                                                                        |
+| UI                             | Tailwind v4                                                                                                                                                |
+| Live prices                    | SWR polling                                                                                                                                                |
+| Jobs and backups               | An `ops` sidecar: cron calls the app's job routes and runs a nightly `pg_dump`, kept 14 days                                                               |
+| Tests                          | Vitest + fast-check (property-based), plus integration tests against a real Postgres                                                                       |
+| Errors and uptime              | Sentry free tier; uptime check on `/healthz`, which checks the database                                                                                    |
+| Edge                           | Cloudflare (Origin CA, no caching of `/api/*`) → Traefik (rate limit keyed on `Cf-Connecting-Ip`) → app                                                    |
+| Deploy                         | Multi-stage Dockerfile, Docker Compose (`postgres`, `app`, `ops`). Migrations run as a separate step, never when the app starts.                           |
+
+The rules that matter most are taken over unchanged:
+
+- **One module writes market state** (`engine.ts`), and a trade is one transaction locked on the market row.
+- **Money is stored as integer micro-units.**
+- **The house is an account,** and a test checks that no play money is created or lost.
+- **Settlement is an idempotent admin API call** carrying an evidence link.
+- **The platform doesn't know what is traded.**
+
+### Versions (checked 2026-11-21)
+
+Tobias asked for the newest versions of what acceptodds uses. The rule:
+- **The newest release within the same major version as acceptodds,** so its code and notes still apply.
+- **A newer major version only where the step is low-risk.**
+
+| Package | acceptodds | We use | Note |
 |---|---|---|---|
-| Database | decided | Neon Postgres, us-east-1 (section below) | $0 |
-| Verification compute | designed | `Runner` interface; first adapter Hetzner Cloud (section below) | per run, ~€0.12 for an S run |
-| App: web, agent API, live order-book updates, background workers incl. the verification orchestrator | *proposed* | One small Hetzner Cloud VM in Ashburn (near Neon us-east-1), Docker Compose. The VM keeps no state, so it can be rebuilt in minutes. | ~€5–15/month |
-| Email (login codes, F-001) | *proposed* | Resend, behind a small mail interface. SPF/DKIM/DMARC on our domain, because university spam filters are strict. Switch to Amazon SES or Postmark if volume or deliverability requires. | $0 (3,000/month, max 100/day), then $20/month |
-| DNS, TLS, CDN, DDoS protection, basic rate limiting | *proposed* | Cloudflare free plan | $0 |
-| Object storage: exports, logs, Mathlib builds, off-site database backups | *proposed* | Cloudflare R2 (S3 API, no egress fees, so large exports can be published) | $0 up to 10 GB, then $0.015/GB-month |
-| Job queue | *proposed* | A table in Postgres, no extra service | $0 |
-| Error tracking, uptime checks | *proposed* | Free tiers (e.g. Sentry and an uptime pinger) | $0 |
-| CI/CD | *proposed* | GitHub Actions in our own repo. Testing and deploying our own app is allowed under GitHub's terms. | $0 |
+| Node | 26 | 26.13 (LTS "Lithium") | |
+| Next.js / eslint-config-next | 16.4.6 | 16.4.6 | already the newest |
+| React | 19.3.0 | 19.3.1 | |
+| PostgreSQL | 16 | **19** (19.0) | Tobias's choice. A new major version, but it only affects the database server; the app talks plain SQL. Update to 19.1 as soon as it's out. Since version 18, the official image expects its volume at `/var/lib/postgresql`, not `/var/lib/postgresql/data`. |
+| drizzle-orm / drizzle-kit | 0.45.3 / 0.31.11 | 0.45.4 / 0.31.11 | |
+| better-auth (+ api-key plugin) | 1.7.6 | 1.7.27 | |
+| zod / zod-to-openapi | 4.6.5 / 9.1.0 | 4.6.7 / 9.1.0 | |
+| Tailwind | 4 | 4.3.5 | |
+| Vitest / fast-check | 5.0.3 / 4.10.2 | 5.1.1 / 4.10.3 | |
+| Resend / SWR / pg | 6.31 / 2.5.1 / 8.23 | 6.39 / 2.5.1 / 8.23.1 | |
+| TypeScript | 7 (native) for type checks, 6 for tools | same | the same split as acceptodds |
+| ESLint | 9.39 | **stays on 9** | ESLint 10 exists, but Next.js's ESLint config still uses plugins (`eslint-plugin-import` 2.x, `eslint-plugin-react` 7.x) without confirmed ESLint 10 support |
+| Prettier | 3.9.9 | 3.10.1 | |
 
-**Known gaps, acceptable for now:**
-- **A single app VM has no redundancy.** Since it keeps no state, an outage lasts as long as a rebuild.
-- **The orchestrator holds the Hetzner API token on the app VM.** It moves to its own machine once real money is involved.
-- **Resend's limit of 100 emails per day** may be too low on launch day.
+## The addition: Lean verification (2026-11-21)
 
-## Built to AgentReady v2.0 (2026-11-21)
+### Verification service
 
-**Choice:** The web layer follows [AgentReady v2.0](https://github.com/agentready-org/standard/blob/main/spec/spec.md). The requirement-by-requirement mapping is in [agentready.md](agentready.md).
+**Choice:** A fourth compose service, `verifier`, playing the role of acceptodds' `../research`: an API client holding an admin key.
 
-**Constraints this puts on the stack:**
-- **Every page is server-rendered.** Its content is in the initial HTML (AR-READ-01). The framework must support this. A client-only single-page app is ruled out.
-- **Every page is also available as markdown** (`<link rel="alternate" type="text/markdown">`) and carries JSON-LD. Key facts also appear as visible text.
-- **Fixed paths:**
-  - `/robots.txt`: allow all, with the sitemap linked
-  - `/sitemap.xml`
-  - `/llms.txt`
-  - `/.well-known/ai-catalog.json`
-  - `/.well-known/oauth-authorization-server`
-  - `/.well-known/oauth-protected-resource`
-  - `/v1/…` for the API
-  - `/mcp` for the MCP server (Streamable HTTP, with a server card)
-- **Bot protection:** Cloudflare must never show agents a challenge page. Bot Fight Mode stays off. Rate limits answer with HTTP 429 and `Retry-After`.
-- **SDKs (npm, PyPI) and a CLI** are generated from the OpenAPI description, not written by hand.
-
-**Reason:** Tobias wants to max out the AgentReady score. Server rendering and not blocking agents are the two things the standard's studies found make agents fail outright, so they have to be decided before the framework is chosen.
-
-## Database: PostgreSQL on Neon (2026-11-21)
-
-**Choice:** Plain PostgreSQL, with no provider-specific extensions or features. It's hosted on Neon, region AWS us-east-1.
-
-**Hosting:**
-- **Cost:** Neon's Free plan now ($0, 1 GB storage, 100 compute-hours per project per month). At launch, the usage-based Launch plan ($0.106 per compute-hour, $0.35 per GB-month) ([pricing](https://neon.com/pricing), [limits](https://neon.com/faqs/free-plan-limits-and-quotas)).
-- **Region:** Tobias doesn't mind where data is stored (2026-11-21). us-east-1 is Neon's default and sits next to cheap app hosting (e.g. Hetzner Ashburn). The app servers go in the same metro area.
-- **Verification VMs can run anywhere.** Only the orchestrator talks to them.
-- **Users are global.** Static pages and assets go through a CDN. EU users mean the GDPR applies, so Neon's data processing agreement must cover transfers to the US.
-
-**Reason:** Tobias asked for the cheapest, most practical option.
-- **Transactions.** An order book with balances needs strict transactions: matching, balance updates, and voiding all trades after a submission time in one step. PostgreSQL is the default for this.
-- **Practical.**
-  - Managed: no backups, upgrades or failover to run ourselves.
-  - Free until launch.
-  - A copy of the database for each pull request (branching) makes previews and migration tests easy.
-  - Scale-to-zero costs nothing while nothing happens. Turn it off at launch to avoid cold starts.
-- **No lock-in.** It speaks the standard Postgres protocol and works with `pg_dump`, so we can move at any time.
-- **Close to the app.** The database must sit next to the app servers, because each page load makes many database queries.
-- **To check before launch:** how far back Neon can restore on our plan. The off-site backups below cover the gap either way.
-
-**Rules:**
-- **The database is never reachable from verification VMs.** Only the orchestrator writes verdicts.
-- **Off-site backups.** A daily `pg_dump` plus WAL archive goes to S3-compatible storage at a *different* provider, so we can leave the database host at any time.
-- **Development and tests use a local PostgreSQL** of the same major version, never a mock.
-
-## Proof verification runs behind a provider-independent runner interface (2026-11-21)
-
-**Choice:** The platform never calls a cloud provider directly. A verification job goes through a small `Runner` interface. Each provider is an adapter that implements it.
+- It takes queued submissions from the API.
+- It runs them through the `Runner`.
+- It posts the verdict and evidence back, settling the market through the same admin call acceptodds uses.
 
 **Reason:**
+
+- The platform stays as generic as acceptodds' engine: it knows nothing about Lean.
+- The Hetzner token stays out of the app container.
+- The service has no database access, only the API.
+
+### Runner, independent of the provider
+
+**Choice:** The verification service never calls a cloud provider directly. Each run goes through a small `Runner` interface, and each provider is an adapter.
+
+**Reason:**
+
 - Tobias doesn't want to be tied to one provider.
-- Prices and availability change. Hetzner's CCX prices rose sharply in 2026, and its CCX types showed "currently unavailable" when checked.
+- Prices and availability change: Hetzner's CCX prices rose sharply in 2026, and its CCX types showed "currently unavailable" when checked.
 - Proofs on the scale of the Riemann Hypothesis need more than some providers offer.
 - Context: [spec-questions.md](spec-questions.md#proof-verification-2026-11-21).
 
 **How it's split:**
-- **The job is provider-neutral.**
-  - Input: the market's pinned leanvfy commit, the submission (repo, commit, module) and the tier, given as vCPU, RAM, disk and time limit.
-  - Output: the verdict (passed / rejected / couldn't finish), logs, and the export hashes.
-  - leanvfy's scripts run unchanged inside the VM. They don't depend on GitHub (checked: no script outside the tests uses GitHub-specific settings).
+
+- **A verifier is a container image, pinned by its digest** (`sha256:…`, never a tag). Tobias decided this on 2026-11-21. The image is built reproducibly from the verifier's git commit, and both are stored.
+  - **Contract, the same for every verifier:**
+    - Input: the challenge locator and the submission locator.
+    - Output: a verdict JSON (passed / rejected / couldn't finish, with a reason), logs, and the hashes of what was checked.
+    - Two runs of the same image:
+      - `prepare` fetches sources and dependencies, with network access to git hosts only.
+      - `check` runs with `--network none`.
+  - **What the image contains:** the verifier's toolchain (for leanvfy: Lean, the kernels, comparator) and the prebuilt Mathlib of its paired release.
+  - **Why an image:** one immutable, hash-addressed artifact, matching the locators in `platform.md`. Anyone can run the exact verifier locally with `docker run <image>@<digest>`.
+  - **The container is not the security boundary.** Containers share the host's kernel. Isolation comes from a throwaway VM per run. Inside that VM, the container may get the privileges leanvfy's own sandboxes need (user namespaces, Landlock).
 - **What a `Runner` adapter must do:**
-  - Create a VM that meets the tier's requirements, from stock Ubuntu 24.04.
-  - Allow outgoing traffic only to the git hosts while fetching, then block all outgoing traffic.
+  - Create a VM that meets the tier, from stock Ubuntu 24.04 plus Docker.
+  - Allow outgoing traffic only to git hosts while `prepare` runs, then block all outgoing traffic.
   - Run the job over SSH, copy out the results, and destroy the VM.
   - Report its cost per hour.
-  - An adapter that can't block outgoing traffic at the provider level, or can't give each job its own kernel, must not be used for untrusted jobs.
-- **Machine setup comes from a script, not provider images.** A fresh VM is prepared with leanvfy's hash-pinned toolchain setup, plus the market's Mathlib build from our own storage, checked by hash. Provider snapshots may serve as a speed-up only, never as the source of truth.
-- **Storage uses the S3 API.** Exports and logs go to S3-compatible storage (Hetzner Object Storage, AWS S3, Cloudflare R2 and MinIO all provide it).
-- **The queue, budget and tier logic belong to the platform,** not to any adapter.
-- **The machine never changes the verdict.** A tier maps to the smallest machine that meets it, and any provider's machine must give the same verdict.
+  - An adapter that can't block outgoing traffic at the provider level, or can't give each job its own kernel, must not run untrusted jobs.
+- **The queue, budget and tier logic belong to the verification service.** The queue is a table in Postgres, accessed through the API, so no extra queue service is needed.
+- **The machine never changes the verdict.** For now every run uses one fixed size: 4 vCPU, 16 GB RAM, 150 GB disk, 6 h. Tiers come later; then a tier maps to the smallest machine that meets it.
+- **Evidence** (exports, logs) goes to S3-compatible storage, R2 at first, so results can be published and checked by anyone.
 
 **Adapters:**
-- **First:** Hetzner Cloud, plus a local VM adapter for development and tests. Having two from the start keeps the interface honest.
-- **Later:** AWS EC2 for more than 192 GB RAM, and our own servers with Firecracker microVMs for the base load.
-- **Not an adapter:** a leanvfy attestation from the prover's own GitHub run is a separate input path. The platform only checks the attestation; it doesn't run anything.
 
-**Rejected:**
-- **Kubernetes or Nomad with sandboxed containers:** too much to operate at this stage.
-- **Terraform/OpenTofu per job:** built for long-lived infrastructure, awkward for VMs that exist for minutes.
+- **First:** a local VM adapter (QEMU/KVM) for development and tests.
+- **First in the cloud: AWS EC2,** paid for by the free credits (Tobias, 2026-11-21).
+  - Up to $200 for new accounts. The free plan only allows machines up to 8 GB RAM, so the account is upgraded to the paid plan, where the credits apply to `m7i.xlarge` (4 vCPU, 16 GB).
+  - Billed per second.
+  - Security groups can block outgoing traffic at the provider level.
+- **After that:**
+  - Google Cloud: $300 for 90 days, our machine size is allowed.
+  - Hetzner Cloud: no free tier, but the cheapest once credits are used up.
+- **Bigger machines later:** AWS EC2 for more than 192 GB RAM.
+- **Candidates looked at (2026-11-21):**
+  - **SkyPilot, as a second adapter:** one adapter would reach many clouds (AWS, GCP, Azure, OCI, Lambda, RunPod, Kubernetes, …). It picks the cheapest, retries failures, and cleans up after each job. Hetzner isn't among its clouds. Per-job egress blocking wasn't found in its docs, so it would have to be enforced inside the VM.
+  - **E2B:** Firecracker microVMs with their own kernel, billed per second, up to 24 h. Check first whether leanvfy's sandboxes (user namespaces, Landlock) work inside them, and whether 16 GB RAM and 150 GB disk are available.
+  - **Not suitable:**
+    - Modal: gVisor instead of a real kernel, which likely breaks leanvfy's sandboxes.
+    - Daytona: containers by default.
+    - AWS Batch / Google Cloud Batch: mature, but each ties us to one cloud. They'd be fine as single adapters, though.
+
+**Rejected:** Kubernetes or Nomad (too much to operate), and Terraform per job (built for long-lived infrastructure).
+
+## Infrastructure (2026-11-21)
+
+| Need                                      | Choice                                                                                       | Cost at the start                                           |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| App, database, jobs, verification service | One VM with Docker Compose, as acceptodds. **Open:** our own Hetzner VM, or Benedict's host? | ~€5–15/month for our own VM                                 |
+| Verification runs                         | AWS EC2 `m7i.xlarge` through the `Runner`, paid for by free credits; later Google Cloud, then Hetzner | $0 while the credits last (~$0.20/h, billed per second) |
+| Email                                     | Resend, with SPF/DKIM/DMARC on our domain                                                    | $0 (max 100/day), then $20/month                            |
+| DNS, TLS, CDN                             | Cloudflare free plan, with acceptodds' settings                                              | $0                                                          |
+| Evidence storage                          | Cloudflare R2                                                                                | $0 up to 10 GB                                              |
+| Errors, uptime                            | Sentry free tier, uptime check on `/healthz`                                                 | $0                                                          |
+| CI                                        | GitHub Actions: lint, unit tests, integration tests with a Postgres service container        | $0                                                          |
+
+This replaces two earlier choices from the same day:
+
+- **Neon:** the database now runs in the compose file, as in acceptodds.
+- **The extra AgentReady work:** see [agentready.md](agentready.md). It's now only a checklist of where acceptodds stands.
+
+**Known gaps:**
+
+- **One VM, no redundancy.** Backups stay on the VM's own disk, as in acceptodds, so losing the disk loses the data. The cheapest fix would be a nightly copy to R2; that would be a change to acceptodds, logged in the spec questions.
+- **The cloud credentials sit on the same VM as the app,** but only in the `verifier` container, and limited to starting, stopping and firewalling verification machines.
+- **Resend's limit of 100 emails per day** may be too low on launch day.
+
+## Plan: how to proceed (2026-11-21)
+
+Phase 1 is the runner ([F-003](../specs/features/F-003-runner.md)), the part Tobias called the most important. The app, built on acceptodds, comes after it.
+
+### Step 1: decisions and accounts (humans)
+1. **Finish F-003 and put it on the roadmap.**
+   - F-003 still mentions "the tier" in its input list and in AC4, although tiers were postponed. Remove both.
+   - Put `- F-003 Runner` under Phase 1 in [specs/roadmap.md](../specs/roadmap.md). Until then the AI may not build anything.
+2. **Benedict:** a written OK or a license to reuse acceptodds code. The runner itself doesn't need it; the app later does.
+3. **Yannick: leanvfy as a container image** following the contract above:
+   - `prepare` / `check`, with a verdict JSON that tells rejected apart from couldn't finish
+   - x86-64, with the prebuilt Mathlib of its paired release
+   - his existing attack cases as test repositories
+
+   The runner is built and tested with a fake verifier image until this exists.
+4. **Tobias: an AWS account,** once step 2 below starts, so the 6 months aren't wasted.
+   - Upgrade to the paid plan, and set budget alarms at e.g. $20 and $100.
+   - Create a user with only these permissions: start and terminate EC2 instances, manage security groups, read and write the evidence bucket.
+   - Put its keys in a local `.env`, never in git.
+5. **Tobias: apply for credits now,** since approval takes weeks: AWS Activate, the Google for Startups Cloud Program, and AWS / Google Cloud research credits.
+6. **Answer two numbers for F-003:**
+   - the monthly budget (AC10)
+   - where alarms go (AC6), e.g. an email address
+
+### Step 2: build the runner (AI)
+Each step comes with its acceptance tests, named after the criteria in F-003.
+1. **Repository skeleton for the `verifier` service** in the acceptodds stack: Node 26, TypeScript strict, Vitest + fast-check, Postgres 19 for the queue. It's a plain service with a small command line to submit locators. The platform API comes later with the app.
+2. **The `Runner` interface and the local VM adapter.** CI runs it on GitHub's Linux runners, which provide KVM.
+3. **A fake verifier image** that follows the contract and can be told to pass, reject, time out, crash or disagree. With it come the tests for AC4, AC5, AC6, AC8, AC9, AC10 and AC11, all without Lean and without a cloud account.
+4. **The queue, budget, retries, double run and evidence store** (S3 API; MinIO locally, R2 in production).
+5. **The AWS adapter:**
+   - `m7i.xlarge` with a 150 GB disk
+   - outgoing traffic allowed only to GitHub's published address ranges while `prepare` runs, then removed
+   - SSH only from the verifier
+   - termination after every run, plus a sweeper that terminates anything left over (AC11)
+6. **The real leanvfy image** from Yannick: AC1, AC2, AC3 and AC7, with known-correct, known-wrong and hostile test repositories.
+
+### Step 3: then
+- **The app on the acceptodds stack** (after Benedict's OK). The verification service then talks to it through the API.
+- **The Google Cloud and Hetzner adapters,** when the AWS credits run out.
+- **Tiers** (larger machines).
