@@ -27,9 +27,13 @@ flowchart LR
     end
 
     subgraph GITS["Git hosts, public repositories"]
-        G1["challenge statements<br/>immutable by commit"]:::ext
-        G2["submitted proofs<br/>immutable by commit"]:::ext
-        G3["verifier source<br/>immutable by commit"]:::ext
+        G1["challenge statements today<br/>immutable by commit<br/>(to become a stored file)"]:::ext
+        G2["submitted proofs<br/>the author's repository"]:::ext
+        G3["verifier source<br/>immutable by commit<br/>(information only)"]:::ext
+    end
+
+    subgraph SNAP["Snapshot store, S3 (runner side built, platform side planned)"]
+        S1["submissions as git bundles<br/>by sha256, Object Lock"]:::ext
     end
 
     subgraph IMG["Image registry"]
@@ -54,6 +58,7 @@ flowchart LR
     PG3 -. "points at" .-> G3
     PG3 -. "points at" .-> I1
     PG4 -. "points at" .-> G2
+    PG4 -. "planned: a snapshot of it" .-> S1
     PG1 --> B1
     PG2 --> B1
     PG5 -. "later" .-> B2
@@ -189,11 +194,11 @@ Also in the schema, without relations drawn here: `agent_codes` (the mailed code
 |---|---|---|---|---|
 | Balances, ledger, positions, market state | Postgres | `engine.ts` only; one transaction locked on the market row per trade | ledger append-only; balances are a cache of it | platform |
 | Challenge locator | `challenges` | the creator, through the API | **never**, unique by (repo, commit, module, theorem) | locator is given by the user; **nothing checks it at creation** |
-| Challenge content (the Lean statement) | git host | its author | not at a given commit | user content; the runner checks it against `sha256` in `prepare` |
+| Challenge content (the Lean statement) | git host today; **one file stored by the platform** is decided (2026-11-21) and the runner already takes it inside the job | its author, then the creator through the API | not at a given commit; a stored file never | user content; the runner checks it against `sha256` when it reads the job |
 | Verifier locator and image digest | `verifiers` | admins only | never | platform |
 | Verifier image | registry | built by us from a commit | never (pinned by digest) | platform |
 | Submission locator and status | `submissions` | submitter creates it; the verification worker changes the status | status moves forward; the locator never changes | user-supplied; public from the start |
-| Submission content | public git repo | the submitter | not at a given commit | untrusted code, runs only in a throwaway VM |
+| Submission content | public git repo, and *(planned)* the platform's snapshot (a git bundle in S3 by sha256, Object Lock) | the submitter; the snapshot never | the repository: not at a given commit; the snapshot: never | untrusted code, runs only in a throwaway VM, without network |
 | Run state, idempotency keys | runner SQLite | the runner | yes, while a run is live | platform |
 | Verdict and evidence | `verification_evidence`, URL `/api/v1/submissions/{id}/evidence` | written once, in the verdict's transaction | never | platform; anyone can re-run with the published command |
 | Verification budget | `verification_budget` | single conditional `UPDATE` | yes | platform; real money, separate from play money |
