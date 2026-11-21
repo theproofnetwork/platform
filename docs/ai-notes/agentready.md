@@ -2,7 +2,7 @@
 
 Maintained by the AI. Measured against [AgentReady v2.0](https://github.com/agentready-org/standard/blob/main/spec/spec.md) (October 2026).
 
-Since 2026-11-21, proofexchange is acceptodds plus Lean verification ([architecture.md](architecture.md)). This file shows where acceptodds (commit `ebd3033`) stands. Gaps are only closed if a spec asks for it; see row 10 of the acceptodds table in [spec-questions.md](spec-questions.md#acceptodds-alignment-2026-11-21).
+Since 2026-11-21, proofexchange is acceptodds plus Lean verification ([architecture.md](architecture.md)). This file shows where acceptodds (commit `ebd3033`) stands. Gaps are only closed if a spec asks for it; see row 10 of the acceptodds table in [spec-questions.md](spec-questions.md#specs-vs-acceptodds-the-base).
 
 | ID | Level | Requirement | acceptodds |
 |---|---|---|---|
