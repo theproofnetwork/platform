@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { SignUpEmail } from '@/components/SignUpEmail';
-import { ui } from '@/components/ui';
+import { Fine } from '@/components/ui';
 import { rememberPending } from '@/lib/pending-confirmation';
 import { authHref, VERIFY_EMAIL } from '@/lib/return-to';
 
@@ -20,9 +20,9 @@ export function SignUp({ next }: { next: string }) {
         router.push(authHref(VERIFY_EMAIL, next, { email: address }));
       }}
       footer={
-        <p className={ui.fine}>
+        <Fine>
           Already have an account? <Link href={authHref('/sign-in', next)}>Sign in</Link>.
-        </p>
+        </Fine>
       }
     />
   );

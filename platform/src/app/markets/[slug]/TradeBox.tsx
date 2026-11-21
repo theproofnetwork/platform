@@ -5,14 +5,10 @@ import { useState } from 'react';
 import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
 import type { MarketJson } from '@/components/market-types';
-import { OUTCOME, ui } from '@/components/ui';
+import { OUTCOME } from '@/components/outcome';
+import { Button, Fine, KeyValue, Note, Panel, SegmentedControl } from '@/components/ui';
 import { payoutReturn, pct, qed, UNIT } from '@/lib/format';
 import { formatMicro, MICRO_PER_UNIT, parseUnits } from '@/lib/money';
-
-/** One button of a segmented control: the selected one filled in its outcome's colour. */
-function segment(on: boolean, fill: string): string {
-  return `flex-1 cursor-pointer border px-1 py-[5px] font-sans text-sm leading-[normal] ${on ? fill : 'border-rule bg-white'}`;
-}
 
 /** The stake the box opens with, unless the balance is smaller (`defaultStake`). */
 const DEFAULT_STAKE_MICRO = 100n * MICRO_PER_UNIT;
@@ -61,20 +57,18 @@ export function TradeBox({
   const payoutRet = current && cost !== null ? payoutReturn(BigInt(current.sharesMicro), cost) : null;
 
   return (
-    <div className={ui.box}>
-      <h3 className={ui.boxHeading}>Place a bet</h3>
-      <div className="mb-2 flex gap-1.5">
-        {market.outcomes.map((o, i) => (
-          <button
-            key={o.id}
-            aria-pressed={i === idx}
-            className={segment(i === idx, OUTCOME[o.label].fill)}
-            onClick={() => setIdx(i)}
-          >
-            {o.label.toUpperCase()} {pct(o.price)}
-          </button>
-        ))}
-      </div>
+    <Panel title="Place a bet">
+      <SegmentedControl
+        aria-label="Outcome"
+        className="mb-2"
+        value={String(idx)}
+        onValueChange={(v) => setIdx(Number(v))}
+        options={market.outcomes.map((o, i) => ({
+          value: String(i),
+          label: `${o.label.toUpperCase()} ${pct(o.price)}`,
+          selectedClassName: OUTCOME[o.label].selected,
+        }))}
+      />
       {/* "stake 100 credits": the number is an input sized to what is typed, marked by a dashed underline. */}
       <div className="mx-auto my-4 w-fit">
         <label className="flex cursor-text items-baseline justify-center gap-2 text-2xl font-semibold text-muted">
@@ -103,42 +97,40 @@ export function TradeBox({
 
       {cost !== null && current && (
         <>
-          <div className={ui.kv}>
-            <span>Payout if {label}</span>
+          <KeyValue label={`Payout if ${label}`}>
             <b>
               {qed(BigInt(current.sharesMicro))} {UNIT}
               {payoutRet && <span className="ml-1.5 font-normal text-muted">({payoutRet})</span>}
             </b>
-          </div>
-          <div className={ui.kv}>
-            <span>Price</span>
+          </KeyValue>
+          <KeyValue label="Price">
             <span>
               {pct(current.priceBefore, true)} → {pct(current.priceAfter, true)}
             </span>
-          </div>
+          </KeyValue>
         </>
       )}
       {short && (
-        <div className={ui.note(false)}>
+        <Note ok={false}>
           Not enough credits: this costs {qed(cost!)} and you have {qed(cashMicro!)} {UNIT}.
-        </div>
+        </Note>
       )}
 
       {!signedIn ? (
-        <SignInLink className={ui.btn()}>Sign in to trade</SignInLink>
+        <Button asChild>
+          <SignInLink>Sign in to trade</SignInLink>
+        </Button>
       ) : (
-        <button
-          className={ui.btn({ fill: look.strong })}
+        <Button
+          className={look.strong}
           disabled={!current || busy || short}
           onClick={() => current && signed !== null && send(outcome.label, signed.toString(), current.costMicro)}
         >
           {busy ? '…' : `Stake ${cost !== null ? qed(cost) : ''} ${UNIT} on ${label}`}
-        </button>
+        </Button>
       )}
-      {cost !== null && signedIn && (
-        <div className={ui.fine}>Refused if the price moves against you before it fills.</div>
-      )}
-      {note && <div className={ui.note(note.ok)}>{note.text}</div>}
-    </div>
+      {cost !== null && signedIn && <Fine as="div">Refused if the price moves against you before it fills.</Fine>}
+      {note && <Note ok={note.ok}>{note.text}</Note>}
+    </Panel>
   );
 }

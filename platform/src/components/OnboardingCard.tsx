@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Button } from './ui';
 
 /**
  * One step of a guided flow, alone in the middle of the page: one question
@@ -34,13 +35,9 @@ export function OnboardingCard({
           without it, so the question does not jump between steps. */}
       <div className="mb-2 min-h-5">
         {onBack && (
-          <button
-            type="button"
-            className="-ml-1 cursor-pointer px-1 font-sans text-sm text-muted hover:text-ink"
-            onClick={onBack}
-          >
+          <Button type="button" variant="quiet" className="-ml-1 px-1 font-sans text-sm" onClick={onBack}>
             ← Back
-          </button>
+          </Button>
         )}
       </div>
       {figure}

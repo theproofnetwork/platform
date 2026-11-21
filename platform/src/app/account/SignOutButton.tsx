@@ -2,14 +2,16 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { Button } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 
 export function SignOutButton() {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   return (
-    <button
-      type="button"
+    <Button
+      variant="subtle"
+      size="md"
       disabled={pending}
       onClick={async () => {
         setPending(true);
@@ -17,9 +19,8 @@ export function SignOutButton() {
         router.push('/');
         router.refresh();
       }}
-      className="border border-rule px-3 py-1 font-sans text-sm hover:border-ink disabled:opacity-60"
     >
       Sign out
-    </button>
+    </Button>
   );
 }

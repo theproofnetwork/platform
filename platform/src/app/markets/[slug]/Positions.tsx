@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import type { PositionJson, QuoteJson } from '@/components/market-types';
 import { useOrder } from '@/components/orders';
-import { OUTCOME, ui } from '@/components/ui';
+import { OUTCOME } from '@/components/outcome';
+import { Button, Note, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
 import { pct, qed, UNIT, shares } from '@/lib/format';
 
 /**
@@ -42,44 +43,42 @@ export function Positions({
 
   return (
     <div className="overflow-x-auto">
-      <table className={ui.table}>
-        <caption className={ui.tableCaption}>
+      <Table>
+        <TableCaption>
           <b>Table 1.</b> Your positions in this market.
-        </caption>
+        </TableCaption>
         <thead>
           <tr>
-            <th className={ui.th()}>Outcome</th>
-            <th className={ui.th(true)}>Shares</th>
-            <th className={ui.th(true)}>Price</th>
-            <th className={ui.th(true)}>Mark</th>
-            <th className={ui.th(true)}>Sells for</th>
-            {tradable && <th className={ui.th()} />}
+            <Th>Outcome</Th>
+            <Th numeric>Shares</Th>
+            <Th numeric>Price</Th>
+            <Th numeric>Mark</Th>
+            <Th numeric>Sells for</Th>
+            {tradable && <Th />}
           </tr>
         </thead>
-        <tbody className="font-mono text-[13px] whitespace-nowrap">
+        <TableBody>
           {positions.map((p) => (
             <tr key={p.outcome}>
-              <td className={`${ui.td} ${OUTCOME[p.outcome].text}`}>{p.outcome.toUpperCase()}</td>
-              <td className={`${ui.td} text-right`}>{shares(p.sharesMicro, 2)}</td>
-              <td className={`${ui.td} text-right`}>{pct(p.price, true)}</td>
-              <td className={`${ui.td} text-right`}>
+              <Td className={OUTCOME[p.outcome].text}>{p.outcome.toUpperCase()}</Td>
+              <Td numeric>{shares(p.sharesMicro, 2)}</Td>
+              <Td numeric>{pct(p.price, true)}</Td>
+              <Td numeric>
                 {qed(p.markMicro)} {UNIT}
-              </td>
-              <td className={`${ui.td} text-right`}>
-                {p.saleValueMicro === null ? '—' : `${qed(p.saleValueMicro)} ${UNIT}`}
-              </td>
+              </Td>
+              <Td numeric>{p.saleValueMicro === null ? '—' : `${qed(p.saleValueMicro)} ${UNIT}`}</Td>
               {tradable && (
-                <td className={`${ui.td} text-right font-sans`}>
-                  <button className={ui.linkBtn} disabled={busy || quoting} onClick={() => void sellAll(p)}>
+                <Td numeric className="font-sans">
+                  <Button variant="link" disabled={busy || quoting} onClick={() => void sellAll(p)}>
                     Sell all
-                  </button>
-                </td>
+                  </Button>
+                </Td>
               )}
             </tr>
           ))}
-        </tbody>
-      </table>
-      {note && <div className={ui.note(note.ok)}>{note.text}</div>}
+        </TableBody>
+      </Table>
+      {note && <Note ok={note.ok}>{note.text}</Note>}
     </div>
   );
 }

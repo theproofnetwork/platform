@@ -4,13 +4,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { CodeEntry } from '@/components/CodeEntry';
-import { ui } from '@/components/ui';
+import { Field, Fine, Input } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 import { clearPending, rememberPending } from '@/lib/pending-confirmation';
 import { authHref, VERIFY_EMAIL } from '@/lib/return-to';
-
-const field =
-  'w-full border border-rule-strong bg-white p-[7px] font-sans text-[15px] leading-[normal] text-ink narrow:text-base';
 
 /**
  * The code from the confirmation mail, typed where the person already is.
@@ -51,17 +48,9 @@ export function CodeForm({ initialEmail, next, resent }: { initialEmail: string;
         )}
       </p>
       {!initialEmail && (
-        <label className="mt-2.5 block font-sans text-[13px] text-muted">
-          Email
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            autoComplete="email"
-            className={field}
-          />
-        </label>
+        <Field label="Email">
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
+        </Field>
       )}
       <div className="mt-2.5 text-center font-sans text-[13px] text-muted">Code</div>
       <CodeEntry
@@ -79,9 +68,9 @@ export function CodeForm({ initialEmail, next, resent }: { initialEmail: string;
           </>
         }
       />
-      <p className={`${ui.fine} mb-3`}>
+      <Fine className="mb-3">
         <Link href={next}>Keep browsing</Link> while you wait; you can come back here from the banner at the top.
-      </p>
+      </Fine>
     </>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { Button, Checkbox, ConfirmDialog, CopyField, Input, Note, RuledList } from '@/components/ui';
 
 /** The `Token` schema of `/api/v1/me/tokens`. */
 interface TokenRecord {
@@ -66,7 +67,6 @@ export function Tokens() {
   }
 
   async function revoke(t: TokenRecord) {
-    if (!confirm(`Revoke "${t.name ?? t.start}"? Agents using it stop working at once.`)) return;
     setError(null);
     try {
       await api(`/me/tokens/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
@@ -81,52 +81,40 @@ export function Tokens() {
       {minted && (
         <div className="border border-up/40 bg-up/5 p-3">
           <p>Copy this token now. It is shown once and never again.</p>
-          <div className="mt-2 flex items-center gap-2">
-            <code className="flex-1 overflow-x-auto bg-white px-2 py-1 font-mono text-xs">{minted}</code>
-            <button
-              type="button"
-              className="border border-rule px-2 py-1 hover:border-ink"
-              onClick={() => void navigator.clipboard.writeText(minted)}
-            >
-              Copy
-            </button>
-            <button type="button" className="text-muted hover:text-ink" onClick={() => setMinted(null)}>
+          <CopyField value={minted} className="mt-2 [&>code]:bg-white">
+            <Button variant="quiet" onClick={() => setMinted(null)}>
               Done
-            </button>
-          </div>
+            </Button>
+          </CopyField>
         </div>
       )}
 
       <form onSubmit={mint} className="flex flex-wrap items-center gap-3">
-        <input
+        <Input
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Token name, e.g. my-prover-agent"
+          aria-label="Token name"
           required
           maxLength={100}
-          className="min-w-0 flex-1 border border-rule bg-white px-2 py-1.5 focus:border-ink focus:outline-none"
+          className="w-auto min-w-0 flex-1 text-sm"
         />
-        <label className="flex items-center gap-1.5 text-muted">
-          <input type="checkbox" checked={trade} onChange={(e) => setTrade(e.target.checked)} />
+        <Checkbox checked={trade} onCheckedChange={setTrade} className="text-muted">
           can trade
-        </label>
-        <button
-          type="submit"
-          disabled={busy || !name.trim()}
-          className="border border-ink bg-ink px-3 py-1.5 text-bg hover:opacity-90 disabled:opacity-50"
-        >
+        </Checkbox>
+        <Button type="submit" size="md" disabled={busy || !name.trim()}>
           Create token
-        </button>
+        </Button>
       </form>
 
-      {error && <p className="text-down">{error}</p>}
+      {error && <Note ok={false}>{error}</Note>}
 
       {tokens === null ? (
         <p className="text-muted">Loading…</p>
       ) : tokens.length === 0 ? (
         <p className="text-muted">No tokens yet.</p>
       ) : (
-        <ul className="divide-y divide-rule border-y border-rule">
+        <RuledList>
           {tokens.map((t) => (
             <li key={t.id} className="flex items-center justify-between gap-3 py-2">
               <div className="min-w-0">
@@ -136,12 +124,19 @@ export function Tokens() {
                   last used {date(t.lastUsedAt)}
                 </div>
               </div>
-              <button type="button" onClick={() => void revoke(t)} className="shrink-0 text-down hover:underline">
-                Revoke
-              </button>
+              <ConfirmDialog
+                title={`Revoke "${t.name ?? t.start}"?`}
+                description="Agents using it stop working at once."
+                confirm="Revoke"
+                onConfirm={() => void revoke(t)}
+              >
+                <Button variant="link" className="shrink-0 text-down">
+                  Revoke
+                </Button>
+              </ConfirmDialog>
             </li>
           ))}
-        </ul>
+        </RuledList>
       )}
     </div>
   );

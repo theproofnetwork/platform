@@ -2,6 +2,7 @@
 
 import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { Markdown } from './Markdown';
+import { Textarea } from './ui';
 
 /**
  * A comment's text: a textarea, or with `preview` the Markdown as it will be
@@ -37,13 +38,14 @@ export function MarkdownEditor({
       )}
     </div>
   ) : (
-    <textarea
+    <Textarea
       value={value}
       onChange={(e) => onChange(e.target.value)}
       maxLength={MAX_COMMENT_LENGTH}
       placeholder={placeholder}
       autoFocus={autoFocus}
-      className="min-h-[70px] w-full border border-rule bg-white p-2 font-sans text-sm max-sm:text-base"
+      aria-label="Comment"
+      className="border-rule"
     />
   );
 }
