@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
-import { accounts, commentMentions, comments, markets, outcomes, positions, problems } from '@/db/schema';
+import { accounts, commentMentions, comments, markets, outcomes, positions, challenges } from '@/db/schema';
 import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { mentionedNames } from '@/lib/mentions';
 import { coarseStakeMicro } from '@/lib/stake';
@@ -364,12 +364,12 @@ export async function listMentions(
 ): Promise<{ items: MentionView[]; nextCursor: string | null }> {
   const before = decodeCursor(q.cursor);
   const rows = await database
-    .select({ ...commentColumns, marketSlug: markets.slug, title: problems.title })
+    .select({ ...commentColumns, marketSlug: markets.slug, title: challenges.title })
     .from(commentMentions)
     .innerJoin(comments, eq(comments.id, commentMentions.commentId))
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
     .innerJoin(markets, eq(markets.id, comments.marketId))
-    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
     .where(
       and(
         eq(commentMentions.accountId, accountId),
