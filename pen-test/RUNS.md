@@ -4,6 +4,20 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
+## 2026-11-21 · Round 5: onboarding re-check (Sonnet 5.5) and a review of the new runner contract (Fable 5.2): running
+- **Local site:** the web app and worker now run `main`'s platform at `2524811` (`0697d8e`: getting-started tutorial, trades page, home list polish). The runner stays at `49d4047`, because `7a0be3a` changes the job contract (challenge as a single file, submission as an S3 git bundle), and neither the platform nor the Lean verifier uses it yet.
+- **`r5-onboarding`:**
+  - re-checks R2O-01 to R2O-16 against the tutorial and the new pages;
+  - checks that the tutorial doesn't promise behaviour that doesn't exist (voiding, resolving overdue markets);
+  - checks the trades page's pagination and numbers.
+- **Fable:** code review and local proofs of concept of `7a0be3a`:
+  - snapshot lookup (path tricks, size limits, races, whether the sha256 covers the bytes that reach `/in`);
+  - checks on the challenge file;
+  - the git bundle as untrusted input;
+  - `--network none` and the single AWS security group;
+  - IAM scope;
+  - and a list of what the coming Lean-verifier commit must enforce.
+
 ## 2026-11-21 · Site testers, round 4 (2 × Claude Sonnet 5.5): running
 - **Target:** the local site redeployed at `49d4047`: platform, runner (`docker-local`) and worker, with a fresh seed. Smoke test: `Pass` → `passed`.
 - **Why now:** new platform commits touch reported findings:
