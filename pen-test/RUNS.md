@@ -1,0 +1,65 @@
+# Test runs
+
+One entry per run of each testing agent, newest first, so everyone can see what was done, against which commit, and where the results are. Maintained by Max's Claude session (the coordinator). All runs happen locally on a dev machine; nothing touches production or any cloud account.
+
+---
+
+## 2026-11-21 · Site testers, round 1 (4 × Claude Sonnet 5.5): running
+- **Target:** a local copy of the platform at `4d6a2c4`:
+  - a production `next build` on a local Postgres 17, seeded with `npm run db:seed`;
+  - the real runner (development build, Docker adapter, at most 2 runs at once);
+  - the platform's verification worker;
+  - a fake verifier (`verifiers/fake`) registered as `fake-local` and served from a local registry, so submissions get real verdicts end to end.
+- **Testers:**
+
+  | Tester | Uses | Focus |
+  |---|---|---|
+  | `web-1` | browser, signed-in user | visual bugs, UX, trading through the UI, mobile/tablet/dark mode, accessibility |
+  | `web-2` | browser, logged-out visitor, second user, dev admin | creating markets, submitting proofs, rendering robustness, sign-in, broken links |
+  | `api-1` | API only | trading engine, quotes vs fills, ledger invariants, idempotency, market creation, rate limits |
+  | `api-2` | API only | submission and verification lifecycle, evidence, tokens and scopes, authorization, comments, agent readiness (F-002) |
+
+- **Results:** `site/` in this folder, one file per tester, added as findings come in.
+- **Found during setup** (the coordinator, while getting the site to run): see [site/setup.md](site/setup.md).
+
+## 2026-11-21 · Runner re-test (Opus 5.5 and Fable 5.2): done
+- **Target:** `main` at `8dd7ce4`, after the maintainers' fixes. `4d6a2c4` was not included.
+- **What was done:**
+  - both testers re-ran all their proofs of concept;
+  - Fable re-ran its regression tests (`pids_limit_is_enforced` now passes) and tried to get around the new repo-URL check;
+  - Opus re-checked its findings against the new AWS adapter and the Lean verifier entrypoint;
+  - both read the AWS adapter's code.
+- **Result:** [2026-11-21-runner-retest.md](2026-11-21-runner-retest.md).
+  - The process limit, the release-build guard and the literal-address URL checks are verified fixed.
+  - **New:** the repo-URL check can be bypassed with DNS names like `*.nip.io` that resolve to internal addresses. The AWS network rules contain this.
+  - Opus's H1, H2 and M5 are still open in the runner but not reachable through the real Lean verifier.
+  - H3 is partly fixed (sweeping by tag on AWS).
+
+## 2026-11-21 · Runner pen-test (Claude Opus 5.5): done
+- **Target:** `runner/` at `58aac5e` (unchanged in `7f0f841`).
+- **What was done:**
+  - built a threat model;
+  - reviewed the code;
+  - wrote running proofs of concept against the HTTP API with the fake provider, the Docker adapter with a hostile verifier, the real binary (crash, restart, out of memory), leanvfy's `fetch-repo.sh` in bwrap, and bwrap under the runner's flags;
+  - ran `cargo audit` and clippy, and fuzzed the parsers (3,000 cases).
+- **Result:** [2026-11-21-runner-opus.md](2026-11-21-runner-opus.md): 4 high, 5 medium, 4 low findings.
+
+## 2026-11-21 · Runner pen-test (Claude Fable 5.2, independent second opinion): done
+- **Target:** `runner/` at `58aac5e`.
+- **What was done:** code review, plus running proofs of concept for the Docker adapter's flags (process limit, disk, network), the live HTTP API (auth, validation, body limit, idempotency) and the verdict mapping.
+- **Result:** [2026-11-21-runner-fable.md](2026-11-21-runner-fable.md): 3 medium, 2 low findings. Answered in [REPLIES.md](REPLIES.md).
+
+## 2026-11-21 · Functional test run (Claude Opus 5.5): done
+- **Target:** the whole repo at `58aac5e`.
+- **What was done:**
+  - build, lint, typecheck and tests for `runner/` and `platform/`, plus syntax checks and shellcheck for `verifiers/lean`;
+  - mapped F-003 acceptance criteria to tests;
+  - 79 end-to-end checks of the runner API, validated against `runner/schemas/`;
+  - a crash/restart test with the Docker adapter;
+  - built a headless-browser test kit (Playwright MCP plus a Claude skill). The kit isn't in this repository.
+- **Results** (summary; the security-relevant ones are in [README.md](README.md)):
+  - runner: 39/39 tests pass, clippy clean.
+  - platform: unit tests 39/39, but integration tests 21/21 fail and typecheck has 18 errors, all from old tests using tables that no longer exist (`problems`, `check_jobs`, `liquidity`).
+  - **The platform's jobs didn't match the runner's schema:** no `verifier.folder`, so every job got a 400. This was fixed in `414f322` ("F-005 verification against the runner's HTTP API"); the local smoke test now passes end to end.
+  - AC8 (machines left after a crash) and AC14 (cost) fail.
+  - Smaller issues: the navbar's `/problems` link was a 404; there's no CI test workflow, only the deploy one.
