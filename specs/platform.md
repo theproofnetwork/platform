@@ -2,18 +2,78 @@
 
 Covers everything that spans multiple features. Details of a single feature belong in `features/`.
 
+
 ## Core concepts
-<!-- The main things on the platform and how they relate. Example: "A project has one owner and many members." -->
 
-## User roles
-<!-- Who can do what. Include visitors who aren't logged in. -->
+The following data entities are central to the platform. The listing of attributes and objects are not necessarily complete. Technical details may require additional fields/objects.
+Their relations are detailed below.
 
-| Role | Can | Can't |
-|---|---|---|
-|  |  |  |
+```
+git commit
+\- (public) repo URL
+\- commit
+\- crypto secure hash
+
+challenge locator
+\- git commit
+\- lean module
+\- lean theorem name
+
+submission locator
+\- git commit
+\- lean module
+
+verifier locator
+\- git commit
+
+user
+\- pseudonym
+\- funds
+\- verified (edu) mail
+\- positions
+
+market
+\- creator (user)
+\- challenge locator
+\- verifier locator
+\- positions
+
+```
+
+
+Each market is a unique combination of a challenge and a verifier. Each submission
+is verified by the markets verifier in respect to the challenge.
+Therefore locators must be immutable and cryptographically verifiable. Such that locators or
+the resource they specify cannot be forged or tampered with.
+A submission is a different entity than a submission locator. Locators just reference
+an immutable resource, while submissions could also store information about the runner, the time of submission, and the result of the verification, etc.
+
+Solved markets should also remember the solution and who submitted it.
+
 
 ## Main user journeys
 <!-- The most important paths through the platform, step by step. -->
+
+<!--
+
+- On-boarding: Registration, ...
+- Create a market
+- Submit a solution
+- Find markets to trade/work on
+- Analyze a market
+- Prompt their local agent to do something on the platform
+
+Optional:
+- Discuss a market
+- Advertise a new verifier
+
+ -->
+
+ <!--
+ Differences between new users and experienced users in the UX
+ e.g. when someone opens a market (first visit of the site) they should find everything intuitive and comprehend it at a glance (low mental load). Also they should be guided to engage with the platform.
+ Meanwhile experienced users should have powerful interfaces to get the information they need and to perform actions quickly.
+ -->
 
 ## Platform-wide rules
 
