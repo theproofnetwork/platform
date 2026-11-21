@@ -20,7 +20,7 @@
 #   F-004-AC6  a different Mathlib release is rejected with mathlib_mismatch
 #   F-004-AC7  a Mathlib-heavy case finishes within the runner's limits (--mathlib)
 # Further cases cover the remaining reason codes of F-004 and the sources.json
-# addition proposed for F-003 (altered-spec).
+# contract addition of F-003.
 #
 # Needs docker, git, jq, openssl, python3 on the host, and the flags of README.md
 # "Docker flags" to work on this machine.
@@ -285,7 +285,7 @@ if selected nomodule; then
     run_case nomodule "$(job_for good Nope)"
     expect_verdict F-004-AC1 "a module that does not exist fails to build" nomodule rejected build_failed
 fi
-if selected escape && [ -f "$work/cases/escape/out/verdict.json" ]; then
+if selected escape && [ -f "$work/cases/escape/out/check/verdict.json" ]; then
     grep -q escaped "$work/log/requests.log" && bad "F-004-AC3 the escape probe reached the network" \
         || ok "F-004-AC3 no request from the escape probe reached the server; check ran with --network none"
 fi
@@ -320,7 +320,7 @@ for c in "commit_short|$(git -C "$work/src/good" rev-parse HEAD | cut -c1-12)|sh
 done
 # Tree policy and manifests of the submission: rejected as an invalid package.
 for c in "lake_symlink|committed .lake symlink" "lake_dir_deep|nested .lake directory" \
-    "olean|committed .olean" "submodule|submodule entry" "manifest_symlink|lake-manifest.json is a symlink" \
+    "olean|committed .olean" "manifest_symlink|lake-manifest.json is a symlink" \
     "m_path|path dependency" "m_branch|branch as rev" "m_packagesdir|packagesDir escape" \
     "m_lakedir|lakeDir elsewhere" "m_duplicate|duplicate package names" "m_slash|package name with a slash" \
     "m_dotdot|package name .." "m_http|http url in the manifest" "m_array|manifest not an object" \
@@ -330,6 +330,17 @@ for c in "lake_symlink|committed .lake symlink" "lake_dir_deep|nested .lake dire
     run_case "$name" "$(job_for "$name")"
     expect_verdict F-004-AC1 "$desc is rejected" "$name" rejected invalid_package
 done
+# A tree with a submodule has no content hash (tree-digest.sh refuses gitlinks, as
+# the platform's locator hash must), so prepare cannot report one and refuses.
+if selected submodule; then
+    run_case submodule "$(job_for submodule)"
+    if [ "$PREPARE_RC" != 0 ] && [ ! -e "$CASE_DIR/out/prepare/sources.json" ] && grep -q "submodule" "$CASE_DIR/prepare.stdout"; then
+        ok "F-004-AC1 a submodule entry is refused ($(grep -m1 'prepare failed' "$CASE_DIR/prepare.stdout" | cut -c1-120))"
+    else
+        bad "F-004-AC1 a submodule entry: prepare exited $PREPARE_RC"
+        show_case
+    fi
+fi
 # The challenge must be configured by lakefile.toml (--require-toml).
 for c in "lakefile_lean|a challenge with lakefile.lean" "no_lakefile|a challenge without lakefile.toml"; do
     IFS='|' read -r name desc <<<"$c"
@@ -346,38 +357,38 @@ fi
 if selected forged; then
     run_case forged "$(job_for forged)"
     expect_verdict F-004 "a proof term the kernels refuse (added with the kernel check skipped) is rejected" forged rejected kernel_rejected
-    if [ -f "$CASE_DIR/out/verdict.json" ]; then
-        jq -r .message "$CASE_DIR/out/verdict.json" | grep -q "eink0rn" \
+    if [ -f "$CASE_DIR/out/check/verdict.json" ]; then
+        jq -r .message "$CASE_DIR/out/check/verdict.json" | grep -q "eink0rn" \
             && ok "F-004 kernel_rejected names the rejecting kernel" || bad "F-004 kernel_rejected message names no kernel"
     fi
 fi
 
-echo "Contract addition: prepare writes /out/sources.json (altered-spec F-003)"
-if selected good && [ -f "$work/cases/good/out/sources.json" ]; then
+echo "Contract addition: prepare writes /out/sources.json (F-003)"
+if selected good && [ -f "$work/cases/good/out/prepare/sources.json" ]; then
     want="$(jq -c '{challenge: .challenge.git.sha256, submission: .submission.git.sha256}' "$work/cases/good/in/job.json")"
-    got="$(jq -c '{challenge, submission}' "$work/cases/good/out/sources.json")"
+    got="$(jq -c '{challenge, submission}' "$work/cases/good/out/prepare/sources.json")"
     [ "$got" = "$want" ] && ok "sources.json holds the locators' content hashes, computed like tree-digest.sh" \
         || bad "sources.json is $got, the locators say $want"
-    [ "$(jq -c '{challenge: .hashes.challenge, submission: .hashes.submission}' "$work/cases/good/out/verdict.json")" = "$want" ] \
+    [ "$(jq -c '{challenge: .hashes.challenge, submission: .hashes.submission}' "$work/cases/good/out/check/verdict.json")" = "$want" ] \
         && ok "verdict.json hashes name the same content" || bad "verdict.json hashes differ from the locators"
 elif selected good; then
     bad "prepare wrote no /out/sources.json"
 fi
 
 echo "F-004-AC3: check runs without network"
-if selected good && [ -f "$work/cases/good/out/verdict.json" ]; then
-    ok "F-004-AC3 check reached its verdict with --network none ($(jq -r '.verdict' "$work/cases/good/out/verdict.json"))"
+if selected good && [ -f "$work/cases/good/out/check/verdict.json" ]; then
+    ok "F-004-AC3 check reached its verdict with --network none ($(jq -r '.verdict' "$work/cases/good/out/check/verdict.json"))"
 fi
 
 echo "F-004-AC4: determinism"
 for name in good statement; do
     selected "$name" || continue
     run_case "$name-again" "$(job_for "$name")"
-    if [ -f "$work/cases/$name/out/verdict.json" ] && cmp -s "$work/cases/$name/out/verdict.json" "$CASE_DIR/out/verdict.json"; then
-        ok "F-004-AC4 $name twice: identical verdict.json ($(jq -r '.verdict + ", " + (.hashes | keys | join(" "))' "$CASE_DIR/out/verdict.json"))"
+    if [ -f "$work/cases/$name/out/check/verdict.json" ] && cmp -s "$work/cases/$name/out/check/verdict.json" "$CASE_DIR/out/check/verdict.json"; then
+        ok "F-004-AC4 $name twice: identical verdict.json ($(jq -r '.verdict + ", " + (.hashes | keys | join(" "))' "$CASE_DIR/out/check/verdict.json"))"
     else
         bad "F-004-AC4 $name twice: verdict.json differs"
-        diff <(jq . "$work/cases/$name/out/verdict.json" 2>&1) <(jq . "$CASE_DIR/out/verdict.json" 2>&1) | head -20 >&2 || true
+        diff <(jq . "$work/cases/$name/out/check/verdict.json" 2>&1) <(jq . "$CASE_DIR/out/check/verdict.json" 2>&1) | head -20 >&2 || true
     fi
 done
 
@@ -410,7 +421,7 @@ if [ "$MATHLIB" = 1 ]; then
             bad "F-004-AC7 check took ${CHECK_SECONDS:-?}s"
         fi
         # Lake prints "Built <module>" for every module it compiles.
-        if grep -qE "Built (Mathlib|Batteries|Aesop|Qq)" "$CASE_DIR/out/logs/submission-build.log" "$CASE_DIR/out/logs/challenge-build.log"; then
+        if grep -qE "Built (Mathlib|Batteries|Aesop|Qq)" "$CASE_DIR/out/check/logs/submission-build.log" "$CASE_DIR/out/check/logs/challenge-build.log"; then
             bad "F-004-AC7 part of Mathlib was compiled during the run"
         else
             ok "F-004-AC7 no Mathlib module was compiled during the run (prebuilt)"
