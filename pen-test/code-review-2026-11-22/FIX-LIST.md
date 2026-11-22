@@ -3,7 +3,7 @@
 The work list for the maintainers, built from [README.md](README.md), the four reports and [../2026-11-22-dependency-audit.md](../2026-11-22-dependency-audit.md). The reports have the details: `file:line`, what to change, and code sketches.
 
 - **Checked against `main` at `93129a5`:** the reviews were done at `3cce457`. Since then, only the runner (`2888d2d`, `93129a5`) and the specs (`dd53fe3`) changed. Platform and verifier findings apply unchanged. Line numbers in `runner/src/adapters/docker.rs` and `docker_commands.rs` have shifted by a few lines.
-- **Max's scope decision:** skip the strict version-pinning and leanvfy-upstream items (marked ✖). None of them is a security problem.
+- **Max's decision (2026-11-22):** the version-pinning and leanvfy items are to be fixed too. None of them is urgent or a security hole, so they're grouped into one verifier rebuild (see [Pinning and the next verifier rebuild](#pinning-and-the-next-verifier-rebuild)).
 - **Commits:** one commit per ID makes review and cherry-picking easy.
 
 **Key:**
@@ -101,14 +101,14 @@ The work list for the maintainers, built from [README.md](README.md), the four r
 | ✅ | V1 | `verifier.yml`: shellcheck plus `check-toolchain-lock.py` only (no image build); `source-path=SCRIPTDIR`; remove the "run by test-scripts.yml / pre-commit" lines | Nothing checks the scripts |
 | ✅ | V2 | The runner publishes `job-file.schema.json`; e2e checks `verdict.json` and `sources.json` against the published schemas. Rewrite `validate_job` during the rewrite (spec `dd53fe3`) | one hand copy has already drifted |
 | ✅ | V3 | `test/lib.sh` sources `scripts/test-lib.sh`; one fixtures file under `test/`; a `check` helper | 40+ identical lines |
-| ✖ | V4 | Vendoring and leanvfy leftovers | upstream and provenance only; not a security issue |
+| ✅ | V4 | Stop editing a copy of leanvfy: upstream the changes, then use leanvfy at a pinned commit (see the rebuild section). Until then, fix the stale comments in the 5 edited files and stop shipping `build-tools.sh` and the test scripts in the image | Upstream jail fixes have to be carried over by hand; comments describe leanvfy's GitHub Actions setup |
 | ✅ | V5 | Shared `scripts/jail.sh` (`JAIL_BASE`, `jail_root`); `jail_selftest` uses exactly `JAIL_BASE` | The self-test uses `--ro-bind-try /lib64`, the jails use `--ro-bind` |
-| ✖ | V6 | Pinned-download helpers, `sudo` shim | leanvfy upstream |
+| ✅ | V6 | Upstream in leanvfy: shared `pinned.sh` (`fetch_pinned`, `checkout_pinned` with `protocol.allow=never` everywhere); `SUDO=` when root, which removes the `sudo` shim in the Dockerfile | the copies have drifted |
 | ⏸ | V7 | One jq pass in `materialize-deps.sh` | changes in the rewrite |
 | ⏸ | V8 | `verifier.sh` boilerplate (`step`, `read_job`, …) | changes in the rewrite |
 | ✅ | V9 | `cp … \|\| fail` for `/out/sources.json`; log a failed `chown` | a hidden failure |
-| ✅ | V10 | Fake verifier: jq instead of sed and `printf`; a `reachable` helper; README table (17 modules). Skip the Alpine digest pin | It breaks if the runner reorders fields |
-| ✖ | V11 | One Mathlib clone stage | build time only |
+| ✅ | V10 | Fake verifier: jq instead of sed and `printf`; a `reachable` helper; README table (17 modules); pin `alpine:3.22@sha256:…` (Dependabot can bump it) | It breaks if the runner reorders fields, or if an Alpine point release changes busybox `wget` |
+| ✅ | V11 | One `mathlib-clone` stage shared by `mathlib` and `mathlib-sources` (in the rebuild) | Mathlib cloned twice per build |
 | ✅ | V12 | `leanvfy-suites.sh` uses `VERIFIER_FLAGS`/`RUNNER_LIMITS`; regexes in one file | a rule changed in 4–6 places |
 | ✅ | V13 | Drop the unread probe markers; fold the AC3 line into the network check; `test_summary` fails on 0 cases; fix the two `specs/` links | tests that can't fail |
 
@@ -118,8 +118,26 @@ The work list for the maintainers, built from [README.md](README.md), the four r
 | ✅ | D1 | `"overrides": { "katex": "^0.18.10" }` in `platform/package.json`, then check that maths in comments renders |
 | ✅ | D2 | `npm audit fix` (minimatch, linter only) |
 | ✖ | D3 | esbuild through drizzle-kit: a dev tool that never runs esbuild's server |
-| ✖ | D4 | `landrun` built with Go 1.24: rebuild with a supported Go at the next leanvfy tools release. The advisories are in HTTP, TLS and templates, which a Landlock wrapper doesn't use |
-| ✖ | D5 | `rand` 0.8.5 in nanoda: its trigger doesn't apply; upstream |
+| ✅ | D4 | `landrun` built with Go 1.24.13 (out of support, 43 standard-library advisories): set `build_toolchains.go` to a supported release in leanvfy and rebuild the tools (in the rebuild). Low real risk, since the advisories are in HTTP, TLS and templates, which a Landlock wrapper doesn't use |
+| ✅ | D5 | `rand` 0.8.5 in nanoda (RUSTSEC-2026-0097): ask nanoda to bump to ≥ 0.8.6, then pick it up in the tools rebuild. Its trigger (a custom logger calling `rand::rng()`) doesn't apply |
+| ✅ | D6 | Ubuntu base digest in `verifiers/lean/Dockerfile`: bump it in the rebuild, and let Dependabot propose bumps. Nothing runs `apt-get upgrade`, so glibc, OpenSSL and zlib stay at the digest's age. Don't pin single apt versions (Ubuntu drops old ones); `packages.txt` already records what was installed |
+
+## Pinning and the next verifier rebuild
+Changing `toolchain.lock`, `provision-toolchain.sh`, `build-mathlib.sh` or the stages above them rebuilds Mathlib (hours) and gives a new image digest, so the platform has to register a new verifier version. Decide whether running markets move to it or stay on the old one. So do D4, D5, D6, V4, V6 and V11 **in one rebuild**. The natural moment is moving Lean from `v4.34.0-rc2` to a stable release, which needs a new tools release and a Mathlib rebuild anyway.
+
+1. **leanvfy (upstream; its maintainer is in our eng group):**
+   - **Take our changes upstream.** They are small and backwards compatible: the exit-code splits (`fetch-repo.sh` 2, `materialize-deps.sh` 2/3, `sandboxed-build-export.sh` 3/4/5) and the hooks (`PREBUILT_MANIFEST`, `PREBUILT_PACKAGES_DIR`, `RESULTS_DIR`, `KERNEL_OBSERVER`).
+   - **Merge V6** (`pinned.sh`, `SUDO=`).
+   - **For the new job contract** (challenge file plus submission bundle, no fetching), the fetch-free path could also live upstream behind an option.
+2. **leanvfy tools release:** a supported Go (D4), nanoda with a fixed `rand` (D5), a new `release_tag`, and the new hashes in `toolchain.lock`.
+3. **This repository:**
+   - use leanvfy at a pinned commit instead of an edited copy. Options: git subtree, a submodule, or a check script that diffs `verifiers/lean/scripts` against the upstream commit;
+   - keep only our own files here (`verifier/verifier.sh`, the Dockerfile, the tests);
+   - bump the Ubuntu digest (D6);
+   - one Mathlib clone stage (V11).
+4. **Before registering the new image:** trivy (operating-system packages), `govulncheck -mode=binary` on `landrun`, `cargo audit` on nanoda's lockfile, and the full e2e suite.
+
+**Note:** F-004 currently says the verifier lives here "because we change leanvfy for it" (`docs/specs/features/F-004-lean-verifier.md:25`). Moving to upstream-first means a small spec change by a human.
 
 ## Not in this list
 Open security findings from the pen-tests, which are tracked in [../README.md](../README.md):
