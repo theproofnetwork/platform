@@ -6,7 +6,7 @@
         "description": "The challenge: one Lean file, the module `Challenge`, with the definitions and the\ntheorem statement. The platform stores it; the job carries it, so nothing has to\nbe fetched and what the market shows is exactly what is checked.",
         "properties": {
           "content": {
-            "description": "The Lean source, UTF-8, at most 1 MB, no NUL characters.",
+            "description": "The Lean source: 1 to 1,000,000 bytes of UTF-8, no NUL characters. The runner\ncounts bytes; `maxLength` counts characters, so it is only a loose upper bound\n(JSON Schema can't express a byte limit).",
             "maxLength": 1000000,
             "minLength": 1,
             "type": "string"

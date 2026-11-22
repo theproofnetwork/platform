@@ -165,8 +165,10 @@ pub struct ChallengeFile {
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "ChallengeFile")]
 struct ChallengeFileFields {
-    /// The Lean source, UTF-8, at most 1 MB, no NUL characters.
-    #[schemars(length(min = 1, max = 1000000))]
+    /// The Lean source: 1 to 1,000,000 bytes of UTF-8, no NUL characters. The runner
+    /// counts bytes; `maxLength` counts characters, so it is only a loose upper bound
+    /// (JSON Schema can't express a byte limit).
+    #[schemars(length(min = 1, max = MAX_CHALLENGE_BYTES))]
     content: String,
     /// sha256 over `content`'s UTF-8 bytes; the runner refuses a mismatch.
     sha256: Sha256,
@@ -177,7 +179,7 @@ impl TryFrom<ChallengeFileFields> for ChallengeFile {
     fn try_from(f: ChallengeFileFields) -> Result<Self, Self::Error> {
         if f.content.is_empty() || f.content.len() > MAX_CHALLENGE_BYTES {
             return Err(ContractError::TooLarge(
-                "the challenge file (1 byte to 1 MB)",
+                "the challenge file (1 to 1,000,000 bytes of UTF-8)",
             ));
         }
         if f.content.contains('\0') {
@@ -297,10 +299,22 @@ pub enum Verdict {
 pub struct VerdictFile {
     pub verdict: Verdict,
     pub reason: ReasonCode,
-    #[schemars(length(max = 20000))]
+    #[schemars(length(max = MAX_MESSAGE_CHARS))]
     pub message: String,
+    #[schemars(schema_with = "bounded_map")]
     pub hashes: BTreeMap<String, String>,
+    #[schemars(schema_with = "bounded_map")]
     pub versions: BTreeMap<String, String>,
+}
+
+/// The schema of `hashes` and `versions`, with the limits `VerdictFile::parse` checks.
+fn bounded_map(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "object",
+        "maxProperties": MAX_MAP_ENTRIES,
+        "propertyNames": { "maxLength": MAX_MAP_TEXT },
+        "additionalProperties": { "type": "string", "maxLength": MAX_MAP_TEXT }
+    })
 }
 
 /// `/out/sources.json`: the content hashes of what `prepare` unpacked, for the tamper check.
@@ -311,10 +325,12 @@ pub struct SourcesFile {
     pub submission: Sha256,
 }
 
-/// Limits on verifier output beyond what the types check.
-const MAX_MESSAGE_CHARS: usize = 20_000;
-const MAX_MAP_ENTRIES: usize = 100;
-const MAX_MAP_TEXT: usize = 200;
+/// Limits on verifier output beyond what the types check; the published schema
+/// carries them too.
+pub const MAX_MESSAGE_CHARS: usize = 20_000;
+pub const MAX_MAP_ENTRIES: usize = 100;
+/// Characters per key and per value in `hashes` and `versions`.
+pub const MAX_MAP_TEXT: usize = 200;
 
 impl VerdictFile {
     /// Parses and checks untrusted verifier output.
