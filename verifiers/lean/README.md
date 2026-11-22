@@ -60,19 +60,20 @@ it publishes with each result contains exactly these commands.
 FLAGS="--cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined"
 LIMITS="--cpus 4 --memory 16g --memory-swap 16g --pids-limit 4096"
 mkdir -p in work out/prepare out/check
+cp challenge.bundle submission.bundle in/  # the two snapshots (git bundles)
 cat > in/job.json <<'EOF'
-{"challenge":{"git":{"repoUrl":"https://github.com/someone/challenge","commit":"<40 hex>","sha256":"<64 hex>"},"module":"Challenge","theorem":"Challenge.main"},
- "submission":{"git":{"repoUrl":"https://github.com/prover/solution","commit":"<40 hex>","sha256":"<64 hex>"},"module":"Solution"}}
+{"challenge":{"snapshot":{"commit":"<40 or 64 hex>","sha256":"<tree digest>","bundleSha256":"<sha256 of the bundle>"},"module":"Challenge","theorem":"Challenge.main"},
+ "submission":{"snapshot":{"commit":"<40 or 64 hex>","sha256":"<tree digest>","bundleSha256":"<sha256 of the bundle>"},"module":"Solution"}}
 EOF
-docker run --rm $LIMITS -v "$PWD/in:/in:ro" -v "$PWD/work:/work" -v "$PWD/out/prepare:/out" $FLAGS lean-verifier prepare
+docker run --rm $LIMITS --network none -v "$PWD/in:/in:ro" -v "$PWD/work:/work" -v "$PWD/out/prepare:/out" $FLAGS lean-verifier prepare
 docker run --rm $LIMITS --network none -v "$PWD/work:/work:ro" -v "$PWD/out/check:/out" $FLAGS lean-verifier check
 cat out/check/verdict.json
 ```
 
 Each step gets its own, empty `/out`: `prepare` writes `sources.json` there, and `check`
 writes `verdict.json` and `logs/`. The runner reads only regular files from them (no
-symlinks), with size limits, and takes the verdict only from `check`. The runner's job
-schema also allows only `https://github.com` repositories and ASCII Lean names.
+symlinks), with size limits, and takes the verdict only from `check`. Neither step has
+any network: everything the verifier needs is in `/in` or in the image.
 
 ### Docker flags
 
@@ -107,16 +108,23 @@ folders when it finishes, so the runner can read and delete them.
 
 ## What it does
 
-`prepare` (network to git hosts; the runner enforces that) reads `/in/job.json`, checks
-its shape, fetches the challenge (`fetch-repo.sh --require-toml`) and the submission
-(`fetch-repo.sh`) through the jailed git, computes their content hashes
-(`tree-digest.sh`, the algorithm of the locators' `sha256`) into `/out/sources.json`,
-and checks out every dependency their `lake-manifest.json` pins
-(`materialize-deps.sh`), except the packages of the prebuilt Mathlib release. What it
-finds out about the packages goes to `/work/prepare.json` for `check` to report. It
-exits non-zero only when it cannot do its job (malformed job, a repository or
-dependency that cannot be fetched, sandbox unavailable); the runner reports that as
-`verifier_error`.
+`prepare` (no network) reads `/in/job.json` and checks its shape, then:
+- unpacks the challenge (`fetch-repo.sh --require-toml --bundle`) and the submission
+  (`fetch-repo.sh --bundle`) from their snapshots in `/in`, in the git jail: only the
+  objects are taken (`index-pack --strict`), the bundles' refs and HEAD are ignored,
+  bundles with prerequisites or filters are refused, the job's commit must be in the
+  bundle, the tree's size and file count are capped before checkout, and every
+  checked-out file must hold exactly its blob's bytes (so `.gitattributes` can't
+  change what Lean compiles); then the usual tree rules;
+- computes both content hashes itself (`tree-digest.sh`, the algorithm of the
+  locators' `sha256`) into `/out/sources.json`;
+- sets up the dependencies (`materialize-deps.sh`, offline): the prebuilt Mathlib
+  release's packages and, for the submission, the challenge itself at its commit
+  (copied from the challenge's snapshot); anything else makes the package invalid.
+
+What it finds out about the packages goes to `/work/prepare.json` for `check` to
+report. It exits non-zero only when it cannot do its job (malformed job or snapshot,
+sandbox unavailable); the runner reports that as `verifier_error`.
 
 `check` (`--network none`, `/work` read-only) copies the two workspaces into the
 container, builds and exports the challenge and then the submission, each in its own
@@ -135,13 +143,19 @@ lean4export outputs that were judged) when the builds got that far.
 
 ### What challenges and submissions must look like
 
-As in leanvfy (and [F-004](../../specs/features/F-004-lean-verifier.md)): a public git
-repository at a full commit with the Lake package at its root, a committed
-`lake-manifest.json`, no `.lake` and no build outputs, no submodules. The challenge is
-configured by `lakefile.toml` and declares the theorem with `sorry`; the submission
-declares the theorem with the same full name and its proof, and may `require` the
-challenge and import the modules with its definitions (not the module that declares
-the theorem). Module names are dotted ASCII identifiers.
+See [F-004](../../specs/features/F-004-lean-verifier.md).
+As in leanvfy: both are git repositories (snapshotted by the platform) at a full
+commit, with the Lake package at its root, a committed `lake-manifest.json`, no
+`.lake`, no build outputs and no submodules, and dependencies only on the image's
+Mathlib release (nothing is fetched during a run).
+- **The challenge** is configured by `lakefile.toml` and declares the theorem with
+  `sorry`.
+- **The submission** declares the theorem with the same full name and its proof. It
+  may `require` the challenge (at the challenge's commit) and import the modules with
+  its definitions, or restate them. Its module may not be the challenge's module or
+  below it.
+
+Module names are dotted ASCII identifiers.
 
 A package that requires Mathlib (by the name `mathlib` or by its repository URL) must
 pin exactly this image's release: Mathlib at the commit above and each of its
@@ -182,26 +196,32 @@ verifiers/lean/test/e2e.sh [--image lean-verifier:core] [--mathlib] [--only REGE
 verifiers/lean/test/leanvfy-suites.sh [--image lean-verifier:core]
 ```
 
-[test/e2e.sh](test/e2e.sh) serves git fixtures over https from a throwaway server
-container on a private docker network and runs every case as a job through
+[test/e2e.sh](test/e2e.sh) runs every case the way the runner delivers it: the
+challenge's and the submission's fixture repositories as bundles, and the job file, through
 `prepare` and `check`, each in its own container with the runner's limits and
-mounts (`check` with `--network none`). The only test-only additions are on `prepare`:
-the fixture network and the test CA. [test/leanvfy-suites.sh](test/leanvfy-suites.sh)
+mounts and no network. [test/leanvfy-suites.sh](test/leanvfy-suites.sh)
 runs leanvfy's own suites inside a container made from the image.
 
 | Criterion | Tests |
 |---|---|
-| F-004-AC1 | e2e: every case of leanvfy's test-pipeline.sh as a job (honest proof via `require`, restated definitions, `sorry`, extra axiom, redefined constant, other statement, missing theorem, nonexistent module, a solution that runs shell commands while building), every hostile repository and manifest of test-fetch.sh (transports, redirects, URL and commit shapes, `.lake`, `.olean`, submodules, `lakefile.lean` challenge, manifest shapes, path and http dependencies), each with its expected verdict; plus leanvfy's test-fetch.sh, test-pipeline.sh and test-toolchain.sh inside the image |
+| F-004-AC1 | e2e: leanvfy's test-pipeline.sh cases that still apply (honest proof via `require`, restated definitions, `sorry`, extra axiom, redefined constant, other statement, missing theorem, nonexistent module, a solution that runs shell commands while building) and test-fetch.sh's tree and manifest rules (`.lake`, `.olean`, submodules, manifest shapes, path, http and other dependencies), each with its expected verdict; plus leanvfy's own suites inside the image. Fetching cases (transports, redirects, URLs) no longer apply |
 | F-004-AC2 | e2e: every `verdict.json` is checked against the contract (runner/src/contract.rs `VerdictFile`) and the published reason codes |
-| F-004-AC3 | e2e: every `check` runs with `--network none`; the shell-running solution's network probe never reaches the fixture server |
+| F-004-AC3 | e2e: both steps run with `--network none`; the shell-running solution still passes |
 | F-004-AC4 | e2e: a passing and a rejected case run twice from scratch give byte-identical `verdict.json` (verdict, message, hashes incl. the exports) |
 | F-004-AC5 | e2e: the honest proof with eink0rn, and with nanoda, replaced by a kernel that always declines (exit 2) ends as `couldnt_finish` / `kernel_unsupported` |
-| F-004-AC6 | e2e: a submission pinning another Mathlib commit is `rejected` / `mathlib_mismatch` (a challenge doing so is `challenge_invalid`) |
+| F-004-AC6 | e2e: a submission pinning another Mathlib commit is `rejected` / `mathlib_mismatch` |
 | F-004-AC7 | e2e `--mathlib` (real image): a challenge and a proof importing all of Mathlib pass with `--cpus 4 --memory 16g`, no Mathlib module is compiled during the run, and `sorry` there is `disallowed_axiom` |
+
+| F-004-AC8 | e2e: `sources.json` holds the tree digests of the challenge and the submission, computed by the verifier, and `verdict.json`'s hashes match |
 
 Further e2e cases cover `build_failed` (a proof that does not compile),
 `kernel_rejected` (a theorem added with the kernel check skipped, so that only the
-kernels can catch it) and `sources.json`.
+kernels can catch it), challenges that can't be judged (`lakefile.lean`, no
+`lakefile.toml`, doesn't compile, a foreign dependency, another Mathlib), and the
+snapshot hazards of
+`pen-test/2026-11-22-runner-snapshot-contract.md`: a decoy ref, conflicting refs,
+prerequisites, a filter, a file that isn't a bundle, a missing commit, `.gitattributes`
+`ident`, the size cap, and submission modules that would shadow the challenge's.
 
 ## Provenance
 

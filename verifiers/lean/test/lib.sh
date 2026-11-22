@@ -1,22 +1,15 @@
 # shellcheck shell=bash
-# Shared by the verifier's tests (test/e2e.sh): tally, git fixtures served over
-# https by a throwaway server container, and running the image the way the
-# runner does (runner/src/docker_commands.rs).
+# Shared by the verifier's tests (test/e2e.sh): tally, fixtures, and running the image
+# the way the runner does (runner/src/docker_commands.rs).
 #
-# Every fixture reaches the verifier the way a prover's repository would: over
-# https, by commit id, through prepare's jailed git. The server is a python
-# container on a private docker network under the name git.test, with a
-# certificate from a throwaway CA; only the prepare containers of the tests join
-# that network and trust that CA (the CA bundle is mounted over the image's, so
-# the image itself is unchanged).
+# Every case reaches the verifier the way the runner delivers it: /in/job.json and the
+# challenge's and the submission's snapshots, git bundles of their fixture repositories
+# (/in/challenge.bundle, /in/submission.bundle), as the platform takes them. Both steps run
+# with --network none and the runner's limits.
 
 pass=0
 fail=0
 work=""
-net=""
-server=""
-base="https://git.test"
-PYTHON_IMAGE="python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
 
 # The flags the image needs beyond the runner's invocation (README.md, "Docker flags");
 # LV_DOCKER_FLAGS replaces them, e.g. LV_DOCKER_FLAGS=--privileged.
@@ -24,8 +17,10 @@ VERIFIER_FLAGS=(--cap-add SYS_ADMIN --security-opt seccomp=unconfined --security
 if [ -n "${LV_DOCKER_FLAGS:-}" ]; then
     read -ra VERIFIER_FLAGS <<<"$LV_DOCKER_FLAGS"
 fi
-# The runner's machine (runner/src/contract.rs, machine).
-RUNNER_LIMITS=(--cpus 4 --memory 16g --memory-swap 16g --pids-limit 4096)
+# The runner's machine (runner/src/contract.rs, machine), and no network in either step.
+RUNNER_LIMITS=(--cpus 4 --memory 16g --memory-swap 16g --pids-limit 4096 --network none)
+# Extra arguments for the prepare container (e.g. -e FETCH_MAX_TREE_BYTES=…), per case.
+PREPARE_ARGS=()
 
 ok() {
     pass=$((pass + 1))
@@ -38,14 +33,13 @@ bad() {
 test_summary() {
     echo
     echo "$pass passed, $fail failed"
-    [ "$fail" -eq 0 ]
+    # A run that tested nothing has not passed.
+    [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]
 }
 
 _cleanup() {
-    [ -z "$server" ] || docker rm -f "$server" >/dev/null 2>&1 || true
-    [ -z "$net" ] || docker network rm "$net" >/dev/null 2>&1 || true
     if [ -n "$work" ] && [ -z "${KEEP_WORK:-}" ]; then
-        rm -rf "$work" 2>/dev/null || docker run --rm -v "$work:/w" --entrypoint rm "$IMAGE" -rf /w/cases /w/srv || true
+        rm -rf "$work" 2>/dev/null || docker run --rm -v "$work:/w" --entrypoint rm "$IMAGE" -rf /w/cases || true
         rm -rf "$work" || true
     elif [ -n "$work" ]; then
         echo "kept $work"
@@ -53,8 +47,7 @@ _cleanup() {
 }
 test_init() {
     work="$(mktemp -d "${TMPDIR:-/tmp}/lean-verifier-test.XXXXXX")"
-    mkdir -p "$work/src" "$work/srv" "$work/cases" "$work/log"
-    chmod 0777 "$work/log"
+    mkdir -p "$work/src" "$work/bundles" "$work/cases"
     trap _cleanup EXIT
     # Fixtures are committed with fixed identities and dates, and no host git
     # configuration, so their commit ids are the same on every run.
@@ -72,14 +65,13 @@ new_repo() {
     git -C "$d" init -q -b main
     echo "$d"
 }
-# publish <name> <dir> [noadd]: commit and serve as $base/<name>.git; prints the commit id
+# publish <name> <dir> [noadd]: commit and snapshot it as the platform does, a bundle
+# $work/bundles/<name>.bundle with the commit reachable from a ref; prints the commit id
 publish() {
     local name="$1" dir="$2"
     [ "${3:-}" = "noadd" ] || git -C "$dir" add -A >/dev/null
     git -C "$dir" commit -q -m "fixture $name" --allow-empty
-    rm -rf "$work/srv/$name.git"
-    git clone -q --bare "$dir" "$work/srv/$name.git"
-    git -C "$work/srv/$name.git" update-server-info
+    git -C "$dir" bundle create -q "$work/bundles/$name.bundle" main 2>/dev/null
     git -C "$dir" rev-parse HEAD
 }
 # tree_digest <dir> <commit>: what scripts/tree-digest.sh computes, re-implemented
@@ -128,98 +120,64 @@ manifest() {
         >"$d/lake-manifest.json"
 }
 
-# --- the https server -------------------------------------------------------------
-
-start_server() {
-    net="lv-test-$$"
-    server="lv-git-$$"
-    mkdir -p "$work/tls"
-    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=git.test \
-        -addext "subjectAltName=DNS:git.test" -keyout "$work/tls/key.pem" -out "$work/tls/cert.pem" 2>/dev/null
-    chmod 0644 "$work/tls/key.pem"
-    # As in leanvfy's test-lib.sh: a dumb-protocol git server, plus redirects to
-    # file:// and http:// for the transport tests. Every request is logged.
-    cat >"$work/tls/server.py" <<'EOF'
-import http.server, ssl
-class H(http.server.SimpleHTTPRequestHandler):
-    def __init__(self, *a, **k): super().__init__(*a, directory="/srv", **k)
-    def do_GET(self):
-        with open("/log/requests.log", "a") as f: f.write(self.path + "\n")
-        if self.path.startswith("/redirect-file/"):
-            self.send_response(302); self.send_header("Location", "file:///etc/passwd"); self.end_headers(); return
-        if self.path.startswith("/redirect-http/"):
-            self.send_response(302); self.send_header("Location", "http://git.test:8080" + self.path); self.end_headers(); return
-        super().do_GET()
-    def log_message(self, *a): pass
-srv = http.server.ThreadingHTTPServer(("0.0.0.0", 443), H)
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain("/tls/cert.pem", "/tls/key.pem")
-srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-srv.serve_forever()
-EOF
-    echo "ping" >"$work/srv/ping"
-    docker network create "$net" >/dev/null
-    docker run -d --rm --name "$server" --network "$net" --network-alias git.test \
-        -v "$work/srv:/srv:ro" -v "$work/tls:/tls:ro" -v "$work/log:/log" \
-        "$PYTHON_IMAGE" python3 /tls/server.py >/dev/null
-    # The image's CA bundle plus the test CA, mounted over the bundle in prepare.
-    docker run --rm --entrypoint cat "$IMAGE" /etc/ssl/certs/ca-certificates.crt >"$work/tls/ca-bundle.crt"
-    cat "$work/tls/cert.pem" >>"$work/tls/ca-bundle.crt"
-    local _
-    for _ in $(seq 50); do
-        if docker run --rm --network "$net" -v "$work/tls/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro" \
-            --entrypoint curl "$IMAGE" -sf "$base/ping" >/dev/null 2>&1; then
-            return 0
-        fi
-        sleep 0.2
-    done
-    echo "test server did not come up" >&2
-    exit 1
-}
-
 # --- running the image like the runner ----------------------------------------------
 
-# job <challenge repo> <module> <theorem> <submission repo> <module>: job.json for the
-# current commits of two fixture repositories (src/<repo>, served as <repo>.git),
-# with content hashes as the platform computes them.
+# snapshot_json <repo> [<commit>]: a snapshot locator for a fixture repository's bundle
+# (at its HEAD, or <commit>), with the hashes the platform computes.
+snapshot_json() {
+    local r="$1" c="${2:-}" t
+    [ -n "$c" ] || c="$(git -C "$work/src/$r" rev-parse HEAD)"
+    if git -C "$work/src/$r" cat-file -e "$c^{commit}" 2>/dev/null; then
+        t="$(tree_digest "$work/src/$r" "$c")"
+    else
+        t="$(printf '0%.0s' $(seq 64))"
+    fi
+    jq -nc --arg c "$c" --arg t "$t" --arg b "$(sha256sum "$work/bundles/$r.bundle" | cut -d' ' -f1)" \
+        '{commit: $c, sha256: $t, bundleSha256: $b}'
+}
+# job <challenge repo> <module> <theorem> <submission repo> <module> [<submission commit>]:
+# job.json as the runner writes it.
 job() {
-    local cr="$1" cm="$2" th="$3" sr="$4" sm="$5" cc sc
-    cc="$(git -C "$work/src/$cr" rev-parse HEAD)"
-    sc="$(git -C "$work/src/$sr" rev-parse HEAD)"
-    jq -nc --arg cu "$base/$cr.git" --arg cc "$cc" --arg cs "$(tree_digest "$work/src/$cr" "$cc")" \
-        --arg cm "$cm" --arg th "$th" \
-        --arg su "$base/$sr.git" --arg sc "$sc" --arg ss "$(tree_digest "$work/src/$sr" "$sc")" --arg sm "$sm" \
-        '{challenge: {git: {repoUrl: $cu, commit: $cc, sha256: $cs}, module: $cm, theorem: $th},
-          submission: {git: {repoUrl: $su, commit: $sc, sha256: $ss}, module: $sm}}'
+    jq -nc --argjson cs "$(snapshot_json "$1")" --arg cm "$2" --arg th "$3" \
+        --argjson ss "$(snapshot_json "$4" "${6:-}")" --arg sm "$5" \
+        '{challenge: {snapshot: $cs, module: $cm, theorem: $th}, submission: {snapshot: $ss, module: $sm}}'
 }
 
-# run_case <case> <job json> [extra docker args for check]...
+# run_case <case> <job json> <challenge bundle> <submission bundle> [extra docker args for check]...
 # prepare, then (if prepare succeeded) check, each as its own container with the
-# runner's limits and mounts. Test-only additions: prepare joins the fixture
-# network and trusts the test CA; /out is mounted in prepare for sources.json
-# (F-003). Sets PREPARE_RC, CHECK_RC, CASE_DIR.
+# runner's limits and mounts: /in read-only in prepare, a separate empty /out per step
+# (runner/src/output.rs). Sets PREPARE_RC, CHECK_RC, CHECK_SECONDS, CASE_DIR.
 run_case() {
-    local case="$1" job_json="$2"
-    shift 2
+    local case="$1" job_json="$2" challenge_bundle="$3" submission_bundle="$4"
+    shift 4
     CASE_DIR="$work/cases/$case"
-    # Like the runner: each step gets its own, empty /out (runner/src/output.rs).
     mkdir -p "$CASE_DIR/in" "$CASE_DIR/work" "$CASE_DIR/out/prepare" "$CASE_DIR/out/check"
     printf '%s' "$job_json" >"$CASE_DIR/in/job.json"
+    cp "$challenge_bundle" "$CASE_DIR/in/challenge.bundle"
+    cp "$submission_bundle" "$CASE_DIR/in/submission.bundle"
     PREPARE_RC=0
     CHECK_RC=-
-    docker run --rm "${RUNNER_LIMITS[@]}" \
+    docker run --rm "${RUNNER_LIMITS[@]}" "${PREPARE_ARGS[@]}" \
         -v "$CASE_DIR/in:/in:ro" -v "$CASE_DIR/work:/work" -v "$CASE_DIR/out/prepare:/out" \
         "${VERIFIER_FLAGS[@]}" \
-        --network "$net" -v "$work/tls/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro" \
         "$IMAGE" prepare >"$CASE_DIR/prepare.stdout" 2>&1 || PREPARE_RC=$?
     [ "$PREPARE_RC" = 0 ] || return 0
     CHECK_RC=0
     local started=$SECONDS
-    docker run --rm "${RUNNER_LIMITS[@]}" --network none \
+    docker run --rm "${RUNNER_LIMITS[@]}" \
         -v "$CASE_DIR/work:/work:ro" -v "$CASE_DIR/out/check:/out" \
         "${VERIFIER_FLAGS[@]}" "$@" \
         "$IMAGE" check >"$CASE_DIR/check.stdout" 2>&1 || CHECK_RC=$?
     # shellcheck disable=SC2034 # read by test/e2e.sh
     CHECK_SECONDS=$((SECONDS - started))
+}
+
+# run <case> <challenge repo> <module> <theorem> <submission repo> <module> [extra check args]...:
+# run_case for two fixture repositories at their HEADs.
+run() {
+    local case="$1" cr="$2" cm="$3" th="$4" sr="$5" sm="$6"
+    shift 6
+    run_case "$case" "$(job "$cr" "$cm" "$th" "$sr" "$sm")" "$work/bundles/$cr.bundle" "$work/bundles/$sr.bundle" "$@"
 }
 
 # Reason codes the verifier publishes (README.md), by verdict.
@@ -228,7 +186,7 @@ REASONS_REJECTED="build_failed statement_mismatch disallowed_axiom kernel_reject
 REASONS_COULDNT="timeout out_of_memory kernel_unsupported challenge_invalid internal_error"
 
 # contract_valid <verdict.json>: the F-003 contract (runner/src/contract.rs,
-# VerdictFile) plus the reason being one of the published codes for its verdict.
+# VerdictFile; runner/schemas/verdict.schema.json) plus the reason being one of the published codes for its verdict.
 contract_valid() {
     jq -e --arg p "$REASONS_PASSED" --arg r "$REASONS_REJECTED" --arg c "$REASONS_COULDNT" '
       def strmap: type == "object" and (to_entries | all((.key | length) <= 200

@@ -2,17 +2,17 @@
 # The Lean verifier (F-004): leanvfy's evaluate pipeline behind the verifier
 # contract of F-003.
 #
-#   verifier.sh prepare   reads /in/job.json, fetches challenge, submission and
-#                         their dependencies into /work (git hosts only), writes
-#                         /out/sources.json; exits 0 unless it could not fetch
+#   verifier.sh prepare   reads /in/job.json and the snapshots /in/challenge.bundle and
+#                         /in/submission.bundle; unpacks both into /work (no network),
+#                         writes /out/sources.json; exits 0 unless it could not
 #   verifier.sh check     judges what is in /work without any network, writes
 #                         /out/verdict.json and /out/logs/; exits 0 whenever it
 #                         wrote a verdict
 #   verifier.sh versions  prints the `versions` record (run while the image is built)
 #
 # The pipeline is leanvfy's (scripts/, see README.md "Provenance"), in the same
-# order as its evaluate job: fetch-repo.sh -> tree-digest.sh -> materialize-deps.sh
-# in prepare; write-comparator-config.sh -> sandboxed-build-export.sh (challenge,
+# order as its evaluate job: fetch-repo.sh (from the snapshot bundle) -> tree-digest.sh
+# -> materialize-deps.sh (offline) in prepare; write-comparator-config.sh -> sandboxed-build-export.sh (challenge,
 # then submission) -> sandboxed-comparator.sh in check. Nothing from a challenge
 # or submission ever runs outside those scripts' jails.
 #
@@ -91,19 +91,19 @@ SANDBOX_HELP="The verifier's sandboxes (bubblewrap with user namespaces) cannot 
 
 # --- prepare ----------------------------------------------------------------------
 
-# validate_job <job.json>: the shape F-003 promises (runner/src/contract.rs), checked
-# again here because it is input. Names are checked later, against leanvfy's rules.
+# validate_job <job.json>: the shape F-003 promises (runner/src/contract.rs JobFile),
+# checked again here because it is input. Names are checked later, against leanvfy's
+# rules.
 validate_job() {
     jq -e '
       def s(re; max): type == "string" and length <= max and test(re);
-      def git: type == "object"
-        and (.repoUrl | s("^https://[^[:space:][:cntrl:]@]+$"; 500))
+      def snapshot: type == "object"
         and (.commit | s("^([0-9a-f]{40}|[0-9a-f]{64})$"; 64))
         and (.sha256 | s("^[0-9a-f]{64}$"; 64));
       type == "object"
-      and (.challenge | type == "object" and (.git | git)
+      and (.challenge | type == "object" and (.snapshot | snapshot)
            and (.module | s("."; 200)) and (.theorem | s("."; 200)))
-      and (.submission | type == "object" and (.git | git) and (.module | s("."; 200)))
+      and (.submission | type == "object" and (.snapshot | snapshot) and (.module | s("."; 200)))
     ' "$1" >/dev/null 2>&1
 }
 
@@ -134,46 +134,56 @@ prepare() {
     trap 'give_back "$WORK" "$OUT"' EXIT
     fail() { say "prepare failed: $*"; say "prepare failed: $*" >&3; exit 1; }
 
-    [ -f "$IN/job.json" ] || fail "no $IN/job.json"
-    validate_job "$IN/job.json" || fail "$IN/job.json does not have the shape of the F-003 job"
+    local f
+    for f in job.json challenge.bundle submission.bundle; do
+        { [ -f "$IN/$f" ] && [ ! -L "$IN/$f" ]; } || fail "no regular file $IN/$f"
+    done
+    validate_job "$IN/job.json" || fail "$IN/job.json does not have the shape of the F-003 job file"
     if [ -n "$(find "$WORK" -mindepth 1 -maxdepth 1 ! -name logs | head -1)" ]; then fail "$WORK is not empty"; fi
     cp "$IN/job.json" "$WORK/job.json"
     local j="$WORK/job.json"
-    local c_url c_commit c_module theorem s_url s_commit s_module
-    c_url="$(jq -r .challenge.git.repoUrl "$j")"
-    c_commit="$(jq -r .challenge.git.commit "$j")"
+    local c_commit c_module theorem s_commit s_module
+    c_commit="$(jq -r .challenge.snapshot.commit "$j")"
     c_module="$(jq -r .challenge.module "$j")"
     theorem="$(jq -r .challenge.theorem "$j")"
-    s_url="$(jq -r .submission.git.repoUrl "$j")"
-    s_commit="$(jq -r .submission.git.commit "$j")"
+    s_commit="$(jq -r .submission.snapshot.commit "$j")"
     s_module="$(jq -r .submission.module "$j")"
-    say "challenge:  $c_url @ $c_commit, module $c_module, theorem $theorem"
-    say "submission: $s_url @ $s_commit, module $s_module"
+    say "challenge:  snapshot @ $c_commit, module $c_module, theorem $theorem"
+    say "submission: snapshot @ $s_commit, module $s_module"
 
     jail_selftest || fail "$SANDBOX_HELP"
+    export PREBUILT_MANIFEST="$PREBUILT/lake-manifest.json"
+    [ -f "$PREBUILT_MANIFEST" ] || fail "the image has no prebuilt Mathlib manifest"
 
-    # Both repositories are fetched even when one breaks the rules, because the
-    # runner compares both content hashes with the locators before `check`.
+    # Both snapshots are unpacked even when one breaks the rules, because the runner
+    # compares both content hashes with the job before `check`.
     local c_rc=0 s_rc=0
-    say "== fetch challenge"
-    bash "$SCRIPTS/fetch-repo.sh" --require-toml "$c_url" "$c_commit" "$WORK/challenge" >"$WORK/logs/fetch-challenge.log" 2>&1 || c_rc=$?
+    say "== challenge from its snapshot"
+    bash "$SCRIPTS/fetch-repo.sh" --require-toml --bundle "$IN/challenge.bundle" "$c_commit" "$WORK/challenge" \
+        >"$WORK/logs/fetch-challenge.log" 2>&1 || c_rc=$?
     cat "$WORK/logs/fetch-challenge.log"
-    say "== fetch submission"
-    bash "$SCRIPTS/fetch-repo.sh" "$s_url" "$s_commit" "$WORK/submission" >"$WORK/logs/fetch-submission.log" 2>&1 || s_rc=$?
+    say "== submission from its snapshot"
+    bash "$SCRIPTS/fetch-repo.sh" --bundle "$IN/submission.bundle" "$s_commit" "$WORK/submission" \
+        >"$WORK/logs/fetch-submission.log" 2>&1 || s_rc=$?
     cat "$WORK/logs/fetch-submission.log"
-    [ "$c_rc" = 0 ] || [ "$c_rc" = 2 ] || fail "could not fetch the challenge: $(errors_of "$WORK/logs/fetch-challenge.log")"
-    [ "$s_rc" = 0 ] || [ "$s_rc" = 2 ] || fail "could not fetch the submission: $(errors_of "$WORK/logs/fetch-submission.log")"
+    [ "$c_rc" = 0 ] || [ "$c_rc" = 2 ] || fail "could not unpack the challenge: $(errors_of "$WORK/logs/fetch-challenge.log")"
+    [ "$s_rc" = 0 ] || [ "$s_rc" = 2 ] || fail "could not unpack the submission: $(errors_of "$WORK/logs/fetch-submission.log")"
 
+    # The evidence is computed here, never copied from job.json; the runner compares it
+    # with the job before `check`. A commit that isn't in its snapshot has no tree to
+    # hash: then no sources.json is written, and the runner stops the run.
     say "== content hashes (tree-digest.sh)"
-    CHALLENGE_DIGEST="$(bash "$SCRIPTS/tree-digest.sh" "$WORK/challenge" "$c_commit")" \
-        || fail "could not hash the challenge (a tree with submodules has no content hash): $(errors_of "$WORK/logs/fetch-challenge.log")"
-    SUBMISSION_DIGEST="$(bash "$SCRIPTS/tree-digest.sh" "$WORK/submission" "$s_commit")" \
-        || fail "could not hash the submission (a tree with submodules has no content hash): $(errors_of "$WORK/logs/fetch-submission.log")"
-    say "challenge $CHALLENGE_DIGEST, submission $SUBMISSION_DIGEST"
+    digest_of() {
+        local dir="$1" commit="$2"
+        [ -d "$dir/.git" ] && git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null || return 0
+        bash "$SCRIPTS/tree-digest.sh" "$dir" "$commit" || fail "could not hash $dir (a tree with submodules has no content hash)"
+    }
+    CHALLENGE_DIGEST="$(digest_of "$WORK/challenge" "$c_commit")"
+    SUBMISSION_DIGEST="$(digest_of "$WORK/submission" "$s_commit")"
+    say "challenge ${CHALLENGE_DIGEST:-(none)}, submission ${SUBMISSION_DIGEST:-(none)}"
     jq -n --arg c "$CHALLENGE_DIGEST" --arg s "$SUBMISSION_DIGEST" '{challenge: $c, submission: $s}' >"$WORK/sources.json"
-    # /out is the runner's folder for sources.json; without it (older runners) the
-    # copy in /work is all there is.
-    if mkdir -p "$OUT" 2>/dev/null && cp "$WORK/sources.json" "$OUT/sources.json" 2>/dev/null; then
+    if [ -n "$CHALLENGE_DIGEST" ] && [ -n "$SUBMISSION_DIGEST" ]; then
+        cp "$WORK/sources.json" "$OUT/sources.json" || fail "could not write $OUT/sources.json"
         say "wrote $OUT/sources.json"
     fi
 
@@ -181,14 +191,19 @@ prepare() {
         record couldnt_finish challenge_invalid "The challenge module or theorem name is not supported (module names: dotted ASCII identifiers; theorem names: no whitespace)."
     elif ! [[ "$s_module" =~ $MODULE_RE ]]; then
         record couldnt_finish internal_error "The submission module name '$(printf '%s' "$s_module" | clean 200)' is not supported: module names must be dotted ASCII identifiers."
+    elif [ "$s_module" = "$c_module" ] || [[ "$s_module" == "$c_module".* ]]; then
+        # The challenge's module belongs to the challenge; a submission can't supply or
+        # shadow it.
+        record rejected invalid_package "The submission module may not be the challenge's module $c_module or below it."
     elif [ "$c_rc" = 2 ]; then
         record couldnt_finish challenge_invalid "The challenge breaks the package rules: $(errors_of "$WORK/logs/fetch-challenge.log")"
     elif [ "$s_rc" = 2 ]; then
         record rejected invalid_package "The submission breaks the package rules: $(errors_of "$WORK/logs/fetch-submission.log")"
     else
         local rc=0
-        export PREBUILT_MANIFEST="$PREBUILT/lake-manifest.json"
-        [ -f "$PREBUILT_MANIFEST" ] || fail "the image has no prebuilt Mathlib manifest"
+        # Nothing is fetched: only the prebuilt Mathlib release exists, plus (for the
+        # submission) the challenge's own snapshot at its commit.
+        export MATERIALIZE_OFFLINE=1
         say "== dependencies of the challenge"
         bash "$SCRIPTS/materialize-deps.sh" "$WORK/challenge" >"$WORK/logs/deps-challenge.log" 2>&1 || rc=$?
         cat "$WORK/logs/deps-challenge.log"
@@ -196,16 +211,17 @@ prepare() {
             0) ;;
             2) record couldnt_finish challenge_invalid "The challenge's dependencies break the package rules: $(errors_of "$WORK/logs/deps-challenge.log")"; return 0 ;;
             3) record couldnt_finish challenge_invalid "The challenge does not use this verifier's Mathlib release: $(errors_of "$WORK/logs/deps-challenge.log")"; return 0 ;;
-            *) fail "could not fetch the challenge's dependencies: $(errors_of "$WORK/logs/deps-challenge.log")" ;;
+            *) fail "could not set up the challenge's dependencies: $(errors_of "$WORK/logs/deps-challenge.log")" ;;
         esac
         say "== dependencies of the submission"
-        bash "$SCRIPTS/materialize-deps.sh" "$WORK/submission" >"$WORK/logs/deps-submission.log" 2>&1 || rc=$?
+        CHALLENGE_CHECKOUT="$WORK/challenge" CHALLENGE_COMMIT="$c_commit" \
+            bash "$SCRIPTS/materialize-deps.sh" "$WORK/submission" >"$WORK/logs/deps-submission.log" 2>&1 || rc=$?
         cat "$WORK/logs/deps-submission.log"
         case "$rc" in
             0) record ok "" "" ;;
             2) record rejected invalid_package "The submission's dependencies break the package rules: $(errors_of "$WORK/logs/deps-submission.log")" ;;
             3) record rejected mathlib_mismatch "The submission does not use this verifier's Mathlib release ($(jq -r .version "$LEANVFY/mathlib.lock")): $(errors_of "$WORK/logs/deps-submission.log")" ;;
-            *) fail "could not fetch the submission's dependencies: $(errors_of "$WORK/logs/deps-submission.log")" ;;
+            *) fail "could not set up the submission's dependencies: $(errors_of "$WORK/logs/deps-submission.log")" ;;
         esac
     fi
     say "prepare done" >&3
