@@ -38,14 +38,7 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// `text` cut to at most `max` bytes, on a character boundary.
 pub fn truncate(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(max)]
 }
 
 /// The folder a step's `/out` is mounted from, relative to the machine's folder.

@@ -20,13 +20,13 @@ use crate::docker_commands::{
 };
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
-    check_input_name,
+    cents_for, check_input_name,
 };
 use crate::output::{self, MAX_FILE_BYTES, MAX_LOG_FILE_BYTES, READ_TIMEOUT};
 
-/// Every machine's folder and containers start with this, so a later process can
-/// find what an earlier one left behind (pen-test Opus H3).
-const PREFIX: &str = "pxr-";
+// Machine folders and containers are named with `MACHINE_PREFIX`, so a later process
+// can find what an earlier one left behind (pen-test Opus H3).
+use crate::machines::MACHINE_PREFIX as PREFIX;
 
 #[derive(Clone)]
 pub struct DockerProvider {
@@ -59,7 +59,7 @@ impl DockerProvider {
 impl MachineProvider for DockerProvider {
     type Machine = DockerMachine;
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "docker-local"
     }
 
@@ -157,7 +157,7 @@ impl MachineProvider for DockerProvider {
     }
 
     fn max_cost_cents(&self, time_limit: Duration) -> u64 {
-        (u128::from(self.cents_per_hour) * time_limit.as_millis()).div_ceil(3_600_000) as u64
+        cents_for(self.cents_per_hour, time_limit)
     }
 
     fn cost_cents(&self, duration: Duration) -> u64 {

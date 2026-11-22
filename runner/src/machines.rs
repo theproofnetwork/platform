@@ -85,6 +85,21 @@ pub fn check_input_name(name: &str) -> Result<(), InfrastructureError> {
     }
 }
 
+/// Every machine's id starts with this, in every adapter, so leftovers are
+/// recognisable (pen-test Opus H3).
+pub const MACHINE_PREFIX: &str = "pxr-";
+
+/// What `d` of a machine at `cents_per_hour` costs, rounded up to whole cents.
+pub fn cents_for(cents_per_hour: u64, d: Duration) -> u64 {
+    let cents = (u128::from(cents_per_hour) * d.as_millis()).div_ceil(3_600_000);
+    u64::try_from(cents).unwrap_or(u64::MAX)
+}
+
+/// `d` in whole milliseconds, for the API.
+pub fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// A failure on our side: a machine didn't start, a connection dropped.
 /// Never reported as the prover's verdict (F-003).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -127,7 +142,7 @@ pub trait Machine: Send {
 pub trait MachineProvider: Send + Sync {
     type Machine: Machine;
 
-    fn name(&self) -> &str;
+    fn name(&self) -> &'static str;
     fn isolation(&self) -> Isolation;
     /// The machine each run gets.
     fn machine_size(&self) -> MachineSize {

@@ -68,7 +68,7 @@ impl RunOutcome {
             versions: run.versions,
             logs: run.logs,
             machine_id: run.machine_id,
-            duration_ms: run.duration.as_millis() as u64,
+            duration_ms: crate::machines::millis(run.duration),
             cost_cents: run.cost_cents,
             rerun: rerun_script(job),
         })
