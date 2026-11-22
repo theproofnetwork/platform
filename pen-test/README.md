@@ -87,6 +87,13 @@ Details are in [site/](site/), one file per tester; the setup findings are in [s
 - **Gaps:** no sign-up button in it, and no explanation of the verifier or the statement.
 - **The trades page is correct:** it paginates 123 fills exactly, and the rows match the API.
 
+### Round 6: review of `docs/ai-notes/market-lifecycle.md`
+[site/r6-lifecycle-review.md](site/r6-lifecycle-review.md):
+- **"Frozen" leaves the window from submission to the first pass open,** which is when front-running is easiest.
+- **The couldn't-finish plan still lets a broken challenge resolve NO.** A void/refund resolution is missing.
+- **Retries must keep the original submission time.**
+- **Submissions race with settlement at the due date:** no transaction, and two different clocks.
+
 **Fix first, in our view:**
 1. Voiding during a pending passing submission, or decide it's not wanted and update the notes.
 2. Resolving overdue markets NO, and deciding what an infrastructure failure on a timely submission means (currently it resolves NO).

@@ -107,18 +107,19 @@ sequenceDiagram
     participant W as verification worker
     participant R as runner
     participant VM as throwaway VM
-    participant G as git hosts
+    participant B as snapshot store (S3)
 
     S->>API: submit the locator (repo, commit, module) for a market's pair
     API->>API: check the job against the runner's published schema
+    API-->>B: planned: clone the repository at the commit in a sandbox, store the bundle by its sha256
     API->>DB: insert submission as queued, or return a stored passed or rejected verdict
     W->>DB: take the oldest queued submission (advisory lock, one worker)
     W->>DB: reserve the run's maximum cost, store the run key before sending
-    W->>R: POST /v1/runs with the three locators and an idempotency key
-    R->>VM: create the machine, outgoing traffic to git hosts only
-    VM->>G: prepare: fetch challenge, submission, dependencies
-    VM->>VM: content hashes equal the locators' sha256, else tampered
-    R->>VM: cut all network, run check
+    W->>R: POST /v1/runs: the challenge file inside the job, the submission's snapshot (commit, sha256), an idempotency key
+    R->>B: read the submission's bundle by its sha256, before any machine starts
+    R->>VM: create the machine, put Challenge.lean and the bundle into /in, close the network once the image is pulled
+    VM->>VM: prepare: content hashes equal the job's sha256, else tampered
+    R->>VM: run check, still no network
     VM-->>R: verdict.json and logs
     R->>VM: destroy the machine
     R-->>W: finished: verdict, evidence, real cost
@@ -136,9 +137,12 @@ sequenceDiagram
 **What this protects:**
 - **Idempotency keys** (`<submission id>:<attempt>`) are stored *before* sending, so a crash repeats the same request and never pays for a run twice.
 - **A failure on our side is never a verdict:** `infrastructure_error` has its own status, and the prover isn't blamed.
-- **The submission is untrusted code:** it only ever runs in a VM that is destroyed afterwards, and `check` has no network.
+- **The submission is untrusted code:** it only ever runs in a VM that is destroyed afterwards, and neither step has a network.
+- **The runner side of snapshots is built (2026-11-21); the platform side isn't:** the platform doesn't yet store challenge files or take submission snapshots ([spec-questions.md](../spec-questions.md), first list, item 14).
 
 ## 5. Resolution and settlement
+
+The derived phases only; the stored status, the submission states and the gaps are in [../market-lifecycle.md](../market-lifecycle.md).
 
 ```mermaid
 stateDiagram-v2
@@ -228,7 +232,7 @@ sequenceDiagram
     Note over API,DB: a stored passed or rejected result for the same locator is returned instead
     W->>DB: take the oldest queued check, reserve its small maximum cost
     W->>R: POST /v1/runs, job kind statement, short time limit, idempotency key
-    R->>VM: fresh machine, git hosts only during prepare
+    R->>VM: fresh machine, the challenge file comes inside the job, no network once the image is pulled
     VM->>VM: compile on the pinned Mathlib, theorem exists, no sorry or disallowed axiom in its dependencies
     VM-->>R: verdict and logs
     R->>VM: destroy

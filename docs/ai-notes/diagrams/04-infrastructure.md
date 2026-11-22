@@ -12,7 +12,7 @@ flowchart TB
         DNS["Cloudflare<br/>zone, records, TLS, rules"]:::todo
         HOST["Host or VM<br/>network, firewall, volumes"]:::todo
         AWS["AWS for the runner<br/>IAM with tag conditions, network,<br/>budgets, quotas, sweeper, static IP"]:::todo
-        BUCKETS["Buckets<br/>evidence, backups, state"]:::todo
+        BUCKETS["Buckets<br/>evidence, backups, state,<br/>submission snapshots"]:::todo
         REG["Image registry"]:::todo
     end
 

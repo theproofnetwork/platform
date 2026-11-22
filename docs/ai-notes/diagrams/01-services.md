@@ -28,10 +28,11 @@ flowchart TB
     end
 
     subgraph CLOUD["Cloud, one machine per run"]
-        EC2["Throwaway VM, AWS EC2 m7i.xlarge<br/>4 vCPU, 16 GB, 150 GB, 6 h limit<br/>verifier container: prepare, then check"]:::runner
+        EC2["Throwaway VM, AWS EC2 m7i.xlarge<br/>4 vCPU, 16 GB, 150 GB, 6 h limit<br/>verifier container: prepare, then check,<br/>no network once the image is pulled"]:::runner
     end
 
-    GH["Git hosts, GitHub<br/>challenge repos, submissions,<br/>verifier source"]:::ext
+    GH["Git hosts, GitHub<br/>authors' repositories,<br/>verifier source (information only)"]:::ext
+    S3["Snapshot store, S3<br/>submissions as git bundles<br/>by sha256, Object Lock"]:::ext
     REG["Image registry<br/>verifier images by digest<br/>(not decided, GHCR in the draft)"]:::ext
     R2["Cloudflare R2<br/>evidence files, later"]:::ext
     MAIL["Resend<br/>login codes, alarms"]:::ext
@@ -51,8 +52,10 @@ flowchart TB
     VW --- PG
     OPS --- PG
     VW -->|"POST /v1/runs, GET /v1/runs/id<br/>platform key, idempotency key"| RUN
-    RUN -->|"start, firewall, SSH, copy results, destroy"| EC2
-    EC2 -->|"prepare: git hosts only,<br/>then no network"| GH
+    RUN -->|"start, firewall, SSH (inputs in,<br/>results out), destroy"| EC2
+    RUN -->|"reads the submission snapshot<br/>before the machine starts"| S3
+    APP -.->|"planned: snapshots each submission<br/>when it is made"| S3
+    APP -.->|"planned: reads the repository"| GH
     EC2 -.->|"image by digest"| REG
     APP -.->|"later, same URL"| R2
     APP --> MAIL
@@ -63,7 +66,7 @@ flowchart TB
 
 **Why it's split this way:**
 - The **runner knows nothing about markets** and the platform knows nothing about clouds. The only thing crossing the boundary is the runner's HTTP API and its published JSON Schemas ([architecture.md](../architecture.md#code-layout-2026-11-21)).
-- **A container isn't the security boundary, the VM is:** each run gets its own machine, destroyed afterwards. Outgoing traffic is allowed to git hosts only during `prepare` and blocked for `check`.
+- **A container isn't the security boundary, the VM is:** each run gets its own machine, destroyed afterwards. Since 2026-11-21 a run fetches nothing: the challenge is one file inside the job, the submission is a snapshot the runner copies onto the machine, and outgoing traffic is closed once the image is pulled. The runner side is built; the platform doesn't yet store challenge files or take snapshots ([spec-questions.md](../spec-questions.md), first list, item 14).
 - **No Redis, no message broker:** the queue is the `submissions` table, and the worker holds a Postgres advisory lock so only one runs.
 
 ## 2. Agent-to-agent, outside the market (proposed)
