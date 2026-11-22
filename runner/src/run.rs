@@ -13,11 +13,7 @@ use crate::snapshots::SnapshotStore;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunResult {
     pub machine_id: String,
-    pub verdict: Verdict,
-    pub reason: String,
-    pub message: String,
-    pub hashes: BTreeMap<String, String>,
-    pub versions: BTreeMap<String, String>,
+    pub outcome: Outcome,
     pub logs: BTreeMap<String, String>,
     pub duration: Duration,
     pub cost_cents: u64,
@@ -25,13 +21,26 @@ pub struct RunResult {
     pub destroy_error: Option<String>,
 }
 
-/// What a run ended with, before machine id, logs and cost are attached.
-struct Outcome {
-    verdict: Verdict,
-    reason: String,
-    message: String,
-    hashes: BTreeMap<String, String>,
-    versions: BTreeMap<String, String>,
+/// What a run ended with: the verifier's verdict, or the runner's own reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub verdict: Verdict,
+    pub reason: String,
+    pub message: String,
+    pub hashes: BTreeMap<String, String>,
+    pub versions: BTreeMap<String, String>,
+}
+
+impl From<VerdictFile> for Outcome {
+    fn from(v: VerdictFile) -> Self {
+        Self {
+            verdict: v.verdict,
+            reason: v.reason.into(),
+            message: v.message,
+            hashes: v.hashes,
+            versions: v.versions,
+        }
+    }
 }
 
 impl Outcome {
@@ -120,11 +129,7 @@ pub async fn run_once<P: MachineProvider>(
     let outcome = steps.map_err(|error| RunError { error, cost_cents })?;
     Ok(RunResult {
         machine_id,
-        verdict: outcome.verdict,
-        reason: outcome.reason,
-        message: outcome.message,
-        hashes: outcome.hashes,
-        versions: outcome.versions,
+        outcome,
         logs,
         duration,
         cost_cents,
@@ -258,13 +263,7 @@ fn parse_verdict(raw: Option<String>) -> Outcome {
         );
     };
     match VerdictFile::parse(&raw) {
-        Ok(v) => Outcome {
-            verdict: v.verdict,
-            reason: v.reason.into(),
-            message: v.message,
-            hashes: v.hashes,
-            versions: v.versions,
-        },
+        Ok(v) => v.into(),
         Err(e) => Outcome::couldnt_finish(
             runner_reasons::VERIFIER_ERROR,
             format!("/out/verdict.json breaks the contract: {e}."),

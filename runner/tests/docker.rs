@@ -79,12 +79,12 @@ async fn f003_docker_passing_and_rejecting_verifiers_give_their_verdicts() {
         return;
     };
     assert_eq!(
-        (passed.verdict, passed.reason.as_str()),
+        (passed.outcome.verdict, passed.outcome.reason.as_str()),
         (Verdict::Passed, "ok")
     );
     let (rejected, _) = run("Reject", TIME_LIMIT).await.unwrap();
     assert_eq!(
-        (rejected.verdict, rejected.reason.as_str()),
+        (rejected.outcome.verdict, rejected.outcome.reason.as_str()),
         (Verdict::Rejected, "statement_mismatch")
     );
     assert!(rejected.logs["check/check.log"].contains("checking module Reject"));
@@ -97,7 +97,7 @@ async fn f003_ac12_docker_broken_verifiers_give_verifier_error() {
             return;
         };
         assert_eq!(
-            (result.verdict, result.reason.as_str()),
+            (result.outcome.verdict, result.outcome.reason.as_str()),
             (Verdict::CouldntFinish, "verifier_error"),
             "{module}"
         );
@@ -110,7 +110,7 @@ async fn f003_ac9_docker_tampered_content_stops_before_check() {
         return;
     };
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (Verdict::CouldntFinish, "tampered")
     );
     assert!(
@@ -125,7 +125,7 @@ async fn f003_ac4_docker_a_check_past_the_time_limit_is_a_timeout() {
         return;
     };
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (Verdict::CouldntFinish, "timeout")
     );
     assert!(result.duration < Duration::from_secs(30));
@@ -137,12 +137,12 @@ async fn f003_docker_steps_run_under_the_process_limit() {
     let Some((result, _)) = run("PidsMax", TIME_LIMIT).await else {
         return;
     };
-    if result.message.contains("unknown") {
+    if result.outcome.message.contains("unknown") {
         eprintln!("cgroup v1 host: pids.max not visible inside the container; skipping");
         return;
     }
     assert_eq!(
-        result.message,
+        result.outcome.message,
         format!(
             "pids.max={}",
             proofexchange_runner::contract::machine::PIDS_LIMIT
@@ -157,7 +157,7 @@ async fn f003_docker_prepare_runs_without_network() {
         return;
     };
     assert_eq!(
-        (result.verdict, result.message.as_str()),
+        (result.outcome.verdict, result.outcome.message.as_str()),
         (Verdict::Passed, "no network in prepare")
     );
 }
@@ -168,7 +168,7 @@ async fn f003_ac3_docker_check_runs_without_network() {
         return;
     };
     assert_eq!(
-        (result.verdict, result.message.as_str()),
+        (result.outcome.verdict, result.outcome.message.as_str()),
         (Verdict::Passed, "no network in check")
     );
 }
@@ -253,7 +253,7 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
     )
     .unwrap();
     assert_eq!(rerun["verdict"], "rejected");
-    assert_eq!(rerun["reason"], result.reason.as_str());
+    assert_eq!(rerun["reason"], result.outcome.reason.as_str());
     // The script's containers ran as root: clean their files up from inside a container.
     Command::new("docker")
         .args(["run", "--rm", "--entrypoint", "sh", "-v"])
@@ -270,7 +270,7 @@ async fn f003_docker_a_verdict_written_by_prepare_is_ignored() {
         return;
     };
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (Verdict::CouldntFinish, "verifier_error")
     );
 }
@@ -285,7 +285,7 @@ async fn f003_docker_verdicts_that_are_not_regular_files_are_refused() {
             return;
         };
         assert_eq!(
-            (result.verdict, result.reason.as_str()),
+            (result.outcome.verdict, result.outcome.reason.as_str()),
             (Verdict::CouldntFinish, "verifier_error"),
             "{module}"
         );
@@ -300,7 +300,7 @@ async fn f003_docker_a_verifier_exiting_125_is_a_verifier_error() {
         return;
     };
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (Verdict::CouldntFinish, "verifier_error")
     );
 }
