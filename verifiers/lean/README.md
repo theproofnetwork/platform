@@ -15,6 +15,15 @@ Actions and attestations, and with one Mathlib release prebuilt into the image.
 
 `verdict.json`'s `versions` carries all of this (and the sha256 of toolchain.lock).
 
+## Published images
+
+Markets pin a verifier by its digest, never by its tag. Public, so run machines and
+anyone repeating a run can pull it without credentials.
+
+| Image | Built from | Lean / Mathlib | Tests |
+|---|---|---|---|
+| `ghcr.io/theproofnetwork/lean-verifier@sha256:678de89ef1d877071f5b01fc7744c9925061876be37d0fff6926f0c3a7a6f71d` (tag `v4.34.0-rc2-1d7c3a8`) | `1d7c3a8` | `v4.34.0-rc2` / `85e3a25e` | e2e `--mathlib`: 97 passed |
+
 ## Build
 
 ```sh
