@@ -7,6 +7,11 @@ fn sha(c: char) -> Sha256 {
     Sha256::try_from(c.to_string().repeat(64)).unwrap()
 }
 
+/// An empty AWS configuration; the folder store doesn't use it.
+fn aws() -> aws_config::SdkConfig {
+    aws_config::SdkConfig::builder().build()
+}
+
 fn name_of(bytes: &[u8]) -> Sha256 {
     Sha256::try_from(sha256_hex(bytes)).unwrap()
 }
@@ -16,9 +21,7 @@ async fn f003_a_folder_store_reads_snapshots_by_their_bundle_hash() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("snapshots")).unwrap();
     std::fs::write(dir.path().join(key(&name_of(b"bundle"))), b"bundle").unwrap();
-    let store = SnapshotStore::from_spec(&format!("dir:{}", dir.path().display()))
-        .await
-        .unwrap();
+    let store = SnapshotStore::from_spec(&format!("dir:{}", dir.path().display()), &aws()).unwrap();
     assert_eq!(store.get(&name_of(b"bundle")).await.unwrap(), b"bundle");
     assert!(store.get(&sha('b')).await.is_err());
 }
@@ -74,6 +77,6 @@ async fn f003_only_s3_and_folder_stores_are_configurable() {
         "s3://bucket/path",
         "/tmp/x",
     ] {
-        assert!(SnapshotStore::from_spec(bad).await.is_err(), "{bad}");
+        assert!(SnapshotStore::from_spec(bad, &aws()).is_err(), "{bad}");
     }
 }

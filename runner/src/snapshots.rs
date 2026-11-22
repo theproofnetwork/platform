@@ -48,16 +48,14 @@ impl std::fmt::Debug for SnapshotStore {
 }
 
 impl SnapshotStore {
-    /// `s3://<bucket>` (credentials and region from the usual AWS variables) or
-    /// `dir:<path>`.
-    pub async fn from_spec(spec: &str) -> Result<Self, String> {
+    /// `s3://<bucket>` (on `aws`, the configuration `main` loads once) or `dir:<path>`.
+    pub fn from_spec(spec: &str, aws: &aws_config::SdkConfig) -> Result<Self, String> {
         if let Some(bucket) = spec.strip_prefix("s3://") {
             if bucket.is_empty() || bucket.contains('/') {
                 return Err(format!("not a bucket: {spec:?}"));
             }
-            let config = aws_config::load_from_env().await;
             Ok(SnapshotStore::S3 {
-                client: aws_sdk_s3::Client::new(&config),
+                client: aws_sdk_s3::Client::new(aws),
                 bucket: bucket.to_owned(),
             })
         } else if let Some(dir) = spec.strip_prefix("dir:") {

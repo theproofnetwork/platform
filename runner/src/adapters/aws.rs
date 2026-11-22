@@ -248,6 +248,13 @@ impl AwsConfig {
     }
 }
 
+/// A machine found by its tags.
+#[derive(Default)]
+struct Tagged {
+    instance_id: Option<String>,
+    group_ids: BTreeSet<String>,
+}
+
 /// A machine this process created: what `destroy` removes.
 struct Live {
     instance_id: Option<String>,
@@ -362,57 +369,53 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
     /// Probes until SSH answers, cloud-init is done and Docker runs, within
     /// `boot_timeout` overall.
     async fn wait_ready(&self, target: &SshTarget) -> Result<(), InfrastructureError> {
-        let deadline = tokio::time::Instant::now() + self.config.boot_timeout;
         let probe = "cloud-init status --wait >/dev/null 2>&1; docker info >/dev/null";
-        loop {
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if left.is_zero() {
-                return Err(InfrastructureError(format!(
+        let ready = async {
+            while run_ok(&*self.shell, target, probe, None, READY_PROBE_TIMEOUT)
+                .await
+                .is_err()
+            {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        };
+        tokio::time::timeout(self.config.boot_timeout, ready)
+            .await
+            .map_err(|_| {
+                InfrastructureError(format!(
                     "the machine wasn't ready within {:?}",
                     self.config.boot_timeout
-                )));
-            }
-            let timeout = left.min(READY_PROBE_TIMEOUT);
-            if run_ok(&*self.shell, target, probe, None, timeout)
-                .await
-                .is_ok()
-            {
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_secs(5).min(left)).await;
-        }
+                ))
+            })
     }
 
     fn owner(&self) -> &str {
         self.config.runner_id.as_str()
     }
 
-    /// The instance and groups of a machine this process doesn't know (left over
-    /// from a crash), found by tag. Only this runner's own: another runner's machine
-    /// isn't found, so it isn't touched (pen-test N1). The instance may have
-    /// terminated itself already.
-    async fn find_by_tag(
-        &self,
-        machine_id: &str,
-    ) -> Result<(Option<String>, Vec<String>), InfrastructureError> {
+    /// This runner's machines by tag: per machine id, its instance (if it still has
+    /// one) and its security groups. Only this runner's own: another runner's
+    /// machines aren't listed, so they're never touched (pen-test N1). The instance
+    /// may have terminated itself already, leaving only groups.
+    async fn tagged(&self) -> Result<BTreeMap<String, Tagged>, InfrastructureError> {
         let owner = self.owner();
-        let tagged = self.ec2.list_tagged(owner).await?;
-        let instance = tagged
-            .into_iter()
-            .find(|t| t.machine_id == machine_id && t.owner == owner);
-        let mut groups: BTreeSet<String> = instance
-            .as_ref()
-            .map(|t| t.security_group_ids.iter().cloned().collect())
-            .unwrap_or_default();
-        for g in self.ec2.list_tagged_groups(owner).await? {
-            if g.machine_id == machine_id && g.owner == owner {
-                groups.insert(g.group_id);
+        let mut machines: BTreeMap<String, Tagged> = BTreeMap::new();
+        for t in self.ec2.list_tagged(owner).await? {
+            if t.owner == owner {
+                let machine = machines.entry(t.machine_id).or_default();
+                machine.instance_id = Some(t.instance_id);
+                machine.group_ids.extend(t.security_group_ids);
             }
         }
-        Ok((
-            instance.map(|t| t.instance_id),
-            groups.into_iter().collect(),
-        ))
+        for g in self.ec2.list_tagged_groups(owner).await? {
+            if g.owner == owner {
+                machines
+                    .entry(g.machine_id)
+                    .or_default()
+                    .group_ids
+                    .insert(g.group_id);
+            }
+        }
+        Ok(machines)
     }
 }
 
@@ -471,9 +474,13 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             .unwrap()
             .get(machine_id)
             .map(|l| (l.instance_id.clone(), vec![l.group_id.clone()]));
+        // A machine this process doesn't know (left over from a crash): by tag.
         let (instance_id, groups) = match known {
             Some(known) => known,
-            None => self.find_by_tag(machine_id).await?,
+            None => {
+                let found = self.tagged().await?.remove(machine_id).unwrap_or_default();
+                (found.instance_id, found.group_ids.into_iter().collect())
+            }
         };
         if let Some(instance_id) = &instance_id {
             self.ec2.terminate(instance_id).await?;
@@ -490,21 +497,7 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
     /// This runner's machines with a live instance or a leftover security group, by
     /// tag (pen-test N1: never another runner's).
     async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
-        let owner = self.owner();
-        let instances = self.ec2.list_tagged(owner).await?;
-        let groups = self.ec2.list_tagged_groups(owner).await?;
-        let ids: BTreeSet<String> = instances
-            .into_iter()
-            .filter(|t| t.owner == owner)
-            .map(|t| t.machine_id)
-            .chain(
-                groups
-                    .into_iter()
-                    .filter(|g| g.owner == owner)
-                    .map(|g| g.machine_id),
-            )
-            .collect();
-        Ok(ids.into_iter().collect())
+        Ok(self.tagged().await?.into_keys().collect())
     }
 
     /// The whole machine life (overhead plus `time_limit`), so a run's real cost can
