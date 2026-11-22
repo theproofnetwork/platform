@@ -436,6 +436,26 @@
               }
             },
             "description": "unauthorized"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "method_not_allowed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "internal"
           }
         },
         "summary": "The fixed machine, the time limit and the most one run can cost"
@@ -517,6 +537,16 @@
             },
             "description": "unauthorized"
           },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "method_not_allowed"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -536,6 +566,16 @@
               }
             },
             "description": "payload_too_large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "internal"
           }
         },
         "summary": "Start a run, or return the run started earlier with the same Idempotency-Key"
@@ -583,6 +623,26 @@
               }
             },
             "description": "not_found"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "method_not_allowed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "internal"
           }
         },
         "summary": "A run's status and, once finished, its result"

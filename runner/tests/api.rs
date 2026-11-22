@@ -17,6 +17,7 @@ use proofexchange_runner::machines::{Isolation, MachineProvider, Step};
 use proofexchange_runner::schemas::published;
 use proofexchange_runner::service::{INFRASTRUCTURE_ERROR_MESSAGE, RunnerService, ServiceConfig};
 use proofexchange_runner::store::{Inserted, Store};
+use proofexchange_runner::views::ErrorCode;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -313,6 +314,25 @@ fn f003_ac13_the_openapi_description_references_the_published_shapes() {
             "{schema} missing"
         );
     }
+    // Code review R11: the error responses come from ErrorCode, under the status that
+    // always goes with each code, and the key's limit is the code's.
+    let post = &api["paths"]["/v1/runs"]["post"];
+    for (status, codes) in [
+        ("400", "invalid_job or missing_idempotency_key"),
+        ("401", "unauthorized"),
+        ("409", "idempotency_key_mismatch"),
+        ("413", "payload_too_large"),
+    ] {
+        assert_eq!(post["responses"][status]["description"], codes, "{status}");
+    }
+    assert_eq!(
+        post["parameters"][0]["schema"]["maxLength"],
+        json!(proofexchange_runner::api::MAX_KEY_LEN)
+    );
+    assert_eq!(
+        ErrorCode::PayloadTooLarge.status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
 }
 
 /// Pen-test Opus H3: a machine whose destroy failed is swept while no run is active.

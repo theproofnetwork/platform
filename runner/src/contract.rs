@@ -231,20 +231,58 @@ pub enum Verdict {
 }
 
 /// `/out/verdict.json` as the verifier must write it.
+// Its limits are checked while it is deserialized (`VerdictFileFields`), like every
+// other type here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "VerdictFileFields")]
 pub struct VerdictFile {
     pub verdict: Verdict,
     pub reason: ReasonCode,
-    #[schemars(length(max = MAX_MESSAGE_CHARS))]
     pub message: String,
-    #[schemars(schema_with = "bounded_map")]
     pub hashes: BTreeMap<String, String>,
-    #[schemars(schema_with = "bounded_map")]
     pub versions: BTreeMap<String, String>,
 }
 
-/// The schema of `hashes` and `versions`, with the limits `VerdictFile::parse` checks.
+/// `VerdictFile` as it arrives, before its checks; its schema is the published one.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VerdictFile")]
+struct VerdictFileFields {
+    verdict: Verdict,
+    reason: ReasonCode,
+    #[schemars(length(max = MAX_MESSAGE_CHARS))]
+    message: String,
+    #[schemars(schema_with = "bounded_map")]
+    hashes: BTreeMap<String, String>,
+    #[schemars(schema_with = "bounded_map")]
+    versions: BTreeMap<String, String>,
+}
+
+impl TryFrom<VerdictFileFields> for VerdictFile {
+    type Error = ContractError;
+    fn try_from(f: VerdictFileFields) -> Result<Self, Self::Error> {
+        if f.message.chars().count() > MAX_MESSAGE_CHARS {
+            return Err(ContractError::TooLarge("message"));
+        }
+        for (name, map) in [("hashes", &f.hashes), ("versions", &f.versions)] {
+            let too_long = map
+                .iter()
+                .any(|(k, v)| k.chars().count() > MAX_MAP_TEXT || v.chars().count() > MAX_MAP_TEXT);
+            if map.len() > MAX_MAP_ENTRIES || too_long {
+                return Err(ContractError::TooLarge(name));
+            }
+        }
+        Ok(VerdictFile {
+            verdict: f.verdict,
+            reason: f.reason,
+            message: f.message,
+            hashes: f.hashes,
+            versions: f.versions,
+        })
+    }
+}
+
+/// The schema of `hashes` and `versions`, with the limits `VerdictFile` checks.
 fn bounded_map(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "type": "object",
@@ -270,28 +308,15 @@ pub const MAX_MAP_ENTRIES: usize = 100;
 pub const MAX_MAP_TEXT: usize = 200;
 
 impl VerdictFile {
-    /// Parses and checks untrusted verifier output.
+    /// Parses and checks untrusted verifier output (the same as `serde_json::from_str`).
     pub fn parse(raw: &str) -> Result<Self, ContractError> {
-        let file: VerdictFile =
-            serde_json::from_str(raw).map_err(|e| ContractError::Json(e.to_string()))?;
-        if file.message.chars().count() > MAX_MESSAGE_CHARS {
-            return Err(ContractError::TooLarge("message"));
-        }
-        for (name, map) in [("hashes", &file.hashes), ("versions", &file.versions)] {
-            let too_long = map
-                .iter()
-                .any(|(k, v)| k.chars().count() > MAX_MAP_TEXT || v.chars().count() > MAX_MAP_TEXT);
-            if map.len() > MAX_MAP_ENTRIES || too_long {
-                return Err(ContractError::TooLarge(name));
-            }
-        }
-        Ok(file)
+        Ok(serde_json::from_str(raw)?)
     }
 }
 
 impl SourcesFile {
     pub fn parse(raw: &str) -> Result<Self, ContractError> {
-        serde_json::from_str(raw).map_err(|e| ContractError::Json(e.to_string()))
+        Ok(serde_json::from_str(raw)?)
     }
 }
 
@@ -303,12 +328,12 @@ pub mod runner_reasons {
     pub const TAMPERED: &str = "tampered";
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, thiserror::Error)]
 pub enum ContractError {
     #[error("invalid {field}: {value:?}")]
     Invalid { field: &'static str, value: String },
     #[error("invalid JSON: {0}")]
-    Json(String),
+    Json(#[from] serde_json::Error),
     #[error("{0} is too large")]
     TooLarge(&'static str),
 }
