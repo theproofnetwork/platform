@@ -60,12 +60,12 @@ It runs as runner id `smoke`, so it never touches another runner's machines; its
 
 The runner is one process with a SQLite file. Production uses `RUNNER_PROVIDER=aws`: each run gets its own EC2 machine, so the runner's own host needs no Docker and runs no verifier code.
 
+There's no container image for the runner yet (no `Dockerfile`). Build the binary and run it as a service; the host needs `ssh`, `ssh-keygen` and `curl` (the AWS adapter shells out to them):
+
 ```sh
-docker build -t proofexchange-runner runner
-docker run -d --name runner --restart unless-stopped \
-  -v runner-state:/var/lib/runner \
-  --env-file /etc/proofexchange/runner.env \
-  -p 127.0.0.1:8090:8090 proofexchange-runner
+cd runner && cargo build --release        # target/release/proofexchange-runner
+# e.g. as a systemd service with EnvironmentFile=/etc/proofexchange/runner.env and
+# RUNNER_DATABASE=sqlite:///var/lib/runner/runs.db, RUNNER_ADDR=127.0.0.1:8090
 ```
 
 `runner.env` lives on the host (mode 600), never in the repository:
