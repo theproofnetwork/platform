@@ -184,6 +184,8 @@ The home page's search is Postgres full-text search, as in acceptodds: a generat
   - Up to $200 for new accounts. The free plan only allows machines up to 8 GB RAM, so the account is upgraded to the paid plan, where the credits apply to `m7i.xlarge` (4 vCPU, 16 GB).
   - Billed per second.
   - Security groups can block outgoing traffic at the provider level.
+  - **Live since 2026-11-22:** region `eu-north-1`, snapshot bucket `proofexchange-snapshots-kstvm9` (versioning, Object Lock Governance 10 years, SSE-S3, TLS only), runner IAM user with only `runner/aws-iam-policy.json` (`RUNNER-ID=prod`), platform upload user with `s3:PutObject` on `snapshots/*` only. Smoke test passed against both (free-plan machine, 1 cent).
+- **OVH Public Cloud (via Nairon GmbH), considered 2026-11-22, deferred:** Tobias decided to stay on AWS for now. If it comes: an OpenStack adapter (Keystone application credential, Nova, one Neutron security group per machine, owner tags) sharing the AWS adapter's cloud-agnostic machine logic, in its own OVH project; S3-compatible Object Storage would need an endpoint override and own credentials in `snapshots.rs`. There's no IMDSv2-style protection there, so the link-local block is essential.
 - **After that:**
   - Google Cloud: $300 for 90 days, our machine size is allowed.
   - Hetzner Cloud: no free tier, but the cheapest once credits are used up.
