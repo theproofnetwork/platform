@@ -43,7 +43,7 @@ cargo clippy --all-targets -- -D warnings
 
 # locally, with Docker and trusted test verifiers only:
 RUNNER_API_KEY=<at least 32 characters> RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 \
-  RUNNER_SNAPSHOTS=dir:/path/with/snapshots cargo run   # <path>/snapshots/<sha256>.bundle
+  RUNNER_SNAPSHOTS=dir:/path/with/snapshots cargo run   # <path>/snapshots/<bundleSha256>.bundle
 ```
 
 Rust stable (installed with rustup). The test verifier is [`../verifiers/fake/`](../verifiers/fake/).
@@ -75,7 +75,7 @@ docker run -d --name runner --restart unless-stopped \
 | `RUNNER_AWS_INSTANCE` | `free-plan` (default for now) or `standard` |
 | `RUNNER_AWS_SSH_CIDR` | optional; the host's public address as `x.x.x.x/32` (default: discovered) |
 | `RUNNER_MAX_CONCURRENT_RUNS` | optional; default 4 |
-| `RUNNER_SNAPSHOTS` | `s3://<bucket>`: where the platform stores submission snapshots (`snapshots/<sha256>.bundle`, Object Lock on); the runner only reads |
+| `RUNNER_SNAPSHOTS` | `s3://<bucket>`: where the platform stores submission snapshots (`snapshots/<bundleSha256>.bundle`, named by the sha256 of the bundle file, Object Lock on); the runner only reads, and refuses bytes that don't hash to the job's `bundleSha256` |
 
 Rules:
 - **Only the platform reaches the API:** bind it to a private address (localhost, a Docker network shared with the platform, or a tailnet), never to the open internet without TLS.

@@ -277,7 +277,7 @@ async fn f003_aws_the_network_is_open_for_boot_and_closed_before_prepare() {
     let result = run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -324,7 +324,7 @@ async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
     run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -363,7 +363,7 @@ async fn f003_ac8_aws_after_a_run_the_instance_and_its_firewall_are_gone() {
     run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -381,7 +381,7 @@ async fn f003_ac5_aws_a_failed_start_cleans_up_and_is_an_infrastructure_error() 
     let error = run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -403,7 +403,7 @@ async fn f003_ac5_aws_a_machine_that_never_gets_ready_is_terminated() {
     let error = run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -423,7 +423,7 @@ async fn f003_ac5_aws_a_dropped_connection_mid_run_is_an_infrastructure_error_an
     let error = run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -444,7 +444,7 @@ async fn f003_aws_a_hiccup_after_a_step_keeps_its_result() {
     let result = run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -459,7 +459,7 @@ async fn f003_aws_the_job_goes_through_stdin_never_the_command_line() {
     run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -532,7 +532,7 @@ async fn f003_aws_a_smaller_instance_is_used_and_reported_everywhere() {
     run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await

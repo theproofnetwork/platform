@@ -66,14 +66,9 @@ fn root() -> PathBuf {
 async fn run(module: &str, options: RunOptions) -> Option<(RunResult, DockerProvider)> {
     let image = image()?;
     let provider = DockerProvider::new(root());
-    let result = run_once(
-        &job(module, image),
-        &provider,
-        &snapshots(&job(module, image)),
-        &options,
-    )
-    .await
-    .expect("no infrastructure failure");
+    let result = run_once(&job(module, image), &provider, &snapshots(), &options)
+        .await
+        .expect("no infrastructure failure");
     Some((result, provider))
 }
 
@@ -231,7 +226,16 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
         .unwrap();
     assert!(!refused.status.success());
     // With it (the platform publishes it with the evidence) it reproduces the verdict.
-    std::fs::write(dir.path().join("in/submission.bundle"), "bundle").unwrap();
+    // Nor with other bytes than the run used (pen-test round 5, F1).
+    std::fs::write(dir.path().join("in/submission.bundle"), "another bundle").unwrap();
+    let refused = Command::new("bash")
+        .args(["-c", &script])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("isn't the snapshot"));
+    std::fs::write(dir.path().join("in/submission.bundle"), common::BUNDLE).unwrap();
     let status = Command::new("bash")
         .args(["-c", &script])
         .current_dir(dir.path())

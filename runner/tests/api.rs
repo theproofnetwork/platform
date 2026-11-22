@@ -26,7 +26,7 @@ async fn app(provider: FakeProvider, max_concurrent_runs: usize) -> (Router, Fak
     let store = Store::open("sqlite::memory:").await.unwrap();
     let config = ServiceConfig {
         max_concurrent_runs,
-        snapshots: snapshots(&job("Solution", &pinned())),
+        snapshots: snapshots(),
         ..Default::default()
     };
     let service = RunnerService::new(provider.clone(), store, config).unwrap();

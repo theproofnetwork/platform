@@ -21,7 +21,8 @@ case "${1:-}" in
     fi
     module=$(sed -n 's/.*"module":"\([^"]*\)"}}$/\1/p' /in/job.json)
     if [ -d /out ] && [ "$module" != NoSources ]; then
-      # The first sha256 in job.json is the challenge's, the second the submission's.
+      # The first "sha256" in job.json is the challenge's, the second the submission's
+      # tree digest ("bundleSha256" doesn't match the pattern).
       challenge=$(grep -o '"sha256":"[0-9a-f]*"' /in/job.json | sed -n 1p | cut -d'"' -f4)
       submission=$(grep -o '"sha256":"[0-9a-f]*"' /in/job.json | sed -n 2p | cut -d'"' -f4)
       [ "$module" = Tampered ] && submission=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff

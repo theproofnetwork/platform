@@ -149,7 +149,7 @@ const CHALLENGE_HEREDOC: &str = "PROOFEXCHANGE_CHALLENGE";
 ///
 /// It writes the challenge file itself and needs the submission's snapshot (the
 /// platform publishes it with the evidence) as `in/submission.bundle`; it stops if
-/// that's missing.
+/// that's missing or isn't the bundle the run used (its `bundleSha256`).
 /// The job JSON is a single line and the heredoc delimiter is quoted, so the shell
 /// expands nothing in it; the image and the paths are validated or fixed. Both steps
 /// run without network, and with the jail permissions, like on the runner's machines.
@@ -188,6 +188,14 @@ pub fn rerun_script(job: &Job) -> String {
         "mkdir -p in work out/prepare out/check".to_owned(),
         format!(
             "[ -f in/{SUBMISSION_BUNDLE} ] || {{ echo \"put the submission's snapshot in/{SUBMISSION_BUNDLE} here first\" >&2; exit 1; }}"
+        ),
+        // The same bytes as the run (pen-test round 5, F1); shasum where there's no sha256sum (macOS).
+        format!(
+            "PXR_BUNDLE=$( (sha256sum in/{SUBMISSION_BUNDLE} 2>/dev/null || shasum -a 256 in/{SUBMISSION_BUNDLE}) | cut -d' ' -f1)"
+        ),
+        format!(
+            "[ \"$PXR_BUNDLE\" = {0} ] || {{ echo \"in/{SUBMISSION_BUNDLE} isn't the snapshot this run used (sha256 {0})\" >&2; exit 1; }}",
+            job.submission.snapshot.bundle_sha256
         ),
         format!("cat > in/job.json <<'{HEREDOC}'"),
         job.job_file_json(),

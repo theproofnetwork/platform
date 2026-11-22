@@ -16,7 +16,7 @@ fn job_json() -> Value {
             "theorem": "Challenge.main"
         },
         "submission": {
-            "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64) },
+            "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64), "bundleSha256": "4".repeat(64) },
             "module": "Solution"
         },
         "verifier": {
@@ -130,6 +130,18 @@ fn f003_contract_rejects_untrusted_input() {
         }),
         ("an uppercase sha256", |j| {
             j["submission"]["snapshot"]["sha256"] = json!("A".repeat(64))
+        }),
+        (
+            "a snapshot without the bundle's hash (pen-test round 5, F1)",
+            |j| {
+                j["submission"]["snapshot"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("bundleSha256");
+            },
+        ),
+        ("a bundle hash that isn't a sha256", |j| {
+            j["submission"]["snapshot"]["bundleSha256"] = json!("../".repeat(20))
         }),
         ("an image pinned by tag", |j| {
             j["verifier"]["image"] = json!("ghcr.io/x/verifier:latest")
