@@ -16,7 +16,7 @@ use proofexchange_runner::adapters::aws::{
 use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
 use proofexchange_runner::contract::Verdict;
 use proofexchange_runner::contract::machine::TIME_LIMIT;
-use proofexchange_runner::machines::{Isolation, MachineProvider};
+use proofexchange_runner::machines::{InfrastructureError, Isolation, MachineProvider};
 use proofexchange_runner::run::run_once;
 use proofexchange_runner::service::{RunnerService, ServiceConfig};
 use proofexchange_runner::store::Store;
@@ -65,7 +65,7 @@ impl Ec2Api for FakeEc2 {
         machine_id: &str,
         owner: &str,
         _vpc: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, InfrastructureError> {
         assert_eq!(owner, RUNNER);
         let mut s = self.state.lock().unwrap();
         // Group names are unique per VPC on AWS.
@@ -82,22 +82,22 @@ impl Ec2Api for FakeEc2 {
         self.note(format!("create_group {machine_id}"));
         Ok(g)
     }
-    async fn allow_ssh_from(&self, group: &str, cidr: &str) -> Result<(), String> {
+    async fn allow_ssh_from(&self, group: &str, cidr: &str) -> Result<(), InfrastructureError> {
         self.note(format!("ssh_in {group} {cidr}"));
         Ok(())
     }
-    async fn close_egress(&self, group: &str) -> Result<(), String> {
+    async fn close_egress(&self, group: &str) -> Result<(), InfrastructureError> {
         self.note(format!("close_egress {group}"));
         Ok(())
     }
-    async fn delete_security_group(&self, group: &str) -> Result<(), String> {
+    async fn delete_security_group(&self, group: &str) -> Result<(), InfrastructureError> {
         self.state.lock().unwrap().groups.retain(|g| g != group);
         self.note(format!("delete_group {group}"));
         Ok(())
     }
-    async fn run_instance(&self, spec: &InstanceSpec) -> Result<String, String> {
+    async fn run_instance(&self, spec: &InstanceSpec) -> Result<String, InfrastructureError> {
         if self.fail_run_instance {
-            return Err("InsufficientInstanceCapacity".into());
+            return Err(InfrastructureError("InsufficientInstanceCapacity".into()));
         }
         assert_eq!(spec.owner, RUNNER);
         let mut s = self.state.lock().unwrap();
@@ -115,19 +115,22 @@ impl Ec2Api for FakeEc2 {
         self.note(format!("run_instance {id}"));
         Ok(id)
     }
-    async fn wait_running(&self, _id: &str) -> Result<String, String> {
+    async fn wait_running(&self, _id: &str) -> Result<String, InfrastructureError> {
         Ok("203.0.113.7".into())
     }
-    async fn terminate(&self, id: &str) -> Result<(), String> {
+    async fn terminate(&self, id: &str) -> Result<(), InfrastructureError> {
         self.state.lock().unwrap().instances.remove(id);
         self.note(format!("terminate {id}"));
         Ok(())
     }
-    async fn wait_terminated(&self, _id: &str) -> Result<(), String> {
+    async fn wait_terminated(&self, _id: &str) -> Result<(), InfrastructureError> {
         Ok(())
     }
     /// Like EC2's tag filter: only resources whose owner tag is `owner`.
-    async fn list_tagged_groups(&self, owner: &str) -> Result<Vec<TaggedGroup>, String> {
+    async fn list_tagged_groups(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<TaggedGroup>, InfrastructureError> {
         let s = self.state.lock().unwrap();
         Ok(s.groups
             .iter()
@@ -139,7 +142,7 @@ impl Ec2Api for FakeEc2 {
             .filter(|g| g.owner == owner)
             .collect())
     }
-    async fn list_tagged(&self, owner: &str) -> Result<Vec<TaggedInstance>, String> {
+    async fn list_tagged(&self, owner: &str) -> Result<Vec<TaggedInstance>, InfrastructureError> {
         let s = self.state.lock().unwrap();
         Ok(s.instances
             .iter()
@@ -191,13 +194,13 @@ impl RemoteShell for FakeShell {
         command: &str,
         stdin: Option<&[u8]>,
         _timeout: Option<Duration>,
-    ) -> Result<ShellResult, String> {
+    ) -> Result<ShellResult, InfrastructureError> {
         self.log.lock().unwrap().push(format!("sh {command}"));
         if self
             .drop_connection_on
             .is_some_and(|word| command.contains(word))
         {
-            return Err("ssh: connection reset".into());
+            return Err(InfrastructureError("ssh: connection reset".into()));
         }
         if command.starts_with("cloud-init") {
             return Ok(ShellResult {
@@ -262,7 +265,7 @@ impl RemoteShell for FakeShell {
         Ok(ok(""))
     }
 
-    async fn new_key(&self, dir: &Path) -> Result<(PathBuf, String), String> {
+    async fn new_key(&self, dir: &Path) -> Result<(PathBuf, String), InfrastructureError> {
         Ok((
             dir.join("id_ed25519"),
             "ssh-ed25519 AAAATEST proofexchange-runner".into(),

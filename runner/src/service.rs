@@ -44,6 +44,10 @@ pub const INFRASTRUCTURE_ERROR_MESSAGE: &str = "The run failed on the runner's s
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
+    #[error(
+        "provider {0:?} doesn't isolate runs in their own VM; it may only run trusted test verifiers (allow_unisolated)"
+    )]
+    Unisolated(&'static str),
     #[error("the idempotency key was already used for a different job")]
     IdempotencyKeyMismatch,
     #[error(transparent)]
@@ -59,12 +63,13 @@ pub struct RunnerService<P: MachineProvider> {
 }
 
 impl<P: MachineProvider + 'static> RunnerService<P> {
-    pub fn new(provider: P, store: Store, mut config: ServiceConfig) -> Result<Arc<Self>, String> {
+    pub fn new(
+        provider: P,
+        store: Store,
+        mut config: ServiceConfig,
+    ) -> Result<Arc<Self>, ServiceError> {
         if provider.isolation() != Isolation::Vm && !config.allow_unisolated {
-            return Err(format!(
-                "provider {:?} doesn't isolate runs in their own VM; it may only run trusted test verifiers (allow_unisolated)",
-                provider.name()
-            ));
+            return Err(ServiceError::Unisolated(provider.name()));
         }
         // At least one run at a time; everything below uses the clamped value.
         config.max_concurrent_runs = config.max_concurrent_runs.max(1);

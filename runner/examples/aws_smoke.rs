@@ -44,7 +44,9 @@ async fn smoke() -> Result<(), String> {
     let my_ip = own_public_ip().await?;
     // Its own runner id: the smoke test never lists or destroys another runner's
     // machines in the same account (pen-test N1).
-    let mut config = discover_config(&ec2, format!("{my_ip}/32"), RunnerId::new("smoke")?).await?;
+    let mut config = discover_config(&ec2, format!("{my_ip}/32"), RunnerId::new("smoke")?)
+        .await
+        .map_err(|e| e.0)?;
     eprintln!(
         "vpc {}, subnet {}, ami {}, ssh from {}",
         config.vpc_id, config.subnet_id, config.image_id, config.ssh_ingress_cidr
