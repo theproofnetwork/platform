@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use tokio::sync::{Notify, Semaphore};
 
-use crate::contract::Job;
+use crate::contract::{Job, machine};
 use crate::machines::{Isolation, MachineProvider, millis};
-use crate::run::{RunOptions, run_once};
+use crate::run::run_once;
 use crate::snapshots::SnapshotStore;
 use crate::store::{Inserted, RunRecord, RunStatus, Store, StoreError};
 use crate::views::{InfrastructureErrorView, LimitsView, RunOutcome, RunView};
@@ -17,7 +17,8 @@ use crate::views::{InfrastructureErrorView, LimitsView, RunOutcome, RunView};
 #[derive(Clone, Debug)]
 pub struct ServiceConfig {
     pub max_concurrent_runs: usize,
-    pub run: RunOptions,
+    /// Both steps of a run together (F-003's six hours).
+    pub time_limit: Duration,
     /// Allows a provider without VM isolation. Only for development with trusted test verifiers.
     pub allow_unisolated: bool,
     /// How often leftover machines are swept while no run is active (pen-test Opus H3).
@@ -30,7 +31,7 @@ impl Default for ServiceConfig {
     fn default() -> Self {
         Self {
             max_concurrent_runs: 4,
-            run: RunOptions::default(),
+            time_limit: machine::TIME_LIMIT,
             allow_unisolated: false,
             sweep_interval: Duration::from_secs(10 * 60),
             snapshots: SnapshotStore::memory(),
@@ -103,8 +104,8 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
             vcpus: size.vcpus,
             memory_gb: size.memory_gb,
             disk_gb: size.disk_gb,
-            time_limit_ms: millis(self.config.run.time_limit),
-            max_cost_cents: self.provider.max_cost_cents(self.config.run.time_limit),
+            time_limit_ms: millis(self.config.time_limit),
+            max_cost_cents: self.provider.max_cost_cents(self.config.time_limit),
             max_concurrent_runs: self.config.max_concurrent_runs,
         }
     }
@@ -112,7 +113,7 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
     /// Cleans up after a restart, then starts the dispatcher in the background.
     pub async fn start(self: &Arc<Self>) -> Result<(), StoreError> {
         // Their machines ran for an unknown time: count the most they can have cost.
-        let max_cost = self.provider.max_cost_cents(self.config.run.time_limit);
+        let max_cost = self.provider.max_cost_cents(self.config.time_limit);
         let interrupted = self.store.fail_interrupted(max_cost).await?;
         if interrupted > 0 {
             eprintln!("runner: {interrupted} interrupted run(s) ended as infrastructure errors");
@@ -184,7 +185,7 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
             &record.job,
             &self.provider,
             &self.config.snapshots,
-            &self.config.run,
+            self.config.time_limit,
         )
         .await
         {

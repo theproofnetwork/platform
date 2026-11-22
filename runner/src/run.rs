@@ -6,11 +6,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::contract::{
-    CHALLENGE_BUNDLE, JOB_FILE, Job, SUBMISSION_BUNDLE, SourcesFile, Verdict, VerdictFile, machine,
-    runner_reasons,
-};
-use crate::machines::{InfrastructureError, Machine, MachineProvider, Step, StepResult};
+use crate::contract::{Job, SourcesFile, Verdict, VerdictFile, runner_reasons};
+use crate::machines::{InfrastructureError, Input, Machine, MachineProvider, Step, StepResult};
 use crate::snapshots::SnapshotStore;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,19 +23,6 @@ pub struct RunResult {
     pub cost_cents: u64,
     /// Set when the machine couldn't be destroyed; the sweeper removes it later.
     pub destroy_error: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub struct RunOptions {
-    pub time_limit: Duration,
-}
-
-impl Default for RunOptions {
-    fn default() -> Self {
-        Self {
-            time_limit: machine::TIME_LIMIT,
-        }
-    }
 }
 
 /// What a run ended with, before machine id, logs and cost are attached.
@@ -81,7 +65,7 @@ pub async fn run_once<P: MachineProvider>(
     job: &Job,
     provider: &P,
     snapshots: &SnapshotStore,
-    options: &RunOptions,
+    time_limit: Duration,
 ) -> Result<RunResult, RunError> {
     let no_machine = |error| RunError {
         error,
@@ -98,23 +82,23 @@ pub async fn run_once<P: MachineProvider>(
         .await
         .map_err(no_machine)?;
     let inputs = [
-        (JOB_FILE, job.job_file_json().into_bytes()),
-        (CHALLENGE_BUNDLE, challenge),
-        (SUBMISSION_BUNDLE, submission),
+        (Input::Job, job.job_file_json().into_bytes()),
+        (Input::Challenge, challenge),
+        (Input::Submission, submission),
     ];
     let started = Instant::now();
     let mut machine = provider.create().await.map_err(no_machine)?;
     let machine_id = machine.id().to_owned();
 
     let steps = async {
-        for (name, content) in &inputs {
-            machine.put_input(name, content).await?;
+        for (input, content) in &inputs {
+            machine.put_input(*input, content).await?;
         }
         machine.ready(&job.verifier.image).await?;
         // One time limit for both steps, from when `prepare` starts. Everything
         // around them is bounded by the provider and counted in its
         // `max_cost_cents` (pen-test Opus M2).
-        run_steps(job, &mut machine, options, Instant::now()).await
+        run_steps(job, &mut machine, time_limit, Instant::now()).await
     }
     .await;
     let logs = match &steps {
@@ -132,7 +116,7 @@ pub async fn run_once<P: MachineProvider>(
     // steps, and a slow teardown *wait* bills nothing past termination.
     let cost_cents = provider
         .cost_cents(duration)
-        .min(provider.max_cost_cents(options.time_limit));
+        .min(provider.max_cost_cents(time_limit));
     let outcome = steps.map_err(|error| RunError { error, cost_cents })?;
     Ok(RunResult {
         machine_id,
@@ -151,14 +135,12 @@ pub async fn run_once<P: MachineProvider>(
 async fn run_steps<M: Machine>(
     job: &Job,
     machine: &mut M,
-    options: &RunOptions,
+    time_limit: Duration,
     prepare_started: Instant,
 ) -> Result<Outcome, InfrastructureError> {
     let image = &job.verifier.image;
 
-    let prepared = machine
-        .run_step(Step::Prepare, image, options.time_limit)
-        .await?;
+    let prepared = machine.run_step(Step::Prepare, image, time_limit).await?;
     if let Some(problem) = limit_or_crash(&prepared, Step::Prepare) {
         return Ok(problem);
     }
@@ -203,8 +185,7 @@ async fn run_steps<M: Machine>(
         }
     }
 
-    let Some(remaining) = options
-        .time_limit
+    let Some(remaining) = time_limit
         .checked_sub(prepare_started.elapsed())
         .filter(|d| !d.is_zero())
     else {

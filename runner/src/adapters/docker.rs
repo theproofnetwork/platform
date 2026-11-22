@@ -4,11 +4,10 @@
 //! test verifiers; real submissions need a VM adapter (AWS). Release builds refuse
 //! it (main.rs).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
@@ -19,8 +18,7 @@ use crate::docker_commands::{
     ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
 };
 use crate::machines::{
-    InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
-    cents_for, check_input_name,
+    InfrastructureError, Input, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
 };
 use crate::output::{self, MAX_FILE_BYTES, MAX_LOG_FILE_BYTES, READ_TIMEOUT};
 
@@ -28,31 +26,16 @@ use crate::output::{self, MAX_FILE_BYTES, MAX_LOG_FILE_BYTES, READ_TIMEOUT};
 // can find what an earlier one left behind (pen-test Opus H3).
 use crate::machines::MACHINE_PREFIX as PREFIX;
 
-#[derive(Clone)]
+const DOCKER: &str = "docker";
+
 pub struct DockerProvider {
     root: PathBuf,
-    docker: String,
-    cents_per_hour: u64,
-    memory_gb: Option<u32>,
-    machines: Arc<Mutex<HashMap<String, tempfile::TempDir>>>,
 }
 
 impl DockerProvider {
     /// Machine folders go below `root` (e.g. the OS temp folder).
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self {
-            root: root.into(),
-            docker: "docker".into(),
-            cents_per_hour: 0,
-            memory_gb: None,
-            machines: Arc::default(),
-        }
-    }
-
-    /// A lower memory limit, for tests only.
-    pub fn with_memory_gb(mut self, gb: u32) -> Self {
-        self.memory_gb = Some(gb);
-        self
+        Self { root: root.into() }
     }
 }
 
@@ -71,34 +54,30 @@ impl MachineProvider for DockerProvider {
         let infra = |e: std::io::Error| {
             InfrastructureError(format!("could not prepare a local machine folder: {e}"))
         };
+        // Kept: `destroy` removes it, also for machines of earlier processes.
         let dir = tempfile::Builder::new()
             .prefix(PREFIX)
             .tempdir_in(&self.root)
-            .map_err(infra)?;
+            .map_err(infra)?
+            .keep();
         for sub in ["in", "work"] {
-            std::fs::create_dir_all(dir.path().join(sub)).map_err(infra)?;
+            std::fs::create_dir_all(dir.join(sub)).map_err(infra)?;
         }
         for step in [Step::Prepare, Step::Check] {
-            std::fs::create_dir_all(dir.path().join(output::out_dir(step)).join("logs"))
-                .map_err(infra)?;
+            std::fs::create_dir_all(dir.join(output::out_dir(step)).join("logs")).map_err(infra)?;
         }
-        let meta = std::fs::metadata(dir.path()).map_err(infra)?;
+        let meta = std::fs::metadata(&dir).map_err(infra)?;
         let id = dir
-            .path()
             .file_name()
             .expect("temp dirs have names")
             .to_string_lossy()
             .into_owned();
-        let machine = DockerMachine {
-            id: id.clone(),
-            dir: dir.path().to_owned(),
-            docker: self.docker.clone(),
+        Ok(DockerMachine {
+            id,
+            dir,
             user: format!("{}:{}", meta.uid(), meta.gid()),
-            memory_gb: self.memory_gb,
             runner_logs: BTreeMap::new(),
-        };
-        self.machines.lock().unwrap().insert(id, dir);
-        Ok(machine)
+        })
     }
 
     /// Works for machines of earlier processes too: they're found by name. The id is
@@ -111,7 +90,7 @@ impl MachineProvider for DockerProvider {
         }
         for step in [Step::Prepare, Step::Check] {
             let name = format!("{machine_id}-{}", step.as_str());
-            let removed = run(&self.docker, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
+            let removed = run(DOCKER, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
             if removed.exit_code != Some(0) && !removed.output.contains("No such container") {
                 return Err(InfrastructureError(format!(
                     "could not remove container {name}: {}",
@@ -126,10 +105,6 @@ impl MachineProvider for DockerProvider {
             return Err(InfrastructureError(format!(
                 "could not remove {machine_id}: {e}"
             )));
-        }
-        if let Some(tmp) = self.machines.lock().unwrap().remove(machine_id) {
-            // Already removed above; don't let the TempDir try again.
-            let _ = tmp.keep();
         }
         Ok(())
     }
@@ -156,21 +131,20 @@ impl MachineProvider for DockerProvider {
         Ok(ids.into_iter().collect())
     }
 
-    fn max_cost_cents(&self, time_limit: Duration) -> u64 {
-        cents_for(self.cents_per_hour, time_limit)
+    /// Local machines cost nothing.
+    fn max_cost_cents(&self, _time_limit: Duration) -> u64 {
+        0
     }
 
-    fn cost_cents(&self, duration: Duration) -> u64 {
-        self.max_cost_cents(duration)
+    fn cost_cents(&self, _duration: Duration) -> u64 {
+        0
     }
 }
 
 pub struct DockerMachine {
     id: String,
     dir: PathBuf,
-    docker: String,
     user: String,
-    memory_gb: Option<u32>,
     runner_logs: BTreeMap<String, String>,
 }
 
@@ -179,8 +153,8 @@ impl Machine for DockerMachine {
         &self.id
     }
 
-    async fn put_input(&mut self, name: &str, content: &[u8]) -> Result<(), InfrastructureError> {
-        check_input_name(name)?;
+    async fn put_input(&mut self, input: Input, content: &[u8]) -> Result<(), InfrastructureError> {
+        let name = input.file_name();
         tokio::fs::write(self.dir.join("in").join(name), content)
             .await
             .map_err(|e| InfrastructureError(format!("could not write {name}: {e}")))
@@ -211,23 +185,23 @@ impl Machine for DockerMachine {
         let options = DockerRunOptions {
             container_name: Some(&name),
             user: Some(&self.user),
-            memory_gb: self.memory_gb,
             // At most what this machine has: Docker refuses more (development only).
             vcpus: Some(host_vcpus()),
             remove: false,
+            memory_gb: None,
             // Shares the host kernel: never weaken the container here (see JAIL_PERMISSIONS).
             jail_permissions: false,
         };
         let args = docker_run_args(step, image.as_str(), &dirs, &options);
 
         let result = run(
-            &self.docker,
+            DOCKER,
             &args.iter().map(String::as_str).collect::<Vec<_>>(),
             timeout,
         )
         .await;
         if result.timed_out {
-            let _ = run(&self.docker, &["kill", &name], DOCKER_TIMEOUT).await;
+            let _ = run(DOCKER, &["kill", &name], DOCKER_TIMEOUT).await;
         }
         self.runner_logs.insert(
             format!("runner/{}.log", step.as_str()),
@@ -239,12 +213,12 @@ impl Machine for DockerMachine {
             )));
         }
         let inspect = run(
-            &self.docker,
+            DOCKER,
             &["inspect", "--format", INSPECT_FORMAT, &name],
             DOCKER_TIMEOUT,
         )
         .await;
-        let _ = run(&self.docker, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
+        let _ = run(DOCKER, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
         let state = ContainerState::from_inspect(inspect.exit_code == Some(0), &inspect.output);
         // Docker's own failures (exit 125 before the container started) are ours; a
         // verifier that exits 125 itself is the verifier's (pen-test Opus M3).

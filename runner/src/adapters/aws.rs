@@ -24,8 +24,8 @@ use crate::docker_commands::{
     ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
 };
 use crate::machines::{
-    InfrastructureError, Isolation, MACHINE_PREFIX, Machine, MachineProvider, MachineSize, Step,
-    StepOutput, StepResult, cents_for, check_input_name,
+    InfrastructureError, Input, Isolation, MACHINE_PREFIX, Machine, MachineProvider, MachineSize,
+    Step, StepOutput, StepResult, cents_for,
 };
 use crate::output::{self, MAX_FILE_BYTES, READ_TIMEOUT};
 
@@ -67,7 +67,6 @@ impl RunnerId {
 pub const WAIT_RUNNING_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Putting the inputs (job, challenge, submission snapshot) on the machine.
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const INPUTS: u32 = 3;
 /// Pulling the verifier image, in `ready`, before the time limit starts.
 const PULL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Reading results, terminating the instance and deleting its group.
@@ -251,20 +250,8 @@ pub struct AwsProvider<E: Ec2Api, S: RemoteShell> {
     ec2: Arc<E>,
     shell: Arc<S>,
     config: AwsConfig,
-    keys: Arc<tempfile::TempDir>,
-    live: Arc<Mutex<HashMap<String, Live>>>,
-}
-
-impl<E: Ec2Api, S: RemoteShell> Clone for AwsProvider<E, S> {
-    fn clone(&self) -> Self {
-        Self {
-            ec2: Arc::clone(&self.ec2),
-            shell: Arc::clone(&self.shell),
-            config: self.config.clone(),
-            keys: Arc::clone(&self.keys),
-            live: Arc::clone(&self.live),
-        }
-    }
+    keys: tempfile::TempDir,
+    live: Mutex<HashMap<String, Live>>,
 }
 
 impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
@@ -273,8 +260,8 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
             ec2: Arc::new(ec2),
             shell: Arc::new(shell),
             config,
-            keys: Arc::new(tempfile::tempdir()?),
-            live: Arc::default(),
+            keys: tempfile::tempdir()?,
+            live: Mutex::default(),
         })
     }
 
@@ -283,7 +270,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
     fn overhead(&self) -> Duration {
         WAIT_RUNNING_TIMEOUT
             + self.config.boot_timeout
-            + INPUT_TIMEOUT * INPUTS
+            + INPUT_TIMEOUT * Input::ALL.len() as u32
             + PULL_TIMEOUT
             + TEARDOWN_ALLOWANCE
     }
@@ -644,8 +631,8 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
         &self.id
     }
 
-    async fn put_input(&mut self, name: &str, content: &[u8]) -> Result<(), InfrastructureError> {
-        check_input_name(name)?;
+    async fn put_input(&mut self, input: Input, content: &[u8]) -> Result<(), InfrastructureError> {
+        let name = input.file_name();
         let command = format!(
             "mkdir -p {0} && cat > {0}/{1}",
             shell_quote(&self.dir("in")),

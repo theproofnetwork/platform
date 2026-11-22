@@ -15,8 +15,9 @@ use proofexchange_runner::adapters::aws::{
 };
 use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
 use proofexchange_runner::contract::Verdict;
+use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::machines::{Isolation, MachineProvider};
-use proofexchange_runner::run::{RunOptions, run_once};
+use proofexchange_runner::run::run_once;
 use proofexchange_runner::service::{RunnerService, ServiceConfig};
 use proofexchange_runner::store::Store;
 
@@ -294,7 +295,7 @@ async fn f003_aws_the_network_is_open_for_boot_and_closed_before_prepare() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap();
@@ -341,7 +342,7 @@ async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap();
@@ -380,7 +381,7 @@ async fn f003_ac8_aws_after_a_run_the_instance_and_its_firewall_are_gone() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap();
@@ -398,7 +399,7 @@ async fn f003_ac5_aws_a_failed_start_cleans_up_and_is_an_infrastructure_error() 
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap_err();
@@ -420,7 +421,7 @@ async fn f003_ac5_aws_a_machine_that_never_gets_ready_is_terminated() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap_err();
@@ -440,7 +441,7 @@ async fn f003_ac5_aws_a_dropped_connection_mid_run_is_an_infrastructure_error_an
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap_err();
@@ -461,7 +462,7 @@ async fn f003_aws_a_hiccup_after_a_step_keeps_its_result() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap();
@@ -476,7 +477,7 @@ async fn f003_aws_the_job_goes_through_stdin_never_the_command_line() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap();
@@ -549,7 +550,7 @@ async fn f003_aws_a_smaller_instance_is_used_and_reported_everywhere() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap();
