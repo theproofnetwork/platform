@@ -2,30 +2,28 @@
 
 mod common;
 
-use common::{job, pinned, snapshots, verdict};
+use std::time::Duration;
+
+use common::{job, passing, pinned, run_default, snapshots, verdict};
 use proofexchange_runner::adapters::fake::{FakeBehavior, FakeProvider};
-use proofexchange_runner::contract::{Verdict, VerdictFile};
+use proofexchange_runner::contract::Verdict;
+use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::machines::{MachineProvider, Step};
-use proofexchange_runner::run::{RunOptions, RunResult, run_once};
-use proofexchange_runner::snapshots::SnapshotStore;
+use proofexchange_runner::run::{RunResult, run_once};
+use proofexchange_runner::snapshots::{self, SnapshotStore};
 use proptest::prelude::*;
 
 async fn run(behavior: FakeBehavior) -> (RunResult, FakeProvider) {
     let provider = FakeProvider::always(behavior);
-    let result = run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(&job("Solution", &pinned())),
-        &RunOptions::default(),
-    )
-    .await
-    .expect("no infrastructure failure");
+    let result = run_default(&provider)
+        .await
+        .expect("no infrastructure failure");
     (result, provider)
 }
 
 fn assert_outcome(result: &RunResult, verdict: Verdict, reason: &str) {
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (verdict, reason),
         "{result:?}"
     );
@@ -96,30 +94,16 @@ async fn f003_ac11_the_machine_no_longer_exists_after_any_run() {
 #[tokio::test]
 async fn f003_ac11_the_machine_is_destroyed_even_when_the_connection_drops() {
     let provider = FakeProvider::always(FakeBehavior::Infrastructure(Some(Step::Check)));
-    let error = run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(&job("Solution", &pinned())),
-        &RunOptions::default(),
-    )
-    .await
-    .unwrap_err();
+    let error = run_default(&provider).await.unwrap_err();
     assert!(error.error.0.contains("connection"));
     assert!(provider.list_machines().await.unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn f003_ac11_a_failed_destroy_is_reported_not_hidden() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let provider = passing();
     provider.fail_destroy("fake-0");
-    let result = run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(&job("Solution", &pinned())),
-        &RunOptions::default(),
-    )
-    .await
-    .unwrap();
+    let result = run_default(&provider).await.unwrap();
     assert_outcome(&result, Verdict::Passed, "ok");
     assert!(result.destroy_error.is_some());
     assert_eq!(
@@ -150,16 +134,12 @@ async fn f003_ac12_broken_verifiers_give_verifier_error() {
 
 #[tokio::test]
 async fn f003_the_result_reports_logs_and_cost() {
-    let (result, _) = run(FakeBehavior::Verdict(verdict(
-        Verdict::Rejected,
-        "statement_mismatch",
-    )))
-    .await;
+    // Each step takes 10 ms on a 20-cent-per-hour machine: billed up to the next cent.
+    let provider = passing().with_step_delay(Duration::from_millis(10));
+    let result = run_default(&provider).await.unwrap();
     assert!(result.logs.contains_key("runner/check.log"));
-    assert_eq!(
-        result.cost_cents,
-        FakeProvider::always(FakeBehavior::Tampered).cost_cents(result.duration)
-    );
+    assert!(result.duration >= Duration::from_millis(20), "{result:?}");
+    assert_eq!(result.cost_cents, 1);
 }
 
 proptest! {
@@ -168,15 +148,8 @@ proptest! {
     fn f003_ac12_a_broken_verifier_never_yields_rejected(raw in proptest::option::of("\\PC{0,120}"), code in 1i32..=255) {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (result, _) = rt.block_on(run(FakeBehavior::Raw { verdict_json: raw, exit_code: Some(code) }));
-        prop_assert_ne!(result.verdict, Verdict::Rejected);
+        prop_assert_ne!(result.outcome.verdict, Verdict::Rejected);
     }
-}
-
-#[test]
-fn f003_verdict_file_serializes_back_to_the_contract() {
-    let v = verdict(Verdict::CouldntFinish, "kernel_unsupported");
-    let json = serde_json::to_string(&v).unwrap();
-    assert_eq!(VerdictFile::parse(&json).unwrap(), v);
 }
 
 /// The verdict's own hashes, where reported, must match what prepare reported.
@@ -193,7 +166,7 @@ async fn f003_a_verdict_about_other_sources_counts_as_tampered() {
     assert_outcome(&result, Verdict::CouldntFinish, "tampered");
 }
 
-/// The job, the challenge file and the submission's snapshot reach the machine's /in,
+/// The job and the challenge's and the submission's snapshots reach the machine's /in,
 /// under fixed names, before prepare runs.
 #[tokio::test]
 async fn f003_the_inputs_are_put_on_the_machine_before_prepare() {
@@ -201,30 +174,70 @@ async fn f003_the_inputs_are_put_on_the_machine_before_prepare() {
     assert_outcome(&result, Verdict::Passed, "ok");
     let inputs = provider.inputs();
     let names: Vec<&str> = inputs.iter().map(|(_, name, _)| name.as_str()).collect();
-    assert_eq!(names, ["job.json", "Challenge.lean", "submission.bundle"]);
+    assert_eq!(names, ["job.json", "challenge.bundle", "submission.bundle"]);
     let job = job("Solution", &pinned());
     assert_eq!(inputs[0].2, job.job_file_json().as_bytes());
-    assert_eq!(inputs[1].2, common::CHALLENGE.as_bytes());
-    assert_eq!(inputs[2].2, b"submission bundle");
+    assert_eq!(inputs[1].2, common::CHALLENGE_BUNDLE);
+    assert_eq!(inputs[2].2, common::SUBMISSION_BUNDLE);
     assert!(inputs.iter().all(|(m, _, _)| *m == result.machine_id));
 }
 
-/// A submission snapshot that isn't in the store fails the run before any machine exists.
+/// A challenge or submission snapshot that isn't in the store fails the run before any
+/// machine exists.
 #[tokio::test]
 async fn f003_a_missing_snapshot_fails_before_a_machine_is_created() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
     let job = job("Solution", &pinned());
-    let empty = SnapshotStore::memory();
-    let error = run_once(&job, &provider, &empty, &RunOptions::default())
-        .await
-        .unwrap_err();
+    for (present, missing) in [
+        (common::SUBMISSION_BUNDLE, &job.challenge.snapshot),
+        (common::CHALLENGE_BUNDLE, &job.submission.snapshot),
+    ] {
+        let provider = passing();
+        let store = SnapshotStore::memory();
+        store.insert(present.to_vec());
+        let error = run_once(&job, &provider, &store, TIME_LIMIT)
+            .await
+            .unwrap_err();
+        assert!(
+            error.error.0.contains(missing.bundle_sha256.as_str()),
+            "{error}"
+        );
+        assert!(provider.created().is_empty());
+        assert_eq!(error.cost_cents, 0, "no machine, no cost");
+    }
+}
+
+/// Pen-test round 5, F1: other bytes stored under the job's bundle name (an overwrite,
+/// a new S3 version) are refused before a machine starts, so every run of a job sees
+/// the same bundle.
+#[tokio::test]
+async fn f003_snapshot_bytes_that_dont_match_the_job_are_refused_before_a_machine_starts() {
+    let job = job("Solution", &pinned());
+    for swapped in [&job.challenge.snapshot, &job.submission.snapshot] {
+        let provider = passing();
+        let store = snapshots();
+        let SnapshotStore::Memory(map) = &store else {
+            unreachable!()
+        };
+        map.lock().unwrap().insert(
+            snapshots::key(&swapped.bundle_sha256),
+            b"another bundle".to_vec(),
+        );
+        let error = run_once(&job, &provider, &store, TIME_LIMIT)
+            .await
+            .unwrap_err();
+        assert!(error.error.0.contains("hash"), "{error}");
+        assert!(provider.created().is_empty());
+        assert_eq!(error.cost_cents, 0, "no machine, no cost");
+    }
+}
+
+/// Code review R5: logs that can't be read leave a note instead of an empty map.
+#[tokio::test]
+async fn f003_logs_that_cant_be_read_leave_a_note() {
+    let (result, _) = run(FakeBehavior::LogsUnreadable).await;
     assert!(
-        error
-            .error
-            .0
-            .contains(job.submission.snapshot.sha256.as_str()),
-        "{error}"
+        result.logs["runner/output.log"].contains("can't be read"),
+        "{:?}",
+        result.logs
     );
-    assert!(provider.created().is_empty());
-    assert_eq!(error.cost_cents, 0, "no machine, no cost");
 }

@@ -8,13 +8,14 @@ use proofexchange_runner::docker_commands::{
 };
 use proofexchange_runner::machines::Step;
 
+const DIRS: StepDirs<'static> = StepDirs {
+    in_dir: "/in",
+    work_dir: "/work",
+    out_dir: "/out",
+};
+
 fn args(step: Step) -> Vec<String> {
-    let dirs = StepDirs {
-        in_dir: "/in",
-        work_dir: "/work",
-        out_dir: "/out",
-    };
-    docker_run_args(step, "img@sha256:0", &dirs, &DockerRunOptions::default())
+    docker_run_args(step, "img@sha256:0", &DIRS, &DockerRunOptions::default())
 }
 
 fn value_after(args: &[String], flag: &str) -> Option<String> {
@@ -69,16 +70,11 @@ fn f003_both_steps_run_without_network_and_check_reads_work_read_only() {
 fn f003_jail_permissions_only_when_asked_for() {
     for step in [Step::Prepare, Step::Check] {
         assert!(!args(step).contains(&"SYS_ADMIN".to_owned()), "{step:?}");
-        let dirs = StepDirs {
-            in_dir: "/in",
-            work_dir: "/work",
-            out_dir: "/out",
-        };
         let options = DockerRunOptions {
             jail_permissions: true,
             ..Default::default()
         };
-        let granted = docker_run_args(step, "img@sha256:0", &dirs, &options);
+        let granted = docker_run_args(step, "img@sha256:0", &DIRS, &options);
         let joined = granted.join(" ");
         assert!(joined.contains(&JAIL_PERMISSIONS.join(" ")), "{joined}");
         // Never more than that: no --privileged, and check keeps having no network.
@@ -102,17 +98,12 @@ fn f003_smaller_limits_only_when_set() {
         value_after(&args(Step::Check), "--cpus"),
         Some(machine::VCPUS.to_string())
     );
-    let dirs = StepDirs {
-        in_dir: "/in",
-        work_dir: "/work",
-        out_dir: "/out",
-    };
     let options = DockerRunOptions {
         vcpus: Some(2),
         memory_gb: Some(7),
         ..Default::default()
     };
-    let small = docker_run_args(Step::Check, "img@sha256:0", &dirs, &options);
+    let small = docker_run_args(Step::Check, "img@sha256:0", &DIRS, &options);
     assert_eq!(value_after(&small, "--cpus"), Some("2".into()));
     assert_eq!(value_after(&small, "--memory"), Some("7g".into()));
 }

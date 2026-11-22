@@ -20,7 +20,12 @@
   "properties": {
     "hashes": {
       "additionalProperties": {
+        "maxLength": 200,
         "type": "string"
+      },
+      "maxProperties": 100,
+      "propertyNames": {
+        "maxLength": 200
       },
       "type": "object"
     },
@@ -36,7 +41,12 @@
     },
     "versions": {
       "additionalProperties": {
+        "maxLength": 200,
         "type": "string"
+      },
+      "maxProperties": 100,
+      "propertyNames": {
+        "maxLength": 200
       },
       "type": "object"
     }

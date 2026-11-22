@@ -12,10 +12,11 @@ use std::time::Duration;
 use common::{job, snapshots};
 use proofexchange_runner::adapters::docker::DockerProvider;
 use proofexchange_runner::contract::Verdict;
+use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::docker_commands::rerun_script;
 use proofexchange_runner::machines::{Machine, MachineProvider};
 use proofexchange_runner::output;
-use proofexchange_runner::run::{RunOptions, RunResult, run_once};
+use proofexchange_runner::run::{RunResult, run_once};
 
 /// Builds the test verifier once and returns its local image id, or None without Docker.
 fn image() -> Option<&'static str> {
@@ -63,32 +64,27 @@ fn root() -> PathBuf {
     dir
 }
 
-async fn run(module: &str, options: RunOptions) -> Option<(RunResult, DockerProvider)> {
+async fn run(module: &str, time_limit: Duration) -> Option<(RunResult, DockerProvider)> {
     let image = image()?;
     let provider = DockerProvider::new(root());
-    let result = run_once(
-        &job(module, image),
-        &provider,
-        &snapshots(&job(module, image)),
-        &options,
-    )
-    .await
-    .expect("no infrastructure failure");
+    let result = run_once(&job(module, image), &provider, &snapshots(), time_limit)
+        .await
+        .expect("no infrastructure failure");
     Some((result, provider))
 }
 
 #[tokio::test]
 async fn f003_docker_passing_and_rejecting_verifiers_give_their_verdicts() {
-    let Some((passed, _)) = run("Pass", RunOptions::default()).await else {
+    let Some((passed, _)) = run("Pass", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
-        (passed.verdict, passed.reason.as_str()),
+        (passed.outcome.verdict, passed.outcome.reason.as_str()),
         (Verdict::Passed, "ok")
     );
-    let (rejected, _) = run("Reject", RunOptions::default()).await.unwrap();
+    let (rejected, _) = run("Reject", TIME_LIMIT).await.unwrap();
     assert_eq!(
-        (rejected.verdict, rejected.reason.as_str()),
+        (rejected.outcome.verdict, rejected.outcome.reason.as_str()),
         (Verdict::Rejected, "statement_mismatch")
     );
     assert!(rejected.logs["check/check.log"].contains("checking module Reject"));
@@ -97,11 +93,11 @@ async fn f003_docker_passing_and_rejecting_verifiers_give_their_verdicts() {
 #[tokio::test]
 async fn f003_ac12_docker_broken_verifiers_give_verifier_error() {
     for module in ["Crash", "NoVerdict", "Garbage", "NoSources"] {
-        let Some((result, _)) = run(module, RunOptions::default()).await else {
+        let Some((result, _)) = run(module, TIME_LIMIT).await else {
             return;
         };
         assert_eq!(
-            (result.verdict, result.reason.as_str()),
+            (result.outcome.verdict, result.outcome.reason.as_str()),
             (Verdict::CouldntFinish, "verifier_error"),
             "{module}"
         );
@@ -110,11 +106,11 @@ async fn f003_ac12_docker_broken_verifiers_give_verifier_error() {
 
 #[tokio::test]
 async fn f003_ac9_docker_tampered_content_stops_before_check() {
-    let Some((result, _)) = run("Tampered", RunOptions::default()).await else {
+    let Some((result, _)) = run("Tampered", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (Verdict::CouldntFinish, "tampered")
     );
     assert!(
@@ -125,18 +121,11 @@ async fn f003_ac9_docker_tampered_content_stops_before_check() {
 
 #[tokio::test]
 async fn f003_ac4_docker_a_check_past_the_time_limit_is_a_timeout() {
-    let Some((result, _)) = run(
-        "Sleep",
-        RunOptions {
-            time_limit: Duration::from_secs(5),
-        },
-    )
-    .await
-    else {
+    let Some((result, _)) = run("Sleep", Duration::from_secs(5)).await else {
         return;
     };
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (Verdict::CouldntFinish, "timeout")
     );
     assert!(result.duration < Duration::from_secs(30));
@@ -145,15 +134,15 @@ async fn f003_ac4_docker_a_check_past_the_time_limit_is_a_timeout() {
 /// Pen-test M1, for real: the container sees the process limit in its cgroup.
 #[tokio::test]
 async fn f003_docker_steps_run_under_the_process_limit() {
-    let Some((result, _)) = run("PidsMax", RunOptions::default()).await else {
+    let Some((result, _)) = run("PidsMax", TIME_LIMIT).await else {
         return;
     };
-    if result.message.contains("unknown") {
+    if result.outcome.message.contains("unknown") {
         eprintln!("cgroup v1 host: pids.max not visible inside the container; skipping");
         return;
     }
     assert_eq!(
-        result.message,
+        result.outcome.message,
         format!(
             "pids.max={}",
             proofexchange_runner::contract::machine::PIDS_LIMIT
@@ -164,29 +153,29 @@ async fn f003_docker_steps_run_under_the_process_limit() {
 /// The snapshots are already in /in, so prepare runs without network too.
 #[tokio::test]
 async fn f003_docker_prepare_runs_without_network() {
-    let Some((result, _)) = run("PrepareNetProbe", RunOptions::default()).await else {
+    let Some((result, _)) = run("PrepareNetProbe", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
-        (result.verdict, result.message.as_str()),
+        (result.outcome.verdict, result.outcome.message.as_str()),
         (Verdict::Passed, "no network in prepare")
     );
 }
 
 #[tokio::test]
 async fn f003_ac3_docker_check_runs_without_network() {
-    let Some((result, _)) = run("NetProbe", RunOptions::default()).await else {
+    let Some((result, _)) = run("NetProbe", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
-        (result.verdict, result.message.as_str()),
+        (result.outcome.verdict, result.outcome.message.as_str()),
         (Verdict::Passed, "no network in check")
     );
 }
 
 #[tokio::test]
 async fn f003_ac11_docker_no_machine_folder_or_container_is_left() {
-    let Some((result, provider)) = run("Reject", RunOptions::default()).await else {
+    let Some((result, provider)) = run("Reject", TIME_LIMIT).await else {
         return;
     };
     // Other tests run machines in the same folder at the same time: only check this one.
@@ -220,18 +209,35 @@ async fn f003_ac11_docker_no_machine_folder_or_container_is_left() {
 #[tokio::test]
 async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
     let Some(image) = image() else { return };
-    let (result, _) = run("Reject", RunOptions::default()).await.unwrap();
+    let (result, _) = run("Reject", TIME_LIMIT).await.unwrap();
     let dir = tempfile::tempdir_in(root()).unwrap();
     let script = rerun_script(&job("Reject", image));
-    // Without the submission's snapshot the script refuses to start.
-    let refused = Command::new("bash")
-        .args(["-c", &script])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert!(!refused.status.success());
-    // With it (the platform publishes it with the evidence) it reproduces the verdict.
-    std::fs::write(dir.path().join("in/submission.bundle"), "bundle").unwrap();
+    let refusal = || {
+        let out = Command::new("bash")
+            .args(["-c", &script])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    // Without the snapshots the script refuses to start.
+    assert!(refusal().contains("challenge's snapshot"));
+    std::fs::write(
+        dir.path().join("in/challenge.bundle"),
+        common::CHALLENGE_BUNDLE,
+    )
+    .unwrap();
+    assert!(refusal().contains("submission's snapshot"));
+    // Nor with other bytes than the run used (pen-test round 5, F1).
+    std::fs::write(dir.path().join("in/submission.bundle"), "another bundle").unwrap();
+    assert!(refusal().contains("isn't the snapshot"));
+    // With both (the platform publishes them with the evidence) it reproduces the verdict.
+    std::fs::write(
+        dir.path().join("in/submission.bundle"),
+        common::SUBMISSION_BUNDLE,
+    )
+    .unwrap();
     let status = Command::new("bash")
         .args(["-c", &script])
         .current_dir(dir.path())
@@ -247,7 +253,7 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
     )
     .unwrap();
     assert_eq!(rerun["verdict"], "rejected");
-    assert_eq!(rerun["reason"], result.reason.as_str());
+    assert_eq!(rerun["reason"], result.outcome.reason.as_str());
     // The script's containers ran as root: clean their files up from inside a container.
     Command::new("docker")
         .args(["run", "--rm", "--entrypoint", "sh", "-v"])
@@ -260,11 +266,11 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
 /// Pen-test Opus H1: a verdict written by `prepare` doesn't count; only `check`'s does.
 #[tokio::test]
 async fn f003_docker_a_verdict_written_by_prepare_is_ignored() {
-    let Some((result, _)) = run("StaleVerdict", RunOptions::default()).await else {
+    let Some((result, _)) = run("StaleVerdict", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (Verdict::CouldntFinish, "verifier_error")
     );
 }
@@ -275,11 +281,11 @@ async fn f003_docker_a_verdict_written_by_prepare_is_ignored() {
 async fn f003_docker_verdicts_that_are_not_regular_files_are_refused() {
     for module in ["SymlinkVerdict", "FifoVerdict", "DevZeroVerdict"] {
         let started = std::time::Instant::now();
-        let Some((result, _)) = run(module, RunOptions::default()).await else {
+        let Some((result, _)) = run(module, TIME_LIMIT).await else {
             return;
         };
         assert_eq!(
-            (result.verdict, result.reason.as_str()),
+            (result.outcome.verdict, result.outcome.reason.as_str()),
             (Verdict::CouldntFinish, "verifier_error"),
             "{module}"
         );
@@ -290,11 +296,11 @@ async fn f003_docker_verdicts_that_are_not_regular_files_are_refused() {
 /// Pen-test Opus M3: a verifier exiting with 125 is the verifier's error, not ours.
 #[tokio::test]
 async fn f003_docker_a_verifier_exiting_125_is_a_verifier_error() {
-    let Some((result, _)) = run("Exit125", RunOptions::default()).await else {
+    let Some((result, _)) = run("Exit125", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (Verdict::CouldntFinish, "verifier_error")
     );
 }
@@ -303,7 +309,7 @@ async fn f003_docker_a_verifier_exiting_125_is_a_verifier_error() {
 /// logs can't be overwritten.
 #[tokio::test]
 async fn f003_docker_logs_are_capped_and_the_runners_logs_are_its_own() {
-    let Some((flood, _)) = run("LogFlood", RunOptions::default()).await else {
+    let Some((flood, _)) = run("LogFlood", TIME_LIMIT).await else {
         return;
     };
     let verifier: Vec<_> = flood
@@ -321,9 +327,7 @@ async fn f003_docker_logs_are_capped_and_the_runners_logs_are_its_own() {
     assert!(!flood.logs.contains_key("check/pipe.log"));
     assert!(!flood.logs.contains_key("check/passwd.log"));
 
-    let (forged, _) = run("OverwriteRunnerLog", RunOptions::default())
-        .await
-        .unwrap();
+    let (forged, _) = run("OverwriteRunnerLog", TIME_LIMIT).await.unwrap();
     assert_eq!(forged.logs["check/runner/check.log"].trim(), "forged");
     assert_ne!(forged.logs["runner/check.log"].trim(), "forged");
 }
@@ -345,4 +349,22 @@ async fn f003_ac8_docker_machines_of_an_earlier_process_are_found_and_destroyed(
     later.destroy(&id).await.unwrap();
     assert!(!later.list_machines().await.unwrap().contains(&id));
     assert!(!root().join(&id).exists());
+}
+
+/// Pen-test N1: a provider only sweeps machines below its own folder, never those of
+/// another runner (or test run) on the same host. Needs no Docker.
+#[tokio::test]
+async fn f003_ac8_docker_the_sweep_only_touches_machines_below_its_own_folder() {
+    let (mine, theirs) = (
+        tempfile::tempdir_in(root()).unwrap(),
+        tempfile::tempdir_in(root()).unwrap(),
+    );
+    let other = DockerProvider::new(theirs.path());
+    let machine = other.create().await.unwrap();
+    let provider = DockerProvider::new(mine.path());
+    assert!(provider.list_machines().await.unwrap().is_empty());
+    assert_eq!(
+        other.list_machines().await.unwrap(),
+        [machine.id().to_owned()]
+    );
 }

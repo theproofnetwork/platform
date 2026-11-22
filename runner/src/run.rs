@@ -6,21 +6,16 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::contract::{
-    CHALLENGE_FILE, JOB_FILE, Job, SUBMISSION_BUNDLE, SourcesFile, Verdict, VerdictFile, machine,
-    runner_reasons,
+use crate::contract::{Job, SourcesFile, Verdict, VerdictFile, runner_reasons};
+use crate::machines::{
+    InfrastructureError, Input, Machine, MachineProvider, OutFile, Step, StepResult,
 };
-use crate::machines::{InfrastructureError, Machine, MachineProvider, Step, StepResult};
 use crate::snapshots::SnapshotStore;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunResult {
     pub machine_id: String,
-    pub verdict: Verdict,
-    pub reason: String,
-    pub message: String,
-    pub hashes: BTreeMap<String, String>,
-    pub versions: BTreeMap<String, String>,
+    pub outcome: Outcome,
     pub logs: BTreeMap<String, String>,
     pub duration: Duration,
     pub cost_cents: u64,
@@ -28,26 +23,26 @@ pub struct RunResult {
     pub destroy_error: Option<String>,
 }
 
-#[derive(Clone, Debug)]
-pub struct RunOptions {
-    pub time_limit: Duration,
+/// What a run ended with: the verifier's verdict, or the runner's own reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub verdict: Verdict,
+    pub reason: String,
+    pub message: String,
+    pub hashes: BTreeMap<String, String>,
+    pub versions: BTreeMap<String, String>,
 }
 
-impl Default for RunOptions {
-    fn default() -> Self {
+impl From<VerdictFile> for Outcome {
+    fn from(v: VerdictFile) -> Self {
         Self {
-            time_limit: machine::TIME_LIMIT,
+            verdict: v.verdict,
+            reason: v.reason.into(),
+            message: v.message,
+            hashes: v.hashes,
+            versions: v.versions,
         }
     }
-}
-
-/// What a run ended with, before machine id, logs and cost are attached.
-struct Outcome {
-    verdict: Verdict,
-    reason: String,
-    message: String,
-    hashes: BTreeMap<String, String>,
-    versions: BTreeMap<String, String>,
 }
 
 impl Outcome {
@@ -81,47 +76,50 @@ pub async fn run_once<P: MachineProvider>(
     job: &Job,
     provider: &P,
     snapshots: &SnapshotStore,
-    options: &RunOptions,
+    time_limit: Duration,
 ) -> Result<RunResult, RunError> {
     let no_machine = |error| RunError {
         error,
         cost_cents: 0,
     };
-    // The submission's snapshot first: a missing one fails the run before a machine
-    // costs anything. The challenge file comes with the job.
-    let snapshot = snapshots
-        .get(&job.submission.snapshot.sha256)
+    // Both snapshots first: a missing or different one fails the run before a machine
+    // costs anything.
+    let challenge = snapshots
+        .get(&job.challenge.snapshot.bundle_sha256)
+        .await
+        .map_err(no_machine)?;
+    let submission = snapshots
+        .get(&job.submission.snapshot.bundle_sha256)
         .await
         .map_err(no_machine)?;
     let inputs = [
-        (JOB_FILE, job.job_file_json().into_bytes()),
-        (
-            CHALLENGE_FILE,
-            job.challenge.file.content.clone().into_bytes(),
-        ),
-        (SUBMISSION_BUNDLE, snapshot),
+        (Input::Job, job.job_file_json().into_bytes()),
+        (Input::Challenge, challenge),
+        (Input::Submission, submission),
     ];
     let started = Instant::now();
     let mut machine = provider.create().await.map_err(no_machine)?;
     let machine_id = machine.id().to_owned();
 
     let steps = async {
-        for (name, content) in &inputs {
-            machine.put_input(name, content).await?;
+        for (input, content) in &inputs {
+            machine.put_input(*input, content).await?;
         }
         machine.ready(&job.verifier.image).await?;
         // One time limit for both steps, from when `prepare` starts. Everything
         // around them is bounded by the provider and counted in its
         // `max_cost_cents` (pen-test Opus M2).
-        run_steps(job, &mut machine, options, Instant::now()).await
+        run_steps(job, &mut machine, time_limit, Instant::now()).await
     }
     .await;
+    // The logs, once (a failure to read them is noted, not hidden; code review R5).
     let logs = match &steps {
-        Ok(_) => machine
-            .read_output()
-            .await
-            .map(|o| o.logs)
-            .unwrap_or_default(),
+        Ok(_) => machine.read_logs().await.unwrap_or_else(|e| {
+            BTreeMap::from([(
+                "runner/output.log".to_owned(),
+                format!("the logs couldn't be read: {}", e.0),
+            )])
+        }),
         Err(_) => BTreeMap::new(),
     };
     let destroy_error = provider.destroy(&machine_id).await.err().map(|e| e.0);
@@ -131,15 +129,11 @@ pub async fn run_once<P: MachineProvider>(
     // steps, and a slow teardown *wait* bills nothing past termination.
     let cost_cents = provider
         .cost_cents(duration)
-        .min(provider.max_cost_cents(options.time_limit));
+        .min(provider.max_cost_cents(time_limit));
     let outcome = steps.map_err(|error| RunError { error, cost_cents })?;
     Ok(RunResult {
         machine_id,
-        verdict: outcome.verdict,
-        reason: outcome.reason,
-        message: outcome.message,
-        hashes: outcome.hashes,
-        versions: outcome.versions,
+        outcome,
         logs,
         duration,
         cost_cents,
@@ -150,21 +144,19 @@ pub async fn run_once<P: MachineProvider>(
 async fn run_steps<M: Machine>(
     job: &Job,
     machine: &mut M,
-    options: &RunOptions,
+    time_limit: Duration,
     prepare_started: Instant,
 ) -> Result<Outcome, InfrastructureError> {
     let image = &job.verifier.image;
 
-    let prepared = machine
-        .run_step(Step::Prepare, image, options.time_limit)
-        .await?;
+    let prepared = machine.run_step(Step::Prepare, image, time_limit).await?;
     if let Some(problem) = limit_or_crash(&prepared, Step::Prepare) {
         return Ok(problem);
     }
 
     // Tamper check: what prepare reports having unpacked must match the locators'
     // hashes, or check doesn't run.
-    let sources = machine.read_output().await?.sources_json;
+    let sources = machine.read_file(OutFile::Sources).await?;
     let Some(sources) = sources else {
         return Ok(Outcome::couldnt_finish(
             runner_reasons::VERIFIER_ERROR,
@@ -181,7 +173,11 @@ async fn run_steps<M: Machine>(
         }
     };
     for (name, reported, expected) in [
-        ("challenge", &sources.challenge, &job.challenge.file.sha256),
+        (
+            "challenge",
+            &sources.challenge,
+            &job.challenge.snapshot.sha256,
+        ),
         (
             "submission",
             &sources.submission,
@@ -198,8 +194,7 @@ async fn run_steps<M: Machine>(
         }
     }
 
-    let Some(remaining) = options
-        .time_limit
+    let Some(remaining) = time_limit
         .checked_sub(prepare_started.elapsed())
         .filter(|d| !d.is_zero())
     else {
@@ -212,7 +207,7 @@ async fn run_steps<M: Machine>(
     if let Some(problem) = limit_or_crash(&checked, Step::Check) {
         return Ok(problem);
     }
-    let outcome = parse_verdict(machine.read_output().await?.verdict_json);
+    let outcome = parse_verdict(machine.read_file(OutFile::Verdict).await?);
     Ok(check_hashes(outcome, &sources))
 }
 
@@ -272,13 +267,7 @@ fn parse_verdict(raw: Option<String>) -> Outcome {
         );
     };
     match VerdictFile::parse(&raw) {
-        Ok(v) => Outcome {
-            verdict: v.verdict,
-            reason: v.reason.into(),
-            message: v.message,
-            hashes: v.hashes,
-            versions: v.versions,
-        },
+        Ok(v) => v.into(),
         Err(e) => Outcome::couldnt_finish(
             runner_reasons::VERIFIER_ERROR,
             format!("/out/verdict.json breaks the contract: {e}."),

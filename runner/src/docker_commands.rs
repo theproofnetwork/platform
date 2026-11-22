@@ -2,10 +2,14 @@
 //! Docker-based adapters and the published re-run command, so the command a
 //! person runs locally is the command the runner ran (F-003).
 
-use base64::Engine;
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::time::Duration;
 
-use crate::contract::{CHALLENGE_FILE, Job, SUBMISSION_BUNDLE, machine};
-use crate::machines::Step;
+use crate::contract::{CHALLENGE_BUNDLE, JOB_FILE, Job, PinnedImage, SUBMISSION_BUNDLE, machine};
+use crate::machines::{InfrastructureError, Step, StepResult};
+use crate::output::{self, MACHINE_DIRS};
+use crate::process::CmdResult;
 
 pub struct StepDirs<'a> {
     pub in_dir: &'a str,
@@ -94,7 +98,7 @@ pub fn docker_run_args(
 
 /// Docker commands other than the steps themselves (inspect, kill, rm, mkdir) never
 /// take longer than this.
-pub const DOCKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+pub const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub const INSPECT_FORMAT: &str = "{{.State.OOMKilled}} {{.State.StartedAt}}";
 
@@ -143,16 +147,17 @@ impl ContainerState {
 }
 
 const HEREDOC: &str = "PROOFEXCHANGE_JOB";
-const CHALLENGE_HEREDOC: &str = "PROOFEXCHANGE_CHALLENGE";
 
 /// A shell script that repeats a run on any machine with Docker.
 ///
-/// It writes the challenge file itself and needs the submission's snapshot (the
-/// platform publishes it with the evidence) as `in/submission.bundle`; it stops if
-/// that's missing.
+/// It needs the challenge's and the submission's snapshots (the platform publishes
+/// them with the evidence) as `in/challenge.bundle` and `in/submission.bundle`; it
+/// stops if one is missing or isn't the bundle the run used (its `bundleSha256`,
+/// pen-test round 5, F1).
 /// The job JSON is a single line and the heredoc delimiter is quoted, so the shell
-/// expands nothing in it; the image and the paths are validated or fixed. Both steps
-/// run without network, and with the jail permissions, like on the runner's machines.
+/// expands nothing in it; the image, the hashes and the paths are validated or fixed.
+/// Both steps run without network, and with the jail permissions, like on the
+/// runner's machines.
 pub fn rerun_script(job: &Job) -> String {
     let options = DockerRunOptions {
         remove: true,
@@ -179,27 +184,118 @@ pub fn rerun_script(job: &Job) -> String {
             "--cpus \"$PXR_CPUS\"",
         )
     };
-    [
+    let mut script = vec![
         "set -e".to_owned(),
         format!(
             "PXR_CPUS=$(n=$(nproc); [ \"$n\" -lt {0} ] && echo \"$n\" || echo {0})",
             machine::VCPUS
         ),
-        "mkdir -p in work out/prepare out/check".to_owned(),
-        format!(
-            "[ -f in/{SUBMISSION_BUNDLE} ] || {{ echo \"put the submission's snapshot in/{SUBMISSION_BUNDLE} here first\" >&2; exit 1; }}"
-        ),
-        format!("cat > in/job.json <<'{HEREDOC}'"),
+        format!("mkdir -p {}", MACHINE_DIRS.join(" ")),
+        // shasum where there's no sha256sum (macOS).
+        "pxr_sha256() { (sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\") | cut -d' ' -f1; }"
+            .to_owned(),
+    ];
+    for (what, file, snapshot) in [
+        ("challenge", CHALLENGE_BUNDLE, &job.challenge.snapshot),
+        ("submission", SUBMISSION_BUNDLE, &job.submission.snapshot),
+    ] {
+        script.push(format!(
+            "[ -f in/{file} ] || {{ echo \"put the {what}'s snapshot in/{file} here first\" >&2; exit 1; }}"
+        ));
+        script.push(format!(
+            "[ \"$(pxr_sha256 in/{file})\" = {0} ] || {{ echo \"in/{file} isn't the snapshot this run used (sha256 {0})\" >&2; exit 1; }}",
+            snapshot.bundle_sha256
+        ));
+    }
+    script.extend([
+        format!("cat > in/{JOB_FILE} <<'{HEREDOC}'"),
         job.job_file_json(),
         HEREDOC.to_owned(),
-        // base64 has no quotes and no `_`, so neither the shell nor the delimiter can be
-        // confused by the challenge's content.
-        format!("base64 -d > in/{CHALLENGE_FILE} <<'{CHALLENGE_HEREDOC}'"),
-        base64::engine::general_purpose::STANDARD.encode(&job.challenge.file.content),
-        CHALLENGE_HEREDOC.to_owned(),
         line(Step::Prepare),
         line(Step::Check),
         "cat out/check/verdict.json".to_owned(),
-    ]
-    .join("\n")
+    ]);
+    script.join("\n")
+}
+
+/// Where `docker` runs for a machine: the local daemon (argv) or the run's VM (over SSH).
+pub trait DockerHost: Send + Sync {
+    /// `docker <args>`. An error means Docker couldn't be asked at all (our side), not
+    /// that the command failed.
+    fn docker(
+        &self,
+        args: &[String],
+        timeout: Duration,
+    ) -> impl Future<Output = Result<CmdResult, InfrastructureError>> + Send;
+}
+
+/// The container of one step of one machine.
+pub fn container_name(machine_id: &str, step: Step) -> String {
+    format!("{machine_id}-{}", step.as_str())
+}
+
+/// One step for `run_docker_step`.
+pub struct StepRun<'a> {
+    pub machine_id: &'a str,
+    pub step: Step,
+    pub image: &'a PinnedImage,
+    pub dirs: StepDirs<'a>,
+    /// Everything but the container name, which `run_docker_step` sets.
+    pub options: DockerRunOptions<'a>,
+    /// What's left of the run's time limit.
+    pub timeout: Duration,
+}
+
+/// Runs one verifier step in a named container, the same way on every Docker host:
+/// `docker run`, `docker kill` on timeout, the output kept as the runner's log of the
+/// step, then `docker inspect` (out of memory? did Docker start it at all?) and
+/// `docker rm`.
+///
+/// After the step, a failure to ask Docker (a connection hiccup on AWS, say) must not
+/// turn the step's real result into an infrastructure error: the state is then
+/// unknown and the step's own exit code counts.
+pub async fn run_docker_step(
+    host: &impl DockerHost,
+    run: StepRun<'_>,
+    runner_logs: &mut BTreeMap<String, String>,
+) -> Result<StepResult, InfrastructureError> {
+    let name = container_name(run.machine_id, run.step);
+    let options = DockerRunOptions {
+        container_name: Some(&name),
+        ..run.options
+    };
+    let args = docker_run_args(run.step, run.image.as_str(), &run.dirs, &options);
+    let result = host.docker(&args, run.timeout).await?;
+    runner_logs.insert(output::runner_log_name(run.step), result.output.clone());
+    let docker = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+    if result.timed_out {
+        let _ = host.docker(&docker(&["kill", &name]), DOCKER_TIMEOUT).await;
+    }
+    let state = match host
+        .docker(
+            &docker(&["inspect", "--format", INSPECT_FORMAT, &name]),
+            DOCKER_TIMEOUT,
+        )
+        .await
+    {
+        Ok(r) => ContainerState::from_inspect(r.exit_code == Some(0), &r.output),
+        Err(_) => ContainerState::unknown(),
+    };
+    let _ = host
+        .docker(&docker(&["rm", "-f", &name]), DOCKER_TIMEOUT)
+        .await;
+    // Docker's own failures (exit 125 before the container started) are ours; a
+    // verifier that exits 125 itself is the verifier's (pen-test Opus M3).
+    if state.docker_failed(result.exit_code, result.timed_out) {
+        return Err(InfrastructureError(format!(
+            "docker could not run the {} container: {}",
+            run.step.as_str(),
+            output::truncate(&result.output, 500)
+        )));
+    }
+    Ok(StepResult {
+        exit_code: result.exit_code,
+        timed_out: result.timed_out,
+        out_of_memory: state.oom_killed,
+    })
 }

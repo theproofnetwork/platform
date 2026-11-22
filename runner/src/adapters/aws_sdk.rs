@@ -4,15 +4,21 @@
 
 use std::time::Duration;
 
+use std::future::Future;
+
 use aws_sdk_ec2::Client;
+use aws_sdk_ec2::error::ProvideErrorMetadata;
 use aws_sdk_ec2::types::{
     BlockDeviceMapping, EbsBlockDevice, Filter, HttpTokensState, InstanceMetadataOptionsRequest,
     InstanceNetworkInterfaceSpecification, InstanceStateName, InstanceType, IpPermission, IpRange,
     ResourceType, ShutdownBehavior, Tag, TagSpecification, VolumeType,
 };
 
+use crate::machines::InfrastructureError;
+
 use super::aws::{
-    AwsConfig, Ec2Api, InstanceSpec, TAG, TaggedGroup, TaggedInstance, WAIT_RUNNING_TIMEOUT,
+    AwsConfig, Ec2Api, InstanceSpec, OWNER_TAG, RunnerId, TAG, TaggedGroup, TaggedInstance,
+    WAIT_RUNNING_TIMEOUT,
 };
 
 #[derive(Clone)]
@@ -21,15 +27,16 @@ pub struct SdkEc2 {
 }
 
 impl SdkEc2 {
-    pub async fn from_env() -> Self {
-        let config = aws_config::load_from_env().await;
+    /// On the AWS configuration `main` loads once (credentials and region from the
+    /// usual variables).
+    pub fn new(config: &aws_config::SdkConfig) -> Self {
         Self {
-            client: Client::new(&config),
+            client: Client::new(config),
         }
     }
 
     /// The account's default VPC and one of its default subnets.
-    pub async fn default_network(&self) -> Result<(String, String), String> {
+    pub async fn default_network(&self) -> Result<(String, String), InfrastructureError> {
         let vpcs = self
             .client
             .describe_vpcs()
@@ -66,7 +73,7 @@ impl SdkEc2 {
     }
 
     /// The newest official Ubuntu 24.04 (x86-64) image from Canonical.
-    pub async fn latest_ubuntu_2404(&self) -> Result<String, String> {
+    pub async fn latest_ubuntu_2404(&self) -> Result<String, InfrastructureError> {
         let images = self
             .client
             .describe_images()
@@ -91,59 +98,72 @@ impl SdkEc2 {
     }
 }
 
-fn tags(resource: ResourceType, machine_id: &str) -> TagSpecification {
+fn tags(resource: ResourceType, machine_id: &str, owner: &str) -> TagSpecification {
     TagSpecification::builder()
         .resource_type(resource)
         .tags(Tag::builder().key(TAG).value(machine_id).build())
+        .tags(Tag::builder().key(OWNER_TAG).value(owner).build())
         .tags(Tag::builder().key("Name").value(machine_id).build())
         .build()
 }
 
+/// Both runner tags, the second with this runner's id (pen-test N1).
+fn owned_by(owner: &str) -> [Filter; 2] {
+    [
+        Filter::builder().name("tag-key").values(TAG).build(),
+        Filter::builder()
+            .name(format!("tag:{OWNER_TAG}"))
+            .values(owner)
+            .build(),
+    ]
+}
+
+fn tag_value<'a>(tags: &'a [Tag], key: &str) -> Option<&'a str> {
+    tags.iter().find(|t| t.key() == Some(key))?.value()
+}
+
 /// The full error chain: the SDK's own Display only says "service error".
-fn err<E: std::error::Error>(e: E) -> String {
-    format!("EC2: {}", aws_sdk_ec2::error::DisplayErrorContext(e))
+fn err<E: std::error::Error>(e: E) -> InfrastructureError {
+    InfrastructureError(format!(
+        "EC2: {}",
+        aws_sdk_ec2::error::DisplayErrorContext(e)
+    ))
 }
 
-fn missing(what: &str) -> String {
-    format!("EC2: {what}")
+fn missing(what: &str) -> InfrastructureError {
+    InfrastructureError(format!("EC2: {what}"))
 }
 
-/// Gives up after `limit`; between attempts, waits a few seconds.
-struct Deadline {
-    what: &'static str,
-    until: tokio::time::Instant,
-}
+/// Between polls.
+const POLL: Duration = Duration::from_secs(3);
 
-impl Deadline {
-    fn new(what: &'static str, limit: Duration) -> Self {
-        Self {
-            what,
-            until: tokio::time::Instant::now() + limit,
-        }
-    }
-
-    async fn wait(&self) -> Result<(), String> {
-        if tokio::time::Instant::now() >= self.until {
-            return Err(format!("EC2: timed out waiting for {}", self.what));
-        }
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        Ok(())
-    }
+/// `work` (a polling loop), given up after `limit`.
+async fn within<T>(
+    limit: Duration,
+    what: &str,
+    work: impl Future<Output = Result<T, InfrastructureError>>,
+) -> Result<T, InfrastructureError> {
+    tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
+        Err(InfrastructureError(format!(
+            "EC2: timed out waiting for {what}"
+        )))
+    })
 }
 
 impl Ec2Api for SdkEc2 {
     async fn create_security_group(
         &self,
         machine_id: &str,
+        owner: &str,
         vpc_id: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, InfrastructureError> {
         let out = self
             .client
             .create_security_group()
             .group_name(machine_id)
             .description("proofexchange runner machine (one run)")
             .vpc_id(vpc_id)
-            .tag_specifications(tags(ResourceType::SecurityGroup, machine_id))
+            .tag_specifications(tags(ResourceType::SecurityGroup, machine_id, owner))
             .send()
             .await
             .map_err(err)?;
@@ -152,7 +172,7 @@ impl Ec2Api for SdkEc2 {
             .ok_or_else(|| missing("no group id returned"))
     }
 
-    async fn allow_ssh_from(&self, group_id: &str, cidr: &str) -> Result<(), String> {
+    async fn allow_ssh_from(&self, group_id: &str, cidr: &str) -> Result<(), InfrastructureError> {
         let rule = IpPermission::builder()
             .ip_protocol("tcp")
             .from_port(22)
@@ -169,7 +189,7 @@ impl Ec2Api for SdkEc2 {
         Ok(())
     }
 
-    async fn close_egress(&self, group_id: &str) -> Result<(), String> {
+    async fn close_egress(&self, group_id: &str) -> Result<(), InfrastructureError> {
         let groups = self
             .client
             .describe_security_groups()
@@ -194,31 +214,35 @@ impl Ec2Api for SdkEc2 {
         Ok(())
     }
 
-    async fn delete_security_group(&self, group_id: &str) -> Result<(), String> {
+    async fn delete_security_group(&self, group_id: &str) -> Result<(), InfrastructureError> {
         // The group stays in use until the instance's network interface is gone; retry for a while.
-        let deadline = Deadline::new(
-            "the security group to be deletable",
-            Duration::from_secs(180),
-        );
-        loop {
-            match self
-                .client
-                .delete_security_group()
-                .group_id(group_id)
-                .send()
-                .await
-            {
-                Ok(_) => return Ok(()),
-                Err(e) if format!("{e:?}").contains("InvalidGroup.NotFound") => return Ok(()),
-                Err(e) if format!("{e:?}").contains("DependencyViolation") => {
-                    deadline.wait().await?
+        let delete = async {
+            loop {
+                match self
+                    .client
+                    .delete_security_group()
+                    .group_id(group_id)
+                    .send()
+                    .await
+                {
+                    Ok(_) => return Ok(()),
+                    Err(e) => match e.code() {
+                        Some("InvalidGroup.NotFound") => return Ok(()),
+                        Some("DependencyViolation") => tokio::time::sleep(POLL).await,
+                        _ => return Err(err(e)),
+                    },
                 }
-                Err(e) => return Err(err(e)),
             }
-        }
+        };
+        within(
+            Duration::from_secs(180),
+            "the security group to be deletable",
+            delete,
+        )
+        .await
     }
 
-    async fn run_instance(&self, spec: &InstanceSpec) -> Result<String, String> {
+    async fn run_instance(&self, spec: &InstanceSpec) -> Result<String, InfrastructureError> {
         let network = InstanceNetworkInterfaceSpecification::builder()
             .device_index(0)
             .subnet_id(&spec.subnet_id)
@@ -254,8 +278,8 @@ impl Ec2Api for SdkEc2 {
                     .http_put_response_hop_limit(1)
                     .build(),
             )
-            .tag_specifications(tags(ResourceType::Instance, &spec.machine_id))
-            .tag_specifications(tags(ResourceType::Volume, &spec.machine_id))
+            .tag_specifications(tags(ResourceType::Instance, &spec.machine_id, &spec.owner))
+            .tag_specifications(tags(ResourceType::Volume, &spec.machine_id, &spec.owner))
             .send()
             .await
             .map_err(err)?;
@@ -266,30 +290,32 @@ impl Ec2Api for SdkEc2 {
             .ok_or_else(|| missing("no instance id returned"))
     }
 
-    async fn wait_running(&self, instance_id: &str) -> Result<String, String> {
-        let deadline = Deadline::new("the instance to run", WAIT_RUNNING_TIMEOUT);
-        loop {
-            let out = self
-                .client
-                .describe_instances()
-                .instance_ids(instance_id)
-                .send()
-                .await
-                .map_err(err)?;
-            let instance = out.reservations().iter().flat_map(|r| r.instances()).next();
-            let running = instance.and_then(|i| i.state()).and_then(|s| s.name())
-                == Some(&InstanceStateName::Running);
-            if let Some(ip) = instance
-                .filter(|_| running)
-                .and_then(|i| i.public_ip_address())
-            {
-                return Ok(ip.to_owned());
+    async fn wait_running(&self, instance_id: &str) -> Result<String, InfrastructureError> {
+        let wait = async {
+            loop {
+                let out = self
+                    .client
+                    .describe_instances()
+                    .instance_ids(instance_id)
+                    .send()
+                    .await
+                    .map_err(err)?;
+                let instance = out.reservations().iter().flat_map(|r| r.instances()).next();
+                let running = instance.and_then(|i| i.state()).and_then(|s| s.name())
+                    == Some(&InstanceStateName::Running);
+                if let Some(ip) = instance
+                    .filter(|_| running)
+                    .and_then(|i| i.public_ip_address())
+                {
+                    return Ok(ip.to_owned());
+                }
+                tokio::time::sleep(POLL).await;
             }
-            deadline.wait().await?;
-        }
+        };
+        within(WAIT_RUNNING_TIMEOUT, "the instance to run", wait).await
     }
 
-    async fn terminate(&self, instance_id: &str) -> Result<(), String> {
+    async fn terminate(&self, instance_id: &str) -> Result<(), InfrastructureError> {
         match self
             .client
             .terminate_instances()
@@ -298,41 +324,47 @@ impl Ec2Api for SdkEc2 {
             .await
         {
             Ok(_) => Ok(()),
-            Err(e) if format!("{e:?}").contains("InvalidInstanceID.NotFound") => Ok(()),
+            Err(e) if e.code() == Some("InvalidInstanceID.NotFound") => Ok(()),
             Err(e) => Err(err(e)),
         }
     }
 
-    async fn wait_terminated(&self, instance_id: &str) -> Result<(), String> {
-        let deadline = Deadline::new("the instance to terminate", Duration::from_secs(600));
-        loop {
-            let out = self
-                .client
-                .describe_instances()
-                .instance_ids(instance_id)
-                .send()
-                .await
-                .map_err(err)?;
-            let state = out
-                .reservations()
-                .iter()
-                .flat_map(|r| r.instances())
-                .next()
-                .and_then(|i| i.state())
-                .and_then(|s| s.name())
-                .cloned();
-            if matches!(state, None | Some(InstanceStateName::Terminated)) {
-                return Ok(());
+    async fn wait_terminated(&self, instance_id: &str) -> Result<(), InfrastructureError> {
+        let wait = async {
+            loop {
+                let out = self
+                    .client
+                    .describe_instances()
+                    .instance_ids(instance_id)
+                    .send()
+                    .await
+                    .map_err(err)?;
+                let state = out
+                    .reservations()
+                    .iter()
+                    .flat_map(|r| r.instances())
+                    .next()
+                    .and_then(|i| i.state())
+                    .and_then(|s| s.name())
+                    .cloned();
+                // No longer listed counts as gone (the SDK's waiter would keep polling).
+                if matches!(state, None | Some(InstanceStateName::Terminated)) {
+                    return Ok(());
+                }
+                tokio::time::sleep(POLL).await;
             }
-            deadline.wait().await?;
-        }
+        };
+        within(Duration::from_secs(600), "the instance to terminate", wait).await
     }
 
-    async fn list_tagged_groups(&self) -> Result<Vec<TaggedGroup>, String> {
+    async fn list_tagged_groups(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<TaggedGroup>, InfrastructureError> {
         let out = self
             .client
             .describe_security_groups()
-            .filters(Filter::builder().name("tag-key").values(TAG).build())
+            .set_filters(Some(owned_by(owner).to_vec()))
             .send()
             .await
             .map_err(err)?;
@@ -340,20 +372,20 @@ impl Ec2Api for SdkEc2 {
             .security_groups()
             .iter()
             .filter_map(|g| {
-                let machine_id = g.tags().iter().find(|t| t.key() == Some(TAG))?.value()?;
                 Some(TaggedGroup {
                     group_id: g.group_id()?.to_owned(),
-                    machine_id: machine_id.to_owned(),
+                    machine_id: tag_value(g.tags(), TAG)?.to_owned(),
+                    owner: tag_value(g.tags(), OWNER_TAG)?.to_owned(),
                 })
             })
             .collect())
     }
 
-    async fn list_tagged(&self) -> Result<Vec<TaggedInstance>, String> {
+    async fn list_tagged(&self, owner: &str) -> Result<Vec<TaggedInstance>, InfrastructureError> {
         let out = self
             .client
             .describe_instances()
-            .filters(Filter::builder().name("tag-key").values(TAG).build())
+            .set_filters(Some(owned_by(owner).to_vec()))
             .filters(
                 Filter::builder()
                     .name("instance-state-name")
@@ -371,15 +403,10 @@ impl Ec2Api for SdkEc2 {
             .iter()
             .flat_map(|r| r.instances())
             .filter_map(|i| {
-                let machine_id = i
-                    .tags()
-                    .iter()
-                    .find(|t| t.key() == Some(TAG))
-                    .and_then(|t| t.value())?
-                    .to_owned();
                 Some(TaggedInstance {
                     instance_id: i.instance_id()?.to_owned(),
-                    machine_id,
+                    machine_id: tag_value(i.tags(), TAG)?.to_owned(),
+                    owner: tag_value(i.tags(), OWNER_TAG)?.to_owned(),
                     security_group_ids: i
                         .security_groups()
                         .iter()
@@ -394,10 +421,14 @@ impl Ec2Api for SdkEc2 {
 
 /// What a runner on this account needs, discovered: the default VPC and subnet and
 /// the newest Ubuntu 24.04 image. `ssh_from` is the CIDR the runner connects from.
-pub async fn discover_config(ec2: &SdkEc2, ssh_from: String) -> Result<AwsConfig, String> {
+pub async fn discover_config(
+    ec2: &SdkEc2,
+    ssh_from: String,
+    runner_id: RunnerId,
+) -> Result<AwsConfig, InfrastructureError> {
     let (vpc, subnet) = ec2.default_network().await?;
     let ami = ec2.latest_ubuntu_2404().await?;
-    Ok(AwsConfig::new(ami, vpc, subnet, ssh_from))
+    Ok(AwsConfig::new(ami, vpc, subnet, ssh_from, runner_id))
 }
 
 /// This machine's public IPv4 address, as AWS sees it.

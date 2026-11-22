@@ -37,9 +37,6 @@ macro_rules! checked_string {
         pub struct $name(String);
 
         impl $name {
-            pub const PATTERN: &'static str = $pattern;
-            pub const MAX_LEN: usize = $max;
-
             pub fn as_str(&self) -> &str {
                 &self.0
             }
@@ -50,7 +47,7 @@ macro_rules! checked_string {
             fn try_from(value: String) -> Result<Self, Self::Error> {
                 static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("valid pattern"));
                 if value.chars().count() > $max || !RE.is_match(&value) {
-                    return Err(ContractError::Invalid { field: stringify!($name), value: truncate(&value) });
+                    return Err(ContractError::Invalid { field: stringify!($name), value: crate::output::truncate(&value, 80).to_owned() });
                 }
                 Ok(Self(value))
             }
@@ -123,17 +120,21 @@ checked_string!(
     ReasonCode, pattern: r"^[a-z][a-z0-9_]{0,63}$", max: 64
 );
 
-/// A submission the platform stored as a git bundle in the snapshot store when it was
-/// submitted, so it can't disappear with the author's repository. Named by `sha256`
-/// in the store.
+/// A repository (the challenge's or a submission's) that the platform stored as a git
+/// bundle in the snapshot store, so it can't disappear with the author's repository.
+/// Named by `bundleSha256` in the store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Snapshot {
     /// The commit in the bundle that is judged.
     pub commit: CommitId,
     /// sha256 over that commit's content (tree digest), fixed when the snapshot was
-    /// taken; also the snapshot's name in the store.
+    /// taken. The verifier recomputes it from the bundle.
     pub sha256: Sha256,
+    /// sha256 over the bundle file's bytes: the snapshot's name in the store
+    /// (`snapshots/<bundleSha256>.bundle`). The runner refuses bytes that don't match,
+    /// so every run of this job sees exactly the same bundle (pen-test round 5, F1).
+    pub bundle_sha256: Sha256,
 }
 
 /// A commit of a repository, for information (the verifier's source).
@@ -146,73 +147,26 @@ pub struct GitCommit {
     pub sha256: Sha256,
 }
 
-/// The challenge: one Lean file, the module `Challenge`, with the definitions and the
-/// theorem statement. The platform stores it; the job carries it, so nothing has to
-/// be fetched and what the market shows is exactly what is checked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(try_from = "ChallengeFileFields")]
-pub struct ChallengeFile {
-    pub content: String,
-    pub sha256: Sha256,
-}
-
-/// `ChallengeFile` as it arrives, before its checks; its schema is the published one.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "ChallengeFile")]
-struct ChallengeFileFields {
-    /// The Lean source, UTF-8, at most 1 MB, no NUL characters.
-    #[schemars(length(min = 1, max = 1000000))]
-    content: String,
-    /// sha256 over `content`'s UTF-8 bytes; the runner refuses a mismatch.
-    sha256: Sha256,
-}
-
-impl TryFrom<ChallengeFileFields> for ChallengeFile {
-    type Error = ContractError;
-    fn try_from(f: ChallengeFileFields) -> Result<Self, Self::Error> {
-        if f.content.is_empty() || f.content.len() > MAX_CHALLENGE_BYTES {
-            return Err(ContractError::TooLarge(
-                "the challenge file (1 byte to 1 MB)",
-            ));
-        }
-        if f.content.contains('\0') {
-            return Err(ContractError::Invalid {
-                field: "challenge content",
-                value: "contains NUL".into(),
-            });
-        }
-        let actual = sha256_hex(f.content.as_bytes());
-        if actual != f.sha256.as_str() {
-            return Err(ContractError::Invalid {
-                field: "challenge sha256",
-                value: format!("{} (the content's is {actual})", f.sha256),
-            });
-        }
-        Ok(ChallengeFile {
-            content: f.content,
-            sha256: f.sha256,
-        })
-    }
-}
-
-/// The largest challenge file.
-pub const MAX_CHALLENGE_BYTES: usize = 1_000_000;
-
-/// Lowercase hex sha256.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
+    use std::fmt::Write;
     sha2::Sha256::digest(bytes)
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+        .fold(String::with_capacity(64), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
 }
 
+/// The challenge: a Lean package in the snapshot store, like a submission (leanvfy's
+/// standard), with the definitions and the theorem statement in `module`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChallengeLocator {
-    pub file: ChallengeFile,
-    /// The theorem in the challenge file that a submission must prove.
+    pub snapshot: Snapshot,
+    /// The module that declares the theorem.
+    pub module: LeanName,
+    /// The theorem in that module that a submission must prove.
     pub theorem: LeanName,
 }
 
@@ -242,26 +196,18 @@ pub struct Job {
     pub verifier: VerifierLocator,
 }
 
-/// The files in the verifier's `/in`. The challenge file is the module `Challenge`.
+/// The files in the verifier's `/in`.
 pub const JOB_FILE: &str = "job.json";
-pub const CHALLENGE_FILE: &str = "Challenge.lean";
+pub const CHALLENGE_BUNDLE: &str = "challenge.bundle";
 pub const SUBMISSION_BUNDLE: &str = "submission.bundle";
 
-/// The challenge as the verifier's `job.json` describes it; its content is in
-/// `/in/Challenge.lean` (module `Challenge`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct JobFileChallenge {
-    pub sha256: Sha256,
-    pub theorem: LeanName,
-}
-
-/// What the verifier reads from `/in/job.json`. The challenge's content is in
-/// `/in/Challenge.lean`, the submission's snapshot in `/in/submission.bundle`.
+/// What the verifier reads from `/in/job.json`: the challenge and submission locators
+/// (never the verifier's own). Their snapshots are in `/in/challenge.bundle` and
+/// `/in/submission.bundle`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JobFile {
-    pub challenge: JobFileChallenge,
+    pub challenge: ChallengeLocator,
     pub submission: SubmissionLocator,
 }
 
@@ -269,10 +215,7 @@ impl Job {
     /// The single-line JSON for `/in/job.json`. serde_json escapes newlines, so it is always one line.
     pub fn job_file_json(&self) -> String {
         let file = JobFile {
-            challenge: JobFileChallenge {
-                sha256: self.challenge.file.sha256.clone(),
-                theorem: self.challenge.theorem.clone(),
-            },
+            challenge: self.challenge.clone(),
             submission: self.submission.clone(),
         };
         serde_json::to_string(&file).expect("a job always serializes")
@@ -288,15 +231,65 @@ pub enum Verdict {
 }
 
 /// `/out/verdict.json` as the verifier must write it.
+// Its limits are checked while it is deserialized (`VerdictFileFields`), like every
+// other type here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "VerdictFileFields")]
 pub struct VerdictFile {
     pub verdict: Verdict,
     pub reason: ReasonCode,
-    #[schemars(length(max = 20000))]
     pub message: String,
     pub hashes: BTreeMap<String, String>,
     pub versions: BTreeMap<String, String>,
+}
+
+/// `VerdictFile` as it arrives, before its checks; its schema is the published one.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VerdictFile")]
+struct VerdictFileFields {
+    verdict: Verdict,
+    reason: ReasonCode,
+    #[schemars(length(max = MAX_MESSAGE_CHARS))]
+    message: String,
+    #[schemars(schema_with = "bounded_map")]
+    hashes: BTreeMap<String, String>,
+    #[schemars(schema_with = "bounded_map")]
+    versions: BTreeMap<String, String>,
+}
+
+impl TryFrom<VerdictFileFields> for VerdictFile {
+    type Error = ContractError;
+    fn try_from(f: VerdictFileFields) -> Result<Self, Self::Error> {
+        if f.message.chars().count() > MAX_MESSAGE_CHARS {
+            return Err(ContractError::TooLarge("message"));
+        }
+        for (name, map) in [("hashes", &f.hashes), ("versions", &f.versions)] {
+            let too_long = map
+                .iter()
+                .any(|(k, v)| k.chars().count() > MAX_MAP_TEXT || v.chars().count() > MAX_MAP_TEXT);
+            if map.len() > MAX_MAP_ENTRIES || too_long {
+                return Err(ContractError::TooLarge(name));
+            }
+        }
+        Ok(VerdictFile {
+            verdict: f.verdict,
+            reason: f.reason,
+            message: f.message,
+            hashes: f.hashes,
+            versions: f.versions,
+        })
+    }
+}
+
+/// The schema of `hashes` and `versions`, with the limits `VerdictFile` checks.
+fn bounded_map(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "object",
+        "maxProperties": MAX_MAP_ENTRIES,
+        "propertyNames": { "maxLength": MAX_MAP_TEXT },
+        "additionalProperties": { "type": "string", "maxLength": MAX_MAP_TEXT }
+    })
 }
 
 /// `/out/sources.json`: the content hashes of what `prepare` unpacked, for the tamper check.
@@ -307,34 +300,23 @@ pub struct SourcesFile {
     pub submission: Sha256,
 }
 
-/// Limits on verifier output beyond what the types check.
-const MAX_MESSAGE_CHARS: usize = 20_000;
-const MAX_MAP_ENTRIES: usize = 100;
-const MAX_MAP_TEXT: usize = 200;
+/// Limits on verifier output beyond what the types check; the published schema
+/// carries them too.
+pub const MAX_MESSAGE_CHARS: usize = 20_000;
+pub const MAX_MAP_ENTRIES: usize = 100;
+/// Characters per key and per value in `hashes` and `versions`.
+pub const MAX_MAP_TEXT: usize = 200;
 
 impl VerdictFile {
-    /// Parses and checks untrusted verifier output.
+    /// Parses and checks untrusted verifier output (the same as `serde_json::from_str`).
     pub fn parse(raw: &str) -> Result<Self, ContractError> {
-        let file: VerdictFile =
-            serde_json::from_str(raw).map_err(|e| ContractError::Json(e.to_string()))?;
-        if file.message.chars().count() > MAX_MESSAGE_CHARS {
-            return Err(ContractError::TooLarge("message"));
-        }
-        for (name, map) in [("hashes", &file.hashes), ("versions", &file.versions)] {
-            let too_long = map
-                .iter()
-                .any(|(k, v)| k.chars().count() > MAX_MAP_TEXT || v.chars().count() > MAX_MAP_TEXT);
-            if map.len() > MAX_MAP_ENTRIES || too_long {
-                return Err(ContractError::TooLarge(name));
-            }
-        }
-        Ok(file)
+        Ok(serde_json::from_str(raw)?)
     }
 }
 
 impl SourcesFile {
     pub fn parse(raw: &str) -> Result<Self, ContractError> {
-        serde_json::from_str(raw).map_err(|e| ContractError::Json(e.to_string()))
+        Ok(serde_json::from_str(raw)?)
     }
 }
 
@@ -346,16 +328,12 @@ pub mod runner_reasons {
     pub const TAMPERED: &str = "tampered";
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, thiserror::Error)]
 pub enum ContractError {
     #[error("invalid {field}: {value:?}")]
     Invalid { field: &'static str, value: String },
     #[error("invalid JSON: {0}")]
-    Json(String),
+    Json(#[from] serde_json::Error),
     #[error("{0} is too large")]
     TooLarge(&'static str),
-}
-
-fn truncate(value: &str) -> String {
-    value.chars().take(80).collect()
 }

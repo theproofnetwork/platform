@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use axum::http::StatusCode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -60,18 +61,27 @@ pub enum RunOutcome {
 
 impl RunOutcome {
     pub fn finished(job: &Job, run: RunResult) -> Self {
+        let outcome = run.outcome;
         RunOutcome::Finished(RunResultView {
-            verdict: run.verdict,
-            reason: run.reason,
-            message: run.message,
-            hashes: run.hashes,
-            versions: run.versions,
+            verdict: outcome.verdict,
+            reason: outcome.reason,
+            message: outcome.message,
+            hashes: outcome.hashes,
+            versions: outcome.versions,
             logs: run.logs,
             machine_id: run.machine_id,
-            duration_ms: run.duration.as_millis() as u64,
+            duration_ms: crate::machines::millis(run.duration),
             cost_cents: run.cost_cents,
             rerun: rerun_script(job),
         })
+    }
+
+    /// The run's status once it ended this way.
+    pub fn status(&self) -> RunStatus {
+        match self {
+            RunOutcome::Finished(_) => RunStatus::Finished,
+            RunOutcome::InfrastructureError(_) => RunStatus::InfrastructureError,
+        }
     }
 
     /// `cost_cents` is the most the run can have cost: how long its machine ran is unknown.
@@ -136,4 +146,27 @@ pub enum ErrorCode {
     MethodNotAllowed,
     PayloadTooLarge,
     Internal,
+}
+
+impl ErrorCode {
+    /// The HTTP status that always goes with this code.
+    pub fn status(self) -> StatusCode {
+        match self {
+            ErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
+            ErrorCode::InvalidJob | ErrorCode::MissingIdempotencyKey => StatusCode::BAD_REQUEST,
+            ErrorCode::IdempotencyKeyMismatch => StatusCode::CONFLICT,
+            ErrorCode::NotFound => StatusCode::NOT_FOUND,
+            ErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            ErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    /// The code as it appears in the JSON.
+    pub fn name(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .expect("an ErrorCode serializes to a string")
+    }
 }

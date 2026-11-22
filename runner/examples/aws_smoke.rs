@@ -18,45 +18,33 @@
 use std::process::Command;
 use std::time::Duration;
 
-use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider};
+use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider, RunnerId};
 use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::ssh::OpenSsh;
-use proofexchange_runner::contract::{Job, sha256_hex};
+use proofexchange_runner::contract::Job;
+use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::machines::MachineProvider;
-use proofexchange_runner::run::{RunOptions, run_once};
-use proofexchange_runner::snapshots::SnapshotStore;
-use serde_json::json;
+use proofexchange_runner::run::run_once;
 
-const CHALLENGE: &str = "theorem Challenge.main : True := trivial\n";
+#[path = "../tests/common/mod.rs"]
+mod common;
 
 fn main() -> Result<(), String> {
-    load_env_file(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"))?;
+    let env = concat!(env!("CARGO_MANIFEST_DIR"), "/.env");
+    dotenvy::from_path(env).map_err(|e| format!("cannot read {env}: {e}"))?;
     tokio::runtime::Runtime::new()
         .map_err(|e| e.to_string())?
         .block_on(smoke())
 }
 
-/// Sets KEY=VALUE lines from the file as environment variables (before any threads exist).
-fn load_env_file(path: &str) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    for line in text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        if let Some((key, value)) = line.split_once('=') {
-            let value = value.trim().trim_matches('"').trim_matches('\'');
-            // SAFETY: called at the start of main, before any other thread exists.
-            unsafe { std::env::set_var(key.trim(), value) };
-        }
-    }
-    Ok(())
-}
-
 async fn smoke() -> Result<(), String> {
-    let ec2 = SdkEc2::from_env().await;
+    let ec2 = SdkEc2::new(&aws_config::load_from_env().await);
     let my_ip = own_public_ip().await?;
-    let mut config = discover_config(&ec2, format!("{my_ip}/32")).await?;
+    // Its own runner id: the smoke test never lists or destroys another runner's
+    // machines in the same account (pen-test N1).
+    let mut config = discover_config(&ec2, format!("{my_ip}/32"), RunnerId::new("smoke")?)
+        .await
+        .map_err(|e| e.0)?;
     eprintln!(
         "vpc {}, subnet {}, ami {}, ssh from {}",
         config.vpc_id, config.subnet_id, config.image_id, config.ssh_ingress_cidr
@@ -71,16 +59,21 @@ async fn smoke() -> Result<(), String> {
     let provider = AwsProvider::new(ec2, OpenSsh, config).map_err(|e| e.to_string())?;
 
     let started = std::time::Instant::now();
-    // A dummy snapshot: alpine doesn't read it; this checks that inputs reach /in.
+    // Dummy snapshots: alpine doesn't read them; this checks that inputs reach /in.
     let job = job(&alpine);
-    let snapshots = SnapshotStore::memory();
-    snapshots.insert(&job.submission.snapshot.sha256, b"submission".to_vec());
-    let outcome = run_once(&job, &provider, &snapshots, &RunOptions::default()).await;
+    let snapshots = common::snapshots();
+    let outcome = run_once(&job, &provider, &snapshots, TIME_LIMIT).await;
     eprintln!("run took {:?}", started.elapsed());
     match &outcome {
         Ok(r) => eprintln!(
             "result: {:?} / {} ({}), machine {}, cost {} cents, destroy error: {:?}\nlogs: {:#?}",
-            r.verdict, r.reason, r.message, r.machine_id, r.cost_cents, r.destroy_error, r.logs
+            r.outcome.verdict,
+            r.outcome.reason,
+            r.outcome.message,
+            r.machine_id,
+            r.cost_cents,
+            r.destroy_error,
+            r.logs
         ),
         Err(e) => eprintln!("infrastructure error: {e}"),
     }
@@ -123,10 +116,7 @@ fn image_digest(image: &str) -> Result<String, String> {
 }
 
 fn job(image: &str) -> Job {
-    serde_json::from_value(json!({
-        "challenge": { "file": { "content": CHALLENGE, "sha256": sha256_hex(CHALLENGE.as_bytes()) }, "theorem": "Challenge.main" },
-        "submission": { "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64) }, "module": "Solution" },
-        "verifier": { "git": { "repoUrl": "https://github.com/theproofnetwork/proofexchange.org", "commit": "c".repeat(40), "sha256": "3".repeat(64) }, "folder": "verifiers/fake", "image": image }
-    }))
-    .expect("valid smoke job")
+    let mut j = common::job_json("Solution", image);
+    j["verifier"]["folder"] = serde_json::json!("verifiers/fake");
+    serde_json::from_value(j).expect("valid smoke job")
 }
