@@ -90,7 +90,7 @@ pub async fn run_once<P: MachineProvider>(
     // The submission's snapshot first: a missing one fails the run before a machine
     // costs anything. The challenge file comes with the job.
     let snapshot = snapshots
-        .get(&job.submission.snapshot.sha256)
+        .get(&job.submission.snapshot.bundle_sha256)
         .await
         .map_err(no_machine)?;
     let inputs = [

@@ -124,16 +124,20 @@ checked_string!(
 );
 
 /// A submission the platform stored as a git bundle in the snapshot store when it was
-/// submitted, so it can't disappear with the author's repository. Named by `sha256`
-/// in the store.
+/// submitted, so it can't disappear with the author's repository. Named by
+/// `bundleSha256` in the store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Snapshot {
     /// The commit in the bundle that is judged.
     pub commit: CommitId,
     /// sha256 over that commit's content (tree digest), fixed when the snapshot was
-    /// taken; also the snapshot's name in the store.
+    /// taken. The verifier recomputes it from the bundle.
     pub sha256: Sha256,
+    /// sha256 over the bundle file's bytes: the snapshot's name in the store
+    /// (`snapshots/<bundleSha256>.bundle`). The runner refuses bytes that don't match,
+    /// so every run of this job sees exactly the same bundle (pen-test round 5, F1).
+    pub bundle_sha256: Sha256,
 }
 
 /// A commit of a repository, for information (the verifier's source).

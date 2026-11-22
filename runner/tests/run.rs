@@ -7,7 +7,7 @@ use proofexchange_runner::adapters::fake::{FakeBehavior, FakeProvider};
 use proofexchange_runner::contract::{Verdict, VerdictFile};
 use proofexchange_runner::machines::{MachineProvider, Step};
 use proofexchange_runner::run::{RunOptions, RunResult, run_once};
-use proofexchange_runner::snapshots::SnapshotStore;
+use proofexchange_runner::snapshots::{self, SnapshotStore};
 use proptest::prelude::*;
 
 async fn run(behavior: FakeBehavior) -> (RunResult, FakeProvider) {
@@ -15,7 +15,7 @@ async fn run(behavior: FakeBehavior) -> (RunResult, FakeProvider) {
     let result = run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -99,7 +99,7 @@ async fn f003_ac11_the_machine_is_destroyed_even_when_the_connection_drops() {
     let error = run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -115,7 +115,7 @@ async fn f003_ac11_a_failed_destroy_is_reported_not_hidden() {
     let result = run_once(
         &job("Solution", &pinned()),
         &provider,
-        &snapshots(&job("Solution", &pinned())),
+        &snapshots(),
         &RunOptions::default(),
     )
     .await
@@ -222,9 +222,32 @@ async fn f003_a_missing_snapshot_fails_before_a_machine_is_created() {
         error
             .error
             .0
-            .contains(job.submission.snapshot.sha256.as_str()),
+            .contains(job.submission.snapshot.bundle_sha256.as_str()),
         "{error}"
     );
+    assert!(provider.created().is_empty());
+    assert_eq!(error.cost_cents, 0, "no machine, no cost");
+}
+
+/// Pen-test round 5, F1: other bytes stored under the job's bundle name (an overwrite,
+/// a new S3 version) are refused before a machine starts, so every run of a job sees
+/// the same bundle.
+#[tokio::test]
+async fn f003_snapshot_bytes_that_dont_match_the_job_are_refused_before_a_machine_starts() {
+    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let job = job("Solution", &pinned());
+    let store = SnapshotStore::memory();
+    let SnapshotStore::Memory(map) = &store else {
+        unreachable!()
+    };
+    map.lock().unwrap().insert(
+        snapshots::key(&job.submission.snapshot.bundle_sha256),
+        b"another bundle".to_vec(),
+    );
+    let error = run_once(&job, &provider, &store, &RunOptions::default())
+        .await
+        .unwrap_err();
+    assert!(error.error.0.contains("hash"), "{error}");
     assert!(provider.created().is_empty());
     assert_eq!(error.cost_cents, 0, "no machine, no cost");
 }

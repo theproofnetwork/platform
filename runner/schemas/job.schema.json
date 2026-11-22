@@ -92,20 +92,25 @@
     },
     "Snapshot": {
       "additionalProperties": false,
-      "description": "A submission the platform stored as a git bundle in the snapshot store when it was\nsubmitted, so it can't disappear with the author's repository. Named by `sha256`\nin the store.",
+      "description": "A submission the platform stored as a git bundle in the snapshot store when it was\nsubmitted, so it can't disappear with the author's repository. Named by\n`bundleSha256` in the store.",
       "properties": {
+        "bundleSha256": {
+          "$ref": "#/$defs/Sha256",
+          "description": "sha256 over the bundle file's bytes: the snapshot's name in the store\n(`snapshots/<bundleSha256>.bundle`). The runner refuses bytes that don't match,\nso every run of this job sees exactly the same bundle (pen-test round 5, F1)."
+        },
         "commit": {
           "$ref": "#/$defs/CommitId",
           "description": "The commit in the bundle that is judged."
         },
         "sha256": {
           "$ref": "#/$defs/Sha256",
-          "description": "sha256 over that commit's content (tree digest), fixed when the snapshot was\ntaken; also the snapshot's name in the store."
+          "description": "sha256 over that commit's content (tree digest), fixed when the snapshot was\ntaken. The verifier recomputes it from the bundle."
         }
       },
       "required": [
         "commit",
-        "sha256"
+        "sha256",
+        "bundleSha256"
       ],
       "type": "object"
     },

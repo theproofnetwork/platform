@@ -6,7 +6,7 @@
 //! - `RUNNER_MAX_CONCURRENT_RUNS` (default 4).
 //! - `RUNNER_SNAPSHOTS` (required): where the submission snapshots are,
 //!   `s3://<bucket>` (production; the AWS variables below) or `dir:<path>`
-//!   (development: `<path>/snapshots/<sha256>.bundle`).
+//!   (development: `<path>/snapshots/<bundleSha256>.bundle`).
 //! - `RUNNER_PROVIDER`:
 //!   - `aws`: one EC2 machine per run. Credentials and region come from the usual
 //!     AWS variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
