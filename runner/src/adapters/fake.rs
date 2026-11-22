@@ -283,7 +283,7 @@ impl Machine for FakeMachine {
         }
         // Named like the real adapters' runner logs.
         self.output.logs.insert(
-            format!("runner/{}.log", step.as_str()),
+            crate::output::runner_log_name(step),
             format!("{} ran on {}", step.as_str(), self.id),
         );
         match step {

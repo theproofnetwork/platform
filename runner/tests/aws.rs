@@ -13,10 +13,11 @@ use proofexchange_runner::adapters::aws::{
     AwsConfig, AwsInstance, AwsProvider, Ec2Api, InstanceSpec, OWNER_TAG, RunnerId, TAG,
     TaggedGroup, TaggedInstance,
 };
-use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
+use proofexchange_runner::adapters::ssh::{RemoteShell, SshTarget};
 use proofexchange_runner::contract::Verdict;
 use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::machines::{InfrastructureError, Isolation, MachineProvider};
+use proofexchange_runner::process::CmdResult;
 use proofexchange_runner::run::run_once;
 use proofexchange_runner::service::{RunnerService, ServiceConfig};
 use proofexchange_runner::store::Store;
@@ -179,8 +180,8 @@ impl FakeShell {
     }
 }
 
-fn ok(output: &str) -> ShellResult {
-    ShellResult {
+fn ok(output: &str) -> CmdResult {
+    CmdResult {
         exit_code: Some(0),
         output: output.into(),
         timed_out: false,
@@ -194,7 +195,7 @@ impl RemoteShell for FakeShell {
         command: &str,
         stdin: Option<&[u8]>,
         _timeout: Option<Duration>,
-    ) -> Result<ShellResult, InfrastructureError> {
+    ) -> Result<CmdResult, InfrastructureError> {
         self.log.lock().unwrap().push(format!("sh {command}"));
         if self
             .drop_connection_on
@@ -203,7 +204,7 @@ impl RemoteShell for FakeShell {
             return Err(InfrastructureError("ssh: connection reset".into()));
         }
         if command.starts_with("cloud-init") {
-            return Ok(ShellResult {
+            return Ok(CmdResult {
                 exit_code: Some(if self.never_ready { 1 } else { 0 }),
                 ..Default::default()
             });
@@ -250,7 +251,7 @@ impl RemoteShell for FakeShell {
             let path = rest.split(" ]").next().unwrap().trim_matches('\'');
             return Ok(match self.files.lock().unwrap().get(path) {
                 Some(content) => ok(content),
-                None => ShellResult {
+                None => CmdResult {
                     exit_code: Some(1),
                     ..Default::default()
                 },

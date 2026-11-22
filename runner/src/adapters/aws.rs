@@ -21,15 +21,16 @@ use base64::Engine;
 
 use crate::contract::{PinnedImage, machine};
 use crate::docker_commands::{
-    ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
+    DOCKER_TIMEOUT, DockerHost, DockerRunOptions, StepDirs, StepRun, run_docker_step,
 };
 use crate::machines::{
     InfrastructureError, Input, Isolation, MACHINE_PREFIX, Machine, MachineProvider, MachineSize,
     OutFile, Step, StepResult, cents_for,
 };
-use crate::output::{self, MAX_FILE_BYTES, READ_TIMEOUT};
+use crate::output::{self, MACHINE_DIRS, MAX_FILE_BYTES, READ_TIMEOUT};
+use crate::process::CmdResult;
 
-use super::ssh::{RemoteShell, ShellResult, SshTarget, shell_join, shell_quote};
+use super::ssh::{RemoteShell, SshTarget, shell_join, shell_quote};
 
 /// The tag every runner instance and security group carries; its value is the machine id.
 pub const TAG: &str = "proofexchange-runner";
@@ -520,7 +521,7 @@ async fn run_ok<S: RemoteShell>(
     command: &str,
     stdin: Option<&[u8]>,
     timeout: Duration,
-) -> Result<ShellResult, InfrastructureError> {
+) -> Result<CmdResult, InfrastructureError> {
     let result = shell.run(target, command, stdin, Some(timeout)).await?;
     if result.exit_code == Some(0) {
         Ok(result)
@@ -531,6 +532,25 @@ async fn run_ok<S: RemoteShell>(
             result.exit_code,
             output::truncate(result.output.trim(), 500)
         )))
+    }
+}
+
+/// Docker on the run's VM, over SSH.
+struct RemoteDocker<'a, S: RemoteShell> {
+    shell: &'a S,
+    target: &'a SshTarget,
+}
+
+impl<S: RemoteShell> DockerHost for RemoteDocker<'_, S> {
+    async fn docker(
+        &self,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<CmdResult, InfrastructureError> {
+        let command = format!("docker {}", shell_join(args));
+        self.shell
+            .run(self.target, &command, None, Some(timeout))
+            .await
     }
 }
 
@@ -549,11 +569,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
         format!("/home/{}/{BASE}/{sub}", self.target.user)
     }
 
-    async fn sh(
-        &self,
-        command: &str,
-        timeout: Duration,
-    ) -> Result<ShellResult, InfrastructureError> {
+    async fn sh(&self, command: &str, timeout: Duration) -> Result<CmdResult, InfrastructureError> {
         self.shell
             .run(&self.target, command, None, Some(timeout))
             .await
@@ -564,7 +580,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
         command: &str,
         stdin: Option<&[u8]>,
         timeout: Duration,
-    ) -> Result<ShellResult, InfrastructureError> {
+    ) -> Result<CmdResult, InfrastructureError> {
         run_ok(&*self.shell, &self.target, command, stdin, timeout).await
     }
 
@@ -626,8 +642,8 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
     /// the machine's network for good.
     async fn ready(&mut self, image: &PinnedImage) -> Result<(), InfrastructureError> {
         let dirs = format!(
-            "mkdir -p {0}/work {0}/out/prepare/logs {0}/out/check/logs",
-            shell_quote(&self.dir(""))
+            "mkdir -p {}",
+            shell_join(&MACHINE_DIRS.map(|d| self.dir(d)))
         );
         self.sh_ok(&dirs, None, DOCKER_TIMEOUT).await?;
         let pull = format!("docker pull {}", shell_quote(image.as_str()));
@@ -643,66 +659,34 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
         image: &PinnedImage,
         timeout: Duration,
     ) -> Result<StepResult, InfrastructureError> {
-        let name = format!("{}-{}", self.id, step.as_str());
         let (in_dir, work_dir, out_dir) = (
             self.dir("in"),
             self.dir("work"),
             self.dir(&output::out_dir(step)),
         );
-        let dirs = StepDirs {
-            in_dir: &in_dir,
-            work_dir: &work_dir,
-            out_dir: &out_dir,
+        let run = StepRun {
+            machine_id: &self.id,
+            step,
+            image,
+            dirs: StepDirs {
+                in_dir: &in_dir,
+                work_dir: &work_dir,
+                out_dir: &out_dir,
+            },
+            options: DockerRunOptions {
+                // The VM is this run's own and destroyed afterwards (see JAIL_PERMISSIONS).
+                jail_permissions: true,
+                vcpus: Some(self.size.vcpus),
+                memory_gb: Some(self.size.memory_gb),
+                ..Default::default()
+            },
+            timeout,
         };
-        let options = DockerRunOptions {
-            container_name: Some(&name),
-            // The VM is this run's own and destroyed afterwards (see JAIL_PERMISSIONS).
-            jail_permissions: true,
-            vcpus: Some(self.size.vcpus),
-            memory_gb: Some(self.size.memory_gb),
-            ..Default::default()
+        let host = RemoteDocker {
+            shell: &*self.shell,
+            target: &self.target,
         };
-        let command = format!(
-            "docker {}",
-            shell_join(&docker_run_args(step, image.as_str(), &dirs, &options))
-        );
-        let result = self.sh(&command, timeout).await?;
-        self.runner_logs.insert(
-            format!("runner/{}.log", step.as_str()),
-            result.output.clone(),
-        );
-
-        // After the step, a connection hiccup must not turn a real verdict (a timeout,
-        // say) into an infrastructure error: the VM is destroyed anyway.
-        let name = shell_quote(&name);
-        if result.timed_out {
-            let _ = self
-                .sh(&format!("docker kill {name}"), DOCKER_TIMEOUT)
-                .await;
-        }
-        let inspect = format!(
-            "docker inspect --format {} {name}",
-            shell_quote(INSPECT_FORMAT)
-        );
-        let state = match self.sh(&inspect, DOCKER_TIMEOUT).await {
-            Ok(r) => ContainerState::from_inspect(r.exit_code == Some(0), &r.output),
-            Err(_) => ContainerState::unknown(),
-        };
-        let _ = self
-            .sh(&format!("docker rm -f {name}"), DOCKER_TIMEOUT)
-            .await;
-        if state.docker_failed(result.exit_code, result.timed_out) {
-            return Err(InfrastructureError(format!(
-                "docker could not run the {} container: {}",
-                step.as_str(),
-                output::truncate(&result.output, 500)
-            )));
-        }
-        Ok(StepResult {
-            exit_code: result.exit_code,
-            timed_out: result.timed_out,
-            out_of_memory: state.oom_killed,
-        })
+        run_docker_step(&host, run, &mut self.runner_logs).await
     }
 
     async fn read_file(&mut self, file: OutFile) -> Result<Option<String>, InfrastructureError> {

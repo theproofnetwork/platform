@@ -41,6 +41,17 @@ pub fn truncate(text: &str, max: usize) -> &str {
     &text[..text.floor_char_boundary(max)]
 }
 
+/// Every folder of a machine, relative to its own folder: the inputs, the work folder,
+/// and each step's `/out` with its `logs`. One list for both Docker-based adapters and
+/// the re-run script.
+pub const MACHINE_DIRS: [&str; 4] = ["in", "work", "out/prepare/logs", "out/check/logs"];
+
+/// The name of the runner's own log of a step (the `docker run` output), apart from
+/// the verifier's logs (`<step>/<path>`).
+pub fn runner_log_name(step: Step) -> String {
+    format!("runner/{}.log", step.as_str())
+}
+
 /// The folder a step's `/out` is mounted from, relative to the machine's folder.
 pub fn out_dir(step: Step) -> String {
     format!("out/{}", step.as_str())

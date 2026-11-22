@@ -2,26 +2,18 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use crate::machines::InfrastructureError;
+use crate::process::{CmdResult, run_capped};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshTarget {
     pub host: String,
     pub user: String,
     pub key_path: PathBuf,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShellResult {
-    pub exit_code: Option<i32>,
-    pub output: String,
-    pub timed_out: bool,
 }
 
 /// Runs shell commands on a remote machine. Errors mean the connection failed
@@ -33,7 +25,7 @@ pub trait RemoteShell: Send + Sync {
         command: &str,
         stdin: Option<&[u8]>,
         timeout: Option<Duration>,
-    ) -> impl Future<Output = Result<ShellResult, InfrastructureError>> + Send;
+    ) -> impl Future<Output = Result<CmdResult, InfrastructureError>> + Send;
 
     /// Creates a fresh key pair in `dir`; returns the private key path and the public key line.
     fn new_key(
@@ -76,9 +68,9 @@ impl RemoteShell for OpenSsh {
         command: &str,
         stdin: Option<&[u8]>,
         timeout: Option<Duration>,
-    ) -> Result<ShellResult, InfrastructureError> {
-        let mut child = Command::new("ssh")
-            .arg("-i")
+    ) -> Result<CmdResult, InfrastructureError> {
+        let mut ssh = Command::new("ssh");
+        ssh.arg("-i")
             .arg(&target.key_path)
             .args([
                 "-o",
@@ -95,76 +87,22 @@ impl RemoteShell for OpenSsh {
                 "ServerAliveInterval=30",
             ])
             .arg(format!("{}@{}", target.user, target.host))
-            .arg(command)
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| InfrastructureError(format!("could not start ssh: {e}")))?;
-        if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            pipe.write_all(input)
-                .await
-                .map_err(|e| InfrastructureError(format!("ssh stdin: {e}")))?;
-        }
-        let mut stdout = child.stdout.take().expect("piped");
-        let mut stderr = child.stderr.take().expect("piped");
-        let work = async {
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            // Keep at most MAX_OUTPUT of each stream, discard the rest, never stop draining.
-            let _ = tokio::join!(
-                async {
-                    let _ = (&mut stdout)
-                        .take(MAX_OUTPUT as u64)
-                        .read_to_end(&mut out)
-                        .await;
-                    tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await
-                },
-                async {
-                    let _ = (&mut stderr)
-                        .take(MAX_OUTPUT as u64)
-                        .read_to_end(&mut err)
-                        .await;
-                    tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await
-                },
-            );
-            let status = child.wait().await;
-            (out, err, status)
-        };
-        let (out, err, status) = match timeout {
-            Some(limit) => match tokio::time::timeout(limit, work).await {
-                Ok(done) => done,
-                Err(_) => {
-                    return Ok(ShellResult {
-                        exit_code: None,
-                        output: String::new(),
-                        timed_out: true,
-                    });
-                }
-            },
-            None => work.await,
-        };
-        let status = status.map_err(|e| InfrastructureError(format!("ssh: {e}")))?;
-        let mut output = String::from_utf8_lossy(&out).into_owned();
-        output.push_str(&String::from_utf8_lossy(&err));
-        output.truncate(output.floor_char_boundary(MAX_OUTPUT));
+            .arg(command);
+        let mut result = run_capped(&mut ssh, stdin, timeout, MAX_OUTPUT)
+            .await
+            .map_err(|e| InfrastructureError(format!("ssh: {e}")))?;
+        result
+            .output
+            .truncate(result.output.floor_char_boundary(MAX_OUTPUT));
         // 255 is ssh's own failure (connection, authentication): our side, not the command's.
-        if status.code() == Some(255) {
+        if result.exit_code == Some(255) {
             return Err(InfrastructureError(format!(
                 "ssh to {} failed: {}",
                 target.host,
-                output.trim()
+                result.output.trim()
             )));
         }
-        Ok(ShellResult {
-            exit_code: status.code(),
-            output,
-            timed_out: false,
-        })
+        Ok(result)
     }
 
     async fn new_key(&self, dir: &Path) -> Result<(PathBuf, String), InfrastructureError> {
