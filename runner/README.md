@@ -61,6 +61,16 @@ SMOKE_SMALL=1 cargo run --example aws_smoke   # SMOKE_SMALL=1: the free-plan mac
 
 It runs as `RUNNER_ID` from `.env` (default `smoke`), which must be the `RUNNER-ID` in the IAM user's policy, and at the end destroys any machine left over with that id: don't run it as the id of a runner that is running. With `RUNNER_SNAPSHOTS=s3://…` it first checks that the credentials reach the bucket.
 
+A live run of a real job (the Lean verifier, with snapshots from a local folder instead of S3):
+
+```sh
+../verifiers/lean/test/live-snapshots.sh /tmp/live    # snapshots and jobs: good, sorry, ml_good
+RUNNER_SNAPSHOTS=dir:/tmp/live RUNNER_AWS_INSTANCE=free-plan \
+  cargo run --example aws_run -- /tmp/live/jobs/good.json
+```
+
+Same rules for `RUNNER_ID` as the smoke test.
+
 ## Deploying
 
 The runner is one process with a SQLite file. Production uses `RUNNER_PROVIDER=aws`: each run gets its own EC2 machine, so the runner's own host needs no Docker and runs no verifier code.
