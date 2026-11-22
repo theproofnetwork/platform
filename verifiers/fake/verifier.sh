@@ -1,7 +1,7 @@
 #!/bin/sh
-# prepare: needs /in/Challenge.lean and the snapshot /in/submission.bundle (exits 2
+# prepare: needs the snapshots /in/challenge.bundle and /in/submission.bundle (exits 2
 #          without them), copies the job into /work (a real verifier unpacks the
-#          snapshot and builds the challenge package here) and writes /out/sources.json with the locators' own hashes
+#          snapshots and builds both packages here) and writes /out/sources.json with the locators' own hashes
 #          (module Tampered: a wrong submission hash; module NoSources: no file;
 #          module PrepareNetProbe: notes in /work whether the network was reachable).
 # check:   decides by the submission module name, which is the last "module" in job.json:
@@ -12,7 +12,7 @@
 set -eu
 case "${1:-}" in
   prepare)
-    for f in Challenge.lean submission.bundle; do
+    for f in challenge.bundle submission.bundle; do
       [ -f "/in/$f" ] || { echo "no /in/$f" >&2; exit 2; }
     done
     cp /in/job.json /work/job.json
@@ -21,7 +21,8 @@ case "${1:-}" in
     fi
     module=$(sed -n 's/.*"module":"\([^"]*\)"}}$/\1/p' /in/job.json)
     if [ -d /out ] && [ "$module" != NoSources ]; then
-      # The first sha256 in job.json is the challenge's, the second the submission's.
+      # The first "sha256" in job.json is the challenge snapshot's, the second the submission's
+      # tree digest ("bundleSha256" doesn't match the pattern).
       challenge=$(grep -o '"sha256":"[0-9a-f]*"' /in/job.json | sed -n 1p | cut -d'"' -f4)
       submission=$(grep -o '"sha256":"[0-9a-f]*"' /in/job.json | sed -n 2p | cut -d'"' -f4)
       [ "$module" = Tampered ] && submission=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff

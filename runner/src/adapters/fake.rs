@@ -1,15 +1,16 @@
 //! An in-process machine provider for tests. Each run follows a scripted
 //! behavior, so every case in F-003 can be produced without Docker or a cloud.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::contract::{
-    CHALLENGE_FILE, JOB_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile,
+    CHALLENGE_BUNDLE, JOB_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile,
 };
 use crate::machines::{
-    InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
+    InfrastructureError, Input, Isolation, Machine, MachineProvider, OutFile, Step, StepResult,
+    cents_for,
 };
 
 #[derive(Clone, Debug)]
@@ -29,6 +30,8 @@ pub enum FakeBehavior {
     NoSources,
     /// A failure on our side: when creating the machine (None) or during a step.
     Infrastructure(Option<Step>),
+    /// Reading the logs at the end fails (and `check` writes no verdict).
+    LogsUnreadable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +52,8 @@ struct State {
     /// (machine id, file name, content) of every `put_input`.
     inputs: Vec<(String, String, Vec<u8>)>,
     fail_destroy: HashSet<String>,
+    /// The next `list_machines` fails.
+    fail_list: bool,
     /// The most machines that were alive at the same time (F-003-AC12).
     peak_live: usize,
 }
@@ -102,6 +107,11 @@ impl FakeProvider {
             .insert(machine_id.to_owned());
     }
 
+    /// Make the next listing of machines fail (expired credentials, say).
+    pub fn fail_list(&self) {
+        self.state.lock().unwrap().fail_list = true;
+    }
+
     pub fn created(&self) -> Vec<String> {
         self.state.lock().unwrap().created.clone()
     }
@@ -119,7 +129,7 @@ impl FakeProvider {
 impl MachineProvider for FakeProvider {
     type Machine = FakeMachine;
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "fake"
     }
 
@@ -145,7 +155,7 @@ impl MachineProvider for FakeProvider {
             id,
             behavior,
             state: self.state.clone(),
-            output: StepOutput::default(),
+            output: Output::default(),
             step_delay: self.step_delay,
         })
     }
@@ -162,29 +172,38 @@ impl MachineProvider for FakeProvider {
     }
 
     async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
+        if std::mem::take(&mut self.state.lock().unwrap().fail_list) {
+            return Err(InfrastructureError(
+                "simulated: listing machines failed".into(),
+            ));
+        }
         let mut live: Vec<String> = self.state.lock().unwrap().live.iter().cloned().collect();
         live.sort();
         Ok(live)
     }
 
     fn max_cost_cents(&self, time_limit: Duration) -> u64 {
-        cents(self.cents_per_hour, time_limit)
+        cents_for(self.cents_per_hour, time_limit)
     }
 
     fn cost_cents(&self, duration: Duration) -> u64 {
-        cents(self.cents_per_hour, duration)
+        cents_for(self.cents_per_hour, duration)
     }
 }
 
-fn cents(per_hour: u64, d: Duration) -> u64 {
-    (u128::from(per_hour) * d.as_millis()).div_ceil(3_600_000) as u64
+/// What the steps left in `/out`.
+#[derive(Default)]
+struct Output {
+    sources_json: Option<String>,
+    verdict_json: Option<String>,
+    logs: BTreeMap<String, String>,
 }
 
 pub struct FakeMachine {
     id: String,
     behavior: FakeBehavior,
     state: Arc<Mutex<State>>,
-    output: StepOutput,
+    output: Output,
     step_delay: Duration,
 }
 
@@ -207,10 +226,10 @@ impl Machine for FakeMachine {
         &self.id
     }
 
-    async fn put_input(&mut self, name: &str, content: &[u8]) -> Result<(), InfrastructureError> {
+    async fn put_input(&mut self, input: Input, content: &[u8]) -> Result<(), InfrastructureError> {
         self.state.lock().unwrap().inputs.push((
             self.id.clone(),
-            name.to_owned(),
+            input.file_name().to_owned(),
             content.to_vec(),
         ));
         Ok(())
@@ -264,14 +283,14 @@ impl Machine for FakeMachine {
         }
         // Named like the real adapters' runner logs.
         self.output.logs.insert(
-            format!("runner/{}.log", step.as_str()),
+            crate::output::runner_log_name(step),
             format!("{} ran on {}", step.as_str(), self.id),
         );
         match step {
             Step::Prepare => {
-                // Like a real verifier: no sources without the challenge file and the snapshot in /in.
-                let snapshots_delivered =
-                    self.input(CHALLENGE_FILE).is_some() && self.input(SUBMISSION_BUNDLE).is_some();
+                // Like a real verifier: no sources without both snapshots in /in.
+                let snapshots_delivered = self.input(CHALLENGE_BUNDLE).is_some()
+                    && self.input(SUBMISSION_BUNDLE).is_some();
                 if snapshots_delivered && !matches!(self.behavior, FakeBehavior::NoSources) {
                     let job: JobFile =
                         serde_json::from_str(&job_json).expect("the runner writes valid job files");
@@ -282,7 +301,7 @@ impl Machine for FakeMachine {
                     };
                     self.output.sources_json = Some(format!(
                         r#"{{"challenge":"{}","submission":"{}"}}"#,
-                        job.challenge.sha256, submission
+                        job.challenge.snapshot.sha256, submission
                     ));
                 }
                 Ok(ok)
@@ -307,7 +326,20 @@ impl Machine for FakeMachine {
         }
     }
 
-    async fn read_output(&mut self) -> Result<StepOutput, InfrastructureError> {
-        Ok(self.output.clone())
+    async fn read_file(&mut self, file: OutFile) -> Result<Option<String>, InfrastructureError> {
+        Ok(match file {
+            OutFile::Sources => self.output.sources_json.clone(),
+            OutFile::Verdict => self.output.verdict_json.clone(),
+        })
+    }
+
+    async fn read_logs(&mut self) -> Result<BTreeMap<String, String>, InfrastructureError> {
+        if matches!(self.behavior, FakeBehavior::LogsUnreadable) {
+            return Err(InfrastructureError(format!(
+                "simulated: the logs of {} can't be read",
+                self.id
+            )));
+        }
+        Ok(self.output.logs.clone())
     }
 }

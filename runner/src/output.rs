@@ -5,18 +5,18 @@
 //! - Every step gets its own, empty `/out` (`out/prepare`, `out/check`), so a
 //!   container can only write the verdict while `check` runs and `sources.json` while
 //!   `prepare` runs.
-//!
-//! Limits of this: on AWS the verifier's container runs as root with the jail
-//! permissions (docker_commands.rs), so code that escapes the verifier's own jails
-//! controls the machine and could write any of these files. What stops that is the
-//! verifier's jails; what bounds the damage is the throwaway VM, its closed network
-//! and the runner reading everything here as untrusted.
 //! - Only regular files are read: no symlinks (they would resolve on the runner's
 //!   side), no named pipes or devices (they would block or never end).
 //! - Every read has a size limit, and there are limits on the number and total
 //!   size of log files.
 //! - Verifier logs are named `<step>/<path>`; the runner's own logs are
 //!   `runner/<step>.log`, so a verifier can't overwrite them.
+//!
+//! Limits of this: on AWS the verifier's container runs as root with the jail
+//! permissions (docker_commands.rs), so code that escapes the verifier's own jails
+//! controls the machine and could write any of these files. What stops that is the
+//! verifier's jails; what bounds the damage is the throwaway VM, its closed network
+//! and the runner reading everything here as untrusted.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -38,14 +38,18 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// `text` cut to at most `max` bytes, on a character boundary.
 pub fn truncate(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(max)]
+}
+
+/// Every folder of a machine, relative to its own folder: the inputs, the work folder,
+/// and each step's `/out` with its `logs`. One list for both Docker-based adapters and
+/// the re-run script.
+pub const MACHINE_DIRS: [&str; 4] = ["in", "work", "out/prepare/logs", "out/check/logs"];
+
+/// The name of the runner's own log of a step (the `docker run` output), apart from
+/// the verifier's logs (`<step>/<path>`).
+pub fn runner_log_name(step: Step) -> String {
+    format!("runner/{}.log", step.as_str())
 }
 
 /// The folder a step's `/out` is mounted from, relative to the machine's folder.

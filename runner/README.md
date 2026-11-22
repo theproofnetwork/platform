@@ -20,18 +20,19 @@ Every request needs `Authorization: Bearer <platform key>`. Errors are `{"error"
 src/
   contract.rs         the verifier contract as validating types (locators, job, verdict.json, sources.json)
   run.rs              one run on one fresh machine: inputs, prepare, tamper check, check, the runner's rules
-  snapshots.rs        the submission snapshots (S3, or a folder for development)
+  snapshots.rs        the challenge and submission snapshots (S3, or a folder for development)
   output.rs           reading /out safely: regular files only, size limits, per-step folders
   machines.rs         the provider interface: one adapter per place machines come from
-  adapters/           fake (tests), docker (local, trusted verifiers only), aws + ssh (one EC2 machine per run)
-  docker_commands.rs  the exact docker run arguments, shared with the published re-run script
+  adapters/           fake (tests, feature test-support), docker (local, trusted verifiers only), aws + ssh (one EC2 machine per run)
+  docker_commands.rs  the exact docker run arguments and the one run_step both Docker hosts use, shared with the published re-run script
+  process.rs          running docker and ssh: no shell, capped output, a time limit
   service.rs          at most N runs at once in arrival order; cleanup at start and every 10 minutes
   store.rs            run state in SQLite
   api.rs, views.rs    the HTTP API and its response shapes
   schemas.rs          generates schemas/ (JSON Schemas and OpenAPI) from the types
   main.rs             the service, configured from the environment
 schemas/              generated; a test fails when they drift (regenerate: UPDATE_SCHEMAS=1 cargo test)
-tests/                tests named after F-003's acceptance criteria (f003_ac…)
+tests/                tests named after F-003's acceptance criteria (f003_ac…); common/ holds the fixtures
 ```
 
 ## Run
@@ -39,14 +40,18 @@ tests/                tests named after F-003's acceptance criteria (f003_ac…)
 ```sh
 cd runner
 cargo test                                   # Docker tests skip themselves without Docker
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --examples -- -D warnings
 
 # locally, with Docker and trusted test verifiers only:
 RUNNER_API_KEY=<at least 32 characters> RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 \
-  RUNNER_SNAPSHOTS=dir:/path/with/snapshots cargo run   # <path>/snapshots/<sha256>.bundle
+  RUNNER_SNAPSHOTS=dir:/path/with/snapshots cargo run   # <path>/snapshots/<bundleSha256>.bundle
 ```
 
-Rust stable (installed with rustup). The test verifier is [`../verifiers/fake/`](../verifiers/fake/).
+Rust stable (installed with rustup). The test verifier is [`../verifiers/fake/`](../verifiers/fake/). The fake provider and the in-memory snapshot store exist only in test builds (feature `test-support`, enabled by the crate's own dev-dependency).
+
+## The job
+
+`challenge = { snapshot, module, theorem }`, `submission = { snapshot, module }`, `verifier = { git, folder, image }`. A `snapshot` is `{ commit, sha256, bundleSha256 }`: `sha256` is the commit's tree digest (the verifier recomputes it and reports it in `sources.json`), `bundleSha256` the sha256 of the git bundle file, which is also its name in the snapshot store. The runner reads both bundles before a machine starts and refuses bytes that don't hash to `bundleSha256`. The verifier gets `/in/job.json` (`{ challenge, submission }`), `/in/challenge.bundle` and `/in/submission.bundle`.
 
 Live test of the AWS adapter (one machine, about a cent; credentials in `runner/.env`, never committed):
 
@@ -54,16 +59,18 @@ Live test of the AWS adapter (one machine, about a cent; credentials in `runner/
 SMOKE_SMALL=1 cargo run --example aws_smoke   # SMOKE_SMALL=1: the free-plan machine
 ```
 
+It runs as runner id `smoke`, so it never touches another runner's machines; its IAM user needs the policy with `RUNNER-ID` set to `smoke`.
+
 ## Deploying
 
 The runner is one process with a SQLite file. Production uses `RUNNER_PROVIDER=aws`: each run gets its own EC2 machine, so the runner's own host needs no Docker and runs no verifier code.
 
+There's no container image for the runner yet (no `Dockerfile`). Build the binary and run it as a service; the host needs `ssh`, `ssh-keygen` and `curl` (the AWS adapter shells out to them):
+
 ```sh
-docker build -t proofexchange-runner runner
-docker run -d --name runner --restart unless-stopped \
-  -v runner-state:/var/lib/runner \
-  --env-file /etc/proofexchange/runner.env \
-  -p 127.0.0.1:8090:8090 proofexchange-runner
+cd runner && cargo build --release        # target/release/proofexchange-runner
+# e.g. as a systemd service with EnvironmentFile=/etc/proofexchange/runner.env and
+# RUNNER_DATABASE=sqlite:///var/lib/runner/runs.db, RUNNER_ADDR=127.0.0.1:8090
 ```
 
 `runner.env` lives on the host (mode 600), never in the repository:
@@ -71,13 +78,26 @@ docker run -d --name runner --restart unless-stopped \
 | Variable | |
 |---|---|
 | `RUNNER_API_KEY` | the platform's key, at least 32 random characters (`openssl rand -hex 32`); the platform gets the same value as its `RUNNER_API_KEY` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | an IAM user with only [`aws-iam-policy.json`](aws-iam-policy.json) (replace `SNAPSHOT-BUCKET`): it can create machines, change or delete only those tagged `proofexchange-runner`, and read the submission snapshots |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | an IAM user with only [`aws-iam-policy.json`](aws-iam-policy.json) (replace `SNAPSHOT-BUCKET`, and `RUNNER-ID` with this runner's `RUNNER_ID`; see "The IAM policy" below) |
+| `RUNNER_ID` | required: this runner's name, 1 to 32 of `a-z0-9-` (e.g. `prod`). Its machines carry it in the `proofexchange-runner-owner` tag, and it only lists and destroys machines with its own |
 | `RUNNER_AWS_INSTANCE` | `free-plan` (default for now) or `standard` |
 | `RUNNER_AWS_SSH_CIDR` | optional; the host's public address as `x.x.x.x/32` (default: discovered) |
 | `RUNNER_MAX_CONCURRENT_RUNS` | optional; default 4 |
-| `RUNNER_SNAPSHOTS` | `s3://<bucket>`: where the platform stores submission snapshots (`snapshots/<sha256>.bundle`, Object Lock on); the runner only reads |
+| `RUNNER_SNAPSHOTS` | `s3://<bucket>`: where the platform stores the challenge and submission snapshots (`snapshots/<bundleSha256>.bundle`, named by the sha256 of the bundle file, Object Lock on); the runner only reads, and refuses bytes that don't hash to the job's `bundleSha256` |
 
 Rules:
 - **Only the platform reaches the API:** bind it to a private address (localhost, a Docker network shared with the platform, or a tailnet), never to the open internet without TLS.
-- **One runner per AWS account and region:** the sweep removes every machine carrying the runner's tag.
+- **One `RUNNER_ID` per runner:** the sweep removes every machine carrying the runner's own id (pen-test N1), so several runners can share an account and region as long as their ids differ. Two runners with the same id would sweep each other's machines.
 - **Keep the volume:** after a restart, runs that were in progress end as `infrastructure_error` and the platform retries them with the same idempotency key; the sweep removes their machines.
+- **Infrastructure errors:** the platform gets a short, fixed message; the details (local paths, AWS error text) are only in the runner's log (stderr), under the run's id.
+
+### The IAM policy
+
+[`aws-iam-policy.json`](aws-iam-policy.json) gives the runner's IAM user only what it needs, so stolen runner credentials can do little (pen-test round 5):
+- **Read:** `ec2:Describe*`, and `s3:GetObject` on `SNAPSHOT-BUCKET/snapshots/*` only (no list, no write).
+- **Start machines:** `ec2:RunInstances` on the instance only for the two types in `AwsInstance` (`m7i.xlarge`, `m7i-flex.large`, condition `ec2:InstanceType`), and the instance and its volume only when the request tags them `proofexchange-runner=pxr-*` and `proofexchange-runner-owner=RUNNER-ID` (`aws:RequestTag`). RunInstances also authorizes the image, subnet, network interface and security group; those have their own statement without conditions, since tag and type conditions don't apply to them.
+- **Firewalls:** `ec2:CreateSecurityGroup` only with the same two tags (and in any VPC).
+- **Tags:** only while creating (`ec2:CreateAction`), so existing resources can't be re-tagged into the runner's reach.
+- **Change or delete:** terminate, delete groups and change their rules only on resources tagged with this runner's id.
+
+Adding an instance type means adding it to `AwsInstance` and to the policy; a test (`f003_aws_the_iam_policy_allows_only_the_runners_instance_types_and_tags`) fails when the two differ. One IAM user per runner id.

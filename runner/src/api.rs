@@ -13,15 +13,17 @@ use axum::{Json, Router};
 
 use crate::contract::Job;
 use crate::machines::MachineProvider;
+use crate::output;
 use crate::schemas;
 use crate::service::{RunnerService, ServiceError};
 use crate::views::{ErrorCode, ErrorDetail, ErrorView};
 
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
-/// The largest request body. A job holds a challenge file of up to 1 MB, which JSON
-/// escaping can make several times larger.
-pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
-const MAX_KEY_LEN: usize = 200;
+/// The largest request body. A job is a few kilobytes (locators only; the challenge
+/// and the submission are snapshots in the store), so this is far above any real job.
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
+/// The longest `Idempotency-Key`.
+pub const MAX_KEY_LEN: usize = 200;
 
 pub fn router<P: MachineProvider + 'static>(
     service: Arc<RunnerService<P>>,
@@ -50,12 +52,11 @@ pub fn router<P: MachineProvider + 'static>(
         .merge(protected)
         .method_not_allowed_fallback(|| async {
             error(
-                StatusCode::METHOD_NOT_ALLOWED,
                 ErrorCode::MethodNotAllowed,
                 "this route doesn't take that method",
             )
         })
-        .fallback(|| async { error(StatusCode::NOT_FOUND, ErrorCode::NotFound, "no such route") })
+        .fallback(|| async { error(ErrorCode::NotFound, "no such route") })
 }
 
 async fn authorize(key: &str, req: Request, next: Next) -> Response {
@@ -66,11 +67,7 @@ async fn authorize(key: &str, req: Request, next: Next) -> Response {
         .and_then(|v| v.strip_prefix("Bearer "));
     match given {
         Some(given) if constant_time_eq(given.as_bytes(), key.as_bytes()) => next.run(req).await,
-        _ => error(
-            StatusCode::UNAUTHORIZED,
-            ErrorCode::Unauthorized,
-            "a valid platform key is required",
-        ),
+        _ => error(ErrorCode::Unauthorized, "a valid platform key is required"),
     }
 }
 
@@ -82,18 +79,10 @@ async fn submit<P: MachineProvider + 'static>(
     let body = match body {
         Ok(body) => body,
         Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            return error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                ErrorCode::PayloadTooLarge,
-                "the job is too large",
-            );
+            return error(ErrorCode::PayloadTooLarge, "the job is too large");
         }
         Err(e) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                ErrorCode::InvalidJob,
-                &e.body_text(),
-            );
+            return error(ErrorCode::InvalidJob, &e.body_text());
         }
     };
     let key = headers
@@ -104,26 +93,23 @@ async fn submit<P: MachineProvider + 'static>(
         !k.is_empty() && k.len() <= MAX_KEY_LEN && k.chars().all(|c| c.is_ascii_graphic())
     }) else {
         return error(
-            StatusCode::BAD_REQUEST,
             ErrorCode::MissingIdempotencyKey,
-            "an Idempotency-Key header (1-200 visible ASCII characters) is required",
+            &format!(
+                "an Idempotency-Key header (1-{MAX_KEY_LEN} visible ASCII characters) is required"
+            ),
         );
     };
     let job: Job = match serde_json::from_slice(&body) {
         Ok(job) => job,
         Err(e) => {
-            let message: String = format!("the job doesn't match the published schema: {e}")
-                .chars()
-                .take(500)
-                .collect();
-            return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidJob, &message);
+            let message = format!("the job doesn't match the published schema: {e}");
+            return error(ErrorCode::InvalidJob, output::truncate(&message, 500));
         }
     };
     match service.submit(key, &job).await {
         Ok((view, true)) => (StatusCode::CREATED, Json(view)).into_response(),
         Ok((view, false)) => (StatusCode::OK, Json(view)).into_response(),
         Err(ServiceError::IdempotencyKeyMismatch) => error(
-            StatusCode::CONFLICT,
             ErrorCode::IdempotencyKeyMismatch,
             "this Idempotency-Key was already used for a different job",
         ),
@@ -137,11 +123,7 @@ async fn get_run<P: MachineProvider + 'static>(
 ) -> Response {
     match service.get(&id).await {
         Ok(Some(view)) => Json(view).into_response(),
-        Ok(None) => error(
-            StatusCode::NOT_FOUND,
-            ErrorCode::NotFound,
-            "no run with this id",
-        ),
+        Ok(None) => error(ErrorCode::NotFound, "no run with this id"),
         Err(e) => internal(e),
     }
 }
@@ -152,9 +134,9 @@ async fn limits<P: MachineProvider + 'static>(
     Json(service.limits()).into_response()
 }
 
-fn error(status: StatusCode, code: ErrorCode, message: &str) -> Response {
+fn error(code: ErrorCode, message: &str) -> Response {
     (
-        status,
+        code.status(),
         Json(ErrorView {
             error: ErrorDetail {
                 code,
@@ -167,11 +149,7 @@ fn error(status: StatusCode, code: ErrorCode, message: &str) -> Response {
 
 fn internal(e: impl std::fmt::Display) -> Response {
     eprintln!("runner: internal error: {e}");
-    error(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        ErrorCode::Internal,
-        "internal error",
-    )
+    error(ErrorCode::Internal, "internal error")
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

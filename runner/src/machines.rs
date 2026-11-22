@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
-use crate::contract::{PinnedImage, machine};
+use crate::contract::{CHALLENGE_BUNDLE, JOB_FILE, PinnedImage, SUBMISSION_BUNDLE, machine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
@@ -58,31 +58,62 @@ pub struct StepResult {
     pub out_of_memory: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StepOutput {
-    /// `/out/sources.json`, once `prepare` wrote it.
-    pub sources_json: Option<String>,
-    /// `/out/verdict.json`, once `check` wrote it.
-    pub verdict_json: Option<String>,
-    /// Files under `/out/logs/` plus the runner's own step logs, by name.
-    pub logs: BTreeMap<String, String>,
+/// The two files the runner reads from a step's `/out`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutFile {
+    /// `sources.json`, from `prepare`'s `/out`.
+    Sources,
+    /// `verdict.json`, from `check`'s `/out`.
+    Verdict,
 }
 
-/// Input file names are fixed by the runner (`Challenge.lean`, `submission.bundle`); this guards the
-/// adapters anyway.
-pub fn check_input_name(name: &str) -> Result<(), InfrastructureError> {
-    let plain = !name.is_empty()
-        && !name.starts_with('.')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
-    if plain {
-        Ok(())
-    } else {
-        Err(InfrastructureError(format!(
-            "not a plain input file name: {name:?}"
-        )))
+impl OutFile {
+    /// The file relative to the machine's folder (`out/<step>/<name>`).
+    pub fn path(self) -> String {
+        match self {
+            OutFile::Sources => format!("{}/sources.json", crate::output::out_dir(Step::Prepare)),
+            OutFile::Verdict => format!("{}/verdict.json", crate::output::out_dir(Step::Check)),
+        }
     }
+}
+
+/// The files a machine gets in `/in`, under names fixed by the runner. An adapter
+/// can't be handed any other name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// `job.json`
+    Job,
+    /// `challenge.bundle`
+    Challenge,
+    /// `submission.bundle`
+    Submission,
+}
+
+impl Input {
+    pub const ALL: [Input; 3] = [Input::Job, Input::Challenge, Input::Submission];
+
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Input::Job => JOB_FILE,
+            Input::Challenge => CHALLENGE_BUNDLE,
+            Input::Submission => SUBMISSION_BUNDLE,
+        }
+    }
+}
+
+/// Every machine's id starts with this, in every adapter, so leftovers are
+/// recognisable (pen-test Opus H3).
+pub const MACHINE_PREFIX: &str = "pxr-";
+
+/// What `d` of a machine at `cents_per_hour` costs, rounded up to whole cents.
+pub fn cents_for(cents_per_hour: u64, d: Duration) -> u64 {
+    let cents = (u128::from(cents_per_hour) * d.as_millis()).div_ceil(3_600_000);
+    u64::try_from(cents).unwrap_or(u64::MAX)
+}
+
+/// `d` in whole milliseconds, for the API.
+pub fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// A failure on our side: a machine didn't start, a connection dropped.
@@ -95,12 +126,10 @@ pub struct InfrastructureError(pub String);
 pub trait Machine: Send {
     fn id(&self) -> &str;
 
-    /// Puts a file into the machine's `/in` (`job.json`, the challenge file, the
-    /// submission's snapshot), before `prepare`. `name` is a plain file name chosen by
-    /// the runner, never by a user.
+    /// Puts one of the inputs into the machine's `/in`, before `prepare`.
     fn put_input(
         &mut self,
-        name: &str,
+        input: Input,
         content: &[u8],
     ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
 
@@ -119,15 +148,24 @@ pub trait Machine: Send {
         timeout: Duration,
     ) -> impl Future<Output = Result<StepResult, InfrastructureError>> + Send;
 
-    fn read_output(
+    /// One of the two files, once its step wrote it: a regular file, at most
+    /// `output::MAX_FILE_BYTES`. `None` when it's missing or not a regular file.
+    fn read_file(
         &mut self,
-    ) -> impl Future<Output = Result<StepOutput, InfrastructureError>> + Send;
+        file: OutFile,
+    ) -> impl Future<Output = Result<Option<String>, InfrastructureError>> + Send;
+
+    /// Files under both steps' `/out/logs/` (within the limits in `output`) plus the
+    /// runner's own step logs, by name. Read once, at the end of a run.
+    fn read_logs(
+        &mut self,
+    ) -> impl Future<Output = Result<BTreeMap<String, String>, InfrastructureError>> + Send;
 }
 
 pub trait MachineProvider: Send + Sync {
     type Machine: Machine;
 
-    fn name(&self) -> &str;
+    fn name(&self) -> &'static str;
     fn isolation(&self) -> Isolation;
     /// The machine each run gets.
     fn machine_size(&self) -> MachineSize {

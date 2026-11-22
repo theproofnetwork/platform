@@ -198,3 +198,51 @@ Gaps that belong to the platform team:
 - Fixed and verified at `8dd7ce4`: Fable M1 (process limit) and gap 4 (release builds refuse Docker).
 - Fable gap 1 (Lean input handling) holds.
 - Thanks for the DNS bypass, the NUL framing and the missing pull time in the maximum: all three are fixed in this round.
+
+## Round 5 and code review (2026-11-22)
+
+Answers to [2026-11-22-runner-snapshot-contract.md](2026-11-22-runner-snapshot-contract.md) and the runner part of [code-review-2026-11-22/FIX-LIST.md](code-review-2026-11-22/FIX-LIST.md). Tests are in `runner/tests/` unless a file is named. 93 runner tests, clippy clean.
+
+**Contract change during this round (Tobias):** the challenge is a repository snapshot again, like the submission. The job is `challenge = { snapshot, module, theorem }`, `submission = { snapshot, module }`, with `snapshot = { commit, sha256, bundleSha256 }`. The verifier gets `/in/job.json`, `/in/challenge.bundle` and `/in/submission.bundle` (`11b6097`).
+
+### Security findings
+
+| Finding | What we did | Commit | Test |
+|---|---|---|---|
+| **F1** snapshot bytes not bound to the job | Each snapshot carries `bundleSha256`, the sha256 of the bundle file; the store names objects by it (`snapshots/<bundleSha256>.bundle`); the runner hashes what it read and refuses a mismatch (`infrastructure_error`, cost 0, before a machine starts). `sha256` stays the tree digest the verifier recomputes. The re-run script checks both bundles too. Applies to the challenge snapshot as well since `11b6097`. | `1d1f4cf`, `11b6097` | `run.rs` `f003_snapshot_bytes_that_dont_match_the_job_are_refused_before_a_machine_starts`, `snapshots.rs` `f003_a_folder_store_refuses_bytes_that_dont_match_the_name`, `docker.rs` `f003_ac7_docker_the_rerun_script_reproduces_the_verdict` |
+| **F2** reading snapshots | S3: an answer without a length is refused, and the body is read only up to the announced length. Folder store: opened once with `O_NOFOLLOW \| O_NONBLOCK`, checked with `fstat` on the open file, read with a cap. *Not changed:* a missing or oversized snapshot stays an `infrastructure_error`; capping repository size when the snapshot is taken is the platform's part. | `1a5418a` | `src/snapshots.rs` `f003_s3_refuses_an_answer_without_a_size_or_over_the_limit`, `snapshots.rs` `f003_a_folder_store_refuses_a_named_pipe_without_blocking` |
+| **F3** challenge size in characters vs bytes | First described as bytes in the schema (`8b4a3df`); then moot, since the job no longer carries a challenge file. The remaining schema limits come from the code's constants, and `verdict.schema.json` now publishes the map limits. | `8b4a3df`, `11b6097` | `contract.rs` `f003_ac13_published_limits_are_the_codes_limits` |
+| **N1** the sweep doesn't check ownership | `RUNNER_ID` (required for `aws`, `[a-z0-9-]{1,32}`) goes into a second tag, `proofexchange-runner-owner`, on instances, volumes and security groups. Listing filters on it server-side and the adapter checks it again, so `destroy` of another runner's machine touches nothing. The smoke test runs as `smoke`. Docker adapter: the machine folder below the provider's root is the ownership record; containers are no longer listed host-wide by name prefix. | `04af86b` | `aws.rs` `f003_ac8_aws_the_sweep_only_touches_this_runners_machines`, `f003_aws_runner_ids_are_short_plain_names`; `docker.rs` `f003_ac8_docker_the_sweep_only_touches_machines_below_its_own_folder` |
+| **Info:** `ec2:RunInstances` on `*` | Only `m7i.xlarge` and `m7i-flex.large` (`ec2:InstanceType`), instance and volume only with both runner tags in the request (`aws:RequestTag`), security groups likewise; changes and deletes only on resources tagged with this runner's id. Explained in `runner/README.md`. Not tried against a live account. | `7a9e997` | `aws.rs` `f003_aws_the_iam_policy_allows_only_the_runners_instance_types_and_tags` |
+| **Info:** internals in `infrastructure_error` | The platform gets a fixed short message; the details (paths, AWS error text) go to the runner's log with the run id. | `7a9e997` | `api.rs` `f003_ac5_a_machine_failure_gives_infrastructure_error_and_no_verdict` |
+| **Info:** others | `StrictHostKeyChecking=no`, remountable read-only mounts, encoding-heavy challenges and hidden characters: not changed in this round (the last two went away with the challenge file; hidden characters in a challenge repository remain the platform's display question). | | |
+
+### Code review (runner)
+
+| ID | What we did | Commit |
+|---|---|---|
+| R1 | One `run_docker_step` on a `DockerHost` (local argv, remote over SSH); one inspect-failure policy (`unknown()`); `MACHINE_DIRS` and `runner_log_name`; no `std::fs` on the async runtime in the Docker adapter | `d4bbf2e` |
+| R2 | `process::run_capped` and one `CmdResult` for Docker and SSH (test: `process.rs`) | `d4bbf2e` |
+| R3 | `sqlx::Type`/`FromRow`/`Json`; `finish(id, &outcome)` takes the status from the outcome; no pre-insert lookup; dead fields gone | `8bc8c95` |
+| R4 | `Ec2Api`, `RemoteShell` and `RunnerService::new` return typed errors; `main` returns `Box<dyn Error>`. `SnapshotStore::from_spec` keeps `String` (configuration, read only by `main`) | `9775359` |
+| R5 | `sweep()` returns its error; `start()` fails on the first sweep, the periodic one logs; unreadable logs leave `runner/output.log` (tests: `api.rs` `f003_ac8_a_sweep_that_cannot_list_machines_fails_the_start`, `run.rs` `f003_logs_that_cant_be_read_leave_a_note`) | `9e830ae` |
+| R6 | `read_file(OutFile)` and `read_logs()`, logs read once per run | `9e830ae` |
+| R7 | `ProvideErrorMetadata::code()`; `tokio::time::timeout` instead of `Deadline`; our own polling loops kept (as recommended); `SdkConfig` loaded once | `135afa5` |
+| R8 | `cents_for`, `millis`, `MACHINE_PREFIX`, one `truncate`; `max_concurrent_runs` clamped once | `229fa34` |
+| R9 | `Input` enum instead of `check_input_name` | `18c135f` |
+| R10 | `Outcome` inside `RunResult`, `From<VerdictFile>`; `RunResultView` stays flat | `8bc8c95` |
+| R11 | `ErrorCode::status()`; OpenAPI error responses from the enum; `MAX_KEY_LEN` in message and schema | `13a2709` |
+| R12 | Schema limits from the constants; map limits published (with F3) | `8b4a3df` |
+| R13 | `VerdictFile` validates in `TryFrom`; `ContractError::Json(#[from])` | `13a2709` |
+| R14 | Unused `PATTERN`/`MAX_LEN` removed | `fbfd352` |
+| R15 | Unused `Clone`s, constant fields, `with_memory_gb`, the `TempDir` map and `RunOptions` removed | `18c135f` |
+| R16 | Fake provider and memory store behind `test-support`; `ServiceConfig::new(snapshots)` instead of `Default` | `539671d` |
+| R17 | Shared fixtures (`job_json`, `passing`, `run_default`, `running_record`, `fakes`, `DIRS`) | `539671d` |
+| R18 | The always-true property replaced (plus a round-trip property); the cost test uses a literal; no sleep-based "nothing ran" checks; the serialization test moved to `contract.rs` | `539671d` |
+| R19 | sqlx without `macros`; the dev tokio line removed | `7a4ffa0` |
+| R20 | README: no `docker build` without a Dockerfile; build and run the binary instead | `7a4ffa0` |
+| R21 | One `tagged()` listing in `aws.rs` | `135afa5` |
+| R22 | No truncating `as_millis() as` casts; `sha256_hex` without a `format!` per byte; `name()` returns `&'static str` | `229fa34` |
+| R23 | `dotenvy` as a dev-dependency in the smoke example | `7a4ffa0` |
+| R24 | The two comment fixes | `fbfd352` |
+| R25 | No action (as the review says) | |
