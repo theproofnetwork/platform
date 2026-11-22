@@ -11,7 +11,7 @@ use crate::contract::{Job, machine};
 use crate::machines::{Isolation, MachineProvider, millis};
 use crate::run::run_once;
 use crate::snapshots::SnapshotStore;
-use crate::store::{Inserted, RunRecord, RunStatus, Store, StoreError};
+use crate::store::{Inserted, RunRecord, Store, StoreError};
 use crate::views::{InfrastructureErrorView, LimitsView, RunOutcome, RunView};
 
 #[derive(Clone, Debug)]
@@ -181,7 +181,7 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
     }
 
     async fn execute(&self, record: RunRecord) {
-        let (status, outcome) = match run_once(
+        let outcome = match run_once(
             &record.job,
             &self.provider,
             &self.config.snapshots,
@@ -202,7 +202,7 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
                         );
                     }
                 }
-                (RunStatus::Finished, RunOutcome::finished(&record.job, run))
+                RunOutcome::finished(&record.job, run)
             }
             Err(failed) => {
                 // The details (local paths, AWS error text) stay in the runner's log;
@@ -211,16 +211,13 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
                     "runner: run {} ended with an infrastructure error: {}",
                     record.id, failed.error
                 );
-                (
-                    RunStatus::InfrastructureError,
-                    RunOutcome::InfrastructureError(InfrastructureErrorView {
-                        message: INFRASTRUCTURE_ERROR_MESSAGE.into(),
-                        cost_cents: failed.cost_cents,
-                    }),
-                )
+                RunOutcome::InfrastructureError(InfrastructureErrorView {
+                    message: INFRASTRUCTURE_ERROR_MESSAGE.into(),
+                    cost_cents: failed.cost_cents,
+                })
             }
         };
-        if let Err(e) = self.store.finish(&record.id, status, &outcome).await {
+        if let Err(e) = self.store.finish(&record.id, &outcome).await {
             eprintln!("runner: could not record the end of run {}: {e}", record.id);
         }
     }

@@ -69,7 +69,13 @@ async fn smoke() -> Result<(), String> {
     match &outcome {
         Ok(r) => eprintln!(
             "result: {:?} / {} ({}), machine {}, cost {} cents, destroy error: {:?}\nlogs: {:#?}",
-            r.verdict, r.reason, r.message, r.machine_id, r.cost_cents, r.destroy_error, r.logs
+            r.outcome.verdict,
+            r.outcome.reason,
+            r.outcome.message,
+            r.machine_id,
+            r.cost_cents,
+            r.destroy_error,
+            r.logs
         ),
         Err(e) => eprintln!("infrastructure error: {e}"),
     }

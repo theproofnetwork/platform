@@ -299,7 +299,7 @@ async fn f003_aws_the_network_is_open_for_boot_and_closed_before_prepare() {
     )
     .await
     .unwrap();
-    assert_eq!(result.verdict, Verdict::Passed);
+    assert_eq!(result.outcome.verdict, Verdict::Passed);
 
     let log = log.lock().unwrap().clone();
     let pos = |needle: &str| {
@@ -466,7 +466,7 @@ async fn f003_aws_a_hiccup_after_a_step_keeps_its_result() {
     )
     .await
     .unwrap();
-    assert_eq!(result.verdict, Verdict::Passed);
+    assert_eq!(result.outcome.verdict, Verdict::Passed);
 }
 
 #[tokio::test]

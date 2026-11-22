@@ -26,7 +26,7 @@ async fn run(behavior: FakeBehavior) -> (RunResult, FakeProvider) {
 
 fn assert_outcome(result: &RunResult, verdict: Verdict, reason: &str) {
     assert_eq!(
-        (result.verdict, result.reason.as_str()),
+        (result.outcome.verdict, result.outcome.reason.as_str()),
         (verdict, reason),
         "{result:?}"
     );
@@ -169,7 +169,7 @@ proptest! {
     fn f003_ac12_a_broken_verifier_never_yields_rejected(raw in proptest::option::of("\\PC{0,120}"), code in 1i32..=255) {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (result, _) = rt.block_on(run(FakeBehavior::Raw { verdict_json: raw, exit_code: Some(code) }));
-        prop_assert_ne!(result.verdict, Verdict::Rejected);
+        prop_assert_ne!(result.outcome.verdict, Verdict::Rejected);
     }
 }
 

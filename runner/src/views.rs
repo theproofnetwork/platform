@@ -60,18 +60,27 @@ pub enum RunOutcome {
 
 impl RunOutcome {
     pub fn finished(job: &Job, run: RunResult) -> Self {
+        let outcome = run.outcome;
         RunOutcome::Finished(RunResultView {
-            verdict: run.verdict,
-            reason: run.reason,
-            message: run.message,
-            hashes: run.hashes,
-            versions: run.versions,
+            verdict: outcome.verdict,
+            reason: outcome.reason,
+            message: outcome.message,
+            hashes: outcome.hashes,
+            versions: outcome.versions,
             logs: run.logs,
             machine_id: run.machine_id,
             duration_ms: crate::machines::millis(run.duration),
             cost_cents: run.cost_cents,
             rerun: rerun_script(job),
         })
+    }
+
+    /// The run's status once it ended this way.
+    pub fn status(&self) -> RunStatus {
+        match self {
+            RunOutcome::Finished(_) => RunStatus::Finished,
+            RunOutcome::InfrastructureError(_) => RunStatus::InfrastructureError,
+        }
     }
 
     /// `cost_cents` is the most the run can have cost: how long its machine ran is unknown.

@@ -19,15 +19,11 @@ async fn f003_an_ended_run_never_changes_again() {
     };
     store.start_next().await.unwrap().unwrap();
     store
-        .finish(
-            &record.id,
-            RunStatus::InfrastructureError,
-            &RunOutcome::interrupted(7),
-        )
+        .finish(&record.id, &RunOutcome::interrupted(7))
         .await
         .unwrap();
     store
-        .finish(&record.id, RunStatus::Finished, &RunOutcome::interrupted(1))
+        .finish(&record.id, &RunOutcome::interrupted(1))
         .await
         .unwrap();
     let stored = store.get(&record.id).await.unwrap().unwrap();
