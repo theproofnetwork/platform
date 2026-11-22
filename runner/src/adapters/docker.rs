@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use crate::contract::PinnedImage;
+use crate::contract::{PinnedImage, machine};
 use crate::docker_commands::{
     ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
 };
@@ -233,7 +233,8 @@ impl Machine for DockerMachine {
             container_name: Some(&name),
             user: Some(&self.user),
             memory_gb: self.memory_gb,
-            vcpus: None,
+            // At most what this machine has: Docker refuses more (development only).
+            vcpus: Some(host_vcpus()),
             remove: false,
             // Shares the host kernel: never weaken the container here (see JAIL_PERMISSIONS).
             jail_permissions: false,
@@ -265,7 +266,7 @@ impl Machine for DockerMachine {
         )
         .await;
         let _ = run(&self.docker, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
-        let state = ContainerState::parse(&inspect.output);
+        let state = ContainerState::from_inspect(inspect.exit_code == Some(0), &inspect.output);
         // Docker's own failures (exit 125 before the container started) are ours; a
         // verifier that exits 125 itself is the verifier's (pen-test Opus M3).
         if state.docker_failed(result.exit_code, result.timed_out) {
@@ -316,6 +317,12 @@ impl Machine for DockerMachine {
             Err(_) => Err(InfrastructureError("reading the output timed out".into())),
         }
     }
+}
+
+/// The fixed machine's vCPUs, or fewer when this machine has fewer cores.
+fn host_vcpus() -> u32 {
+    let host = std::thread::available_parallelism().map_or(1, |n| n.get());
+    machine::VCPUS.min(u32::try_from(host).unwrap_or(u32::MAX))
 }
 
 fn is_machine_id(id: &str) -> bool {

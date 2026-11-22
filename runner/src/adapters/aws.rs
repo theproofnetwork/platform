@@ -648,7 +648,7 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
             shell_quote(INSPECT_FORMAT)
         );
         let state = match self.sh(&inspect, DOCKER_TIMEOUT).await {
-            Ok(r) => ContainerState::parse(&r.output),
+            Ok(r) => ContainerState::from_inspect(r.exit_code == Some(0), &r.output),
             Err(_) => ContainerState::unknown(),
         };
         let _ = self
