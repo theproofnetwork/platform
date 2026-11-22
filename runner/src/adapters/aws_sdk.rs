@@ -12,7 +12,8 @@ use aws_sdk_ec2::types::{
 };
 
 use super::aws::{
-    AwsConfig, Ec2Api, InstanceSpec, TAG, TaggedGroup, TaggedInstance, WAIT_RUNNING_TIMEOUT,
+    AwsConfig, Ec2Api, InstanceSpec, OWNER_TAG, RunnerId, TAG, TaggedGroup, TaggedInstance,
+    WAIT_RUNNING_TIMEOUT,
 };
 
 #[derive(Clone)]
@@ -91,12 +92,28 @@ impl SdkEc2 {
     }
 }
 
-fn tags(resource: ResourceType, machine_id: &str) -> TagSpecification {
+fn tags(resource: ResourceType, machine_id: &str, owner: &str) -> TagSpecification {
     TagSpecification::builder()
         .resource_type(resource)
         .tags(Tag::builder().key(TAG).value(machine_id).build())
+        .tags(Tag::builder().key(OWNER_TAG).value(owner).build())
         .tags(Tag::builder().key("Name").value(machine_id).build())
         .build()
+}
+
+/// Both runner tags, the second with this runner's id (pen-test N1).
+fn owned_by(owner: &str) -> [Filter; 2] {
+    [
+        Filter::builder().name("tag-key").values(TAG).build(),
+        Filter::builder()
+            .name(format!("tag:{OWNER_TAG}"))
+            .values(owner)
+            .build(),
+    ]
+}
+
+fn tag_value<'a>(tags: &'a [Tag], key: &str) -> Option<&'a str> {
+    tags.iter().find(|t| t.key() == Some(key))?.value()
 }
 
 /// The full error chain: the SDK's own Display only says "service error".
@@ -135,6 +152,7 @@ impl Ec2Api for SdkEc2 {
     async fn create_security_group(
         &self,
         machine_id: &str,
+        owner: &str,
         vpc_id: &str,
     ) -> Result<String, String> {
         let out = self
@@ -143,7 +161,7 @@ impl Ec2Api for SdkEc2 {
             .group_name(machine_id)
             .description("proofexchange runner machine (one run)")
             .vpc_id(vpc_id)
-            .tag_specifications(tags(ResourceType::SecurityGroup, machine_id))
+            .tag_specifications(tags(ResourceType::SecurityGroup, machine_id, owner))
             .send()
             .await
             .map_err(err)?;
@@ -254,8 +272,8 @@ impl Ec2Api for SdkEc2 {
                     .http_put_response_hop_limit(1)
                     .build(),
             )
-            .tag_specifications(tags(ResourceType::Instance, &spec.machine_id))
-            .tag_specifications(tags(ResourceType::Volume, &spec.machine_id))
+            .tag_specifications(tags(ResourceType::Instance, &spec.machine_id, &spec.owner))
+            .tag_specifications(tags(ResourceType::Volume, &spec.machine_id, &spec.owner))
             .send()
             .await
             .map_err(err)?;
@@ -328,11 +346,11 @@ impl Ec2Api for SdkEc2 {
         }
     }
 
-    async fn list_tagged_groups(&self) -> Result<Vec<TaggedGroup>, String> {
+    async fn list_tagged_groups(&self, owner: &str) -> Result<Vec<TaggedGroup>, String> {
         let out = self
             .client
             .describe_security_groups()
-            .filters(Filter::builder().name("tag-key").values(TAG).build())
+            .set_filters(Some(owned_by(owner).to_vec()))
             .send()
             .await
             .map_err(err)?;
@@ -340,20 +358,20 @@ impl Ec2Api for SdkEc2 {
             .security_groups()
             .iter()
             .filter_map(|g| {
-                let machine_id = g.tags().iter().find(|t| t.key() == Some(TAG))?.value()?;
                 Some(TaggedGroup {
                     group_id: g.group_id()?.to_owned(),
-                    machine_id: machine_id.to_owned(),
+                    machine_id: tag_value(g.tags(), TAG)?.to_owned(),
+                    owner: tag_value(g.tags(), OWNER_TAG)?.to_owned(),
                 })
             })
             .collect())
     }
 
-    async fn list_tagged(&self) -> Result<Vec<TaggedInstance>, String> {
+    async fn list_tagged(&self, owner: &str) -> Result<Vec<TaggedInstance>, String> {
         let out = self
             .client
             .describe_instances()
-            .filters(Filter::builder().name("tag-key").values(TAG).build())
+            .set_filters(Some(owned_by(owner).to_vec()))
             .filters(
                 Filter::builder()
                     .name("instance-state-name")
@@ -371,15 +389,10 @@ impl Ec2Api for SdkEc2 {
             .iter()
             .flat_map(|r| r.instances())
             .filter_map(|i| {
-                let machine_id = i
-                    .tags()
-                    .iter()
-                    .find(|t| t.key() == Some(TAG))
-                    .and_then(|t| t.value())?
-                    .to_owned();
                 Some(TaggedInstance {
                     instance_id: i.instance_id()?.to_owned(),
-                    machine_id,
+                    machine_id: tag_value(i.tags(), TAG)?.to_owned(),
+                    owner: tag_value(i.tags(), OWNER_TAG)?.to_owned(),
                     security_group_ids: i
                         .security_groups()
                         .iter()
@@ -394,10 +407,14 @@ impl Ec2Api for SdkEc2 {
 
 /// What a runner on this account needs, discovered: the default VPC and subnet and
 /// the newest Ubuntu 24.04 image. `ssh_from` is the CIDR the runner connects from.
-pub async fn discover_config(ec2: &SdkEc2, ssh_from: String) -> Result<AwsConfig, String> {
+pub async fn discover_config(
+    ec2: &SdkEc2,
+    ssh_from: String,
+    runner_id: RunnerId,
+) -> Result<AwsConfig, String> {
     let (vpc, subnet) = ec2.default_network().await?;
     let ami = ec2.latest_ubuntu_2404().await?;
-    Ok(AwsConfig::new(ami, vpc, subnet, ssh_from))
+    Ok(AwsConfig::new(ami, vpc, subnet, ssh_from, runner_id))
 }
 
 /// This machine's public IPv4 address, as AWS sees it.

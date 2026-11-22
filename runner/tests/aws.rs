@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use common::{job, pinned, snapshots};
 use proofexchange_runner::adapters::aws::{
-    AwsConfig, AwsInstance, AwsProvider, Ec2Api, InstanceSpec, TaggedGroup, TaggedInstance,
+    AwsConfig, AwsInstance, AwsProvider, Ec2Api, InstanceSpec, RunnerId, TaggedGroup,
+    TaggedInstance,
 };
 use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
 use proofexchange_runner::contract::Verdict;
@@ -22,11 +23,16 @@ use proofexchange_runner::store::Store;
 /// Everything both fakes did, in order.
 type Log = Arc<Mutex<Vec<String>>>;
 
+/// This runner's id in the tests.
+const RUNNER: &str = "test-runner";
+
 #[derive(Default)]
 struct Ec2State {
     instances: HashMap<String, (String, Vec<String>)>, // instance id -> (machine id, group ids)
     groups: Vec<String>,
     owners: HashMap<String, String>, // group id -> machine id
+    /// Instance or group id -> the owner tag's value; missing means this runner's.
+    runner_of: HashMap<String, String>,
     names: Vec<String>,
     specs: Vec<InstanceSpec>,
     next: usize,
@@ -53,7 +59,13 @@ impl FakeEc2 {
 }
 
 impl Ec2Api for FakeEc2 {
-    async fn create_security_group(&self, machine_id: &str, _vpc: &str) -> Result<String, String> {
+    async fn create_security_group(
+        &self,
+        machine_id: &str,
+        owner: &str,
+        _vpc: &str,
+    ) -> Result<String, String> {
+        assert_eq!(owner, RUNNER);
         let mut s = self.state.lock().unwrap();
         // Group names are unique per VPC on AWS.
         assert!(
@@ -86,6 +98,7 @@ impl Ec2Api for FakeEc2 {
         if self.fail_run_instance {
             return Err("InsufficientInstanceCapacity".into());
         }
+        assert_eq!(spec.owner, RUNNER);
         let mut s = self.state.lock().unwrap();
         s.next += 1;
         let id = format!("i-{}", s.next);
@@ -112,28 +125,30 @@ impl Ec2Api for FakeEc2 {
     async fn wait_terminated(&self, _id: &str) -> Result<(), String> {
         Ok(())
     }
-    async fn list_tagged_groups(&self) -> Result<Vec<TaggedGroup>, String> {
+    /// Like EC2's tag filter: only resources whose owner tag is `owner`.
+    async fn list_tagged_groups(&self, owner: &str) -> Result<Vec<TaggedGroup>, String> {
         let s = self.state.lock().unwrap();
         Ok(s.groups
             .iter()
             .map(|g| TaggedGroup {
                 group_id: g.clone(),
                 machine_id: s.owners[g].clone(),
+                owner: s.runner_of.get(g).map_or(RUNNER, String::as_str).to_owned(),
             })
+            .filter(|g| g.owner == owner)
             .collect())
     }
-    async fn list_tagged(&self) -> Result<Vec<TaggedInstance>, String> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap()
-            .instances
+    async fn list_tagged(&self, owner: &str) -> Result<Vec<TaggedInstance>, String> {
+        let s = self.state.lock().unwrap();
+        Ok(s.instances
             .iter()
             .map(|(i, (m, g))| TaggedInstance {
                 instance_id: i.clone(),
                 machine_id: m.clone(),
+                owner: s.runner_of.get(i).map_or(RUNNER, String::as_str).to_owned(),
                 security_group_ids: g.clone(),
             })
+            .filter(|t| t.owner == owner)
             .collect())
     }
 }
@@ -260,6 +275,7 @@ fn config() -> AwsConfig {
         "vpc-1".into(),
         "subnet-1".into(),
         "198.51.100.1/32".into(),
+        RunnerId::new(RUNNER).unwrap(),
     );
     c.boot_timeout = Duration::from_millis(50);
     c
@@ -409,7 +425,7 @@ async fn f003_ac5_aws_a_machine_that_never_gets_ready_is_terminated() {
     .await
     .unwrap_err();
     assert!(error.error.0.contains("wasn't ready"));
-    assert!(ec2.list_tagged().await.unwrap().is_empty());
+    assert!(ec2.list_tagged(RUNNER).await.unwrap().is_empty());
     assert!(ec2.state.lock().unwrap().groups.is_empty());
 }
 
@@ -582,4 +598,40 @@ async fn f003_ac8_aws_groups_of_a_self_terminated_machine_are_swept() {
             .iter()
             .any(|l| l.starts_with("terminate"))
     );
+}
+
+/// Pen-test N1: the sweep only touches this runner's own machines. Another runner's
+/// machine in the same account and region (production while a smoke test runs, say)
+/// is neither listed nor destroyed, even when asked for by its id.
+#[tokio::test]
+async fn f003_ac8_aws_the_sweep_only_touches_this_runners_machines() {
+    let log: Log = Arc::default();
+    let ec2 = FakeEc2::new(&log);
+    {
+        let mut s = ec2.state.lock().unwrap();
+        s.instances.insert(
+            "i-other".into(),
+            ("pxr-other".into(), vec!["sg-other".into()]),
+        );
+        s.groups.push("sg-other".into());
+        s.owners.insert("sg-other".into(), "pxr-other".into());
+        s.runner_of.insert("i-other".into(), "production".into());
+        s.runner_of.insert("sg-other".into(), "production".into());
+    }
+    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    assert!(provider.list_machines().await.unwrap().is_empty());
+    provider.destroy("pxr-other").await.unwrap();
+    let s = ec2.state.lock().unwrap();
+    assert!(s.instances.contains_key("i-other"));
+    assert_eq!(s.groups, ["sg-other"]);
+}
+
+#[test]
+fn f003_aws_runner_ids_are_short_plain_names() {
+    for ok in ["prod", "smoke-1", "a", &"x".repeat(32)] {
+        assert!(RunnerId::new(ok).is_ok(), "{ok}");
+    }
+    for bad in ["", "Prod", "a b", "a_b", "ä", "pxr*", &"x".repeat(33)] {
+        assert!(RunnerId::new(bad).is_err(), "{bad}");
+    }
 }

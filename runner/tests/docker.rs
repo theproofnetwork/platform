@@ -350,3 +350,21 @@ async fn f003_ac8_docker_machines_of_an_earlier_process_are_found_and_destroyed(
     assert!(!later.list_machines().await.unwrap().contains(&id));
     assert!(!root().join(&id).exists());
 }
+
+/// Pen-test N1: a provider only sweeps machines below its own folder, never those of
+/// another runner (or test run) on the same host. Needs no Docker.
+#[tokio::test]
+async fn f003_ac8_docker_the_sweep_only_touches_machines_below_its_own_folder() {
+    let (mine, theirs) = (
+        tempfile::tempdir_in(root()).unwrap(),
+        tempfile::tempdir_in(root()).unwrap(),
+    );
+    let other = DockerProvider::new(theirs.path());
+    let machine = other.create().await.unwrap();
+    let provider = DockerProvider::new(mine.path());
+    assert!(provider.list_machines().await.unwrap().is_empty());
+    assert_eq!(
+        other.list_machines().await.unwrap(),
+        [machine.id().to_owned()]
+    );
+}

@@ -10,6 +10,9 @@
 //! - `RUNNER_PROVIDER`:
 //!   - `aws`: one EC2 machine per run. Credentials and region come from the usual
 //!     AWS variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
+//!     - `RUNNER_ID` (required): this runner's name, 1 to 32 of `a-z0-9-`. Its
+//!       machines carry it as a tag, and it only ever lists and destroys machines
+//!       with its own (pen-test N1).
 //!     - `RUNNER_AWS_INSTANCE`: `free-plan` (default for now: m7i-flex.large,
 //!       2 vCPUs, 7 GB) or `standard` (F-003's machine: m7i.xlarge, 4 vCPUs, 16 GB).
 //!     - `RUNNER_AWS_SSH_CIDR`: where the runner connects to its machines from
@@ -20,7 +23,7 @@
 use std::env;
 use std::sync::Arc;
 
-use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider};
+use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider, RunnerId};
 use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::docker::DockerProvider;
 use proofexchange_runner::adapters::ssh::OpenSsh;
@@ -57,6 +60,9 @@ async fn main() -> Result<(), String> {
 
     match env::var("RUNNER_PROVIDER").unwrap_or_default().as_str() {
         "aws" => {
+            let runner_id = env::var("RUNNER_ID")
+                .map_err(|_| "RUNNER_ID is required for the aws provider".to_owned())?;
+            let runner_id = RunnerId::new(&runner_id)?;
             let instance = match env::var("RUNNER_AWS_INSTANCE").as_deref() {
                 Ok("free-plan") | Err(_) => AwsInstance::FREE_PLAN,
                 Ok("standard") => AwsInstance::STANDARD,
@@ -71,7 +77,7 @@ async fn main() -> Result<(), String> {
                 Err(_) => format!("{}/32", own_public_ip().await?),
             };
             let ec2 = SdkEc2::from_env().await;
-            let mut aws = discover_config(&ec2, ssh_from).await?;
+            let mut aws = discover_config(&ec2, ssh_from, runner_id).await?;
             aws.instance = instance;
             let provider = AwsProvider::new(ec2, OpenSsh, aws).map_err(|e| e.to_string())?;
             serve(provider, store, config, api_key, &addr).await

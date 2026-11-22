@@ -134,8 +134,15 @@ impl MachineProvider for DockerProvider {
         Ok(())
     }
 
-    /// Machine folders below `root` and containers by name, so machines of a crashed
-    /// or restarted process are found too (pen-test Opus H3).
+    /// The machine folders below `root`, so machines of a crashed or restarted process
+    /// are found too (pen-test Opus H3); `destroy` then removes their containers by
+    /// name.
+    ///
+    /// The folder is the ownership record (pen-test N1): it's created before any of
+    /// the machine's containers and removed only after them, so every container of
+    /// this provider has its folder. Containers named like machines of another root
+    /// (another developer's runner, a test run on the same host) aren't touched. So
+    /// no runner id is needed here: the root plays that part.
     async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
         let mut ids = std::collections::BTreeSet::new();
         if let Ok(entries) = std::fs::read_dir(&self.root) {
@@ -144,34 +151,6 @@ impl MachineProvider for DockerProvider {
                 if is_machine_id(&name) && entry.file_type().is_ok_and(|t| t.is_dir()) {
                     ids.insert(name);
                 }
-            }
-        }
-        let listed = run(
-            &self.docker,
-            &[
-                "ps",
-                "-a",
-                "--filter",
-                &format!("name=^{PREFIX}"),
-                "--format",
-                "{{.Names}}",
-            ],
-            DOCKER_TIMEOUT,
-        )
-        .await;
-        if listed.exit_code != Some(0) {
-            return Err(InfrastructureError(format!(
-                "could not list containers: {}",
-                output::truncate(&listed.output, 500)
-            )));
-        }
-        for name in listed.output.lines() {
-            let id = name
-                .strip_suffix("-prepare")
-                .or_else(|| name.strip_suffix("-check"))
-                .unwrap_or(name);
-            if is_machine_id(id) {
-                ids.insert(id.to_owned());
             }
         }
         Ok(ids.into_iter().collect())
