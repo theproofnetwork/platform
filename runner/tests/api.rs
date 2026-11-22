@@ -15,7 +15,7 @@ use proofexchange_runner::api::router;
 use proofexchange_runner::contract::Verdict;
 use proofexchange_runner::machines::{Isolation, MachineProvider, Step};
 use proofexchange_runner::schemas::published;
-use proofexchange_runner::service::{RunnerService, ServiceConfig};
+use proofexchange_runner::service::{INFRASTRUCTURE_ERROR_MESSAGE, RunnerService, ServiceConfig};
 use proofexchange_runner::store::{Inserted, Store};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -135,12 +135,9 @@ async fn f003_ac5_a_machine_failure_gives_infrastructure_error_and_no_verdict() 
     let done = wait_done(&app, run["id"].as_str().unwrap()).await;
     assert_eq!(done["status"], "infrastructure_error");
     assert!(done.get("result").is_none(), "no verdict: {done}");
-    assert!(
-        done["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("dropped")
-    );
+    // A short message; the details (here "simulated: connection … dropped", in real
+    // runs local paths or AWS error text) stay in the runner's log (pen-test round 5).
+    assert_eq!(done["error"]["message"], INFRASTRUCTURE_ERROR_MESSAGE);
     validate("run.schema.json", &done);
 }
 

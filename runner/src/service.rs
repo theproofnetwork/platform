@@ -38,6 +38,9 @@ impl Default for ServiceConfig {
     }
 }
 
+/// What the platform sees of a failure on our side; the details are in the runner's log.
+pub const INFRASTRUCTURE_ERROR_MESSAGE: &str = "The run failed on the runner's side (machine, connection or snapshot store); the runner's log has the details.";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
     #[error("the idempotency key was already used for a different job")]
@@ -198,13 +201,21 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
                 }
                 (RunStatus::Finished, RunOutcome::finished(&record.job, run))
             }
-            Err(failed) => (
-                RunStatus::InfrastructureError,
-                RunOutcome::InfrastructureError(InfrastructureErrorView {
-                    message: failed.error.0,
-                    cost_cents: failed.cost_cents,
-                }),
-            ),
+            Err(failed) => {
+                // The details (local paths, AWS error text) stay in the runner's log;
+                // the platform gets a short message (pen-test round 5, info).
+                eprintln!(
+                    "runner: run {} ended with an infrastructure error: {}",
+                    record.id, failed.error
+                );
+                (
+                    RunStatus::InfrastructureError,
+                    RunOutcome::InfrastructureError(InfrastructureErrorView {
+                        message: INFRASTRUCTURE_ERROR_MESSAGE.into(),
+                        cost_cents: failed.cost_cents,
+                    }),
+                )
+            }
         };
         if let Err(e) = self.store.finish(&record.id, status, &outcome).await {
             eprintln!("runner: could not record the end of run {}: {e}", record.id);

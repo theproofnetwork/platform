@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use common::{job, pinned, snapshots};
 use proofexchange_runner::adapters::aws::{
-    AwsConfig, AwsInstance, AwsProvider, Ec2Api, InstanceSpec, RunnerId, TaggedGroup,
-    TaggedInstance,
+    AwsConfig, AwsInstance, AwsProvider, Ec2Api, InstanceSpec, OWNER_TAG, RunnerId, TAG,
+    TaggedGroup, TaggedInstance,
 };
 use proofexchange_runner::adapters::ssh::{RemoteShell, ShellResult, SshTarget};
 use proofexchange_runner::contract::Verdict;
@@ -624,6 +624,67 @@ async fn f003_ac8_aws_the_sweep_only_touches_this_runners_machines() {
     let s = ec2.state.lock().unwrap();
     assert!(s.instances.contains_key("i-other"));
     assert_eq!(s.groups, ["sg-other"]);
+}
+
+/// Pen-test round 5 (info): stolen runner credentials can only start the runner's own
+/// instance types, tagged as the runner's, and only change resources tagged with this
+/// runner's id. The policy names exactly the types in `AwsInstance`.
+#[test]
+fn f003_aws_the_iam_policy_allows_only_the_runners_instance_types_and_tags() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/aws-iam-policy.json");
+    let policy: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let statements = policy["Statement"].as_array().unwrap();
+    let run_instances: Vec<_> = statements
+        .iter()
+        .filter(|s| s["Action"] == "ec2:RunInstances")
+        .collect();
+    let instance = run_instances
+        .iter()
+        .find(|s| s["Resource"] == "arn:aws:ec2:*:*:instance/*")
+        .expect("a RunInstances statement for instances");
+    let mut types: Vec<&str> = instance["Condition"]["StringEquals"]["ec2:InstanceType"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap())
+        .collect();
+    types.sort_unstable();
+    let mut known = [
+        AwsInstance::STANDARD.instance_type,
+        AwsInstance::FREE_PLAN.instance_type,
+    ];
+    known.sort_unstable();
+    assert_eq!(types, known);
+    // Instances, volumes and security groups can only be created with both runner tags.
+    let tagged_on_create = |s: &serde_json::Value| {
+        s["Condition"]["StringEquals"][format!("aws:RequestTag/{OWNER_TAG}")] == "RUNNER-ID"
+            && s["Condition"]["StringLike"][format!("aws:RequestTag/{TAG}")] == "pxr-*"
+    };
+    for resource in ["instance/*", "volume/*", "security-group/*"] {
+        let arn = format!("arn:aws:ec2:*:*:{resource}");
+        let creating: Vec<_> = statements
+            .iter()
+            .filter(|s| s["Resource"] == arn.as_str())
+            .collect();
+        assert!(!creating.is_empty(), "{resource}");
+        assert!(creating.iter().all(|s| tagged_on_create(s)), "{resource}");
+    }
+    // Changing or deleting needs this runner's own tag.
+    let change = statements
+        .iter()
+        .find(|s| s["Sid"] == "ChangeOnlyThisRunnersOwnResources")
+        .unwrap();
+    assert_eq!(
+        change["Condition"]["StringEquals"][format!("aws:ResourceTag/{OWNER_TAG}")],
+        "RUNNER-ID"
+    );
+    // Nothing allows RunInstances on every resource without conditions.
+    assert!(
+        !run_instances
+            .iter()
+            .any(|s| s["Resource"] == "*" && s.get("Condition").is_none())
+    );
 }
 
 #[test]
