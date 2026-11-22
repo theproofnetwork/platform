@@ -27,3 +27,11 @@ jsonschema = "0.62.0"
 proptest = "1.12.0"
 tokio = { version = "1.54.1", features = ["process", "time", "fs", "macros", "rt-multi-thread", "io-util", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
+
+# CI's check that a build without debug assertions (like a release build) refuses
+# the Docker provider, without the time and disk of an optimized build.
+[profile.no-debug-assertions]
+inherits = "dev"
+debug-assertions = false
+debug = false
+incremental = false
