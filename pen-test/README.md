@@ -11,7 +11,7 @@ Security reviews and test runs for the proof runner (`runner/`, F-003), its use 
   - [2026-11-21-runner-retest-round3.md](2026-11-21-runner-retest-round3.md): both re-tested the maintainers' fixes at `d5b6b17`. **This is the latest runner status; it supersedes the Status column below.**
   - [2026-11-22-runner-snapshot-contract.md](2026-11-22-runner-snapshot-contract.md): review of the new job contract `7a0be3a` (challenge as a file, submission as an S3 snapshot), plus a checklist for the coming Lean-verifier commit.
 - **[site/](site/):** the website and API testers, one file per tester, plus [site/setup.md](site/setup.md).
-- **[code-review-2026-11-22/](code-review-2026-11-22/README.md):** software-engineering review (not security) of the runner, platform server, platform UI and verifier: hand-written code a library provides, duplication, redundant error handling, dead code. 75 findings, roughly 2,200 removable lines.
+- **[code-review-2026-11-22/](code-review-2026-11-22/README.md):** software-engineering review (not security) of the runner, platform server, platform UI and verifier: hand-written code a library provides, duplication, redundant error handling, dead code. 75 findings, roughly 2,200 removable lines. **The work list is [FIX-LIST.md](code-review-2026-11-22/FIX-LIST.md).**
 - **[2026-11-22-dependency-audit.md](2026-11-22-dependency-audit.md):** known vulnerabilities in all direct and transitive dependencies. No critical findings. Act on two: KaTeX 0.16 in the comment renderer, and `landrun` built with an unsupported Go release.
 
 ## How to steer the testers (for Tobias, Benedict, anyone)

@@ -4,6 +4,8 @@ This is a code-quality review, not a bug hunt or a security review: hand-written
 - They cited `file:line` for every claim, ran read-only tools (clippy pedantic, jscpd, knip, shellcheck, tsc) and changed nothing.
 - Findings are ranked by payoff per unit of effort; the full reports are below.
 
+**To fix:** [FIX-LIST.md](FIX-LIST.md) is the checklist: every finding with a call (fix, decide, defer or skip) and its status at `93129a5`.
+
 | Report | Area | Findings | Estimated removable |
 |---|---|---|---|
 | [runner.md](runner.md) | `runner/` (Rust) | 25 (CR-R) | ~500 lines (~370 src, ~130–160 tests); moving the fake provider out of the library takes another ~310 out of production code |

@@ -1,6 +1,6 @@
 # Dependency audit, 2026-11-22
 
-Known vulnerabilities in every third-party library, direct and transitive, on `main` at `3cce457`. Scanned against the advisory databases as of 2026-11-22.
+Known vulnerabilities in every third-party library, direct and transitive, on `main` at `3cce457` (still accurate at `93129a5`: no lockfile or verifier changes since). Scanned against the advisory databases as of 2026-11-22.
 
 **Summary:**
 - No critical findings anywhere.
