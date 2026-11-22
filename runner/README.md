@@ -59,7 +59,7 @@ Live test of the AWS adapter (one machine, about a cent; credentials in `runner/
 SMOKE_SMALL=1 cargo run --example aws_smoke   # SMOKE_SMALL=1: the free-plan machine
 ```
 
-It runs as runner id `smoke`, so it never touches another runner's machines; its IAM user needs the policy with `RUNNER-ID` set to `smoke`.
+It runs as `RUNNER_ID` from `.env` (default `smoke`), which must be the `RUNNER-ID` in the IAM user's policy, and at the end destroys any machine left over with that id: don't run it as the id of a runner that is running. With `RUNNER_SNAPSHOTS=s3://…` it first checks that the credentials reach the bucket.
 
 ## Deploying
 

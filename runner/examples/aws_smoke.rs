@@ -7,13 +7,19 @@
 //! cd runner && SMOKE_SMALL=1 cargo run --example aws_smoke   # free plan: m7i-flex.large
 //! ```
 //!
-//! It reads `runner/.env` (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION),
-//! finds the default VPC and subnet, the newest Ubuntu 24.04 image and this
+//! It reads `runner/.env` (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, and
+//! optionally RUNNER_ID and RUNNER_SNAPSHOTS), finds the default VPC and subnet, the newest Ubuntu 24.04 image and this
 //! machine's public IP (for SSH), and runs plain `alpine` as the "verifier".
 //! alpine doesn't follow the contract, so the expected result is
 //! `couldnt_finish / verifier_error`; what this checks is the machine's whole life:
 //! boot, the inputs, the image pull, closing the network, SSH, Docker, and that
 //! nothing is left over afterwards.
+//!
+//! It runs as `RUNNER_ID` (default `smoke`), which must match `RUNNER-ID` in the IAM
+//! user's policy. Don't run it as the id of a runner that is running: it destroys
+//! every machine left over with that id at the end. With `RUNNER_SNAPSHOTS=s3://…` it
+//! first asks the bucket for a snapshot that doesn't exist, which shows the
+//! credentials reach it (`AccessDenied` without `s3:ListBucket`, or `NoSuchKey`).
 
 use std::process::Command;
 use std::time::Duration;
@@ -21,10 +27,11 @@ use std::time::Duration;
 use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider, RunnerId};
 use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::ssh::OpenSsh;
-use proofexchange_runner::contract::Job;
 use proofexchange_runner::contract::machine::TIME_LIMIT;
+use proofexchange_runner::contract::{Job, Sha256};
 use proofexchange_runner::machines::MachineProvider;
 use proofexchange_runner::run::run_once;
+use proofexchange_runner::snapshots::SnapshotStore;
 
 #[path = "../tests/common/mod.rs"]
 mod common;
@@ -38,11 +45,17 @@ fn main() -> Result<(), String> {
 }
 
 async fn smoke() -> Result<(), String> {
-    let ec2 = SdkEc2::new(&aws_config::load_from_env().await);
+    let aws = aws_config::load_from_env().await;
+    if let Ok(spec) = std::env::var("RUNNER_SNAPSHOTS") {
+        probe_snapshots(&spec, &aws).await?;
+    }
+    let ec2 = SdkEc2::new(&aws);
     let my_ip = own_public_ip().await?;
     // Its own runner id: the smoke test never lists or destroys another runner's
     // machines in the same account (pen-test N1).
-    let mut config = discover_config(&ec2, format!("{my_ip}/32"), RunnerId::new("smoke")?)
+    let runner_id = std::env::var("RUNNER_ID").unwrap_or_else(|_| "smoke".into());
+    eprintln!("runner id {runner_id}");
+    let mut config = discover_config(&ec2, format!("{my_ip}/32"), RunnerId::new(&runner_id)?)
         .await
         .map_err(|e| e.0)?;
     eprintln!(
@@ -89,6 +102,22 @@ async fn smoke() -> Result<(), String> {
         ));
     }
     outcome.map(|_| ()).map_err(|e| e.error.0)
+}
+
+/// Asks the snapshot store for a snapshot nobody stored. Any answer from the bucket
+/// itself is fine; a wrong bucket, region or key shows up as a different error.
+async fn probe_snapshots(spec: &str, aws: &aws_config::SdkConfig) -> Result<(), String> {
+    let store = SnapshotStore::from_spec(spec, aws)?;
+    let missing: Sha256 =
+        serde_json::from_value(serde_json::json!("0".repeat(64))).map_err(|e| e.to_string())?;
+    match store.get(&missing).await {
+        Ok(_) => Err("a snapshot nobody stored was found".into()),
+        Err(e) if e.0.contains("AccessDenied") || e.0.contains("NoSuchKey") => {
+            eprintln!("snapshot store {spec}: reachable (missing snapshot refused as expected)");
+            Ok(())
+        }
+        Err(e) => Err(format!("snapshot store {spec}: {}", e.0)),
+    }
 }
 
 /// `name@sha256:…` of a public image, via the local Docker.
