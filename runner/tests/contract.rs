@@ -3,19 +3,17 @@
 use std::path::Path;
 
 use proofexchange_runner::contract::{
-    Job, MAX_CHALLENGE_BYTES, MAX_MAP_ENTRIES, MAX_MAP_TEXT, MAX_MESSAGE_CHARS, SourcesFile,
-    Verdict, VerdictFile, sha256_hex,
+    Job, MAX_MAP_ENTRIES, MAX_MAP_TEXT, MAX_MESSAGE_CHARS, SourcesFile, Verdict, VerdictFile,
 };
 use proofexchange_runner::schemas::published;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-const CHALLENGE: &str = "/-- ∀ is fine in Lean sources. -/\ntheorem Challenge.main : ∀ n : Nat, n + 0 = n := by\n  sorry\n";
-
 fn job_json() -> Value {
     json!({
         "challenge": {
-            "file": { "content": CHALLENGE, "sha256": sha256_hex(CHALLENGE.as_bytes()) },
+            "snapshot": { "commit": "a".repeat(40), "sha256": "1".repeat(64), "bundleSha256": "5".repeat(64) },
+            "module": "Challenge",
             "theorem": "Challenge.main"
         },
         "submission": {
@@ -115,18 +113,27 @@ fn f003_contract_rejects_untrusted_input() {
             "the old git locator",
             |j| j["submission"]["git"] = json!({ "repoUrl": "https://github.com/x/y", "commit": "b".repeat(40), "sha256": "2".repeat(64) }),
         ),
-        ("a challenge whose sha256 isn't its content's", |j| {
-            j["challenge"]["file"]["sha256"] = json!("0".repeat(64))
+        (
+            "the old challenge file (the challenge is a snapshot)",
+            |j| {
+                j["challenge"]["file"] =
+                    json!({ "content": "theorem x : True := trivial", "sha256": "0".repeat(64) })
+            },
+        ),
+        ("a challenge without a module", |j| {
+            j["challenge"].as_object_mut().unwrap().remove("module");
         }),
-        ("an empty challenge", |j| {
-            j["challenge"]["file"] = json!({ "content": "", "sha256": sha256_hex(b"") })
+        ("a challenge module with a lookalike letter", |j| {
+            j["challenge"]["module"] = json!("Ch\u{0430}llenge")
         }),
-        ("a NUL character in the challenge", |j| {
-            j["challenge"]["file"] = json!({ "content": "a\u{0}b", "sha256": sha256_hex(b"a\0b") })
+        ("a challenge snapshot without the bundle's hash", |j| {
+            j["challenge"]["snapshot"]
+                .as_object_mut()
+                .unwrap()
+                .remove("bundleSha256");
         }),
-        ("a challenge over 1 MB", |j| {
-            let big = "-".repeat(1_000_001);
-            j["challenge"]["file"] = json!({ "sha256": sha256_hex(big.as_bytes()), "content": big })
+        ("a repository URL in the challenge's snapshot", |j| {
+            j["challenge"]["snapshot"]["repoUrl"] = json!("https://github.com/x/y")
         }),
         ("a short commit id", |j| {
             j["submission"]["snapshot"]["commit"] = json!("abc123")
@@ -240,27 +247,11 @@ fn f003_sources_file_holds_two_sha256_hashes() {
     assert!(SourcesFile::parse(r#"{"challenge":"x","submission":"y"}"#).is_err());
 }
 
-/// Pen-test round 5, F3 (code review R12): the published limits are the code's own.
-/// The challenge limit counts bytes, which JSON Schema can't express: the schema says
-/// so, and its `maxLength` is only a loose bound.
+/// Code review R12: the published limits are the code's own. (Pen-test round 5, F3,
+/// the challenge's byte limit, went away with the challenge file: the challenge is a
+/// snapshot now.)
 #[test]
 fn f003_ac13_published_limits_are_the_codes_limits() {
-    let job = &published()["job.schema.json"];
-    let content = &job["$defs"]["ChallengeFile"]["properties"]["content"];
-    assert_eq!(content["maxLength"], json!(MAX_CHALLENGE_BYTES));
-    assert!(
-        content["description"]
-            .as_str()
-            .unwrap()
-            .contains("1,000,000 bytes of UTF-8"),
-        "{content}"
-    );
-    // 300,000 four-byte characters: within maxLength, but over the byte limit.
-    let wide = "𝔸".repeat(300_000);
-    let mut j = job_json();
-    j["challenge"]["file"] = json!({ "sha256": sha256_hex(wide.as_bytes()), "content": wide });
-    assert!(parse(j).is_err());
-
     // The verdict's maps: what the schema refuses, parse refuses, and the other way round.
     let verdict_schema = jsonschema::validator_for(&published()["verdict.schema.json"]).unwrap();
     let with_hashes = |hashes: Value| json!({ "verdict": "passed", "reason": "ok", "message": "", "hashes": hashes, "versions": {} });

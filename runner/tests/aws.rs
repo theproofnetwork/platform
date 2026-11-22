@@ -223,7 +223,7 @@ impl RemoteShell for FakeShell {
                 serde_json::from_slice(stdin.expect("job via stdin")).unwrap();
             let sources = format!(
                 r#"{{"challenge":"{}","submission":"{}"}}"#,
-                job["challenge"]["sha256"].as_str().unwrap(),
+                job["challenge"]["snapshot"]["sha256"].as_str().unwrap(),
                 job["submission"]["snapshot"]["sha256"].as_str().unwrap()
             );
             self.files.lock().unwrap().insert("job".into(), sources);
@@ -318,8 +318,8 @@ async fn f003_aws_the_network_is_open_for_boot_and_closed_before_prepare() {
         let line = &log[pos(step)];
         assert!(line.contains("--network none"), "{line}");
     }
-    // The challenge file and the snapshot reach /in before prepare runs.
-    assert!(pos("Challenge.lean") < pos(" prepare"));
+    // Both snapshots reach /in before prepare runs.
+    assert!(pos("challenge.bundle") < pos(" prepare"));
     assert!(pos("submission.bundle") < pos(" prepare"));
     assert_eq!(result.logs["check/check.log"], "checking");
     // The verifier may build its jails on the run's own VM, in both steps.
@@ -485,7 +485,7 @@ async fn f003_aws_the_job_goes_through_stdin_never_the_command_line() {
     let leaked = |l: &String| {
         l.contains(&job.job_file_json())
             || l.contains(job.submission.snapshot.sha256.as_str())
-            || l.contains("1 + 1 = 2")
+            || l.contains(job.challenge.snapshot.sha256.as_str())
     };
     assert!(
         !log.lock().unwrap().iter().any(leaked),

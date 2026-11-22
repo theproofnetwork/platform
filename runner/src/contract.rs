@@ -123,9 +123,9 @@ checked_string!(
     ReasonCode, pattern: r"^[a-z][a-z0-9_]{0,63}$", max: 64
 );
 
-/// A submission the platform stored as a git bundle in the snapshot store when it was
-/// submitted, so it can't disappear with the author's repository. Named by
-/// `bundleSha256` in the store.
+/// A repository (the challenge's or a submission's) that the platform stored as a git
+/// bundle in the snapshot store, so it can't disappear with the author's repository.
+/// Named by `bundleSha256` in the store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Snapshot {
@@ -150,61 +150,6 @@ pub struct GitCommit {
     pub sha256: Sha256,
 }
 
-/// The challenge: one Lean file, the module `Challenge`, with the definitions and the
-/// theorem statement. The platform stores it; the job carries it, so nothing has to
-/// be fetched and what the market shows is exactly what is checked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(try_from = "ChallengeFileFields")]
-pub struct ChallengeFile {
-    pub content: String,
-    pub sha256: Sha256,
-}
-
-/// `ChallengeFile` as it arrives, before its checks; its schema is the published one.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(rename = "ChallengeFile")]
-struct ChallengeFileFields {
-    /// The Lean source: 1 to 1,000,000 bytes of UTF-8, no NUL characters. The runner
-    /// counts bytes; `maxLength` counts characters, so it is only a loose upper bound
-    /// (JSON Schema can't express a byte limit).
-    #[schemars(length(min = 1, max = MAX_CHALLENGE_BYTES))]
-    content: String,
-    /// sha256 over `content`'s UTF-8 bytes; the runner refuses a mismatch.
-    sha256: Sha256,
-}
-
-impl TryFrom<ChallengeFileFields> for ChallengeFile {
-    type Error = ContractError;
-    fn try_from(f: ChallengeFileFields) -> Result<Self, Self::Error> {
-        if f.content.is_empty() || f.content.len() > MAX_CHALLENGE_BYTES {
-            return Err(ContractError::TooLarge(
-                "the challenge file (1 to 1,000,000 bytes of UTF-8)",
-            ));
-        }
-        if f.content.contains('\0') {
-            return Err(ContractError::Invalid {
-                field: "challenge content",
-                value: "contains NUL".into(),
-            });
-        }
-        let actual = sha256_hex(f.content.as_bytes());
-        if actual != f.sha256.as_str() {
-            return Err(ContractError::Invalid {
-                field: "challenge sha256",
-                value: format!("{} (the content's is {actual})", f.sha256),
-            });
-        }
-        Ok(ChallengeFile {
-            content: f.content,
-            sha256: f.sha256,
-        })
-    }
-}
-
-/// The largest challenge file.
-pub const MAX_CHALLENGE_BYTES: usize = 1_000_000;
-
 /// Lowercase hex sha256.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
@@ -214,11 +159,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The challenge: a Lean package in the snapshot store, like a submission (leanvfy's
+/// standard), with the definitions and the theorem statement in `module`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChallengeLocator {
-    pub file: ChallengeFile,
-    /// The theorem in the challenge file that a submission must prove.
+    pub snapshot: Snapshot,
+    /// The module that declares the theorem.
+    pub module: LeanName,
+    /// The theorem in that module that a submission must prove.
     pub theorem: LeanName,
 }
 
@@ -248,26 +197,18 @@ pub struct Job {
     pub verifier: VerifierLocator,
 }
 
-/// The files in the verifier's `/in`. The challenge file is the module `Challenge`.
+/// The files in the verifier's `/in`.
 pub const JOB_FILE: &str = "job.json";
-pub const CHALLENGE_FILE: &str = "Challenge.lean";
+pub const CHALLENGE_BUNDLE: &str = "challenge.bundle";
 pub const SUBMISSION_BUNDLE: &str = "submission.bundle";
 
-/// The challenge as the verifier's `job.json` describes it; its content is in
-/// `/in/Challenge.lean` (module `Challenge`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct JobFileChallenge {
-    pub sha256: Sha256,
-    pub theorem: LeanName,
-}
-
-/// What the verifier reads from `/in/job.json`. The challenge's content is in
-/// `/in/Challenge.lean`, the submission's snapshot in `/in/submission.bundle`.
+/// What the verifier reads from `/in/job.json`: the challenge and submission locators
+/// (never the verifier's own). Their snapshots are in `/in/challenge.bundle` and
+/// `/in/submission.bundle`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JobFile {
-    pub challenge: JobFileChallenge,
+    pub challenge: ChallengeLocator,
     pub submission: SubmissionLocator,
 }
 
@@ -275,10 +216,7 @@ impl Job {
     /// The single-line JSON for `/in/job.json`. serde_json escapes newlines, so it is always one line.
     pub fn job_file_json(&self) -> String {
         let file = JobFile {
-            challenge: JobFileChallenge {
-                sha256: self.challenge.file.sha256.clone(),
-                theorem: self.challenge.theorem.clone(),
-            },
+            challenge: self.challenge.clone(),
             submission: self.submission.clone(),
         };
         serde_json::to_string(&file).expect("a job always serializes")

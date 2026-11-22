@@ -218,24 +218,32 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
     let (result, _) = run("Reject", RunOptions::default()).await.unwrap();
     let dir = tempfile::tempdir_in(root()).unwrap();
     let script = rerun_script(&job("Reject", image));
-    // Without the submission's snapshot the script refuses to start.
-    let refused = Command::new("bash")
-        .args(["-c", &script])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert!(!refused.status.success());
-    // With it (the platform publishes it with the evidence) it reproduces the verdict.
+    let refusal = || {
+        let out = Command::new("bash")
+            .args(["-c", &script])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    // Without the snapshots the script refuses to start.
+    assert!(refusal().contains("challenge's snapshot"));
+    std::fs::write(
+        dir.path().join("in/challenge.bundle"),
+        common::CHALLENGE_BUNDLE,
+    )
+    .unwrap();
+    assert!(refusal().contains("submission's snapshot"));
     // Nor with other bytes than the run used (pen-test round 5, F1).
     std::fs::write(dir.path().join("in/submission.bundle"), "another bundle").unwrap();
-    let refused = Command::new("bash")
-        .args(["-c", &script])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("isn't the snapshot"));
-    std::fs::write(dir.path().join("in/submission.bundle"), common::BUNDLE).unwrap();
+    assert!(refusal().contains("isn't the snapshot"));
+    // With both (the platform publishes them with the evidence) it reproduces the verdict.
+    std::fs::write(
+        dir.path().join("in/submission.bundle"),
+        common::SUBMISSION_BUNDLE,
+    )
+    .unwrap();
     let status = Command::new("bash")
         .args(["-c", &script])
         .current_dir(dir.path())

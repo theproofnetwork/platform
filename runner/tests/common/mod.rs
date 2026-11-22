@@ -4,22 +4,21 @@ use proofexchange_runner::contract::{Job, ReasonCode, Verdict, VerdictFile, sha2
 use proofexchange_runner::snapshots::SnapshotStore;
 use serde_json::json;
 
-/// The challenge file every test job carries.
-pub const CHALLENGE: &str = "theorem Challenge.main : 1 + 1 = 2 := by\n  sorry\n";
-
-/// The submission's snapshot every test job names (its content doesn't matter to the
-/// fake verifiers; the real one checks the commit's tree digest).
-pub const BUNDLE: &[u8] = b"submission bundle";
+/// The snapshots every test job names (their content doesn't matter to the fake
+/// verifiers; the real one checks the commits' tree digests).
+pub const CHALLENGE_BUNDLE: &[u8] = b"challenge bundle";
+pub const SUBMISSION_BUNDLE: &[u8] = b"submission bundle";
 
 /// A valid job whose submission module picks the fake verifier's behavior.
 pub fn job(module: &str, image: &str) -> Job {
     serde_json::from_value(json!({
         "challenge": {
-            "file": { "content": CHALLENGE, "sha256": sha256_hex(CHALLENGE.as_bytes()) },
+            "snapshot": { "commit": "a".repeat(40), "sha256": "1".repeat(64), "bundleSha256": sha256_hex(CHALLENGE_BUNDLE) },
+            "module": "Challenge",
             "theorem": "Challenge.main"
         },
         "submission": {
-            "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64), "bundleSha256": sha256_hex(BUNDLE) },
+            "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64), "bundleSha256": sha256_hex(SUBMISSION_BUNDLE) },
             "module": module
         },
         "verifier": {
@@ -48,9 +47,10 @@ pub fn verdict(verdict: Verdict, reason: &str) -> VerdictFile {
     }
 }
 
-/// A memory store holding the test jobs' submission snapshot.
+/// A memory store holding the test jobs' two snapshots.
 pub fn snapshots() -> SnapshotStore {
     let store = SnapshotStore::memory();
-    store.insert(BUNDLE.to_vec());
+    store.insert(CHALLENGE_BUNDLE.to_vec());
+    store.insert(SUBMISSION_BUNDLE.to_vec());
     store
 }

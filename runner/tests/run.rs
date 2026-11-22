@@ -193,7 +193,7 @@ async fn f003_a_verdict_about_other_sources_counts_as_tampered() {
     assert_outcome(&result, Verdict::CouldntFinish, "tampered");
 }
 
-/// The job, the challenge file and the submission's snapshot reach the machine's /in,
+/// The job and the challenge's and the submission's snapshots reach the machine's /in,
 /// under fixed names, before prepare runs.
 #[tokio::test]
 async fn f003_the_inputs_are_put_on_the_machine_before_prepare() {
@@ -201,32 +201,36 @@ async fn f003_the_inputs_are_put_on_the_machine_before_prepare() {
     assert_outcome(&result, Verdict::Passed, "ok");
     let inputs = provider.inputs();
     let names: Vec<&str> = inputs.iter().map(|(_, name, _)| name.as_str()).collect();
-    assert_eq!(names, ["job.json", "Challenge.lean", "submission.bundle"]);
+    assert_eq!(names, ["job.json", "challenge.bundle", "submission.bundle"]);
     let job = job("Solution", &pinned());
     assert_eq!(inputs[0].2, job.job_file_json().as_bytes());
-    assert_eq!(inputs[1].2, common::CHALLENGE.as_bytes());
-    assert_eq!(inputs[2].2, b"submission bundle");
+    assert_eq!(inputs[1].2, common::CHALLENGE_BUNDLE);
+    assert_eq!(inputs[2].2, common::SUBMISSION_BUNDLE);
     assert!(inputs.iter().all(|(m, _, _)| *m == result.machine_id));
 }
 
-/// A submission snapshot that isn't in the store fails the run before any machine exists.
+/// A challenge or submission snapshot that isn't in the store fails the run before any
+/// machine exists.
 #[tokio::test]
 async fn f003_a_missing_snapshot_fails_before_a_machine_is_created() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
     let job = job("Solution", &pinned());
-    let empty = SnapshotStore::memory();
-    let error = run_once(&job, &provider, &empty, &RunOptions::default())
-        .await
-        .unwrap_err();
-    assert!(
-        error
-            .error
-            .0
-            .contains(job.submission.snapshot.bundle_sha256.as_str()),
-        "{error}"
-    );
-    assert!(provider.created().is_empty());
-    assert_eq!(error.cost_cents, 0, "no machine, no cost");
+    for (present, missing) in [
+        (common::SUBMISSION_BUNDLE, &job.challenge.snapshot),
+        (common::CHALLENGE_BUNDLE, &job.submission.snapshot),
+    ] {
+        let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+        let store = SnapshotStore::memory();
+        store.insert(present.to_vec());
+        let error = run_once(&job, &provider, &store, &RunOptions::default())
+            .await
+            .unwrap_err();
+        assert!(
+            error.error.0.contains(missing.bundle_sha256.as_str()),
+            "{error}"
+        );
+        assert!(provider.created().is_empty());
+        assert_eq!(error.cost_cents, 0, "no machine, no cost");
+    }
 }
 
 /// Pen-test round 5, F1: other bytes stored under the job's bundle name (an overwrite,
@@ -234,20 +238,22 @@ async fn f003_a_missing_snapshot_fails_before_a_machine_is_created() {
 /// the same bundle.
 #[tokio::test]
 async fn f003_snapshot_bytes_that_dont_match_the_job_are_refused_before_a_machine_starts() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
     let job = job("Solution", &pinned());
-    let store = SnapshotStore::memory();
-    let SnapshotStore::Memory(map) = &store else {
-        unreachable!()
-    };
-    map.lock().unwrap().insert(
-        snapshots::key(&job.submission.snapshot.bundle_sha256),
-        b"another bundle".to_vec(),
-    );
-    let error = run_once(&job, &provider, &store, &RunOptions::default())
-        .await
-        .unwrap_err();
-    assert!(error.error.0.contains("hash"), "{error}");
-    assert!(provider.created().is_empty());
-    assert_eq!(error.cost_cents, 0, "no machine, no cost");
+    for swapped in [&job.challenge.snapshot, &job.submission.snapshot] {
+        let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+        let store = snapshots();
+        let SnapshotStore::Memory(map) = &store else {
+            unreachable!()
+        };
+        map.lock().unwrap().insert(
+            snapshots::key(&swapped.bundle_sha256),
+            b"another bundle".to_vec(),
+        );
+        let error = run_once(&job, &provider, &store, &RunOptions::default())
+            .await
+            .unwrap_err();
+        assert!(error.error.0.contains("hash"), "{error}");
+        assert!(provider.created().is_empty());
+        assert_eq!(error.cost_cents, 0, "no machine, no cost");
+    }
 }
