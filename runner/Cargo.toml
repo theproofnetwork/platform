@@ -21,7 +21,13 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["process", "time", "fs", "macros", "rt-multi-thread", "io-util", "net", "sync", "signal"] }
 uuid = { version = "1.29.3", features = ["v4"] }
 
+[features]
+# The fake provider and the in-memory snapshot store, for tests only: they aren't in
+# the runner binary.
+test-support = []
+
 [dev-dependencies]
+proofexchange-runner = { path = ".", features = ["test-support"] }
 # Only examples/aws_smoke.rs reads runner/.env.
 dotenvy = "0.15.7"
 http-body-util = "0.1.5"

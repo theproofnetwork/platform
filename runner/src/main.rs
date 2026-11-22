@@ -55,10 +55,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // from the usual AWS variables; nothing is fetched until they're used).
     let aws = aws_config::load_from_env().await;
     let config = ServiceConfig {
-        snapshots: SnapshotStore::from_spec(&snapshots, &aws)?,
         max_concurrent_runs,
         allow_unisolated: env::var("RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1"),
-        ..Default::default()
+        ..ServiceConfig::new(SnapshotStore::from_spec(&snapshots, &aws)?)
     };
     let store = Store::open(&database).await?;
 
