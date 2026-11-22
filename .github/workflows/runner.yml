@@ -45,7 +45,6 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cargo/bin/cargo-audit
-            runner/target
           key: runner-${{ runner.os }}-${{ hashFiles('runner/Cargo.lock') }}
           restore-keys: runner-${{ runner.os }}-
 
@@ -61,11 +60,15 @@ jobs:
       - name: Published schemas are up to date
         run: git diff --exit-code -- schemas
 
-      - name: Release build refuses the Docker provider
+      # The guard is `cfg!(debug_assertions)`; a build without debug assertions shows it
+      # works like a release build would, at a fraction of the disk and time.
+      - name: Builds without debug assertions refuse the Docker provider
         run: |
-          cargo build --release --locked
+          rm -rf target/debug
+          cargo build --profile no-debug-assertions --locked --bin proofexchange-runner
           if RUNNER_API_KEY=0123456789abcdef0123456789abcdef RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 \
-              RUNNER_DATABASE=sqlite::memory: ./target/release/proofexchange-runner 2>err.txt; then
+              RUNNER_SNAPSHOTS=dir:/tmp RUNNER_DATABASE=sqlite::memory: \
+              ./target/no-debug-assertions/proofexchange-runner 2>err.txt; then
             echo "a release build accepted RUNNER_PROVIDER=docker" >&2; exit 1
           fi
           grep -q "only available in development builds" err.txt
