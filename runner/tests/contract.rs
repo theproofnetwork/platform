@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use proofexchange_runner::contract::{Job, SourcesFile, Verdict, VerdictFile, sha256_hex};
+use proofexchange_runner::contract::{
+    Job, MAX_CHALLENGE_BYTES, MAX_MAP_ENTRIES, MAX_MAP_TEXT, MAX_MESSAGE_CHARS, SourcesFile,
+    Verdict, VerdictFile, sha256_hex,
+};
 use proofexchange_runner::schemas::published;
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -235,6 +238,48 @@ fn f003_sources_file_holds_two_sha256_hashes() {
     );
     SourcesFile::parse(&ok).unwrap();
     assert!(SourcesFile::parse(r#"{"challenge":"x","submission":"y"}"#).is_err());
+}
+
+/// Pen-test round 5, F3 (code review R12): the published limits are the code's own.
+/// The challenge limit counts bytes, which JSON Schema can't express: the schema says
+/// so, and its `maxLength` is only a loose bound.
+#[test]
+fn f003_ac13_published_limits_are_the_codes_limits() {
+    let job = &published()["job.schema.json"];
+    let content = &job["$defs"]["ChallengeFile"]["properties"]["content"];
+    assert_eq!(content["maxLength"], json!(MAX_CHALLENGE_BYTES));
+    assert!(
+        content["description"]
+            .as_str()
+            .unwrap()
+            .contains("1,000,000 bytes of UTF-8"),
+        "{content}"
+    );
+    // 300,000 four-byte characters: within maxLength, but over the byte limit.
+    let wide = "𝔸".repeat(300_000);
+    let mut j = job_json();
+    j["challenge"]["file"] = json!({ "sha256": sha256_hex(wide.as_bytes()), "content": wide });
+    assert!(parse(j).is_err());
+
+    // The verdict's maps: what the schema refuses, parse refuses, and the other way round.
+    let verdict_schema = jsonschema::validator_for(&published()["verdict.schema.json"]).unwrap();
+    let with_hashes = |hashes: Value| json!({ "verdict": "passed", "reason": "ok", "message": "", "hashes": hashes, "versions": {} });
+    let too_many: serde_json::Map<String, Value> = (0..=MAX_MAP_ENTRIES)
+        .map(|i| (format!("k{i}"), json!("v")))
+        .collect();
+    let too_long = json!({ "k": "v".repeat(MAX_MAP_TEXT + 1) });
+    let fine = json!({ "k": "v".repeat(MAX_MAP_TEXT) });
+    for (hashes, ok) in [
+        (Value::Object(too_many), false),
+        (too_long, false),
+        (fine, true),
+    ] {
+        let v = with_hashes(hashes);
+        assert_eq!(verdict_schema.is_valid(&v), ok, "{v}");
+        assert_eq!(VerdictFile::parse(&v.to_string()).is_ok(), ok, "{v}");
+    }
+    let message = &published()["verdict.schema.json"]["properties"]["message"];
+    assert_eq!(message["maxLength"], json!(MAX_MESSAGE_CHARS));
 }
 
 /// The published schemas in runner/schemas/ are generated from the types above and must

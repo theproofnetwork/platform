@@ -18,7 +18,7 @@ use crate::service::{RunnerService, ServiceError};
 use crate::views::{ErrorCode, ErrorDetail, ErrorView};
 
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
-/// The largest request body. A job holds a challenge file of up to 1 MB, which JSON
+/// The largest request body. A job holds a challenge file of up to 1,000,000 bytes, which JSON
 /// escaping can make several times larger.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_KEY_LEN: usize = 200;
