@@ -14,15 +14,19 @@ git commit
 \- commit
 \- crypto secure hash
 
-challenge (a single Lean file, stored by the platform)
-\- Lean source: the module `Challenge`, with the definitions and the theorem statement
-\- sha256 of the source
+challenge locator
+\- snapshot: the challenge repository at a commit, stored by the platform as a git bundle when the market is created
+\- commit
+\- crypto secure hash of the commit's content
+\- crypto secure hash of the bundle
+\- lean module
 \- lean theorem name
 
 submission locator
 \- snapshot: the submitted repository at a commit, stored by the platform as a git bundle when it was submitted
 \- commit
 \- crypto secure hash of the commit's content
+\- crypto secure hash of the bundle
 \- lean module
 
 verifier locator
@@ -38,7 +42,7 @@ user
 
 market
 \- creator (user)
-\- challenge
+\- challenge locator
 \- verifier locator
 \- due date
 \- positions
@@ -50,7 +54,7 @@ Each market is a unique combination of a challenge and a verifier and due date.
 A market resolved if there is a submission by the due date that verifies using the specified verifier.
 Therefore locators must be immutable and cryptographically verifiable. Such that locators or
 the resource they specify cannot be forged or tampered with.
-They must also stay available: the platform stores the challenge and a snapshot of every
+They must also stay available: the platform stores a snapshot of every challenge and
 submission itself, so a deleted or private repository can't make a market unjudgeable or a
 verdict unrepeatable.
 A submission is a different entity than a submission locator. Locators just reference
