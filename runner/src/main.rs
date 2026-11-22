@@ -51,8 +51,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let snapshots = env::var("RUNNER_SNAPSHOTS")
         .map_err(|_| "RUNNER_SNAPSHOTS is required (s3://<bucket> or dir:<path>)".to_owned())?;
+    // Loaded once, for the snapshot store and the EC2 adapter (credentials and region
+    // from the usual AWS variables; nothing is fetched until they're used).
+    let aws = aws_config::load_from_env().await;
     let config = ServiceConfig {
-        snapshots: SnapshotStore::from_spec(&snapshots).await?,
+        snapshots: SnapshotStore::from_spec(&snapshots, &aws)?,
         max_concurrent_runs,
         allow_unisolated: env::var("RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1"),
         ..Default::default()
@@ -78,7 +81,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 Ok(cidr) => cidr,
                 Err(_) => format!("{}/32", own_public_ip().await?),
             };
-            let ec2 = SdkEc2::from_env().await;
+            let ec2 = SdkEc2::new(&aws);
             let mut aws = discover_config(&ec2, ssh_from, runner_id).await?;
             aws.instance = instance;
             let provider = AwsProvider::new(ec2, OpenSsh, aws)?;

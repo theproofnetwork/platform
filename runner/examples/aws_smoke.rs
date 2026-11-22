@@ -40,7 +40,7 @@ fn main() -> Result<(), String> {
 }
 
 async fn smoke() -> Result<(), String> {
-    let ec2 = SdkEc2::from_env().await;
+    let ec2 = SdkEc2::new(&aws_config::load_from_env().await);
     let my_ip = own_public_ip().await?;
     // Its own runner id: the smoke test never lists or destroys another runner's
     // machines in the same account (pen-test N1).

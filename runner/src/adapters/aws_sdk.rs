@@ -4,7 +4,10 @@
 
 use std::time::Duration;
 
+use std::future::Future;
+
 use aws_sdk_ec2::Client;
+use aws_sdk_ec2::error::ProvideErrorMetadata;
 use aws_sdk_ec2::types::{
     BlockDeviceMapping, EbsBlockDevice, Filter, HttpTokensState, InstanceMetadataOptionsRequest,
     InstanceNetworkInterfaceSpecification, InstanceStateName, InstanceType, IpPermission, IpRange,
@@ -24,10 +27,11 @@ pub struct SdkEc2 {
 }
 
 impl SdkEc2 {
-    pub async fn from_env() -> Self {
-        let config = aws_config::load_from_env().await;
+    /// On the AWS configuration `main` loads once (credentials and region from the
+    /// usual variables).
+    pub fn new(config: &aws_config::SdkConfig) -> Self {
         Self {
-            client: Client::new(&config),
+            client: Client::new(config),
         }
     }
 
@@ -130,30 +134,20 @@ fn missing(what: &str) -> InfrastructureError {
     InfrastructureError(format!("EC2: {what}"))
 }
 
-/// Gives up after `limit`; between attempts, waits a few seconds.
-struct Deadline {
-    what: &'static str,
-    until: tokio::time::Instant,
-}
+/// Between polls.
+const POLL: Duration = Duration::from_secs(3);
 
-impl Deadline {
-    fn new(what: &'static str, limit: Duration) -> Self {
-        Self {
-            what,
-            until: tokio::time::Instant::now() + limit,
-        }
-    }
-
-    async fn wait(&self) -> Result<(), InfrastructureError> {
-        if tokio::time::Instant::now() >= self.until {
-            return Err(InfrastructureError(format!(
-                "EC2: timed out waiting for {}",
-                self.what
-            )));
-        }
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        Ok(())
-    }
+/// `work` (a polling loop), given up after `limit`.
+async fn within<T>(
+    limit: Duration,
+    what: &str,
+    work: impl Future<Output = Result<T, InfrastructureError>>,
+) -> Result<T, InfrastructureError> {
+    tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
+        Err(InfrastructureError(format!(
+            "EC2: timed out waiting for {what}"
+        )))
+    })
 }
 
 impl Ec2Api for SdkEc2 {
@@ -222,26 +216,30 @@ impl Ec2Api for SdkEc2 {
 
     async fn delete_security_group(&self, group_id: &str) -> Result<(), InfrastructureError> {
         // The group stays in use until the instance's network interface is gone; retry for a while.
-        let deadline = Deadline::new(
-            "the security group to be deletable",
-            Duration::from_secs(180),
-        );
-        loop {
-            match self
-                .client
-                .delete_security_group()
-                .group_id(group_id)
-                .send()
-                .await
-            {
-                Ok(_) => return Ok(()),
-                Err(e) if format!("{e:?}").contains("InvalidGroup.NotFound") => return Ok(()),
-                Err(e) if format!("{e:?}").contains("DependencyViolation") => {
-                    deadline.wait().await?
+        let delete = async {
+            loop {
+                match self
+                    .client
+                    .delete_security_group()
+                    .group_id(group_id)
+                    .send()
+                    .await
+                {
+                    Ok(_) => return Ok(()),
+                    Err(e) => match e.code() {
+                        Some("InvalidGroup.NotFound") => return Ok(()),
+                        Some("DependencyViolation") => tokio::time::sleep(POLL).await,
+                        _ => return Err(err(e)),
+                    },
                 }
-                Err(e) => return Err(err(e)),
             }
-        }
+        };
+        within(
+            Duration::from_secs(180),
+            "the security group to be deletable",
+            delete,
+        )
+        .await
     }
 
     async fn run_instance(&self, spec: &InstanceSpec) -> Result<String, InfrastructureError> {
@@ -293,26 +291,28 @@ impl Ec2Api for SdkEc2 {
     }
 
     async fn wait_running(&self, instance_id: &str) -> Result<String, InfrastructureError> {
-        let deadline = Deadline::new("the instance to run", WAIT_RUNNING_TIMEOUT);
-        loop {
-            let out = self
-                .client
-                .describe_instances()
-                .instance_ids(instance_id)
-                .send()
-                .await
-                .map_err(err)?;
-            let instance = out.reservations().iter().flat_map(|r| r.instances()).next();
-            let running = instance.and_then(|i| i.state()).and_then(|s| s.name())
-                == Some(&InstanceStateName::Running);
-            if let Some(ip) = instance
-                .filter(|_| running)
-                .and_then(|i| i.public_ip_address())
-            {
-                return Ok(ip.to_owned());
+        let wait = async {
+            loop {
+                let out = self
+                    .client
+                    .describe_instances()
+                    .instance_ids(instance_id)
+                    .send()
+                    .await
+                    .map_err(err)?;
+                let instance = out.reservations().iter().flat_map(|r| r.instances()).next();
+                let running = instance.and_then(|i| i.state()).and_then(|s| s.name())
+                    == Some(&InstanceStateName::Running);
+                if let Some(ip) = instance
+                    .filter(|_| running)
+                    .and_then(|i| i.public_ip_address())
+                {
+                    return Ok(ip.to_owned());
+                }
+                tokio::time::sleep(POLL).await;
             }
-            deadline.wait().await?;
-        }
+        };
+        within(WAIT_RUNNING_TIMEOUT, "the instance to run", wait).await
     }
 
     async fn terminate(&self, instance_id: &str) -> Result<(), InfrastructureError> {
@@ -324,34 +324,37 @@ impl Ec2Api for SdkEc2 {
             .await
         {
             Ok(_) => Ok(()),
-            Err(e) if format!("{e:?}").contains("InvalidInstanceID.NotFound") => Ok(()),
+            Err(e) if e.code() == Some("InvalidInstanceID.NotFound") => Ok(()),
             Err(e) => Err(err(e)),
         }
     }
 
     async fn wait_terminated(&self, instance_id: &str) -> Result<(), InfrastructureError> {
-        let deadline = Deadline::new("the instance to terminate", Duration::from_secs(600));
-        loop {
-            let out = self
-                .client
-                .describe_instances()
-                .instance_ids(instance_id)
-                .send()
-                .await
-                .map_err(err)?;
-            let state = out
-                .reservations()
-                .iter()
-                .flat_map(|r| r.instances())
-                .next()
-                .and_then(|i| i.state())
-                .and_then(|s| s.name())
-                .cloned();
-            if matches!(state, None | Some(InstanceStateName::Terminated)) {
-                return Ok(());
+        let wait = async {
+            loop {
+                let out = self
+                    .client
+                    .describe_instances()
+                    .instance_ids(instance_id)
+                    .send()
+                    .await
+                    .map_err(err)?;
+                let state = out
+                    .reservations()
+                    .iter()
+                    .flat_map(|r| r.instances())
+                    .next()
+                    .and_then(|i| i.state())
+                    .and_then(|s| s.name())
+                    .cloned();
+                // No longer listed counts as gone (the SDK's waiter would keep polling).
+                if matches!(state, None | Some(InstanceStateName::Terminated)) {
+                    return Ok(());
+                }
+                tokio::time::sleep(POLL).await;
             }
-            deadline.wait().await?;
-        }
+        };
+        within(Duration::from_secs(600), "the instance to terminate", wait).await
     }
 
     async fn list_tagged_groups(
