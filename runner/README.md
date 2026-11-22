@@ -23,15 +23,16 @@ src/
   snapshots.rs        the challenge and submission snapshots (S3, or a folder for development)
   output.rs           reading /out safely: regular files only, size limits, per-step folders
   machines.rs         the provider interface: one adapter per place machines come from
-  adapters/           fake (tests), docker (local, trusted verifiers only), aws + ssh (one EC2 machine per run)
-  docker_commands.rs  the exact docker run arguments, shared with the published re-run script
+  adapters/           fake (tests, feature test-support), docker (local, trusted verifiers only), aws + ssh (one EC2 machine per run)
+  docker_commands.rs  the exact docker run arguments and the one run_step both Docker hosts use, shared with the published re-run script
+  process.rs          running docker and ssh: no shell, capped output, a time limit
   service.rs          at most N runs at once in arrival order; cleanup at start and every 10 minutes
   store.rs            run state in SQLite
   api.rs, views.rs    the HTTP API and its response shapes
   schemas.rs          generates schemas/ (JSON Schemas and OpenAPI) from the types
   main.rs             the service, configured from the environment
 schemas/              generated; a test fails when they drift (regenerate: UPDATE_SCHEMAS=1 cargo test)
-tests/                tests named after F-003's acceptance criteria (f003_ac…)
+tests/                tests named after F-003's acceptance criteria (f003_ac…); common/ holds the fixtures
 ```
 
 ## Run
@@ -39,14 +40,18 @@ tests/                tests named after F-003's acceptance criteria (f003_ac…)
 ```sh
 cd runner
 cargo test                                   # Docker tests skip themselves without Docker
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --examples -- -D warnings
 
 # locally, with Docker and trusted test verifiers only:
 RUNNER_API_KEY=<at least 32 characters> RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 \
   RUNNER_SNAPSHOTS=dir:/path/with/snapshots cargo run   # <path>/snapshots/<bundleSha256>.bundle
 ```
 
-Rust stable (installed with rustup). The test verifier is [`../verifiers/fake/`](../verifiers/fake/).
+Rust stable (installed with rustup). The test verifier is [`../verifiers/fake/`](../verifiers/fake/). The fake provider and the in-memory snapshot store exist only in test builds (feature `test-support`, enabled by the crate's own dev-dependency).
+
+## The job
+
+`challenge = { snapshot, module, theorem }`, `submission = { snapshot, module }`, `verifier = { git, folder, image }`. A `snapshot` is `{ commit, sha256, bundleSha256 }`: `sha256` is the commit's tree digest (the verifier recomputes it and reports it in `sources.json`), `bundleSha256` the sha256 of the git bundle file, which is also its name in the snapshot store. The runner reads both bundles before a machine starts and refuses bytes that don't hash to `bundleSha256`. The verifier gets `/in/job.json` (`{ challenge, submission }`), `/in/challenge.bundle` and `/in/submission.bundle`.
 
 Live test of the AWS adapter (one machine, about a cent; credentials in `runner/.env`, never committed):
 
