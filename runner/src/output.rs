@@ -5,18 +5,18 @@
 //! - Every step gets its own, empty `/out` (`out/prepare`, `out/check`), so a
 //!   container can only write the verdict while `check` runs and `sources.json` while
 //!   `prepare` runs.
-//!
-//! Limits of this: on AWS the verifier's container runs as root with the jail
-//! permissions (docker_commands.rs), so code that escapes the verifier's own jails
-//! controls the machine and could write any of these files. What stops that is the
-//! verifier's jails; what bounds the damage is the throwaway VM, its closed network
-//! and the runner reading everything here as untrusted.
 //! - Only regular files are read: no symlinks (they would resolve on the runner's
 //!   side), no named pipes or devices (they would block or never end).
 //! - Every read has a size limit, and there are limits on the number and total
 //!   size of log files.
 //! - Verifier logs are named `<step>/<path>`; the runner's own logs are
 //!   `runner/<step>.log`, so a verifier can't overwrite them.
+//!
+//! Limits of this: on AWS the verifier's container runs as root with the jail
+//! permissions (docker_commands.rs), so code that escapes the verifier's own jails
+//! controls the machine and could write any of these files. What stops that is the
+//! verifier's jails; what bounds the damage is the throwaway VM, its closed network
+//! and the runner reading everything here as untrusted.
 
 use std::collections::BTreeMap;
 use std::io::Read;

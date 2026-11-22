@@ -37,9 +37,6 @@ macro_rules! checked_string {
         pub struct $name(String);
 
         impl $name {
-            pub const PATTERN: &'static str = $pattern;
-            pub const MAX_LEN: usize = $max;
-
             pub fn as_str(&self) -> &str {
                 &self.0
             }
@@ -150,7 +147,6 @@ pub struct GitCommit {
     pub sha256: Sha256,
 }
 
-/// Lowercase hex sha256.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes)
