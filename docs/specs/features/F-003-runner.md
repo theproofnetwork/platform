@@ -7,7 +7,7 @@ The runner has one task: run a verifier on a submission in an isolated machine t
 
 ### API
 - Only the platform may call it; every request carries the platform's key.
-- **`POST /v1/runs`** with a job: the challenge, submission and verifier locators. Answers with the run's id.
+- **`POST /v1/runs`** with a job: the challenge (its Lean file and the theorem name), the submission locator (snapshot and module) and the verifier locator. Answers with the run's id.
   - Requests carry an idempotency key. The same key returns the same run instead of starting a second one.
 - **`GET /v1/runs/{id}`** answers with the run's status and, once finished, its result:
   - `waiting`: accepted, waiting for a free machine
@@ -20,10 +20,11 @@ The runner has one task: run a verifier on a submission in an isolated machine t
 ### Running
 - Every run gets a fresh machine with 4 vCPU, 16 GB RAM and 150 GB disk, and a 6-hour time limit. The machine is destroyed afterwards. Machines left over after a crash are found and destroyed.
 - At most a configured number of runs happen at once. Further runs wait, in the order they arrived.
-- The verifier runs in two steps:
-  - `prepare` fetches sources and dependencies, with network access to git hosts only.
-  - `check` runs without any network.
-- **Tamper check:** after `prepare`, the content the verifier fetched must match the hashes in the challenge and submission locators. If it doesn't, `check` doesn't run, and the result is `couldnt_finish` with the reason `tampered`. The verifier image itself is pinned by its digest.
+- **Inputs:** the runner reads the submission's snapshot from the platform's snapshot store and puts it, the challenge file and the job into the machine's `/in`. Nothing is fetched from anywhere else, so a run never depends on anyone's repository still existing.
+- The verifier runs in two steps, both without any network:
+  - `prepare` unpacks the inputs and builds what `check` needs.
+  - `check` judges.
+- **Tamper check:** after `prepare`, the content hashes the verifier reports must match the hashes in the job. If it doesn't, `check` doesn't run, and the result is `couldnt_finish` with the reason `tampered`. The verifier image itself is pinned by its digest.
 
 ### Result
 - **Verdict:** `passed`, `rejected` or `couldnt_finish`, with a reason and a message.
@@ -36,10 +37,10 @@ The runner has one task: run a verifier on a submission in an isolated machine t
 ## Verifier contract
 Every verifier is a container image that follows this contract. The runner relies on nothing else, so any verifier that follows it can be plugged in ([F-004](F-004-lean-verifier.md) is the first).
 - **`prepare`:**
-  - Reads `/in/job.json`, which holds the challenge and submission locators.
-  - Fetches everything it needs into `/work`.
-  - Writes `/out/sources.json`: the sha256 of the challenge's and the submission's content as fetched (`{"challenge": "…", "submission": "…"}`), computed like the locators' hashes.
-  - Network access is limited to git hosts.
+  - Reads `/in/job.json` (the challenge's hash and theorem name, the submission locator), `/in/Challenge.lean` and `/in/submission.bundle`.
+  - Prepares everything `check` needs in `/work`.
+  - Writes `/out/sources.json`: the sha256 of the challenge file and of the submission's content (`{"challenge": "…", "submission": "…"}`), computed like the job's hashes.
+  - Runs without network.
 - **`check`:**
   - Runs without network, reading only `/work`.
   - Writes `/out/verdict.json` and its logs to `/out/logs/`.
@@ -50,6 +51,7 @@ Every verifier is a container image that follows this contract. The runner relie
   - `message`: a readable explanation
   - `hashes`: the hashes of what was checked
   - `versions`: the tool versions that judged it
+- Each step gets its own, empty `/out`. The runner takes `sources.json` only from `prepare` and `verdict.json` only from `check`, and reads only regular files, with size limits.
 - Time and memory limits are enforced by the runner, not by the verifier.
 
 ## Acceptance criteria
@@ -59,11 +61,11 @@ Every verifier is a container image that follows this contract. The runner relie
   - one that changes the statement
   - one that redefines a definition of the challenge
 - **F-003-AC2:** Every case in the attack test suite is rejected. The suite lives in the repository, and every newly found attack is added to it before it's fixed.
-- **F-003-AC3:** A submission whose build tries to reach the network, the platform or other runs fails to do so. This is tested with a hostile test repository.
+- **F-003-AC3:** A submission whose build tries to reach the network, the platform or other runs fails to do so. This is tested with a hostile test submission.
 - **F-003-AC4:** A run that exceeds the time or memory limit ends as `couldnt_finish` with the reason `timeout` or `out_of_memory`.
 - **F-003-AC5:** A simulated machine failure gives the status `infrastructure_error` and no verdict.
 - **F-003-AC6:** Running the result's re-run command gives the same verdict.
-- **F-003-AC7:** When the fetched content doesn't match a locator's hash, `check` doesn't run, and the result is `couldnt_finish` with the reason `tampered`.
+- **F-003-AC7:** When the content `prepare` reports doesn't match the job's hashes, `check` doesn't run, and the result is `couldnt_finish` with the reason `tampered`.
 - **F-003-AC8:** After a run, its machine no longer exists. A machine left over from a crash is destroyed.
 - **F-003-AC9:** A test verifier that crashes, or writes no or invalid `verdict.json`, gives `couldnt_finish` with the reason `verifier_error`.
 - **F-003-AC10:** Two requests with the same idempotency key start one run.
