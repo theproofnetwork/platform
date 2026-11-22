@@ -54,6 +54,8 @@ Live test of the AWS adapter (one machine, about a cent; credentials in `runner/
 SMOKE_SMALL=1 cargo run --example aws_smoke   # SMOKE_SMALL=1: the free-plan machine
 ```
 
+It runs as runner id `smoke`, so it never touches another runner's machines; its IAM user needs the policy with `RUNNER-ID` set to `smoke`.
+
 ## Deploying
 
 The runner is one process with a SQLite file. Production uses `RUNNER_PROVIDER=aws`: each run gets its own EC2 machine, so the runner's own host needs no Docker and runs no verifier code.
@@ -71,7 +73,7 @@ docker run -d --name runner --restart unless-stopped \
 | Variable | |
 |---|---|
 | `RUNNER_API_KEY` | the platform's key, at least 32 random characters (`openssl rand -hex 32`); the platform gets the same value as its `RUNNER_API_KEY` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | an IAM user with only [`aws-iam-policy.json`](aws-iam-policy.json) (replace `SNAPSHOT-BUCKET`): it can create machines, change or delete only those tagged `proofexchange-runner`, and read the submission snapshots |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | an IAM user with only [`aws-iam-policy.json`](aws-iam-policy.json) (replace `SNAPSHOT-BUCKET`, and `RUNNER-ID` with this runner's `RUNNER_ID`; see "The IAM policy" below) |
 | `RUNNER_ID` | required: this runner's name, 1 to 32 of `a-z0-9-` (e.g. `prod`). Its machines carry it in the `proofexchange-runner-owner` tag, and it only lists and destroys machines with its own |
 | `RUNNER_AWS_INSTANCE` | `free-plan` (default for now) or `standard` |
 | `RUNNER_AWS_SSH_CIDR` | optional; the host's public address as `x.x.x.x/32` (default: discovered) |
@@ -82,3 +84,15 @@ Rules:
 - **Only the platform reaches the API:** bind it to a private address (localhost, a Docker network shared with the platform, or a tailnet), never to the open internet without TLS.
 - **One `RUNNER_ID` per runner:** the sweep removes every machine carrying the runner's own id (pen-test N1), so several runners can share an account and region as long as their ids differ. Two runners with the same id would sweep each other's machines.
 - **Keep the volume:** after a restart, runs that were in progress end as `infrastructure_error` and the platform retries them with the same idempotency key; the sweep removes their machines.
+- **Infrastructure errors:** the platform gets a short, fixed message; the details (local paths, AWS error text) are only in the runner's log (stderr), under the run's id.
+
+### The IAM policy
+
+[`aws-iam-policy.json`](aws-iam-policy.json) gives the runner's IAM user only what it needs, so stolen runner credentials can do little (pen-test round 5):
+- **Read:** `ec2:Describe*`, and `s3:GetObject` on `SNAPSHOT-BUCKET/snapshots/*` only (no list, no write).
+- **Start machines:** `ec2:RunInstances` on the instance only for the two types in `AwsInstance` (`m7i.xlarge`, `m7i-flex.large`, condition `ec2:InstanceType`), and the instance and its volume only when the request tags them `proofexchange-runner=pxr-*` and `proofexchange-runner-owner=RUNNER-ID` (`aws:RequestTag`). RunInstances also authorizes the image, subnet, network interface and security group; those have their own statement without conditions, since tag and type conditions don't apply to them.
+- **Firewalls:** `ec2:CreateSecurityGroup` only with the same two tags (and in any VPC).
+- **Tags:** only while creating (`ec2:CreateAction`), so existing resources can't be re-tagged into the runner's reach.
+- **Change or delete:** terminate, delete groups and change their rules only on resources tagged with this runner's id.
+
+Adding an instance type means adding it to `AwsInstance` and to the policy; a test (`f003_aws_the_iam_policy_allows_only_the_runners_instance_types_and_tags`) fails when the two differ. One IAM user per runner id.
