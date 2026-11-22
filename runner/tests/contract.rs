@@ -1,5 +1,7 @@
 //! F-003 "Verifier contract": locators and verifier output are untrusted input.
 
+mod common;
+
 use std::path::Path;
 
 use proofexchange_runner::contract::{
@@ -9,23 +11,17 @@ use proofexchange_runner::schemas::published;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+/// The test job as JSON, with the Lean verifier's folder (the values don't matter here).
 fn job_json() -> Value {
-    json!({
-        "challenge": {
-            "snapshot": { "commit": "a".repeat(40), "sha256": "1".repeat(64), "bundleSha256": "5".repeat(64) },
-            "module": "Challenge",
-            "theorem": "Challenge.main"
-        },
-        "submission": {
-            "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64), "bundleSha256": "4".repeat(64) },
-            "module": "Solution"
-        },
-        "verifier": {
-            "git": { "repoUrl": "https://github.com/theproofnetwork/proofexchange.org", "commit": "c".repeat(40), "sha256": "3".repeat(64) },
-            "folder": "verifiers/lean",
-            "image": format!("ghcr.io/theproofnetwork/lean-verifier@sha256:{}", "d".repeat(64))
-        }
-    })
+    let mut j = common::job_json(
+        "Solution",
+        &format!(
+            "ghcr.io/theproofnetwork/lean-verifier@sha256:{}",
+            "d".repeat(64)
+        ),
+    );
+    j["verifier"]["folder"] = json!("verifiers/lean");
+    j
 }
 
 fn parse(value: Value) -> Result<Job, serde_json::Error> {
@@ -206,12 +202,26 @@ proptest! {
         }
     }
 
-    /// Arbitrary text never parses as a verdict unless it is a well-formed verdict file.
+    /// Arbitrary text either fails to parse as a verdict or is a well-formed verdict
+    /// file: it then means exactly what it says (it round-trips to the same JSON).
     #[test]
     fn f003_ac9_random_output_is_never_a_verdict(raw in "\\PC{0,200}") {
         if let Ok(v) = VerdictFile::parse(&raw) {
-            prop_assert!(matches!(v.verdict, Verdict::Passed | Verdict::Rejected | Verdict::CouldntFinish));
+            let parsed: Value = serde_json::from_str(&raw).unwrap();
+            prop_assert_eq!(serde_json::to_value(&v).unwrap(), parsed);
         }
+    }
+
+    /// Every well-formed verdict file parses and round-trips.
+    #[test]
+    fn f003_ac9_every_well_formed_verdict_is_read_as_written(
+        verdict in prop_oneof![Just("passed"), Just("rejected"), Just("couldnt_finish")],
+        reason in "[a-z][a-z0-9_]{0,20}",
+        message in "\\PC{0,100}",
+    ) {
+        let raw = json!({ "verdict": verdict, "reason": reason, "message": message, "hashes": {}, "versions": {} });
+        let v = VerdictFile::parse(&raw.to_string()).unwrap();
+        prop_assert_eq!(serde_json::to_value(&v).unwrap(), raw);
     }
 }
 
@@ -236,6 +246,13 @@ fn f003_ac9_verdict_file_must_follow_the_contract() {
     assert!(VerdictFile::parse(&huge).is_err());
     // Code review R13: the limits hold for plain serde_json too, not only for parse.
     assert!(serde_json::from_str::<VerdictFile>(&huge).is_err());
+}
+
+#[test]
+fn f003_verdict_file_serializes_back_to_the_contract() {
+    let v = common::verdict(Verdict::CouldntFinish, "kernel_unsupported");
+    let json = serde_json::to_string(&v).unwrap();
+    assert_eq!(VerdictFile::parse(&json).unwrap(), v);
 }
 
 #[test]

@@ -27,14 +27,15 @@ pub struct ServiceConfig {
     pub snapshots: SnapshotStore,
 }
 
-impl Default for ServiceConfig {
-    fn default() -> Self {
+impl ServiceConfig {
+    /// The defaults around the one setting that has none: where the snapshots are.
+    pub fn new(snapshots: SnapshotStore) -> Self {
         Self {
             max_concurrent_runs: 4,
             time_limit: machine::TIME_LIMIT,
             allow_unisolated: false,
             sweep_interval: Duration::from_secs(10 * 60),
-            snapshots: SnapshotStore::memory(),
+            snapshots,
         }
     }
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{job, pinned, snapshots, verdict};
+use common::{job, passing, pinned, running_record, snapshots, verdict};
 use http_body_util::BodyExt;
 use proofexchange_runner::adapters::fake::{FakeBehavior, FakeProvider};
 use proofexchange_runner::api::router;
@@ -24,15 +24,31 @@ use tower::ServiceExt;
 const KEY: &str = "test-platform-key-0123456789abcdef";
 
 async fn app(provider: FakeProvider, max_concurrent_runs: usize) -> (Router, FakeProvider) {
+    let (router, provider, _) = app_with_store(provider, max_concurrent_runs).await;
+    (router, provider)
+}
+
+async fn app_with_store(
+    provider: FakeProvider,
+    max_concurrent_runs: usize,
+) -> (Router, FakeProvider, Store) {
     let store = Store::open("sqlite::memory:").await.unwrap();
     let config = ServiceConfig {
         max_concurrent_runs,
-        snapshots: snapshots(),
-        ..Default::default()
+        ..ServiceConfig::new(snapshots())
     };
-    let service = RunnerService::new(provider.clone(), store, config).unwrap();
+    let service = RunnerService::new(provider.clone(), store.clone(), config).unwrap();
     service.start().await.unwrap();
-    (router(Arc::clone(&service), KEY), provider)
+    (router(Arc::clone(&service), KEY), provider, store)
+}
+
+/// No run was stored under `key`: the request was refused before anything was queued.
+async fn nothing_stored(store: &Store, key: &str) {
+    let stored = store.insert(key, &job("Probe", &pinned())).await.unwrap();
+    assert!(
+        matches!(stored, Inserted::New(_)),
+        "a run was stored under {key:?}"
+    );
 }
 
 async fn call(
@@ -144,11 +160,7 @@ async fn f003_ac5_a_machine_failure_gives_infrastructure_error_and_no_verdict() 
 
 #[tokio::test]
 async fn f003_ac10_the_same_idempotency_key_starts_one_run() {
-    let (app, provider) = app(
-        FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok"))),
-        4,
-    )
-    .await;
+    let (app, provider) = app(passing(), 4).await;
     let (first, a) = submit(&app, "Solution", "same-key").await;
     let (second, b) = submit(&app, "Solution", "same-key").await;
     assert_eq!((first, second), (StatusCode::CREATED, StatusCode::OK));
@@ -159,11 +171,7 @@ async fn f003_ac10_the_same_idempotency_key_starts_one_run() {
 
 #[tokio::test]
 async fn f003_ac10_reusing_a_key_for_a_different_job_is_refused() {
-    let (app, _) = app(
-        FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok"))),
-        4,
-    )
-    .await;
+    let (app, _) = app(passing(), 4).await;
     submit(&app, "Solution", "k").await;
     let (status, body) = submit(&app, "Other", "k").await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -172,11 +180,7 @@ async fn f003_ac10_reusing_a_key_for_a_different_job_is_refused() {
 
 #[tokio::test]
 async fn f003_ac11_requests_without_the_platform_key_are_refused_and_nothing_runs() {
-    let (app, provider) = app(
-        FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok"))),
-        4,
-    )
-    .await;
+    let (app, provider, store) = app_with_store(passing(), 4).await;
     let body = Some(serde_json::to_value(job("Solution", &pinned())).unwrap());
     for key in [None, Some("wrong-key"), Some("")] {
         let (status, err) = call(&app, "POST", "/v1/runs", key, Some("k"), body.clone()).await;
@@ -186,17 +190,14 @@ async fn f003_ac11_requests_without_the_platform_key_are_refused_and_nothing_run
     }
     let (status, _) = call(&app, "GET", "/v1/limits", None, None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(provider.created().is_empty());
+    // The proof: no run was stored under the key (inserting it now creates a new one).
+    nothing_stored(&store, "k").await;
 }
 
 #[tokio::test]
 async fn f003_ac11_requests_that_dont_match_the_schema_are_refused_and_nothing_runs() {
-    let (app, provider) = app(
-        FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok"))),
-        4,
-    )
-    .await;
+    let (app, provider, store) = app_with_store(passing(), 4).await;
     let mut bad = serde_json::to_value(job("Solution", &pinned())).unwrap();
     bad["submission"]["module"] = json!("Solution; rm -rf /");
     let (status, err) = call(&app, "POST", "/v1/runs", Some(KEY), Some("k"), Some(bad)).await;
@@ -213,14 +214,14 @@ async fn f003_ac11_requests_that_dont_match_the_schema_are_refused_and_nothing_r
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(err["error"]["code"], "missing_idempotency_key");
-    tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(provider.created().is_empty());
+    // The proof: no run was stored under the key (inserting it now creates a new one).
+    nothing_stored(&store, "k").await;
 }
 
 #[tokio::test]
 async fn f003_ac12_at_most_n_runs_at_once_and_waiting_runs_start_in_arrival_order() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")))
-        .with_step_delay(Duration::from_millis(40));
+    let provider = passing().with_step_delay(Duration::from_millis(40));
     let (app, provider) = app(provider, 2).await;
     let mut ids = Vec::new();
     for i in 0..5 {
@@ -247,11 +248,7 @@ async fn f003_ac12_at_most_n_runs_at_once_and_waiting_runs_start_in_arrival_orde
 
 #[tokio::test]
 async fn f003_ac14_a_runs_cost_never_exceeds_the_announced_maximum() {
-    let (app, _) = app(
-        FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok"))),
-        4,
-    )
-    .await;
+    let (app, _) = app(passing(), 4).await;
     let (status, limits) = call(&app, "GET", "/v1/limits", Some(KEY), None, None).await;
     assert_eq!(status, StatusCode::OK);
     validate("limits.schema.json", &limits);
@@ -265,7 +262,7 @@ async fn f003_ac14_a_runs_cost_never_exceeds_the_announced_maximum() {
 
 #[tokio::test]
 async fn f003_ac8_machines_left_over_from_a_crash_are_destroyed_at_start() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let provider = passing();
     // Simulate a crash: a machine exists before the service starts.
     let leftover = provider.create().await.unwrap();
     drop(leftover);
@@ -278,12 +275,11 @@ async fn f003_ac8_machines_left_over_from_a_crash_are_destroyed_at_start() {
 /// say), the service doesn't start, rather than silently leaving leftovers.
 #[tokio::test]
 async fn f003_ac8_a_sweep_that_cannot_list_machines_fails_the_start() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let provider = passing();
     provider.fail_list();
     let store = Store::open("sqlite::memory:").await.unwrap();
     let config = ServiceConfig {
-        snapshots: snapshots(),
-        ..Default::default()
+        ..ServiceConfig::new(snapshots())
     };
     let service = RunnerService::new(provider, store, config).unwrap();
     let error = service.start().await.unwrap_err();
@@ -309,12 +305,16 @@ fn f003_a_provider_without_vm_isolation_is_refused_unless_allowed() {
         let unisolated =
             FakeProvider::always(FakeBehavior::Tampered).with_isolation(Isolation::None);
         assert!(
-            RunnerService::new(unisolated.clone(), store.clone(), ServiceConfig::default())
-                .is_err()
+            RunnerService::new(
+                unisolated.clone(),
+                store.clone(),
+                ServiceConfig::new(snapshots())
+            )
+            .is_err()
         );
         let allowed = ServiceConfig {
             allow_unisolated: true,
-            ..Default::default()
+            ..ServiceConfig::new(snapshots())
         };
         assert!(RunnerService::new(unisolated, store, allowed).is_ok());
     });
@@ -357,10 +357,10 @@ fn f003_ac13_the_openapi_description_references_the_published_shapes() {
 /// Pen-test Opus H3: a machine whose destroy failed is swept while no run is active.
 #[tokio::test]
 async fn f003_ac8_leftover_machines_are_swept_periodically_while_idle() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let provider = passing();
     let config = ServiceConfig {
         sweep_interval: Duration::from_millis(50),
-        ..Default::default()
+        ..ServiceConfig::new(snapshots())
     };
     let store = Store::open("sqlite::memory:").await.unwrap();
     let service = RunnerService::new(provider.clone(), store, config).unwrap();
@@ -380,17 +380,10 @@ async fn f003_ac8_leftover_machines_are_swept_periodically_while_idle() {
 /// cost, not 0, since its machine ran for an unknown time.
 #[tokio::test]
 async fn f003_ac8_an_interrupted_run_reports_the_maximum_cost() {
-    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    let provider = passing();
     let store = Store::open("sqlite::memory:").await.unwrap();
-    let Inserted::New(record) = store
-        .insert("k", &job("Solution", &pinned()))
-        .await
-        .unwrap()
-    else {
-        panic!("new run expected");
-    };
-    store.start_next().await.unwrap().unwrap();
-    let config = ServiceConfig::default();
+    let record = running_record(&store, "k").await;
+    let config = ServiceConfig::new(snapshots());
     let max = provider.max_cost_cents(config.time_limit);
     let service = RunnerService::new(provider, store, config).unwrap();
     service.start().await.unwrap();

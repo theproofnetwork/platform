@@ -2013,6 +2013,7 @@ dependencies = [
  "http-body-util",
  "jsonschema",
  "libc",
+ "proofexchange-runner",
  "proptest",
  "regex",
  "schemars",

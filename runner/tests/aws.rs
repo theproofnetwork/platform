@@ -8,17 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{job, pinned, snapshots};
+use common::{job, pinned, run_default, snapshots};
 use proofexchange_runner::adapters::aws::{
     AwsConfig, AwsInstance, AwsProvider, Ec2Api, InstanceSpec, OWNER_TAG, RunnerId, TAG,
     TaggedGroup, TaggedInstance,
 };
 use proofexchange_runner::adapters::ssh::{RemoteShell, SshTarget};
 use proofexchange_runner::contract::Verdict;
-use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::machines::{InfrastructureError, Isolation, MachineProvider};
 use proofexchange_runner::process::CmdResult;
-use proofexchange_runner::run::run_once;
 use proofexchange_runner::service::{RunnerService, ServiceConfig};
 use proofexchange_runner::store::Store;
 
@@ -274,6 +272,13 @@ impl RemoteShell for FakeShell {
     }
 }
 
+/// A shared log and the two fakes writing to it.
+fn fakes() -> (Log, FakeEc2, FakeShell) {
+    let log: Log = Arc::default();
+    let (ec2, shell) = (FakeEc2::new(&log), FakeShell::new(&log));
+    (log, ec2, shell)
+}
+
 fn config() -> AwsConfig {
     let mut c = AwsConfig::new(
         "ami-1".into(),
@@ -292,17 +297,10 @@ fn setup(ec2: FakeEc2, shell: FakeShell) -> AwsProvider<FakeEc2, FakeShell> {
 
 #[tokio::test]
 async fn f003_aws_the_network_is_open_for_boot_and_closed_before_prepare() {
-    let log: Log = Arc::default();
-    let provider = setup(FakeEc2::new(&log), FakeShell::new(&log));
+    let (log, ec2, shell) = fakes();
+    let provider = setup(ec2, shell);
     assert_eq!(provider.isolation(), Isolation::Vm);
-    let result = run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap();
+    let result = run_default(&provider).await.unwrap();
     assert_eq!(result.outcome.verdict, Verdict::Passed);
 
     let log = log.lock().unwrap().clone();
@@ -339,17 +337,9 @@ async fn f003_aws_the_network_is_open_for_boot_and_closed_before_prepare() {
 
 #[tokio::test]
 async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
-    let provider = setup(ec2.clone(), FakeShell::new(&log));
-    run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap();
+    let (_, ec2, shell) = fakes();
+    let provider = setup(ec2.clone(), shell);
+    run_default(&provider).await.unwrap();
     let spec = ec2.state.lock().unwrap().specs[0].clone();
     assert_eq!(
         (
@@ -378,35 +368,19 @@ async fn f003_aws_the_instance_is_the_fixed_machine_and_tagged() {
 
 #[tokio::test]
 async fn f003_ac8_aws_after_a_run_the_instance_and_its_firewall_are_gone() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
-    let provider = setup(ec2.clone(), FakeShell::new(&log));
-    run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap();
+    let (_, ec2, shell) = fakes();
+    let provider = setup(ec2.clone(), shell);
+    run_default(&provider).await.unwrap();
     assert!(provider.list_machines().await.unwrap().is_empty());
     assert!(ec2.state.lock().unwrap().groups.is_empty());
 }
 
 #[tokio::test]
 async fn f003_ac5_aws_a_failed_start_cleans_up_and_is_an_infrastructure_error() {
-    let log: Log = Arc::default();
-    let mut ec2 = FakeEc2::new(&log);
+    let (_, mut ec2, shell) = fakes();
     ec2.fail_run_instance = true;
-    let provider = setup(ec2.clone(), FakeShell::new(&log));
-    let error = run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap_err();
+    let provider = setup(ec2.clone(), shell);
+    let error = run_default(&provider).await.unwrap_err();
     assert!(error.error.0.contains("InsufficientInstanceCapacity"));
     assert!(
         ec2.state.lock().unwrap().groups.is_empty(),
@@ -416,19 +390,10 @@ async fn f003_ac5_aws_a_failed_start_cleans_up_and_is_an_infrastructure_error() 
 
 #[tokio::test]
 async fn f003_ac5_aws_a_machine_that_never_gets_ready_is_terminated() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
-    let mut shell = FakeShell::new(&log);
+    let (_, ec2, mut shell) = fakes();
     shell.never_ready = true;
     let provider = setup(ec2.clone(), shell);
-    let error = run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap_err();
+    let error = run_default(&provider).await.unwrap_err();
     assert!(error.error.0.contains("wasn't ready"));
     assert!(ec2.list_tagged(RUNNER).await.unwrap().is_empty());
     assert!(ec2.state.lock().unwrap().groups.is_empty());
@@ -436,19 +401,10 @@ async fn f003_ac5_aws_a_machine_that_never_gets_ready_is_terminated() {
 
 #[tokio::test]
 async fn f003_ac5_aws_a_dropped_connection_mid_run_is_an_infrastructure_error_and_cleaned_up() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
-    let mut shell = FakeShell::new(&log);
+    let (_, ec2, mut shell) = fakes();
     shell.drop_connection_on = Some(" check");
     let provider = setup(ec2.clone(), shell);
-    let error = run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap_err();
+    let error = run_default(&provider).await.unwrap_err();
     assert!(error.error.0.contains("connection reset"));
     assert!(provider.list_machines().await.unwrap().is_empty());
 }
@@ -458,33 +414,18 @@ async fn f003_ac5_aws_a_dropped_connection_mid_run_is_an_infrastructure_error_an
 /// anyway).
 #[tokio::test]
 async fn f003_aws_a_hiccup_after_a_step_keeps_its_result() {
-    let log: Log = Arc::default();
-    let mut shell = FakeShell::new(&log);
+    let (_, ec2, mut shell) = fakes();
     shell.drop_connection_on = Some("docker inspect");
-    let provider = setup(FakeEc2::new(&log), shell);
-    let result = run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap();
+    let provider = setup(ec2, shell);
+    let result = run_default(&provider).await.unwrap();
     assert_eq!(result.outcome.verdict, Verdict::Passed);
 }
 
 #[tokio::test]
 async fn f003_aws_the_job_goes_through_stdin_never_the_command_line() {
-    let log: Log = Arc::default();
-    let provider = setup(FakeEc2::new(&log), FakeShell::new(&log));
-    run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap();
+    let (log, ec2, shell) = fakes();
+    let provider = setup(ec2, shell);
+    run_default(&provider).await.unwrap();
     // Neither the job nor the challenge appears in any command line.
     let job = job("Solution", &pinned());
     let leaked = |l: &String| {
@@ -500,21 +441,16 @@ async fn f003_aws_the_job_goes_through_stdin_never_the_command_line() {
 
 #[tokio::test]
 async fn f003_ac8_aws_a_machine_left_over_from_a_crash_is_found_by_tag_and_destroyed() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
+    let (_, ec2, shell) = fakes();
     // A machine created by an earlier process: only the tags know about it.
-    ec2.state
-        .lock()
-        .unwrap()
-        .instances
-        .insert("i-old".into(), ("pxr-old".into(), vec!["sg-old".into()]));
-    ec2.state.lock().unwrap().groups.push("sg-old".into());
-    ec2.state
-        .lock()
-        .unwrap()
-        .owners
-        .insert("sg-old".into(), "pxr-old".into());
-    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    {
+        let mut s = ec2.state.lock().unwrap();
+        s.instances
+            .insert("i-old".into(), ("pxr-old".into(), vec!["sg-old".into()]));
+        s.groups.push("sg-old".into());
+        s.owners.insert("sg-old".into(), "pxr-old".into());
+    }
+    let provider = setup(ec2.clone(), shell);
     assert_eq!(
         provider.list_machines().await.unwrap(),
         vec!["pxr-old".to_owned()]
@@ -526,8 +462,8 @@ async fn f003_ac8_aws_a_machine_left_over_from_a_crash_is_found_by_tag_and_destr
 
 #[test]
 fn f003_aws_cost_is_per_second_with_a_one_minute_minimum() {
-    let log: Log = Arc::default();
-    let provider = setup(FakeEc2::new(&log), FakeShell::new(&log));
+    let (_, ec2, shell) = fakes();
+    let provider = setup(ec2, shell);
     assert_eq!(
         provider.cost_cents(Duration::from_secs(1)),
         provider.cost_cents(Duration::from_secs(60))
@@ -545,19 +481,11 @@ fn f003_aws_cost_is_per_second_with_a_one_minute_minimum() {
 /// disk, the containers' limits and /v1/limits all follow it.
 #[tokio::test]
 async fn f003_aws_a_smaller_instance_is_used_and_reported_everywhere() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
+    let (log, ec2, shell) = fakes();
     let mut c = config();
     c.instance = AwsInstance::FREE_PLAN;
-    let provider = AwsProvider::new(ec2.clone(), FakeShell::new(&log), c).unwrap();
-    run_once(
-        &job("Solution", &pinned()),
-        &provider,
-        &snapshots(),
-        TIME_LIMIT,
-    )
-    .await
-    .unwrap();
+    let provider = AwsProvider::new(ec2.clone(), shell, c).unwrap();
+    run_default(&provider).await.unwrap();
     let spec = ec2.state.lock().unwrap().specs[0].clone();
     assert_eq!(
         (spec.instance_type.as_str(), spec.disk_gb),
@@ -573,7 +501,7 @@ async fn f003_aws_a_smaller_instance_is_used_and_reported_everywhere() {
     assert!(check.contains("--cpus 2 --memory 7g"), "{check}");
 
     let store = Store::open("sqlite::memory:").await.unwrap();
-    let service = RunnerService::new(provider, store, ServiceConfig::default()).unwrap();
+    let service = RunnerService::new(provider, store, ServiceConfig::new(snapshots())).unwrap();
     let limits = service.limits();
     assert_eq!((limits.vcpus, limits.memory_gb, limits.disk_gb), (2, 7, 30));
 }
@@ -582,14 +510,13 @@ async fn f003_aws_a_smaller_instance_is_used_and_reported_everywhere() {
 /// leaves its security groups; the sweep finds and deletes them by tag.
 #[tokio::test]
 async fn f003_ac8_aws_groups_of_a_self_terminated_machine_are_swept() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
+    let (log, ec2, shell) = fakes();
     {
         let mut s = ec2.state.lock().unwrap();
         s.groups.push("sg-gone".into());
         s.owners.insert("sg-gone".into(), "pxr-gone".into());
     }
-    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    let provider = setup(ec2.clone(), shell);
     assert_eq!(
         provider.list_machines().await.unwrap(),
         vec!["pxr-gone".to_owned()]
@@ -610,8 +537,7 @@ async fn f003_ac8_aws_groups_of_a_self_terminated_machine_are_swept() {
 /// is neither listed nor destroyed, even when asked for by its id.
 #[tokio::test]
 async fn f003_ac8_aws_the_sweep_only_touches_this_runners_machines() {
-    let log: Log = Arc::default();
-    let ec2 = FakeEc2::new(&log);
+    let (_, ec2, shell) = fakes();
     {
         let mut s = ec2.state.lock().unwrap();
         s.instances.insert(
@@ -623,7 +549,7 @@ async fn f003_ac8_aws_the_sweep_only_touches_this_runners_machines() {
         s.runner_of.insert("i-other".into(), "production".into());
         s.runner_of.insert("sg-other".into(), "production".into());
     }
-    let provider = setup(ec2.clone(), FakeShell::new(&log));
+    let provider = setup(ec2.clone(), shell);
     assert!(provider.list_machines().await.unwrap().is_empty());
     provider.destroy("pxr-other").await.unwrap();
     let s = ec2.state.lock().unwrap();

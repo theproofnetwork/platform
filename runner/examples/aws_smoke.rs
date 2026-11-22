@@ -21,15 +21,13 @@ use std::time::Duration;
 use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider, RunnerId};
 use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::ssh::OpenSsh;
+use proofexchange_runner::contract::Job;
 use proofexchange_runner::contract::machine::TIME_LIMIT;
-use proofexchange_runner::contract::{Job, sha256_hex};
 use proofexchange_runner::machines::MachineProvider;
 use proofexchange_runner::run::run_once;
-use proofexchange_runner::snapshots::SnapshotStore;
-use serde_json::json;
 
-const CHALLENGE: &[u8] = b"challenge";
-const SNAPSHOT: &[u8] = b"submission";
+#[path = "../tests/common/mod.rs"]
+mod common;
 
 fn main() -> Result<(), String> {
     let env = concat!(env!("CARGO_MANIFEST_DIR"), "/.env");
@@ -63,9 +61,7 @@ async fn smoke() -> Result<(), String> {
     let started = std::time::Instant::now();
     // Dummy snapshots: alpine doesn't read them; this checks that inputs reach /in.
     let job = job(&alpine);
-    let snapshots = SnapshotStore::memory();
-    snapshots.insert(CHALLENGE.to_vec());
-    snapshots.insert(SNAPSHOT.to_vec());
+    let snapshots = common::snapshots();
     let outcome = run_once(&job, &provider, &snapshots, TIME_LIMIT).await;
     eprintln!("run took {:?}", started.elapsed());
     match &outcome {
@@ -120,10 +116,7 @@ fn image_digest(image: &str) -> Result<String, String> {
 }
 
 fn job(image: &str) -> Job {
-    serde_json::from_value(json!({
-        "challenge": { "snapshot": { "commit": "a".repeat(40), "sha256": "1".repeat(64), "bundleSha256": sha256_hex(CHALLENGE) }, "module": "Challenge", "theorem": "Challenge.main" },
-        "submission": { "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64), "bundleSha256": sha256_hex(SNAPSHOT) }, "module": "Solution" },
-        "verifier": { "git": { "repoUrl": "https://github.com/theproofnetwork/proofexchange.org", "commit": "c".repeat(40), "sha256": "3".repeat(64) }, "folder": "verifiers/fake", "image": image }
-    }))
-    .expect("valid smoke job")
+    let mut j = common::job_json("Solution", image);
+    j["verifier"]["folder"] = serde_json::json!("verifiers/fake");
+    serde_json::from_value(j).expect("valid smoke job")
 }

@@ -6,11 +6,13 @@
 //! 5, F1).
 //!
 //! In production the store is an S3 bucket with Object Lock (written only by the
-//! platform, read only by the runner); for development and tests, a local folder or
-//! memory.
+//! platform, read only by the runner); for development, a local folder; for tests,
+//! memory (feature `test-support`).
 
+#[cfg(feature = "test-support")]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "test-support")]
 use std::sync::{Arc, Mutex};
 
 use crate::contract::{Sha256, sha256_hex};
@@ -33,7 +35,8 @@ pub enum SnapshotStore {
     },
     /// `<dir>/snapshots/<bundleSha256>.bundle`, for local development.
     Dir(PathBuf),
-    /// For tests.
+    /// For tests (feature `test-support`).
+    #[cfg(feature = "test-support")]
     Memory(Arc<Mutex<HashMap<String, Vec<u8>>>>),
 }
 
@@ -42,6 +45,7 @@ impl std::fmt::Debug for SnapshotStore {
         match self {
             SnapshotStore::S3 { bucket, .. } => write!(f, "S3({bucket})"),
             SnapshotStore::Dir(dir) => write!(f, "Dir({})", dir.display()),
+            #[cfg(feature = "test-support")]
             SnapshotStore::Memory(_) => write!(f, "Memory"),
         }
     }
@@ -67,11 +71,13 @@ impl SnapshotStore {
         }
     }
 
+    #[cfg(feature = "test-support")]
     pub fn memory() -> Self {
         SnapshotStore::Memory(Arc::default())
     }
 
     /// Adds a snapshot under its bundle hash, which it returns (memory store only; for tests).
+    #[cfg(feature = "test-support")]
     pub fn insert(&self, bundle: Vec<u8>) -> Sha256 {
         let name = Sha256::try_from(sha256_hex(&bundle)).expect("sha256_hex is a sha256");
         if let SnapshotStore::Memory(map) = self {
@@ -114,6 +120,7 @@ impl SnapshotStore {
                 bytes
             }
             SnapshotStore::Dir(dir) => read_regular_file(&dir.join(&key)).await.map_err(infra)?,
+            #[cfg(feature = "test-support")]
             SnapshotStore::Memory(map) => map
                 .lock()
                 .unwrap()

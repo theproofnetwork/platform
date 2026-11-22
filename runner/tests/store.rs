@@ -2,22 +2,15 @@
 
 mod common;
 
-use common::{job, pinned};
-use proofexchange_runner::store::{Inserted, RunStatus, Store};
+use common::running_record;
+use proofexchange_runner::store::{RunStatus, Store};
 use proofexchange_runner::views::RunOutcome;
 
 /// Pen-test Opus L1: once a run has ended, a late `finish` can't change it.
 #[tokio::test]
 async fn f003_an_ended_run_never_changes_again() {
     let store = Store::open("sqlite::memory:").await.unwrap();
-    let Inserted::New(record) = store
-        .insert("k", &job("Solution", &pinned()))
-        .await
-        .unwrap()
-    else {
-        panic!("new run expected");
-    };
-    store.start_next().await.unwrap().unwrap();
+    let record = running_record(&store, "k").await;
     store
         .finish(&record.id, &RunOutcome::interrupted(7))
         .await
