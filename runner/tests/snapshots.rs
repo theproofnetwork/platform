@@ -46,6 +46,25 @@ async fn f003_a_folder_store_refuses_symlinks_and_oversized_snapshots() {
     assert!(store.get(&sha('b')).await.is_err());
 }
 
+/// Pen-test round 5, F2: the checks are made on the opened file, and opening a named
+/// pipe neither blocks nor reads it.
+#[tokio::test]
+async fn f003_a_folder_store_refuses_a_named_pipe_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("snapshots")).unwrap();
+    let fifo = dir.path().join(key(&sha('c')));
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let store = SnapshotStore::Dir(dir.path().to_owned());
+    let read = tokio::time::timeout(std::time::Duration::from_secs(5), store.get(&sha('c')))
+        .await
+        .expect("opening a named pipe must not block");
+    assert!(read.is_err());
+}
+
 #[tokio::test]
 async fn f003_only_s3_and_folder_stores_are_configurable() {
     for bad in [
