@@ -126,44 +126,52 @@ pub trait Ec2Api: Send + Sync {
         machine_id: &str,
         owner: &str,
         vpc_id: &str,
-    ) -> impl Future<Output = Result<String, String>> + Send;
+    ) -> impl Future<Output = Result<String, InfrastructureError>> + Send;
     fn allow_ssh_from(
         &self,
         group_id: &str,
         cidr: &str,
-    ) -> impl Future<Output = Result<(), String>> + Send;
+    ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
     /// Removes every outgoing rule: nothing leaves the machine anymore.
-    fn close_egress(&self, group_id: &str) -> impl Future<Output = Result<(), String>> + Send;
+    fn close_egress(
+        &self,
+        group_id: &str,
+    ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
     fn delete_security_group(
         &self,
         group_id: &str,
-    ) -> impl Future<Output = Result<(), String>> + Send;
+    ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
     fn run_instance(
         &self,
         spec: &InstanceSpec,
-    ) -> impl Future<Output = Result<String, String>> + Send;
+    ) -> impl Future<Output = Result<String, InfrastructureError>> + Send;
     /// Waits (at most `WAIT_RUNNING_TIMEOUT`) until the instance runs; returns its
     /// public IP address.
     fn wait_running(
         &self,
         instance_id: &str,
-    ) -> impl Future<Output = Result<String, String>> + Send;
-    fn terminate(&self, instance_id: &str) -> impl Future<Output = Result<(), String>> + Send;
-    fn wait_terminated(&self, instance_id: &str)
-    -> impl Future<Output = Result<(), String>> + Send;
+    ) -> impl Future<Output = Result<String, InfrastructureError>> + Send;
+    fn terminate(
+        &self,
+        instance_id: &str,
+    ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
+    fn wait_terminated(
+        &self,
+        instance_id: &str,
+    ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
     /// Instances carrying the runner tag and `owner` as the owner tag that aren't
     /// terminated yet.
     fn list_tagged(
         &self,
         owner: &str,
-    ) -> impl Future<Output = Result<Vec<TaggedInstance>, String>> + Send;
+    ) -> impl Future<Output = Result<Vec<TaggedInstance>, InfrastructureError>> + Send;
     /// Security groups carrying the runner tag and `owner` as the owner tag. They
     /// outlive an instance that terminated itself (its own deadline) while the runner
     /// was gone.
     fn list_tagged_groups(
         &self,
         owner: &str,
-    ) -> impl Future<Output = Result<Vec<TaggedGroup>, String>> + Send;
+    ) -> impl Future<Output = Result<Vec<TaggedGroup>, InfrastructureError>> + Send;
 }
 
 #[derive(Clone, Debug)]
@@ -298,7 +306,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
         machine_id: &str,
         public_key: &str,
         key_path: std::path::PathBuf,
-    ) -> Result<SshTarget, String> {
+    ) -> Result<SshTarget, InfrastructureError> {
         let group_id = self
             .ec2
             .create_security_group(machine_id, self.owner(), &self.config.vpc_id)
@@ -345,22 +353,24 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
             DOCKER_TIMEOUT,
         )
         .await
-        .map_err(|e| format!("could not block link-local addresses: {e}"))?;
+        .map_err(|e| {
+            InfrastructureError(format!("could not block link-local addresses: {}", e.0))
+        })?;
         Ok(target)
     }
 
     /// Probes until SSH answers, cloud-init is done and Docker runs, within
     /// `boot_timeout` overall.
-    async fn wait_ready(&self, target: &SshTarget) -> Result<(), String> {
+    async fn wait_ready(&self, target: &SshTarget) -> Result<(), InfrastructureError> {
         let deadline = tokio::time::Instant::now() + self.config.boot_timeout;
         let probe = "cloud-init status --wait >/dev/null 2>&1; docker info >/dev/null";
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() {
-                return Err(format!(
+                return Err(InfrastructureError(format!(
                     "the machine wasn't ready within {:?}",
                     self.config.boot_timeout
-                ));
+                )));
             }
             let timeout = left.min(READY_PROBE_TIMEOUT);
             if run_ok(&*self.shell, target, probe, None, timeout)
@@ -386,11 +396,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
         machine_id: &str,
     ) -> Result<(Option<String>, Vec<String>), InfrastructureError> {
         let owner = self.owner();
-        let tagged = self
-            .ec2
-            .list_tagged(owner)
-            .await
-            .map_err(InfrastructureError)?;
+        let tagged = self.ec2.list_tagged(owner).await?;
         let instance = tagged
             .into_iter()
             .find(|t| t.machine_id == machine_id && t.owner == owner);
@@ -398,12 +404,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
             .as_ref()
             .map(|t| t.security_group_ids.iter().cloned().collect())
             .unwrap_or_default();
-        for g in self
-            .ec2
-            .list_tagged_groups(owner)
-            .await
-            .map_err(InfrastructureError)?
-        {
+        for g in self.ec2.list_tagged_groups(owner).await? {
             if g.machine_id == machine_id && g.owner == owner {
                 groups.insert(g.group_id);
             }
@@ -438,8 +439,7 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         let (key_path, public_key) = self
             .shell
             .new_key(&self.keys.path().join(&machine_id))
-            .await
-            .map_err(InfrastructureError)?;
+            .await?;
         match self.start(&machine_id, &public_key, key_path).await {
             Ok(target) => {
                 let group_id = self.live.lock().unwrap()[&machine_id].group_id.clone();
@@ -456,7 +456,10 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             Err(why) => {
                 // Clean up whatever was made; the error is the reason, not the cleanup.
                 let _ = self.destroy(&machine_id).await;
-                Err(InfrastructureError(format!("machine {machine_id}: {why}")))
+                Err(InfrastructureError(format!(
+                    "machine {machine_id}: {}",
+                    why.0
+                )))
             }
         }
     }
@@ -473,20 +476,11 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
             None => self.find_by_tag(machine_id).await?,
         };
         if let Some(instance_id) = &instance_id {
-            self.ec2
-                .terminate(instance_id)
-                .await
-                .map_err(InfrastructureError)?;
-            self.ec2
-                .wait_terminated(instance_id)
-                .await
-                .map_err(InfrastructureError)?;
+            self.ec2.terminate(instance_id).await?;
+            self.ec2.wait_terminated(instance_id).await?;
         }
         for group in groups {
-            self.ec2
-                .delete_security_group(&group)
-                .await
-                .map_err(InfrastructureError)?;
+            self.ec2.delete_security_group(&group).await?;
         }
         self.live.lock().unwrap().remove(machine_id);
         let _ = tokio::fs::remove_dir_all(self.keys.path().join(machine_id)).await;
@@ -497,16 +491,8 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
     /// tag (pen-test N1: never another runner's).
     async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
         let owner = self.owner();
-        let instances = self
-            .ec2
-            .list_tagged(owner)
-            .await
-            .map_err(InfrastructureError)?;
-        let groups = self
-            .ec2
-            .list_tagged_groups(owner)
-            .await
-            .map_err(InfrastructureError)?;
+        let instances = self.ec2.list_tagged(owner).await?;
+        let groups = self.ec2.list_tagged_groups(owner).await?;
         let ids: BTreeSet<String> = instances
             .into_iter()
             .filter(|t| t.owner == owner)
@@ -534,24 +520,24 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
     }
 }
 
-/// Runs a command and requires exit code 0; anything else is an error message.
+/// Runs a command and requires exit code 0; anything else is an infrastructure error.
 async fn run_ok<S: RemoteShell>(
     shell: &S,
     target: &SshTarget,
     command: &str,
     stdin: Option<&[u8]>,
     timeout: Duration,
-) -> Result<ShellResult, String> {
+) -> Result<ShellResult, InfrastructureError> {
     let result = shell.run(target, command, stdin, Some(timeout)).await?;
     if result.exit_code == Some(0) {
         Ok(result)
     } else {
-        Err(format!(
+        Err(InfrastructureError(format!(
             "{} (exit {:?}): {}",
             command.split_whitespace().next().unwrap_or_default(),
             result.exit_code,
             output::truncate(result.output.trim(), 500)
-        ))
+        )))
     }
 }
 
@@ -578,7 +564,6 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
         self.shell
             .run(&self.target, command, None, Some(timeout))
             .await
-            .map_err(InfrastructureError)
     }
 
     async fn sh_ok(
@@ -587,9 +572,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
         stdin: Option<&[u8]>,
         timeout: Duration,
     ) -> Result<ShellResult, InfrastructureError> {
-        run_ok(&*self.shell, &self.target, command, stdin, timeout)
-            .await
-            .map_err(InfrastructureError)
+        run_ok(&*self.shell, &self.target, command, stdin, timeout).await
     }
 
     /// One regular file (no symlink, pipe or device), at most `MAX_FILE_BYTES`.
@@ -658,10 +641,7 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
         self.sh_ok(&pull, None, PULL_TIMEOUT).await.map_err(|e| {
             InfrastructureError(format!("could not pull the verifier image: {}", e.0))
         })?;
-        self.ec2
-            .close_egress(&self.group_id)
-            .await
-            .map_err(InfrastructureError)
+        self.ec2.close_egress(&self.group_id).await
     }
 
     async fn run_step(

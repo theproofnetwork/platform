@@ -11,6 +11,8 @@ use aws_sdk_ec2::types::{
     ResourceType, ShutdownBehavior, Tag, TagSpecification, VolumeType,
 };
 
+use crate::machines::InfrastructureError;
+
 use super::aws::{
     AwsConfig, Ec2Api, InstanceSpec, OWNER_TAG, RunnerId, TAG, TaggedGroup, TaggedInstance,
     WAIT_RUNNING_TIMEOUT,
@@ -30,7 +32,7 @@ impl SdkEc2 {
     }
 
     /// The account's default VPC and one of its default subnets.
-    pub async fn default_network(&self) -> Result<(String, String), String> {
+    pub async fn default_network(&self) -> Result<(String, String), InfrastructureError> {
         let vpcs = self
             .client
             .describe_vpcs()
@@ -67,7 +69,7 @@ impl SdkEc2 {
     }
 
     /// The newest official Ubuntu 24.04 (x86-64) image from Canonical.
-    pub async fn latest_ubuntu_2404(&self) -> Result<String, String> {
+    pub async fn latest_ubuntu_2404(&self) -> Result<String, InfrastructureError> {
         let images = self
             .client
             .describe_images()
@@ -117,12 +119,15 @@ fn tag_value<'a>(tags: &'a [Tag], key: &str) -> Option<&'a str> {
 }
 
 /// The full error chain: the SDK's own Display only says "service error".
-fn err<E: std::error::Error>(e: E) -> String {
-    format!("EC2: {}", aws_sdk_ec2::error::DisplayErrorContext(e))
+fn err<E: std::error::Error>(e: E) -> InfrastructureError {
+    InfrastructureError(format!(
+        "EC2: {}",
+        aws_sdk_ec2::error::DisplayErrorContext(e)
+    ))
 }
 
-fn missing(what: &str) -> String {
-    format!("EC2: {what}")
+fn missing(what: &str) -> InfrastructureError {
+    InfrastructureError(format!("EC2: {what}"))
 }
 
 /// Gives up after `limit`; between attempts, waits a few seconds.
@@ -139,9 +144,12 @@ impl Deadline {
         }
     }
 
-    async fn wait(&self) -> Result<(), String> {
+    async fn wait(&self) -> Result<(), InfrastructureError> {
         if tokio::time::Instant::now() >= self.until {
-            return Err(format!("EC2: timed out waiting for {}", self.what));
+            return Err(InfrastructureError(format!(
+                "EC2: timed out waiting for {}",
+                self.what
+            )));
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
         Ok(())
@@ -154,7 +162,7 @@ impl Ec2Api for SdkEc2 {
         machine_id: &str,
         owner: &str,
         vpc_id: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, InfrastructureError> {
         let out = self
             .client
             .create_security_group()
@@ -170,7 +178,7 @@ impl Ec2Api for SdkEc2 {
             .ok_or_else(|| missing("no group id returned"))
     }
 
-    async fn allow_ssh_from(&self, group_id: &str, cidr: &str) -> Result<(), String> {
+    async fn allow_ssh_from(&self, group_id: &str, cidr: &str) -> Result<(), InfrastructureError> {
         let rule = IpPermission::builder()
             .ip_protocol("tcp")
             .from_port(22)
@@ -187,7 +195,7 @@ impl Ec2Api for SdkEc2 {
         Ok(())
     }
 
-    async fn close_egress(&self, group_id: &str) -> Result<(), String> {
+    async fn close_egress(&self, group_id: &str) -> Result<(), InfrastructureError> {
         let groups = self
             .client
             .describe_security_groups()
@@ -212,7 +220,7 @@ impl Ec2Api for SdkEc2 {
         Ok(())
     }
 
-    async fn delete_security_group(&self, group_id: &str) -> Result<(), String> {
+    async fn delete_security_group(&self, group_id: &str) -> Result<(), InfrastructureError> {
         // The group stays in use until the instance's network interface is gone; retry for a while.
         let deadline = Deadline::new(
             "the security group to be deletable",
@@ -236,7 +244,7 @@ impl Ec2Api for SdkEc2 {
         }
     }
 
-    async fn run_instance(&self, spec: &InstanceSpec) -> Result<String, String> {
+    async fn run_instance(&self, spec: &InstanceSpec) -> Result<String, InfrastructureError> {
         let network = InstanceNetworkInterfaceSpecification::builder()
             .device_index(0)
             .subnet_id(&spec.subnet_id)
@@ -284,7 +292,7 @@ impl Ec2Api for SdkEc2 {
             .ok_or_else(|| missing("no instance id returned"))
     }
 
-    async fn wait_running(&self, instance_id: &str) -> Result<String, String> {
+    async fn wait_running(&self, instance_id: &str) -> Result<String, InfrastructureError> {
         let deadline = Deadline::new("the instance to run", WAIT_RUNNING_TIMEOUT);
         loop {
             let out = self
@@ -307,7 +315,7 @@ impl Ec2Api for SdkEc2 {
         }
     }
 
-    async fn terminate(&self, instance_id: &str) -> Result<(), String> {
+    async fn terminate(&self, instance_id: &str) -> Result<(), InfrastructureError> {
         match self
             .client
             .terminate_instances()
@@ -321,7 +329,7 @@ impl Ec2Api for SdkEc2 {
         }
     }
 
-    async fn wait_terminated(&self, instance_id: &str) -> Result<(), String> {
+    async fn wait_terminated(&self, instance_id: &str) -> Result<(), InfrastructureError> {
         let deadline = Deadline::new("the instance to terminate", Duration::from_secs(600));
         loop {
             let out = self
@@ -346,7 +354,10 @@ impl Ec2Api for SdkEc2 {
         }
     }
 
-    async fn list_tagged_groups(&self, owner: &str) -> Result<Vec<TaggedGroup>, String> {
+    async fn list_tagged_groups(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<TaggedGroup>, InfrastructureError> {
         let out = self
             .client
             .describe_security_groups()
@@ -367,7 +378,7 @@ impl Ec2Api for SdkEc2 {
             .collect())
     }
 
-    async fn list_tagged(&self, owner: &str) -> Result<Vec<TaggedInstance>, String> {
+    async fn list_tagged(&self, owner: &str) -> Result<Vec<TaggedInstance>, InfrastructureError> {
         let out = self
             .client
             .describe_instances()
@@ -411,7 +422,7 @@ pub async fn discover_config(
     ec2: &SdkEc2,
     ssh_from: String,
     runner_id: RunnerId,
-) -> Result<AwsConfig, String> {
+) -> Result<AwsConfig, InfrastructureError> {
     let (vpc, subnet) = ec2.default_network().await?;
     let ami = ec2.latest_ubuntu_2404().await?;
     Ok(AwsConfig::new(ami, vpc, subnet, ssh_from, runner_id))

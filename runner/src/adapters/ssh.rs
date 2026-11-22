@@ -8,6 +8,8 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use crate::machines::InfrastructureError;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshTarget {
     pub host: String,
@@ -31,11 +33,13 @@ pub trait RemoteShell: Send + Sync {
         command: &str,
         stdin: Option<&[u8]>,
         timeout: Option<Duration>,
-    ) -> impl Future<Output = Result<ShellResult, String>> + Send;
+    ) -> impl Future<Output = Result<ShellResult, InfrastructureError>> + Send;
 
     /// Creates a fresh key pair in `dir`; returns the private key path and the public key line.
-    fn new_key(&self, dir: &Path)
-    -> impl Future<Output = Result<(PathBuf, String), String>> + Send;
+    fn new_key(
+        &self,
+        dir: &Path,
+    ) -> impl Future<Output = Result<(PathBuf, String), InfrastructureError>> + Send;
 }
 
 /// Quotes one argument for a POSIX shell.
@@ -72,7 +76,7 @@ impl RemoteShell for OpenSsh {
         command: &str,
         stdin: Option<&[u8]>,
         timeout: Option<Duration>,
-    ) -> Result<ShellResult, String> {
+    ) -> Result<ShellResult, InfrastructureError> {
         let mut child = Command::new("ssh")
             .arg("-i")
             .arg(&target.key_path)
@@ -101,11 +105,11 @@ impl RemoteShell for OpenSsh {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| format!("could not start ssh: {e}"))?;
+            .map_err(|e| InfrastructureError(format!("could not start ssh: {e}")))?;
         if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
             pipe.write_all(input)
                 .await
-                .map_err(|e| format!("ssh stdin: {e}"))?;
+                .map_err(|e| InfrastructureError(format!("ssh stdin: {e}")))?;
         }
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -144,13 +148,17 @@ impl RemoteShell for OpenSsh {
             },
             None => work.await,
         };
-        let status = status.map_err(|e| format!("ssh: {e}"))?;
+        let status = status.map_err(|e| InfrastructureError(format!("ssh: {e}")))?;
         let mut output = String::from_utf8_lossy(&out).into_owned();
         output.push_str(&String::from_utf8_lossy(&err));
         output.truncate(output.floor_char_boundary(MAX_OUTPUT));
         // 255 is ssh's own failure (connection, authentication): our side, not the command's.
         if status.code() == Some(255) {
-            return Err(format!("ssh to {} failed: {}", target.host, output.trim()));
+            return Err(InfrastructureError(format!(
+                "ssh to {} failed: {}",
+                target.host,
+                output.trim()
+            )));
         }
         Ok(ShellResult {
             exit_code: status.code(),
@@ -159,10 +167,10 @@ impl RemoteShell for OpenSsh {
         })
     }
 
-    async fn new_key(&self, dir: &Path) -> Result<(PathBuf, String), String> {
+    async fn new_key(&self, dir: &Path) -> Result<(PathBuf, String), InfrastructureError> {
         tokio::fs::create_dir_all(dir)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| InfrastructureError(e.to_string()))?;
         let key = dir.join("id_ed25519");
         let status = Command::new("ssh-keygen")
             .args([
@@ -178,13 +186,13 @@ impl RemoteShell for OpenSsh {
             .arg(&key)
             .status()
             .await
-            .map_err(|e| format!("could not run ssh-keygen: {e}"))?;
+            .map_err(|e| InfrastructureError(format!("could not run ssh-keygen: {e}")))?;
         if !status.success() {
-            return Err("ssh-keygen failed".into());
+            return Err(InfrastructureError("ssh-keygen failed".into()));
         }
         let public = tokio::fs::read_to_string(key.with_extension("pub"))
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| InfrastructureError(e.to_string()))?;
         Ok((key, public.trim().to_owned()))
     }
 }

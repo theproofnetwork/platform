@@ -21,6 +21,7 @@
 //!     `RUNNER_ALLOW_UNISOLATED=1`, and release builds refuse it altogether.
 
 use std::env;
+use std::error::Error;
 use std::sync::Arc;
 
 use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider, RunnerId};
@@ -34,7 +35,7 @@ use proofexchange_runner::snapshots::SnapshotStore;
 use proofexchange_runner::store::Store;
 
 #[tokio::main]
-async fn main() -> Result<(), String> {
+async fn main() -> Result<(), Box<dyn Error>> {
     let api_key =
         env::var("RUNNER_API_KEY").map_err(|_| "RUNNER_API_KEY is required".to_owned())?;
     if api_key.len() < 32 {
@@ -56,7 +57,7 @@ async fn main() -> Result<(), String> {
         allow_unisolated: env::var("RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1"),
         ..Default::default()
     };
-    let store = Store::open(&database).await.map_err(|e| e.to_string())?;
+    let store = Store::open(&database).await?;
 
     match env::var("RUNNER_PROVIDER").unwrap_or_default().as_str() {
         "aws" => {
@@ -69,7 +70,8 @@ async fn main() -> Result<(), String> {
                 Ok(other) => {
                     return Err(format!(
                         "RUNNER_AWS_INSTANCE {other:?} is unknown (free-plan, standard)"
-                    ));
+                    )
+                    .into());
                 }
             };
             let ssh_from = match env::var("RUNNER_AWS_SSH_CIDR") {
@@ -79,7 +81,7 @@ async fn main() -> Result<(), String> {
             let ec2 = SdkEc2::from_env().await;
             let mut aws = discover_config(&ec2, ssh_from, runner_id).await?;
             aws.instance = instance;
-            let provider = AwsProvider::new(ec2, OpenSsh, aws).map_err(|e| e.to_string())?;
+            let provider = AwsProvider::new(ec2, OpenSsh, aws)?;
             serve(provider, store, config, api_key, &addr).await
         }
         // The Docker adapter shares the host kernel. A release build never offers it,
@@ -93,7 +95,8 @@ async fn main() -> Result<(), String> {
         }
         other => Err(format!(
             "RUNNER_PROVIDER {other:?} is not supported (\"aws\", or \"docker\" for development)"
-        )),
+        )
+        .into()),
     }
 }
 
@@ -103,12 +106,12 @@ async fn serve<P: MachineProvider + 'static>(
     config: ServiceConfig,
     api_key: String,
     addr: &str,
-) -> Result<(), String> {
+) -> Result<(), Box<dyn Error>> {
     let name = provider.name().to_owned();
     let size = provider.machine_size();
     let max = config.max_concurrent_runs;
     let service = RunnerService::new(provider, store, config)?;
-    service.start().await.map_err(|e| e.to_string())?;
+    service.start().await?;
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| format!("cannot listen on {addr}: {e}"))?;
@@ -119,6 +122,6 @@ async fn serve<P: MachineProvider + 'static>(
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
-        .await
-        .map_err(|e| e.to_string())
+        .await?;
+    Ok(())
 }
