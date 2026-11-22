@@ -116,3 +116,33 @@ fn f003_smaller_limits_only_when_set() {
     assert_eq!(value_after(&small, "--cpus"), Some("2".into()));
     assert_eq!(value_after(&small, "--memory"), Some("7g".into()));
 }
+
+/// When `docker inspect` fails, `docker run` never created the container: exit 125
+/// is then Docker's own failure, not the verifier's (found by CI: its machines have
+/// 2 cores, and `--cpus 4` made Docker refuse to create the container).
+#[test]
+fn f003_a_container_docker_never_created_is_dockers_failure() {
+    use proofexchange_runner::docker_commands::ContainerState;
+    let missing = ContainerState::from_inspect(false, "Error: No such object: pxr-x-prepare");
+    assert!(missing.docker_failed(Some(125), false));
+    let exited = ContainerState::from_inspect(true, "false 2026-11-22T08:00:00Z");
+    assert!(
+        !exited.docker_failed(Some(125), false),
+        "a verifier that exits 125 itself"
+    );
+    let never_started = ContainerState::from_inspect(true, "false 0001-01-01T00:00:00Z");
+    assert!(never_started.docker_failed(Some(125), false));
+}
+
+/// The re-run script works on machines with fewer cores than the runner's.
+#[test]
+fn f003_the_rerun_script_uses_at_most_the_machines_cores() {
+    let script = rerun_script(&common::job("Pass", &common::pinned()));
+    assert!(script.contains("PXR_CPUS=$(n=$(nproc)"), "{script}");
+    assert_eq!(
+        script.matches("--cpus \"$PXR_CPUS\"").count(),
+        2,
+        "{script}"
+    );
+    assert!(!script.contains(&format!("--cpus {}", machine::VCPUS)));
+}

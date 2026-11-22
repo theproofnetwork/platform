@@ -106,7 +106,15 @@ pub struct ContainerState {
 }
 
 impl ContainerState {
-    pub fn parse(inspect: &str) -> Self {
+    /// From `docker inspect --format INSPECT_FORMAT`. When inspect itself failed, the
+    /// container doesn't exist: `docker run` never created it.
+    pub fn from_inspect(succeeded: bool, inspect: &str) -> Self {
+        if !succeeded {
+            return Self {
+                oom_killed: false,
+                started: false,
+            };
+        }
         let mut parts = inspect.split_whitespace();
         let oom_killed = parts.next() == Some("true");
         // Docker's zero time means "never started".
@@ -163,8 +171,20 @@ pub fn rerun_script(job: &Job) -> String {
             docker_run_args(step, job.verifier.image.as_str(), &dirs, &options).join(" ")
         )
     };
+    // The runner's machines have machine::VCPUS; a smaller machine repeating the run
+    // uses what it has (Docker refuses more), which only makes it slower.
+    let line = |step: Step| {
+        line(step).replace(
+            &format!("--cpus {}", machine::VCPUS),
+            "--cpus \"$PXR_CPUS\"",
+        )
+    };
     [
         "set -e".to_owned(),
+        format!(
+            "PXR_CPUS=$(n=$(nproc); [ \"$n\" -lt {0} ] && echo \"$n\" || echo {0})",
+            machine::VCPUS
+        ),
         "mkdir -p in work out/prepare out/check".to_owned(),
         format!(
             "[ -f in/{SUBMISSION_BUNDLE} ] || {{ echo \"put the submission's snapshot in/{SUBMISSION_BUNDLE} here first\" >&2; exit 1; }}"
