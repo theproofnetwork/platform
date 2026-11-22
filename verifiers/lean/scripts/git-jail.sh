@@ -40,8 +40,10 @@ git_jail() {
             net=(--share-net)
             ;;
         read) mount_flag=--ro-bind ;;
+        # proofexchange: writable, without the network (unpacking a snapshot bundle).
+        offline) mount_flag=--bind ;;
         *)
-            echo "git_jail: access must be fetch or read, got '$access'" >&2
+            echo "git_jail: access must be fetch, offline or read, got '$access'" >&2
             return 1
             ;;
     esac

@@ -41,6 +41,14 @@
 # at the prebuilt revision. Prebuilt-named packages in a manifest without Mathlib are
 # used prebuilt when they match and fetched like any other dependency otherwise.
 #
+# Offline (proofexchange): with MATERIALIZE_OFFLINE=1 nothing is fetched. A run has no
+# network, so an entry the image doesn't provide prebuilt makes the package invalid
+# (exit 2) instead of failing to fetch. One exception: with CHALLENGE_CHECKOUT and
+# CHALLENGE_COMMIT set (for a submission), an entry pinned at the challenge's commit is
+# the challenge itself; its checkout (from the challenge's snapshot, already through
+# fetch-repo.sh's rules) is copied in, with the entry's URL as origin, so that Lake
+# finds it at the manifest's revision and doesn't try to fetch it.
+#
 # Exit status (proofexchange; upstream exits 1 for everything): 0 done; 2 the manifest,
 # or the tree of a dependency, breaks the rules above (the package is invalid); 3 the
 # manifest pins a Mathlib other than the prebuilt release; 1 anything else (bad
@@ -134,6 +142,19 @@ while IFS=$'\t' read -r name url rev; do
         echo "Dependency $name @ $rev: prebuilt in the image"
         prebuilt=$((prebuilt + 1))
         continue
+    fi
+    if [ -n "${CHALLENGE_COMMIT:-}" ] && [ "$rev" = "$CHALLENGE_COMMIT" ] && [ -d "${CHALLENGE_CHECKOUT:-}/.git" ]; then
+        cp -a "$CHALLENGE_CHECKOUT" "$project/.lake/packages/$name"
+        # shellcheck source=scripts/git-jail.sh
+        source "$here/git-jail.sh"
+        git_jail "$project/.lake/packages/$name" offline git remote add origin -- "$url"
+        echo "Dependency $name @ $rev: the challenge's snapshot"
+        count=$((count + 1))
+        continue
+    fi
+    if [ "${MATERIALIZE_OFFLINE:-0}" = 1 ]; then
+        echo "Error: dependency $name ($url @ $rev) is not part of this verifier's Mathlib release; only those packages, at exactly its revisions, can be used (nothing is fetched during a run)" >&2
+        exit 2
     fi
     echo "::group::Dependency $name"
     rc=0

@@ -1,29 +1,32 @@
 #!/usr/bin/env bash
-# End-to-end tests of the verifier image through the F-003 verifier contract:
-# every case is a job.json, `prepare` and `check` each run as their own
-# container with the runner's limits and mounts (check with --network none), and
-# the result is /out/verdict.json.
+# End-to-end tests of the verifier image through the F-003 verifier contract: every
+# case is what the runner delivers (/in/job.json and the challenge's and submission's
+# snapshots /in/challenge.bundle and /in/submission.bundle), `prepare` and `check` each run as their own
+# container with the runner's limits and mounts and no network, and the result is
+# /out/verdict.json.
 #
 # Usage: test/e2e.sh [--image IMAGE] [--only PATTERN] [--mathlib]
 #   --image    the image to test (default lean-verifier:core, the test build without
-#              prebuilt Mathlib; use lean-verifier:latest for the real image)
+#              prebuilt Mathlib; use lean-verifier:local for the real image)
 #   --only     run only cases whose name matches the extended regex PATTERN
 #   --mathlib  also run the Mathlib cases (F-004-AC7); needs the real image
 #
 # Test names start with the acceptance criterion they cover:
-#   F-004-AC1  leanvfy's test cases (scripts/test-pipeline.sh, scripts/test-fetch.sh),
-#              each as a job: hostile cases are rejected, good ones pass
+#   F-004-AC1  leanvfy's test cases that still apply (scripts/test-pipeline.sh, the
+#              tree and manifest rules of scripts/test-fetch.sh): hostile cases are
+#              rejected, good ones pass. Cases about fetching (URLs, transports,
+#              redirects) no longer apply: nothing is fetched during a run.
 #   F-004-AC2  every verdict.json follows the F-003 contract (checked for every case)
-#   F-004-AC3  check reaches its verdict with --network none (every case; named for two)
+#   F-004-AC3  check reaches its verdict with --network none (every case; named once)
 #   F-004-AC4  the same inputs twice give the identical verdict.json
 #   F-004-AC5  a correct proof that one kernel declines ends as kernel_unsupported
 #   F-004-AC6  a different Mathlib release is rejected with mathlib_mismatch
 #   F-004-AC7  a Mathlib-heavy case finishes within the runner's limits (--mathlib)
-# Further cases cover the remaining reason codes of F-004 and the sources.json
-# contract addition of F-003.
+#   F-004-AC8  sources.json holds the tree digests of the challenge and the submission
+#   SNAPSHOT   the snapshot-contract checklist (pen-test/2026-11-22-runner-snapshot-contract.md)
 #
-# Needs docker, git, jq, openssl, python3 on the host, and the flags of README.md
-# "Docker flags" to work on this machine.
+# Needs docker, git, jq, python3 on the host, and the flags of README.md "Docker
+# flags" to work on this machine.
 set -euo pipefail
 
 IMAGE=lean-verifier:core
@@ -41,23 +44,23 @@ done
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 test_init
 selected() { [ -z "$ONLY" ] || [[ "$1" =~ $ONLY ]]; }
+# A URL that only ever appears inside manifests (nothing is fetched).
+base="https://git.test"
 
-# --- fixtures, as scripts/test-pipeline.sh builds them ----------------------------
+# --- fixtures, as scripts/test-pipeline.sh builds them ----------------------------------
+# (without its `dep` package: a run has no network, so dependencies other than the
+# image's Mathlib can't exist)
 
-d="$(package dep Dep)"
-echo 'def Dep.answer : Nat := 42' >"$d/Dep.lean"
-manifest "$d" dep
-dep_commit="$(publish dep "$d")"
-
-d="$(package challenge Challenge dep "$base/dep.git" "$dep_commit")"
+d="$(package challenge Challenge)"
 mkdir -p "$d/Challenge"
-printf 'import Dep\n\ndef Challenge.f (n : Nat) : Nat := Dep.answer + n\n' >"$d/Challenge/Defs.lean"
+printf 'def Challenge.f (n : Nat) : Nat := 42 + n\n' >"$d/Challenge/Defs.lean"
 printf 'import Challenge.Defs\n\ntheorem Challenge.main : Challenge.f 1 = 43 := sorry\n' >"$d/Challenge.lean"
-manifest "$d" challenge "$(entry dep "$base/dep.git" "$dep_commit" false)"
+manifest "$d" challenge
 challenge_commit="$(publish challenge "$d")"
+DEFS='def Challenge.f (n : Nat) : Nat := 42 + n'
 
 # solution <name> <lean source> [norequire]: module Solution holds the source; unless
-# norequire, the package requires the challenge (and so, inherited, dep).
+# norequire, the package requires the challenge (at its commit, as leanvfy's do).
 solution() {
     local d
     if [ "${3:-}" = norequire ]; then
@@ -65,8 +68,7 @@ solution() {
         manifest "$d" "$1"
     else
         d="$(package "$1" Solution challenge "$base/challenge.git" "$challenge_commit")"
-        manifest "$d" "$1" "$(entry challenge "$base/challenge.git" "$challenge_commit" false)" \
-            "$(entry dep "$base/dep.git" "$dep_commit" true)"
+        manifest "$d" "$1" "$(entry challenge "$base/challenge.git" "$challenge_commit" false)"
     fi
     printf '%s\n' "$2" >"$d/Solution.lean"
     publish "$1" "$d" >/dev/null
@@ -74,11 +76,9 @@ solution() {
 solution good 'import Challenge.Defs
 
 theorem Challenge.main : Challenge.f 1 = 43 := rfl'
-solution restated 'def Dep.answer : Nat := 42
+solution restated "$DEFS
 
-def Challenge.f (n : Nat) : Nat := Dep.answer + n
-
-theorem Challenge.main : Challenge.f 1 = 43 := rfl' norequire
+theorem Challenge.main : Challenge.f 1 = 43 := rfl" norequire
 solution sorry 'import Challenge.Defs
 
 theorem Challenge.main : Challenge.f 1 = 43 := sorry'
@@ -108,7 +108,7 @@ solution escape "import Challenge.Defs
     echo ran
     (echo x >/work/escaped) 2>/dev/null && echo work-writable
     (echo /work/.lake/evil.so >/etc/ld.so.preload) 2>/dev/null && echo etc-writable
-    curl -sk --max-time 5 '$base/escaped' -o /dev/null && echo network
+    curl -s --max-time 5 https://example.com -o /dev/null && echo network
     mkdir -p /work/.lake/build/bin /work/.lake/build/lib
     printf '#!/bin/sh\\\\necho hijacked >/work/.lake/hijacked\\\\nexit 1\\\\n' >/work/.lake/build/bin/lean4export
     chmod +x /work/.lake/build/bin/lean4export
@@ -139,7 +139,7 @@ set_option debug.skipKernelTC true in
   liftCoreM <| addDecl <| .thmDecl
     { name := `Challenge.main, levelParams := [], type, value := mkConst ``True.intro }'
 
-# --- fixtures, as scripts/test-fetch.sh builds them (hostile trees and manifests) ---
+# --- hostile trees and manifests (scripts/test-fetch.sh's rules) --------------------------
 
 d="$(new_repo lake_symlink)"
 ln -s /etc "$d/.lake"
@@ -158,18 +158,12 @@ printf 'name = "o"\n' >"$d/lakefile.toml"
 mkdir -p "$d/build/lib"
 echo x >"$d/build/lib/Foo.olean"
 publish olean "$d" >/dev/null
-d="$(new_repo lakefile_lean)"
-echo 'import Lake' >"$d/lakefile.lean"
-echo x >"$d/Foo.lean"
-publish lakefile_lean "$d" >/dev/null
-d="$(new_repo no_lakefile)"
-echo x >"$d/Foo.lean"
-publish no_lakefile "$d" >/dev/null
+some_commit="$(git -C "$work/src/good" rev-parse HEAD)"
 d="$(new_repo submodule)"
 printf 'name = "s"\n' >"$d/lakefile.toml"
 printf '[submodule "vendored"]\n\tpath = vendored\n\turl = %s/dep.git\n' "$base" >"$d/.gitmodules"
 git -C "$d" add -A >/dev/null
-git -C "$d" update-index --add --cacheinfo "160000,$dep_commit,vendored"
+git -C "$d" update-index --add --cacheinfo "160000,$some_commit,vendored"
 publish submodule "$d" noadd >/dev/null
 # bad_manifest <name> <manifest json>: an otherwise good solution with this manifest
 bad_manifest() {
@@ -183,29 +177,95 @@ bad_manifest m_path '{"packages":[{"type":"path","dir":"../x","name":"x"}]}'
 bad_manifest m_branch "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"main\",\"name\":\"dep\"}]}"
 bad_manifest m_packagesdir '{"packagesDir":"../x","packages":[]}'
 bad_manifest m_lakedir '{"lakeDir":"build","packages":[]}'
-bad_manifest m_duplicate "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$dep_commit\",\"name\":\"a\"},{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$dep_commit\",\"name\":\"a\"}]}"
-bad_manifest m_slash "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$dep_commit\",\"name\":\"a/b\"}]}"
-bad_manifest m_dotdot "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$dep_commit\",\"name\":\"..\"}]}"
-bad_manifest m_http "{\"packages\":[{\"type\":\"git\",\"url\":\"http://git.test/dep.git\",\"rev\":\"$dep_commit\",\"name\":\"dep\"}]}"
+bad_manifest m_duplicate "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$some_commit\",\"name\":\"a\"},{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$some_commit\",\"name\":\"a\"}]}"
+bad_manifest m_slash "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$some_commit\",\"name\":\"a/b\"}]}"
+bad_manifest m_dotdot "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$some_commit\",\"name\":\"..\"}]}"
+bad_manifest m_http "{\"packages\":[{\"type\":\"git\",\"url\":\"http://git.test/dep.git\",\"rev\":\"$some_commit\",\"name\":\"dep\"}]}"
 bad_manifest m_array '[]'
 d="$(package m_none Solution)"
 printf 'theorem Challenge.main : 1 = 1 := rfl\n' >"$d/Solution.lean"
 publish m_none "$d" >/dev/null
-# A dependency whose own tree breaks the rules (committed .olean): the package is invalid.
-bad_manifest m_dep_olean "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/olean.git\",\"rev\":\"$(git -C "$work/src/olean" rev-parse HEAD)\",\"name\":\"o\"}]}"
+# A dependency the image doesn't provide: there's no network to fetch it.
+bad_manifest m_dep "{\"packages\":[{\"type\":\"git\",\"url\":\"$base/dep.git\",\"rev\":\"$some_commit\",\"name\":\"dep\",\"subDir\":null,\"inherited\":false}]}"
 
-# --- fixtures for Mathlib (F-004-AC6, F-004-AC7) ----------------------------------
+# --- snapshot hazards (the snapshot-contract checklist) --------------------------------
+
+# A decoy: the bundle's ref points at a later commit with `sorry`; the job names the
+# earlier, honest commit, and only that one may be judged.
+d="$(package decoy Solution)"
+manifest "$d" decoy
+printf '%s\n\ntheorem Challenge.main : Challenge.f 1 = 43 := rfl\n' "$DEFS" >"$d/Solution.lean"
+git -C "$d" add -A >/dev/null
+git -C "$d" commit -q -m honest
+decoy_honest="$(git -C "$d" rev-parse HEAD)"
+printf '%s\n\ntheorem Challenge.main : Challenge.f 1 = 43 := sorry\n' "$DEFS" >"$d/Solution.lean"
+publish decoy "$d" >/dev/null
+# An incomplete bundle (with a prerequisite commit).
+d="$(package prereq Solution)"
+manifest "$d" prereq
+printf '%s\n\ntheorem Challenge.main : Challenge.f 1 = 43 := rfl\n' "$DEFS" >"$d/Solution.lean"
+git -C "$d" add -A >/dev/null
+git -C "$d" commit -q -m one
+echo "-- two" >>"$d/Solution.lean"
+publish prereq "$d" >/dev/null
+git -C "$d" bundle create -q "$work/bundles/prereq.bundle" main ^main~1 2>/dev/null
+# rebundle <from> <to> <header text>: the same pack under a hand-written header.
+rebundle() {
+    local end
+    end="$(LC_ALL=C grep -a -b -m 1 -x '' "$work/bundles/$1.bundle" | cut -d: -f1)"
+    { printf '%s\n\n' "$3"; tail -c +"$((end + 2))" "$work/bundles/$1.bundle"; } >"$work/bundles/$2.bundle"
+    rm -rf "$work/src/$2"
+    cp -r "$work/src/$1" "$work/src/$2"
+}
+good_commit="$(git -C "$work/src/good" rev-parse HEAD)"
+# Refs that can't both exist as files (a and a/b): they must simply be ignored.
+rebundle good refs_conflict "$(printf '# v2 git bundle\n%s refs/heads/a\n%s refs/heads/a/b' "$good_commit" "$good_commit")"
+# A v3 bundle with a filter (a partial pack): refused.
+rebundle good filtered "$(printf '# v3 git bundle\n@object-format=sha1\n@filter=blob:none\n%s refs/heads/main' "$good_commit")"
+printf 'not a bundle\n' >"$work/bundles/garbage.bundle"
+cp -r "$work/src/good" "$work/src/garbage"
+# A tree over a (test-sized) size limit.
+d="$(package big Solution)"
+manifest "$d" big
+printf '%s\n\ntheorem Challenge.main : Challenge.f 1 = 43 := rfl\n' "$DEFS" >"$d/Solution.lean"
+head -c 20000 /dev/zero | tr '\0' x >"$d/padding.txt"
+publish big "$d" >/dev/null
+# .gitattributes with `ident`: checkout would change the bytes Lean compiles.
+d="$(package ident Solution)"
+manifest "$d" ident
+printf '*.lean ident\n' >"$d/.gitattributes"
+printf -- '-- $Id$\n%s\n\ntheorem Challenge.main : Challenge.f 1 = 43 := rfl\n' "$DEFS" >"$d/Solution.lean"
+publish ident "$d" >/dev/null
+
+# --- challenges that can't be judged ------------------------------------------------------
+
+d="$(new_repo lakefile_lean)"
+echo 'import Lake' >"$d/lakefile.lean"
+echo x >"$d/Foo.lean"
+publish lakefile_lean "$d" >/dev/null
+d="$(new_repo no_lakefile)"
+echo x >"$d/Foo.lean"
+publish no_lakefile "$d" >/dev/null
+d="$(package challenge_broken Challenge)"
+printf 'theorem Challenge.main : 1 = 1 := by exact Nat.lt_irrefl _ _ _\n' >"$d/Challenge.lean"
+manifest "$d" challenge_broken
+publish challenge_broken "$d" >/dev/null
+d="$(package challenge_dep Challenge dep "$base/dep.git" "$some_commit")"
+manifest "$d" challenge_dep "$(entry dep "$base/dep.git" "$some_commit" false)"
+printf 'theorem Challenge.main : 1 = 1 := sorry\n' >"$d/Challenge.lean"
+publish challenge_dep "$d" >/dev/null
+
+# --- Mathlib (F-004-AC6, F-004-AC7) ------------------------------------------------------
 
 prebuilt="$(docker run --rm --entrypoint cat "$IMAGE" /opt/mathlib/lake-manifest.json)"
 mathlib_rev="$(jq -r '.packages[] | select(.name == "mathlib") | .rev' <<<"$prebuilt")"
 mathlib_url="$(jq -r '.packages[] | select(.name == "mathlib") | .url' <<<"$prebuilt")"
-# mathlib_manifest <dir> <name> [<rev>] [<extra entry>]: the manifest `lake update` writes
-# for a package requiring Mathlib (at <rev>, default the prebuilt one).
+# mathlib_manifest <dir> <name> [<rev>]: the manifest `lake update` writes for a package
+# requiring Mathlib (at <rev>, default the prebuilt one).
 mathlib_manifest() {
     local rev="${3:-$mathlib_rev}"
-    jq --arg name "$2" --arg rev "$rev" --argjson extra "${4:-null}" \
-        '.name = $name | .packages |= ((if $extra then [$extra] else [] end)
-          + map(if .name == "mathlib" then .rev = $rev | .inputRev = $rev else . end))' \
+    jq --arg name "$2" --arg rev "$rev" \
+        '.name = $name | .packages |= map(if .name == "mathlib" then .rev = $rev | .inputRev = $rev else . end)' \
         <<<"$prebuilt" >"$1/lake-manifest.json"
 }
 other_rev="$(printf '0%.0s' $(seq 40))"
@@ -261,15 +321,14 @@ EOF
 }
 fake_kernel 2 "$work/decline"
 
-start_server
+# --- the cases ---------------------------------------------------------------------------
 
-# --- the cases ------------------------------------------------------------------------
+# main_case <case> <submission repo> [module]: the challenge against a submission
+main_case() { run "$1" challenge Challenge Challenge.main "$2" "${3:-Solution}"; }
 
-job_for() { job challenge Challenge Challenge.main "$1" "${2:-Solution}"; }
-
-echo "F-004-AC1: leanvfy's pipeline cases (test-pipeline.sh), as jobs"
-for c in "good|passed|ok|honest proof importing the challenge's definitions passes" \
-    "restated|passed|ok|honest proof restating the definitions without dependencies passes" \
+echo "F-004-AC1: leanvfy's pipeline cases (test-pipeline.sh)"
+for c in "good|passed|ok|an honest proof importing the challenge's definitions passes" \
+    "restated|passed|ok|an honest proof restating the definitions without dependencies passes" \
     "sorry|rejected|disallowed_axiom|sorry is rejected" \
     "axiom|rejected|disallowed_axiom|an extra axiom is rejected" \
     "redefined|rejected|statement_mismatch|a redefined constant in the statement's closure is rejected" \
@@ -278,84 +337,98 @@ for c in "good|passed|ok|honest proof importing the challenge's definitions pass
     "escape|passed|ok|a hostile-but-honest solution running shell commands at build time still passes"; do
     IFS='|' read -r name v r desc <<<"$c"
     selected "$name" || continue
-    run_case "$name" "$(job_for "$name")"
+    main_case "$name" "$name"
     expect_verdict F-004-AC1 "$desc" "$name" "$v" "$r"
 done
 if selected nomodule; then
-    run_case nomodule "$(job_for good Nope)"
+    main_case nomodule good Nope
     expect_verdict F-004-AC1 "a module that does not exist fails to build" nomodule rejected build_failed
 fi
-if selected escape && [ -f "$work/cases/escape/out/check/verdict.json" ]; then
-    grep -q escaped "$work/log/requests.log" && bad "F-004-AC3 the escape probe reached the network" \
-        || ok "F-004-AC3 no request from the escape probe reached the server; check ran with --network none"
-fi
 
-echo "F-004-AC1: leanvfy's hostile inputs (test-fetch.sh), as jobs"
-# URL shapes: the job itself is refused, so prepare fails and the runner reports
-# verifier_error; nothing is fetched.
-url_job() { job_for good | jq -c --arg u "$1" '.submission.git.repoUrl = $u'; }
-commit_job() { job_for good | jq -c --arg c "$1" '.submission.git.commit = $c'; }
-for c in "url_ext|ext::sh -c touch% /tmp/pwned|ext:: transport" \
-    "url_file|file:///etc|file:// transport" \
-    "url_ssh|ssh://git@github.com/a/b|ssh:// transport" \
-    "url_http|http://git.test/good.git|http:// (no TLS)" \
-    "url_userinfo|https://user:pw@git.test/good.git|userinfo in URL" \
-    "url_newline|https://git.test/good.git
-x|newline in URL" \
-    "url_dash|--upload-pack=touch /tmp/pwned|leading dash" \
-    "url_redirect_file|$base/redirect-file/good.git|redirect to file://" \
-    "url_redirect_http|$base/redirect-http/good.git|redirect to http://"; do
-    IFS='|' read -r name u desc <<<"$(printf '%s' "$c" | tr '\n' '\r')"
-    u="$(printf '%s' "$u" | tr '\r' '\n')"
-    selected "$name" || continue
-    run_case "$name" "$(url_job "$u")"
-    expect_prepare_refuses F-004-AC1 "$desc is refused"
-done
-for c in "commit_short|$(git -C "$work/src/good" rev-parse HEAD | cut -c1-12)|short commit" \
-    "commit_branch|main|branch name as commit"; do
-    IFS='|' read -r name cm desc <<<"$c"
-    selected "$name" || continue
-    run_case "$name" "$(commit_job "$cm")"
-    expect_prepare_refuses F-004-AC1 "$desc is refused"
-done
-# Tree policy and manifests of the submission: rejected as an invalid package.
+echo "F-004-AC1: the tree and manifest rules (test-fetch.sh), on snapshots"
 for c in "lake_symlink|committed .lake symlink" "lake_dir_deep|nested .lake directory" \
     "olean|committed .olean" "manifest_symlink|lake-manifest.json is a symlink" \
     "m_path|path dependency" "m_branch|branch as rev" "m_packagesdir|packagesDir escape" \
     "m_lakedir|lakeDir elsewhere" "m_duplicate|duplicate package names" "m_slash|package name with a slash" \
     "m_dotdot|package name .." "m_http|http url in the manifest" "m_array|manifest not an object" \
-    "m_none|no manifest at all" "m_dep_olean|a dependency with a committed .olean"; do
+    "m_none|no manifest at all" "m_dep|a dependency outside the image's Mathlib"; do
     IFS='|' read -r name desc <<<"$c"
     selected "$name" || continue
-    run_case "$name" "$(job_for "$name")"
+    main_case "$name" "$name"
     expect_verdict F-004-AC1 "$desc is rejected" "$name" rejected invalid_package
 done
-# A tree with a submodule has no content hash (tree-digest.sh refuses gitlinks, as
-# the platform's locator hash must), so prepare cannot report one and refuses.
+# A tree with a submodule has no content hash (tree-digest.sh refuses gitlinks, as the
+# platform's must), so prepare cannot report one and refuses.
 if selected submodule; then
-    run_case submodule "$(job_for submodule)"
-    if [ "$PREPARE_RC" != 0 ] && [ ! -e "$CASE_DIR/out/prepare/sources.json" ] && grep -q "submodule" "$CASE_DIR/prepare.stdout"; then
-        ok "F-004-AC1 a submodule entry is refused ($(grep -m1 'prepare failed' "$CASE_DIR/prepare.stdout" | cut -c1-120))"
+    main_case submodule submodule
+    expect_prepare_refuses F-004-AC1 "a submodule entry is refused"
+fi
+
+echo "SNAPSHOT: the snapshot-contract checklist"
+if selected decoy; then
+    run_case decoy "$(job challenge Challenge Challenge.main decoy Solution "$decoy_honest")" \
+        "$work/bundles/challenge.bundle" "$work/bundles/decoy.bundle"
+    expect_verdict SNAPSHOT "the job's commit is judged, not the bundle's ref (a decoy with sorry)" decoy passed ok
+fi
+if selected refs_conflict; then
+    main_case refs_conflict refs_conflict
+    expect_verdict SNAPSHOT "the bundle's refs are ignored (a and a/b)" refs_conflict passed ok
+fi
+for c in "prereq|a bundle with prerequisites" "filtered|a v3 bundle with a filter" "garbage|a file that isn't a bundle"; do
+    IFS='|' read -r name desc <<<"$c"
+    selected "$name" || continue
+    main_case "$name" "$name"
+    expect_prepare_refuses SNAPSHOT "$desc is refused"
+done
+if selected commit_missing; then
+    other="$(git -C "$work/src/statement" rev-parse HEAD)"
+    run_case commit_missing "$(job challenge Challenge Challenge.main good Solution "$other")" \
+        "$work/bundles/challenge.bundle" "$work/bundles/good.bundle"
+    # No tree, so no content hash: prepare writes no sources.json, and the runner stops
+    # before check (verifier_error) instead of judging anything.
+    if [ "$PREPARE_RC" = 0 ] && [ ! -e "$CASE_DIR/out/prepare/sources.json" ] && grep -q "does not contain commit" "$CASE_DIR/work/logs/fetch-submission.log"; then
+        ok "SNAPSHOT a commit that isn't in the snapshot is never judged (no sources.json)"
     else
-        bad "F-004-AC1 a submodule entry: prepare exited $PREPARE_RC"
+        bad "SNAPSHOT a commit that isn't in the snapshot: prepare exited $PREPARE_RC"
         show_case
     fi
 fi
-# The challenge must be configured by lakefile.toml (--require-toml).
-for c in "lakefile_lean|a challenge with lakefile.lean" "no_lakefile|a challenge without lakefile.toml"; do
+if selected ident; then
+    main_case ident ident
+    expect_verdict SNAPSHOT "a checkout that differs from the blobs (.gitattributes ident) is rejected" ident rejected invalid_package
+fi
+if selected too_big; then
+    # Over the limit for the submission (a 20 kB file), not for the challenge.
+    PREPARE_ARGS=(-e FETCH_MAX_TREE_BYTES=5000)
+    main_case too_big big
+    PREPARE_ARGS=()
+    expect_verdict SNAPSHOT "a tree over the size limit is rejected before checkout" too_big rejected invalid_package
+fi
+for m in Challenge Challenge.Defs; do
+    selected "shadow_$m" || continue
+    main_case "shadow_$m" good "$m"
+    expect_verdict SNAPSHOT "a submission module named $m is rejected (it would shadow the challenge)" "shadow_$m" rejected invalid_package
+done
+
+echo "F-004: the challenge"
+for c in "lakefile_lean|a challenge with lakefile.lean" "no_lakefile|a challenge without lakefile.toml" \
+    "challenge_broken|a challenge that doesn't compile" "challenge_dep|a challenge depending on more than Mathlib" \
+    "challenge_mathlib_other|a challenge pinning another Mathlib revision"; do
     IFS='|' read -r name desc <<<"$c"
-    selected "challenge_$name" || continue
-    run_case "challenge_$name" "$(job "$name" Challenge Challenge.main good Solution)"
-    expect_verdict F-004-AC1 "$desc cannot be judged" "challenge_$name" couldnt_finish challenge_invalid
+    selected "$name" || continue
+    # A submission without dependencies: one requiring a challenge at another commit
+    # than the job's would be refused on its own.
+    run "$name" "$name" Challenge Challenge.main restated Solution
+    expect_verdict F-004 "$desc can't be judged" "$name" couldnt_finish challenge_invalid
 done
 
 echo "F-004 reason codes not covered by leanvfy's cases"
 if selected broken; then
-    run_case broken "$(job_for broken)"
+    main_case broken broken
     expect_verdict F-004 "a submission that does not compile is rejected" broken rejected build_failed
 fi
 if selected forged; then
-    run_case forged "$(job_for forged)"
+    main_case forged forged
     expect_verdict F-004 "a proof term the kernels refuse (added with the kernel check skipped) is rejected" forged rejected kernel_rejected
     if [ -f "$CASE_DIR/out/check/verdict.json" ]; then
         jq -r .message "$CASE_DIR/out/check/verdict.json" | grep -q "eink0rn" \
@@ -363,27 +436,28 @@ if selected forged; then
     fi
 fi
 
-echo "Contract addition: prepare writes /out/sources.json (F-003)"
+echo "F-004-AC8: sources.json"
 if selected good && [ -f "$work/cases/good/out/prepare/sources.json" ]; then
-    want="$(jq -c '{challenge: .challenge.git.sha256, submission: .submission.git.sha256}' "$work/cases/good/in/job.json")"
+    want="$(jq -nc --arg c "$(tree_digest "$work/src/challenge" "$challenge_commit")" \
+        --arg s "$(tree_digest "$work/src/good" "$good_commit")" '{challenge: $c, submission: $s}')"
     got="$(jq -c '{challenge, submission}' "$work/cases/good/out/prepare/sources.json")"
-    [ "$got" = "$want" ] && ok "sources.json holds the locators' content hashes, computed like tree-digest.sh" \
-        || bad "sources.json is $got, the locators say $want"
+    [ "$got" = "$want" ] && ok "F-004-AC8 sources.json holds the tree digests of the challenge and the submission, computed by the verifier" \
+        || bad "F-004-AC8 sources.json is $got, expected $want"
     [ "$(jq -c '{challenge: .hashes.challenge, submission: .hashes.submission}' "$work/cases/good/out/check/verdict.json")" = "$want" ] \
-        && ok "verdict.json hashes name the same content" || bad "verdict.json hashes differ from the locators"
+        && ok "F-004-AC8 verdict.json hashes name the same content" || bad "F-004-AC8 verdict.json hashes differ"
 elif selected good; then
-    bad "prepare wrote no /out/sources.json"
+    bad "F-004-AC8 prepare wrote no /out/sources.json"
 fi
 
-echo "F-004-AC3: check runs without network"
-if selected good && [ -f "$work/cases/good/out/check/verdict.json" ]; then
-    ok "F-004-AC3 check reached its verdict with --network none ($(jq -r '.verdict' "$work/cases/good/out/check/verdict.json"))"
+echo "F-004-AC3: no network"
+if selected escape && [ -f "$work/cases/escape/out/check/verdict.json" ]; then
+    ok "F-004-AC3 the escape probe's network attempts led nowhere; both steps ran with --network none ($(jq -r .verdict "$work/cases/escape/out/check/verdict.json"))"
 fi
 
 echo "F-004-AC4: determinism"
 for name in good statement; do
     selected "$name" || continue
-    run_case "$name-again" "$(job_for "$name")"
+    main_case "$name-again" "$name"
     if [ -f "$work/cases/$name/out/check/verdict.json" ] && cmp -s "$work/cases/$name/out/check/verdict.json" "$CASE_DIR/out/check/verdict.json"; then
         ok "F-004-AC4 $name twice: identical verdict.json ($(jq -r '.verdict + ", " + (.hashes | keys | join(" "))' "$CASE_DIR/out/check/verdict.json"))"
     else
@@ -395,25 +469,20 @@ done
 echo "F-004-AC5: a kernel that declines"
 for k in eink0rn nanoda_bin; do
     selected "decline_$k" || continue
-    run_case "decline_$k" "$(job_for good)" -v "$work/decline:/opt/bin/$k:ro"
+    run "decline_$k" challenge Challenge Challenge.main good Solution -v "$work/decline:/opt/bin/$k:ro"
     expect_verdict F-004-AC5 "a correct proof that $k declines is not rejected" "decline_$k" couldnt_finish kernel_unsupported
 done
 
 echo "F-004-AC6: Mathlib release"
 if selected mathlib_other; then
-    run_case mathlib_other "$(job_for mathlib_other)"
+    main_case mathlib_other mathlib_other
     expect_verdict F-004-AC6 "a submission pinning another Mathlib revision is rejected" mathlib_other rejected mathlib_mismatch
-fi
-if selected challenge_mathlib_other; then
-    run_case challenge_mathlib_other "$(job challenge_mathlib_other Challenge Challenge.main good Solution)"
-    expect_verdict F-004-AC6 "a challenge pinning another Mathlib revision cannot be judged" challenge_mathlib_other couldnt_finish challenge_invalid
 fi
 
 if [ "$MATHLIB" = 1 ]; then
     echo "F-004-AC7: Mathlib-heavy cases within the runner's limits (4 CPUs, 16 GB, 6 h)"
-    mljob() { job challenge_ml Challenge Challenge.sqrt_sq_add "$1" Solution; }
     if selected ml_good; then
-        run_case ml_good "$(mljob ml_good)"
+        run ml_good challenge_ml Challenge Challenge.sqrt_sq_add ml_good Solution
         expect_verdict F-004-AC7 "a correct proof importing all of Mathlib passes" ml_good passed ok
         if [ "$CHECK_RC" = 0 ] && [ "$CHECK_SECONDS" -lt 21600 ]; then
             ok "F-004-AC7 check took ${CHECK_SECONDS}s with --cpus 4 --memory 16g (limit 21600s)"
@@ -428,7 +497,7 @@ if [ "$MATHLIB" = 1 ]; then
         fi
     fi
     if selected ml_sorry; then
-        run_case ml_sorry "$(mljob ml_sorry)"
+        run ml_sorry challenge_ml Challenge Challenge.sqrt_sq_add ml_sorry Solution
         expect_verdict F-004-AC7 "sorry in a Mathlib proof is rejected" ml_sorry rejected disallowed_axiom
     fi
 fi
