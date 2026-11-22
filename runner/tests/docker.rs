@@ -91,7 +91,7 @@ async fn f003_docker_passing_and_rejecting_verifiers_give_their_verdicts() {
 }
 
 #[tokio::test]
-async fn f003_ac12_docker_broken_verifiers_give_verifier_error() {
+async fn f003_ac9_docker_broken_verifiers_give_verifier_error() {
     for module in ["Crash", "NoVerdict", "Garbage", "NoSources"] {
         let Some((result, _)) = run(module, TIME_LIMIT).await else {
             return;
@@ -105,7 +105,7 @@ async fn f003_ac12_docker_broken_verifiers_give_verifier_error() {
 }
 
 #[tokio::test]
-async fn f003_ac9_docker_tampered_content_stops_before_check() {
+async fn f003_ac7_docker_tampered_content_stops_before_check() {
     let Some((result, _)) = run("Tampered", TIME_LIMIT).await else {
         return;
     };
@@ -174,7 +174,7 @@ async fn f003_ac3_docker_check_runs_without_network() {
 }
 
 #[tokio::test]
-async fn f003_ac11_docker_no_machine_folder_or_container_is_left() {
+async fn f003_ac8_docker_no_machine_folder_or_container_is_left() {
     let Some((result, provider)) = run("Reject", TIME_LIMIT).await else {
         return;
     };
@@ -207,7 +207,7 @@ async fn f003_ac11_docker_no_machine_folder_or_container_is_left() {
 }
 
 #[tokio::test]
-async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
+async fn f003_ac6_docker_the_rerun_script_reproduces_the_verdict() {
     let Some(image) = image() else { return };
     let (result, _) = run("Reject", TIME_LIMIT).await.unwrap();
     let dir = tempfile::tempdir_in(root()).unwrap();

@@ -58,7 +58,7 @@ async fn f003_ac4_timeouts_and_memory_limits_end_as_couldnt_finish() {
 }
 
 #[tokio::test]
-async fn f003_ac9_tampered_content_stops_the_run_before_check() {
+async fn f003_ac7_tampered_content_stops_the_run_before_check() {
     let (result, provider) = run(FakeBehavior::Tampered).await;
     assert_outcome(&result, Verdict::CouldntFinish, "tampered");
     assert!(
@@ -75,7 +75,7 @@ async fn f003_ac9_a_prepare_without_sources_json_is_a_verifier_error() {
 }
 
 #[tokio::test]
-async fn f003_ac11_the_machine_no_longer_exists_after_any_run() {
+async fn f003_ac8_the_machine_no_longer_exists_after_any_run() {
     for behavior in [
         FakeBehavior::Verdict(verdict(Verdict::Rejected, "statement_mismatch")),
         FakeBehavior::Timeout(Step::Check),
@@ -92,7 +92,7 @@ async fn f003_ac11_the_machine_no_longer_exists_after_any_run() {
 }
 
 #[tokio::test]
-async fn f003_ac11_the_machine_is_destroyed_even_when_the_connection_drops() {
+async fn f003_ac8_the_machine_is_destroyed_even_when_the_connection_drops() {
     let provider = FakeProvider::always(FakeBehavior::Infrastructure(Some(Step::Check)));
     let error = run_default(&provider).await.unwrap_err();
     assert!(error.error.0.contains("connection"));
@@ -100,7 +100,7 @@ async fn f003_ac11_the_machine_is_destroyed_even_when_the_connection_drops() {
 }
 
 #[tokio::test]
-async fn f003_ac11_a_failed_destroy_is_reported_not_hidden() {
+async fn f003_ac8_a_failed_destroy_is_reported_not_hidden() {
     let provider = passing();
     provider.fail_destroy("fake-0");
     let result = run_default(&provider).await.unwrap();
@@ -113,7 +113,7 @@ async fn f003_ac11_a_failed_destroy_is_reported_not_hidden() {
 }
 
 #[tokio::test]
-async fn f003_ac12_broken_verifiers_give_verifier_error() {
+async fn f003_ac9_broken_verifiers_give_verifier_error() {
     let rejected = serde_json::to_string(&verdict(Verdict::Rejected, "x")).unwrap();
     for (verdict_json, exit_code) in [
         (None, Some(3)),                                         // crashes
@@ -145,7 +145,7 @@ async fn f003_the_result_reports_logs_and_cost() {
 proptest! {
     /// Only a well-formed verdict file with exit code 0 can ever produce "rejected".
     #[test]
-    fn f003_ac12_a_broken_verifier_never_yields_rejected(raw in proptest::option::of("\\PC{0,120}"), code in 1i32..=255) {
+    fn f003_ac9_a_broken_verifier_never_yields_rejected(raw in proptest::option::of("\\PC{0,120}"), code in 1i32..=255) {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (result, _) = rt.block_on(run(FakeBehavior::Raw { verdict_json: raw, exit_code: Some(code) }));
         prop_assert_ne!(result.outcome.verdict, Verdict::Rejected);
