@@ -234,6 +234,8 @@ fn f003_ac9_verdict_file_must_follow_the_contract() {
         "x".repeat(20_001)
     );
     assert!(VerdictFile::parse(&huge).is_err());
+    // Code review R13: the limits hold for plain serde_json too, not only for parse.
+    assert!(serde_json::from_str::<VerdictFile>(&huge).is_err());
 }
 
 #[test]
