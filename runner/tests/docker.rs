@@ -12,10 +12,11 @@ use std::time::Duration;
 use common::{job, snapshots};
 use proofexchange_runner::adapters::docker::DockerProvider;
 use proofexchange_runner::contract::Verdict;
+use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::docker_commands::rerun_script;
 use proofexchange_runner::machines::{Machine, MachineProvider};
 use proofexchange_runner::output;
-use proofexchange_runner::run::{RunOptions, RunResult, run_once};
+use proofexchange_runner::run::{RunResult, run_once};
 
 /// Builds the test verifier once and returns its local image id, or None without Docker.
 fn image() -> Option<&'static str> {
@@ -63,10 +64,10 @@ fn root() -> PathBuf {
     dir
 }
 
-async fn run(module: &str, options: RunOptions) -> Option<(RunResult, DockerProvider)> {
+async fn run(module: &str, time_limit: Duration) -> Option<(RunResult, DockerProvider)> {
     let image = image()?;
     let provider = DockerProvider::new(root());
-    let result = run_once(&job(module, image), &provider, &snapshots(), &options)
+    let result = run_once(&job(module, image), &provider, &snapshots(), time_limit)
         .await
         .expect("no infrastructure failure");
     Some((result, provider))
@@ -74,14 +75,14 @@ async fn run(module: &str, options: RunOptions) -> Option<(RunResult, DockerProv
 
 #[tokio::test]
 async fn f003_docker_passing_and_rejecting_verifiers_give_their_verdicts() {
-    let Some((passed, _)) = run("Pass", RunOptions::default()).await else {
+    let Some((passed, _)) = run("Pass", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
         (passed.verdict, passed.reason.as_str()),
         (Verdict::Passed, "ok")
     );
-    let (rejected, _) = run("Reject", RunOptions::default()).await.unwrap();
+    let (rejected, _) = run("Reject", TIME_LIMIT).await.unwrap();
     assert_eq!(
         (rejected.verdict, rejected.reason.as_str()),
         (Verdict::Rejected, "statement_mismatch")
@@ -92,7 +93,7 @@ async fn f003_docker_passing_and_rejecting_verifiers_give_their_verdicts() {
 #[tokio::test]
 async fn f003_ac12_docker_broken_verifiers_give_verifier_error() {
     for module in ["Crash", "NoVerdict", "Garbage", "NoSources"] {
-        let Some((result, _)) = run(module, RunOptions::default()).await else {
+        let Some((result, _)) = run(module, TIME_LIMIT).await else {
             return;
         };
         assert_eq!(
@@ -105,7 +106,7 @@ async fn f003_ac12_docker_broken_verifiers_give_verifier_error() {
 
 #[tokio::test]
 async fn f003_ac9_docker_tampered_content_stops_before_check() {
-    let Some((result, _)) = run("Tampered", RunOptions::default()).await else {
+    let Some((result, _)) = run("Tampered", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
@@ -120,14 +121,7 @@ async fn f003_ac9_docker_tampered_content_stops_before_check() {
 
 #[tokio::test]
 async fn f003_ac4_docker_a_check_past_the_time_limit_is_a_timeout() {
-    let Some((result, _)) = run(
-        "Sleep",
-        RunOptions {
-            time_limit: Duration::from_secs(5),
-        },
-    )
-    .await
-    else {
+    let Some((result, _)) = run("Sleep", Duration::from_secs(5)).await else {
         return;
     };
     assert_eq!(
@@ -140,7 +134,7 @@ async fn f003_ac4_docker_a_check_past_the_time_limit_is_a_timeout() {
 /// Pen-test M1, for real: the container sees the process limit in its cgroup.
 #[tokio::test]
 async fn f003_docker_steps_run_under_the_process_limit() {
-    let Some((result, _)) = run("PidsMax", RunOptions::default()).await else {
+    let Some((result, _)) = run("PidsMax", TIME_LIMIT).await else {
         return;
     };
     if result.message.contains("unknown") {
@@ -159,7 +153,7 @@ async fn f003_docker_steps_run_under_the_process_limit() {
 /// The snapshots are already in /in, so prepare runs without network too.
 #[tokio::test]
 async fn f003_docker_prepare_runs_without_network() {
-    let Some((result, _)) = run("PrepareNetProbe", RunOptions::default()).await else {
+    let Some((result, _)) = run("PrepareNetProbe", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
@@ -170,7 +164,7 @@ async fn f003_docker_prepare_runs_without_network() {
 
 #[tokio::test]
 async fn f003_ac3_docker_check_runs_without_network() {
-    let Some((result, _)) = run("NetProbe", RunOptions::default()).await else {
+    let Some((result, _)) = run("NetProbe", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
@@ -181,7 +175,7 @@ async fn f003_ac3_docker_check_runs_without_network() {
 
 #[tokio::test]
 async fn f003_ac11_docker_no_machine_folder_or_container_is_left() {
-    let Some((result, provider)) = run("Reject", RunOptions::default()).await else {
+    let Some((result, provider)) = run("Reject", TIME_LIMIT).await else {
         return;
     };
     // Other tests run machines in the same folder at the same time: only check this one.
@@ -215,7 +209,7 @@ async fn f003_ac11_docker_no_machine_folder_or_container_is_left() {
 #[tokio::test]
 async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
     let Some(image) = image() else { return };
-    let (result, _) = run("Reject", RunOptions::default()).await.unwrap();
+    let (result, _) = run("Reject", TIME_LIMIT).await.unwrap();
     let dir = tempfile::tempdir_in(root()).unwrap();
     let script = rerun_script(&job("Reject", image));
     let refusal = || {
@@ -272,7 +266,7 @@ async fn f003_ac7_docker_the_rerun_script_reproduces_the_verdict() {
 /// Pen-test Opus H1: a verdict written by `prepare` doesn't count; only `check`'s does.
 #[tokio::test]
 async fn f003_docker_a_verdict_written_by_prepare_is_ignored() {
-    let Some((result, _)) = run("StaleVerdict", RunOptions::default()).await else {
+    let Some((result, _)) = run("StaleVerdict", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
@@ -287,7 +281,7 @@ async fn f003_docker_a_verdict_written_by_prepare_is_ignored() {
 async fn f003_docker_verdicts_that_are_not_regular_files_are_refused() {
     for module in ["SymlinkVerdict", "FifoVerdict", "DevZeroVerdict"] {
         let started = std::time::Instant::now();
-        let Some((result, _)) = run(module, RunOptions::default()).await else {
+        let Some((result, _)) = run(module, TIME_LIMIT).await else {
             return;
         };
         assert_eq!(
@@ -302,7 +296,7 @@ async fn f003_docker_verdicts_that_are_not_regular_files_are_refused() {
 /// Pen-test Opus M3: a verifier exiting with 125 is the verifier's error, not ours.
 #[tokio::test]
 async fn f003_docker_a_verifier_exiting_125_is_a_verifier_error() {
-    let Some((result, _)) = run("Exit125", RunOptions::default()).await else {
+    let Some((result, _)) = run("Exit125", TIME_LIMIT).await else {
         return;
     };
     assert_eq!(
@@ -315,7 +309,7 @@ async fn f003_docker_a_verifier_exiting_125_is_a_verifier_error() {
 /// logs can't be overwritten.
 #[tokio::test]
 async fn f003_docker_logs_are_capped_and_the_runners_logs_are_its_own() {
-    let Some((flood, _)) = run("LogFlood", RunOptions::default()).await else {
+    let Some((flood, _)) = run("LogFlood", TIME_LIMIT).await else {
         return;
     };
     let verifier: Vec<_> = flood
@@ -333,9 +327,7 @@ async fn f003_docker_logs_are_capped_and_the_runners_logs_are_its_own() {
     assert!(!flood.logs.contains_key("check/pipe.log"));
     assert!(!flood.logs.contains_key("check/passwd.log"));
 
-    let (forged, _) = run("OverwriteRunnerLog", RunOptions::default())
-        .await
-        .unwrap();
+    let (forged, _) = run("OverwriteRunnerLog", TIME_LIMIT).await.unwrap();
     assert_eq!(forged.logs["check/runner/check.log"].trim(), "forged");
     assert_ne!(forged.logs["runner/check.log"].trim(), "forged");
 }

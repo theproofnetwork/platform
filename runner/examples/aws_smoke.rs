@@ -21,9 +21,10 @@ use std::time::Duration;
 use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider, RunnerId};
 use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::ssh::OpenSsh;
+use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::contract::{Job, sha256_hex};
 use proofexchange_runner::machines::MachineProvider;
-use proofexchange_runner::run::{RunOptions, run_once};
+use proofexchange_runner::run::run_once;
 use proofexchange_runner::snapshots::SnapshotStore;
 use serde_json::json;
 
@@ -63,7 +64,7 @@ async fn smoke() -> Result<(), String> {
     let snapshots = SnapshotStore::memory();
     snapshots.insert(CHALLENGE.to_vec());
     snapshots.insert(SNAPSHOT.to_vec());
-    let outcome = run_once(&job, &provider, &snapshots, &RunOptions::default()).await;
+    let outcome = run_once(&job, &provider, &snapshots, TIME_LIMIT).await;
     eprintln!("run took {:?}", started.elapsed());
     match &outcome {
         Ok(r) => eprintln!(

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
-use crate::contract::{PinnedImage, machine};
+use crate::contract::{CHALLENGE_BUNDLE, JOB_FILE, PinnedImage, SUBMISSION_BUNDLE, machine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
@@ -68,20 +68,27 @@ pub struct StepOutput {
     pub logs: BTreeMap<String, String>,
 }
 
-/// Input file names are fixed by the runner (`challenge.bundle`, `submission.bundle`); this guards the
-/// adapters anyway.
-pub fn check_input_name(name: &str) -> Result<(), InfrastructureError> {
-    let plain = !name.is_empty()
-        && !name.starts_with('.')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
-    if plain {
-        Ok(())
-    } else {
-        Err(InfrastructureError(format!(
-            "not a plain input file name: {name:?}"
-        )))
+/// The files a machine gets in `/in`, under names fixed by the runner. An adapter
+/// can't be handed any other name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// `job.json`
+    Job,
+    /// `challenge.bundle`
+    Challenge,
+    /// `submission.bundle`
+    Submission,
+}
+
+impl Input {
+    pub const ALL: [Input; 3] = [Input::Job, Input::Challenge, Input::Submission];
+
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Input::Job => JOB_FILE,
+            Input::Challenge => CHALLENGE_BUNDLE,
+            Input::Submission => SUBMISSION_BUNDLE,
+        }
     }
 }
 
@@ -110,12 +117,10 @@ pub struct InfrastructureError(pub String);
 pub trait Machine: Send {
     fn id(&self) -> &str;
 
-    /// Puts a file into the machine's `/in` (`job.json`, the challenge's and the
-    /// submission's snapshots), before `prepare`. `name` is a plain file name chosen by
-    /// the runner, never by a user.
+    /// Puts one of the inputs into the machine's `/in`, before `prepare`.
     fn put_input(
         &mut self,
-        name: &str,
+        input: Input,
         content: &[u8],
     ) -> impl Future<Output = Result<(), InfrastructureError>> + Send;
 

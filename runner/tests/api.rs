@@ -352,7 +352,7 @@ async fn f003_ac8_an_interrupted_run_reports_the_maximum_cost() {
     };
     store.start_next().await.unwrap().unwrap();
     let config = ServiceConfig::default();
-    let max = provider.max_cost_cents(config.run.time_limit);
+    let max = provider.max_cost_cents(config.time_limit);
     let service = RunnerService::new(provider, store, config).unwrap();
     service.start().await.unwrap();
     let view = serde_json::to_value(service.get(&record.id).await.unwrap().unwrap()).unwrap();

@@ -9,7 +9,7 @@ use crate::contract::{
     CHALLENGE_BUNDLE, JOB_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile,
 };
 use crate::machines::{
-    InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
+    InfrastructureError, Input, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
     cents_for,
 };
 
@@ -204,10 +204,10 @@ impl Machine for FakeMachine {
         &self.id
     }
 
-    async fn put_input(&mut self, name: &str, content: &[u8]) -> Result<(), InfrastructureError> {
+    async fn put_input(&mut self, input: Input, content: &[u8]) -> Result<(), InfrastructureError> {
         self.state.lock().unwrap().inputs.push((
             self.id.clone(),
-            name.to_owned(),
+            input.file_name().to_owned(),
             content.to_vec(),
         ));
         Ok(())

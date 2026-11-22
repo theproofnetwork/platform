@@ -4,9 +4,10 @@ mod common;
 
 use common::{job, pinned, snapshots, verdict};
 use proofexchange_runner::adapters::fake::{FakeBehavior, FakeProvider};
+use proofexchange_runner::contract::machine::TIME_LIMIT;
 use proofexchange_runner::contract::{Verdict, VerdictFile};
 use proofexchange_runner::machines::{MachineProvider, Step};
-use proofexchange_runner::run::{RunOptions, RunResult, run_once};
+use proofexchange_runner::run::{RunResult, run_once};
 use proofexchange_runner::snapshots::{self, SnapshotStore};
 use proptest::prelude::*;
 
@@ -16,7 +17,7 @@ async fn run(behavior: FakeBehavior) -> (RunResult, FakeProvider) {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .expect("no infrastructure failure");
@@ -100,7 +101,7 @@ async fn f003_ac11_the_machine_is_destroyed_even_when_the_connection_drops() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap_err();
@@ -116,7 +117,7 @@ async fn f003_ac11_a_failed_destroy_is_reported_not_hidden() {
         &job("Solution", &pinned()),
         &provider,
         &snapshots(),
-        &RunOptions::default(),
+        TIME_LIMIT,
     )
     .await
     .unwrap();
@@ -221,7 +222,7 @@ async fn f003_a_missing_snapshot_fails_before_a_machine_is_created() {
         let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
         let store = SnapshotStore::memory();
         store.insert(present.to_vec());
-        let error = run_once(&job, &provider, &store, &RunOptions::default())
+        let error = run_once(&job, &provider, &store, TIME_LIMIT)
             .await
             .unwrap_err();
         assert!(
@@ -249,7 +250,7 @@ async fn f003_snapshot_bytes_that_dont_match_the_job_are_refused_before_a_machin
             snapshots::key(&swapped.bundle_sha256),
             b"another bundle".to_vec(),
         );
-        let error = run_once(&job, &provider, &store, &RunOptions::default())
+        let error = run_once(&job, &provider, &store, TIME_LIMIT)
             .await
             .unwrap_err();
         assert!(error.error.0.contains("hash"), "{error}");
