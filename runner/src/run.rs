@@ -7,7 +7,9 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::contract::{Job, SourcesFile, Verdict, VerdictFile, runner_reasons};
-use crate::machines::{InfrastructureError, Input, Machine, MachineProvider, Step, StepResult};
+use crate::machines::{
+    InfrastructureError, Input, Machine, MachineProvider, OutFile, Step, StepResult,
+};
 use crate::snapshots::SnapshotStore;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,12 +112,14 @@ pub async fn run_once<P: MachineProvider>(
         run_steps(job, &mut machine, time_limit, Instant::now()).await
     }
     .await;
+    // The logs, once (a failure to read them is noted, not hidden; code review R5).
     let logs = match &steps {
-        Ok(_) => machine
-            .read_output()
-            .await
-            .map(|o| o.logs)
-            .unwrap_or_default(),
+        Ok(_) => machine.read_logs().await.unwrap_or_else(|e| {
+            BTreeMap::from([(
+                "runner/output.log".to_owned(),
+                format!("the logs couldn't be read: {}", e.0),
+            )])
+        }),
         Err(_) => BTreeMap::new(),
     };
     let destroy_error = provider.destroy(&machine_id).await.err().map(|e| e.0);
@@ -152,7 +156,7 @@ async fn run_steps<M: Machine>(
 
     // Tamper check: what prepare reports having unpacked must match the locators'
     // hashes, or check doesn't run.
-    let sources = machine.read_output().await?.sources_json;
+    let sources = machine.read_file(OutFile::Sources).await?;
     let Some(sources) = sources else {
         return Ok(Outcome::couldnt_finish(
             runner_reasons::VERIFIER_ERROR,
@@ -203,7 +207,7 @@ async fn run_steps<M: Machine>(
     if let Some(problem) = limit_or_crash(&checked, Step::Check) {
         return Ok(problem);
     }
-    let outcome = parse_verdict(machine.read_output().await?.verdict_json);
+    let outcome = parse_verdict(machine.read_file(OutFile::Verdict).await?);
     Ok(check_hashes(outcome, &sources))
 }
 

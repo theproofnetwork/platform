@@ -258,3 +258,14 @@ async fn f003_snapshot_bytes_that_dont_match_the_job_are_refused_before_a_machin
         assert_eq!(error.cost_cents, 0, "no machine, no cost");
     }
 }
+
+/// Code review R5: logs that can't be read leave a note instead of an empty map.
+#[tokio::test]
+async fn f003_logs_that_cant_be_read_leave_a_note() {
+    let (result, _) = run(FakeBehavior::LogsUnreadable).await;
+    assert!(
+        result.logs["runner/output.log"].contains("can't be read"),
+        "{:?}",
+        result.logs
+    );
+}

@@ -1,7 +1,7 @@
 //! An in-process machine provider for tests. Each run follows a scripted
 //! behavior, so every case in F-003 can be produced without Docker or a cloud.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use crate::contract::{
     CHALLENGE_BUNDLE, JOB_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile,
 };
 use crate::machines::{
-    InfrastructureError, Input, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
+    InfrastructureError, Input, Isolation, Machine, MachineProvider, OutFile, Step, StepResult,
     cents_for,
 };
 
@@ -30,6 +30,8 @@ pub enum FakeBehavior {
     NoSources,
     /// A failure on our side: when creating the machine (None) or during a step.
     Infrastructure(Option<Step>),
+    /// Reading the logs at the end fails (and `check` writes no verdict).
+    LogsUnreadable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +52,8 @@ struct State {
     /// (machine id, file name, content) of every `put_input`.
     inputs: Vec<(String, String, Vec<u8>)>,
     fail_destroy: HashSet<String>,
+    /// The next `list_machines` fails.
+    fail_list: bool,
     /// The most machines that were alive at the same time (F-003-AC12).
     peak_live: usize,
 }
@@ -103,6 +107,11 @@ impl FakeProvider {
             .insert(machine_id.to_owned());
     }
 
+    /// Make the next listing of machines fail (expired credentials, say).
+    pub fn fail_list(&self) {
+        self.state.lock().unwrap().fail_list = true;
+    }
+
     pub fn created(&self) -> Vec<String> {
         self.state.lock().unwrap().created.clone()
     }
@@ -146,7 +155,7 @@ impl MachineProvider for FakeProvider {
             id,
             behavior,
             state: self.state.clone(),
-            output: StepOutput::default(),
+            output: Output::default(),
             step_delay: self.step_delay,
         })
     }
@@ -163,6 +172,11 @@ impl MachineProvider for FakeProvider {
     }
 
     async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
+        if std::mem::take(&mut self.state.lock().unwrap().fail_list) {
+            return Err(InfrastructureError(
+                "simulated: listing machines failed".into(),
+            ));
+        }
         let mut live: Vec<String> = self.state.lock().unwrap().live.iter().cloned().collect();
         live.sort();
         Ok(live)
@@ -177,11 +191,19 @@ impl MachineProvider for FakeProvider {
     }
 }
 
+/// What the steps left in `/out`.
+#[derive(Default)]
+struct Output {
+    sources_json: Option<String>,
+    verdict_json: Option<String>,
+    logs: BTreeMap<String, String>,
+}
+
 pub struct FakeMachine {
     id: String,
     behavior: FakeBehavior,
     state: Arc<Mutex<State>>,
-    output: StepOutput,
+    output: Output,
     step_delay: Duration,
 }
 
@@ -304,7 +326,20 @@ impl Machine for FakeMachine {
         }
     }
 
-    async fn read_output(&mut self) -> Result<StepOutput, InfrastructureError> {
-        Ok(self.output.clone())
+    async fn read_file(&mut self, file: OutFile) -> Result<Option<String>, InfrastructureError> {
+        Ok(match file {
+            OutFile::Sources => self.output.sources_json.clone(),
+            OutFile::Verdict => self.output.verdict_json.clone(),
+        })
+    }
+
+    async fn read_logs(&mut self) -> Result<BTreeMap<String, String>, InfrastructureError> {
+        if matches!(self.behavior, FakeBehavior::LogsUnreadable) {
+            return Err(InfrastructureError(format!(
+                "simulated: the logs of {} can't be read",
+                self.id
+            )));
+        }
+        Ok(self.output.logs.clone())
     }
 }
