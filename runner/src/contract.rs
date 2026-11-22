@@ -47,7 +47,7 @@ macro_rules! checked_string {
             fn try_from(value: String) -> Result<Self, Self::Error> {
                 static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("valid pattern"));
                 if value.chars().count() > $max || !RE.is_match(&value) {
-                    return Err(ContractError::Invalid { field: stringify!($name), value: truncate(&value) });
+                    return Err(ContractError::Invalid { field: stringify!($name), value: crate::output::truncate(&value, 80).to_owned() });
                 }
                 Ok(Self(value))
             }
@@ -149,10 +149,13 @@ pub struct GitCommit {
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
+    use std::fmt::Write;
     sha2::Sha256::digest(bytes)
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+        .fold(String::with_capacity(64), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
 }
 
 /// The challenge: a Lean package in the snapshot store, like a submission (leanvfy's
@@ -308,8 +311,4 @@ pub enum ContractError {
     Json(String),
     #[error("{0} is too large")]
     TooLarge(&'static str),
-}
-
-fn truncate(value: &str) -> String {
-    value.chars().take(80).collect()
 }

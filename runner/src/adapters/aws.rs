@@ -24,8 +24,8 @@ use crate::docker_commands::{
     ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
 };
 use crate::machines::{
-    InfrastructureError, Isolation, Machine, MachineProvider, MachineSize, Step, StepOutput,
-    StepResult, check_input_name,
+    InfrastructureError, Isolation, MACHINE_PREFIX, Machine, MachineProvider, MachineSize, Step,
+    StepOutput, StepResult, cents_for, check_input_name,
 };
 use crate::output::{self, MAX_FILE_BYTES, READ_TIMEOUT};
 
@@ -431,7 +431,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
 impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvider<E, S> {
     type Machine = AwsMachine<E, S>;
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "aws-ec2"
     }
 
@@ -444,7 +444,10 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
     }
 
     async fn create(&self) -> Result<Self::Machine, InfrastructureError> {
-        let machine_id = format!("pxr-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let machine_id = format!(
+            "{MACHINE_PREFIX}{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..12]
+        );
         let (key_path, public_key) = self
             .shell
             .new_key(&self.keys.path().join(&machine_id))
@@ -540,8 +543,7 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
     /// Billed per second, with a one-minute minimum.
     fn cost_cents(&self, duration: Duration) -> u64 {
         let billed = duration.max(Duration::from_secs(60));
-        (u128::from(self.config.instance.cents_per_hour) * billed.as_millis()).div_ceil(3_600_000)
-            as u64
+        cents_for(self.config.instance.cents_per_hour, billed)
     }
 }
 

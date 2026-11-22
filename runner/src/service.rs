@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::contract::Job;
-use crate::machines::{Isolation, MachineProvider};
+use crate::machines::{Isolation, MachineProvider, millis};
 use crate::run::{RunOptions, run_once};
 use crate::snapshots::SnapshotStore;
 use crate::store::{Inserted, RunRecord, RunStatus, Store, StoreError};
@@ -58,14 +58,16 @@ pub struct RunnerService<P: MachineProvider> {
 }
 
 impl<P: MachineProvider + 'static> RunnerService<P> {
-    pub fn new(provider: P, store: Store, config: ServiceConfig) -> Result<Arc<Self>, String> {
+    pub fn new(provider: P, store: Store, mut config: ServiceConfig) -> Result<Arc<Self>, String> {
         if provider.isolation() != Isolation::Vm && !config.allow_unisolated {
             return Err(format!(
                 "provider {:?} doesn't isolate runs in their own VM; it may only run trusted test verifiers (allow_unisolated)",
                 provider.name()
             ));
         }
-        let slots = Arc::new(Semaphore::new(config.max_concurrent_runs.max(1)));
+        // At least one run at a time; everything below uses the clamped value.
+        config.max_concurrent_runs = config.max_concurrent_runs.max(1);
+        let slots = Arc::new(Semaphore::new(config.max_concurrent_runs));
         Ok(Arc::new(Self {
             provider,
             store,
@@ -101,9 +103,9 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
             vcpus: size.vcpus,
             memory_gb: size.memory_gb,
             disk_gb: size.disk_gb,
-            time_limit_ms: self.config.run.time_limit.as_millis() as u64,
+            time_limit_ms: millis(self.config.run.time_limit),
             max_cost_cents: self.provider.max_cost_cents(self.config.run.time_limit),
-            max_concurrent_runs: self.config.max_concurrent_runs.max(1),
+            max_concurrent_runs: self.config.max_concurrent_runs,
         }
     }
 
@@ -126,7 +128,7 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
     /// Sweeps whenever no run is active, holding every slot so none starts meanwhile.
     /// A machine whose destroy failed is removed here at the latest.
     async fn sweep_periodically(self: Arc<Self>) {
-        let slots = self.config.max_concurrent_runs.max(1) as u32;
+        let slots = u32::try_from(self.config.max_concurrent_runs).unwrap_or(u32::MAX);
         loop {
             tokio::time::sleep(self.config.sweep_interval).await;
             if let Ok(_all) = Arc::clone(&self.slots).try_acquire_many_owned(slots) {

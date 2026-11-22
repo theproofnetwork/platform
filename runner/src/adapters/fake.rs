@@ -10,6 +10,7 @@ use crate::contract::{
 };
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
+    cents_for,
 };
 
 #[derive(Clone, Debug)]
@@ -119,7 +120,7 @@ impl FakeProvider {
 impl MachineProvider for FakeProvider {
     type Machine = FakeMachine;
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "fake"
     }
 
@@ -168,16 +169,12 @@ impl MachineProvider for FakeProvider {
     }
 
     fn max_cost_cents(&self, time_limit: Duration) -> u64 {
-        cents(self.cents_per_hour, time_limit)
+        cents_for(self.cents_per_hour, time_limit)
     }
 
     fn cost_cents(&self, duration: Duration) -> u64 {
-        cents(self.cents_per_hour, duration)
+        cents_for(self.cents_per_hour, duration)
     }
-}
-
-fn cents(per_hour: u64, d: Duration) -> u64 {
-    (u128::from(per_hour) * d.as_millis()).div_ceil(3_600_000) as u64
 }
 
 pub struct FakeMachine {

@@ -13,6 +13,7 @@ use axum::{Json, Router};
 
 use crate::contract::Job;
 use crate::machines::MachineProvider;
+use crate::output;
 use crate::schemas;
 use crate::service::{RunnerService, ServiceError};
 use crate::views::{ErrorCode, ErrorDetail, ErrorView};
@@ -112,11 +113,12 @@ async fn submit<P: MachineProvider + 'static>(
     let job: Job = match serde_json::from_slice(&body) {
         Ok(job) => job,
         Err(e) => {
-            let message: String = format!("the job doesn't match the published schema: {e}")
-                .chars()
-                .take(500)
-                .collect();
-            return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidJob, &message);
+            let message = format!("the job doesn't match the published schema: {e}");
+            return error(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidJob,
+                output::truncate(&message, 500),
+            );
         }
     };
     match service.submit(key, &job).await {
