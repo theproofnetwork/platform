@@ -149,6 +149,10 @@ pub fn cap_logs(logs: BTreeMap<String, String>) -> BTreeMap<String, String> {
     capped
 }
 
+/// The most `remote_logs_script` prints: the logs' limit in base64 (4/3 the size), plus
+/// the names and separators.
+pub const REMOTE_LOGS_MAX_BYTES: u64 = MAX_LOG_TOTAL_BYTES / 3 * 4 + 4096;
+
 /// A shell script for a remote machine that prints each regular file below `dir`
 /// as `relative path NUL base64(content) NUL`, within the limits. File names can't
 /// contain NUL and base64 has none, so a log can't fake entries. `find` doesn't
@@ -161,8 +165,7 @@ pub fn remote_logs_script(dir: &str) -> String {
         depth = MAX_LOG_DEPTH + 1,
         files = MAX_LOG_FILES,
         each = MAX_LOG_FILE_BYTES,
-        // base64 is 4/3 the size.
-        total = MAX_LOG_TOTAL_BYTES / 3 * 4 + 4096,
+        total = REMOTE_LOGS_MAX_BYTES,
     )
 }
 

@@ -54,7 +54,10 @@ pub fn shell_join<S: AsRef<str>>(args: &[S]) -> String {
         .join(" ")
 }
 
-const MAX_OUTPUT: usize = 2_000_000;
+/// The most output kept from one command: enough for the logs of a step, which arrive
+/// as base64 in one command's output (`output::remote_logs_script`).
+const MAX_OUTPUT: usize = crate::output::REMOTE_LOGS_MAX_BYTES as usize;
+const _: () = assert!(MAX_OUTPUT as u64 >= crate::output::REMOTE_LOGS_MAX_BYTES);
 
 /// The system `ssh` client. Machines are fresh and short-lived, so host keys
 /// aren't pinned; the key pair is created per machine.
