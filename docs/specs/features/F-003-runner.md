@@ -7,7 +7,7 @@ The runner has one task: run a verifier on a submission in an isolated machine t
 
 ### API
 - Only the platform may call it; every request carries the platform's key.
-- **`POST /v1/runs`** with a job: the challenge (its Lean file and the theorem name), the submission locator (snapshot and module) and the verifier locator. Answers with the run's id.
+- **`POST /v1/runs`** with a job: the challenge locator (snapshot, module and theorem name), the submission locator (snapshot and module) and the verifier locator. Answers with the run's id.
   - Requests carry an idempotency key. The same key returns the same run instead of starting a second one.
 - **`GET /v1/runs/{id}`** answers with the run's status and, once finished, its result:
   - `waiting`: accepted, waiting for a free machine
@@ -20,7 +20,7 @@ The runner has one task: run a verifier on a submission in an isolated machine t
 ### Running
 - Every run gets a fresh machine with 4 vCPU, 16 GB RAM and 150 GB disk, and a 6-hour time limit. The machine is destroyed afterwards. Machines left over after a crash are found and destroyed.
 - At most a configured number of runs happen at once. Further runs wait, in the order they arrived.
-- **Inputs:** the runner reads the submission's snapshot from the platform's snapshot store and puts it, the challenge file and the job into the machine's `/in`. Nothing is fetched from anywhere else, so a run never depends on anyone's repository still existing.
+- **Inputs:** the runner reads the challenge's and the submission's snapshots from the platform's snapshot store, checks each against the hash of its bundle in the job, and puts them and the job into the machine's `/in`. Nothing is fetched from anywhere else, so a run never depends on anyone's repository still existing.
 - The verifier runs in two steps, both without any network:
   - `prepare` unpacks the inputs and builds what `check` needs.
   - `check` judges.
@@ -37,9 +37,9 @@ The runner has one task: run a verifier on a submission in an isolated machine t
 ## Verifier contract
 Every verifier is a container image that follows this contract. The runner relies on nothing else, so any verifier that follows it can be plugged in ([F-004](F-004-lean-verifier.md) is the first).
 - **`prepare`:**
-  - Reads `/in/job.json` (the challenge's hash and theorem name, the submission locator), `/in/Challenge.lean` and `/in/submission.bundle`.
+  - Reads `/in/job.json` (the challenge and submission locators), `/in/challenge.bundle` and `/in/submission.bundle`.
   - Prepares everything `check` needs in `/work`.
-  - Writes `/out/sources.json`: the sha256 of the challenge file and of the submission's content (`{"challenge": "…", "submission": "…"}`), computed like the job's hashes.
+  - Writes `/out/sources.json`: the sha256 of the challenge's and the submission's content (`{"challenge": "…", "submission": "…"}`), computed like the locators' hashes.
   - Runs without network.
 - **`check`:**
   - Runs without network, reading only `/work`.

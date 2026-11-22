@@ -27,21 +27,15 @@ The Lean verifier lives in this repository, in `verifiers/lean/`, because we cha
 The allowed axioms are `propext`, `Classical.choice` and `Quot.sound`, as in leanvfy. This is the "allowed list" in [F-003](F-003-runner.md) AC1.
 
 ### Interface
-The verifier follows the verifier contract in [F-003](F-003-runner.md#verifier-contract). Unlike leanvfy, it fetches nothing; its inputs are already in `/in`:
-- the challenge as one Lean file (`/in/Challenge.lean`, the module `Challenge`) and the theorem name;
-- the submission as a git bundle of its repository (`/in/submission.bundle`), the commit to judge and its module.
-
-`prepare` builds the challenge's package itself (a fixed `lakefile.toml` that uses the image's Mathlib), unpacks the submission at its commit, and writes to `/out/sources.json` the sha256 of the challenge file and the submission's content hash, computed like leanvfy's tree digest.
+The verifier follows the verifier contract in [F-003](F-003-runner.md#verifier-contract). The interface takes over leanvfy's inputs, without fetching: the challenge and the submission arrive as git bundles of their repositories (`/in/challenge.bundle`, `/in/submission.bundle`), with the commit and module of each, plus the theorem name from the challenge locator. `prepare` unpacks both at their commits and writes their content hashes to `/out/sources.json`, computed like leanvfy's tree digest.
 
 ### What challenges and submissions must look like
-- **The challenge** is a single Lean file. It may import Mathlib and declares the theorem with `sorry`.
-- **The submission** is, as in leanvfy (see its README, "Usage"):
-  - a git repository at a full commit, with the Lean package at its root;
-  - a `lakefile.toml` and a committed `lake-manifest.json`;
-  - no `.lake` folder, no build outputs and no submodules;
-  - dependencies only on the verifier's Mathlib release, since nothing can be fetched during a run.
-
-  It declares the same theorem, with the same full name, together with its proof. It may restate the challenge's definitions or import them with `import Challenge`.
+As in leanvfy (see its README, "Usage"):
+- A git repository at a full commit, with the Lean package at its root.
+- A `lakefile.toml` and a committed `lake-manifest.json`.
+- No `.lake` folder, no build outputs and no submodules.
+- Dependencies only on the verifier's Mathlib release (and, for a submission, the challenge at its commit), since nothing can be fetched during a run.
+- The challenge declares the theorem with `sorry`. The submission declares the same theorem, with the same full name, together with its proof. It may require the challenge and import its definitions, or restate them.
 
 ### Versions
 - Each verifier commit fixes exactly one Lean version, the versions of all checkers, and one Mathlib release.
@@ -69,11 +63,11 @@ The image contains that Mathlib release prebuilt, compiled from source while the
   A correct proof must never end as `rejected`.
 
 ## Acceptance criteria
-- **F-004-AC1:** Every test case from leanvfy's existing test suite that still applies gives the same result: hostile cases are rejected, and good ones pass. (Cases about fetching and about the challenge's own package no longer apply.)
+- **F-004-AC1:** Every test case from leanvfy's existing test suite that still applies gives the same result: hostile cases are rejected, and good ones pass. (Cases about fetching no longer apply.)
 - **F-004-AC2:** For each test case, `verdict.json` is valid against the contract in F-003.
 - **F-004-AC3:** `check` reaches its verdict with `--network none`.
 - **F-004-AC4:** The same inputs twice give the identical verdict and identical hashes.
 - **F-004-AC5:** A correct proof that one kernel declines ends as `couldnt_finish` (`kernel_unsupported`), not as `rejected`.
 - **F-004-AC6:** A submission with a different Mathlib release than the verifier's is rejected with `mathlib_mismatch`.
 - **F-004-AC7:** A Mathlib-heavy test case finishes within the runner's limits, thanks to the prebuilt Mathlib.
-- **F-004-AC8:** `/out/sources.json` holds the sha256 of the challenge file and the hash that leanvfy's tree digest computes for the submission.
+- **F-004-AC8:** `/out/sources.json` holds the same hashes that leanvfy's tree digest computes for the challenge and the submission.
