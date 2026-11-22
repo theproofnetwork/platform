@@ -25,7 +25,7 @@ use crate::docker_commands::{
 };
 use crate::machines::{
     InfrastructureError, Input, Isolation, MACHINE_PREFIX, Machine, MachineProvider, MachineSize,
-    Step, StepOutput, StepResult, cents_for,
+    OutFile, Step, StepResult, cents_for,
 };
 use crate::output::{self, MAX_FILE_BYTES, READ_TIMEOUT};
 
@@ -578,7 +578,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsMachine<E, S> {
     /// The verifier logs of both steps, within the shared limits. Contents come
     /// base64-encoded, so a NUL inside a log can't fake an entry; an entry cut by the
     /// total limit doesn't decode and is dropped.
-    async fn read_logs(&self) -> Result<BTreeMap<String, String>, InfrastructureError> {
+    async fn read_verifier_logs(&self) -> Result<BTreeMap<String, String>, InfrastructureError> {
         let mut logs = BTreeMap::new();
         for step in [Step::Prepare, Step::Check] {
             let dir = shell_quote(&format!("{}/logs", self.dir(&output::out_dir(step))));
@@ -705,20 +705,13 @@ impl<E: Ec2Api, S: RemoteShell> Machine for AwsMachine<E, S> {
         })
     }
 
-    async fn read_output(&mut self) -> Result<StepOutput, InfrastructureError> {
-        let out = |step| self.dir(&output::out_dir(step));
-        let sources_json = self
-            .read(&format!("{}/sources.json", out(Step::Prepare)))
-            .await?;
-        let verdict_json = self
-            .read(&format!("{}/verdict.json", out(Step::Check)))
-            .await?;
-        let mut logs = self.read_logs().await?;
+    async fn read_file(&mut self, file: OutFile) -> Result<Option<String>, InfrastructureError> {
+        self.read(&self.dir(&file.path())).await
+    }
+
+    async fn read_logs(&mut self) -> Result<BTreeMap<String, String>, InfrastructureError> {
+        let mut logs = self.read_verifier_logs().await?;
         logs.extend(self.runner_logs.clone());
-        Ok(StepOutput {
-            sources_json,
-            verdict_json,
-            logs,
-        })
+        Ok(logs)
     }
 }

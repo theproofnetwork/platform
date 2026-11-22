@@ -18,7 +18,7 @@ use crate::docker_commands::{
     ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
 };
 use crate::machines::{
-    InfrastructureError, Input, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
+    InfrastructureError, Input, Isolation, Machine, MachineProvider, OutFile, Step, StepResult,
 };
 use crate::output::{self, MAX_FILE_BYTES, MAX_LOG_FILE_BYTES, READ_TIMEOUT};
 
@@ -236,39 +236,38 @@ impl Machine for DockerMachine {
         })
     }
 
-    async fn read_output(&mut self) -> Result<StepOutput, InfrastructureError> {
+    async fn read_file(&mut self, file: OutFile) -> Result<Option<String>, InfrastructureError> {
+        let path = self.dir.join(file.path());
+        blocking(move || output::read_regular(&path, MAX_FILE_BYTES)).await
+    }
+
+    async fn read_logs(&mut self) -> Result<BTreeMap<String, String>, InfrastructureError> {
         let dir = self.dir.clone();
         let mut logs = self.runner_logs.clone();
-        let read = tokio::task::spawn_blocking(move || {
-            let out = |step| dir.join(output::out_dir(step));
-            let (prepare_logs, check_logs) = (
-                out(Step::Prepare).join("logs"),
-                out(Step::Check).join("logs"),
-            );
+        blocking(move || {
+            let logs_of = |step| dir.join(output::out_dir(step)).join("logs");
+            let (prepare_logs, check_logs) = (logs_of(Step::Prepare), logs_of(Step::Check));
             // Both steps' logs share one set of limits, as on AWS.
             output::read_logs(
                 &[(&prepare_logs, "prepare"), (&check_logs, "check")],
                 &mut logs,
             );
-            StepOutput {
-                sources_json: output::read_regular(
-                    &out(Step::Prepare).join("sources.json"),
-                    MAX_FILE_BYTES,
-                ),
-                verdict_json: output::read_regular(
-                    &out(Step::Check).join("verdict.json"),
-                    MAX_FILE_BYTES,
-                ),
-                logs,
-            }
-        });
-        match tokio::time::timeout(READ_TIMEOUT, read).await {
-            Ok(Ok(output)) => Ok(output),
-            Ok(Err(e)) => Err(InfrastructureError(format!(
-                "reading the output failed: {e}"
-            ))),
-            Err(_) => Err(InfrastructureError("reading the output timed out".into())),
-        }
+            logs
+        })
+        .await
+    }
+}
+
+/// Reads from the machine's folder off the async runtime, within `READ_TIMEOUT`.
+async fn blocking<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, InfrastructureError> {
+    match tokio::time::timeout(READ_TIMEOUT, tokio::task::spawn_blocking(read)).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => Err(InfrastructureError(format!(
+            "reading the output failed: {e}"
+        ))),
+        Err(_) => Err(InfrastructureError("reading the output timed out".into())),
     }
 }
 

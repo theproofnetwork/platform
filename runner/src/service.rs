@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::contract::{Job, machine};
-use crate::machines::{Isolation, MachineProvider, millis};
+use crate::machines::{InfrastructureError, Isolation, MachineProvider, millis};
 use crate::run::run_once;
 use crate::snapshots::SnapshotStore;
 use crate::store::{Inserted, RunRecord, Store, StoreError};
@@ -52,6 +52,9 @@ pub enum ServiceError {
     IdempotencyKeyMismatch,
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The first sweep couldn't list the provider's machines (code review R5).
+    #[error("the sweep for leftover machines failed: {0}")]
+    Sweep(#[from] InfrastructureError),
 }
 
 pub struct RunnerService<P: MachineProvider> {
@@ -116,14 +119,15 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
     }
 
     /// Cleans up after a restart, then starts the dispatcher in the background.
-    pub async fn start(self: &Arc<Self>) -> Result<(), StoreError> {
+    /// Fails when the first sweep can't list machines: leftovers would go unnoticed.
+    pub async fn start(self: &Arc<Self>) -> Result<(), ServiceError> {
         // Their machines ran for an unknown time: count the most they can have cost.
         let max_cost = self.provider.max_cost_cents(self.config.time_limit);
         let interrupted = self.store.fail_interrupted(max_cost).await?;
         if interrupted > 0 {
             eprintln!("runner: {interrupted} interrupted run(s) ended as infrastructure errors");
         }
-        self.sweep().await;
+        self.sweep().await?;
         let service = Arc::clone(self);
         tokio::spawn(async move { service.dispatch().await });
         let service = Arc::clone(self);
@@ -138,23 +142,28 @@ impl<P: MachineProvider + 'static> RunnerService<P> {
         loop {
             tokio::time::sleep(self.config.sweep_interval).await;
             if let Ok(_all) = Arc::clone(&self.slots).try_acquire_many_owned(slots) {
-                let swept = self.sweep().await;
-                if !swept.is_empty() {
-                    eprintln!("runner: swept leftover machines {swept:?}");
+                match self.sweep().await {
+                    Ok(swept) if !swept.is_empty() => {
+                        eprintln!("runner: swept leftover machines {swept:?}");
+                    }
+                    Ok(_) => {}
+                    Err(e) => eprintln!("runner: the sweep couldn't list machines: {e}"),
                 }
             }
         }
     }
 
     /// Destroys every machine the provider still has. Only called while nothing runs.
-    pub async fn sweep(&self) -> Vec<String> {
-        let leftover = self.provider.list_machines().await.unwrap_or_default();
+    /// A failure to list them is returned, never taken for "nothing left" (code
+    /// review R5).
+    pub async fn sweep(&self) -> Result<Vec<String>, InfrastructureError> {
+        let leftover = self.provider.list_machines().await?;
         for id in &leftover {
             if let Err(e) = self.provider.destroy(id).await {
                 eprintln!("runner: could not destroy leftover machine {id}: {e}");
             }
         }
-        leftover
+        Ok(leftover)
     }
 
     async fn dispatch(self: Arc<Self>) {

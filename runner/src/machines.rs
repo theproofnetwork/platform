@@ -58,14 +58,23 @@ pub struct StepResult {
     pub out_of_memory: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StepOutput {
-    /// `/out/sources.json`, once `prepare` wrote it.
-    pub sources_json: Option<String>,
-    /// `/out/verdict.json`, once `check` wrote it.
-    pub verdict_json: Option<String>,
-    /// Files under `/out/logs/` plus the runner's own step logs, by name.
-    pub logs: BTreeMap<String, String>,
+/// The two files the runner reads from a step's `/out`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutFile {
+    /// `sources.json`, from `prepare`'s `/out`.
+    Sources,
+    /// `verdict.json`, from `check`'s `/out`.
+    Verdict,
+}
+
+impl OutFile {
+    /// The file relative to the machine's folder (`out/<step>/<name>`).
+    pub fn path(self) -> String {
+        match self {
+            OutFile::Sources => format!("{}/sources.json", crate::output::out_dir(Step::Prepare)),
+            OutFile::Verdict => format!("{}/verdict.json", crate::output::out_dir(Step::Check)),
+        }
+    }
 }
 
 /// The files a machine gets in `/in`, under names fixed by the runner. An adapter
@@ -139,9 +148,18 @@ pub trait Machine: Send {
         timeout: Duration,
     ) -> impl Future<Output = Result<StepResult, InfrastructureError>> + Send;
 
-    fn read_output(
+    /// One of the two files, once its step wrote it: a regular file, at most
+    /// `output::MAX_FILE_BYTES`. `None` when it's missing or not a regular file.
+    fn read_file(
         &mut self,
-    ) -> impl Future<Output = Result<StepOutput, InfrastructureError>> + Send;
+        file: OutFile,
+    ) -> impl Future<Output = Result<Option<String>, InfrastructureError>> + Send;
+
+    /// Files under both steps' `/out/logs/` (within the limits in `output`) plus the
+    /// runner's own step logs, by name. Read once, at the end of a run.
+    fn read_logs(
+        &mut self,
+    ) -> impl Future<Output = Result<BTreeMap<String, String>, InfrastructureError>> + Send;
 }
 
 pub trait MachineProvider: Send + Sync {

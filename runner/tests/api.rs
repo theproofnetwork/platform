@@ -274,6 +274,25 @@ async fn f003_ac8_machines_left_over_from_a_crash_are_destroyed_at_start() {
     assert!(provider.list_machines().await.unwrap().is_empty());
 }
 
+/// Code review R5: when the first sweep can't list machines (expired credentials,
+/// say), the service doesn't start, rather than silently leaving leftovers.
+#[tokio::test]
+async fn f003_ac8_a_sweep_that_cannot_list_machines_fails_the_start() {
+    let provider = FakeProvider::always(FakeBehavior::Verdict(verdict(Verdict::Passed, "ok")));
+    provider.fail_list();
+    let store = Store::open("sqlite::memory:").await.unwrap();
+    let config = ServiceConfig {
+        snapshots: snapshots(),
+        ..Default::default()
+    };
+    let service = RunnerService::new(provider, store, config).unwrap();
+    let error = service.start().await.unwrap_err();
+    assert!(
+        error.to_string().contains("listing machines failed"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn f003_an_unknown_run_is_not_found() {
     let (app, _) = app(FakeProvider::always(FakeBehavior::Tampered), 4).await;
