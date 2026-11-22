@@ -31,27 +31,11 @@ const CHALLENGE: &[u8] = b"challenge";
 const SNAPSHOT: &[u8] = b"submission";
 
 fn main() -> Result<(), String> {
-    load_env_file(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"))?;
+    let env = concat!(env!("CARGO_MANIFEST_DIR"), "/.env");
+    dotenvy::from_path(env).map_err(|e| format!("cannot read {env}: {e}"))?;
     tokio::runtime::Runtime::new()
         .map_err(|e| e.to_string())?
         .block_on(smoke())
-}
-
-/// Sets KEY=VALUE lines from the file as environment variables (before any threads exist).
-fn load_env_file(path: &str) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    for line in text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        if let Some((key, value)) = line.split_once('=') {
-            let value = value.trim().trim_matches('"').trim_matches('\'');
-            // SAFETY: called at the start of main, before any other thread exists.
-            unsafe { std::env::set_var(key.trim(), value) };
-        }
-    }
-    Ok(())
 }
 
 async fn smoke() -> Result<(), String> {
