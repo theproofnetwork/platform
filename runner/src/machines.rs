@@ -68,7 +68,7 @@ pub struct StepOutput {
     pub logs: BTreeMap<String, String>,
 }
 
-/// Input file names are fixed by the runner (`Challenge.lean`, `submission.bundle`); this guards the
+/// Input file names are fixed by the runner (`challenge.bundle`, `submission.bundle`); this guards the
 /// adapters anyway.
 pub fn check_input_name(name: &str) -> Result<(), InfrastructureError> {
     let plain = !name.is_empty()
@@ -95,8 +95,8 @@ pub struct InfrastructureError(pub String);
 pub trait Machine: Send {
     fn id(&self) -> &str;
 
-    /// Puts a file into the machine's `/in` (`job.json`, the challenge file, the
-    /// submission's snapshot), before `prepare`. `name` is a plain file name chosen by
+    /// Puts a file into the machine's `/in` (`job.json`, the challenge's and the
+    /// submission's snapshots), before `prepare`. `name` is a plain file name chosen by
     /// the runner, never by a user.
     fn put_input(
         &mut self,

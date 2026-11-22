@@ -2,9 +2,7 @@
 //! Docker-based adapters and the published re-run command, so the command a
 //! person runs locally is the command the runner ran (F-003).
 
-use base64::Engine;
-
-use crate::contract::{CHALLENGE_FILE, Job, SUBMISSION_BUNDLE, machine};
+use crate::contract::{CHALLENGE_BUNDLE, JOB_FILE, Job, SUBMISSION_BUNDLE, machine};
 use crate::machines::Step;
 
 pub struct StepDirs<'a> {
@@ -143,16 +141,17 @@ impl ContainerState {
 }
 
 const HEREDOC: &str = "PROOFEXCHANGE_JOB";
-const CHALLENGE_HEREDOC: &str = "PROOFEXCHANGE_CHALLENGE";
 
 /// A shell script that repeats a run on any machine with Docker.
 ///
-/// It writes the challenge file itself and needs the submission's snapshot (the
-/// platform publishes it with the evidence) as `in/submission.bundle`; it stops if
-/// that's missing or isn't the bundle the run used (its `bundleSha256`).
+/// It needs the challenge's and the submission's snapshots (the platform publishes
+/// them with the evidence) as `in/challenge.bundle` and `in/submission.bundle`; it
+/// stops if one is missing or isn't the bundle the run used (its `bundleSha256`,
+/// pen-test round 5, F1).
 /// The job JSON is a single line and the heredoc delimiter is quoted, so the shell
-/// expands nothing in it; the image and the paths are validated or fixed. Both steps
-/// run without network, and with the jail permissions, like on the runner's machines.
+/// expands nothing in it; the image, the hashes and the paths are validated or fixed.
+/// Both steps run without network, and with the jail permissions, like on the
+/// runner's machines.
 pub fn rerun_script(job: &Job) -> String {
     let options = DockerRunOptions {
         remove: true,
@@ -179,35 +178,36 @@ pub fn rerun_script(job: &Job) -> String {
             "--cpus \"$PXR_CPUS\"",
         )
     };
-    [
+    let mut script = vec![
         "set -e".to_owned(),
         format!(
             "PXR_CPUS=$(n=$(nproc); [ \"$n\" -lt {0} ] && echo \"$n\" || echo {0})",
             machine::VCPUS
         ),
         "mkdir -p in work out/prepare out/check".to_owned(),
-        format!(
-            "[ -f in/{SUBMISSION_BUNDLE} ] || {{ echo \"put the submission's snapshot in/{SUBMISSION_BUNDLE} here first\" >&2; exit 1; }}"
-        ),
-        // The same bytes as the run (pen-test round 5, F1); shasum where there's no sha256sum (macOS).
-        format!(
-            "PXR_BUNDLE=$( (sha256sum in/{SUBMISSION_BUNDLE} 2>/dev/null || shasum -a 256 in/{SUBMISSION_BUNDLE}) | cut -d' ' -f1)"
-        ),
-        format!(
-            "[ \"$PXR_BUNDLE\" = {0} ] || {{ echo \"in/{SUBMISSION_BUNDLE} isn't the snapshot this run used (sha256 {0})\" >&2; exit 1; }}",
-            job.submission.snapshot.bundle_sha256
-        ),
-        format!("cat > in/job.json <<'{HEREDOC}'"),
+        // shasum where there's no sha256sum (macOS).
+        "pxr_sha256() { (sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\") | cut -d' ' -f1; }"
+            .to_owned(),
+    ];
+    for (what, file, snapshot) in [
+        ("challenge", CHALLENGE_BUNDLE, &job.challenge.snapshot),
+        ("submission", SUBMISSION_BUNDLE, &job.submission.snapshot),
+    ] {
+        script.push(format!(
+            "[ -f in/{file} ] || {{ echo \"put the {what}'s snapshot in/{file} here first\" >&2; exit 1; }}"
+        ));
+        script.push(format!(
+            "[ \"$(pxr_sha256 in/{file})\" = {0} ] || {{ echo \"in/{file} isn't the snapshot this run used (sha256 {0})\" >&2; exit 1; }}",
+            snapshot.bundle_sha256
+        ));
+    }
+    script.extend([
+        format!("cat > in/{JOB_FILE} <<'{HEREDOC}'"),
         job.job_file_json(),
         HEREDOC.to_owned(),
-        // base64 has no quotes and no `_`, so neither the shell nor the delimiter can be
-        // confused by the challenge's content.
-        format!("base64 -d > in/{CHALLENGE_FILE} <<'{CHALLENGE_HEREDOC}'"),
-        base64::engine::general_purpose::STANDARD.encode(&job.challenge.file.content),
-        CHALLENGE_HEREDOC.to_owned(),
         line(Step::Prepare),
         line(Step::Check),
         "cat out/check/verdict.json".to_owned(),
-    ]
-    .join("\n")
+    ]);
+    script.join("\n")
 }

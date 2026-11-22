@@ -1,9 +1,9 @@
-//! Where submissions come from: snapshots the platform stored as git bundles when they
-//! were submitted, named by the sha256 of the bundle's bytes. The runner reads them,
-//! checks that the bytes hash to the job's `bundleSha256`, and puts them into the
-//! machine's `/in`. So a run never depends on anyone's repository still existing, the
-//! machine needs no network at all, and every run of a job sees the same bytes
-//! (pen-test round 5, F1). (The challenge is a single file carried in the job.)
+//! Where challenges and submissions come from: snapshots the platform stored as git
+//! bundles, named by the sha256 of the bundle's bytes. The runner reads them, checks
+//! that the bytes hash to the job's `bundleSha256`, and puts them into the machine's
+//! `/in`. So a run never depends on anyone's repository still existing, the machine
+//! needs no network at all, and every run of a job sees the same bytes (pen-test round
+//! 5, F1).
 //!
 //! In production the store is an S3 bucket with Object Lock (written only by the
 //! platform, read only by the runner); for development and tests, a local folder or

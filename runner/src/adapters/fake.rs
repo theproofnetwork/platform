@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::contract::{
-    CHALLENGE_FILE, JOB_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile,
+    CHALLENGE_BUNDLE, JOB_FILE, JobFile, PinnedImage, SUBMISSION_BUNDLE, VerdictFile,
 };
 use crate::machines::{
     InfrastructureError, Isolation, Machine, MachineProvider, Step, StepOutput, StepResult,
@@ -269,9 +269,9 @@ impl Machine for FakeMachine {
         );
         match step {
             Step::Prepare => {
-                // Like a real verifier: no sources without the challenge file and the snapshot in /in.
-                let snapshots_delivered =
-                    self.input(CHALLENGE_FILE).is_some() && self.input(SUBMISSION_BUNDLE).is_some();
+                // Like a real verifier: no sources without both snapshots in /in.
+                let snapshots_delivered = self.input(CHALLENGE_BUNDLE).is_some()
+                    && self.input(SUBMISSION_BUNDLE).is_some();
                 if snapshots_delivered && !matches!(self.behavior, FakeBehavior::NoSources) {
                     let job: JobFile =
                         serde_json::from_str(&job_json).expect("the runner writes valid job files");
@@ -282,7 +282,7 @@ impl Machine for FakeMachine {
                     };
                     self.output.sources_json = Some(format!(
                         r#"{{"challenge":"{}","submission":"{}"}}"#,
-                        job.challenge.sha256, submission
+                        job.challenge.snapshot.sha256, submission
                     ));
                 }
                 Ok(ok)

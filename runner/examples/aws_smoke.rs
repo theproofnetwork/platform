@@ -27,7 +27,7 @@ use proofexchange_runner::run::{RunOptions, run_once};
 use proofexchange_runner::snapshots::SnapshotStore;
 use serde_json::json;
 
-const CHALLENGE: &str = "theorem Challenge.main : True := trivial\n";
+const CHALLENGE: &[u8] = b"challenge";
 const SNAPSHOT: &[u8] = b"submission";
 
 fn main() -> Result<(), String> {
@@ -74,9 +74,10 @@ async fn smoke() -> Result<(), String> {
     let provider = AwsProvider::new(ec2, OpenSsh, config).map_err(|e| e.to_string())?;
 
     let started = std::time::Instant::now();
-    // A dummy snapshot: alpine doesn't read it; this checks that inputs reach /in.
+    // Dummy snapshots: alpine doesn't read them; this checks that inputs reach /in.
     let job = job(&alpine);
     let snapshots = SnapshotStore::memory();
+    snapshots.insert(CHALLENGE.to_vec());
     snapshots.insert(SNAPSHOT.to_vec());
     let outcome = run_once(&job, &provider, &snapshots, &RunOptions::default()).await;
     eprintln!("run took {:?}", started.elapsed());
@@ -127,7 +128,7 @@ fn image_digest(image: &str) -> Result<String, String> {
 
 fn job(image: &str) -> Job {
     serde_json::from_value(json!({
-        "challenge": { "file": { "content": CHALLENGE, "sha256": sha256_hex(CHALLENGE.as_bytes()) }, "theorem": "Challenge.main" },
+        "challenge": { "snapshot": { "commit": "a".repeat(40), "sha256": "1".repeat(64), "bundleSha256": sha256_hex(CHALLENGE) }, "module": "Challenge", "theorem": "Challenge.main" },
         "submission": { "snapshot": { "commit": "b".repeat(40), "sha256": "2".repeat(64), "bundleSha256": sha256_hex(SNAPSHOT) }, "module": "Solution" },
         "verifier": { "git": { "repoUrl": "https://github.com/theproofnetwork/proofexchange.org", "commit": "c".repeat(40), "sha256": "3".repeat(64) }, "folder": "verifiers/fake", "image": image }
     }))

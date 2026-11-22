@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::contract::{
-    CHALLENGE_FILE, JOB_FILE, Job, SUBMISSION_BUNDLE, SourcesFile, Verdict, VerdictFile, machine,
+    CHALLENGE_BUNDLE, JOB_FILE, Job, SUBMISSION_BUNDLE, SourcesFile, Verdict, VerdictFile, machine,
     runner_reasons,
 };
 use crate::machines::{InfrastructureError, Machine, MachineProvider, Step, StepResult};
@@ -87,19 +87,20 @@ pub async fn run_once<P: MachineProvider>(
         error,
         cost_cents: 0,
     };
-    // The submission's snapshot first: a missing one fails the run before a machine
-    // costs anything. The challenge file comes with the job.
-    let snapshot = snapshots
+    // Both snapshots first: a missing or different one fails the run before a machine
+    // costs anything.
+    let challenge = snapshots
+        .get(&job.challenge.snapshot.bundle_sha256)
+        .await
+        .map_err(no_machine)?;
+    let submission = snapshots
         .get(&job.submission.snapshot.bundle_sha256)
         .await
         .map_err(no_machine)?;
     let inputs = [
         (JOB_FILE, job.job_file_json().into_bytes()),
-        (
-            CHALLENGE_FILE,
-            job.challenge.file.content.clone().into_bytes(),
-        ),
-        (SUBMISSION_BUNDLE, snapshot),
+        (CHALLENGE_BUNDLE, challenge),
+        (SUBMISSION_BUNDLE, submission),
     ];
     let started = Instant::now();
     let mut machine = provider.create().await.map_err(no_machine)?;
@@ -181,7 +182,11 @@ async fn run_steps<M: Machine>(
         }
     };
     for (name, reported, expected) in [
-        ("challenge", &sources.challenge, &job.challenge.file.sha256),
+        (
+            "challenge",
+            &sources.challenge,
+            &job.challenge.snapshot.sha256,
+        ),
         (
             "submission",
             &sources.submission,

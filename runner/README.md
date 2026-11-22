@@ -20,7 +20,7 @@ Every request needs `Authorization: Bearer <platform key>`. Errors are `{"error"
 src/
   contract.rs         the verifier contract as validating types (locators, job, verdict.json, sources.json)
   run.rs              one run on one fresh machine: inputs, prepare, tamper check, check, the runner's rules
-  snapshots.rs        the submission snapshots (S3, or a folder for development)
+  snapshots.rs        the challenge and submission snapshots (S3, or a folder for development)
   output.rs           reading /out safely: regular files only, size limits, per-step folders
   machines.rs         the provider interface: one adapter per place machines come from
   adapters/           fake (tests), docker (local, trusted verifiers only), aws + ssh (one EC2 machine per run)
@@ -78,7 +78,7 @@ docker run -d --name runner --restart unless-stopped \
 | `RUNNER_AWS_INSTANCE` | `free-plan` (default for now) or `standard` |
 | `RUNNER_AWS_SSH_CIDR` | optional; the host's public address as `x.x.x.x/32` (default: discovered) |
 | `RUNNER_MAX_CONCURRENT_RUNS` | optional; default 4 |
-| `RUNNER_SNAPSHOTS` | `s3://<bucket>`: where the platform stores submission snapshots (`snapshots/<bundleSha256>.bundle`, named by the sha256 of the bundle file, Object Lock on); the runner only reads, and refuses bytes that don't hash to the job's `bundleSha256` |
+| `RUNNER_SNAPSHOTS` | `s3://<bucket>`: where the platform stores the challenge and submission snapshots (`snapshots/<bundleSha256>.bundle`, named by the sha256 of the bundle file, Object Lock on); the runner only reads, and refuses bytes that don't hash to the job's `bundleSha256` |
 
 Rules:
 - **Only the platform reaches the API:** bind it to a private address (localhost, a Docker network shared with the platform, or a tailnet), never to the open internet without TLS.

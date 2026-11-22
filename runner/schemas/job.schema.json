@@ -1,39 +1,24 @@
 {
   "$defs": {
-    "ChallengeFile": {
-      "additionalProperties": false,
-      "description": "The challenge: one Lean file, the module `Challenge`, with the definitions and the\ntheorem statement. The platform stores it; the job carries it, so nothing has to\nbe fetched and what the market shows is exactly what is checked.",
-      "properties": {
-        "content": {
-          "description": "The Lean source: 1 to 1,000,000 bytes of UTF-8, no NUL characters. The runner\ncounts bytes; `maxLength` counts characters, so it is only a loose upper bound\n(JSON Schema can't express a byte limit).",
-          "maxLength": 1000000,
-          "minLength": 1,
-          "type": "string"
-        },
-        "sha256": {
-          "$ref": "#/$defs/Sha256",
-          "description": "sha256 over `content`'s UTF-8 bytes; the runner refuses a mismatch."
-        }
-      },
-      "required": [
-        "content",
-        "sha256"
-      ],
-      "type": "object"
-    },
     "ChallengeLocator": {
       "additionalProperties": false,
+      "description": "The challenge: a Lean package in the snapshot store, like a submission (leanvfy's\nstandard), with the definitions and the theorem statement in `module`.",
       "properties": {
-        "file": {
-          "$ref": "#/$defs/ChallengeFile"
+        "module": {
+          "$ref": "#/$defs/LeanName",
+          "description": "The module that declares the theorem."
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
         },
         "theorem": {
           "$ref": "#/$defs/LeanName",
-          "description": "The theorem in the challenge file that a submission must prove."
+          "description": "The theorem in that module that a submission must prove."
         }
       },
       "required": [
-        "file",
+        "snapshot",
+        "module",
         "theorem"
       ],
       "type": "object"
@@ -92,7 +77,7 @@
     },
     "Snapshot": {
       "additionalProperties": false,
-      "description": "A submission the platform stored as a git bundle in the snapshot store when it was\nsubmitted, so it can't disappear with the author's repository. Named by\n`bundleSha256` in the store.",
+      "description": "A repository (the challenge's or a submission's) that the platform stored as a git\nbundle in the snapshot store, so it can't disappear with the author's repository.\nNamed by `bundleSha256` in the store.",
       "properties": {
         "bundleSha256": {
           "$ref": "#/$defs/Sha256",
