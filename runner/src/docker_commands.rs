@@ -2,8 +2,14 @@
 //! Docker-based adapters and the published re-run command, so the command a
 //! person runs locally is the command the runner ran (F-003).
 
-use crate::contract::{CHALLENGE_BUNDLE, JOB_FILE, Job, SUBMISSION_BUNDLE, machine};
-use crate::machines::Step;
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::time::Duration;
+
+use crate::contract::{CHALLENGE_BUNDLE, JOB_FILE, Job, PinnedImage, SUBMISSION_BUNDLE, machine};
+use crate::machines::{InfrastructureError, Step, StepResult};
+use crate::output::{self, MACHINE_DIRS};
+use crate::process::CmdResult;
 
 pub struct StepDirs<'a> {
     pub in_dir: &'a str,
@@ -92,7 +98,7 @@ pub fn docker_run_args(
 
 /// Docker commands other than the steps themselves (inspect, kill, rm, mkdir) never
 /// take longer than this.
-pub const DOCKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+pub const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub const INSPECT_FORMAT: &str = "{{.State.OOMKilled}} {{.State.StartedAt}}";
 
@@ -184,7 +190,7 @@ pub fn rerun_script(job: &Job) -> String {
             "PXR_CPUS=$(n=$(nproc); [ \"$n\" -lt {0} ] && echo \"$n\" || echo {0})",
             machine::VCPUS
         ),
-        "mkdir -p in work out/prepare out/check".to_owned(),
+        format!("mkdir -p {}", MACHINE_DIRS.join(" ")),
         // shasum where there's no sha256sum (macOS).
         "pxr_sha256() { (sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\") | cut -d' ' -f1; }"
             .to_owned(),
@@ -210,4 +216,86 @@ pub fn rerun_script(job: &Job) -> String {
         "cat out/check/verdict.json".to_owned(),
     ]);
     script.join("\n")
+}
+
+/// Where `docker` runs for a machine: the local daemon (argv) or the run's VM (over SSH).
+pub trait DockerHost: Send + Sync {
+    /// `docker <args>`. An error means Docker couldn't be asked at all (our side), not
+    /// that the command failed.
+    fn docker(
+        &self,
+        args: &[String],
+        timeout: Duration,
+    ) -> impl Future<Output = Result<CmdResult, InfrastructureError>> + Send;
+}
+
+/// The container of one step of one machine.
+pub fn container_name(machine_id: &str, step: Step) -> String {
+    format!("{machine_id}-{}", step.as_str())
+}
+
+/// One step for `run_docker_step`.
+pub struct StepRun<'a> {
+    pub machine_id: &'a str,
+    pub step: Step,
+    pub image: &'a PinnedImage,
+    pub dirs: StepDirs<'a>,
+    /// Everything but the container name, which `run_docker_step` sets.
+    pub options: DockerRunOptions<'a>,
+    /// What's left of the run's time limit.
+    pub timeout: Duration,
+}
+
+/// Runs one verifier step in a named container, the same way on every Docker host:
+/// `docker run`, `docker kill` on timeout, the output kept as the runner's log of the
+/// step, then `docker inspect` (out of memory? did Docker start it at all?) and
+/// `docker rm`.
+///
+/// After the step, a failure to ask Docker (a connection hiccup on AWS, say) must not
+/// turn the step's real result into an infrastructure error: the state is then
+/// unknown and the step's own exit code counts.
+pub async fn run_docker_step(
+    host: &impl DockerHost,
+    run: StepRun<'_>,
+    runner_logs: &mut BTreeMap<String, String>,
+) -> Result<StepResult, InfrastructureError> {
+    let name = container_name(run.machine_id, run.step);
+    let options = DockerRunOptions {
+        container_name: Some(&name),
+        ..run.options
+    };
+    let args = docker_run_args(run.step, run.image.as_str(), &run.dirs, &options);
+    let result = host.docker(&args, run.timeout).await?;
+    runner_logs.insert(output::runner_log_name(run.step), result.output.clone());
+    let docker = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+    if result.timed_out {
+        let _ = host.docker(&docker(&["kill", &name]), DOCKER_TIMEOUT).await;
+    }
+    let state = match host
+        .docker(
+            &docker(&["inspect", "--format", INSPECT_FORMAT, &name]),
+            DOCKER_TIMEOUT,
+        )
+        .await
+    {
+        Ok(r) => ContainerState::from_inspect(r.exit_code == Some(0), &r.output),
+        Err(_) => ContainerState::unknown(),
+    };
+    let _ = host
+        .docker(&docker(&["rm", "-f", &name]), DOCKER_TIMEOUT)
+        .await;
+    // Docker's own failures (exit 125 before the container started) are ours; a
+    // verifier that exits 125 itself is the verifier's (pen-test Opus M3).
+    if state.docker_failed(result.exit_code, result.timed_out) {
+        return Err(InfrastructureError(format!(
+            "docker could not run the {} container: {}",
+            run.step.as_str(),
+            output::truncate(&result.output, 500)
+        )));
+    }
+    Ok(StepResult {
+        exit_code: result.exit_code,
+        timed_out: result.timed_out,
+        out_of_memory: state.oom_killed,
+    })
 }

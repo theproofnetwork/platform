@@ -7,26 +7,40 @@
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::contract::{PinnedImage, machine};
 use crate::docker_commands::{
-    ContainerState, DOCKER_TIMEOUT, DockerRunOptions, INSPECT_FORMAT, StepDirs, docker_run_args,
+    DOCKER_TIMEOUT, DockerHost, DockerRunOptions, StepDirs, StepRun, container_name,
+    run_docker_step,
 };
 use crate::machines::{
     InfrastructureError, Input, Isolation, Machine, MachineProvider, OutFile, Step, StepResult,
 };
-use crate::output::{self, MAX_FILE_BYTES, MAX_LOG_FILE_BYTES, READ_TIMEOUT};
+use crate::output::{self, MACHINE_DIRS, MAX_FILE_BYTES, MAX_LOG_FILE_BYTES, READ_TIMEOUT};
+use crate::process::{CmdResult, run_capped};
 
 // Machine folders and containers are named with `MACHINE_PREFIX`, so a later process
 // can find what an earlier one left behind (pen-test Opus H3).
 use crate::machines::MACHINE_PREFIX as PREFIX;
 
-const DOCKER: &str = "docker";
+/// The local Docker daemon, by argument list (never through a shell).
+struct LocalDocker;
+
+impl DockerHost for LocalDocker {
+    async fn docker(
+        &self,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<CmdResult, InfrastructureError> {
+        let cap = usize::try_from(MAX_LOG_FILE_BYTES).unwrap_or(usize::MAX);
+        run_capped(Command::new("docker").args(args), None, Some(timeout), cap)
+            .await
+            .map_err(|e| InfrastructureError(format!("could not run docker: {e}")))
+    }
+}
 
 pub struct DockerProvider {
     root: PathBuf,
@@ -54,19 +68,25 @@ impl MachineProvider for DockerProvider {
         let infra = |e: std::io::Error| {
             InfrastructureError(format!("could not prepare a local machine folder: {e}"))
         };
-        // Kept: `destroy` removes it, also for machines of earlier processes.
-        let dir = tempfile::Builder::new()
-            .prefix(PREFIX)
-            .tempdir_in(&self.root)
-            .map_err(infra)?
-            .keep();
-        for sub in ["in", "work"] {
-            std::fs::create_dir_all(dir.join(sub)).map_err(infra)?;
-        }
-        for step in [Step::Prepare, Step::Check] {
-            std::fs::create_dir_all(dir.join(output::out_dir(step)).join("logs")).map_err(infra)?;
-        }
-        let meta = std::fs::metadata(&dir).map_err(infra)?;
+        let root = self.root.clone();
+        // Off the async runtime: a few folders, created before any container exists.
+        let created = tokio::task::spawn_blocking(move || {
+            // Kept: `destroy` removes it, also for machines of earlier processes.
+            let dir = tempfile::Builder::new()
+                .prefix(PREFIX)
+                .tempdir_in(root)?
+                .keep();
+            for sub in MACHINE_DIRS {
+                std::fs::create_dir_all(dir.join(sub))?;
+            }
+            let meta = std::fs::metadata(&dir)?;
+            Ok::<_, std::io::Error>((dir, meta))
+        })
+        .await
+        .map_err(|e| {
+            InfrastructureError(format!("could not prepare a local machine folder: {e}"))
+        })?;
+        let (dir, meta) = created.map_err(infra)?;
         let id = dir
             .file_name()
             .expect("temp dirs have names")
@@ -89,8 +109,10 @@ impl MachineProvider for DockerProvider {
             )));
         }
         for step in [Step::Prepare, Step::Check] {
-            let name = format!("{machine_id}-{}", step.as_str());
-            let removed = run(DOCKER, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
+            let name = container_name(machine_id, step);
+            let removed = LocalDocker
+                .docker(&["rm".into(), "-f".into(), name.clone()], DOCKER_TIMEOUT)
+                .await?;
             if removed.exit_code != Some(0) && !removed.output.contains("No such container") {
                 return Err(InfrastructureError(format!(
                     "could not remove container {name}: {}",
@@ -99,7 +121,7 @@ impl MachineProvider for DockerProvider {
             }
         }
         let dir = self.root.join(machine_id);
-        if let Err(e) = std::fs::remove_dir_all(&dir)
+        if let Err(e) = tokio::fs::remove_dir_all(&dir).await
             && e.kind() != std::io::ErrorKind::NotFound
         {
             return Err(InfrastructureError(format!(
@@ -120,10 +142,11 @@ impl MachineProvider for DockerProvider {
     /// no runner id is needed here: the root plays that part.
     async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
         let mut ids = std::collections::BTreeSet::new();
-        if let Ok(entries) = std::fs::read_dir(&self.root) {
-            for entry in entries.flatten() {
+        if let Ok(mut entries) = tokio::fs::read_dir(&self.root).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if is_machine_id(&name) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                let is_dir = entry.file_type().await.is_ok_and(|t| t.is_dir());
+                if is_machine_id(&name) && is_dir {
                     ids.insert(name);
                 }
             }
@@ -171,69 +194,32 @@ impl Machine for DockerMachine {
         image: &PinnedImage,
         timeout: Duration,
     ) -> Result<StepResult, InfrastructureError> {
-        let name = format!("{}-{}", self.id, step.as_str());
         let (in_dir, work_dir, out_dir) = (
             path(&self.dir, "in"),
             path(&self.dir, "work"),
             path(&self.dir, &output::out_dir(step)),
         );
-        let dirs = StepDirs {
-            in_dir: &in_dir,
-            work_dir: &work_dir,
-            out_dir: &out_dir,
-        };
-        let options = DockerRunOptions {
-            container_name: Some(&name),
-            user: Some(&self.user),
-            // At most what this machine has: Docker refuses more (development only).
-            vcpus: Some(host_vcpus()),
-            remove: false,
-            memory_gb: None,
-            // Shares the host kernel: never weaken the container here (see JAIL_PERMISSIONS).
-            jail_permissions: false,
-        };
-        let args = docker_run_args(step, image.as_str(), &dirs, &options);
-
-        let result = run(
-            DOCKER,
-            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        let run = StepRun {
+            machine_id: &self.id,
+            step,
+            image,
+            dirs: StepDirs {
+                in_dir: &in_dir,
+                work_dir: &work_dir,
+                out_dir: &out_dir,
+            },
+            options: DockerRunOptions {
+                user: Some(&self.user),
+                // At most what this machine has: Docker refuses more (development only).
+                vcpus: Some(host_vcpus()),
+                // Shares the host kernel: never weaken the container here (see
+                // JAIL_PERMISSIONS).
+                jail_permissions: false,
+                ..Default::default()
+            },
             timeout,
-        )
-        .await;
-        if result.timed_out {
-            let _ = run(DOCKER, &["kill", &name], DOCKER_TIMEOUT).await;
-        }
-        self.runner_logs.insert(
-            format!("runner/{}.log", step.as_str()),
-            result.output.clone(),
-        );
-        if let Some(error) = result.spawn_error {
-            return Err(InfrastructureError(format!(
-                "could not start docker: {error}"
-            )));
-        }
-        let inspect = run(
-            DOCKER,
-            &["inspect", "--format", INSPECT_FORMAT, &name],
-            DOCKER_TIMEOUT,
-        )
-        .await;
-        let _ = run(DOCKER, &["rm", "-f", &name], DOCKER_TIMEOUT).await;
-        let state = ContainerState::from_inspect(inspect.exit_code == Some(0), &inspect.output);
-        // Docker's own failures (exit 125 before the container started) are ours; a
-        // verifier that exits 125 itself is the verifier's (pen-test Opus M3).
-        if state.docker_failed(result.exit_code, result.timed_out) {
-            return Err(InfrastructureError(format!(
-                "docker could not run the {} container: {}",
-                step.as_str(),
-                output::truncate(&result.output, 500)
-            )));
-        }
-        Ok(StepResult {
-            exit_code: result.exit_code,
-            timed_out: result.timed_out,
-            out_of_memory: state.oom_killed,
-        })
+        };
+        run_docker_step(&LocalDocker, run, &mut self.runner_logs).await
     }
 
     async fn read_file(&mut self, file: OutFile) -> Result<Option<String>, InfrastructureError> {
@@ -285,85 +271,4 @@ fn is_machine_id(id: &str) -> bool {
 
 fn path(dir: &Path, sub: &str) -> String {
     dir.join(sub).to_string_lossy().into_owned()
-}
-
-struct ProcessResult {
-    exit_code: Option<i32>,
-    output: String,
-    timed_out: bool,
-    spawn_error: Option<String>,
-}
-
-/// Runs a command without a shell, collecting stdout and stderr (capped).
-async fn run(program: &str, args: &[&str], timeout: Duration) -> ProcessResult {
-    let child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(e) => {
-            return ProcessResult {
-                exit_code: None,
-                output: String::new(),
-                timed_out: false,
-                spawn_error: Some(e.to_string()),
-            };
-        }
-    };
-    let mut stdout = child.stdout.take().expect("piped");
-    let mut stderr = child.stderr.take().expect("piped");
-    // Keep at most a log's worth of each stream and discard the rest, so a chatty
-    // container can't fill the runner's memory, and never stops draining the pipes.
-    let collect = async {
-        let cap = MAX_LOG_FILE_BYTES;
-        let (mut a, mut b) = (Vec::new(), Vec::new());
-        let _ = tokio::join!(
-            async {
-                let _ = (&mut stdout).take(cap).read_to_end(&mut a).await;
-                tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await
-            },
-            async {
-                let _ = (&mut stderr).take(cap).read_to_end(&mut b).await;
-                tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await
-            },
-        );
-        a.extend(b);
-        a
-    };
-    let waited = async {
-        let (output, status) = tokio::join!(collect, child.wait());
-        (output, status)
-    };
-    match tokio::time::timeout(timeout, waited).await {
-        Ok((output, status)) => finish(output, status),
-        Err(_) => ProcessResult {
-            exit_code: None,
-            output: String::new(),
-            timed_out: true,
-            spawn_error: None,
-        },
-    }
-}
-
-fn finish(output: Vec<u8>, status: std::io::Result<std::process::ExitStatus>) -> ProcessResult {
-    // Each stream is capped already; the two together stay within twice that.
-    let output = String::from_utf8_lossy(&output).into_owned();
-    match status {
-        Ok(s) => ProcessResult {
-            exit_code: s.code(),
-            output,
-            timed_out: false,
-            spawn_error: None,
-        },
-        Err(e) => ProcessResult {
-            exit_code: None,
-            output,
-            timed_out: false,
-            spawn_error: Some(e.to_string()),
-        },
-    }
 }
