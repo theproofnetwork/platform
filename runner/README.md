@@ -72,6 +72,7 @@ docker run -d --name runner --restart unless-stopped \
 |---|---|
 | `RUNNER_API_KEY` | the platform's key, at least 32 random characters (`openssl rand -hex 32`); the platform gets the same value as its `RUNNER_API_KEY` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | an IAM user with only [`aws-iam-policy.json`](aws-iam-policy.json) (replace `SNAPSHOT-BUCKET`): it can create machines, change or delete only those tagged `proofexchange-runner`, and read the submission snapshots |
+| `RUNNER_ID` | required: this runner's name, 1 to 32 of `a-z0-9-` (e.g. `prod`). Its machines carry it in the `proofexchange-runner-owner` tag, and it only lists and destroys machines with its own |
 | `RUNNER_AWS_INSTANCE` | `free-plan` (default for now) or `standard` |
 | `RUNNER_AWS_SSH_CIDR` | optional; the host's public address as `x.x.x.x/32` (default: discovered) |
 | `RUNNER_MAX_CONCURRENT_RUNS` | optional; default 4 |
@@ -79,5 +80,5 @@ docker run -d --name runner --restart unless-stopped \
 
 Rules:
 - **Only the platform reaches the API:** bind it to a private address (localhost, a Docker network shared with the platform, or a tailnet), never to the open internet without TLS.
-- **One runner per AWS account and region:** the sweep removes every machine carrying the runner's tag.
+- **One `RUNNER_ID` per runner:** the sweep removes every machine carrying the runner's own id (pen-test N1), so several runners can share an account and region as long as their ids differ. Two runners with the same id would sweep each other's machines.
 - **Keep the volume:** after a restart, runs that were in progress end as `infrastructure_error` and the platform retries them with the same idempotency key; the sweep removes their machines.

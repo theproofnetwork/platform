@@ -33,6 +33,35 @@ use super::ssh::{RemoteShell, ShellResult, SshTarget, shell_join, shell_quote};
 
 /// The tag every runner instance and security group carries; its value is the machine id.
 pub const TAG: &str = "proofexchange-runner";
+/// The second tag on every instance, volume and security group: the runner that owns
+/// it. Listing and destroying only ever look at this runner's own machines, so two
+/// runners in one account and region (production and a smoke test, say) never sweep
+/// each other's (pen-test N1).
+pub const OWNER_TAG: &str = "proofexchange-runner-owner";
+
+/// A runner's name in the owner tag (`RUNNER_ID`): 1 to 32 of `a-z`, `0-9` and `-`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunnerId(String);
+
+impl RunnerId {
+    pub fn new(id: &str) -> Result<Self, String> {
+        let valid = (1..=32).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if valid {
+            Ok(Self(id.to_owned()))
+        } else {
+            Err(format!(
+                "runner id {id:?}: use 1 to 32 characters of a-z, 0-9 and -"
+            ))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Waiting for a new instance to run (see `Ec2Api::wait_running`).
 pub const WAIT_RUNNING_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -57,6 +86,8 @@ const BASE: &str = "pxr";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstanceSpec {
     pub machine_id: String,
+    /// The runner's id, for the owner tag.
+    pub owner: String,
     pub image_id: String,
     pub instance_type: String,
     pub subnet_id: String,
@@ -72,6 +103,8 @@ pub struct InstanceSpec {
 pub struct TaggedInstance {
     pub instance_id: String,
     pub machine_id: String,
+    /// The owner tag's value.
+    pub owner: String,
     pub security_group_ids: Vec<String>,
 }
 
@@ -80,15 +113,19 @@ pub struct TaggedInstance {
 pub struct TaggedGroup {
     pub group_id: String,
     pub machine_id: String,
+    /// The owner tag's value.
+    pub owner: String,
 }
 
 /// The EC2 operations the adapter needs. Errors are messages; they become infrastructure errors.
 pub trait Ec2Api: Send + Sync {
-    /// A new group, named and tagged with `machine_id`. Like every new security group
-    /// it allows all outgoing traffic and no incoming traffic.
+    /// A new group, named and tagged with `machine_id` and tagged with its `owner`.
+    /// Like every new security group it allows all outgoing traffic and no incoming
+    /// traffic.
     fn create_security_group(
         &self,
         machine_id: &str,
+        owner: &str,
         vpc_id: &str,
     ) -> impl Future<Output = Result<String, String>> + Send;
     fn allow_ssh_from(
@@ -115,11 +152,19 @@ pub trait Ec2Api: Send + Sync {
     fn terminate(&self, instance_id: &str) -> impl Future<Output = Result<(), String>> + Send;
     fn wait_terminated(&self, instance_id: &str)
     -> impl Future<Output = Result<(), String>> + Send;
-    /// Instances carrying the runner tag that aren't terminated yet.
-    fn list_tagged(&self) -> impl Future<Output = Result<Vec<TaggedInstance>, String>> + Send;
-    /// Security groups carrying the runner tag. They outlive an instance that
-    /// terminated itself (its own deadline) while the runner was gone.
-    fn list_tagged_groups(&self) -> impl Future<Output = Result<Vec<TaggedGroup>, String>> + Send;
+    /// Instances carrying the runner tag and `owner` as the owner tag that aren't
+    /// terminated yet.
+    fn list_tagged(
+        &self,
+        owner: &str,
+    ) -> impl Future<Output = Result<Vec<TaggedInstance>, String>> + Send;
+    /// Security groups carrying the runner tag and `owner` as the owner tag. They
+    /// outlive an instance that terminated itself (its own deadline) while the runner
+    /// was gone.
+    fn list_tagged_groups(
+        &self,
+        owner: &str,
+    ) -> impl Future<Output = Result<Vec<TaggedGroup>, String>> + Send;
 }
 
 #[derive(Clone, Debug)]
@@ -136,6 +181,8 @@ pub struct AwsConfig {
     pub boot_timeout: Duration,
     /// The EC2 type and the machine it gives each run.
     pub instance: AwsInstance,
+    /// This runner's owner tag value (`RUNNER_ID`).
+    pub runner_id: RunnerId,
 }
 
 /// An EC2 instance type, the machine a run gets on it, and what it costs. Adding a
@@ -178,6 +225,7 @@ impl AwsConfig {
         vpc_id: String,
         subnet_id: String,
         ssh_ingress_cidr: String,
+        runner_id: RunnerId,
     ) -> Self {
         Self {
             image_id,
@@ -188,6 +236,7 @@ impl AwsConfig {
             ssh_ingress_cidr,
             boot_timeout: Duration::from_secs(600),
             instance: AwsInstance::STANDARD,
+            runner_id,
         }
     }
 }
@@ -265,7 +314,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
     ) -> Result<SshTarget, String> {
         let group_id = self
             .ec2
-            .create_security_group(machine_id, &self.config.vpc_id)
+            .create_security_group(machine_id, self.owner(), &self.config.vpc_id)
             .await?;
         self.live.lock().unwrap().insert(
             machine_id.to_owned(),
@@ -280,6 +329,7 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
 
         let spec = InstanceSpec {
             machine_id: machine_id.to_owned(),
+            owner: self.owner().to_owned(),
             image_id: self.config.image_id.clone(),
             instance_type: self.config.instance.instance_type.to_owned(),
             subnet_id: self.config.subnet_id.clone(),
@@ -336,25 +386,38 @@ impl<E: Ec2Api, S: RemoteShell> AwsProvider<E, S> {
         }
     }
 
+    fn owner(&self) -> &str {
+        self.config.runner_id.as_str()
+    }
+
     /// The instance and groups of a machine this process doesn't know (left over
-    /// from a crash), found by tag. The instance may have terminated itself already.
+    /// from a crash), found by tag. Only this runner's own: another runner's machine
+    /// isn't found, so it isn't touched (pen-test N1). The instance may have
+    /// terminated itself already.
     async fn find_by_tag(
         &self,
         machine_id: &str,
     ) -> Result<(Option<String>, Vec<String>), InfrastructureError> {
-        let tagged = self.ec2.list_tagged().await.map_err(InfrastructureError)?;
-        let instance = tagged.into_iter().find(|t| t.machine_id == machine_id);
+        let owner = self.owner();
+        let tagged = self
+            .ec2
+            .list_tagged(owner)
+            .await
+            .map_err(InfrastructureError)?;
+        let instance = tagged
+            .into_iter()
+            .find(|t| t.machine_id == machine_id && t.owner == owner);
         let mut groups: BTreeSet<String> = instance
             .as_ref()
             .map(|t| t.security_group_ids.iter().cloned().collect())
             .unwrap_or_default();
         for g in self
             .ec2
-            .list_tagged_groups()
+            .list_tagged_groups(owner)
             .await
             .map_err(InfrastructureError)?
         {
-            if g.machine_id == machine_id {
+            if g.machine_id == machine_id && g.owner == owner {
                 groups.insert(g.group_id);
             }
         }
@@ -440,18 +503,30 @@ impl<E: Ec2Api + 'static, S: RemoteShell + 'static> MachineProvider for AwsProvi
         Ok(())
     }
 
-    /// Machines with a live instance or a leftover security group, by tag.
+    /// This runner's machines with a live instance or a leftover security group, by
+    /// tag (pen-test N1: never another runner's).
     async fn list_machines(&self) -> Result<Vec<String>, InfrastructureError> {
-        let instances = self.ec2.list_tagged().await.map_err(InfrastructureError)?;
+        let owner = self.owner();
+        let instances = self
+            .ec2
+            .list_tagged(owner)
+            .await
+            .map_err(InfrastructureError)?;
         let groups = self
             .ec2
-            .list_tagged_groups()
+            .list_tagged_groups(owner)
             .await
             .map_err(InfrastructureError)?;
         let ids: BTreeSet<String> = instances
             .into_iter()
+            .filter(|t| t.owner == owner)
             .map(|t| t.machine_id)
-            .chain(groups.into_iter().map(|g| g.machine_id))
+            .chain(
+                groups
+                    .into_iter()
+                    .filter(|g| g.owner == owner)
+                    .map(|g| g.machine_id),
+            )
             .collect();
         Ok(ids.into_iter().collect())
     }

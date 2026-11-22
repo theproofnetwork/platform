@@ -18,7 +18,7 @@
 use std::process::Command;
 use std::time::Duration;
 
-use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider};
+use proofexchange_runner::adapters::aws::{AwsInstance, AwsProvider, RunnerId};
 use proofexchange_runner::adapters::aws_sdk::{SdkEc2, discover_config, own_public_ip};
 use proofexchange_runner::adapters::ssh::OpenSsh;
 use proofexchange_runner::contract::{Job, sha256_hex};
@@ -57,7 +57,9 @@ fn load_env_file(path: &str) -> Result<(), String> {
 async fn smoke() -> Result<(), String> {
     let ec2 = SdkEc2::from_env().await;
     let my_ip = own_public_ip().await?;
-    let mut config = discover_config(&ec2, format!("{my_ip}/32")).await?;
+    // Its own runner id: the smoke test never lists or destroys another runner's
+    // machines in the same account (pen-test N1).
+    let mut config = discover_config(&ec2, format!("{my_ip}/32"), RunnerId::new("smoke")?).await?;
     eprintln!(
         "vpc {}, subnet {}, ami {}, ssh from {}",
         config.vpc_id, config.subnet_id, config.image_id, config.ssh_ingress_cidr
