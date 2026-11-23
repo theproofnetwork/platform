@@ -1,3 +1,4 @@
+import type { Manifest } from '@/lib/contract';
 import { randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
@@ -120,6 +121,7 @@ export interface CreateVerifierInput {
   name: string;
   description?: string | null;
   locator: VerifierLocator;
+  manifest?: Manifest;
   createdBy: string;
   slug?: string;
 }
@@ -140,6 +142,7 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
           sha256: git.sha256,
           folder,
           image,
+          manifest: input.manifest ?? null,
           createdBy: input.createdBy,
         })
         .returning();

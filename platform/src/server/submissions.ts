@@ -4,6 +4,7 @@ import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { SubmissionLocator } from '@/lib/locators';
 import { ApiError } from './api/errors';
+import { enqueueSubmission, requireQuota } from './compute/submission';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db } from './ledger';
@@ -76,6 +77,8 @@ export async function createSubmission(
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
 
+  if (pair.verifier.manifest) await requireQuota(input.accountId, database);
+
   const taken = await snapshot(git);
   const row = { ...taken.snapshot, module };
   try {
@@ -85,20 +88,24 @@ export async function createSubmission(
     throw err;
   }
   try {
-    const [submission] = await database
-      .insert(submissions)
-      .values({
-        challengeId: market.challengeId,
-        verifierId: market.verifierId,
-        accountId: input.accountId,
-        repoUrl: git.repoUrl,
-        commit: git.commit,
-        sha256: taken.snapshot.sha256,
-        bundleSha256: taken.snapshot.bundleSha256,
-        module,
-        createdAt: now,
-      })
-      .returning();
+    const submission = await database.transaction(async (tx) => {
+      const [made] = await tx
+        .insert(submissions)
+        .values({
+          challengeId: market.challengeId,
+          verifierId: market.verifierId,
+          accountId: input.accountId,
+          repoUrl: git.repoUrl,
+          commit: git.commit,
+          sha256: taken.snapshot.sha256,
+          bundleSha256: taken.snapshot.bundleSha256,
+          module,
+          createdAt: now,
+        })
+        .returning();
+      if (pair.verifier.manifest) await enqueueSubmission(tx, made, pair.challenge, pair.verifier.manifest);
+      return made;
+    });
     events.log('submission.created', { accountId: input.accountId, marketId: market.id });
     return { submission, created: true };
   } catch (err) {

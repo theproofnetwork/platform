@@ -43,6 +43,13 @@
       "when": 1795463934544,
       "tag": "0005_compute",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795467002589,
+      "tag": "0006_nodes_and_manifests",
+      "breakpoints": true
     }
   ]
 }

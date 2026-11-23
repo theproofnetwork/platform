@@ -8,9 +8,11 @@ export type Decision = Verdict | { verdict: 'infrastructure'; message: string };
  * The verdict of a run, from what a node reports. Pure and the only place
  * that decides: a node never sends a verdict.
  *
- * - Passed needs every step to have ended well and every check to accept.
+ * - Passed needs every step to have ended well and every check to accept. A manifest
+ *   always has one that runs no submitted code (`untrusted`).
  * - Rejected needs positive evidence: a check that rejects, or a failing step
  *   that the manifest says proves the submission wrong.
+ *   Its exit code must be its own: 126 and up also mean it couldn't start or was killed.
  * - Everything else couldn't finish. A run may end early, but never pass then.
  */
 export function decide(manifest: Manifest, report: Report): Decision {
@@ -42,7 +44,7 @@ export function decide(manifest: Manifest, report: Report): Decision {
     if (step.check && r && endedWell(r) && r.verdict?.status === 'reject') {
       return { verdict: 'rejected', reason: r.verdict.reason, message: r.verdict.message };
     }
-    if (step.rejectOnFailure && r?.end.kind === 'exited' && r.end.code !== 0) {
+    if (step.rejectOnFailure && r?.end.kind === 'exited' && r.end.code >= 1 && r.end.code <= 125) {
       return { verdict: 'rejected', reason: step.rejectOnFailure, message: `Step "${step.name}" failed.` };
     }
   }
@@ -51,7 +53,7 @@ export function decide(manifest: Manifest, report: Report): Decision {
     const r = reports.get(step.name);
     if (!r) return couldnt('verifier_error', `Step "${step.name}" had no input to run on.`);
     if (r.end.kind === 'limit') {
-      const reason = r.end.limit === 'memory' ? 'out_of_memory' : `${r.end.limit}_limit`;
+      const reason = { memory: 'out_of_memory', time: 'timeout' }[r.end.limit as string] ?? `${r.end.limit}_limit`;
       return couldnt(reason, `Step "${step.name}" reached its ${r.end.limit} limit.`);
     }
     if (!endedWell(r)) return couldnt('verifier_error', `Step "${step.name}" failed.`);

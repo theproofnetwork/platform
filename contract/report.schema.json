@@ -46,7 +46,8 @@
                       "memory",
                       "disk",
                       "pids",
-                      "output"
+                      "output",
+                      "time"
                     ]
                   }
                 },

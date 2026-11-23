@@ -1,0 +1,163 @@
+/**
+ * Drives a local end-to-end run with a fake verifier, beside `wrangler dev` and an executor:
+ *
+ *   setup <token file>   a market on it, three submissions, and a node
+ *   outbox               what the web Worker's cron does
+ *   check                the outcome; exits 1 when it isn't what it should be
+ */
+import 'dotenv/config';
+import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { asc, eq } from 'drizzle-orm';
+import { getDb, getPool } from '@/db';
+import { challenges, markets, submissions, verificationEvidence, verifiers } from '@/db/schema';
+import { Manifest } from '@/lib/contract';
+import { createAccount } from '@/server/accounts';
+import { processOutbox } from '@/server/compute/outbox';
+import { createMarket } from '@/server/engine';
+import { setSnapshotter } from '@/server/snapshots';
+import { createSubmission } from '@/server/submissions';
+import { MemoryAlarms } from '@/server/verification/alarms';
+import { registerNode } from '@/verify-worker/app';
+
+const IMAGE = 'docker.io/library/busybox@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6';
+const limits = { cpus: 1, memoryMb: 128, diskMb: 16, pids: 64 };
+const sh = (script: string) => ['/bin/sh', '-c', script];
+
+/** Passes a submission that says "good", rejects "bad", and fails to build "broken". */
+const manifest = Manifest.parse({
+  version: 1,
+  name: 'fake',
+  inputs: ['challenge', 'submission'],
+  steps: [
+    {
+      name: 'build',
+      image: IMAGE,
+      command: sh('cat /in/job.json; grep -q broken /in/job.submission && exit 1; cp /in/job.submission /out/export'),
+      inputs: ['job.submission'],
+      outputs: [{ name: 'export', maxBytes: 1000 }],
+      limits,
+      rejectOnFailure: 'build_failed',
+    },
+    {
+      name: 'judge',
+      image: IMAGE,
+      command: sh(
+        'if grep -q good /in/build.export; then s=accept; else s=reject; fi; echo judged; echo "{\\"status\\":\\"$s\\",\\"reason\\":\\"fake_$s\\"}" > /out/verdict.json',
+      ),
+      inputs: ['job.challenge', 'build.export'],
+      limits,
+      check: true,
+    },
+  ],
+});
+
+const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+
+async function upload(text: string): Promise<string> {
+  const e = process.env;
+  const client = new S3Client({
+    region: 'auto',
+    endpoint: `https://${e.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    credentials: { accessKeyId: e.R2_ACCESS_KEY_ID!, secretAccessKey: e.R2_SECRET_ACCESS_KEY! },
+  });
+  await client.send(new PutObjectCommand({ Bucket: e.R2_BUCKET, Key: `snapshots/${sha(text)}.bundle`, Body: text }));
+  return sha(text);
+}
+
+async function setup(tokenFile: string) {
+  const db = getDb();
+  const run = Date.now().toString(36);
+  const [creator, prover] = await Promise.all(
+    ['creator', 'prover'].map((n) =>
+      createAccount({ handle: `${n}-${run}`, displayName: n, grantMicro: 1_000_000_000n }, db),
+    ),
+  );
+  const [challenge] = await db
+    .insert(challenges)
+    .values({
+      slug: `e2e-${run}`,
+      title: 'End to end',
+      repoUrl: 'https://github.com/example/e2e',
+      commit: sha(run).slice(0, 40),
+      sha256: sha(run),
+      bundleSha256: await upload('a challenge'),
+      module: 'E2E',
+      theorem: 'E2E.t',
+    })
+    .returning();
+  const [verifier] = await db
+    .insert(verifiers)
+    .values({
+      slug: `fake-${run}`,
+      name: 'fake',
+      repoUrl: 'https://github.com/example/verifier',
+      commit: sha(`v${run}`).slice(0, 40),
+      sha256: sha(run),
+      folder: 'verifiers/fake',
+      image: IMAGE,
+      manifest,
+    })
+    .returning();
+  const market = await createMarket(
+    {
+      challengeId: challenge.id,
+      verifierId: verifier.id,
+      creatorId: creator.id,
+      dueAt: new Date(Date.now() + 86_400_000),
+    },
+    db,
+  );
+  for (const [i, text] of ['broken', 'bad', `good ${run}`].entries()) {
+    const bundleSha256 = await upload(text);
+    setSnapshotter({
+      take: async (git) => ({ snapshot: { ...git, sha256: sha(text), bundleSha256 }, keptFile: null }),
+    });
+    await createSubmission({
+      marketId: market.marketId,
+      accountId: prover.id,
+      locator: {
+        git: { repoUrl: 'https://github.com/example/s', commit: String(i + 1).padStart(40, '0') },
+        module: 'S',
+      },
+    });
+  }
+  writeFileSync(tokenFile, await registerNode(db, `local-${run}`, new Date(Date.now() + 3_600_000)), { mode: 0o600 });
+}
+
+async function check() {
+  const db = getDb();
+  const rows = await db
+    .select({ s: submissions, e: verificationEvidence })
+    .from(submissions)
+    .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
+    .leftJoin(verificationEvidence, eq(verificationEvidence.submissionId, submissions.id))
+    .where(eq(verifiers.name, 'fake'))
+    .orderBy(asc(submissions.createdAt));
+  const seen = new Map(rows.map((r) => [r.s.id, r]));
+  const got = [...seen.values()].slice(-3).map((r) => `${r.s.status}/${r.s.reason}`);
+  const evidence = [...seen.values()].slice(-3).map((r) => r.e?.runs[0]);
+  const [market] = await db
+    .select()
+    .from(markets)
+    .where(eq(markets.resolvedSubmissionId, [...seen.keys()].at(-1)!));
+  console.log(JSON.stringify({ got, market: market?.status ?? 'open', evidence }, null, 1));
+  const want = ['rejected/build_failed', 'rejected/fake_reject', 'passed/ok'];
+  if (JSON.stringify(got) !== JSON.stringify(want) || market?.status !== 'resolved') process.exitCode = 1;
+}
+
+async function main() {
+  const [command, arg] = process.argv.slice(2);
+  if (command === 'setup') await setup(arg);
+  else if (command === 'outbox') console.log('handled', await processOutbox(getDb(), new MemoryAlarms()));
+  else if (command === 'check') await check();
+  else throw new Error('setup, outbox or check');
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(() => getPool().end());

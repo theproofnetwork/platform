@@ -100,6 +100,11 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 32768
+              },
+              "seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 86400
               }
             },
             "required": [
@@ -111,6 +116,10 @@
             "additionalProperties": false
           },
           "check": {
+            "default": false,
+            "type": "boolean"
+          },
+          "untrusted": {
             "default": false,
             "type": "boolean"
           },

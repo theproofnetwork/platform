@@ -18,6 +18,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { Manifest } from '@/lib/contract';
 import type { CurrentRun, RunResult } from '@/lib/runner';
 import { user } from './auth-schema';
 
@@ -169,6 +170,8 @@ export const verifiers = pgTable(
     folder: text('folder').notNull(),
     /** `<name>@sha256:<digest>`, never a tag. */
     image: text('image').notNull(),
+    /** How a node runs it (`lib/contract`). Verifiers without one go to the old runner. */
+    manifest: jsonb('manifest').$type<Manifest>(),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
   },

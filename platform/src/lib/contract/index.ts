@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * The contract between the verification Worker, the nodes and verifiers: the
  * manifest a verifier publishes, what a node gets with a lease, and what it
- * reports. JSON Schemas of all three are generated into `runner/contract/`
+ * reports. JSON Schemas of all three are generated into `contract/`
  * (`npm run contract:build`). Nothing here knows what a verifier checks.
  */
 
@@ -23,6 +23,8 @@ const Limits = z.strictObject({
   memoryMb: z.number().int().min(64).max(1_048_576),
   diskMb: z.number().int().min(1).max(1_048_576),
   pids: z.number().int().min(1).max(32_768),
+  /** Only when time is part of the verifier's rules. A job itself runs until its account's quota is spent. */
+  seconds: z.number().int().min(1).max(86_400).optional(),
 });
 
 const Output = z.strictObject({
@@ -39,6 +41,8 @@ const Step = z.strictObject({
   limits: Limits,
   /** A check judges: it writes `verdict.json` and takes part in the verdict. */
   check: z.boolean().default(false),
+  /** Runs submitted code, so it can reject but its acceptance counts for nothing. */
+  untrusted: z.boolean().default(false),
   /**
    * The reason to reject with when the step itself exits with an error, for a
    * step whose failure proves the submission wrong, such as its build. Without
@@ -72,7 +76,7 @@ export const Manifest = z
       if (step.check && step.rejectOnFailure) fail(`the check "${step.name}" rejects through its verdict only`);
       for (const o of outputs) known.add(`${step.name}.${o}`);
     }
-    if (!m.steps.some((s) => s.check)) fail('a manifest needs a check');
+    if (!m.steps.some((s) => s.check && !s.untrusted)) fail('a manifest needs a check that runs no submitted code');
   });
 export type Manifest = z.infer<typeof Manifest>;
 
@@ -81,12 +85,12 @@ export const Lease = z.strictObject({
   jobId: z.uuid(),
   leaseNo: z.number().int().min(1),
   token: z.string().min(32).max(200),
-  paidUntil: z.iso.datetime(),
+  /** Relative, so that a node's clock doesn't matter. Counted from when the node asked. */
+  paidForMs: z.number().int().min(0),
   manifest: Manifest,
-  inputs: z.record(
-    Name,
-    z.strictObject({ url: z.url({ protocol: /^https$/ }), sha256: Sha256, bytes: z.number().int().min(0) }),
-  ),
+  /** What the verifier reads as `/in/job.json`. */
+  params: z.record(z.string(), z.unknown()),
+  inputs: z.record(Name, z.strictObject({ url: z.url({ protocol: /^https$/ }), sha256: Sha256 })),
 });
 export type Lease = z.infer<typeof Lease>;
 
@@ -102,7 +106,7 @@ const StepReport = z.strictObject({
   /** How it ended. `sandbox_error` is the node's own failure. */
   end: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('exited'), code: z.number().int().min(0).max(255) }),
-    z.strictObject({ kind: z.literal('limit'), limit: z.enum(['memory', 'disk', 'pids', 'output']) }),
+    z.strictObject({ kind: z.literal('limit'), limit: z.enum(['memory', 'disk', 'pids', 'output', 'time']) }),
     z.strictObject({ kind: z.literal('sandbox_error'), message: z.string().max(2000) }),
   ]),
   outputs: z.array(z.strictObject({ name: Name, sha256: Sha256, bytes: z.number().int().min(0) })).max(16),
@@ -114,3 +118,6 @@ export type StepReport = z.infer<typeof StepReport>;
 
 export const Report = z.strictObject({ steps: z.array(StepReport).max(32) });
 export type Report = z.infer<typeof Report>;
+
+/** Where a node may put a step's log: one upload, of exactly these bytes. */
+export const LogUpload = z.strictObject({ step: Name, sha256: Sha256, bytes: z.number().int().min(0).max(5_000_000) });
