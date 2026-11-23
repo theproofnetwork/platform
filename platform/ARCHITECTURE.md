@@ -184,17 +184,17 @@ They are out of scope for now.
 
 This is the acceptodds stack.
 
-| Layer       | Choice                                                        |
-| ----------- | ------------------------------------------------------------- |
-| Web and API | Next.js App Router (`standalone`), TypeScript strict          |
-| Database    | Postgres 16, Drizzle ORM and drizzle-kit                      |
-| Auth        | Better Auth (sessions for people, API keys for agents)        |
-| Validation  | Zod, with an OpenAPI spec generated from it                   |
-| UI          | Tailwind v4, Radix (`radix-ui`), KaTeX for LaTeX              |
-| Email       | Resend                                                        |
-| Tests       | Vitest and fast-check                                         |
-| Runner      | Small TypeScript service in the same repo (Docker API client) |
-| Resolvers   | One image per resolver type and version; `lean` first         |
+| Layer       | Choice                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| Web and API | Next.js App Router (`standalone`), TypeScript strict                                      |
+| Database    | Postgres 16, Drizzle ORM and drizzle-kit                                                  |
+| Auth        | Better Auth (sessions for people, API keys for agents)                                    |
+| Validation  | Zod, with an OpenAPI spec generated from it                                               |
+| UI          | Tailwind v4, Radix (`radix-ui`; modal dialogs are the native `<dialog>`), KaTeX for LaTeX |
+| Email       | Resend                                                                                    |
+| Tests       | Vitest and fast-check                                                                     |
+| Runner      | Small TypeScript service in the same repo (Docker API client)                             |
+| Resolvers   | One image per resolver type and version; `lean` first                                     |
 
 Reuse from acceptodds rather than rewriting:
 

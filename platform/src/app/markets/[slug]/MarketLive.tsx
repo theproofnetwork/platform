@@ -107,7 +107,7 @@ export function MarketLive({ initial }: { initial: Initial }) {
   const yes = market.outcomes.find((o) => o.label === 'yes') ?? market.outcomes[0];
   const points = yesHistory(fills, market.createdAt);
   const untraded = fills.length === 0;
-  const recent = [...fills].reverse().slice(0, TAPE_SHOWN);
+  const recent = fills.toReversed().slice(0, TAPE_SHOWN);
   const held = viewer.positions.filter((p) => BigInt(p.sharesMicro) > 0n);
 
   return (

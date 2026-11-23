@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import { accounts, challenges, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
+import { createMarket } from '@/server/engine';
 
 export const db = getDb();
 
@@ -73,4 +74,26 @@ export async function balanceOf(accountId: string): Promise<bigint> {
     .from(accounts)
     .where(sql`${accounts.id} = ${accountId}`);
   return row.balanceMicro;
+}
+
+const DAY_MS = 86_400_000;
+
+/** An open market on a new challenge `slug` (titled `title`) and the `lean` verifier (made if missing), due in 30 days. */
+export async function makeMarket(creatorId: string, slug = 'two-plus-two', title = slug) {
+  const [existing] = await db
+    .select()
+    .from(verifiers)
+    .where(sql`${verifiers.slug} = 'lean'`);
+  const verifier = existing ?? (await makeVerifier());
+  const challenge = await makeChallenge(slug);
+  if (title !== slug)
+    await db
+      .update(challenges)
+      .set({ title })
+      .where(sql`${challenges.id} = ${challenge.id}`);
+  const market = await createMarket(
+    { challengeId: challenge.id, verifierId: verifier.id, creatorId, dueAt: new Date(Date.now() + 30 * DAY_MS) },
+    db,
+  );
+  return { ...market, challenge, verifier, yes: market.outcomeIds[0], no: market.outcomeIds[1] };
 }

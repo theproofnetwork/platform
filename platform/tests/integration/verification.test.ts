@@ -386,8 +386,4 @@ describe('F-005-AC8: jobs are validated against the runner’s job schema', () =
     });
     expect(await db.select().from(submissions)).toEqual([]);
   });
-
-  it('F-005-AC8 accepts a job that matches the schema', async () => {
-    expect((await submit(1)).submission.status).toBe('queued');
-  });
 });

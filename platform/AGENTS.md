@@ -57,7 +57,8 @@ part of its look.
   component covers it. Never use `window.confirm` or `alert`: use `ConfirmDialog`.
 - **Make a shared component when it's reasonable.** When a pattern shows up a second time, or a new control is
   generic (a dialog, a menu, a tooltip, tabs), add it to `src/components/ui/` and export it from `index.ts`. Build
-  it on the Radix primitive if one exists. Give it a variant or a prop instead of copying it with small changes.
+  it on the Radix primitive if one exists, except a modal dialog: that is the native `<dialog>` (`Dialog`,
+  `ConfirmDialog`), because Radix's dialog locks scrolling on `body`. Give it a variant or a prop instead of copying it with small changes.
   Keep domain logic out of `ui/`: product components such as `TradeBox` and `Comments` stay next to their pages and
   are composed from the kit.
 - `OUTCOME` (`src/components/outcome.ts`) holds the YES/NO colours to pass to the kit.
@@ -77,8 +78,8 @@ These come from acceptodds, where each one was once got wrong.
 3. **The house is an account.**
    A market's subsidy comes from real balances: the creator's and the crowdfunders'.
    All balances plus the cost-function value of open markets are conserved, and a test checks this.
-4. **`b` only changes by crowdfunding,** and crowdfunding scales the share counts with it, so the price does not move.
-   Never recompute `b` in any other way.
+4. **`b` never changes.** It follows from the creator's collateral when the market opens (`createMarket`).
+   Never recompute it under open positions: that would change the cost function under them.
 5. **The token ledger and real money never mix.**
    Real money (checking fees) has its own tables.
    They have no foreign keys to the token ledger, and no query adds the two.
