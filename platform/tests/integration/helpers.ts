@@ -38,6 +38,7 @@ export async function makeChallenge(slug: string) {
       repoUrl: 'https://github.com/example/challenges',
       commit: hex('a', 40),
       sha256: hex('1', 64),
+      bundleSha256: hex('4', 64),
       module: 'Challenges',
       theorem: `Challenges.${slug.replace(/[^A-Za-z0-9_]/g, '_')}`,
     })

@@ -3,16 +3,18 @@ import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
-import type { ChallengeLocator, VerifierLocator } from '@/lib/locators';
+import { ChallengeLocator, type VerifierLocator } from '@/lib/locators';
 import { slugify } from '@/lib/slug';
+import { modulePath } from '@/lib/statement';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db } from './ledger';
+import { snapshot } from './snapshots';
 
 /**
- * Challenges and verifiers: immutable locators with a human name. Nothing here
- * fetches or interprets a repository; the verification service does that,
- * sandboxed (F-003).
+ * Challenges and verifiers: immutable locators with a human name. A new
+ * challenge's repository is snapshotted (`snapshots/`): copied as a git bundle,
+ * never built or run. Only verifiers interpret it, on the runner (F-003).
  */
 
 /** Insert with a slug made from `wanted`, adding a random suffix while it is taken. */
@@ -42,12 +44,26 @@ export interface CreateChallengeInput {
  * Store a challenge, or return the existing one with the same locator: a
  * locator names one immutable statement, so it is one challenge. `created`
  * says which.
+ *
+ * A new one is snapshotted first (F-005, "Snapshots"), so a repository that
+ * can't be copied is refused now, with a reason, instead of making a market no
+ * run can judge. The module's file is kept from the snapshot to show the
+ * statement on the market page.
  */
 export async function createChallenge(
   input: CreateChallengeInput,
   database: Db = getDb(),
 ): Promise<{ challenge: Challenge; created: boolean }> {
-  const { git, module, theorem } = input.locator;
+  // Checked here too, not only by the API: nothing reaches git unchecked.
+  const parsed = ChallengeLocator.safeParse(input.locator);
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      'validation_error',
+      parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+    );
+  }
+  const { git, module, theorem } = parsed.data;
   const existing = async () => {
     const [row] = await database
       .select()
@@ -63,42 +79,41 @@ export async function createChallenge(
     return row;
   };
   const found = await existing();
-  if (found) return sameHashOr409(found, git.sha256, 'challenge');
+  if (found) return { challenge: found, created: false };
 
+  const taken = await snapshot(git, modulePath(module));
   try {
-    const challenge = await withFreeSlug(input.slug ?? slugify(input.title, 'challenge'), !!input.slug, async (slug) => {
-      const [row] = await database
-        .insert(challenges)
-        .values({
-          slug,
-          title: input.title,
-          description: input.description ?? null,
-          repoUrl: git.repoUrl,
-          commit: git.commit,
-          sha256: git.sha256,
-          module,
-          theorem,
-          createdBy: input.createdBy,
-        })
-        .returning();
-      return row;
-    });
+    const challenge = await withFreeSlug(
+      input.slug ?? slugify(input.title, 'challenge'),
+      !!input.slug,
+      async (slug) => {
+        const [row] = await database
+          .insert(challenges)
+          .values({
+            slug,
+            title: input.title,
+            description: input.description ?? null,
+            repoUrl: git.repoUrl,
+            commit: git.commit,
+            sha256: taken.snapshot.sha256,
+            bundleSha256: taken.snapshot.bundleSha256,
+            module,
+            theorem,
+            source: taken.keptFile,
+            createdBy: input.createdBy,
+          })
+          .returning();
+        return row;
+      },
+    );
     events.log('challenge.created', { accountId: input.createdBy });
     return { challenge, created: true };
   } catch (err) {
     // A concurrent create of the same locator won.
     const raced = isUniqueViolation(err) ? await existing() : undefined;
-    if (raced) return sameHashOr409(raced, git.sha256, 'challenge');
+    if (raced) return { challenge: raced, created: false };
     throw err;
   }
-}
-
-/** The same commit claimed with a different content hash is a conflict, never a silent match. */
-function sameHashOr409<T extends { sha256: string }>(row: T, sha256: string, what: string) {
-  if (row.sha256 !== sha256) {
-    throw new ApiError(409, 'locator_conflict', `this ${what} locator is already registered with a different sha256`);
-  }
-  return { challenge: row, created: false } as unknown as { challenge: Challenge; created: boolean };
 }
 
 export interface CreateVerifierInput {

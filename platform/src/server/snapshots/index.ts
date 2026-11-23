@@ -1,0 +1,118 @@
+import { createHash } from 'node:crypto';
+import type { GitRef, Snapshot } from '@/lib/locators';
+import { ApiError } from '../api/errors';
+import { SnapshotError, takeSnapshot, type TakeOptions } from './git';
+import { storeFromSpec, type SnapshotStore } from './store';
+
+export { SnapshotError } from './git';
+
+/**
+ * Snapshots of challenge and submission repositories (F-005, "Snapshots"): taken
+ * when a challenge or a submission is created, stored as git bundles, and referred to
+ * by every job, so runs never depend on the author's repository.
+ *
+ * Configured by `SNAPSHOT_STORE` (`s3://<bucket>` or `dir:<path>`, see `store.ts`).
+ * Without it nothing can be snapshotted, so challenges and submissions are refused
+ * with `snapshots_unavailable`.
+ */
+export interface Snapshotter {
+  /** Snapshots the repository at the commit; `keepFile` is returned for display. */
+  take(ref: GitRef, keepFile?: string): Promise<{ snapshot: Snapshot; keptFile: string | null }>;
+}
+
+/** At most this many snapshots at once; at most this many more wait. */
+const CONCURRENT = 2;
+const WAITING = 16;
+
+export function gitSnapshotter(store: SnapshotStore, options: Omit<TakeOptions, 'keepFile'> = {}): Snapshotter {
+  let running = 0;
+  const queue: Array<() => void> = [];
+  const slot = async () => {
+    if (running < CONCURRENT) {
+      running += 1;
+      return;
+    }
+    if (queue.length >= WAITING) {
+      throw new SnapshotError('snapshots_busy', 'too many snapshots are being taken; try again in a minute');
+    }
+    await new Promise<void>((resolve) => queue.push(resolve));
+  };
+  const release = () => {
+    const next = queue.shift();
+    if (next) next();
+    else running -= 1;
+  };
+  return {
+    async take(ref, keepFile) {
+      await slot();
+      try {
+        const taken = await takeSnapshot(ref, { ...options, keepFile });
+        try {
+          await store.put(taken.snapshot.bundleSha256, taken.bundlePath);
+        } catch (err) {
+          console.error('snapshot upload failed', err);
+          throw new SnapshotError('snapshots_unavailable', 'the snapshot could not be stored; try again later');
+        } finally {
+          await taken.cleanup();
+        }
+        return { snapshot: taken.snapshot, keptFile: taken.keptFile };
+      } finally {
+        release();
+      }
+    },
+  };
+}
+
+/**
+ * Made-up snapshots without fetching anything: hashes derived from the URL and the
+ * commit. For tests and the seed only; a runner can't run them.
+ */
+export function fakeSnapshotter(files: Record<string, string> = {}): Snapshotter {
+  const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+  return {
+    async take(ref, keepFile) {
+      const key = `${ref.repoUrl}@${ref.commit}`;
+      return {
+        snapshot: { commit: ref.commit, sha256: hash(`tree:${key}`), bundleSha256: hash(`bundle:${key}`) },
+        keptFile: keepFile ? (files[keepFile] ?? null) : null,
+      };
+    },
+  };
+}
+
+function unavailable(): Snapshotter {
+  return {
+    take: async () => {
+      throw new SnapshotError('snapshots_unavailable', 'snapshots are not configured on this server (SNAPSHOT_STORE)');
+    },
+  };
+}
+
+/** Takes a snapshot with the current snapshotter; its errors become API errors for the user. */
+export async function snapshot(
+  ref: GitRef,
+  keepFile?: string,
+): Promise<{ snapshot: Snapshot; keptFile: string | null }> {
+  try {
+    return await getSnapshotter().take(ref, keepFile);
+  } catch (err) {
+    if (!(err instanceof SnapshotError)) throw err;
+    const status = err.code === 'snapshots_unavailable' || err.code === 'snapshots_busy' ? 503 : 422;
+    throw new ApiError(status, err.code, err.message);
+  }
+}
+
+let current: Snapshotter | null = null;
+
+export function getSnapshotter(): Snapshotter {
+  if (!current) {
+    const spec = process.env.SNAPSHOT_STORE;
+    current = spec ? gitSnapshotter(storeFromSpec(spec)) : unavailable();
+  }
+  return current;
+}
+
+/** Replaces the snapshotter (tests, the seed). */
+export function setSnapshotter(snapshotter: Snapshotter | null): void {
+  current = snapshotter;
+}

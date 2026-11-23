@@ -29,6 +29,13 @@
       "when": 1795288378418,
       "tag": "0003_home_search_follows",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795439017357,
+      "tag": "0004_snapshots",
+      "breakpoints": true
     }
   ]
 }

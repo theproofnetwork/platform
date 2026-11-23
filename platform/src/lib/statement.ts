@@ -16,7 +16,8 @@ function githubRepo(repoUrl: string): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-function modulePath(module: string): string {
+/** The file of a Lean module in its package, e.g. `Challenges/Collatz.lean`. */
+export function modulePath(module: string): string {
   return `${module.split('.').join('/')}.lean`;
 }
 

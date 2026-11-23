@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
-import { GitCommit, LeanName, SubmissionLocator } from '@/lib/locators';
+import { GitRef, LeanName, SubmissionLocator } from '@/lib/locators';
 import { RUNNER_ERROR_CODES, RunnerLimits, RunView } from '@/lib/runner';
 import { InvalidJobError, parseJob } from '@/server/verification/job';
 import platformJobSchema from '@/server/verification/job.schema.json';
@@ -22,12 +22,12 @@ const validLimits = ajv.compile(runnerSchema('limits'));
 const hex = (char: string, length: number) => char.repeat(length);
 const job = () => ({
   challenge: {
-    git: { repoUrl: 'https://github.com/example/challenge', commit: hex('a', 40), sha256: hex('1', 64) },
+    snapshot: { commit: hex('a', 40), sha256: hex('1', 64), bundleSha256: hex('4', 64) },
     module: 'Challenge',
     theorem: 'Challenge.main',
   },
   submission: {
-    git: { repoUrl: 'https://github.com/example/solution', commit: hex('b', 40), sha256: hex('2', 64) },
+    snapshot: { commit: hex('b', 40), sha256: hex('2', 64), bundleSha256: hex('5', 64) },
     module: 'Solution',
   },
   verifier: {
@@ -77,10 +77,25 @@ describe('F-005-AC8: parseJob', () => {
   type J = ReturnType<typeof job>;
   const invalid: Array<[string, (j: J) => unknown]> = [
     [
-      'an http repository',
+      'an http verifier repository',
+      (j) => ({ ...j, verifier: { ...j.verifier, git: { ...j.verifier.git, repoUrl: 'http://github.com/x/y' } } }),
+    ],
+    [
+      'a snapshot without its bundle hash',
+      (j) => ({ ...j, submission: { ...j.submission, snapshot: { commit: hex('b', 40), sha256: hex('2', 64) } } }),
+    ],
+    [
+      'an empty bundle hash (a challenge from before snapshots)',
+      (j) => ({ ...j, challenge: { ...j.challenge, snapshot: { ...j.challenge.snapshot, bundleSha256: '' } } }),
+    ],
+    [
+      'a repository in place of a snapshot (the old format)',
       (j) => ({
         ...j,
-        submission: { ...j.submission, git: { ...j.submission.git, repoUrl: 'http://github.com/x/y' } },
+        submission: {
+          git: { repoUrl: 'https://github.com/x/y', commit: hex('b', 40), sha256: hex('2', 64) },
+          module: 'S',
+        },
       }),
     ],
     ['an image pinned by tag', (j) => ({ ...j, verifier: { ...j.verifier, image: 'ghcr.io/x/lean:latest' } })],
@@ -93,23 +108,17 @@ describe('F-005-AC8: parseJob', () => {
     ],
     [
       'a short commit id',
-      (j) => ({ ...j, submission: { ...j.submission, git: { ...j.submission.git, commit: 'abc123' } } }),
+      (j) => ({ ...j, submission: { ...j.submission, snapshot: { ...j.submission.snapshot, commit: 'abc123' } } }),
     ],
     [
-      'a repository outside GitHub',
-      (j) => ({
-        ...j,
-        submission: { ...j.submission, git: { ...j.submission.git, repoUrl: 'https://gitlab.com/x/y' } },
-      }),
+      'a verifier repository outside GitHub',
+      (j) => ({ ...j, verifier: { ...j.verifier, git: { ...j.verifier.git, repoUrl: 'https://gitlab.com/x/y' } } }),
     ],
     [
       'a GitHub lookalike host',
       (j) => ({
         ...j,
-        submission: {
-          ...j.submission,
-          git: { ...j.submission.git, repoUrl: 'https://github.com.127.0.0.1.nip.io/x/y' },
-        },
+        verifier: { ...j.verifier, git: { ...j.verifier.git, repoUrl: 'https://github.com.127.0.0.1.nip.io/x/y' } },
       }),
     ],
     [
@@ -133,7 +142,7 @@ describe('F-005-AC8: parseJob', () => {
  * sees the error when they submit, not as `invalid_job` from the runner later.
  */
 describe('F-005-AC8: locators refuse what the runner would', () => {
-  const git = { repoUrl: 'https://github.com/example/solution', commit: hex('b', 40), sha256: hex('2', 64) };
+  const git = { repoUrl: 'https://github.com/example/solution', commit: hex('b', 40) };
 
   it.each([
     'https://gitlab.com/example/solution',
@@ -141,13 +150,17 @@ describe('F-005-AC8: locators refuse what the runner would', () => {
     'https://github.com:8443/example/solution',
     'http://github.com/example/solution',
   ])('refuses the repository %s', (repoUrl) => {
-    const parsed = GitCommit.safeParse({ ...git, repoUrl });
+    const parsed = GitRef.safeParse({ ...git, repoUrl });
     expect(parsed.success).toBe(false);
   });
 
+  it('refuses a hash from the user: the platform computes it from its snapshot', () => {
+    expect(GitRef.safeParse({ ...git, sha256: hex('2', 64) }).success).toBe(false);
+  });
+
   it('accepts a GitHub repository, with or without :443', () => {
-    expect(GitCommit.safeParse(git).success).toBe(true);
-    expect(GitCommit.safeParse({ ...git, repoUrl: 'https://github.com:443/example/solution' }).success).toBe(true);
+    expect(GitRef.safeParse(git).success).toBe(true);
+    expect(GitRef.safeParse({ ...git, repoUrl: 'https://github.com:443/example/solution' }).success).toBe(true);
   });
 
   it.each(['Solution.ma\u0456n', 'Lösung', 'α'])('refuses the non-ASCII Lean name %s', (name) => {

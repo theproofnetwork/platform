@@ -8,12 +8,12 @@ import { HttpRunnerClient, RunnerRefusedError, RunnerUnavailableError } from '@/
 const hex = (char: string, length: number) => char.repeat(length);
 const runnerJob = (): Job => ({
   challenge: {
-    git: { repoUrl: 'https://github.com/example/c', commit: hex('a', 40), sha256: hex('1', 64) },
+    snapshot: { commit: hex('a', 40), sha256: hex('1', 64), bundleSha256: hex('4', 64) },
     module: 'C',
     theorem: 'C.main',
   },
   submission: {
-    git: { repoUrl: 'https://github.com/example/s', commit: hex('b', 40), sha256: hex('2', 64) },
+    snapshot: { commit: hex('b', 40), sha256: hex('2', 64), bundleSha256: hex('5', 64) },
     module: 'S',
   },
   verifier: {

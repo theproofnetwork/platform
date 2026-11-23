@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # F-005 against a real runner: builds the test verifier (verifiers/fake) and
 # the runner, starts the runner locally with RUNNER_PROVIDER=docker on a
-# throwaway SQLite file, and runs tests/integration/verification-runner.test.ts.
+# throwaway SQLite file and a snapshot folder the tests write their snapshots
+# into, and runs tests/integration/verification-runner.test.ts.
 #
 #   npm run test:runner
 #
@@ -29,7 +30,8 @@ echo "building the runner…"
 (cd "$repo/runner" && cargo build -q)
 
 echo "starting the runner on 127.0.0.1:$port…"
-RUNNER_API_KEY="$key" RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 \
+mkdir -p "$work/snapshots"
+RUNNER_API_KEY="$key" RUNNER_PROVIDER=docker RUNNER_ALLOW_UNISOLATED=1 RUNNER_SNAPSHOTS="dir:$work/snapshots" \
   RUNNER_ADDR="127.0.0.1:$port" RUNNER_DATABASE="sqlite://$work/runner.db?mode=rwc" \
   "$repo/runner/target/debug/proofexchange-runner" >"$work/runner.log" 2>&1 &
 runner_pid=$!
@@ -44,5 +46,5 @@ for _ in $(seq 1 50); do
 done
 
 cd "$platform"
-RUNNER_URL="http://127.0.0.1:$port" RUNNER_API_KEY="$key" RUNNER_TEST_IMAGE="$image" \
+RUNNER_URL="http://127.0.0.1:$port" RUNNER_API_KEY="$key" RUNNER_TEST_IMAGE="$image" RUNNER_TEST_SNAPSHOTS="$work/snapshots" \
   npx vitest run tests/integration/verification-runner.test.ts "$@"

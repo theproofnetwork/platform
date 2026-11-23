@@ -95,9 +95,9 @@ export const agentCodes = pgTable('agent_codes', {
 
 /**
  * The columns of a git commit (specs/platform.md, "Core concepts"): a public
- * repository URL, a full commit id, and a sha256 over the commit's content,
- * fixed when the locator was created. The runner checks the content against
- * the hash before every run (F-003, "Before running").
+ * repository URL, a full commit id, and a sha256 over the commit's content. For
+ * challenges and submissions the platform computes it when it takes the snapshot
+ * (the tree digest); the verifier recomputes it from the snapshot on every run.
  */
 const gitCommit = () => ({
   repoUrl: text('repo_url').notNull(),
@@ -119,6 +119,12 @@ export const challenges = pgTable(
     /** Markdown with TeX math. Never decides anything. */
     description: text('description'),
     ...gitCommit(),
+    /**
+     * The snapshot of the repository at the commit (`server/snapshots/`): `sha256` above is
+     * its tree digest, this the sha256 of the bundle, its name in the snapshot store. Null
+     * for challenges from before snapshots; those can't be run.
+     */
+    bundleSha256: text('bundle_sha256'),
     module: text('module').notNull(),
     theorem: text('theorem').notNull(),
     /**
@@ -393,6 +399,8 @@ export const submissions = pgTable(
       .notNull()
       .references(() => accounts.id),
     ...gitCommit(),
+    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
+    bundleSha256: text('bundle_sha256'),
     module: text('module').notNull(),
     status: submissionStatus('status').notNull().default('queued'),
     /** A stable reason code from the verifier or runner, such as `disallowed_axiom`. */

@@ -4,17 +4,28 @@
  * verifier `verifiers/fake`, whose `check` is chosen by the submission's
  * module name (`Pass`, `Reject`, `Crash`, `Tampered`, …).
  *
+ * Challenges and submissions are snapshotted for real (`server/snapshots/`) from
+ * local repositories standing in for GitHub, into a folder the runner reads
+ * (`RUNNER_SNAPSHOTS=dir:<folder>`).
+ *
  * Skipped unless a runner is configured. `npm run test:runner` builds the
  * verifier image, starts a local runner and runs this file; or by hand:
  *
- *   RUNNER_URL=http://127.0.0.1:8090 RUNNER_API_KEY=<key> \
+ *   RUNNER_URL=http://127.0.0.1:8090 RUNNER_API_KEY=<key> RUNNER_TEST_SNAPSHOTS=<the runner's dir: folder> \
  *   RUNNER_TEST_IMAGE=sha256:<local image id> npx vitest run tests/integration/verification-runner.test.ts
  */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { challenges, markets, submissions, verifiers } from '@/db/schema';
-import type { SubmissionLocator } from '@/lib/locators';
+import type { GitRef, SubmissionLocator } from '@/lib/locators';
+import { createChallenge } from '@/server/challenges';
 import { createMarket } from '@/server/engine';
+import { getSnapshotter, gitSnapshotter, setSnapshotter, type Snapshotter } from '@/server/snapshots';
+import { dirStore } from '@/server/snapshots/store';
 import { createSubmission } from '@/server/submissions';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { Budget } from '@/server/verification/budget';
@@ -22,12 +33,13 @@ import { jobOf } from '@/server/verification/job';
 import { HttpRunnerClient, RunnerRefusedError } from '@/server/verification/runner-client';
 import { Verification } from '@/server/verification/service';
 import { findEvidence } from '@/server/views';
-import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
+import { closePool, db, makeTrader, makeVerifier, resetDatabase } from './helpers';
 
 const RUNNER_URL = process.env.RUNNER_URL;
 const RUNNER_API_KEY = process.env.RUNNER_API_KEY;
 const IMAGE = process.env.RUNNER_TEST_IMAGE;
-const configured = Boolean(RUNNER_URL && RUNNER_API_KEY && IMAGE);
+const SNAPSHOTS = process.env.RUNNER_TEST_SNAPSHOTS;
+const configured = Boolean(RUNNER_URL && RUNNER_API_KEY && IMAGE && SNAPSHOTS);
 
 /** How long one submission may take to reach a verdict (both runs of a pass). */
 const VERDICT_TIMEOUT_MS = 120_000;
@@ -35,7 +47,6 @@ const FINAL = new Set(['passed', 'rejected', 'couldnt_finish', 'stalled']);
 
 let marketId: string;
 let accountId: string;
-let commit = 0;
 
 function runner(apiKey = RUNNER_API_KEY!) {
   return new HttpRunnerClient({ baseUrl: RUNNER_URL!, apiKey });
@@ -48,17 +59,80 @@ function setup() {
   return { alarms, verification };
 }
 
-/** A fresh commit each time, so no stored verdict is reused across tests. */
-function locator(module: string): SubmissionLocator {
-  commit++;
+// -- repositories standing in for GitHub ----------------------------------------
+
+let work: string;
+/** `https://github.com/example/<name>` → a local repository. */
+const local = new Map<string, string>();
+const gitEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+};
+const git = (dir: string, ...args: string[]) =>
+  execFileSync('git', ['-C', dir, ...args], { env: gitEnv })
+    .toString()
+    .trim();
+
+/** A repository with one file; returns its GitHub-looking URL. */
+function makeRepo(name: string, file: string, content: string): string {
+  const dir = path.join(work, name);
+  mkdirSync(dir, { recursive: true });
+  git(dir, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(dir, file), content);
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'first');
+  const url = `https://github.com/example/${name}`;
+  local.set(url, dir);
+  return url;
+}
+
+/** A new commit in a repository, so no stored verdict is reused across tests. */
+function newCommit(url: string): string {
+  const dir = local.get(url)!;
+  git(dir, 'commit', '-q', '--allow-empty', '-m', `commit ${crypto.randomUUID()}`);
+  return git(dir, 'rev-parse', 'HEAD');
+}
+
+/** The real snapshotter, reading the local repository for a GitHub URL. */
+function localSnapshotter(): Snapshotter {
+  const inner = gitSnapshotter(dirStore(SNAPSHOTS!), { allowLocal: true });
   return {
-    git: {
-      repoUrl: 'https://github.com/example/solution',
-      commit: `${Date.now().toString(16)}${String(commit).padStart(8, '0')}`.padStart(40, '0'),
-      sha256: '2'.repeat(64),
+    take: (ref: GitRef, keepFile?: string) => {
+      const dir = local.get(ref.repoUrl);
+      if (!dir) throw new Error(`no local repository for ${ref.repoUrl}`);
+      return inner.take({ ...ref, repoUrl: `file://${dir}` }, keepFile);
     },
-    module,
   };
+}
+
+let solutionUrl: string;
+let challengeUrl: string;
+
+function locator(module: string, repoUrl = solutionUrl): SubmissionLocator {
+  return { git: { repoUrl, commit: newCommit(repoUrl) }, module };
+}
+
+/** A market on a challenge snapshotted from `repoUrl`. */
+async function makeMarket(repoUrl: string, verifierId: string) {
+  const creator = await makeTrader(`creator-${crypto.randomUUID().slice(0, 8)}`);
+  const { challenge } = await createChallenge({
+    title: 'Collatz',
+    locator: { git: { repoUrl, commit: newCommit(repoUrl) }, module: 'Challenge', theorem: 'Challenge.main' },
+    createdBy: creator.id,
+  });
+  return (
+    await createMarket({
+      challengeId: challenge.id,
+      verifierId,
+      creatorId: creator.id,
+      dueAt: new Date(Date.now() + 30 * 86_400_000),
+    })
+  ).marketId;
 }
 
 async function row(id: string) {
@@ -83,25 +157,32 @@ async function submit(module: string) {
 }
 
 describe.skipIf(!configured)('F-005 against a real runner (docker, verifiers/fake)', () => {
-  beforeEach(async () => {
-    await resetDatabase();
-    const challenge = await makeChallenge('collatz');
-    const verifier = await makeVerifier();
-    // The locally built test verifier, by image id: the runner runs exactly this.
-    await db.update(verifiers).set({ image: IMAGE! }).where(eq(verifiers.id, verifier.id));
-    const creator = await makeTrader('creator');
-    accountId = (await makeTrader('prover')).id;
-    marketId = (
-      await createMarket({
-        challengeId: challenge.id,
-        verifierId: verifier.id,
-        creatorId: creator.id,
-        dueAt: new Date(Date.now() + 30 * 86_400_000),
-      })
-    ).marketId;
+  let previous: Snapshotter;
+  let verifierId: string;
+
+  beforeAll(() => {
+    work = mkdtempSync(path.join(tmpdir(), 'runner-test-repos-'));
+    challengeUrl = makeRepo('challenge', 'Challenge.lean', 'theorem Challenge.main : True := sorry\n');
+    solutionUrl = makeRepo('solution', 'Solution.lean', 'theorem Challenge.main : True := trivial\n');
+    previous = getSnapshotter();
+    setSnapshotter(localSnapshotter());
   });
 
-  afterAll(closePool);
+  beforeEach(async () => {
+    await resetDatabase();
+    const verifier = await makeVerifier();
+    verifierId = verifier.id;
+    // The locally built test verifier, by image id: the runner runs exactly this.
+    await db.update(verifiers).set({ image: IMAGE! }).where(eq(verifiers.id, verifier.id));
+    accountId = (await makeTrader('prover')).id;
+    marketId = await makeMarket(challengeUrl, verifierId);
+  });
+
+  afterAll(async () => {
+    setSnapshotter(previous);
+    rmSync(work, { recursive: true, force: true });
+    await closePool();
+  });
 
   it('reads the limits from the runner rather than assuming them', async () => {
     const limits = await runner().limits();
@@ -151,7 +232,8 @@ describe.skipIf(!configured)('F-005 against a real runner (docker, verifiers/fak
     const [verifier] = await db.select().from(verifiers);
     const [challenge] = await db.select().from(challenges);
     const sub = locator('Reject');
-    const job = jobOf({ ...sub.git, module: sub.module }, challenge, verifier);
+    const { snapshot } = await getSnapshotter().take(sub.git);
+    const job = jobOf({ ...snapshot, module: sub.module }, challenge, verifier);
     const key = `test-${crypto.randomUUID()}`;
     const first = await runner().startRun(job, key);
     const again = await runner().startRun(job, key);
@@ -162,6 +244,27 @@ describe.skipIf(!configured)('F-005 against a real runner (docker, verifiers/fak
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(RunnerRefusedError);
     expect((error as RunnerRefusedError).code).toBe('idempotency_key_mismatch');
+  });
+
+  it('F-005-AC9 a submission runs from the snapshots after both repositories are deleted', async () => {
+    const h = setup();
+    const gone = makeRepo('deleted-challenge', 'Challenge.lean', 'theorem Challenge.main : True := sorry\n');
+    const goneSolution = makeRepo('deleted-solution', 'Solution.lean', 'theorem Challenge.main : True := trivial\n');
+    marketId = await makeMarket(gone, verifierId);
+    const s = (await createSubmission({ marketId, accountId, locator: locator('Pass', goneSolution) })).submission;
+    rmSync(local.get(gone)!, { recursive: true, force: true });
+    rmSync(local.get(goneSolution)!, { recursive: true, force: true });
+
+    const done = await settle(h.verification, s.id);
+    // Passed means two runs, on two machines, from the same snapshots.
+    expect(done).toMatchObject({ status: 'passed', attempts: 2 });
+    const evidence = await findEvidence(s.id);
+    expect(evidence?.job.submission.snapshot).toEqual({
+      commit: s.commit,
+      sha256: s.sha256,
+      bundleSha256: s.bundleSha256,
+    });
+    expect(h.alarms.raised).toEqual([]);
   });
 
   it('a wrong key is refused as unauthorized, never retried', async () => {

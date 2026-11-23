@@ -68,17 +68,19 @@ function page<T extends { createdAt: Date; id: string }, U>(rows: T[], limit: nu
 // challenges and verifiers
 // ---------------------------------------------------------------------------
 
+/** The snapshot a challenge or submission was taken as; null for one from before snapshots. */
+function snapshotOf(r: { commit: string; sha256: string; bundleSha256: string | null }) {
+  return r.bundleSha256 ? { commit: r.commit, sha256: r.sha256, bundleSha256: r.bundleSha256 } : null;
+}
+
 export function presentChallenge(c: Challenge) {
   return {
     id: c.id,
     slug: c.slug,
     title: c.title,
     description: c.description,
-    locator: {
-      git: { repoUrl: c.repoUrl, commit: c.commit, sha256: c.sha256 },
-      module: c.module,
-      theorem: c.theorem,
-    },
+    locator: { git: { repoUrl: c.repoUrl, commit: c.commit }, module: c.module, theorem: c.theorem },
+    snapshot: snapshotOf(c),
     sourceUrl: sourceUrl(c, c.module),
     createdAt: c.createdAt,
   };
@@ -530,7 +532,8 @@ export function presentSubmission(s: Submission, handle: string) {
     challengeId: s.challengeId,
     verifierId: s.verifierId,
     submitter: handle,
-    locator: { git: { repoUrl: s.repoUrl, commit: s.commit, sha256: s.sha256 }, module: s.module },
+    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, module: s.module },
+    snapshot: snapshotOf(s),
     sourceUrl: sourceUrl(s, s.module),
     status: s.status,
     reason: s.reason,

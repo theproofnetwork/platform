@@ -34,6 +34,7 @@ import { postComment } from '@/server/comments';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
+import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { MemoryAlarms } from '@/server/verification/alarms';
@@ -254,7 +255,6 @@ async function seedChallenges(creators: Account[]) {
           git: {
             repoUrl: seed.git?.repoUrl ?? 'https://github.com/theproofnetwork/challenges',
             commit: seed.git?.commit ?? sha1(`challenge:${seed.slug}`),
-            sha256: sha256(`challenge:${seed.slug}`),
           },
           module: seed.module,
           theorem: seed.theorem,
@@ -402,7 +402,6 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     git: {
       repoUrl: `https://github.com/${who}/proofs`,
       commit: sha1(`submission:${who}:${n}`),
-      sha256: sha256(`submission:${who}:${n}`),
     },
     module: 'Proofs.Main',
   });
@@ -423,7 +422,9 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
     outcomesByCommit.set(locator.git.commit, outcome);
   }
-  const runner = new FakeRunner((_i, job) => outcomesByCommit.get(job.submission.git.commit) ?? 'infrastructure_error');
+  const runner = new FakeRunner(
+    (_i, job) => outcomesByCommit.get(job.submission.snapshot.commit) ?? 'infrastructure_error',
+  );
   const verification = new Verification({ db, runner, budget: new Budget(db, 100_000), alarms: new MemoryAlarms() });
   for (let i = 0; i < 30; i++) {
     const { ended, sent } = await verification.tick();
@@ -500,7 +501,6 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
       git: {
         repoUrl: `https://github.com/${by.handle}/proofs`,
         commit: sha1(`submission:${by.handle}:${n}`),
-        sha256: sha256(`submission:${by.handle}:${n}`),
       },
       module: 'Proofs.Main',
     };
@@ -542,6 +542,8 @@ async function main() {
   const [existing] = await db.select({ n: sql<number>`count(*)::int` }).from(accounts);
   if (existing.n > 0) throw new Error('the database already has accounts: run with --reset to wipe it first');
 
+  // Fake data: made-up snapshots, nothing is fetched (the fake runner decides every run).
+  setSnapshotter(fakeSnapshotter());
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
   const verifier = await seedVerifier(dev.admin);

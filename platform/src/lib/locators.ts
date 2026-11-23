@@ -21,38 +21,68 @@ const GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  */
 const LEAN_NAME = /^[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*$/;
 /**
- * The runner's machines can reach only GitHub's git ranges, so a repository
- * anywhere else could never be fetched.
+ * Repositories are snapshotted from GitHub only, over https (`server/snapshots/`):
+ * one host whose behaviour we know, and never `file:`, `ssh:` or a local path.
  */
 const GITHUB_REPO = /^https:\/\/github\.com(?::443)?\/[A-Za-z0-9._~%/-]+$/;
 
+const RepoUrl = z
+  .url()
+  .max(500)
+  .regex(GITHUB_REPO, 'a public GitHub repository, such as https://github.com/owner/repo')
+  .meta({
+    description: 'A public GitHub repository, over https. Other hosts are not accepted.',
+    example: 'https://github.com/example/challenges',
+  });
+const CommitId = z
+  .string()
+  .regex(GIT_OBJECT_ID, 'a full git commit id')
+  .meta({ description: 'A full commit id (40 or 64 hex characters).' });
+const Sha256 = z.string().regex(SHA256_HEX, 'a sha256 hex digest');
+
+/**
+ * A repository at a commit, as a user names it. The platform snapshots it
+ * (`server/snapshots/`) and computes the hashes itself; users never send one.
+ */
+export const GitRef = z.object({ repoUrl: RepoUrl, commit: CommitId }).strict().meta({ id: 'GitRef' });
+export type GitRef = z.infer<typeof GitRef>;
+
+/** A verifier's repository at a commit, with the sha256 over its content (the runner's `GitCommit`). */
 export const GitCommit = z
   .object({
-    repoUrl: z
-      .url()
-      .max(500)
-      .regex(GITHUB_REPO, 'a public GitHub repository, such as https://github.com/owner/repo')
-      .meta({
-        description: 'A public GitHub repository, over https. Other hosts are not accepted.',
-        example: 'https://github.com/example/challenges',
-      }),
-    commit: z
-      .string()
-      .regex(GIT_OBJECT_ID, 'a full git commit id')
-      .meta({ description: 'A full commit id (40 or 64 hex characters).' }),
-    sha256: z.string().regex(SHA256_HEX, 'a sha256 hex digest').meta({
-      description: 'sha256 over the commit’s content. The runner refuses to run if the content no longer matches.',
-    }),
+    repoUrl: RepoUrl,
+    commit: CommitId,
+    sha256: Sha256.meta({ description: 'sha256 over the commit’s content.' }),
   })
   .strict()
   .meta({ id: 'GitCommit' });
 export type GitCommit = z.infer<typeof GitCommit>;
 
+/**
+ * A repository the platform stored as a git bundle in its snapshot store when
+ * the challenge or the submission was created (the runner's `Snapshot`), so no
+ * run depends on the author's repository still existing (F-005-AC9).
+ */
+export const Snapshot = z
+  .object({
+    commit: CommitId,
+    sha256: Sha256.meta({
+      description: 'The commit’s tree digest (`verifiers/lean/scripts/tree-digest.sh`); the verifier recomputes it.',
+    }),
+    bundleSha256: Sha256.meta({
+      description: 'sha256 over the bundle file: its name in the snapshot store (`snapshots/<bundleSha256>.bundle`).',
+    }),
+  })
+  .strict()
+  .meta({ id: 'Snapshot' });
+export type Snapshot = z.infer<typeof Snapshot>;
+
 export const LeanName = z.string().min(1).max(200).regex(LEAN_NAME, 'a Lean name');
 
+/** A challenge as a user names it: a Lean package at a commit, the module and the theorem. */
 export const ChallengeLocator = z
   .object({
-    git: GitCommit,
+    git: GitRef,
     module: LeanName.meta({ example: 'Challenges.Collatz' }),
     theorem: LeanName.meta({ example: 'collatz' }),
   })
@@ -60,11 +90,20 @@ export const ChallengeLocator = z
   .meta({ id: 'ChallengeLocator' });
 export type ChallengeLocator = z.infer<typeof ChallengeLocator>;
 
+/** A submission as a user names it: a Lean package at a commit and the module with the proof. */
 export const SubmissionLocator = z
-  .object({ git: GitCommit, module: LeanName.meta({ example: 'Solution' }) })
+  .object({ git: GitRef, module: LeanName.meta({ example: 'Solution' }) })
   .strict()
   .meta({ id: 'SubmissionLocator' });
 export type SubmissionLocator = z.infer<typeof SubmissionLocator>;
+
+/** The challenge in a job: its snapshot in place of the repository (the runner's `ChallengeLocator`). */
+export const JobChallenge = z
+  .object({ snapshot: Snapshot, module: LeanName, theorem: LeanName })
+  .strict()
+  .meta({ id: 'JobChallenge' });
+/** The submission in a job (the runner's `SubmissionLocator`). */
+export const JobSubmission = z.object({ snapshot: Snapshot, module: LeanName }).strict().meta({ id: 'JobSubmission' });
 
 /** A container image reference pinned by digest, never by tag. */
 export const PinnedImage = z
@@ -93,7 +132,7 @@ export type VerifierLocator = z.infer<typeof VerifierLocator>;
 
 /** What the platform sends to the runner's `POST /v1/runs`: exactly the runner's `Job`. */
 export const Job = z
-  .object({ challenge: ChallengeLocator, submission: SubmissionLocator, verifier: VerifierLocator })
+  .object({ challenge: JobChallenge, submission: JobSubmission, verifier: VerifierLocator })
   .strict()
   .meta({ id: 'Job' });
 export type Job = z.infer<typeof Job>;
