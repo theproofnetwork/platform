@@ -75,15 +75,19 @@ Same rules for `RUNNER_ID` as the smoke test.
 
 The runner is one process with a SQLite file. Production uses `RUNNER_PROVIDER=aws`: each run gets its own EC2 machine, so the runner's own host needs no Docker and runs no verifier code.
 
-There's no container image for the runner yet (no `Dockerfile`). Build the binary and run it as a service; the host needs `ssh`, `ssh-keygen` and `curl` (the AWS adapter shells out to them):
+In production the runner is the `runner` service of the platform's compose project on ben-docker-1 (`platform/docker-compose.prod.yml`, profile `verification`), built from [`Dockerfile`](Dockerfile). Its API is reachable only on that project's network, as `http://runner:8090`; nothing publishes it. The image holds only the binary, `ssh` and `curl`: it needs no Docker socket, since verifiers run on the EC2 machines.
+
+Once, on the host (in `~/projects/proofexchange`):
 
 ```sh
-cd runner && cargo build --release        # target/release/proofexchange-runner
-# e.g. as a systemd service with EnvironmentFile=/etc/proofexchange/runner.env and
-# RUNNER_DATABASE=sqlite:///var/lib/runner/runs.db, RUNNER_ADDR=127.0.0.1:8090
+cp /dev/null runner/.env.production && chmod 600 runner/.env.production   # then fill it, see below
+cd platform && docker compose -f docker-compose.prod.yml --env-file .env.production \
+  --profile verification up -d --build runner verification
 ```
 
-`runner.env` lives on the host (mode 600), never in the repository:
+After that, `platform/scripts/deploy.sh` rebuilds and restarts both on every deploy. Without Docker, build the binary and run it as a service (`cargo build --release`; the host needs `ssh`, `ssh-keygen` and `curl`).
+
+`runner/.env.production` (mode 600, never in the repository):
 
 | Variable | |
 |---|---|

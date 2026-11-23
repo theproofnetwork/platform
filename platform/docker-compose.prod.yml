@@ -14,8 +14,9 @@
 # origin/main. The GitHub workflow .github/workflows/deploy.yml calls it.
 #
 # Migrations are their own step, never run at app start (src/db/migrate.ts).
-# The verification worker (F-005) is the `verification` profile; the runner
-# (../runner, Rust) is deployed on its own.
+# The verification worker (F-005) and the runner (F-003, ../runner) are the
+# `verification` profile. Turn both on once (afterwards deploy.sh keeps them current):
+#   docker compose -f docker-compose.prod.yml --env-file .env.production --profile verification up -d --build runner verification
 
 name: proofexchange
 
@@ -124,8 +125,25 @@ services:
       postgres:
         condition: service_healthy
 
+  # F-003: the runner. Each run gets its own throwaway EC2 machine, so this
+  # container needs no Docker socket and runs no verifier code. Its API is reachable
+  # only on this project's default network, as http://runner:8090, never published.
+  # Configuration and AWS credentials in ../runner/.env.production (runner/README.md,
+  # "Deploying"); the run state on the runnerdata volume.
+  runner:
+    build:
+      context: ../runner
+    image: proofexchange-runner:${GIT_COMMIT:-latest}
+    profiles: [verification]
+    restart: unless-stopped
+    logging: *logging
+    env_file: ../runner/.env.production
+    volumes:
+      - runnerdata:/var/lib/runner
+
 volumes:
   pgdata:
+  runnerdata:
 
 networks:
   web:
