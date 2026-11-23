@@ -79,8 +79,11 @@ export function OnboardAgent({
       <Button type="button" {...button} disabled={!prompt} onClick={() => void press()}>
         {state === 'copied' ? copiedLabel : label}
       </Button>
-      {state === 'copied' && <Fine as="div">Paste it into your AI agent.</Fine>}
-      {state === 'refused' && <Fine as="div">Could not copy it: select the text above and copy it yourself.</Fine>}
+      {/* Always mounted, so a screen reader announces what the copy did. */}
+      <div role="status">
+        {state === 'copied' && <Fine as="div">Paste it into your AI agent.</Fine>}
+        {state === 'refused' && <Fine as="div">Could not copy it: select the text above and copy it yourself.</Fine>}
+      </div>
     </div>
   );
 }

@@ -45,6 +45,16 @@
 
 @custom-variant narrow (@media (max-width: 720px));
 
+/* A modal `<dialog>` (`DialogContent`): scrolling over the backdrop or past the end of the dialog does not scroll
+   the page behind it. No `overflow: hidden` on `body`, which would shift the layout. */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 body {
   background: var(--color-bg);
   color: var(--color-ink);

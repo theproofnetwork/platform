@@ -190,7 +190,7 @@ export function GettingStarted({
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [agentOnly, setAgentOnly] = useState(agentOnlyInitially);
-  const content = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDialogElement>(null);
   const narrow = useNarrow();
   const example = exampleOf(market);
   const allSteps = steps(example, microToUnits(BigInt(startingBalanceMicro)).toLocaleString('en'), signedIn);

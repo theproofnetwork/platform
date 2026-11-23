@@ -107,7 +107,7 @@ export function PriceChart({
   const hoverMs = hoverK === null || frac === null ? null : linear ? t0 + frac * (t1 - t0) : times[hoverK];
   const at = hoverK === null ? null : points[hoverK];
   // Best first in the readout, the way the outcomes are listed.
-  const readout = [...lines].reverse();
+  const readout = lines.toReversed();
   const faded = (i: number) => focus !== null && focus !== i;
 
   return (

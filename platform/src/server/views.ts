@@ -151,7 +151,7 @@ function presentMarket(
   rows: Outcome[],
   solution: { submissionId: string; handle: string } | null,
 ) {
-  const sorted = [...rows].sort((a, b) => a.ordinal - b.ordinal);
+  const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
   const ps = prices(
     sorted.map((r) => microToFloat(r.sharesMicro)),
     m.b,
