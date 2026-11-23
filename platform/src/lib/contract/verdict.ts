@@ -1,4 +1,5 @@
-import { upstream, type Entrypoint, type StepReport } from './index';
+import { upstream, type Step, type StepReport } from './index';
+import type { Plan, PlannedStep } from './expand';
 
 export type Verdict = { verdict: 'passed' | 'rejected' | 'couldnt_finish'; reason: string; message: string };
 
@@ -13,10 +14,11 @@ export type Verdict = { verdict: 'passed' | 'rejected' | 'couldnt_finish'; reaso
  *
  * The reports must make sense (`problem`); each group's are checked when they arrive.
  */
-export function decide(entry: Entrypoint, reports: StepReport[]): Verdict {
+export function decide(entry: Plan, reports: StepReport[]): Verdict {
   const couldnt = (reason: string, message: string): Verdict => ({ verdict: 'couldnt_finish', reason, message });
   const rejected = rejection(entry, reports);
   if (rejected) return rejected;
+  if (entry.error) return couldnt(entry.error.reason, entry.error.message);
   const by = byStep(reports);
   for (const step of entry.steps) {
     const r = by.get(step.name);
@@ -39,7 +41,7 @@ export function decide(entry: Entrypoint, reports: StepReport[]): Verdict {
  * 126 and up also mean it couldn't start or was killed. It decides a run, so
  * the rest of it needn't go on.
  */
-export function rejection(entry: Entrypoint, reports: StepReport[]): Verdict | null {
+export function rejection(entry: Plan, reports: StepReport[]): Verdict | null {
   const by = byStep(reports);
   for (const step of entry.steps) {
     const r = by.get(step.name);
@@ -57,7 +59,7 @@ export function rejection(entry: Entrypoint, reports: StepReport[]): Verdict | n
  * Why a group's reports can't be used, given those of the groups before it.
  * That is our failure, or a hostile node's, so the group is run again.
  */
-export function problem(entry: Entrypoint, group: string, earlier: StepReport[], reports: StepReport[]): string | null {
+export function problem(entry: Plan, group: string, earlier: StepReport[], reports: StepReport[]): string | null {
   const steps = entry.steps.filter((s) => s.group === group);
   const seen = new Set<string>();
   for (const r of reports) {
@@ -70,7 +72,7 @@ export function problem(entry: Entrypoint, group: string, earlier: StepReport[],
   // A report with a hole in it isn't one we can judge; an early end has a reason in it.
   for (const step of steps) {
     const r = by.get(step.name);
-    const ready = fed(step.inputs, by);
+    const ready = canRun(step, by);
     if (r && !ready) return `step "${step.name}" ran without its inputs`;
     if (!r && ready) return `step "${step.name}" could have run but wasn't reported`;
     if (r && !withinLimits(step.outputs, r)) return `step "${step.name}" has outputs it may not have`;
@@ -80,7 +82,7 @@ export function problem(entry: Entrypoint, group: string, earlier: StepReport[],
 
 /** The groups that can start now. A group none of whose steps has its inputs counts as finished. */
 export function nextGroups(
-  entry: Entrypoint,
+  entry: Plan,
   reports: StepReport[],
   finished: Iterable<string>,
   started: Iterable<string>,
@@ -95,10 +97,10 @@ export function nextGroups(
       if (over.has(group) || begun.has(group) || ready.has(group)) continue;
       if ([...upstream(entry, group)].some((u) => !over.has(u))) continue;
       const own = new Set(entry.steps.filter((s) => s.group === group).map((s) => s.name));
-      const canRun = entry.steps.some(
-        (s) => s.group === group && s.inputs.every((ref) => !own.has(ref.split('.')[0])) && fed(s.inputs, by),
+      const some = entry.steps.some(
+        (s) => s.group === group && s.inputs.every((ref) => !own.has(ref.split('.')[0])) && canRun(s, by),
       );
-      if (canRun) ready.add(group);
+      if (some) ready.add(group);
       else over.add(group);
     }
   }
@@ -107,6 +109,11 @@ export function nextGroups(
 
 function byStep(reports: StepReport[]): Map<string, StepReport> {
   return new Map(reports.map((r) => [r.step, r]));
+}
+
+/** A fan-out that isn't expanded yet can't run. */
+function canRun(step: PlannedStep, by: Map<string, StepReport>): boolean {
+  return !step.forEach && fed(step.inputs, by);
 }
 
 /** Whether each of these references is there: the job's own, or an output of a step that ended well. */
@@ -122,10 +129,12 @@ function endedWell(r: StepReport): boolean {
   return r.end.kind === 'exited' && r.end.code === 0;
 }
 
-function withinLimits(allowed: Entrypoint['steps'][number]['outputs'], r: StepReport): boolean {
+function withinLimits(allowed: Step['outputs'], r: StepReport): boolean {
   const names = new Set(r.outputs.map((o) => o.name));
   return (
     names.size === r.outputs.length &&
-    r.outputs.every((o) => allowed.some((a) => a.name === o.name && o.bytes <= a.maxBytes))
+    r.outputs.every((o) =>
+      allowed.some((a) => a.name === o.name && o.bytes <= a.maxBytes && a.json === (o.value !== undefined)),
+    )
   );
 }

@@ -2,8 +2,9 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { jobs, nodes, runs, type Run } from '@/db/verify-schema';
-import { Report, Upload, type Entrypoint, type Lease, type Resources, type StepReport } from '@/lib/contract';
-import { failed, heartbeat, lease, report, type QueueOptions } from '@/server/compute/queue';
+import { Report, Upload, type Lease, type Resources, type StepReport } from '@/lib/contract';
+import type { Plan } from '@/lib/contract/expand';
+import { failed, heartbeat, lease, planOf, report, reportsOf, type QueueOptions } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { presign, type StoreCredentials } from './presign';
 
@@ -68,7 +69,7 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const leased = await lease(deps.db, node.id, { ...deps.queue, now });
   if (!leased) return new Response(null, { status: 204 });
   const { job, run, reports } = leased;
-  const entry = entryOf(run);
+  const entry = planOf(run, reports);
   const steps = entry.steps.filter((s) => s.group === job.group);
   const own = new Set(steps.map((s) => s.name));
   const inputs: Lease['inputs'] = {};
@@ -83,16 +84,12 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
     token: leaseToken(deps.secret, job.id, job.leaseNo),
     paidForMs: job.paidUntil.getTime() - now.getTime(),
     resources: job.resources,
-    steps,
+    steps: steps.map(({ forEach: _, ...s }) => s as Lease['steps'][number]),
     params: run.payload.params,
     inputs,
     keep: kept(entry, job.group),
   };
   return json(body);
-}
-
-function entryOf(run: Run): Entrypoint {
-  return run.payload.manifest.entrypoints[run.entrypoint];
 }
 
 /** Where an input from outside the group is stored. */
@@ -109,8 +106,9 @@ function outputKey(runId: string, ref: string, sha256: string): string {
 }
 
 /** The outputs of a group that other groups read. */
-function kept(entry: Entrypoint, group: string): string[] {
+function kept(entry: Plan, group: string): string[] {
   const own = new Set(entry.steps.filter((s) => s.group === group).map((s) => s.name));
+  // A step that isn't planned item by item yet reads from all items.
   const read = entry.steps.filter((s) => s.group !== group).flatMap((s) => s.inputs);
   return [...new Set(read)].filter((ref) => own.has(ref.split('.')[0]));
 }
@@ -147,7 +145,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   const parsed = z.object({ files: z.array(Upload).max(64) }).safeParse(body);
   if (!parsed.success) throw new HttpError(400, 'invalid_body');
   const { run, group } = await heldJob(deps.db, jobId, leaseNo.data, now);
-  const entry = entryOf(run);
+  const entry = planOf(run, await reportsOf(deps.db, run.id));
   const keep = new Set(kept(entry, group));
   const uploads = parsed.data.files.map((file) => {
     let key: string;

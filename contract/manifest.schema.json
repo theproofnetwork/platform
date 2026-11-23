@@ -151,6 +151,10 @@
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 5000000000
+                      },
+                      "json": {
+                        "default": false,
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -190,6 +194,25 @@
                 "rejectOnFailure": {
                   "type": "string",
                   "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                },
+                "forEach": {
+                  "type": "object",
+                  "properties": {
+                    "list": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}\\.[a-z][a-z0-9_]{0,31}$"
+                    },
+                    "max": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 256
+                    }
+                  },
+                  "required": [
+                    "list",
+                    "max"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [

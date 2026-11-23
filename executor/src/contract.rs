@@ -45,6 +45,8 @@ pub struct Step {
     #[serde(default)]
     pub untrusted: bool,
     pub reject_on_failure: Option<String>,
+    /// The item of a fan-out.
+    pub item: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -52,6 +54,9 @@ pub struct Step {
 pub struct Output {
     pub name: String,
     pub max_bytes: u64,
+    /// Reported with its value.
+    #[serde(default)]
+    pub json: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -128,6 +133,8 @@ pub struct MadeOutput {
     pub name: String,
     pub sha256: String,
     pub bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub value: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,9 +163,18 @@ pub fn is_name(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// A step as it runs: its name, and `-<index>` for one item of a fan-out.
+pub fn is_instance(s: &str) -> bool {
+    let Some((name, index)) = s.split_once('-') else {
+        return is_name(s);
+    };
+    let plain = index == "0" || !index.starts_with('0');
+    is_name(name) && plain && (1..=3).contains(&index.len()) && index.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// `job.<input>` or `<step>.<output>`.
 pub fn is_ref(s: &str) -> bool {
-    s.split_once('.').is_some_and(|(a, b)| is_name(a) && is_name(b))
+    s.split_once('.').is_some_and(|(a, b)| is_instance(a) && is_name(b))
 }
 
 impl Lease {
@@ -177,7 +193,7 @@ impl Lease {
             anyhow::ensure!(is_sha256(&input.sha256), "bad input hash");
         }
         for step in &self.steps {
-            anyhow::ensure!(is_name(&step.name) && step.name != "job", "bad step name");
+            anyhow::ensure!(is_instance(&step.name) && step.name != "job", "bad step name");
             anyhow::ensure!(step.inputs.iter().all(|i| is_ref(i)), "bad step input");
             anyhow::ensure!(step.outputs.iter().all(|o| is_name(&o.name)), "bad step output");
             anyhow::ensure!(!step.command.is_empty(), "no command");
@@ -210,6 +226,10 @@ mod tests {
         for bad in ["", "..", "a/b", "A", "1a", "a-b", "a.b", "ä", &"a".repeat(33)] {
             assert!(!is_name(bad), "{bad}");
         }
+        for bad in ["a-", "a-01", "a-1000", "a--1", "-1", "a-1-2", "a-x", "../a-1"] {
+            assert!(!is_instance(bad), "{bad}");
+        }
+        assert!(is_instance("a-0") && is_instance("a-255") && is_ref("a-7.out") && !is_ref("a.b-1"));
         assert!(is_name("a1_b") && is_ref("job.x") && !is_ref("job") && !is_ref("a.b.c") && !is_ref("../x.y"));
     }
 

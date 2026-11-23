@@ -26,23 +26,44 @@ const limits = { pids: 64 };
 const SMALL = { cpus: 1, memoryMb: 128, diskMb: 16 };
 const sh = (script: string) => ['/bin/sh', '-c', script];
 
-/** Passes a submission that says "good", rejects "bad", and fails to build "broken". Two groups. */
+/** Passes a submission that says "good", rejects "bad", and fails to build "broken". Four groups, one of them a fan-out. */
 const manifest = Manifest.parse({
   version: 1,
   name: 'fake',
-  groups: { build: { min: SMALL, default: SMALL }, check: { min: SMALL, default: SMALL } },
+  groups: Object.fromEntries(['list', 'part', 'build', 'check'].map((g) => [g, { min: SMALL, default: SMALL }])),
   entrypoints: {
     verify: {
       inputs: ['challenge', 'submission'],
       steps: [
         {
+          name: 'list',
+          group: 'list',
+          image: IMAGE,
+          command: sh(`echo '[{"value":"a"},{"value":"b"},{"needs":[0,1],"value":"c"}]' > /out/items`),
+          inputs: ['job.submission'],
+          outputs: [{ name: 'items', maxBytes: 1000, json: true }],
+          limits,
+          untrusted: true,
+        },
+        {
+          name: 'part',
+          group: 'part',
+          image: IMAGE,
+          // Each part holds its item, after the parts it needs.
+          command: sh('cat /in/part-*.out /in/item.json > /out/out 2>/dev/null; true'),
+          outputs: [{ name: 'out', maxBytes: 1000 }],
+          forEach: { list: 'list.items', max: 5 },
+          limits,
+          untrusted: true,
+        },
+        {
           name: 'build',
           group: 'build',
           image: IMAGE,
           command: sh(
-            'cat /in/job.json; grep -q broken /in/job.submission && exit 1; cp /in/job.submission /out/export',
+            'cat /in/job.json; grep -q broken /in/job.submission && exit 1; [ $(cat /in/part-2.out | grep -o value | wc -l) = 3 ] || exit 2; cp /in/job.submission /out/export',
           ),
-          inputs: ['job.submission'],
+          inputs: ['job.submission', 'part.out'],
           outputs: [{ name: 'export', maxBytes: 1000 }],
           limits,
           rejectOnFailure: 'build_failed',

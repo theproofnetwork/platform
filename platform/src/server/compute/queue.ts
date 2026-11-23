@@ -11,7 +11,8 @@ import {
   type RunPayload,
   type RunResultRow,
 } from '@/db/verify-schema';
-import { atLeast, type Entrypoint, type Resources, type StepReport } from '@/lib/contract';
+import { atLeast, type Resources, type StepReport } from '@/lib/contract';
+import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
 import { charge, priceOf, refund } from './wallet';
@@ -74,7 +75,7 @@ function resourcesOf(run: NewRun, group: string): Resources {
 
 /** What the first slice of a run costs: what an account needs to start it. */
 export function firstSlice(run: Pick<NewRun, 'entrypoint' | 'payload' | 'resources'>): bigint {
-  const entry = run.payload.manifest.entrypoints[run.entrypoint];
+  const entry = plan(run.payload.manifest.entrypoints[run.entrypoint], []);
   const first = nextGroups(entry, [], [], []);
   const prices = first.map((g) => priceOf(SLICE_MS, pricePerHour(resourcesOf(run as NewRun, g))));
   return prices.reduce((a, b) => (a < b ? b : a), 0n);
@@ -93,14 +94,14 @@ export async function startRun(tx: Executor, run: NewRun, now: Date = new Date()
     .onConflictDoNothing({ target: runs.subject })
     .returning();
   if (!made) return (await tx.select().from(runs).where(eq(runs.subject, subject)))[0];
-  await tx.insert(steps).values(entry.steps.map((s) => ({ runId: made.id, name: s.name })));
-  await queueGroups(tx, made, entry, nextGroups(entry, [], [], []), now);
+  const first = plan(entry, []);
+  await queueGroups(tx, made, first, nextGroups(first, [], [], []), now);
   return made;
 }
 
-async function queueGroups(tx: Executor, run: Run, entry: Entrypoint, groups: string[], now: Date): Promise<void> {
+async function queueGroups(tx: Executor, run: Run, entry: Plan, groups: string[], now: Date): Promise<void> {
   for (const group of groups) {
-    const resources = run.payload.resources[group];
+    const resources = run.payload.resources[baseGroup(group)];
     const [job] = await tx
       .insert(jobs)
       .values({
@@ -112,11 +113,8 @@ async function queueGroups(tx: Executor, run: Run, entry: Entrypoint, groups: st
         createdAt: now,
       })
       .returning({ id: jobs.id });
-    const names = entry.steps.filter((s) => s.group === group).map((s) => s.name);
-    await tx
-      .update(steps)
-      .set({ jobId: job.id })
-      .where(and(eq(steps.runId, run.id), inArray(steps.name, names)));
+    const own = entry.steps.filter((s) => s.group === group);
+    await tx.insert(steps).values(own.map((s) => ({ runId: run.id, name: s.name, jobId: job.id })));
   }
 }
 
@@ -252,8 +250,8 @@ export async function report(
     const run = await lockRunOf(tx, jobId);
     const job = run && (await held(tx, jobId, leaseNo, now));
     if (!run || !job) return 'lost';
-    const entry = run.payload.manifest.entrypoints[run.entrypoint];
     const earlier = await reportsOf(tx, run.id);
+    const entry = planOf(run, earlier);
     const why = problem(entry, job.group, earlier, reports);
     if (why) {
       console.error(JSON.stringify({ level: 'error', msg: 'unusable reports', job: jobId, why }));
@@ -269,7 +267,8 @@ export async function report(
         .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
     }
     const all = [...earlier, ...reports];
-    const rejected = rejection(entry, all);
+    const after = planOf(run, all);
+    const rejected = rejection(after, all);
     if (rejected) {
       await finish(tx, run, { outcome: 'ran', ...rejected }, now);
       return 'done';
@@ -277,14 +276,14 @@ export async function report(
     const made = await tx.select({ group: jobs.group, status: jobs.status }).from(jobs).where(eq(jobs.runId, run.id));
     const over = made.filter((j) => j.status === 'done').map((j) => j.group);
     const next = nextGroups(
-      entry,
+      after,
       all,
       over,
       made.map((j) => j.group),
     );
-    await queueGroups(tx, run, entry, next, now);
+    await queueGroups(tx, run, after, next, now);
     if (next.length === 0 && over.length === made.length) {
-      await finish(tx, run, { outcome: 'ran', ...decide(entry, all) }, now);
+      await finish(tx, run, { outcome: 'ran', ...decide(after, all) }, now);
     }
     return 'done';
   });
@@ -367,7 +366,11 @@ async function held(tx: Tx, jobId: string, leaseNo: number, now: Date): Promise<
   return { ...job, paidUntil: job.paidUntil };
 }
 
-async function reportsOf(tx: Executor, runId: string): Promise<StepReport[]> {
+export function planOf(run: Run, reports: StepReport[]): Plan {
+  return plan(run.payload.manifest.entrypoints[run.entrypoint], reports);
+}
+
+export async function reportsOf(tx: Executor, runId: string): Promise<StepReport[]> {
   const rows = await tx.select({ report: steps.report }).from(steps).where(eq(steps.runId, runId));
   return rows.flatMap((r) => r.report ?? []);
 }

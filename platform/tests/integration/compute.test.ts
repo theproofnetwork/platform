@@ -596,6 +596,59 @@ describe('groups', () => {
     expect(firstSlice({ entrypoint: 'verify', payload: payloadOf(DIAMOND) })).toBe(SLICE);
   });
 
+  it('fans out over a list: each item is a job of its own, and the run ends when all are done', async () => {
+    const fan = makeManifest(
+      [
+        step('list', 'a', ['job.x'], { outputs: [{ name: 'items', maxBytes: 100, json: true }] }),
+        step('dep', 'b', ['job.x'], { ...out('o'), forEach: { list: 'list.items', max: 4 } }),
+        step('last', 'c', ['dep.o'], { check: true }),
+      ],
+      { a: FOUR, b: FOUR, c: FOUR },
+    );
+    const { run } = await begin(fan);
+    const list = (await lease(db, 'n', { now: T0 }))!;
+    const value = [{ needs: [] }, { needs: [] }, { needs: [0, 1] }];
+    const items: StepReport = {
+      step: 'list',
+      end: { kind: 'exited', code: 0 },
+      outputs: [{ name: 'items', sha256: sha, bytes: 9, value }],
+    };
+    expect(await report(db, list.id, 1, [items], { now: T0 })).toBe('done');
+    expect(Object.keys(await jobsOf(run.id)).sort()).toEqual(['a', 'b-0', 'b-1']);
+    const made = (i: number): StepReport => ({
+      step: `dep-${i}`,
+      end: { kind: 'exited', code: 0 },
+      outputs: [{ name: 'o', sha256: sha, bytes: 1 }],
+    });
+    const two = [(await lease(db, 'n0', { now: T0 }))!, (await lease(db, 'n1', { now: T0 }))!];
+    await Promise.all(two.map((j) => report(db, j.id, 1, [made(Number(j.group.slice(2)))], { now: T0 })));
+    const third = (await leaseJob(db, 'n', { now: T0 }))!;
+    expect(third.job.group).toBe('b-2');
+    expect(third.job.resources).toEqual(FOUR);
+    await report(db, third.job.id, 1, [made(2)], { now: T0 });
+    const last = (await lease(db, 'n', { now: T0 }))!;
+    expect(await report(db, last.id, 1, [accepted('last')], { now: T0 })).toBe('done');
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'passed' });
+    expect(await db.select().from(steps).where(eq(steps.runId, run.id))).toHaveLength(5);
+    await expectBooksBalance();
+  });
+
+  it('ends when a fan-out’s list can’t be used', async () => {
+    const fan = makeManifest(
+      [
+        step('list', 'a', ['job.x'], { outputs: [{ name: 'items', maxBytes: 100, json: true }] }),
+        step('dep', 'b', [], { ...out('o'), forEach: { list: 'list.items', max: 1 } }),
+        step('last', 'c', ['dep.o'], { check: true }),
+      ],
+      { a: FOUR, b: FOUR, c: FOUR },
+    );
+    const { run } = await begin(fan);
+    const list = (await lease(db, 'n', { now: T0 }))!;
+    const outputs = [{ name: 'items', sha256: sha, bytes: 9, value: [{}, {}] }];
+    await report(db, list.id, 1, [{ step: 'list', end: { kind: 'exited', code: 0 }, outputs }], { now: T0 });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'couldnt_finish', reason: 'too_many_items' });
+  });
+
   it('never deadlocks when groups end, beat and expire at the same time', async () => {
     for (let round = 0; round < 5; round++) {
       const { run } = await begin();
