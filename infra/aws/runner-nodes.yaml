@@ -97,12 +97,13 @@ Resources:
             Condition:
               ArnEquals:
                 ec2:Subnet: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${Subnet}
-          - Sid: UbuntuOrOurOwnImages
+          # EC2 reports Canonical's images under the owner alias "amazon".
+          - Sid: AmazonsOrOurOwnImages
             Effect: Allow
             Action: ec2:RunInstances
             Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}::image/*
             Condition:
-              StringEquals: { 'ec2:Owner': ['099720109477', !Ref AWS::AccountId] }
+              StringEquals: { 'ec2:Owner': [amazon, !Ref AWS::AccountId] }
           - Sid: TagOnlyWhileStarting
             Effect: Allow
             Action: ec2:CreateTags
