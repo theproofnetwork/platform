@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import handler from 'vinext/server/fetch-handler';
 import { createDb, createPool } from '@/db';
 import { processOutbox } from '@/server/compute/outbox';
@@ -8,9 +9,22 @@ import { settleDue } from '@/server/verification/outcome';
 /** The web app Worker: the pages and API, and what runs on a schedule. */
 const DAILY = '17 3 * * *';
 
+/** `db/index.ts` reads it, as in Node. Not while modules load: Workers forbids that. */
+function useDatabase(): void {
+  const { DB } = env as { DB?: { connectionString: string } };
+  if (DB) process.env.DATABASE_URL = DB.connectionString;
+}
+
+type Fetch = (req: Request, env: unknown, ctx: unknown) => Promise<Response>;
+
 const worker = {
   ...handler,
+  fetch(req: Request, bindings: unknown, ctx: unknown): Promise<Response> {
+    useDatabase();
+    return (handler.fetch as unknown as Fetch)(req, bindings, ctx);
+  },
   async scheduled(event: { cron: string }): Promise<void> {
+    useDatabase();
     const pool = createPool();
     const db = createDb(pool);
     try {
