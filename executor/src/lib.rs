@@ -7,3 +7,4 @@ pub mod images;
 pub mod job;
 pub mod runsc;
 pub mod sandbox;
+pub mod selftest;
