@@ -74,7 +74,7 @@ Resources:
             Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
             Condition:
               StringEquals:
-                ec2:InstanceType: [m7i.xlarge, m7i-flex.large]
+                ec2:InstanceType: [m7i.2xlarge, m7i.xlarge, m7i-flex.large]
                 ec2:MetadataHttpTokens: required
                 aws:RequestTag/proofexchange-pool: [dev, prod]
           - Sid: SmallDisksOnly
