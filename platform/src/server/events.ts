@@ -1,4 +1,5 @@
 import { getPool } from '@/db';
+import { background } from './runtime';
 
 /**
  * The global log, never a source of truth (acceptodds invariant 1.4).
@@ -29,13 +30,12 @@ export type EventKind =
   | 'token.minted';
 
 export function log(kind: EventKind, refs: { accountId?: string | null; marketId?: string | null } = {}): void {
-  getPool()
-    .query('insert into events (kind, account_id, market_id) values ($1, $2, $3)', [
+  const pool = getPool();
+  background(`events: ${kind}`, () =>
+    pool.query('insert into events (kind, account_id, market_id) values ($1, $2, $3)', [
       kind,
       refs.accountId ?? null,
       refs.marketId ?? null,
-    ])
-    .catch((err: unknown) => {
-      console.error(`events: failed to log ${kind}`, err);
-    });
+    ]),
+  );
 }
