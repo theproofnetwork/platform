@@ -153,16 +153,14 @@ function steps(example: Example | null, startingBalance: string, signedIn: boole
 }
 
 /** The screen after the last step, reached only by "Onboard my agent". Unnumbered: a detour, not a step. */
-function agentPromptStep(signedIn: boolean): Step {
+function agentPromptStep(): Step {
   return {
     title: 'Paste the prompt into your agent',
     art: <AgentSketch />,
     body: (
       <>
         Paste it into <b className="font-semibold text-ink">Claude Code</b>,{' '}
-        <b className="font-semibold text-ink">Codex</b> or any AI agent. It{' '}
-        {signedIn ? 'signs in as you' : 'creates your account'} and trades for you, and it’s a good way to find markets
-        in your area too.
+        <b className="font-semibold text-ink">Codex</b> or any AI agent.
       </>
     ),
   };
@@ -171,8 +169,8 @@ function agentPromptStep(signedIn: boolean): Step {
 /**
  * `[getting started]` on the home page: the tutorial's steps in a dialog (a
  * bottom sheet on a phone), each with one button; the arrow keys step through.
- * With `agentOnly` it is `[onboard your agent]` instead, and opens on the
- * tutorial's last card, the agent's, with no way back to the others. Finishing
+ * With `agentOnly` it is `[onboard your agent]` instead, and opens straight
+ * on the agent's prompt, one screen with no way back to the tutorial. Finishing
  * the tutorial ("Explore yourself" or "Onboard my agent"; on a phone, which
  * leaves out the agent's card, "Start trading") switches to that for good,
  * remembered in {@link EXPLORED_COOKIE}, which the home page reads.
@@ -189,8 +187,10 @@ export function GettingStarted({
   agentOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState(0);
+  const [chosenStep, setStep] = useState(0);
   const [agentOnly, setAgentOnly] = useState(agentOnlyInitially);
+  // The tutorial was finished while the dialog is open: switch to `agentOnly` as it closes.
+  const done = useRef(false);
   const content = useRef<HTMLDialogElement>(null);
   const narrow = useNarrow();
   const example = exampleOf(market);
@@ -199,22 +199,25 @@ export function GettingStarted({
   const withAgent = agentOnly || !narrow;
   const tour = withAgent ? allSteps : allSteps.slice(0, -1);
   const last = tour.length - 1;
-  // Where the dialog opens, and the first step it can go back to.
-  const first = agentOnly ? last : 0;
-  const all = withAgent ? [...tour, agentPromptStep(signedIn)] : tour;
+  const all = withAgent ? [...tour, agentPromptStep()] : tour;
+  // Where the dialog opens, and the first step it can go back to: with `agentOnly`, straight to the prompt.
+  const first = agentOnly ? all.length - 1 : 0;
 
   /**
-   * The tutorial is done: from the next visit the link is `[onboard your agent]`. Only the cookie, while the
-   * dialog may still be open on the agent's prompt; {@link explored} also switches the link now.
+   * The tutorial is done: the link is `[onboard your agent]` from now on. While the dialog stays open on the
+   * agent's prompt only the cookie is set, and the link switches as it closes; {@link explored} switches it now.
    */
   function finished() {
     document.cookie = `${EXPLORED_COOKIE}=1; path=/; max-age=31536000; samesite=lax`;
+    done.current = true;
   }
 
   function explored() {
     finished();
     setAgentOnly(true);
   }
+  // Clamped: the window can narrow to a phone's while the dialog is open, leaving out the agent's screens.
+  const step = Math.min(chosenStep, all.length - 1);
   const current = all[step];
   // The agent's prompt: its own size, not the tour's, which would leave a gap above the prompt.
   const detour = step > last;
@@ -229,6 +232,7 @@ export function GettingStarted({
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
+        if (!value && done.current) setAgentOnly(true);
         if (value) setStep(first);
       }}
     >
@@ -246,7 +250,7 @@ export function GettingStarted({
         }}
       >
         {/* The row is kept on the first step, so the illustration does not jump between steps. */}
-        <div className="min-h-7">
+        <div className="flex min-h-7 items-center">
           {step > first && (
             <Button variant="ghost" size="sm" className="-ml-2" onClick={() => go(step - 1)}>
               ← Back
@@ -284,7 +288,7 @@ export function GettingStarted({
           {detour ? (
             <OnboardAgent signedIn={signedIn} className="mt-0" />
           ) : step < last ? (
-            <Button className="mt-0" onClick={() => go(step + 1)}>
+            <Button className="mt-0" data-autofocus onClick={() => go(step + 1)}>
               Next
             </Button>
           ) : !withAgent ? (

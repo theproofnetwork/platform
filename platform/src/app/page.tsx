@@ -118,10 +118,9 @@ export default async function Home({
 
   return (
     <main>
-      <h1 className="mb-4 text-center font-display text-[clamp(1.75rem,5vw,2.25rem)] font-normal">Lean Markets</h1>
-      <Abstract />
+      <h1 className="mb-4 text-center font-serif text-[clamp(1.75rem,5vw,2.25rem)] font-normal">Lean Markets</h1>
       {tutorial && (
-        <div className="mb-5 text-center">
+        <div className="-mt-2 mb-5 text-center">
           <GettingStarted
             example={example}
             startingBalanceMicro={startingBalanceMicro().toString()}
@@ -130,6 +129,7 @@ export default async function Home({
           />
         </div>
       )}
+      <Abstract />
       {/* A plain GET form, so search works without JavaScript. */}
       <form action="/" method="get" role="search" className="flex gap-2">
         {status !== 'open' && <input type="hidden" name="status" value={status} />}

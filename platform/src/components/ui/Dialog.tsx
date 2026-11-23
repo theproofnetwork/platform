@@ -14,7 +14,8 @@ import { cn } from './cn';
  * `Dialog` is the root (controlled with `open`/`onOpenChange`, or not),
  * `DialogTrigger` and `DialogClose` take a child with `asChild`, and
  * `DialogTitle` is the dialog's accessible name, placed where the content
- * wants its heading. For a yes/no question use `ConfirmDialog` instead.
+ * wants its heading. Mark the element to focus on open with `data-autofocus`
+ * (React's `autoFocus` runs before the dialog is shown). For a yes/no question use `ConfirmDialog` instead.
  */
 const DialogContext = createContext<{ open: boolean; setOpen: (open: boolean) => void; titleId: string } | null>(null);
 
@@ -125,8 +126,11 @@ export function DialogContent({
   useEffect(() => {
     const d = dialog.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
-    else if (!open && d.open) d.close();
+    if (open && !d.open) {
+      d.showModal();
+      // `showModal()` focuses the first focusable element; a `data-autofocus` one wins.
+      d.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    } else if (!open && d.open) d.close();
   }, [open]);
 
   return (
@@ -149,8 +153,9 @@ export function DialogContent({
         if (pressedOutside.current && outside(event)) event.currentTarget.close();
         pressedOutside.current = false;
       }}
+      // Rendered in place, not in a portal: `text-left` so it does not inherit a parent's alignment.
       className={cn(
-        'fixed top-1/2 left-1/2 m-0 max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))] max-w-none -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-frame bg-card p-6 font-sans text-sm text-ink shadow-lg outline-none backdrop:bg-ink/30',
+        'fixed top-1/2 left-1/2 m-0 max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))] max-w-none -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-frame bg-card p-6 text-left font-sans text-sm text-ink shadow-lg outline-none backdrop:bg-ink/30',
         sheet &&
           'narrow:top-auto narrow:bottom-0 narrow:left-0 narrow:max-h-[92dvh] narrow:w-full narrow:translate-x-0 narrow:translate-y-0 narrow:animate-sheet-up narrow:rounded-t-2xl narrow:border-x-0 narrow:border-b-0 narrow:px-5 narrow:pb-[max(1.25rem,env(safe-area-inset-bottom))] motion-reduce:animate-none',
         className,
@@ -160,10 +165,11 @@ export function DialogContent({
       {open && (
         <>
           {children}
+          {/* In the content's first 28px row (`h-7`), its glyph on the padding edge, level with a top-left Back. */}
           {closeButton && (
             <DialogClose
               aria-label="Close"
-              className="absolute top-3 right-3 cursor-pointer px-1.5 text-lg leading-none text-muted hover:text-ink"
+              className="absolute top-6 right-4.5 flex h-7 cursor-pointer items-center px-1.5 text-lg leading-none text-muted hover:text-ink narrow:right-3.5"
             >
               ×
             </DialogClose>
