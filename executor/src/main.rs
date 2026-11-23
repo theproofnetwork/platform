@@ -7,7 +7,7 @@
 //!   EXECUTOR_MAX_AGE_SECONDS         lease nothing after this age
 //!   EXECUTOR_ALLOW_HTTP=1            development only
 use anyhow::{Context, Result};
-use executor::{api::Api, images::Images, job::Runner, runsc::Runsc};
+use executor::{api::Api, images::Images, job::Runner, runsc::Runsc, selftest};
 use std::env;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -24,6 +24,12 @@ fn path(name: &str, default: &str) -> PathBuf {
 }
 
 fn main() -> Result<()> {
+    let args: Vec<String> = env::args().collect();
+    if let [_, flag, what] = args.as_slice()
+        && flag == selftest::CHILD
+    {
+        std::process::exit(selftest::child(what));
+    }
     // SAFETY: umask has no preconditions and can't fail.
     unsafe { libc::umask(0o022) };
     let token = std::fs::read_to_string(env::var("EXECUTOR_TOKEN_FILE").context("EXECUTOR_TOKEN_FILE")?)?;
@@ -45,6 +51,7 @@ fn main() -> Result<()> {
         work: work.join("runsc"),
     };
     sandbox.sweep()?;
+    selftest::run(&sandbox, &work, &env::current_exe()?).context("this node leases nothing")?;
     let heartbeat = seconds("EXECUTOR_HEARTBEAT_SECONDS")?.unwrap_or(Duration::from_secs(60));
     let idle_exit = seconds("EXECUTOR_IDLE_EXIT_SECONDS")?;
     let max_age = seconds("EXECUTOR_MAX_AGE_SECONDS")?;

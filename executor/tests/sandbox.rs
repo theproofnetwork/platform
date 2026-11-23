@@ -281,3 +281,50 @@ fn time_is_limited_when_the_verifier_says_so() {
     assert_eq!(end, Some(End::Limit { limit: Limit::Time }));
     assert!(started.elapsed() < Duration::from_secs(8));
 }
+
+#[test]
+fn the_self_test_passes_here() {
+    let b = sandbox!();
+    executor::selftest::run(
+        &b.sandbox,
+        b.dir.path(),
+        env!("CARGO_BIN_EXE_proofexchange-executor").as_ref(),
+    )
+    .unwrap();
+}
+
+/// A sandbox that isn't one.
+struct Broken(fn(&Run) -> Option<End>);
+
+impl Sandbox for Broken {
+    fn run(&self, run: &Run, _: &dyn Fn() -> bool) -> Option<End> {
+        (self.0)(run)
+    }
+}
+
+#[test]
+fn the_self_test_fails_on_a_broken_node() {
+    let program = env!("CARGO_BIN_EXE_proofexchange-executor");
+    let cases: [fn(&Run) -> Option<End>; 4] = [
+        // Inputs can't be read.
+        |_| Some(End::Exited { code: 1 }),
+        // Claims success and makes nothing.
+        |_| Some(End::Exited { code: 0 }),
+        // No limits: every step just ends.
+        |r| {
+            fs::write(r.out.join("o"), "a file from outside").unwrap();
+            Some(End::Exited {
+                code: if r.name == "fail" { 7 } else { 0 },
+            })
+        },
+        |_| {
+            Some(End::SandboxError {
+                message: "no runsc".into(),
+            })
+        },
+    ];
+    for case in cases {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(executor::selftest::run(&Broken(case), dir.path(), program.as_ref()).is_err());
+    }
+}
