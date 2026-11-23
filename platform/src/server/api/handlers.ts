@@ -10,7 +10,6 @@ import * as events from '../events';
 import { mailMentions } from '../mentions';
 import { createChallenge, createVerifier } from '../challenges';
 import { createSubmission } from '../submissions';
-import { settleDue } from '../verification/outcome';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { runningVersion } from '../version';
@@ -242,14 +241,6 @@ export const getEvidence = route(async (req, params) => {
   const evidence = await views.findEvidence(parseParam(params.id, S.Id, 'id'));
   if (!evidence) throw new ApiError(404, 'not_found', 'no evidence for this submission (yet)');
   return respond(S.Evidence, evidence, { principal });
-});
-
-// -- verification (admin scope) -------------------------------------------------
-
-/** Resolve every market whose due date has passed and whose outcome is certain. For the ops schedule. */
-export const postSettle = route(async (req) => {
-  const principal = await requireAuth(req, 'admin');
-  return respond(S.Settled, { resolved: await settleDue() }, { principal });
 });
 
 // -- comments -----------------------------------------------------------------

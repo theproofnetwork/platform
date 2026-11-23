@@ -202,6 +202,10 @@ export const MarketListQuery = PageQuery.extend({
   }),
   challenge: Id.optional().meta({ description: 'Only markets on this challenge.' }),
   verifier: Id.optional().meta({ description: 'Only markets with this verifier.' }),
+  grouped: QueryFlag.meta({
+    description:
+      'One market per question (challenge and verifier), the one with the next deadline: of the markets matching the other filters, open ones first, then the earliest due date. The rest are listed by `challenge` and `verifier`.',
+  }),
 });
 
 export const FollowState = z.object({ marketId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
@@ -346,8 +350,6 @@ export const Evidence = z
     decidedAt: Timestamp,
   })
   .meta({ id: 'Evidence', description: 'A verdict’s permanent evidence (F-005-AC6). Never changes once written.' });
-
-export const Settled = z.object({ resolved: z.array(Id) }).meta({ id: 'Settled' });
 
 // ---------------------------------------------------------------------------
 // comments

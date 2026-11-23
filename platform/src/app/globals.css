@@ -19,6 +19,8 @@
   --font-serif: Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-sans: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  /* The home page wordmark only, as on potentialhedge.com. */
+  --font-display: 'Latin Modern Roman Display', 'Times New Roman', serif;
 
   /* The caret in a `CodeInput` box. */
   --animate-caret-blink: caret-blink 1.2s ease-out infinite;
@@ -41,6 +43,18 @@
       transform: translateY(100%);
     }
   }
+}
+
+/* Latin Modern (GUST Font License), subset to Latin, for the wordmark only. */
+@font-face {
+  font-family: 'Latin Modern Roman Display';
+  src:
+    local('LM Roman 17'),
+    local('LMRoman17-Regular'),
+    url('/fonts/lmroman17-regular.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
 }
 
 @custom-variant narrow (@media (max-width: 720px));

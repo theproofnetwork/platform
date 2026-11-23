@@ -7,17 +7,21 @@ import { COMMENT_PAGE } from '@/lib/comment-limits';
 import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
 import { listComments } from '@/server/comments';
-import { accountPositions, findChallenge, findMarket, isFollowing, marketOrders } from '@/server/views';
+import { day } from '@/lib/format';
+import { accountPositions, findChallenge, findMarket, isFollowing, listMarkets, marketOrders } from '@/server/views';
 import type { CommentListJson } from './Comments';
 import { MarketLive, type Initial } from './MarketLive';
 
 export const dynamic = 'force-dynamic';
 
+/** At most this many due dates of one question are listed; the newest markets win. */
+const DUE_DATES_SHOWN = 50;
+
 type Params = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const market = await findMarket(decodeURIComponent((await params).slug));
-  return market ? { title: `${market.challenge.title} · proofexchange` } : {};
+  return market ? { title: `${market.challenge.title} solved by ${day(market.dueAt)}? · proofexchange` } : {};
 }
 
 /**
@@ -28,13 +32,7 @@ export default async function MarketPage({ params }: Params) {
   const market = await findMarket(decodeURIComponent((await params).slug));
   if (!market) notFound();
 
-  const fills: unknown[] = [];
-  let after: string | undefined;
-  do {
-    const page = await marketOrders(market.id, { after, limit: 500 });
-    fills.push(...page.items);
-    after = page.nextCursor ?? undefined;
-  } while (after);
+  const fills = await allOrders(market.id);
 
   const account = (await viewerFromHeaders(await headers()))?.account ?? null;
   const positions = account ? (await accountPositions(account.id)).filter((p) => p.marketId === market.id) : [];
@@ -42,10 +40,23 @@ export default async function MarketPage({ params }: Params) {
   const comments = await listComments(market.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
   const challenge = await findChallenge(market.challenge.id);
   const statement = challenge ? await challengeStatement(challenge) : null;
+  // The same question with other due dates: one challenge and verifier, any status.
+  const { items: siblings } = await listMarkets({
+    challenge: market.challenge.id,
+    verifier: market.verifier.id,
+    status: 'all',
+    limit: DUE_DATES_SHOWN,
+  });
+  // Their trades, for one chart with a line per due date.
+  const siblingFills: Record<string, FillJson[]> = {};
+  if (siblings.length > 1)
+    for (const s of siblings) if (s.id !== market.id) siblingFills[s.id] = toWire(await allOrders(s.id)) as FillJson[];
 
   const initial: Initial = {
     market: toWire(market) as MarketJson,
     fills: toWire(fills) as FillJson[],
+    siblings: toWire(siblings) as MarketJson[],
+    siblingFills,
     comments: toWire(comments) as CommentListJson,
     statement,
     viewer: {
@@ -62,4 +73,16 @@ export default async function MarketPage({ params }: Params) {
       <MarketLive initial={initial} />
     </main>
   );
+}
+
+/** Every fill of a market, oldest first. */
+async function allOrders(marketId: string): Promise<unknown[]> {
+  const out: unknown[] = [];
+  let after: string | undefined;
+  do {
+    const page = await marketOrders(marketId, { after, limit: 500 });
+    out.push(...page.items);
+    after = page.nextCursor ?? undefined;
+  } while (after);
+  return out;
 }

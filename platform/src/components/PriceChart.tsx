@@ -7,12 +7,14 @@ import { clock, day, dayMonth, pct } from '@/lib/format';
 
 export interface ChartPoint {
   at: string;
-  prices: number[];
+  /** One per line; `null` where a line has no price, so it is not drawn there. */
+  prices: (number | null)[];
 }
 
 const COLORS = ['#1d1d1d', '#b31b1b', '#2f6db3', '#8a6d1f', '#5b8a3a', '#7a4b9a'];
 
-function colorOf(i: number): string {
+/** The colour of a chart's line `i`, for a legend kept outside the chart. */
+export function colorOf(i: number): string {
   return COLORS[i % COLORS.length];
 }
 
@@ -30,10 +32,19 @@ export function PriceChart({
   points,
   labels,
   caption,
+  binary = labels.length === 2,
+  strong = null,
+  endings = [],
 }: {
   points: ChartPoint[];
   labels: string[];
   caption: ReactNode;
+  /** The two outcomes of one market: draw the first only, the other is its complement. */
+  binary?: boolean;
+  /** A line drawn heavier while nothing is focused: the page's own market among others. */
+  strong?: number | null;
+  /** What to write where a line ends instead of its last price, such as a resolved market's outcome ("NO"). */
+  endings?: (string | null)[];
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(820);
@@ -48,9 +59,7 @@ export function PriceChart({
   const height = width < 500 ? 180 : 220;
   const [focus, setFocus] = useState<number | null>(null);
   const times = useMemo(() => points.map((p) => new Date(p.at).getTime()), [points]);
-  const n = labels.length;
-  // Binary: the first outcome only (the other is its complement).
-  const lines = n === 2 ? [0] : labels.map((_, i) => i);
+  const lines = binary ? [0] : labels.map((_, i) => i);
   // Two axes. By default fills are spaced evenly, not by the clock: trades come
   // in bursts, and on a time axis a few fills hours apart are long flat runs and
   // sheer cliffs. The clock then shows at the two ends and in the hover readout.
@@ -61,25 +70,60 @@ export function PriceChart({
   const t0 = linear && points.length > 1 ? times[1] - Math.max((tEnd - times[1]) * 0.1, 60_000) : times[0];
   const t1 = Math.max(tEnd, t0 + 1);
   const last = Math.max(points.length - 1, 1);
-  const all = points.flatMap((p) => lines.map((i) => p.prices[i]));
+  const all = points.flatMap((p) => lines.map((i) => p.prices[i])).filter((v): v is number => v !== null);
   const lo = Math.max(0, Math.min(...all) - 0.08);
   const hi = Math.min(1, Math.max(...all) + 0.08);
-  const pad = { l: 36, r: 8, t: 8, b: 20 };
+  // The right margin holds each line's latest price.
+  const pad = { l: 36, r: 44, t: 8, b: 20 };
   const span = width - pad.l - pad.r;
   const xk = (k: number) => pad.l + (linear ? Math.max(times[k] - t0, 0) / (t1 - t0) : k / last) * span;
   const y = (p: number) => pad.t + (1 - (p - lo) / (hi - lo)) * (height - pad.t - pad.b);
 
   // Even: straight lines from fill to fill. Linear: a price holds until the next
   // fill, except the opening to the first fill, which is a slope, not a price
-  // that held. Flat to the edge after the last.
-  const path = (i: number) =>
-    points
-      .map((p, k) => {
-        const yy = y(p.prices[i]);
-        if (k === 0) return `M${xk(k)},${yy}`;
-        return linear && k > 1 ? `H${xk(k)}V${yy}` : `L${xk(k)},${yy}`;
-      })
-      .join('') + `H${width - pad.r}`;
+  // that held. Flat to the edge after the last. A `null` lifts the pen: the
+  // line starts again at the next price.
+  const path = (i: number) => {
+    let d = '';
+    let drawing = false;
+    points.forEach((p, k) => {
+      const v = p.prices[i];
+      if (v === null) {
+        // A price holds until the point where it stops.
+        if (drawing && linear) d += `H${xk(k)}`;
+        drawing = false;
+        return;
+      }
+      const yy = y(v);
+      d += !drawing ? `M${xk(k)},${yy}` : linear && k > 1 ? `H${xk(k)}V${yy}` : `L${xk(k)},${yy}`;
+      drawing = true;
+    });
+    return drawing ? d + `H${width - pad.r}` : d;
+  };
+  // Each line is labelled where it ends: its latest price, or its `endings` entry. One still running at the
+  // right edge is labelled in the margin, at its height, nudged apart from the others so none overlap; one that
+  // stopped earlier (a resolved market) is labelled at its last point, if it has an ending.
+  const lastOf = (i: number) => points.findLastIndex((p) => p.prices[i] !== null);
+  const label = (i: number, v: number) => endings[i] ?? pct(v);
+  // Ending this close to the edge, a line is labelled in the margin, where labels are kept apart.
+  const nearEdge = (k: number) => k === points.length - 1 || xk(k) > width - pad.r - 40;
+  const ends = lines
+    .flatMap((i) => {
+      const k = lastOf(i);
+      const v = k >= 0 ? points[k].prices[i]! : null;
+      if (v === null || !nearEdge(k) || (k < points.length - 1 && !endings[i])) return [];
+      return [{ i, text: label(i, v), at: y(v) }];
+    })
+    .sort((a, b) => a.at - b.at);
+  const stops = lines.flatMap((i) => {
+    const k = lastOf(i);
+    const text = endings[i];
+    return k >= 0 && !nearEdge(k) && text ? [{ i, text, x: xk(k), at: y(points[k].prices[i]!) }] : [];
+  });
+  for (let k = 1; k < ends.length; k++) ends[k].at = Math.max(ends[k].at, ends[k - 1].at + 13);
+  const overflow = ends.length ? ends[ends.length - 1].at - (height - pad.b) : 0;
+  if (overflow > 0) for (const e of ends) e.at -= overflow;
+  const weight = (i: number) => (focus === i || (focus === null && strong === i) ? 2.6 : 1.8);
 
   const ticks = [0.25, 0.5, 0.75].filter((v) => v > lo && v < hi);
   // Days for a long history, clock times for one that fits in a day — with the
@@ -137,7 +181,7 @@ export function PriceChart({
               d={path(i)}
               fill="none"
               stroke={colorOf(i)}
-              strokeWidth={focus === i ? 2.6 : 1.8}
+              strokeWidth={weight(i)}
               opacity={faded(i) ? 0.15 : 1}
               className="transition-opacity"
             />
@@ -156,20 +200,48 @@ export function PriceChart({
                 strokeDasharray="2 3"
                 className="stroke-faint"
               />
-              {lines.map((i) => (
-                <circle
-                  key={i}
-                  cx={hoverX}
-                  cy={y(at.prices[i])}
-                  r="3.5"
-                  fill={colorOf(i)}
-                  className="stroke-bg"
-                  strokeWidth="1.5"
-                  opacity={faded(i) ? 0.15 : 1}
-                />
-              ))}
+              {lines.map((i) => {
+                const v = at.prices[i];
+                return v === null ? null : (
+                  <circle
+                    key={i}
+                    cx={hoverX}
+                    cy={y(v)}
+                    r="3.5"
+                    fill={colorOf(i)}
+                    className="stroke-bg"
+                    strokeWidth="1.5"
+                    opacity={faded(i) ? 0.15 : 1}
+                  />
+                );
+              })}
             </g>
           )}
+          {ends.map((e) => (
+            <text
+              key={e.i}
+              x={width - pad.r + 5}
+              y={e.at + 4}
+              fill={colorOf(e.i)}
+              opacity={faded(e.i) ? 0.15 : 1}
+              className={`font-mono text-[11px] transition-opacity ${weight(e.i) > 2 ? 'font-bold' : ''}`}
+            >
+              {e.text}
+            </text>
+          ))}
+          {stops.map((e) => (
+            <g key={e.i} opacity={faded(e.i) ? 0.15 : 1} className="transition-opacity">
+              <circle cx={e.x} cy={e.at} r="2.5" fill={colorOf(e.i)} />
+              <text
+                x={e.x + 5}
+                y={e.at < pad.t + 12 ? e.at + 12 : e.at - 5}
+                fill={colorOf(e.i)}
+                className={`font-mono text-[11px] ${weight(e.i) > 2 ? 'font-bold' : ''}`}
+              >
+                {e.text}
+              </text>
+            </g>
+          ))}
           <text x={pad.l} y={height - 4} className="fill-muted font-mono text-[11px]">
             {date(t0)}
           </text>
@@ -185,11 +257,14 @@ export function PriceChart({
             style={{ left: `${(hoverX / width) * 100}%` }}
           >
             <div className="text-muted">{when(hoverMs)}</div>
-            {readout.map((i) => (
-              <div key={i} className={faded(i) ? 'opacity-40' : focus === i ? 'font-bold' : ''}>
-                <span style={{ color: colorOf(i) }}>━</span> {labels[i]} {pct(at.prices[i])}
-              </div>
-            ))}
+            {readout.map((i) => {
+              const v = at.prices[i];
+              return v === null ? null : (
+                <div key={i} className={faded(i) ? 'opacity-40' : focus === i ? 'font-bold' : ''}>
+                  <span style={{ color: colorOf(i) }}>━</span> {labels[i]} {pct(v)}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

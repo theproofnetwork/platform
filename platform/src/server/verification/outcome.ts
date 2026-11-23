@@ -39,8 +39,8 @@ async function resolvePassed(submission: Submission, database: Db): Promise<void
 
 /**
  * Resolve every open market whose due date has passed and whose outcome is
- * now certain. Idempotent; the ops job calls it on a schedule through
- * `POST /api/v1/admin/settle`, and every verdict calls it for its own pair.
+ * now certain. Idempotent; the verification worker calls it on every tick
+ * (`Verification.tick`), and every verdict calls it for its own pair.
  * Returns the ids of the markets it resolved.
  */
 export async function settleDue(
