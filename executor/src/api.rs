@@ -14,6 +14,23 @@ pub struct Api {
     token: String,
 }
 
+/// A step's log (`name` is the step) or an output (`name` is its reference).
+pub struct ToUpload {
+    pub is_log: bool,
+    pub name: String,
+    pub digest: Digest,
+    pub path: std::path::PathBuf,
+}
+
+/// Never the URL, which is a credential.
+fn kind_of(e: &ureq::Error) -> &'static str {
+    match e {
+        ureq::Error::Timeout(_) => "timeout",
+        ureq::Error::Io(_) => "io",
+        _ => "request",
+    }
+}
+
 /// The answer to a heartbeat.
 pub enum Beat {
     PaidFor(Duration),
@@ -34,7 +51,6 @@ struct Uploads {
 
 #[derive(Deserialize)]
 struct Upload {
-    step: String,
     url: String,
     headers: BTreeMap<String, String>,
 }
@@ -100,28 +116,35 @@ impl Api {
         }
     }
 
-    pub fn upload_logs(&self, lease: &Lease, logs: &[(String, Digest, std::path::PathBuf)]) -> Result<()> {
-        let list: Vec<_> = logs
+    /// Uploads files that must be there before the report.
+    pub fn upload(&self, lease: &Lease, files: &[ToUpload]) -> Result<()> {
+        let list: Vec<_> = files
             .iter()
-            .map(|(step, d, _)| serde_json::json!({ "step": step, "sha256": d.sha256, "bytes": d.bytes }))
+            .map(|f| {
+                let (kind, key) = if f.is_log { ("log", "step") } else { ("output", "ref") };
+                serde_json::json!({ "kind": kind, key: f.name, "sha256": f.digest.sha256, "bytes": f.digest.bytes })
+            })
             .collect();
-        let mut res = self.on_job(lease, "logs", serde_json::json!({ "logs": list }))?;
-        ensure!(res.status() == 200, "logs answered {}", res.status());
-        for upload in res.body_mut().read_json::<Uploads>()?.uploads {
-            let (_, _, path) = logs
-                .iter()
-                .find(|l| l.0 == upload.step)
-                .context("an upload nobody asked for")?;
+        let mut res = self.on_job(lease, "uploads", serde_json::json!({ "files": list }))?;
+        ensure!(res.status() == 200, "uploads answered {}", res.status());
+        let uploads = res.body_mut().read_json::<Uploads>()?.uploads;
+        ensure!(uploads.len() == files.len(), "not the uploads asked for");
+        for (upload, file) in uploads.iter().zip(files) {
             let mut req = self.agent.put(&upload.url);
             for (name, value) in &upload.headers {
-                // ureq sets it from the body, to the same value.
-                if !name.eq_ignore_ascii_case("content-length") {
-                    req = req.header(name, value);
-                }
+                req = req.header(name, value);
             }
-            let code = req.send(&std::fs::read(path)?)?.status().as_u16();
-            // 412: an earlier try already stored it.
-            ensure!(code == 200 || code == 412, "uploading a log answered {code}");
+            // With its length in a header, ureq streams the file as it is.
+            let code = req
+                .config()
+                .timeout_global(Some(Duration::from_secs(600)))
+                .build()
+                .send(File::open(&file.path)?)
+                .map_err(|e| anyhow!("uploading {} failed: {}", file.name, kind_of(&e)))?
+                .status()
+                .as_u16();
+            // 412: an earlier try already stored these bytes.
+            ensure!(code == 200 || code == 412, "uploading {} answered {code}", file.name);
         }
         Ok(())
     }

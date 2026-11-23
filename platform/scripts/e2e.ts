@@ -22,35 +22,46 @@ import { MemoryAlarms } from '@/server/verification/alarms';
 import { registerNode } from '@/verify-worker/app';
 
 const IMAGE = 'docker.io/library/busybox@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6';
-const limits = { cpus: 1, memoryMb: 128, diskMb: 16, pids: 64 };
+const limits = { pids: 64 };
+const SMALL = { cpus: 1, memoryMb: 128, diskMb: 16 };
 const sh = (script: string) => ['/bin/sh', '-c', script];
 
-/** Passes a submission that says "good", rejects "bad", and fails to build "broken". */
+/** Passes a submission that says "good", rejects "bad", and fails to build "broken". Two groups. */
 const manifest = Manifest.parse({
   version: 1,
   name: 'fake',
-  inputs: ['challenge', 'submission'],
-  steps: [
-    {
-      name: 'build',
-      image: IMAGE,
-      command: sh('cat /in/job.json; grep -q broken /in/job.submission && exit 1; cp /in/job.submission /out/export'),
-      inputs: ['job.submission'],
-      outputs: [{ name: 'export', maxBytes: 1000 }],
-      limits,
-      rejectOnFailure: 'build_failed',
+  groups: { build: { min: SMALL, default: SMALL }, check: { min: SMALL, default: SMALL } },
+  entrypoints: {
+    verify: {
+      inputs: ['challenge', 'submission'],
+      steps: [
+        {
+          name: 'build',
+          group: 'build',
+          image: IMAGE,
+          command: sh(
+            'cat /in/job.json; grep -q broken /in/job.submission && exit 1; cp /in/job.submission /out/export',
+          ),
+          inputs: ['job.submission'],
+          outputs: [{ name: 'export', maxBytes: 1000 }],
+          limits,
+          rejectOnFailure: 'build_failed',
+          untrusted: true,
+        },
+        {
+          name: 'judge',
+          group: 'check',
+          image: IMAGE,
+          command: sh(
+            'if grep -q good /in/build.export; then s=accept; else s=reject; fi; echo judged; echo "{\\"status\\":\\"$s\\",\\"reason\\":\\"fake_$s\\"}" > /out/verdict.json',
+          ),
+          inputs: ['job.challenge', 'build.export'],
+          limits,
+          check: true,
+        },
+      ],
     },
-    {
-      name: 'judge',
-      image: IMAGE,
-      command: sh(
-        'if grep -q good /in/build.export; then s=accept; else s=reject; fi; echo judged; echo "{\\"status\\":\\"$s\\",\\"reason\\":\\"fake_$s\\"}" > /out/verdict.json',
-      ),
-      inputs: ['job.challenge', 'build.export'],
-      limits,
-      check: true,
-    },
-  ],
+  },
 });
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -123,7 +134,15 @@ async function setup(tokenFile: string) {
       },
     });
   }
-  writeFileSync(tokenFile, await registerNode(db, `local-${run}`, new Date(Date.now() + 3_600_000)), { mode: 0o600 });
+  writeFileSync(
+    tokenFile,
+    await registerNode(db, `local-${run}`, new Date(Date.now() + 3_600_000), {
+      cpus: 2,
+      memoryMb: 7000,
+      diskMb: 20_000,
+    }),
+    { mode: 0o600 },
+  );
 }
 
 async function check() {

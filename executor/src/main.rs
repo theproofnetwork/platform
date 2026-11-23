@@ -24,6 +24,8 @@ fn path(name: &str, default: &str) -> PathBuf {
 }
 
 fn main() -> Result<()> {
+    // SAFETY: umask has no preconditions and can't fail.
+    unsafe { libc::umask(0o022) };
     let token = std::fs::read_to_string(env::var("EXECUTOR_TOKEN_FILE").context("EXECUTOR_TOKEN_FILE")?)?;
     let allow_http = env::var("EXECUTOR_ALLOW_HTTP").is_ok_and(|v| v == "1");
     let api = Api::new(

@@ -4,7 +4,7 @@ import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { SubmissionLocator } from '@/lib/locators';
 import { ApiError } from './api/errors';
-import { enqueueSubmission, requireQuota } from './compute/submission';
+import { requireQuota, runSubmission } from './compute/submission';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db } from './ledger';
@@ -77,7 +77,7 @@ export async function createSubmission(
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
 
-  if (pair.verifier.manifest) await requireQuota(input.accountId, database);
+  if (pair.verifier.manifest) await requireQuota(input.accountId, pair.verifier.manifest, database);
 
   const taken = await snapshot(git);
   const row = { ...taken.snapshot, module };
@@ -103,7 +103,7 @@ export async function createSubmission(
           createdAt: now,
         })
         .returning();
-      if (pair.verifier.manifest) await enqueueSubmission(tx, made, pair.challenge, pair.verifier.manifest);
+      if (pair.verifier.manifest) await runSubmission(tx, made, pair.challenge, pair.verifier.manifest);
       return made;
     });
     events.log('submission.created', { accountId: input.accountId, marketId: market.id });

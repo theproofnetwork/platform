@@ -1,6 +1,6 @@
 //! What a job needs from an isolation technology. gVisor is `runsc.rs`;
 //! another one, such as microVMs, implements this trait.
-use crate::contract::{End, Limits};
+use crate::contract::{End, Limits, Resources};
 use std::path::PathBuf;
 
 /// One step: run `command` in `rootfs`, without network, seeing only these files.
@@ -16,6 +16,7 @@ pub struct Run {
     pub log: PathBuf,
     pub max_log_bytes: u64,
     pub limits: Limits,
+    pub resources: Resources,
 }
 
 pub trait Sandbox: Send + Sync {

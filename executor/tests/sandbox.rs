@@ -1,9 +1,10 @@
 //! Hostile programs in the real sandbox. Needs `EXECUTOR_TEST_RUNSC` and
 //! `EXECUTOR_TEST_ROOTFS` (an unpacked busybox) and skips itself without them.
-use executor::contract::{End, Limit, Limits};
+use executor::contract::{End, Limit, Limits, Resources};
 use executor::runsc::Runsc;
 use executor::sandbox::{Run, Sandbox};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -26,11 +27,13 @@ fn setup() -> Option<Box_> {
 }
 
 const LIMITS: Limits = Limits {
+    pids: 50,
+    seconds: None,
+};
+const RESOURCES: Resources = Resources {
     cpus: 1,
     memory_mb: 128,
     disk_mb: 8,
-    pids: 50,
-    seconds: None,
 };
 
 impl Box_ {
@@ -41,7 +44,11 @@ impl Box_ {
             .join(format!("out{}", fs::read_dir(self.dir.path()).unwrap().count()));
         fs::create_dir(&out).unwrap();
         let input = self.dir.path().join("input");
+        let _ = fs::remove_file(&input);
         fs::write(&input, "data").unwrap();
+        // As a node with a strict umask would leave them.
+        fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(&out, fs::Permissions::from_mode(0o700)).unwrap();
         let run = Run {
             name: "t".into(),
             rootfs: self.rootfs.clone(),
@@ -51,6 +58,7 @@ impl Box_ {
             log: out.with_extension("log"),
             max_log_bytes: 10_000,
             limits,
+            resources: RESOURCES,
         };
         let end = self.sandbox.run(&run, stop);
         (end, fs::read_to_string(&run.log).unwrap_or_default(), out)

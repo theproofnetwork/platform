@@ -73,7 +73,7 @@ impl Runsc {
             json!({"destination": "/proc", "type": "proc", "source": "proc"}),
             json!({"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "noexec", "size=65536"]}),
             json!({"destination": "/tmp", "type": "tmpfs", "source": "tmpfs",
-                   "options": ["nosuid", "nodev", "mode=1777", format!("size={}m", run.limits.disk_mb)]}),
+                   "options": ["nosuid", "nodev", "mode=1777", format!("size={}m", run.resources.disk_mb)]}),
             json!({"destination": "/in", "type": "tmpfs", "source": "tmpfs", "options": ["ro", "nosuid", "nodev", "size=65536"]}),
             json!({"destination": "/out", "type": "bind", "source": run.out, "options": ["rbind", "rw", "nosuid", "nodev"]}),
         ];
@@ -114,7 +114,12 @@ impl Runsc {
         let id = format!("pxstep-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let bundle = self.work.join(&id);
         fs::create_dir_all(&bundle)?;
+        // The step runs as nobody. What it may read must not depend on the node's umask:
+        // a step that can't read its input fails, and that may count against a submission.
         fs::set_permissions(&run.out, fs::Permissions::from_mode(0o777))?;
+        for (_, input) in &run.inputs {
+            fs::set_permissions(input, fs::Permissions::from_mode(0o444))?;
+        }
         fs::write(bundle.join("config.json"), Self::spec(run).to_string())?;
         let facts = bundle.join("facts");
         // gVisor writes it once the sandbox exists.
@@ -124,11 +129,11 @@ impl Runsc {
         let mut c = Self::systemd("systemd-run");
         c.args(["--scope", "--quiet", "--collect"])
             .arg(format!("--unit={id}"))
-            .arg(format!("--property=MemoryMax={}M", run.limits.memory_mb + OWN_MEMORY_MB))
+            .arg(format!("--property=MemoryMax={}M", run.resources.memory_mb + OWN_MEMORY_MB))
             .arg("--property=MemorySwapMax=0")
             .args(oom_policy())
             .arg(format!("--property=TasksMax={}", run.limits.pids + OWN_TASKS))
-            .arg(format!("--property=CPUQuota={}%", u64::from(run.limits.cpus) * 100))
+            .arg(format!("--property=CPUQuota={}%", u64::from(run.resources.cpus) * 100))
             // The shell is in the scope, so it can read what the limits did after the sandbox is gone.
             .args(["--", "/bin/sh", "-c"])
             .arg(concat!(
@@ -151,7 +156,7 @@ impl Runsc {
         let mut child = c.spawn().context("start systemd-run")?;
         let readers = collect_log(&mut child, &run.log, run.max_log_bytes)?;
 
-        let limit = run.limits.disk_mb * 1024 * 1024;
+        let limit = run.resources.disk_mb * 1024 * 1024;
         let over = run.limits.seconds.map(|s| Instant::now() + Duration::from_secs(s));
         let mut next_look = Instant::now();
         let mut ended: Option<End> = None;

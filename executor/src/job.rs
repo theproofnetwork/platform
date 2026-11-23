@@ -1,5 +1,5 @@
 //! One job: its inputs, its steps, its report.
-use crate::api::{Api, Beat};
+use crate::api::{Api, Beat, ToUpload};
 use crate::contract::{CheckVerdict, Digest, End, Lease, Limit, MadeOutput, Report, StepReport};
 use crate::files::{self, Taken};
 use crate::images::Images;
@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MAX_LOG_BYTES: u64 = 5_000_000;
+/// With pauses of 1 to 30 seconds, about three minutes.
+const REPORT_TRIES: u32 = 10;
 const MAX_VERDICT_BYTES: u64 = 64 * 1024;
 
 pub struct Runner<'a> {
@@ -94,14 +96,13 @@ impl Runner<'_> {
         let job_json = dir.join("job.json");
         fs::write(&job_json, serde_json::to_vec(&lease.params)?)?;
         let mut have: BTreeMap<String, PathBuf> = BTreeMap::new();
-        for name in &lease.manifest.inputs {
-            let path = dir.join(format!("job.{name}"));
-            let input = &lease.inputs[name];
+        for (reference, input) in &lease.inputs {
+            let path = dir.join(reference);
             self.api.download(&input.url, &input.sha256, &path)?;
-            have.insert(format!("job.{name}"), path);
+            have.insert(reference.clone(), path);
         }
         let mut reports = Vec::new();
-        for step in &lease.manifest.steps {
+        for step in &lease.steps {
             if !step.inputs.iter().all(|i| have.contains_key(i)) {
                 continue;
             }
@@ -121,6 +122,7 @@ impl Runner<'_> {
                 log: log_path(dir, &step.name),
                 max_log_bytes: MAX_LOG_BYTES,
                 limits: step.limits,
+                resources: lease.resources,
             };
             let Some(mut end) = self.sandbox.run(&run, stop) else {
                 return Ok(None);
@@ -167,39 +169,67 @@ impl Runner<'_> {
         Ok(Some(reports))
     }
 
-    /// Uploads the logs and reports, again and again while the lease is paid.
+    /// Uploads logs and kept outputs, and reports, trying a few times while the lease is paid.
     fn tell(&self, lease: &Lease, dir: &Path, mut steps: Vec<StepReport>, paid: &Paid) -> Result<()> {
-        let mut logs = Vec::new();
+        let mut files = Vec::new();
         for step in &mut steps {
+            for made in &step.outputs {
+                let name = format!("{}.{}", step.step, made.name);
+                if lease.keep.contains(&name) {
+                    let digest = Digest {
+                        sha256: made.sha256.clone(),
+                        bytes: made.bytes,
+                    };
+                    files.push(ToUpload {
+                        is_log: false,
+                        path: dir.join(&name),
+                        name,
+                        digest,
+                    });
+                }
+            }
             let path = log_path(dir, &step.step);
             let data = fs::read(&path).unwrap_or_default();
+            if data.is_empty() {
+                continue;
+            }
             let digest = Digest {
                 sha256: files::sha256_hex(&data),
                 bytes: data.len() as u64,
             };
-            if data.is_empty() {
-                continue;
-            }
             step.log = Some(digest.clone());
-            logs.push((step.step.clone(), digest, path));
+            files.push(ToUpload {
+                is_log: true,
+                name: step.step.clone(),
+                digest,
+                path,
+            });
         }
         let report = Report { steps };
-        loop {
+        let mut pause = Duration::from_secs(1).min(self.heartbeat);
+        for left in (0..REPORT_TRIES).rev() {
             let told = (|| {
-                if !logs.is_empty() {
-                    self.api.upload_logs(lease, &logs).context("logs")?;
+                if !files.is_empty() {
+                    self.api.upload(lease, &files).context("uploads")?;
                 }
                 self.api.report(lease, &report)
             })();
             match told {
                 Ok(_) => return Ok(()),
                 Err(e) if paid.over() => return Err(e),
+                Err(e) if left == 0 => {
+                    // Trying on would only spend the account's money.
+                    self.api.failed(lease)?;
+                    return Err(e);
+                }
                 Err(e) => {
                     eprintln!("report: {e:#}");
-                    std::thread::sleep(Duration::from_secs(2).min(self.heartbeat));
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(Duration::from_secs(30));
                 }
             }
         }
+        Ok(())
     }
 }
 

@@ -147,9 +147,12 @@ export const CreateVerifierRequest = z
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
-    manifest: Manifest.refine((m) => m.inputs.every((i) => i === 'challenge' || i === 'submission'), {
-      message: 'a manifest may only ask for the inputs challenge and submission',
-    })
+    manifest: Manifest.refine(
+      (m) => m.entrypoints.verify.inputs.every((i) => i === 'challenge' || i === 'submission'),
+      {
+        message: 'verify may only ask for the inputs challenge and submission',
+      },
+    )
       .optional()
       .meta({ description: 'How a node runs it. Without one, the old runner runs the image.' }),
   })

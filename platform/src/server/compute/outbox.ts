@@ -1,20 +1,13 @@
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { submissions, verificationEvidence } from '@/db/schema';
-import { jobs, outbox, type Job } from '@/db/verify-schema';
+import { jobs, outbox, runs, steps, type Run } from '@/db/verify-schema';
 import type { Verdict } from '@/lib/contract/verdict';
 import type { RunResult } from '@/lib/runner';
 import type { Db } from '../ledger';
 import type { Alarms } from '../verification/alarms';
 import { afterVerdict } from '../verification/outcome';
 import { evidenceUrl } from '../verification/service';
-import type { JobResult } from './queue';
 import { findSubmission, submissionOf } from './submission';
-
-/** What the verification Worker stores for a job that ran. */
-export interface RanResult extends Verdict {
-  /** Step to the sha256 of its log. */
-  logs: Record<string, string>;
-}
 
 /**
  * Acts on what ended in the compute queue: the verdict and its evidence in
@@ -24,16 +17,16 @@ export interface RanResult extends Verdict {
  */
 export async function processOutbox(database: Db, alarms: Alarms, limit = 100): Promise<number> {
   const open = await database
-    .select({ event: outbox, job: jobs })
+    .select({ event: outbox, run: runs })
     .from(outbox)
-    .innerJoin(jobs, eq(jobs.id, outbox.jobId))
+    .innerJoin(runs, eq(runs.id, outbox.runId))
     .where(isNull(outbox.processedAt))
     .orderBy(asc(outbox.id))
     .limit(limit);
   let handled = 0;
-  for (const { event, job } of open) {
+  for (const { event, run } of open) {
     try {
-      await handle(event.kind, job, database, alarms);
+      await handle(event.kind, run, database, alarms);
       await database.update(outbox).set({ processedAt: new Date() }).where(eq(outbox.id, event.id));
       handled++;
     } catch (err) {
@@ -46,36 +39,39 @@ export async function processOutbox(database: Db, alarms: Alarms, limit = 100): 
   return handled;
 }
 
-async function handle(kind: string, job: Job, database: Db, alarms: Alarms): Promise<void> {
-  const id = submissionOf(job.subject);
+async function handle(kind: string, run: Run, database: Db, alarms: Alarms): Promise<void> {
+  const id = submissionOf(run.subject);
   if (!id) return;
-  if (kind === 'job.stalled') {
+  if (kind === 'run.stalled') {
     const [row] = await database
       .update(submissions)
       .set({ status: 'stalled', stalledReason: 'retries_exhausted' })
       .where(and(eq(submissions.id, id), inArray(submissions.status, ['queued', 'verifying'])))
       .returning();
     if (row) {
-      const message = `${job.failures} failures on our side`;
+      const message = 'too many failures on our side';
       await alarms.raise({ kind: 'retries_exhausted', submissionId: id, message });
     }
     return;
   }
-  const decided = await record(id, job, database);
+  const decided = await record(id, run, database);
   if (decided) await afterVerdict(decided, database);
 }
 
-async function record(id: string, job: Job, database: Db) {
-  const { verdict, logs } = outcomeOf(job);
-  const decidedAt = job.endedAt ?? new Date();
-  const micro = job.chargedFreeMicro + job.chargedPaidMicro;
-  const run: RunResult = {
+async function record(id: string, run: Run, database: Db) {
+  const verdict = outcomeOf(run);
+  const decidedAt = run.endedAt ?? new Date();
+  const made = await database.select().from(jobs).where(eq(jobs.runId, run.id)).orderBy(asc(jobs.seq));
+  const reports = await database.select().from(steps).where(eq(steps.runId, run.id));
+  const micro = made.reduce((sum, j) => sum + j.chargedFreeMicro + j.chargedPaidMicro, 0n);
+  const started = made.flatMap((j) => j.startedAt?.getTime() ?? []);
+  const result: RunResult = {
     ...verdict,
     hashes: {},
     versions: {},
-    logs,
-    machineId: job.nodeId ?? 'none',
-    durationMs: job.startedAt ? Math.max(0, decidedAt.getTime() - job.startedAt.getTime()) : 0,
+    logs: Object.fromEntries(reports.flatMap((s) => (s.report?.log ? [[`${s.name}.log`, s.report.log.sha256]] : []))),
+    machineId: [...new Set(made.flatMap((j) => j.nodeId ?? []))].join(',') || 'none',
+    durationMs: started.length > 0 ? Math.max(0, decidedAt.getTime() - Math.min(...started)) : 0,
     costCents: Number((micro + 9_999n) / 10_000n),
     rerun: '',
   };
@@ -93,20 +89,16 @@ async function record(id: string, job: Job, database: Db) {
       .returning();
     // Already recorded by an earlier try: carry on with what it decides.
     if (!row) return findSubmission(id, tx);
-    await tx.insert(verificationEvidence).values({ submissionId: id, ...verdict, runs: [run], decidedAt });
+    await tx.insert(verificationEvidence).values({ submissionId: id, ...verdict, runs: [result], decidedAt });
     return row;
   });
 }
 
-function outcomeOf(job: Job): { verdict: Verdict; logs: Record<string, string> } {
-  const result = job.result as JobResult | null;
-  if (result?.outcome === 'ran') {
-    const { verdict, reason, message, logs } = result.result as RanResult;
-    return { verdict: { verdict, reason, message }, logs };
-  }
+function outcomeOf({ id, result }: Run): Verdict {
+  if (result?.outcome === 'ran') return { verdict: result.verdict, reason: result.reason, message: result.message };
   if (result?.outcome === 'quota_exhausted') {
     const message = 'The verification quota was used up before the run ended.';
-    return { verdict: { verdict: 'couldnt_finish', reason: 'quota_exhausted', message }, logs: {} };
+    return { verdict: 'couldnt_finish', reason: 'quota_exhausted', message };
   }
-  throw new Error(`job ${job.id} ended without a result`);
+  throw new Error(`run ${id} ended without a result`);
 }
