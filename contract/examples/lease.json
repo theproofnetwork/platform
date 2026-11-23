@@ -1,0 +1,39 @@
+{
+  "jobId": "7434476e-e70d-4d74-82e0-d2fce96099f0",
+  "leaseNo": 1,
+  "token": "tttttttttttttttttttttttttttttttttttttttt",
+  "paidForMs": 120000,
+  "manifest": {
+    "version": 1,
+    "name": "fake",
+    "inputs": ["submission"],
+    "steps": [
+      {
+        "name": "build",
+        "image": "docker.io/library/busybox@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6",
+        "command": ["/bin/sh", "-c", "cp /in/job.submission /out/export"],
+        "inputs": ["job.submission"],
+        "outputs": [{ "name": "export", "maxBytes": 1000 }],
+        "limits": { "cpus": 1, "memoryMb": 128, "diskMb": 16, "pids": 64 },
+        "check": false,
+        "rejectOnFailure": "build_failed"
+      },
+      {
+        "name": "judge",
+        "image": "docker.io/library/busybox@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6",
+        "command": ["/bin/sh", "-c", "echo '{\"status\":\"accept\",\"reason\":\"ok\"}' > /out/verdict.json"],
+        "inputs": ["build.export"],
+        "outputs": [],
+        "limits": { "cpus": 1, "memoryMb": 128, "diskMb": 16, "pids": 64 },
+        "check": true
+      }
+    ]
+  },
+  "params": { "submission": { "module": "Solution" } },
+  "inputs": {
+    "submission": {
+      "url": "https://example.com/x",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

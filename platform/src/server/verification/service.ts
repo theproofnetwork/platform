@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { challenges, submissions, verificationEvidence, verifiers, type Submission } from '@/db/schema';
 import type { Job } from '@/lib/locators';
 import type { CurrentRun, RunResult, RunView } from '@/lib/runner';
@@ -283,7 +283,8 @@ export class Verification {
       .from(submissions)
       .innerJoin(challenges, eq(challenges.id, submissions.challengeId))
       .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
-      .where(eq(submissions.status, status))
+      // Verifiers with a manifest run through the compute queue instead.
+      .where(and(eq(submissions.status, status), isNull(verifiers.manifest)))
       .orderBy(asc(submissions.createdAt), asc(submissions.id));
     return rows.map((r) => ({ row: r.row, job: jobOf(r.row, r.challenge, r.verifier) }));
   }

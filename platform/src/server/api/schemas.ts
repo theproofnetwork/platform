@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Manifest } from '@/lib/contract';
 import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ChallengeLocator, Job, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
@@ -146,6 +147,11 @@ export const CreateVerifierRequest = z
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
+    manifest: Manifest.refine((m) => m.inputs.every((i) => i === 'challenge' || i === 'submission'), {
+      message: 'a manifest may only ask for the inputs challenge and submission',
+    })
+      .optional()
+      .meta({ description: 'How a node runs it. Without one, the old runner runs the image.' }),
   })
   .meta({ id: 'CreateVerifierRequest' });
 

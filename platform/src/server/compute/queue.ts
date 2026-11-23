@@ -9,8 +9,7 @@ import { charge, priceOf, refund } from './wallet';
  * and the node stops the job at that moment even when it can't reach us. There
  * is no time limit; a job runs until it ends or its account's wallet is empty.
  *
- * A finished run is final (run once). Only failures on our side are repeated,
- * after a full refund.
+ * A finished run is final (run once). Only failures on our side are repeated.
  */
 
 /** A lease is paid this far ahead. Nodes renew every minute, so one missed heartbeat is harmless. */
@@ -19,6 +18,9 @@ export const SLICE_MS = 120_000;
 export const MAX_RETRIES = 3;
 /** The platform's cap on real cloud spending per month. */
 export const PLATFORM_CAP_MICRO = 80_000_000n;
+
+/** What an hour of the one machine class costs an account. */
+export const PRICE_PER_HOUR_MICRO = 240_000n;
 
 export interface QueueOptions {
   platformCapMicro?: bigint;
@@ -72,6 +74,7 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
         .set({
           status: 'leased',
           nodeId,
+          startedAt: now,
           leaseNo: job.leaseNo + 1,
           paidUntil: new Date(now.getTime() + SLICE_MS),
           exhausted: false,
@@ -134,16 +137,13 @@ export async function complete(
   return database.transaction(async (tx) => {
     const job = await held(tx, jobId, leaseNo, now);
     if (!job) return false;
-    const unused = job.paidUntil.getTime() - now.getTime();
-    // Rounded down: rounding never pays more back than the time was worth.
-    const worth = (BigInt(unused) * job.pricePerHourMicro) / 3_600_000n;
-    await giveBack(tx, job, worth, now);
+    await giveBack(tx, job, unusedWorth(job, now), now);
     await end(tx, job, { outcome: 'ran', result }, now);
     return true;
   });
 }
 
-/** The node couldn't run the job: our failure, so it costs nothing and is tried again. */
+/** The node couldn't run the job: tried again, and free the first time. */
 export async function failed(
   database: Db,
   jobId: string,
@@ -154,6 +154,9 @@ export async function failed(
   return database.transaction(async (tx) => {
     const job = await held(tx, jobId, leaseNo, now);
     if (!job) return false;
+    // A submission can make its own sandbox fail, so only the first time is free.
+    const all = job.chargedFreeMicro + job.chargedPaidMicro;
+    await giveBack(tx, job, job.failures === 0 ? all : unusedWorth(job, now), now);
     await retry(tx, job, now);
     return true;
   });
@@ -177,7 +180,10 @@ export async function expire(database: Db, options: QueueOptions = {}): Promise<
         .for('update', { skipLocked: true });
       if (!job) return false;
       if (job.exhausted) await end(tx, job, { outcome: 'quota_exhausted' }, now);
-      else await retry(tx, job, now);
+      else {
+        await giveBack(tx, job, job.chargedFreeMicro + job.chargedPaidMicro, now);
+        await retry(tx, job, now);
+      }
       return true;
     });
     if (done) count++;
@@ -206,6 +212,11 @@ async function held(tx: Tx, jobId: string, leaseNo: number, now: Date): Promise<
   return { ...job, paidUntil: job.paidUntil };
 }
 
+/** What the paid time still ahead is worth. Rounded down: never more than it cost. */
+function unusedWorth(job: { paidUntil: Date; pricePerHourMicro: bigint }, now: Date): bigint {
+  return (BigInt(job.paidUntil.getTime() - now.getTime()) * job.pricePerHourMicro) / 3_600_000n;
+}
+
 async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<void> {
   const charged = { free: job.chargedFreeMicro, paid: job.chargedPaidMicro };
   const back = await refund(tx, job.accountId, amount, charged, job.id, now);
@@ -216,7 +227,6 @@ async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<vo
 }
 
 async function retry(tx: Tx, job: Job, now: Date): Promise<void> {
-  await giveBack(tx, job, job.chargedFreeMicro + job.chargedPaidMicro, now);
   const failures = job.failures + 1;
   const stalled = failures > MAX_RETRIES;
   await tx
@@ -229,9 +239,6 @@ async function retry(tx: Tx, job: Job, now: Date): Promise<void> {
 export type JobResult = { outcome: 'ran'; result: unknown } | { outcome: 'quota_exhausted' };
 
 async function end(tx: Tx, job: Job, result: JobResult, now: Date): Promise<void> {
-  await tx
-    .update(jobs)
-    .set({ status: 'done', result, endedAt: now, paidUntil: null, nodeId: null })
-    .where(eq(jobs.id, job.id));
+  await tx.update(jobs).set({ status: 'done', result, endedAt: now, paidUntil: null }).where(eq(jobs.id, job.id));
   await tx.insert(outbox).values({ kind: 'job.done', jobId: job.id, createdAt: now });
 }

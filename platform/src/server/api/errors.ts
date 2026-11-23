@@ -29,6 +29,7 @@ export const API_ERROR_CODES = [
   'rate_limited',
   'locator_conflict',
   'invalid_job',
+  'quota_exhausted',
   // snapshots of challenge and submission repositories (server/snapshots/)
   'repository_unreachable',
   'commit_not_found',

@@ -104,6 +104,7 @@ export const jobs = verify.table(
       .default(sql`0`),
     result: jsonb('result'),
     createdAt: at('created_at').notNull(),
+    startedAt: at('started_at'),
     endedAt: at('ended_at'),
   },
   (t) => [
@@ -133,6 +134,19 @@ export const outbox = verify.table(
       .on(t.id)
       .where(sql`processed_at is null`),
   ],
+);
+
+/** A machine that may lease jobs. Only a hash of its token is stored. */
+export const nodes = verify.table(
+  'nodes',
+  {
+    id: text('id').primaryKey(),
+    tokenSha256: text('token_sha256').notNull(),
+    expiresAt: at('expires_at').notNull(),
+    revokedAt: at('revoked_at'),
+    lastSeenAt: at('last_seen_at'),
+  },
+  (t) => [uniqueIndex('nodes_token_key').on(t.tokenSha256)],
 );
 
 /** What the cloud really cost per month, including boot and idle time. The platform cap reads it. */

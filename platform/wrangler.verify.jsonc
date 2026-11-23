@@ -1,0 +1,16 @@
+{
+  // The verification Worker, dev. Its secrets: LEASE_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
+  // The Hyperdrive binding DB follows with the dev database.
+  "name": "proofexchange-verify-dev",
+  "account_id": "2471e795cf2fe83986f684c4b94e6939",
+  "main": "src/verify-worker/index.ts",
+  "compatibility_date": "2026-11-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "triggers": { "crons": ["* * * * *"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "R2_ENDPOINT": "https://2471e795cf2fe83986f684c4b94e6939.r2.cloudflarestorage.com",
+    "R2_BUCKET": "proofexchange-dev"
+  }
+}

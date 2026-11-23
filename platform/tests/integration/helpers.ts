@@ -11,7 +11,7 @@ export const STARTING_MICRO = 1_000_000_000n; // 1000 credits
 export async function resetDatabase(): Promise<void> {
   await db.execute(sql`
     truncate table
-      verify.outbox, verify.jobs, verify.usage_entries, verify.wallets, verify.cloud_spend,
+      verify.outbox, verify.jobs, verify.usage_entries, verify.wallets, verify.cloud_spend, verify.nodes,
       events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, verification_budget, submissions,
       ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
       agent_codes, apikey, session, account, verification, "user"

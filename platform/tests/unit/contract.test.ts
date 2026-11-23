@@ -67,6 +67,7 @@ describe('manifest', () => {
     ['a doubled input', (m) => (m.steps[1].inputs = ['build.export', 'build.export'])],
     ['an unknown field', (m) => Object.assign(m.steps[0], { network: true })],
     ['a check that rejects by failing', (m) => Object.assign(m.steps[1], { rejectOnFailure: 'x' })],
+    ['only untrusted checks', (m) => m.steps.forEach((s) => Object.assign(s, { untrusted: true }))],
     ['no command', (m) => (m.steps[0].command = [])],
     ['no memory', (m) => (m.steps[0].limits = { ...limits, memoryMb: 0 })],
   ])('refuses %s', (_, change) => expect(broken(change)).toBe(false));
@@ -78,9 +79,10 @@ describe('lease', () => {
       jobId: '7434476e-e70d-4d74-82e0-d2fce96099f0',
       leaseNo: 1,
       token: 't'.repeat(40),
-      paidUntil: '2026-11-23T12:00:00.000Z',
+      paidForMs: 120_000,
       manifest: raw(),
-      inputs: { submission: { url, sha256: sha, bytes: 1 } },
+      params: {},
+      inputs: { submission: { url, sha256: sha } },
     }).success;
   it('takes https inputs only', () => {
     expect(lease('https://r2.example/x')).toBe(true);
@@ -102,6 +104,13 @@ describe('verdict', () => {
   it('rejects a failed build, with the reason the manifest names', () =>
     expect(run(build({ end: exited(1), outputs: [] }))).toMatchObject({ verdict: 'rejected', reason: 'build_failed' }));
 
+  it.each([126, 127, 128, 134, 137, 139, 255])('never rejects a build that ended with %s', (code) =>
+    expect(run(build({ end: exited(code), outputs: [] }))).toMatchObject({
+      verdict: 'couldnt_finish',
+      reason: 'verifier_error',
+    }),
+  );
+
   it.each(['decline', 'fault'] as const)("couldn't finish when a check says %s", (status) =>
     expect(run(build(), check('kernel', status), check('nanoda', 'accept'))).toMatchObject({
       verdict: 'couldnt_finish',
@@ -113,6 +122,7 @@ describe('verdict', () => {
     ['memory', 'out_of_memory'],
     ['disk', 'disk_limit'],
     ['pids', 'pids_limit'],
+    ['time', 'timeout'],
     ['output', 'output_limit'],
   ] as const)('never rejects a build that reached its %s limit', (limit, reason) =>
     expect(run(build({ end: { kind: 'limit', limit }, outputs: [] }))).toMatchObject({
@@ -188,8 +198,14 @@ describe('verdict', () => {
 });
 
 describe('published schemas', () => {
+  it('accept the examples the executor is tested with', () => {
+    const example = (name: string) => JSON.parse(readFileSync(`../contract/examples/${name}.json`, 'utf8'));
+    expect(() => Lease.parse(example('lease'))).not.toThrow();
+    expect(() => Report.parse(example('report'))).not.toThrow();
+  });
+
   it.each(Object.entries(contractSchemas()))('%s is up to date', (name, text) =>
-    expect(readFileSync(`../runner/contract/${name}`, 'utf8')).toBe(text),
+    expect(readFileSync(`../contract/${name}`, 'utf8')).toBe(text),
   );
 
   it('accept what the code accepts', () => {
