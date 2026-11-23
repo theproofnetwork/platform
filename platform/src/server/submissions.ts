@@ -79,7 +79,7 @@ export async function createSubmission(
 
   if (pair.verifier.manifest) await requireQuota(input.accountId, pair.verifier.manifest, database);
 
-  const taken = await snapshot(git);
+  const taken = await snapshot(git, undefined, input.accountId);
   const row = { ...taken.snapshot, module };
   try {
     parseJob(jobOf(row, pair.challenge, pair.verifier));

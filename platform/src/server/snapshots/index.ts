@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { GitRef, Snapshot } from '@/lib/locators';
 import { ApiError } from '../api/errors';
 import { SnapshotError, takeSnapshot, type TakeOptions } from './git';
+import { queueSnapshotter } from './queue';
 import { storeFromSpec, type SnapshotStore } from './store';
 
 export { SnapshotError } from './git';
@@ -11,13 +12,14 @@ export { SnapshotError } from './git';
  * when a challenge or a submission is created, stored as git bundles, and referred to
  * by every job, so runs never depend on the author's repository.
  *
- * Configured by `SNAPSHOT_STORE` (`s3://<bucket>` or `dir:<path>`, see `store.ts`).
+ * Configured by `SNAPSHOT_STORE`: `queue` on Workers, where fetch nodes take them
+ * (`queue.ts`); `s3://<bucket>` or `dir:<path>` to run git here (`store.ts`).
  * Without it nothing can be snapshotted, so challenges and submissions are refused
  * with `snapshots_unavailable`.
  */
 export interface Snapshotter {
   /** Snapshots the repository at the commit; `keepFile` is returned for display. */
-  take(ref: GitRef, keepFile?: string): Promise<{ snapshot: Snapshot; keptFile: string | null }>;
+  take(ref: GitRef, keepFile?: string, accountId?: string): Promise<{ snapshot: Snapshot; keptFile: string | null }>;
 }
 
 /** At most this many snapshots at once; at most this many more wait. */
@@ -92,9 +94,10 @@ function unavailable(): Snapshotter {
 export async function snapshot(
   ref: GitRef,
   keepFile?: string,
+  accountId?: string,
 ): Promise<{ snapshot: Snapshot; keptFile: string | null }> {
   try {
-    return await getSnapshotter().take(ref, keepFile);
+    return await getSnapshotter().take(ref, keepFile, accountId);
   } catch (err) {
     if (!(err instanceof SnapshotError)) throw err;
     const status = err.code === 'snapshots_unavailable' || err.code === 'snapshots_busy' ? 503 : 422;
@@ -107,7 +110,7 @@ let current: Snapshotter | null = null;
 export function getSnapshotter(): Snapshotter {
   if (!current) {
     const spec = process.env.SNAPSHOT_STORE;
-    current = spec ? gitSnapshotter(storeFromSpec(spec)) : unavailable();
+    current = !spec ? unavailable() : spec === 'queue' ? queueSnapshotter() : gitSnapshotter(storeFromSpec(spec));
   }
   return current;
 }

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "fetched"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bundleSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "keptFile": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 600000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "sha256",
+        "bundleSha256",
+        "bytes",
+        "keptFile"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "refused"
+        },
+        "error": {
+          "type": "string",
+          "enum": [
+            "repository_unreachable",
+            "commit_not_found",
+            "submodules_not_supported",
+            "repository_too_large"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

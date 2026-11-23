@@ -1,6 +1,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from '@/db/schema';
+import { expireFetches } from '@/server/compute/fetches';
 import { expire } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
@@ -49,6 +50,7 @@ const worker = {
   scheduled(_event: unknown, env: Env, ctx: Context): Promise<void> {
     return withDb(env, ctx, async (db) => {
       await expire(db);
+      await expireFetches(db);
     });
   },
 };

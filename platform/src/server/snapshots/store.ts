@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { copyFile, link, mkdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { snapshotKey } from './key';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 /**
@@ -18,10 +19,7 @@ export interface SnapshotStore {
   put(bundleSha256: string, file: string): Promise<void>;
 }
 
-export function snapshotKey(bundleSha256: string): string {
-  if (!/^[0-9a-f]{64}$/.test(bundleSha256)) throw new Error('not a sha256');
-  return `snapshots/${bundleSha256}.bundle`;
-}
+export { snapshotKey };
 
 export function storeFromSpec(spec: string): SnapshotStore {
   if (spec.startsWith('s3://')) {

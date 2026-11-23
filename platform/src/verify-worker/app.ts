@@ -2,8 +2,19 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { jobs, nodes, runs, type Run } from '@/db/verify-schema';
-import { Report, Upload, type Lease, type Resources, type StepReport } from '@/lib/contract';
+import {
+  FetchReport,
+  Report,
+  Sha256,
+  Upload,
+  type FetchLease,
+  type Lease,
+  type Resources,
+  type StepReport,
+} from '@/lib/contract';
 import type { Plan } from '@/lib/contract/expand';
+import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch } from '@/server/compute/fetches';
+import { snapshotKey } from '@/server/snapshots/key';
 import { failed, heartbeat, lease, planOf, report, reportsOf, type QueueOptions } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { presign, type StoreCredentials } from './presign';
@@ -18,6 +29,13 @@ import { presign, type StoreCredentials } from './presign';
  *   POST /v1/jobs/{id}/uploads     where to put logs, and outputs other groups need
  *   POST /v1/jobs/{id}/report      the run ended
  *   POST /v1/jobs/{id}/failed      the node couldn't run it
+ *
+ * Fetch nodes have their own, and none of the above:
+ *
+ *   POST /v1/fetches               204, or a FetchLease
+ *   POST /v1/fetches/{id}/upload   where to put the bundle
+ *   POST /v1/fetches/{id}/report   what came of it
+ *   POST /v1/fetches/{id}/failed   the node couldn't do it
  */
 export interface Deps {
   db: Db;
@@ -47,6 +65,9 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     if (pathname === '/healthz' && req.method === 'GET') return json({ status: 'ok' });
     if (req.method !== 'POST') throw new HttpError(404, 'not_found');
     if (pathname === '/v1/lease') return await takeLease(req, deps);
+    if (pathname === '/v1/fetches') return await takeFetch(req, deps);
+    const fetchMatch = /^\/v1\/fetches\/([0-9a-f-]{36})\/(upload|report|failed)$/.exec(pathname);
+    if (fetchMatch) return await onFetch(req, deps, fetchMatch[1], fetchMatch[2]);
     const match = /^\/v1\/jobs\/([0-9a-f-]{36})\/(heartbeat|uploads|report|failed)$/.exec(pathname);
     if (!match) throw new HttpError(404, 'not_found');
     return await onJob(req, deps, match[1], match[2]);
@@ -59,14 +80,8 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
 async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
-  const [node] = await deps.db
-    .update(nodes)
-    .set({ lastSeenAt: now })
-    .where(and(eq(nodes.tokenSha256, sha256(bearer(req))), gt(nodes.expiresAt, now), isNull(nodes.revokedAt)))
-    .returning({ id: nodes.id });
-  if (!node) throw new HttpError(401, 'unauthorized');
-
-  const leased = await lease(deps.db, node.id, { ...deps.queue, now });
+  const nodeId = await nodeOf(req, deps.db, 'compute', now);
+  const leased = await lease(deps.db, nodeId, { ...deps.queue, now });
   if (!leased) return new Response(null, { status: 204 });
   const { job, run, reports } = leased;
   const entry = planOf(run, reports);
@@ -111,6 +126,76 @@ function kept(entry: Plan, group: string): string[] {
   // A step that isn't planned item by item yet reads from all items.
   const read = entry.steps.filter((s) => s.group !== group).flatMap((s) => s.inputs);
   return [...new Set(read)].filter((ref) => own.has(ref.split('.')[0]));
+}
+
+/** The node a token belongs to, if it may do this. */
+async function nodeOf(req: Request, db: Db, pool: 'compute' | 'fetch', now: Date): Promise<string> {
+  const [node] = await db
+    .update(nodes)
+    .set({ lastSeenAt: now })
+    .where(
+      and(
+        eq(nodes.tokenSha256, sha256(bearer(req))),
+        eq(nodes.pool, pool),
+        gt(nodes.expiresAt, now),
+        isNull(nodes.revokedAt),
+      ),
+    )
+    .returning({ id: nodes.id });
+  if (!node) throw new HttpError(401, 'unauthorized');
+  return node.id;
+}
+
+async function takeFetch(req: Request, deps: Deps): Promise<Response> {
+  const now = deps.now?.() ?? new Date();
+  await nodeOf(req, deps.db, 'fetch', now);
+  const row = await leaseFetch(deps.db, now);
+  if (!row) return new Response(null, { status: 204 });
+  const body: FetchLease = {
+    fetchId: row.id,
+    leaseNo: row.leaseNo,
+    token: leaseToken(deps.secret, `fetch:${row.id}`, row.leaseNo),
+    leasedForMs: FETCH_LEASE_MS,
+    repoUrl: row.repoUrl,
+    commit: row.commit,
+    ...(row.keepFile ? { keepFile: row.keepFile } : {}),
+  };
+  return json(body);
+}
+
+async function onFetch(req: Request, deps: Deps, id: string, action: string): Promise<Response> {
+  const now = deps.now?.() ?? new Date();
+  const token = bearer(req);
+  const body = (await readJson(req)) as { leaseNo?: unknown; report?: unknown; file?: unknown } | null;
+  const leaseNo = LeaseNo.safeParse(body?.leaseNo);
+  if (!leaseNo.success) throw new HttpError(400, 'invalid_body');
+  if (!same(token, leaseToken(deps.secret, `fetch:${id}`, leaseNo.data))) throw new HttpError(401, 'unauthorized');
+  if (action === 'upload') {
+    const file = z
+      .strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(100_000_000) })
+      .safeParse(body?.file);
+    if (!file.success) throw new HttpError(400, 'invalid_body');
+    if (!(await holdsFetch(deps.db, id, leaseNo.data, now))) throw new HttpError(409, 'lease_lost');
+    const headers = uploadHeaders(file.data);
+    return json({ url: presign(deps.store, 'PUT', snapshotKey(file.data.sha256), URL_SECONDS, headers, now), headers });
+  }
+  let result: FetchReport | null = null;
+  if (action === 'report') {
+    const parsed = FetchReport.safeParse(body?.report);
+    if (!parsed.success) throw new HttpError(400, 'invalid_body');
+    result = parsed.data;
+  }
+  if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
+  return json({});
+}
+
+/** Ties an upload to its bytes, and never replaces what is there. */
+function uploadHeaders(file: { sha256: string; bytes: number }): Record<string, string> {
+  return {
+    'content-length': String(file.bytes),
+    'if-none-match': '*',
+    'x-amz-checksum-sha256': Buffer.from(file.sha256, 'hex').toString('base64'),
+  };
 }
 
 const LeaseNo = z.number().int().min(1);
@@ -158,11 +243,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
       if (!keep.has(file.ref) || !output || file.bytes > output.maxBytes) throw new HttpError(400, 'invalid_body');
       key = outputKey(run.id, file.ref, file.sha256);
     }
-    const headers = {
-      'content-length': String(file.bytes),
-      'if-none-match': '*',
-      'x-amz-checksum-sha256': Buffer.from(file.sha256, 'hex').toString('base64'),
-    };
+    const headers = uploadHeaders(file);
     return { url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers };
   });
   return json({ uploads });
@@ -182,9 +263,15 @@ async function heldJob(db: Db, id: string, leaseNo: number, now: Date): Promise<
 }
 
 /** Makes a node's token. Shown once; only its hash is stored. */
-export async function registerNode(db: Db, id: string, expiresAt: Date, capacity: Resources): Promise<string> {
+export async function registerNode(
+  db: Db,
+  id: string,
+  expiresAt: Date,
+  capacity: Resources,
+  pool: 'compute' | 'fetch' = 'compute',
+): Promise<string> {
   const token = `pxn_${randomBytes(32).toString('base64url')}`;
-  await db.insert(nodes).values({ id, tokenSha256: sha256(token), expiresAt, ...capacity });
+  await db.insert(nodes).values({ id, tokenSha256: sha256(token), expiresAt, pool, ...capacity });
   return token;
 }
 
