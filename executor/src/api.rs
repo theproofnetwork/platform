@@ -1,5 +1,5 @@
 //! The verification Worker, as a node sees it.
-use crate::contract::{Digest, Lease, Report};
+use crate::contract::{Digest, FetchLease, FetchReport, Lease, Report};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -109,11 +109,7 @@ impl Api {
     }
 
     fn end(&self, lease: &Lease, action: &str, body: serde_json::Value) -> Result<bool> {
-        match self.on_job(lease, action, body)?.status().as_u16() {
-            200 => Ok(true),
-            401 | 409 => Ok(false),
-            code => bail!("{action} answered {code}"),
-        }
+        ended(self.on_job(lease, action, body)?.status().as_u16())
     }
 
     /// Uploads files that must be there before the report.
@@ -130,22 +126,65 @@ impl Api {
         let uploads = res.body_mut().read_json::<Uploads>()?.uploads;
         ensure!(uploads.len() == files.len(), "not the uploads asked for");
         for (upload, file) in uploads.iter().zip(files) {
-            let mut req = self.agent.put(&upload.url);
-            for (name, value) in &upload.headers {
-                req = req.header(name, value);
-            }
-            // With its length in a header, ureq streams the file as it is.
-            let code = req
-                .config()
-                .timeout_global(Some(Duration::from_secs(600)))
-                .build()
-                .send(File::open(&file.path)?)
-                .map_err(|e| anyhow!("uploading {} failed: {}", file.name, kind_of(&e)))?
-                .status()
-                .as_u16();
-            // 412: an earlier try already stored these bytes.
-            ensure!(code == 200 || code == 412, "uploading {} answered {code}", file.name);
+            self.put(upload, &file.name, &file.path)?;
         }
+        Ok(())
+    }
+
+    pub fn fetch_lease(&self) -> Result<Option<FetchLease>> {
+        let mut res = self.post("/v1/fetches", &self.token, &serde_json::json!({}))?;
+        match res.status().as_u16() {
+            204 => Ok(None),
+            200 => Ok(Some(res.body_mut().read_json().context("read the lease")?)),
+            code => bail!("leasing answered {code}"),
+        }
+    }
+
+    pub fn upload_bundle(&self, lease: &FetchLease, digest: &Digest, path: &Path) -> Result<()> {
+        let body = serde_json::json!({ "file": { "sha256": digest.sha256, "bytes": digest.bytes } });
+        let mut res = self.on_fetch(lease, "upload", body)?;
+        ensure!(res.status() == 200, "upload answered {}", res.status());
+        self.put(&res.body_mut().read_json::<Upload>()?, "the bundle", path)
+    }
+
+    pub fn fetch_report(&self, lease: &FetchLease, report: &FetchReport) -> Result<bool> {
+        ended(
+            self.on_fetch(lease, "report", serde_json::json!({ "report": report }))?
+                .status()
+                .as_u16(),
+        )
+    }
+
+    pub fn fetch_failed(&self, lease: &FetchLease) -> Result<bool> {
+        ended(self.on_fetch(lease, "failed", serde_json::json!({}))?.status().as_u16())
+    }
+
+    fn on_fetch(
+        &self,
+        lease: &FetchLease,
+        action: &str,
+        mut body: serde_json::Value,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
+        body["leaseNo"] = lease.lease_no.into();
+        self.post(&format!("/v1/fetches/{}/{action}", lease.fetch_id), &lease.token, &body)
+    }
+
+    fn put(&self, upload: &Upload, what: &str, path: &Path) -> Result<()> {
+        let mut req = self.agent.put(&upload.url);
+        for (name, value) in &upload.headers {
+            req = req.header(name, value);
+        }
+        // With its length in a header, ureq streams the file as it is.
+        let code = req
+            .config()
+            .timeout_global(Some(Duration::from_secs(600)))
+            .build()
+            .send(File::open(path)?)
+            .map_err(|e| anyhow!("uploading {what} failed: {}", kind_of(&e)))?
+            .status()
+            .as_u16();
+        // 409: there, and locked. 412: an earlier try already stored these bytes.
+        ensure!(matches!(code, 200 | 409 | 412), "uploading {what} answered {code}");
         Ok(())
     }
 
@@ -195,5 +234,13 @@ impl Api {
             .post(format!("{}{path}", self.url))
             .header("authorization", format!("Bearer {token}"))
             .send_json(body)?)
+    }
+}
+
+fn ended(code: u16) -> Result<bool> {
+    match code {
+        200 => Ok(true),
+        401 | 409 => Ok(false),
+        code => bail!("the Worker answered {code}"),
     }
 }

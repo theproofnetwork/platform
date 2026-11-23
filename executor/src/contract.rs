@@ -155,6 +155,75 @@ pub struct Report {
     pub steps: Vec<StepReport>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FetchLease {
+    pub fetch_id: String,
+    pub lease_no: u64,
+    pub token: String,
+    pub leased_for_ms: u64,
+    pub repo_url: String,
+    pub commit: String,
+    pub keep_file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum FetchReport {
+    Fetched {
+        sha256: String,
+        bundle_sha256: String,
+        bytes: u64,
+        kept_file: Option<String>,
+    },
+    Refused {
+        error: &'static str,
+    },
+}
+
+impl FetchReport {
+    pub fn refused(error: &'static str) -> Self {
+        Self::Refused { error }
+    }
+}
+
+impl FetchLease {
+    /// The host of `https://<host>[:443]/<path>`, and nothing else.
+    pub fn host(&self) -> anyhow::Result<&str> {
+        let rest = self
+            .repo_url
+            .strip_prefix("https://")
+            .ok_or_else(|| anyhow::anyhow!("not https"))?;
+        let (authority, path) = rest.split_once('/').ok_or_else(|| anyhow::anyhow!("no path"))?;
+        let host = authority.strip_suffix(":443").unwrap_or(authority);
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-';
+        anyhow::ensure!(
+            !host.is_empty() && host.len() <= 253 && !host.starts_with('-') && host.chars().all(plain),
+            "not a host"
+        );
+        anyhow::ensure!(
+            path.chars().all(|c| c.is_ascii_alphanumeric() || "._~%/-".contains(c)) && path.len() <= 400,
+            "not a path"
+        );
+        Ok(host)
+    }
+
+    pub fn check(&self) -> anyhow::Result<()> {
+        self.host()?;
+        let hex = |s: &str| s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        anyhow::ensure!(
+            matches!(self.commit.len(), 40 | 64) && hex(&self.commit),
+            "not a commit"
+        );
+        let keep = self.keep_file.as_deref().unwrap_or_default();
+        anyhow::ensure!(
+            keep.len() <= 500 && !keep.contains('\0') && !keep.starts_with('-'),
+            "not a file"
+        );
+        Ok(())
+    }
+}
+
 /// A name in the contract. They become file names, so they are checked here too.
 pub fn is_name(s: &str) -> bool {
     let mut chars = s.chars();
@@ -274,5 +343,58 @@ mod tests {
             };
             assert!(refused, "{to}");
         }
+    }
+
+    #[test]
+    fn takes_https_addresses_only() {
+        let lease = |url: &str| FetchLease {
+            fetch_id: String::new(),
+            lease_no: 1,
+            token: String::new(),
+            leased_for_ms: 1,
+            repo_url: url.into(),
+            commit: "a".repeat(40),
+            keep_file: None,
+        };
+        assert_eq!(lease("https://github.com/a/b").host().unwrap(), "github.com");
+        assert_eq!(lease("https://github.com:443/a/b").host().unwrap(), "github.com");
+        for bad in [
+            "http://github.com/a",
+            "https://github.com",
+            "https://a@github.com/x",
+            "https://github.com:22/x",
+            "https://[::1]/x",
+            "ext::sh -c id",
+            "--upload-pack=x",
+            "https://-x/y",
+            "https://a b/c",
+            "https://x/y?z",
+            "file:///etc",
+            "https:///x",
+        ] {
+            assert!(lease(bad).host().is_err(), "{bad}");
+        }
+        for (commit, keep) in [
+            ("a", None),
+            (&"A".repeat(40)[..], None),
+            (&"a".repeat(40)[..], Some("--output=x")),
+        ] {
+            let l = FetchLease {
+                commit: commit.into(),
+                keep_file: keep.map(Into::into),
+                ..lease("https://x.y/z")
+            };
+            assert!(l.check().is_err(), "{commit} {keep:?}");
+        }
+        let json = serde_json::to_string(&FetchReport::Fetched {
+            sha256: "s".into(),
+            bundle_sha256: "b".into(),
+            bytes: 1,
+            kept_file: None,
+        });
+        assert_eq!(
+            json.unwrap(),
+            r#"{"kind":"fetched","sha256":"s","bundleSha256":"b","bytes":1,"keptFile":null}"#
+        );
     }
 }

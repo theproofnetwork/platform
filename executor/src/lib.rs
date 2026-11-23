@@ -2,9 +2,11 @@
 //! each step in its own sandbox and reports what happened. It decides nothing.
 pub mod api;
 pub mod contract;
+pub mod fetch;
 pub mod files;
 pub mod images;
 pub mod job;
+pub mod net;
 pub mod runsc;
 pub mod sandbox;
 pub mod selftest;

@@ -88,6 +88,8 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
                 memory_mb: 64,
                 disk_mb: 8,
             },
+            network: Default::default(),
+            hosts: None,
         };
         let end = sandbox.run(&run, &|| started.elapsed() > Duration::from_secs(180));
         Ok((end, out, fs::read_to_string(&run.log).unwrap_or_default()))

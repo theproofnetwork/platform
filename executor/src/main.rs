@@ -5,9 +5,10 @@
 //!   EXECUTOR_RUNSC, EXECUTOR_CRANE   the binaries (default: from PATH)
 //!   EXECUTOR_IDLE_EXIT_SECONDS       exit after this long without a job
 //!   EXECUTOR_MAX_AGE_SECONDS         lease nothing after this age
+//!   EXECUTOR_MODE=fetch              copy repositories instead of running verifiers; needs root
 //!   EXECUTOR_ALLOW_HTTP=1            development only
 use anyhow::{Context, Result};
-use executor::{api::Api, images::Images, job::Runner, runsc::Runsc, selftest};
+use executor::{api::Api, fetch::Fetcher, images::Images, job::Runner, runsc::Runsc, selftest};
 use std::env;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -63,6 +64,14 @@ fn main() -> Result<()> {
         heartbeat,
     };
 
+    let fetch = env::var("EXECUTOR_MODE").is_ok_and(|m| m == "fetch");
+    let fetcher = Fetcher {
+        api: &api,
+        images: &images,
+        sandbox: &sandbox,
+        work: &work,
+    };
+
     let started = Instant::now();
     let mut last_job = Instant::now();
     loop {
@@ -70,6 +79,23 @@ fn main() -> Result<()> {
             return Ok(());
         }
         let asked = Instant::now();
+        if fetch {
+            match api.fetch_lease() {
+                Ok(Some(lease)) => {
+                    println!("fetch {} lease {}", lease.fetch_id, lease.lease_no);
+                    if let Err(e) = fetcher.run(&lease, asked) {
+                        eprintln!("fetch {}: {e:#}", lease.fetch_id);
+                    }
+                    last_job = Instant::now();
+                }
+                Ok(None) => std::thread::sleep(Duration::from_secs(3)),
+                Err(e) => {
+                    eprintln!("lease: {e:#}");
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            }
+            continue;
+        }
         match api.lease() {
             Ok(Some(lease)) => {
                 println!("job {} lease {}", lease.job_id, lease.lease_no);
