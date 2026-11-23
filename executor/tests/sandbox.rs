@@ -59,6 +59,8 @@ impl Box_ {
             max_log_bytes: 10_000,
             limits,
             resources: RESOURCES,
+            network: Default::default(),
+            hosts: None,
         };
         let end = self.sandbox.run(&run, stop);
         (end, fs::read_to_string(&run.log).unwrap_or_default(), out)

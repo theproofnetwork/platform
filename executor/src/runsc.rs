@@ -3,6 +3,7 @@
 //! read-only, and there is no network.
 use crate::contract::{End, Limit};
 use crate::files;
+use crate::net::{Allow, Namespace};
 use crate::sandbox::{Run, Sandbox};
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -54,10 +55,10 @@ impl Runsc {
         Ok(fs::create_dir_all(&self.work)?)
     }
 
-    fn command(&self) -> Command {
+    fn command(&self, network: bool) -> Command {
         let mut c = Command::new(&self.binary);
         c.arg(format!("--root={}", self.work.join("state").display())).args([
-            "--network=none",
+            if network { "--network=sandbox" } else { "--network=none" },
             "--platform=systrap",
             "--overlay2=none",
             "--ignore-cgroups",
@@ -68,7 +69,7 @@ impl Runsc {
         c
     }
 
-    fn spec(run: &Run) -> serde_json::Value {
+    fn spec(run: &Run, namespace: Option<String>) -> serde_json::Value {
         let mut mounts = vec![
             json!({"destination": "/proc", "type": "proc", "source": "proc"}),
             json!({"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "noexec", "size=65536"]}),
@@ -83,6 +84,13 @@ impl Runsc {
                                "options": ["rbind", "ro", "nosuid", "nodev"]}),
             );
         }
+        if let Some(hosts) = &run.hosts {
+            mounts.push(json!({"destination": "/etc/hosts", "type": "bind", "source": hosts, "options": ["rbind", "ro", "nosuid", "nodev"]}));
+        }
+        let network = match namespace {
+            Some(path) => json!({"type": "network", "path": path}),
+            None => json!({"type": "network"}),
+        };
         let none: [&str; 0] = [];
         // Without root (development), the sandbox can only make files as its own uid 0,
         // which is this user on the host. It has no capabilities either way.
@@ -106,7 +114,7 @@ impl Runsc {
                 ],
             },
             "mounts": mounts,
-            "linux": {"namespaces": [{"type": "pid"}, {"type": "network"}, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"}]},
+            "linux": {"namespaces": [{"type": "pid"}, network, {"type": "ipc"}, {"type": "uts"}, {"type": "mount"}]},
         })
     }
 
@@ -117,15 +125,20 @@ impl Runsc {
         // The step runs as nobody. What it may read must not depend on the node's umask:
         // a step that can't read its input fails, and that may count against a submission.
         fs::set_permissions(&run.out, fs::Permissions::from_mode(0o777))?;
-        for (_, input) in &run.inputs {
+        for input in run.inputs.iter().map(|(_, path)| path).chain(&run.hosts) {
             fs::set_permissions(input, fs::Permissions::from_mode(0o444))?;
         }
-        fs::write(bundle.join("config.json"), Self::spec(run).to_string())?;
         let facts = bundle.join("facts");
         // gVisor writes it once the sandbox exists.
         let pid_file = bundle.join("pid");
 
-        let runsc = self.command();
+        let namespace = match &run.network {
+            Allow::Nothing => None,
+            Allow::Https(addresses) => Some(Namespace::create(addresses)?),
+        };
+        let spec = Self::spec(run, namespace.as_ref().map(Namespace::path));
+        fs::write(bundle.join("config.json"), spec.to_string())?;
+        let runsc = self.command(namespace.is_some());
         let mut c = Self::systemd("systemd-run");
         c.args(["--scope", "--quiet", "--collect"])
             .arg(format!("--unit={id}"))
@@ -213,7 +226,7 @@ impl Runsc {
         scope.args(["kill", "--signal=KILL", &format!("{id}.scope")]);
         quiet(scope);
         let _ = child.kill();
-        let mut delete = self.command();
+        let mut delete = self.command(false);
         delete.args(["delete", "--force", id]);
         quiet(delete);
     }

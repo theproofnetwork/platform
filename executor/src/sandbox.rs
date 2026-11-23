@@ -1,9 +1,10 @@
 //! What a job needs from an isolation technology. gVisor is `runsc.rs`;
 //! another one, such as microVMs, implements this trait.
 use crate::contract::{End, Limits, Resources};
+use crate::net::Allow;
 use std::path::PathBuf;
 
-/// One step: run `command` in `rootfs`, without network, seeing only these files.
+/// One step: run `command` in `rootfs`, seeing only these files and reaching only what is allowed.
 pub struct Run {
     pub name: String,
     pub rootfs: PathBuf,
@@ -17,6 +18,9 @@ pub struct Run {
     pub max_log_bytes: u64,
     pub limits: Limits,
     pub resources: Resources,
+    pub network: Allow,
+    /// `/etc/hosts`, for a step that may reach something.
+    pub hosts: Option<PathBuf>,
 }
 
 pub trait Sandbox: Send + Sync {

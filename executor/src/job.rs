@@ -137,6 +137,8 @@ impl Runner<'_> {
                 max_log_bytes: MAX_LOG_BYTES,
                 limits: step.limits,
                 resources: lease.resources,
+                network: Default::default(),
+                hosts: None,
             };
             let Some(mut end) = self.sandbox.run(&run, stop) else {
                 return Ok(None);
