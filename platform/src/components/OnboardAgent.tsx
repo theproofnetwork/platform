@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { agentPrompt } from '@/lib/agent-prompt';
-import { Button, CopyField, Fine, Note, type ButtonProps } from './ui';
+import { Button, CodeBlock, Fine, Note, type ButtonProps } from './ui';
 
 /**
  * Puts `text` on the clipboard once `pending` resolves. Safari drops the
@@ -27,12 +27,25 @@ async function copyWhenReady(pending: Promise<string>): Promise<boolean> {
   }
 }
 
+/** The prompt; signed in, with a new one-time code. */
+async function buildPrompt(signedIn: boolean): Promise<string> {
+  let signIn: { email: string; code: string } | undefined;
+  if (signedIn) {
+    const res = await fetch('/api/v1/me/agent-code', { method: 'POST' });
+    if (!res.ok) throw new Error('agent-code');
+    const { email, code } = (await res.json()) as { email: string; code: string };
+    signIn = { email, code };
+  }
+  return agentPrompt(window.location.origin, signIn);
+}
+
 /**
- * Ported from acceptodds: copies `lib/agent-prompt.ts`'s prompt for the
- * viewer's AI agent. Signed in, the prompt carries a one-time code
- * (`POST /api/v1/me/agent-code`, a new one each press), so the agent signs in
- * without a mail; signed out, the agent has a code mailed to the person.
- * Where there is no clipboard, the prompt is shown to copy by hand.
+ * Ported from acceptodds: shows `lib/agent-prompt.ts`'s short prompt for the
+ * viewer's AI agent, with a button that copies it. The text is there to select
+ * and copy by hand too, where the clipboard fails. Signed in, the prompt
+ * carries a one-time code (`POST /api/v1/me/agent-code`), made once when this
+ * appears, so the agent signs in without a mail; signed out, the agent has a
+ * code mailed to the person.
  */
 export function OnboardAgent({
   signedIn,
@@ -40,51 +53,34 @@ export function OnboardAgent({
   copiedLabel = 'Prompt copied',
   ...button
 }: { signedIn: boolean; label?: string; copiedLabel?: string } & Omit<ButtonProps, 'onClick' | 'children'>) {
-  const [state, setState] = useState<'idle' | 'busy' | 'copied' | 'shown' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'copied' | 'refused' | 'failed'>('idle');
   const [prompt, setPrompt] = useState('');
+  // The prompt, once: a ref survives React's dev double mount, which would otherwise mint two codes.
+  const pending = useRef<Promise<string> | null>(null);
 
-  async function build(): Promise<string> {
-    let signIn: { email: string; code: string } | undefined;
-    if (signedIn) {
-      const res = await fetch('/api/v1/me/agent-code', { method: 'POST' });
-      if (!res.ok) throw new Error('agent-code');
-      const { email, code } = (await res.json()) as { email: string; code: string };
-      signIn = { email, code };
-    }
-    const text = agentPrompt(window.location.origin, signIn);
-    setPrompt(text);
-    return text;
-  }
+  useEffect(() => {
+    if (pending.current) return;
+    pending.current = buildPrompt(signedIn);
+    pending.current.then(setPrompt, () => setState('failed'));
+  }, [signedIn]);
 
   async function press() {
-    setState('busy');
-    const pending = build();
-    // Not awaited first: the copy has to start inside the click.
-    const copied = await copyWhenReady(pending);
-    try {
-      await pending;
-    } catch {
-      setState('failed');
-      return;
-    }
-    setState(copied ? 'copied' : 'shown');
+    if (!pending.current) return;
+    setState((await copyWhenReady(pending.current)) ? 'copied' : 'refused');
   }
+
+  if (state === 'failed') return <Note ok={false}>Could not make the prompt. Try again in a moment.</Note>;
 
   return (
     <div>
-      <Button type="button" {...button} disabled={state === 'busy'} onClick={() => void press()}>
+      <CodeBlock wrap selectAll className="mb-3 min-h-[4.5rem] py-1.5">
+        {prompt || ' '}
+      </CodeBlock>
+      <Button type="button" {...button} disabled={!prompt} onClick={() => void press()}>
         {state === 'copied' ? copiedLabel : label}
       </Button>
       {state === 'copied' && <Fine as="div">Paste it into your AI agent.</Fine>}
-      {state === 'shown' && (
-        <div className="mt-2 text-left">
-          <Fine as="div" className="mb-1">
-            Copy this into your AI agent:
-          </Fine>
-          <CopyField value={prompt} wrap className="max-h-48 overflow-y-auto" />
-        </div>
-      )}
-      {state === 'failed' && <Note ok={false}>Could not make the prompt. Try again in a moment.</Note>}
+      {state === 'refused' && <Fine as="div">Could not copy it: select the text above and copy it yourself.</Fine>}
     </div>
   );
 }
