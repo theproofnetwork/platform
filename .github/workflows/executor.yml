@@ -42,4 +42,6 @@ jobs:
       - name: Tests, as root, as on a node
         run: |
           cargo test --locked --no-run
+          # GitHub's machines have Docker, whose firewall drops everything it doesn't know. Nodes don't.
+          sudo iptables -P FORWARD ACCEPT
           sudo -E env "PATH=$PATH" EXECUTOR_TEST_RUNSC="$RUNNER_TEMP/t/runsc" EXECUTOR_TEST_ROOTFS="$RUNNER_TEMP/t/rootfs" EXECUTOR_TEST_GIT_ROOTFS="$RUNNER_TEMP/t/gitfs" EXECUTOR_TEST_NETWORK=1 cargo test --locked -- --test-threads=2
