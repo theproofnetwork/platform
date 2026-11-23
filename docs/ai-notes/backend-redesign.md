@@ -94,6 +94,25 @@ Runner as a separate service with SQLite and its own HTTP API; one EC2 VM per ru
 - **AWS access** comes from the same teammate as the VPS (paid plan, limited credentials; needed for M9).
 - **Workers Paid is needed:** measured CPU without any database work is a median of 11 ms, p99 177 ms; Free allows 10 ms.
 
+## Cloudflare resources made by hand (2026-11-23)
+None of these is in code yet; OpenTofu should import dev and then create prod from the same module. Account `2471e795…` unless noted.
+
+| Resource | dev | prod |
+|---|---|---|
+| Tunnel | `pg-dev`, ingress `pg-dev.proofexchange.org` | `pg-prod`, no ingress |
+| CA certificate for Postgres | `proofexchange-postgres-ca` (shared) | same |
+| Workers VPC service | `proofexchange-pg-dev`, `verify_full` | none |
+| Hyperdrive, no caching, 10 connections | `proofexchange-dev-app`, `proofexchange-dev-verify` | none |
+| R2 bucket and key | `proofexchange-dev`, key for its objects only | none |
+| Access | app "proofexchange dev" (members, agent token), app "proofexchange pg-dev" (owner, agent token) | none |
+| Service token | `proofexchange dev agent`, 30 days from 2026-11-23 | none |
+| DNS | `pg-dev.proofexchange.org` | none |
+| Secrets on Workers | `BETTER_AUTH_SECRET`; `LEASE_SECRET`, `R2_*` | none |
+
+In code: the Workers with their bindings and cron (`platform/cloudflare.config.ts`, `wrangler.verify.jsonc`), migrations and roles, Postgres (`infra/postgres`), AWS network and permissions (`infra/aws`; the budget was made by hand).
+
+**Migrations on dev:** `platform/scripts/dev-db.sh npm run db:migrate`, through `pg-dev.proofexchange.org` behind Access.
+
 ## Issue #10 against what is built (2026-11-23)
 [#10](https://github.com/theproofnetwork/proofexchange.org/issues/10) makes the job language and several runner features requirements. The issue is about writing the Lean verifier, "not about implementing the runner system", so the runner part belongs to #8.
 
