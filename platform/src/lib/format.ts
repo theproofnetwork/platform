@@ -110,3 +110,42 @@ export function ago(iso: string | Date, now = Date.now()): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** How far out a due date is shown as a countdown; past this, the date itself. */
+export const COUNTDOWN_DAYS = 30;
+
+/**
+ * When something is due, relative to `now`: a ticking clock in the last hour
+ * ("in 12:05"), hours and minutes within a day ("in 5h 12m"), whole days
+ * within a month ("in 3 days"), and the date further out ("13 Sep 2026").
+ * "now" once it has passed.
+ */
+export function dueIn(at: string | Date | number, now = Date.now()): string {
+  const ms = new Date(at).getTime() - now;
+  if (ms <= 0) return 'now';
+  if (ms < HOUR) {
+    const s = Math.ceil(ms / 1000);
+    return `in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+  if (ms < DAY) {
+    const m = Math.ceil(ms / MINUTE);
+    const h = Math.floor(m / 60);
+    return m % 60 === 0 ? `in ${h}h` : `in ${h}h ${m % 60}m`;
+  }
+  if (ms < COUNTDOWN_DAYS * DAY) {
+    const d = Math.round(ms / DAY);
+    return `in ${d} ${d === 1 ? 'day' : 'days'}`;
+  }
+  return day(new Date(at));
+}
+
+/** How often `dueIn` changes at this distance: every second in the last hour, else every minute. */
+export function dueInRefreshMs(at: string | Date | number, now = Date.now()): number | null {
+  const ms = new Date(at).getTime() - now;
+  if (ms <= 0 || ms >= COUNTDOWN_DAYS * DAY) return null;
+  return ms <= HOUR ? 1000 : MINUTE;
+}

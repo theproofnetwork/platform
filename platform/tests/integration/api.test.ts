@@ -1,12 +1,9 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { problems } from '@/db/schema';
-import { openMarkets } from '@/server/engine';
 import { openApiDocument } from '@/server/api/openapi';
 import { api, personWithToken, ROUTE_FILES } from './api-client';
-import { closePool, db, resetDatabase } from './helpers';
+import { closePool, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
 beforeEach(async () => {
   await resetDatabase();
@@ -16,54 +13,39 @@ afterAll(async () => {
   await closePool();
 });
 
-const STATEMENT = 'theorem two_plus_two : 2 + 2 = 4';
-
-/** What an agent does: create a problem with a market, then (once valid) trade. */
-async function openMarket(token: string) {
-  const res = await api('POST', '/markets', {
-    token,
-    body: { problem: { title: 'Two plus two', statement: STATEMENT }, subsidyMicro: '100000000' },
-  });
-  expect(res.status).toBe(201);
-  // The resolver would validate it; the runner API is not wired up yet.
-  await db.update(problems).set({ status: 'valid' }).where(eq(problems.id, res.body.problem.id));
-  await openMarkets(res.body.problem.id, db);
-  return res.body;
-}
+const hex = (char: string, length: number) => char.repeat(length);
+const IN_30_DAYS = () => new Date(Date.now() + 30 * 86_400_000).toISOString();
 
 describe('the API, as an agent uses it', () => {
-  it('opens a market, quotes, trades, sells, and reports positions and orders', async () => {
+  it('opens a market, quotes, trades, sells, submits, and reports positions and orders', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
+    await makeVerifier('lean');
+    const challenge = await makeChallenge('two-plus-two');
 
-    const created = await openMarket(alice.token);
-    expect(created.status).toBe('pending');
-    expect(created.problem.resolver).toBe('lean');
-    expect(created.problem.status).toBe('validating');
+    const created = await api('POST', '/markets', {
+      token: alice.token,
+      body: { challenge: challenge.slug, verifier: 'lean', dueAt: IN_30_DAYS() },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.status).toBe('open');
+    const id = created.body.id;
 
-    const market = await api('GET', `/markets/${created.slug}`);
+    const market = await api('GET', `/markets/${created.body.slug}`);
     expect(market.status).toBe(200);
-    expect(market.body.status).toBe('open');
     expect(market.body.outcomes.map((o: { price: number }) => o.price)).toEqual([0.5, 0.5]);
 
-    const quote = await api('POST', `/markets/${created.id}/quote`, {
-      body: { outcome: 'yes', sharesMicro: '20000000' },
-    });
+    const quote = await api('POST', `/markets/${id}/quote`, { body: { outcome: 'yes', sharesMicro: '20000000' } });
     expect(quote.status).toBe(200);
     expect(BigInt(quote.body.costMicro)).toBeGreaterThan(0n);
 
-    const fill = await api('POST', `/markets/${created.id}/orders`, {
-      token: bob.token,
-      body: { outcome: 'yes', sharesMicro: '20000000', maxCostMicro: quote.body.costMicro, idempotencyKey: 'o1' },
-    });
+    const order = { outcome: 'yes', sharesMicro: '20000000', maxCostMicro: quote.body.costMicro, idempotencyKey: 'o1' };
+    const fill = await api('POST', `/markets/${id}/orders`, { token: bob.token, body: order });
     expect(fill.status).toBe(201);
     expect(fill.body.costMicro).toBe(quote.body.costMicro);
     expect(fill.headers.get('x-ratelimit-limit')).toBeTruthy();
 
-    const retry = await api('POST', `/markets/${created.id}/orders`, {
-      token: bob.token,
-      body: { outcome: 'yes', sharesMicro: '20000000', maxCostMicro: quote.body.costMicro, idempotencyKey: 'o1' },
-    });
+    const retry = await api('POST', `/markets/${id}/orders`, { token: bob.token, body: order });
     expect(retry.status).toBe(200);
     expect(retry.body.replayed).toBe(true);
 
@@ -73,51 +55,41 @@ describe('the API, as an agent uses it', () => {
     expect(p.sharesMicro).toBe('20000000');
     expect(BigInt(p.saleValueMicro)).toBeLessThanOrEqual(BigInt(p.markMicro) + 1n);
 
-    const sell = await api('POST', `/markets/${created.id}/orders`, {
+    const sell = await api('POST', `/markets/${id}/orders`, {
       token: bob.token,
       body: { outcome: 'yes', sharesMicro: '-30000000', maxCostMicro: '0' },
     });
     expect(sell.status).toBe(409);
     expect(sell.body.error.code).toBe('insufficient_shares');
 
-    const orders = await api('GET', '/me/orders', { token: bob.token });
-    expect(orders.body.items).toHaveLength(1);
-    const tape = await api('GET', `/markets/${created.id}/orders`);
-    expect(tape.body.items).toHaveLength(1);
+    expect((await api('GET', '/me/orders', { token: bob.token })).body.items).toHaveLength(1);
+    expect((await api('GET', `/markets/${id}/orders`)).body.items).toHaveLength(1);
 
-    const funded = await api('POST', `/markets/${created.id}/liquidity`, {
-      token: bob.token,
-      body: { amountMicro: '50000000' },
-    });
-    expect(funded.status).toBe(200);
-    expect(funded.body.b).toBeGreaterThan(market.body.b);
+    // No hash from the user: the platform snapshots the repository and computes it.
+    const locator = {
+      git: { repoUrl: 'https://github.com/example/solution', commit: hex('b', 40) },
+      module: 'Solution',
+    };
+    const withHash = { ...locator, git: { ...locator.git, sha256: hex('2', 64) } };
+    expect(
+      (await api('POST', `/markets/${id}/submissions`, { token: bob.token, body: { locator: withHash } })).status,
+    ).toBe(400);
+    const sub = await api('POST', `/markets/${id}/submissions`, { token: bob.token, body: { locator } });
+    expect(sub.status).toBe(201);
+    expect(sub.body.snapshot).toMatchObject({ commit: hex('b', 40) });
+    expect(sub.body.status).toBe('queued');
+    expect(sub.body.submitter).toBe('bob');
+    expect((await api('GET', `/submissions/${sub.body.id}`)).body.locator).toEqual(locator);
+    expect((await api('GET', '/me/submissions', { token: bob.token })).body.items).toHaveLength(1);
+    expect((await api('GET', `/submissions/${sub.body.id}/evidence`)).status).toBe(404);
 
     const me = await api('GET', '/me', { token: alice.token });
     expect(me.body.handle).toBe('alice');
     expect(BigInt(me.body.balanceMicro)).toBeLessThan(1_000_000_000n);
   });
 
-  it('keeps a submission private to its author until it is accepted', async () => {
-    const alice = await personWithToken('alice');
-    const bob = await personWithToken('bob');
-    const created = await openMarket(alice.token);
-
-    const sub = await api('POST', `/markets/${created.id}/submissions`, {
-      token: bob.token,
-      body: { content: 'theorem two_plus_two : 2 + 2 = 4 := rfl' },
-    });
-    expect(sub.status).toBe(201);
-    expect(sub.body.status).toBe('queued');
-    expect(sub.body.content).toContain('rfl');
-
-    const asAlice = await api('GET', `/submissions/${sub.body.id}`, { token: alice.token });
-    expect(asAlice.body.content).toBeNull();
-    const mine = await api('GET', '/me/submissions', { token: bob.token });
-    expect(mine.body.items).toHaveLength(1);
-  });
-
   it('answers errors in the one shape', async () => {
-    const anon = await api('POST', '/markets', { body: { problemId: '00000000-0000-0000-0000-000000000000' } });
+    const anon = await api('POST', '/markets', { body: { challenge: 'x', verifier: 'lean', dueAt: IN_30_DAYS() } });
     expect(anon.status).toBe(401);
     expect(anon.body.error.code).toBe('unauthorized');
 
@@ -125,9 +97,9 @@ describe('the API, as an agent uses it', () => {
     expect(bad.status).toBe(401);
 
     const reader = await personWithToken('reader', ['read']);
-    const forbidden = await api('POST', '/problems', {
+    const forbidden = await api('POST', '/markets', {
       token: reader.token,
-      body: { title: 'x', statement: 'y' },
+      body: { challenge: 'x', verifier: 'lean', dueAt: IN_30_DAYS() },
     });
     expect(forbidden.status).toBe(403);
 
@@ -137,6 +109,7 @@ describe('the API, as an agent uses it', () => {
 
     const missing = await api('GET', '/markets/nope');
     expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('not_found');
 
     const invalid = await api('POST', '/markets/nope/quote', { body: { outcome: 'maybe', sharesMicro: '1' } });
     expect([400, 404]).toContain(invalid.status);

@@ -1,11 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { accounts, problems } from '@/db/schema';
-import { openMarkets } from '@/server/engine';
+import { accounts } from '@/db/schema';
 import { clearDevOutbox, devOutbox } from '@/server/mail';
 import { mailMentions, MENTION_MAIL_BUDGET } from '@/server/mentions';
 import { api, personWithToken } from './api-client';
-import { closePool, db, makeTrader, resetDatabase } from './helpers';
+import { closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers';
 
 beforeEach(async () => {
   await resetDatabase();
@@ -16,15 +15,11 @@ afterAll(async () => {
   await closePool();
 });
 
+/** A market made by the person holding `token`, on a new challenge named after `title`. */
 async function openMarket(token: string, title = 'Two plus two') {
-  const res = await api('POST', '/markets', {
-    token,
-    body: { problem: { title, statement: `theorem t : 2 + 2 = 4 -- ${title}` }, subsidyMicro: '100000000' },
-  });
-  expect(res.status).toBe(201);
-  await db.update(problems).set({ status: 'valid' }).where(eq(problems.id, res.body.problem.id));
-  await openMarkets(res.body.problem.id, db);
-  return res.body as { id: string; slug: string };
+  const me = await api('GET', '/me', { token });
+  const market = await makeMarket(me.body.id, title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title);
+  return { id: market.marketId, slug: market.slug };
 }
 
 async function post(token: string, marketId: string, body: string, parentId?: string) {
