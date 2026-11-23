@@ -4,6 +4,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { contractSchemas } from '../../scripts/contract-schemas';
 import { Lease, Manifest, Report, type Resources, type StepReport } from '@/lib/contract';
+import { plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem } from '@/lib/contract/verdict';
 
 const sha = 'a'.repeat(64);
@@ -38,7 +39,7 @@ const raw = () => ({
   },
 });
 type Raw = ReturnType<typeof raw>;
-const entry = Manifest.parse(raw()).entrypoints.verify;
+const entry = plan(Manifest.parse(raw()).entrypoints.verify, []);
 const broken = (change: (steps: Raw['entrypoints']['verify']['steps'], m: Raw) => void) => {
   const m = raw();
   change(m.entrypoints.verify.steps, m);
@@ -264,5 +265,144 @@ describe('published schemas', () => {
     expect(schema('manifest.schema.json')({ ...raw(), extra: 1 })).toBe(false);
     const report = { steps: good };
     expect(Report.safeParse(report).success && schema('report.schema.json')(report)).toBe(true);
+  });
+});
+
+describe('fan-out', () => {
+  type Steps = Raw['entrypoints']['verify']['steps'];
+  const fan = (change: (s: Steps, m: Raw) => void = () => {}) => {
+    const m = raw();
+    m.groups.c = { min: small, default: small };
+    const [b] = m.entrypoints.verify.steps;
+    const list = { ...b, name: 'list', group: 'a', outputs: [{ name: 'items', maxBytes: 1000, json: true }] };
+    const dep = {
+      ...b,
+      name: 'dep',
+      group: 'c',
+      outputs: [{ name: 'out', maxBytes: 100 }],
+      forEach: { list: 'list.items', max: 3 },
+    };
+    const last = { ...m.entrypoints.verify.steps[1], inputs: ['dep.out'] };
+    m.entrypoints.verify.steps = [list, dep, last].map((s) => ({ ...s, rejectOnFailure: undefined })) as never;
+    change(m.entrypoints.verify.steps, m);
+    return Manifest.safeParse(m);
+  };
+  const entryPoint = fan().data!.entrypoints.verify;
+  const listed = (value: unknown): StepReport => ({
+    step: 'list',
+    end: exited(0),
+    outputs: [{ name: 'items', sha256: sha, bytes: 9, value: value as never }],
+  });
+  const made = (i: number, over: Partial<StepReport> = {}): StepReport => ({
+    step: `dep-${i}`,
+    end: exited(0),
+    outputs: [{ name: 'out', sha256: sha, bytes: 1 }],
+    ...over,
+  });
+  const items = [{ value: 'x' }, { needs: [0], value: 'y' }, { needs: [0, 1] }];
+  const after = (...reports: StepReport[]) => plan(entryPoint, reports);
+  const next = (over: string[], ...reports: StepReport[]) => nextGroups(after(...reports), reports, over, over);
+
+  it.each<[string, (s: Steps, m: Raw) => void]>([
+    ['over an output that isn’t JSON', (s) => Object.assign(s[0].outputs![0], { json: false })],
+    ['over an unknown output', (s) => Object.assign(s[1], { forEach: { list: 'list.other', max: 1 } })],
+    ['over a list of the job', (s) => Object.assign(s[1], { forEach: { list: 'job.submission', max: 1 } })],
+    ['over itself', (s) => Object.assign(s[1], { forEach: { list: 'dep.out', max: 1 } })],
+    ['in a group with others', (s) => (s[2].group = 'c')],
+    ['in the group of its list', (s) => (s[1].group = 'a')],
+    ['without a maximum', (s) => Object.assign(s[1], { forEach: { list: 'list.items', max: 0 } })],
+    ['with a list too large to report', (s) => (s[0].outputs![0].maxBytes = 1_000_000)],
+  ])('refuses one %s', (_, change) => {
+    expect(fan().success).toBe(true);
+    expect(fan(change).success).toBe(false);
+  });
+
+  it('waits for its list, then runs each item once those it needs are done', () => {
+    expect(next([])).toEqual(['a']);
+    expect(next(['a'], listed(items))).toEqual(['c-0']);
+    expect(next(['a', 'c-0'], listed(items), made(0))).toEqual(['c-1']);
+    expect(next(['a', 'c-0', 'c-1'], listed(items), made(0), made(1))).toEqual(['c-2']);
+    const all = [listed(items), made(0), made(1), made(2)];
+    expect(next(['a', 'c-0', 'c-1', 'c-2'], ...all)).toEqual(['b']);
+    expect(after(...all).steps.at(-1)?.inputs).toEqual(['dep-0.out', 'dep-1.out', 'dep-2.out']);
+  });
+
+  it('runs items that don’t need each other at once', () =>
+    expect(next(['a'], listed([{}, {}, {}]))).toEqual(['c-0', 'c-1', 'c-2']));
+
+  it('gives an item its value and the outputs of what it needs, and nothing else', () => {
+    const [, first, second] = after(listed(items)).steps;
+    expect(first.item).toEqual({ index: 0, value: 'x' });
+    expect(second.inputs).toEqual(['job.submission', 'dep-0.out']);
+    expect(first.image).toBe(second.image);
+  });
+
+  it('goes on without items when the list is empty', () => {
+    expect(next(['a'], listed([]))).toEqual(['b']);
+    expect(decide(after(listed([])), [listed([]), check('kernel', 'accept')]).verdict).toBe('passed');
+  });
+
+  it.each([
+    ['no list', 'x', 'invalid_list'],
+    ['an item that picks an image', [{ image: 'evil' }], 'invalid_list'],
+    ['an item that needs itself', [{ needs: [0] }], 'invalid_list'],
+    ['an item that needs a later one', [{ needs: [1] }, {}], 'invalid_list'],
+    ['an item that needs one twice', [{}, { needs: [0, 0] }], 'invalid_list'],
+    ['too many items', [{}, {}, {}, {}], 'too_many_items'],
+  ])('never rejects and never passes %s', (_, value, reason) => {
+    const reports = [listed(value), check('kernel', 'accept')];
+    expect(next(['a'], listed(value))).toEqual([]);
+    expect(decide(after(...reports), reports)).toMatchObject({ verdict: 'couldnt_finish', reason });
+  });
+
+  it('couldn’t finish when an item fails, and runs nothing that needs it', () => {
+    const failedItem = made(0, { end: exited(1), outputs: [] });
+    expect(next(['a', 'c-0'], listed(items), failedItem)).toEqual([]);
+    expect(decide(after(listed(items)), [listed(items), failedItem]).verdict).toBe('couldnt_finish');
+  });
+
+  it('refuses a list without its value, and a value where none belongs', () => {
+    const bare = { ...listed(items), outputs: [{ name: 'items', sha256: sha, bytes: 9 }] };
+    expect(problem(after(), 'a', [], [bare])).toContain('outputs it may not have');
+    const extra = made(0, { outputs: [{ name: 'out', sha256: sha, bytes: 1, value: 1 }] });
+    expect(problem(after(listed(items)), 'c-0', [listed(items)], [extra])).toContain('outputs it may not have');
+    expect(problem(after(listed(items)), 'c-0', [listed(items)], [made(1)])).toContain('unknown step');
+  });
+
+  it('never gets stuck: whatever is reported, something can run or the run can be decided', () => {
+    const anyList = fc.oneof(
+      fc.constant('x'),
+      fc.array(fc.record({ needs: fc.uniqueArray(fc.integer({ min: 0, max: 2 }), { maxLength: 2 }) }), {
+        maxLength: 4,
+      }),
+    );
+    fc.assert(
+      fc.property(anyList, fc.array(fc.boolean(), { minLength: 8, maxLength: 8 }), (value, ok) => {
+        const reports: StepReport[] = [];
+        const over: string[] = [];
+        for (let round = 0; round < 20; round++) {
+          const groups = nextGroups(plan(entryPoint, reports), reports, over, over);
+          if (groups.length === 0) {
+            const { verdict } = decide(plan(entryPoint, reports), reports);
+            const full =
+              reports.length === plan(entryPoint, reports).steps.length && ok.slice(0, reports.length).every(Boolean);
+            expect(verdict === 'passed').toBe(full && Array.isArray(value) && !plan(entryPoint, reports).error);
+            return;
+          }
+          for (const g of groups) {
+            over.push(g);
+            for (const s of plan(entryPoint, reports).steps.filter((x) => x.group === g)) {
+              const good = ok[reports.length % ok.length];
+              if (s.name === 'list')
+                reports.push(good ? listed(value) : { ...listed(value), end: exited(1), outputs: [] });
+              else if (s.check) reports.push(check(s.name, good ? 'accept' : 'decline'));
+              else reports.push(made(s.item!.index, good ? {} : { end: exited(1), outputs: [] }));
+            }
+          }
+        }
+        throw new Error('never ended');
+      }),
+      { numRuns: 500 },
+    );
   });
 });

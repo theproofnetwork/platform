@@ -12,9 +12,15 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// Inputs and outputs, by reference; what steps write; their logs.
+const FILES: &str = "files";
+const OUT: &str = "out";
+const LOGS: &str = "logs";
+
 const MAX_LOG_BYTES: u64 = 5_000_000;
 /// With pauses of 1 to 30 seconds, about three minutes.
 const REPORT_TRIES: u32 = 10;
+const MAX_JSON_BYTES: u64 = 256_000;
 const MAX_VERDICT_BYTES: u64 = 64 * 1024;
 
 pub struct Runner<'a> {
@@ -45,7 +51,10 @@ impl Runner<'_> {
         if dir.exists() {
             fs::remove_dir_all(&dir)?;
         }
-        fs::create_dir_all(&dir)?;
+        // Folders of their own, so no name a verifier picks can meet one of ours.
+        for folder in [FILES, OUT, LOGS] {
+            fs::create_dir_all(dir.join(folder))?;
+        }
         let paid = Paid {
             until: Mutex::new(asked + Duration::from_millis(lease.paid_for_ms)),
             lost: AtomicBool::new(false),
@@ -97,7 +106,7 @@ impl Runner<'_> {
         fs::write(&job_json, serde_json::to_vec(&lease.params)?)?;
         let mut have: BTreeMap<String, PathBuf> = BTreeMap::new();
         for (reference, input) in &lease.inputs {
-            let path = dir.join(reference);
+            let path = dir.join(FILES).join(reference);
             self.api.download(&input.url, &input.sha256, &path)?;
             have.insert(reference.clone(), path);
         }
@@ -109,10 +118,15 @@ impl Runner<'_> {
             if stop() {
                 return Ok(None);
             }
-            let out = dir.join(format!("{}.out", step.name));
+            let out = dir.join(OUT).join(&step.name);
             fs::create_dir(&out)?;
             let mut inputs: Vec<_> = step.inputs.iter().map(|i| (i.clone(), have[i].clone())).collect();
             inputs.push(("job.json".into(), job_json.clone()));
+            if let Some(item) = &step.item {
+                let path = dir.join(format!("item-{}.json", step.name));
+                fs::write(&path, serde_json::to_vec(item)?)?;
+                inputs.push(("item.json".into(), path));
+            }
             let run = Run {
                 name: step.name.clone(),
                 rootfs: self.images.rootfs(&step.image)?,
@@ -131,17 +145,25 @@ impl Runner<'_> {
             let mut verdict = None;
             if end == (End::Exited { code: 0 }) {
                 for output in &step.outputs {
-                    let to = dir.join(format!("{}.{}", step.name, output.name));
+                    let to = dir.join(FILES).join(format!("{}.{}", step.name, output.name));
                     match files::take(&out.join(&output.name), &to, output.max_bytes)? {
                         Taken::Missing => {}
                         Taken::Refused => end = End::Limit { limit: Limit::Output },
                         Taken::Ok { sha256, bytes } => {
+                            let name = output.name.clone();
+                            let value = output.json.then(|| read_json(&to)).flatten();
+                            if output.json && value.is_none() {
+                                // Not JSON: the step's fault, and nothing could use it.
+                                end = End::Limit { limit: Limit::Output };
+                                continue;
+                            }
+                            have.insert(format!("{}.{name}", step.name), to);
                             outputs.push(MadeOutput {
-                                name: output.name.clone(),
+                                name,
                                 sha256,
                                 bytes,
+                                value,
                             });
-                            have.insert(format!("{}.{}", step.name, output.name), to);
                         }
                     }
                 }
@@ -182,7 +204,7 @@ impl Runner<'_> {
                     };
                     files.push(ToUpload {
                         is_log: false,
-                        path: dir.join(&name),
+                        path: dir.join(FILES).join(&name),
                         name,
                         digest,
                     });
@@ -233,8 +255,13 @@ impl Runner<'_> {
     }
 }
 
+/// Small, and not nested so deep that others choke on it.
+fn read_json(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_slice(&files::read_small(path, MAX_JSON_BYTES)?).ok()
+}
+
 fn log_path(dir: &Path, step: &str) -> PathBuf {
-    dir.join(format!("{step}.log"))
+    dir.join(LOGS).join(step)
 }
 
 /// A step's own files may have any mode.

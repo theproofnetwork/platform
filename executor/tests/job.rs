@@ -66,11 +66,18 @@ struct Fake {
     ends: Option<End>,
     write: Option<(&'static str, &'static str)>,
     ran: Mutex<Vec<String>>,
+    /// What the last step could read at /in.
+    saw: Mutex<Vec<(String, String)>>,
 }
 
 impl Sandbox for Fake {
     fn run(&self, run: &Run, stop: &dyn Fn() -> bool) -> Option<End> {
         self.ran.lock().unwrap().push(run.name.clone());
+        *self.saw.lock().unwrap() = run
+            .inputs
+            .iter()
+            .map(|(n, p)| (n.clone(), fs::read_to_string(p).unwrap()))
+            .collect();
         fs::write(&run.log, "log").unwrap();
         if let Some((name, text)) = self.write {
             fs::write(run.out.join(name), text).unwrap();
@@ -92,6 +99,7 @@ fn fake(ends: Option<End>) -> Fake {
         ends,
         write: None,
         ran: Mutex::default(),
+        saw: Mutex::default(),
     }
 }
 
@@ -312,4 +320,82 @@ fn reports_nothing_when_an_upload_fails() {
     // Gives up though it is paid on and on: the account's money is at stake.
     assert!(run_beating(&url, &sandbox, 60_000, change, Duration::from_millis(1)).is_err());
     assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (0, 1));
+}
+
+#[test]
+fn gives_an_item_of_a_fan_out_its_value_and_reports_json() {
+    let (url, calls) = worker(normal);
+    let sandbox = Fake {
+        write: Some(("export", r#"[{"needs":[]}]"#)),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    run(&url, &sandbox, 60_000, |l| {
+        l.steps.truncate(1);
+        l.keep.clear();
+        l.steps[0].name = "build-3".into();
+        l.steps[0].item = Some(serde_json::json!({ "index": 3, "value": "x" }));
+        l.steps[0].outputs[0].json = true;
+    })
+    .unwrap();
+    let saw = sandbox.saw.lock().unwrap();
+    assert!(
+        saw.contains(&("item.json".into(), r#"{"index":3,"value":"x"}"#.into())),
+        "{saw:?}"
+    );
+    let calls = calls.lock().unwrap();
+    let body = calls
+        .iter()
+        .find(|(p, _)| p.ends_with("/report"))
+        .unwrap()
+        .1
+        .replace([' ', '\n'], "");
+    assert!(
+        body.contains(r#""step":"build-3""#) && body.contains(r#""value":[{"needs":[]}]"#),
+        "{body}"
+    );
+}
+
+#[test]
+fn an_output_that_is_not_json_is_the_steps_fault() {
+    let (url, calls) = worker(normal);
+    let sandbox = Fake {
+        write: Some(("export", "{")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    run(&url, &sandbox, 60_000, |l| {
+        l.steps.truncate(1);
+        l.keep.clear();
+        l.steps[0].outputs[0].json = true;
+    })
+    .unwrap();
+    let calls = calls.lock().unwrap();
+    let body = calls
+        .iter()
+        .find(|(p, _)| p.ends_with("/report"))
+        .unwrap()
+        .1
+        .replace([' ', '\n'], "");
+    assert!(
+        body.contains(r#""kind":"limit","limit":"output""#) && body.contains(r#""outputs":[]"#),
+        "{body}"
+    );
+}
+
+#[test]
+fn no_output_name_meets_the_nodes_own_files() {
+    for name in ["out", "log", "json", "files", "logs", "item", "job"] {
+        let (url, calls) = worker(normal);
+        let sandbox = Fake {
+            write: Some((name, "x")),
+            ..fake(Some(End::Exited { code: 0 }))
+        };
+        run(&url, &sandbox, 60_000, |l| {
+            l.steps.truncate(1);
+            l.keep.clear();
+            l.steps[0].item = Some(serde_json::json!({}));
+            l.steps[0].outputs[0].name = name.into();
+        })
+        .unwrap();
+        assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (1, 0), "{name}");
+    }
 }
