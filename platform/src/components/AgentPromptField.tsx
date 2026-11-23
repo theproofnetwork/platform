@@ -1,0 +1,121 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { Button, cn } from './ui';
+
+/**
+ * A prompt for the viewer's AI agent, to copy (styled after potentialpaper's
+ * `AgentPromptField`): monospace on a white card with `›` in front, and a Copy
+ * bar under it, or with `big` one full-width "Copy the prompt" button instead,
+ * where copying is the one thing to do. Clicking the prompt copies it too, and
+ * it can be selected by hand where the clipboard refuses. Until `prompt` is
+ * there (`''`), the card keeps its place and nothing copies.
+ */
+export function AgentPromptField({
+  prompt,
+  caption,
+  big = false,
+  className,
+}: {
+  prompt: string;
+  /** A line above it ("Paste into your AI agent:"). */
+  caption?: string;
+  big?: boolean;
+  className?: string;
+}) {
+  const [result, setResult] = useState<'copied' | 'failed' | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  async function copy() {
+    if (!prompt) return;
+    let ok = true;
+    try {
+      // Written in the click itself: Safari refuses a write after an `await`.
+      await navigator.clipboard.writeText(prompt);
+    } catch {
+      // Refused, or no clipboard outside a secure context.
+      ok = false;
+    }
+    // Restart on a repeat click instead of stacking timers.
+    clearTimeout(timer.current);
+    setResult(ok ? 'copied' : 'failed');
+    timer.current = setTimeout(() => setResult(null), ok ? 1500 : 4000);
+  }
+
+  const copied = result === 'copied';
+  return (
+    <div className={cn('text-left', className)}>
+      {caption && <p className="mb-1.5 font-sans text-xs text-muted">{caption}</p>}
+      <div
+        className={cn(
+          'border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors',
+          copied ? 'border-up' : 'border-frame hover:border-rule-strong',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => void copy()}
+          title="Copy"
+          className="flex min-h-[4.5rem] w-full cursor-pointer gap-2 px-3 pt-2.5 pb-2 text-left"
+        >
+          <span aria-hidden className="font-mono text-[13px] text-accent select-none">
+            ›
+          </span>
+          <code
+            aria-label="Prompt for your AI agent"
+            className="min-w-0 flex-1 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-ink select-all"
+          >
+            {prompt}
+          </code>
+        </button>
+        {!big && (
+          <div className="flex items-center justify-end border-t border-rule-soft bg-highlight/60 px-2 py-1">
+            <button
+              type="button"
+              disabled={!prompt}
+              onClick={() => void copy()}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 px-2 py-0.5 font-sans text-xs font-semibold',
+                copied ? 'text-up' : 'text-accent hover:underline',
+              )}
+            >
+              <svg
+                aria-hidden
+                viewBox="0 0 16 16"
+                className="size-3.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={copied ? 2 : 1.5}
+              >
+                {copied ? (
+                  <path d="M3 8.5l3 3 7-7" />
+                ) : (
+                  <>
+                    <rect x="5.5" y="5.5" width="8" height="8" />
+                    <path d="M10.5 5.5v-3h-8v8h3" />
+                  </>
+                )}
+              </svg>
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        )}
+      </div>
+      {big && (
+        // Enabled while the prompt is made (a click copies nothing yet), so a dialog can focus it on open.
+        <Button type="button" className="mt-3" data-autofocus onClick={() => void copy()}>
+          {copied ? 'Prompt copied' : 'Copy the prompt'}
+        </Button>
+      )}
+      {/* The live region: always mounted, so a screen reader announces what the copy did. */}
+      <div role="status" className="mt-1.5 font-sans text-xs">
+        {copied && big && <span className="text-muted">Paste it into your AI agent.</span>}
+        {copied && !big && <span className="sr-only">Copied</span>}
+        {result === 'failed' && (
+          <span className="text-down">Could not copy it: select the text above and copy it yourself.</span>
+        )}
+      </div>
+    </div>
+  );
+}
