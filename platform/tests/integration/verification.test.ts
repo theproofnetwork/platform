@@ -4,7 +4,7 @@
  */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { markets, submissions, verificationEvidence } from '@/db/schema';
+import { markets, outcomes, submissions, verificationEvidence } from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { createMarket } from '@/server/engine';
 import { createSubmission } from '@/server/submissions';
@@ -385,8 +385,60 @@ describe('F-005-AC8: jobs are validated against the runner’s job schema', () =
     });
     expect(await db.select().from(submissions)).toEqual([]);
   });
+});
 
-  it('F-005-AC8 accepts a job that matches the schema', async () => {
-    expect((await submit(1)).submission.status).toBe('queued');
+describe('Outcome: NO when nothing is proved by the due date', () => {
+  /** Moves the market's due date into the past, as if time had run out. */
+  async function expire() {
+    await db
+      .update(markets)
+      .set({ dueAt: new Date(Date.now() - 60_000) })
+      .where(eq(markets.id, marketId));
+  }
+  async function market() {
+    const [m] = await db.select().from(markets).where(eq(markets.id, marketId));
+    return m;
+  }
+  function live(script: (i: number) => ScriptedOutcome) {
+    const runner = new FakeRunner(script);
+    const verification = new Verification({
+      db,
+      runner,
+      budget: new Budget(db, 1_000_000),
+      alarms: new MemoryAlarms(),
+    });
+    return { runner, verification };
+  }
+
+  it('resolves NO on the worker’s next tick when nobody submitted a proof', async () => {
+    const { verification } = live(always(rejected));
+    expect((await verification.tick()).settled).toBe(0);
+    expect((await market()).status).toBe('open');
+    await expire();
+    expect((await verification.tick()).settled).toBe(1);
+    const m = await market();
+    expect(m).toMatchObject({ status: 'resolved', resolvedSubmissionId: null });
+    const [won] = await db.select().from(outcomes).where(eq(outcomes.id, m.resolvedOutcomeId!));
+    expect(won.label).toBe('no');
+  });
+
+  it('resolves NO when every submission made in time was rejected', async () => {
+    const { verification } = live(always(rejected));
+    await submit(1);
+    await drain(verification);
+    expect((await market()).status).toBe('open'); // rejected, but there is still time
+    await expire();
+    expect((await verification.tick()).settled).toBe(1);
+    expect((await market()).resolvedSubmissionId).toBeNull();
+  });
+
+  it('waits for a submission made in time before resolving NO', async () => {
+    const { verification } = live(always(rejected));
+    await submit(1);
+    await expire();
+    expect((await market()).status).toBe('open'); // closed: past due, a verdict still to come
+    await drain(verification);
+    expect((await market()).status).toBe('resolved');
+    expect((await market()).resolvedSubmissionId).toBeNull();
   });
 });

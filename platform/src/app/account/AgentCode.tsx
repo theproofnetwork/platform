@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, CopyField, Note } from '@/components/ui';
+import { AgentPromptField } from '@/components/AgentPromptField';
+import { Button, Note } from '@/components/ui';
 
 /**
  * A code to give an AI agent (`POST /me/agent-code`): with the address, it
@@ -39,7 +40,7 @@ export function AgentCode() {
       {code ? (
         <div className="border border-rule bg-white p-3">
           <p>Give this to your agent. The code works once, until {new Date(code.expiresAt).toLocaleTimeString()}.</p>
-          <CopyField value={prompt} wrap className="mt-2" />
+          <AgentPromptField prompt={prompt} className="mt-2" />
         </div>
       ) : (
         <Button variant="outline" size="md" onClick={issue} disabled={busy}>

@@ -283,6 +283,8 @@ interface SeededMarket {
    * closed rather than resolved. Days since it closed.
    */
   closedDaysAgo?: number;
+  /** With `closedDaysAgo`: nothing proved by then, so it resolves NO (`expireMarkets`). */
+  expired?: boolean;
 }
 
 async function seedMarkets(
@@ -292,9 +294,13 @@ async function seedMarkets(
 ) {
   const now = Date.now();
   // Closed ones are created due in 30 days, so they can be traded, and closed after.
-  const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number]> = [
+  // `closedDaysAgo`: traded while open, then moved past its due date. By default it is left closed, waiting for a
+  // verdict; with 'no', every proof made in time was rejected, so it resolves NO.
+  const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number, ending?: 'no']> = [
+    // Several due dates on one challenge and verifier: the market page lists them side by side.
     ['collatz', 365],
-    ['collatz', 5 * 365], // two due dates on one challenge
+    ['collatz', 5 * 365],
+    ['collatz', 3 * 365],
     ['twin-primes', 2 * 365],
     ['erdos-straus', 540],
     ['sqrt-two-irrational', 30],
@@ -304,9 +310,20 @@ async function seedMarkets(
     ['flt-three-counterexample', -3],
     ['twin-primes', 30, 4],
     ['erdos-straus', 30, 12],
+    // Ran out of time: traded, a proof rejected, nobody proved it by the due date.
+    ['twin-primes', 31, 20, 'no'],
+    // Due soon, so the countdown shows: a clock ticking down, and a market in its last day.
+    ['erdos-straus', 50 / (24 * 60)],
+    ['goldbach-small', 0.5],
+    ['goldbach-small', 7],
+    // Solved: the passing submission resolves both of these YES.
+    ['sum-of-odds', 7],
   ];
+  // A later due date gives a proof more time, so the crowd leans further towards YES on it.
+  const later = (slug: string, days: number) =>
+    specs.filter(([s, d, closed]) => s === slug && closed === undefined && d > days).length;
   const out: SeededMarket[] = [];
-  for (const [slug, days, closedDaysAgo] of specs) {
+  for (const [slug, days, closedDaysAgo, ending] of specs) {
     const { challenge, seed } = challenges.get(slug)!;
     const due = days < 0;
     // Named after the due date it will have once closed.
@@ -331,11 +348,12 @@ async function seedMarkets(
       id: created.marketId,
       slug: created.slug,
       challengeSlug: slug,
-      yesLean: seed.yesLean,
+      yesLean: closedDaysAgo === undefined ? Math.max(0.05, seed.yesLean - 0.2 * later(slug, days)) : seed.yesLean,
       yesId: rows.find((o) => o.label === 'yes')!.id,
       noId: rows.find((o) => o.label === 'no')!.id,
       due,
       closedDaysAgo,
+      expired: ending === 'no',
     });
   }
   return out;
@@ -412,6 +430,8 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     [bySlug('lonely-runner-8'), people[1], 1, { verdict: 'rejected', reason: 'statement_changed' }],
     [bySlug('lonely-runner-8'), bots[0], 2, { verdict: 'couldnt_finish', reason: 'timeout' }],
     [bySlug('collatz'), people[5], 1, { verdict: 'rejected', reason: 'disallowed_axiom' }],
+    // Counts for every twin-primes market; `expireMarkets` dates it before the expired one's due date.
+    [bySlug('twin-primes'), people[6], 1, { verdict: 'rejected', reason: 'sorry' }],
     [bySlug('goldbach-small'), people[7], 1, 'queued'],
   ];
 
@@ -505,9 +525,26 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
       module: 'Proofs.Main',
     };
     const { submission } = await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
-    const ago = sql`interval '1 day' * ${market.closedDaysAgo!}`;
-    await db.execute(sql`update markets set due_at = date_trunc('hour', now() - ${ago}) where id = ${market.id}`);
+    await moveIntoPast(market);
     await db.execute(sql`
+      update submissions s set created_at = m.due_at - interval '20 hours'
+        from markets m where s.id = ${submission.id} and m.id = ${market.id}
+    `);
+  }
+  // Nothing may settle them: each still waits for its submission's verdict.
+  const settled = await settleDue(null, db);
+  if (settled.some((id) => closed.some((m) => m.id === id))) throw new Error('a closed market resolved');
+  return closed.length;
+}
+
+/**
+ * Moves a market's due date `closedDaysAgo` days into the past, with its trades
+ * before it (a seed may rewrite history; the app never does).
+ */
+async function moveIntoPast(market: SeededMarket) {
+  const ago = sql`interval '1 day' * ${market.closedDaysAgo!}`;
+  await db.execute(sql`update markets set due_at = date_trunc('hour', now() - ${ago}) where id = ${market.id}`);
+  await db.execute(sql`
       with ranked as (
         select id, row_number() over (order by created_at, id) as rn, count(*) over () as n
           from orders where market_id = ${market.id}
@@ -515,21 +552,36 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
       update orders o set created_at = m.due_at - interval '1 hour' - interval '35 days' * (1 - ranked.rn::float / ranked.n)
         from ranked, markets m where o.id = ranked.id and m.id = ${market.id}
     `);
-    await db.execute(sql`
-      update submissions s set created_at = m.due_at - interval '20 hours'
-        from markets m where s.id = ${submission.id} and m.id = ${market.id}
-    `);
-    await db.execute(sql`
+  await db.execute(sql`
       update markets m set
         created_at = coalesce((select min(o.created_at) from orders o where o.market_id = m.id), m.due_at - interval '40 days') - interval '6 hours',
         last_trade_at = (select max(o.created_at) from orders o where o.market_id = m.id)
       where m.id = ${market.id}
     `);
+}
+
+/**
+ * Markets that ran out of time with nothing proved: traded while open, then
+ * moved past their due date. The rejected proofs on their challenge are dated
+ * before it, so they count; with no proof passed and none waiting, `settleDue`
+ * resolves them NO, as the verification worker does on its next tick.
+ */
+async function expireMarkets(expired: SeededMarket[]) {
+  for (const market of expired) {
+    await moveIntoPast(market);
+    await db.execute(sql`
+      update submissions s set created_at = m.due_at - interval '3 days'
+        from markets m
+       where m.id = ${market.id} and s.challenge_id = m.challenge_id and s.verifier_id = m.verifier_id
+         and s.status = 'rejected' and s.created_at > m.due_at
+    `);
   }
-  // Nothing may settle them: each still waits for its submission's verdict.
   const settled = await settleDue(null, db);
-  if (settled.some((id) => closed.some((m) => m.id === id))) throw new Error('a closed market resolved');
-  return closed.length;
+  for (const market of expired) if (!settled.includes(market.id)) throw new Error(`${market.slug} did not resolve NO`);
+  // Settled by the worker's first tick after the due date, not today.
+  for (const market of expired)
+    await db.execute(sql`update markets set resolved_at = due_at + interval '10 seconds' where id = ${market.id}`);
+  return expired.length;
 }
 
 // -- main ------------------------------------------------------------------------
@@ -550,20 +602,24 @@ async function main() {
   const challenges = await seedChallenges([...people, dev.admin]);
   const all = await seedMarkets(challenges, verifier, people);
   const open = all.filter((m) => !m.due);
-  const closed = all.filter((m) => m.closedDaysAgo !== undefined);
+  const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);
+  const expired = all.filter((m) => m.expired);
   const trades = await seedTrades(open, traders);
   const submissions = await seedSubmissions(open, people, bots);
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
-  const resolvedNo = await settleDue(null, db);
+  // Past due when seeded: the verification run above may already have settled them; this catches the rest.
+  await settleDue(null, db);
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
+  await expireMarkets(expired);
 
-  const resolved = await db
-    .select({ n: sql<number>`count(*)::int` })
+  const [resolved] = await db
+    .select({ n: sql<number>`count(*)::int`, no: sql<number>`count(*) filter (where ${outcomes.label} = 'no')::int` })
     .from(markets)
+    .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved[0].n} resolved, ${resolvedNo.length} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments} comments, ${followCount} follows
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments} comments, ${followCount} follows
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

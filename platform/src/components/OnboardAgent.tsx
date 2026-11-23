@@ -1,90 +1,42 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { agentPrompt } from '@/lib/agent-prompt';
-import { Button, CopyField, Fine, Note, type ButtonProps } from './ui';
+import { AgentPromptField } from './AgentPromptField';
+import { Note } from './ui';
 
-/**
- * Puts `text` on the clipboard once `pending` resolves. Safari drops the
- * click's permission to write across an `await`, so the write starts in the
- * click itself and is handed the text as a promise; elsewhere, written after.
- */
-async function copyWhenReady(pending: Promise<string>): Promise<boolean> {
-  try {
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-      const blob = pending.then((text) => new Blob([text], { type: 'text/plain' }));
-      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
-      return true;
-    }
-  } catch {
-    // Fall through: some browsers refuse a promised item.
+/** The prompt; signed in, with a new one-time code. */
+async function buildPrompt(signedIn: boolean): Promise<string> {
+  let signIn: { email: string; code: string } | undefined;
+  if (signedIn) {
+    const res = await fetch('/api/v1/me/agent-code', { method: 'POST' });
+    if (!res.ok) throw new Error('agent-code');
+    const { email, code } = (await res.json()) as { email: string; code: string };
+    signIn = { email, code };
   }
-  try {
-    await navigator.clipboard.writeText(await pending);
-    return true;
-  } catch {
-    return false;
-  }
+  return agentPrompt(window.location.origin, signIn);
 }
 
 /**
- * Ported from acceptodds: copies `lib/agent-prompt.ts`'s prompt for the
- * viewer's AI agent. Signed in, the prompt carries a one-time code
- * (`POST /api/v1/me/agent-code`, a new one each press), so the agent signs in
- * without a mail; signed out, the agent has a code mailed to the person.
- * Where there is no clipboard, the prompt is shown to copy by hand.
+ * Shows `lib/agent-prompt.ts`'s short prompt for the viewer's AI agent in an
+ * `AgentPromptField` with its big "Copy the prompt" button. Signed in, the
+ * prompt carries a one-time code (`POST /api/v1/me/agent-code`), made once
+ * when this appears, so the agent signs in without a mail; signed out, the
+ * agent has a code mailed to the person. The button waits for the prompt, so
+ * the copy itself never waits (Safari refuses a write after an `await`).
  */
-export function OnboardAgent({
-  signedIn,
-  label = 'Copy the prompt',
-  copiedLabel = 'Prompt copied',
-  ...button
-}: { signedIn: boolean; label?: string; copiedLabel?: string } & Omit<ButtonProps, 'onClick' | 'children'>) {
-  const [state, setState] = useState<'idle' | 'busy' | 'copied' | 'shown' | 'failed'>('idle');
+export function OnboardAgent({ signedIn, className }: { signedIn: boolean; className?: string }) {
   const [prompt, setPrompt] = useState('');
+  const [failed, setFailed] = useState(false);
+  // The prompt, once: a ref survives React's dev double mount, which would otherwise mint two codes.
+  const pending = useRef<Promise<string> | null>(null);
 
-  async function build(): Promise<string> {
-    let signIn: { email: string; code: string } | undefined;
-    if (signedIn) {
-      const res = await fetch('/api/v1/me/agent-code', { method: 'POST' });
-      if (!res.ok) throw new Error('agent-code');
-      const { email, code } = (await res.json()) as { email: string; code: string };
-      signIn = { email, code };
-    }
-    const text = agentPrompt(window.location.origin, signIn);
-    setPrompt(text);
-    return text;
-  }
+  useEffect(() => {
+    if (pending.current) return;
+    pending.current = buildPrompt(signedIn);
+    pending.current.then(setPrompt, () => setFailed(true));
+  }, [signedIn]);
 
-  async function press() {
-    setState('busy');
-    const pending = build();
-    // Not awaited first: the copy has to start inside the click.
-    const copied = await copyWhenReady(pending);
-    try {
-      await pending;
-    } catch {
-      setState('failed');
-      return;
-    }
-    setState(copied ? 'copied' : 'shown');
-  }
-
-  return (
-    <div>
-      <Button type="button" {...button} disabled={state === 'busy'} onClick={() => void press()}>
-        {state === 'copied' ? copiedLabel : label}
-      </Button>
-      {state === 'copied' && <Fine as="div">Paste it into your AI agent.</Fine>}
-      {state === 'shown' && (
-        <div className="mt-2 text-left">
-          <Fine as="div" className="mb-1">
-            Copy this into your AI agent:
-          </Fine>
-          <CopyField value={prompt} wrap className="max-h-48 overflow-y-auto" />
-        </div>
-      )}
-      {state === 'failed' && <Note ok={false}>Could not make the prompt. Try again in a moment.</Note>}
-    </div>
-  );
+  if (failed) return <Note ok={false}>Could not make the prompt. Try again in a moment.</Note>;
+  return <AgentPromptField prompt={prompt} big className={className} />;
 }

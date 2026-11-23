@@ -2,14 +2,17 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import { DueBanner } from '@/components/DueIn';
+import { Markdown } from '@/components/Markdown';
 import { PriceChart } from '@/components/PriceChart';
-import { yesHistory, type FillJson, type MarketJson, type PositionJson } from '@/components/market-types';
+import { dueDateHistory, type FillJson, type MarketJson, type PositionJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { Button, Panel, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
 import { Comments, type CommentListJson } from './Comments';
+import { DueDates } from './DueDates';
 import { Positions } from './Positions';
 import { Statement } from './Statement';
 import { TapeTable } from './TapeTable';
@@ -19,6 +22,10 @@ export interface Initial {
   market: MarketJson;
   /** Every fill, oldest first. */
   fills: FillJson[];
+  /** Every market on the same challenge and verifier, this one included: the question's due dates. */
+  siblings: MarketJson[];
+  /** The other due dates' fills, oldest first, by market id; empty when there are none. */
+  siblingFills: Record<string, FillJson[]>;
   /** The discussion's first page. */
   comments: CommentListJson;
   /** The theorem's Lean source at the pinned commit, when it could be fetched. */
@@ -70,8 +77,11 @@ function usePoll(fn: () => void, ms: number) {
  */
 export function MarketLive({ initial }: { initial: Initial }) {
   const id = initial.market.id;
+  const siblingsUrl = `/api/v1/markets?challenge=${initial.market.challenge.id}&verifier=${initial.market.verifier.id}&status=all&limit=50`;
   const [market, setMarket] = useState(initial.market);
   const [fills, setFills] = useState(initial.fills);
+  const [siblings, setSiblings] = useState(initial.siblings);
+  const [siblingFills, setSiblingFills] = useState(initial.siblingFills);
   const [viewer, setViewer] = useState(initial.viewer);
   // Bumped after the viewer trades, so the discussion re-reads their stake.
   const [version, setVersion] = useState(0);
@@ -81,9 +91,19 @@ export function MarketLive({ initial }: { initial: Initial }) {
 
   const refresh = useCallback(async () => {
     try {
-      const [m, f] = await Promise.all([json<MarketJson>(`/api/v1/markets/${id}`), allFills(id)]);
+      const [m, f, s] = await Promise.all([
+        json<MarketJson>(`/api/v1/markets/${id}`),
+        allFills(id),
+        json<{ items: MarketJson[] }>(siblingsUrl),
+      ]);
       setMarket(m);
       setFills(f);
+      setSiblings(s.items);
+      if (s.items.length > 1) {
+        const others = s.items.filter((x) => x.id !== id);
+        const all = await Promise.all(others.map((x) => allFills(x.id)));
+        setSiblingFills(Object.fromEntries(others.map((x, i) => [x.id, all[i]])));
+      }
       if (initial.viewer.signedIn) {
         const [me, pos] = await Promise.all([
           json<{ balanceMicro: string }>('/api/v1/me', 'same-origin'),
@@ -98,22 +118,35 @@ export function MarketLive({ initial }: { initial: Initial }) {
     } catch {
       // A failed poll keeps the last board; the next one tries again.
     }
-  }, [id, initial.viewer.signedIn]);
+  }, [id, siblingsUrl, initial.viewer.signedIn]);
 
   const live = market.status !== 'resolved';
   usePoll(refresh, live ? (market.orderCount === 0 ? 15_000 : 5_000) : 0);
 
   const tradable = market.status === 'open';
   const yes = market.outcomes.find((o) => o.label === 'yes') ?? market.outcomes[0];
-  const points = yesHistory(fills, market.createdAt);
   const untraded = fills.length === 0;
-  const recent = [...fills].reverse().slice(0, TAPE_SHOWN);
+  // The theorem in the challenge's Lean module: its exact line when the source could be read.
+  const leanUrl = initial.statement?.url ?? market.challenge.sourceUrl;
+  // One line per due date when the question has several, the soonest first; else this market's YES and NO.
+  const dueDates = siblings.toSorted((a, b) => a.dueAt.localeCompare(b.dueAt));
+  const several = dueDates.length > 1;
+  const series = dueDates.map((m) =>
+    m.id === id ? { market, fills } : { market: m, fills: siblingFills[m.id] ?? [] },
+  );
+  // A line ends at its market's verdict, marked YES or NO there.
+  const points = dueDateHistory(several ? series : [{ market, fills }]);
+  const endings = (several ? dueDates : [market]).map((m) =>
+    m.status === 'resolved' && m.resolvedOutcome ? m.resolvedOutcome.toUpperCase() : null,
+  );
+  const charted = several ? series.some((s) => s.fills.length > 0) : !untraded;
+  const recent = fills.toReversed().slice(0, TAPE_SHOWN);
   const held = viewer.positions.filter((p) => BigInt(p.sharesMicro) > 0n);
 
   return (
     <>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
-        {market.verifier.name} · {statusLine(market)} · due {day(market.dueAt)}
+        {market.verifier.name} · {statusLine(market)}
         {viewer.signedIn && (
           <>
             {' · '}
@@ -122,13 +155,15 @@ export function MarketLive({ initial }: { initial: Initial }) {
         )}
       </div>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {market.challenge.title}
+        {market.challenge.title} solved by {day(market.dueAt)}?
       </h1>
-      {market.challenge.description && (
-        <div className="mx-auto mt-3 max-w-[640px] text-center text-[14px] leading-[1.55] whitespace-pre-line text-muted">
-          {market.challenge.description}
-        </div>
+      {(market.challenge.description || leanUrl) && (
+        <Markdown className="mx-auto mt-3 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
+          {withLeanLink(market.challenge.description ?? '', leanUrl)}
+        </Markdown>
       )}
+      {market.status === 'open' && <DueBanner at={market.dueAt} />}
+      <DueDates current={id} markets={siblings} />
       {initial.statement && <Statement statement={initial.statement} />}
 
       <div className="my-7 flex flex-wrap justify-center gap-x-9 gap-y-2 text-[22px]">
@@ -140,15 +175,24 @@ export function MarketLive({ initial }: { initial: Initial }) {
         ))}
       </div>
 
-      {!untraded && (
+      {charted && (
         <div className="py-4">
           <PriceChart
             points={points}
-            labels={market.outcomes.map((o) => o.label.toUpperCase())}
+            labels={several ? dueDates.map((m) => `by ${day(m.dueAt)}`) : ['YES']}
+            binary={false}
+            endings={endings}
+            strong={several ? dueDates.findIndex((m) => m.id === id) : null}
             caption={
-              <>
-                <b>Figure 1.</b> YES price since opening.
-              </>
+              several ? (
+                <>
+                  <b>Figure 1.</b> YES price for each due date; this page’s is the heavier line.
+                </>
+              ) : (
+                <>
+                  <b>Figure 1.</b> YES price since opening.
+                </>
+              )
             }
           />
         </div>
@@ -233,5 +277,17 @@ export function MarketLive({ initial }: { initial: Initial }) {
 function statusLine(m: MarketJson): string {
   if (m.status === 'resolved') return `resolved ${m.resolvedAt ? day(m.resolvedAt) : ''}`;
   if (m.status === 'open') return `open since ${day(m.createdAt)}`;
-  return m.status;
+  return `closed ${day(m.dueAt)}, verifying`;
+}
+
+/**
+ * The description, in Markdown, with a link to the Lean formulation after its
+ * last sentence. The URL is ours (`lib/locators.ts`, `lib/statement.ts`), not
+ * the challenge author's; it is added only if it is a plain https URL, so it
+ * cannot break out of the link.
+ */
+function withLeanLink(description: string, url: string | null): string {
+  if (!url || !/^https:\/\/[^\s<>]+$/.test(url)) return description;
+  const link = `[Lean formulation →](<${url}>)`;
+  return description.trim() ? `${description.trimEnd()} ${link}` : link;
 }

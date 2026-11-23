@@ -57,7 +57,7 @@ export function TradeBox({
   const payoutRet = current && cost !== null ? payoutReturn(BigInt(current.sharesMicro), cost) : null;
 
   return (
-    <Panel title="Place a bet">
+    <Panel aria-label="Trade">
       <SegmentedControl
         aria-label="Outcome"
         className="mb-2"

@@ -153,7 +153,7 @@ function presentMarket(
   rows: Outcome[],
   solution: { submissionId: string; handle: string } | null,
 ) {
-  const sorted = [...rows].sort((a, b) => a.ordinal - b.ordinal);
+  const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
   const ps = prices(
     sorted.map((r) => microToFloat(r.sharesMicro)),
     m.b,
@@ -346,8 +346,51 @@ export interface MarketListFilter {
   heldBy?: string;
   exceptFollowedBy?: string;
   exceptHeldBy?: string;
+  /**
+   * One market per question (a challenge and verifier): of those matching the
+   * rest of the filter, the next deadline, open markets first.
+   */
+  grouped?: boolean;
   cursor?: string;
   limit: number;
+}
+
+/**
+ * The markets that stand for their question in a grouped list. The window
+ * runs after the filter's WHERE, so a question is listed by its first match,
+ * and pagination and counts see one row per question.
+ */
+function firstDueWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL {
+  const open = sql`case when ${markets.status} <> 'resolved' and ${markets.dueAt} > now() then 0 else 1 end`;
+  return sql`${markets.id} in (
+    select ranked.id from (
+      select ${markets.id} as id, row_number() over (
+        partition by ${markets.challengeId}, ${markets.verifierId}
+        order by ${open}, ${markets.dueAt}, ${markets.id}
+      ) as rk
+      from ${markets}
+      inner join ${challenges} on ${challenges.id} = ${markets.challengeId}
+      inner join ${verifiers} on ${verifiers.id} = ${markets.verifierId}
+      where ${marketWhere({ ...q, grouped: false }) ?? sql`true`}
+    ) ranked where ranked.rk = 1
+  )`;
+}
+
+/** How many due dates (markets, in any phase) each market's question has, keyed by market id. */
+export async function dueDateCounts(items: MarketView[], database: Db = getDb()): Promise<Map<string, number>> {
+  if (items.length === 0) return new Map();
+  const rows = await database
+    .select({ challengeId: markets.challengeId, verifierId: markets.verifierId, n: sql<number>`count(*)::int` })
+    .from(markets)
+    .where(
+      inArray(
+        markets.challengeId,
+        items.map((m) => m.challenge.id),
+      ),
+    )
+    .groupBy(markets.challengeId, markets.verifierId);
+  const n = new Map(rows.map((r) => [`${r.challengeId}|${r.verifierId}`, r.n]));
+  return new Map(items.map((m) => [m.id, n.get(`${m.challenge.id}|${m.verifier.id}`) ?? 1]));
 }
 
 function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undefined {
@@ -360,6 +403,7 @@ function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undef
     q.heldBy ? heldBy(q.heldBy) : undefined,
     q.exceptFollowedBy ? not(followedBy(q.exceptFollowedBy)) : undefined,
     q.exceptHeldBy ? not(heldBy(q.exceptHeldBy)) : undefined,
+    q.grouped ? firstDueWhere(q) : undefined,
   );
 }
 
@@ -483,16 +527,6 @@ export async function accountPositions(accountId: string, database: Db = getDb()
         marketPhase(market) === 'open' ? -costToMicro(costToTrade(q, outcome.ordinal, -shares, market.b)) : null,
     };
   });
-}
-
-/** Whether `accountId` has placed any order: past getting started. */
-export async function hasTraded(accountId: string, database: Db = getDb()): Promise<boolean> {
-  const [row] = await database
-    .select({ one: sql`1` })
-    .from(orders)
-    .where(eq(orders.accountId, accountId))
-    .limit(1);
-  return row !== undefined;
 }
 
 export async function accountOrders(accountId: string, q: { cursor?: string; limit: number }, database: Db = getDb()) {

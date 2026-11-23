@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { challenges, markets, verifiers } from '@/db/schema';
 import { createMarket } from '@/server/engine';
+import { countMarkets } from '@/server/views';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
@@ -145,5 +146,44 @@ describe('browsing markets', () => {
     const del = await api('DELETE', `/markets/${a.id}/follow`, { token: bob.token });
     expect(del.body.following).toBe(false);
     expect(titles((await api('GET', '/markets?following=true', { token: bob.token })).body)).toEqual([]);
+  });
+  it('groups due dates of one question: grouped lists its next deadline, open first, and counts one row', async () => {
+    const alice = await personWithToken('alice');
+    const lean = await makeVerifier();
+    const first = await market(alice.account.id, lean.id, 'Collatz conjecture', 365);
+    const now = Date.now();
+    const due = (days: number, dueAt = new Date(now + days * DAY)) =>
+      createMarket(
+        {
+          challengeId: first.challengeId,
+          verifierId: lean.id,
+          creatorId: alice.account.id,
+          dueAt,
+          now: days < 0 ? new Date(now + (days - 30) * DAY) : undefined,
+        },
+        db,
+      );
+    const soon = await due(30);
+    await due(5 * 365);
+    await due(-2); // closed: past its due date
+    await market(alice.account.id, lean.id, 'Twin prime conjecture');
+
+    const all = (await api('GET', '/markets?status=all&grouped=true')).body;
+    expect(titles(all)).toEqual(['Collatz conjecture', 'Twin prime conjecture']);
+    // The next deadline among open markets, not the closed one that was due earlier.
+    expect(all.items.find((m: { challenge: { title: string } }) => m.challenge.title === 'Collatz conjecture').id).toBe(
+      soon.marketId,
+    );
+    // Ungrouped, every due date is a row; `challenge` and `verifier` list a question's due dates.
+    expect((await api('GET', '/markets?status=all')).body.items).toHaveLength(5);
+    expect(
+      (await api('GET', `/markets?status=all&challenge=${first.challengeId}&verifier=${lean.id}`)).body.items,
+    ).toHaveLength(4);
+    expect(await countMarkets({ status: 'all', grouped: true }, db)).toBe(2);
+    expect(await countMarkets({ status: 'closed', grouped: true }, db)).toBe(1);
+    // A filter narrows the question’s markets before one is picked.
+    const closed = (await api('GET', '/markets?status=closed&grouped=true')).body.items;
+    expect(closed).toHaveLength(1);
+    expect(closed[0].status).toBe('closed');
   });
 });

@@ -1,7 +1,8 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { MarketJson, OutcomeLabel } from '@/components/market-types';
+import { DueIn } from '@/components/DueIn';
 import { OnboardAgent } from '@/components/OnboardAgent';
 import { OUTCOME } from '@/components/outcome';
 import { sharesForStake } from '@/components/quote';
@@ -22,9 +23,9 @@ import {
   Td,
   Th,
 } from '@/components/ui';
-import { AGENT_DOCS_PATH } from '@/lib/agent-prompt';
+import { AGENT_GUIDE_PATH } from '@/lib/agent-prompt';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
-import { day, payoutReturn, pct, qed, UNIT } from '@/lib/format';
+import { payoutReturn, pct, qed, UNIT } from '@/lib/format';
 import { prices } from '@/lib/lmsr';
 import { formatMicro, microToUnits, unitsToMicro } from '@/lib/money';
 
@@ -35,6 +36,21 @@ const LMSR_PAPER = 'https://mason.gmu.edu/~rhanson/mktscore.pdf';
 const EXAMPLE_STAKE = unitsToMicro(100);
 
 const STEP_TITLE = 'font-serif text-2xl font-normal text-ink';
+
+/** The `narrow` variant's width (globals.css): a phone, where nobody runs a coding agent. */
+const NARROW = '(max-width: 720px)';
+
+function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia(NARROW);
+      query.addEventListener('change', onChange);
+      return () => query.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia(NARROW).matches,
+    () => false,
+  );
+}
 
 /** One side of the example market, and the example stake's trade on it, priced by the engine's own maths. */
 type Side = {
@@ -137,16 +153,14 @@ function steps(example: Example | null, startingBalance: string, signedIn: boole
 }
 
 /** The screen after the last step, reached only by "Onboard my agent". Unnumbered: a detour, not a step. */
-function agentPromptStep(signedIn: boolean): Step {
+function agentPromptStep(): Step {
   return {
     title: 'Paste the prompt into your agent',
     art: <AgentSketch />,
     body: (
       <>
         Paste it into <b className="font-semibold text-ink">Claude Code</b>,{' '}
-        <b className="font-semibold text-ink">Codex</b> or any AI agent. It{' '}
-        {signedIn ? 'signs in as you' : 'creates your account'} and trades for you, and it’s a good way to find markets
-        in your area too.
+        <b className="font-semibold text-ink">Codex</b> or any AI agent.
       </>
     ),
   };
@@ -155,10 +169,11 @@ function agentPromptStep(signedIn: boolean): Step {
 /**
  * `[getting started]` on the home page: the tutorial's steps in a dialog (a
  * bottom sheet on a phone), each with one button; the arrow keys step through.
- * With `agentOnly` it is `[onboard your agent]` instead, and opens on the
- * tutorial's last card, the agent's, with no way back to the others. Choosing
- * "Explore yourself" switches to that for good, remembered in
- * {@link EXPLORED_COOKIE}, which the home page reads.
+ * With `agentOnly` it is `[onboard your agent]` instead, and opens straight
+ * on the agent's prompt, one screen with no way back to the tutorial. Finishing
+ * the tutorial ("Explore yourself" or "Onboard my agent"; on a phone, which
+ * leaves out the agent's card, "Start trading") switches to that for good,
+ * remembered in {@link EXPLORED_COOKIE}, which the home page reads.
  */
 export function GettingStarted({
   example: market,
@@ -172,16 +187,40 @@ export function GettingStarted({
   agentOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState(0);
+  const [chosenStep, setStep] = useState(0);
   const [agentOnly, setAgentOnly] = useState(agentOnlyInitially);
-  const content = useRef<HTMLDivElement>(null);
+  // The tutorial was finished while the dialog is open: switch to `agentOnly` as it closes.
+  const done = useRef(false);
+  const content = useRef<HTMLDialogElement>(null);
+  const narrow = useNarrow();
   const example = exampleOf(market);
-  const tour = steps(example, microToUnits(BigInt(startingBalanceMicro)).toLocaleString('en'), signedIn);
+  const allSteps = steps(example, microToUnits(BigInt(startingBalanceMicro)).toLocaleString('en'), signedIn);
+  // The agent's card, except in the tutorial on a phone.
+  const withAgent = agentOnly || !narrow;
+  const tour = withAgent ? allSteps : allSteps.slice(0, -1);
   const last = tour.length - 1;
-  // Where the dialog opens, and the first step it can go back to.
-  const first = agentOnly ? last : 0;
-  const all = [...tour, agentPromptStep(signedIn)];
+  const all = withAgent ? [...tour, agentPromptStep()] : tour;
+  // Where the dialog opens, and the first step it can go back to: with `agentOnly`, straight to the prompt.
+  const first = agentOnly ? all.length - 1 : 0;
+
+  /**
+   * The tutorial is done: the link is `[onboard your agent]` from now on. While the dialog stays open on the
+   * agent's prompt only the cookie is set, and the link switches as it closes; {@link explored} switches it now.
+   */
+  function finished() {
+    document.cookie = `${EXPLORED_COOKIE}=1; path=/; max-age=31536000; samesite=lax`;
+    done.current = true;
+  }
+
+  function explored() {
+    finished();
+    setAgentOnly(true);
+  }
+  // Clamped: the window can narrow to a phone's while the dialog is open, leaving out the agent's screens.
+  const step = Math.min(chosenStep, all.length - 1);
   const current = all[step];
+  // The agent's prompt: its own size, not the tour's, which would leave a gap above the prompt.
+  const detour = step > last;
 
   function go(next: number) {
     setStep(next);
@@ -193,6 +232,7 @@ export function GettingStarted({
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
+        if (!value && done.current) setAgentOnly(true);
         if (value) setStep(first);
       }}
     >
@@ -210,7 +250,7 @@ export function GettingStarted({
         }}
       >
         {/* The row is kept on the first step, so the illustration does not jump between steps. */}
-        <div className="min-h-7">
+        <div className="flex min-h-7 items-center">
           {step > first && (
             <Button variant="ghost" size="sm" className="-ml-2" onClick={() => go(step - 1)}>
               ← Back
@@ -219,10 +259,11 @@ export function GettingStarted({
         </div>
         {/* Always there, empty without an example market, so the text below never moves. */}
         <Art>{current.art}</Art>
-        {/* Every step's text in one grid cell, the others invisible, so the dialog is as tall as the longest
+        {/* Every tour step's text in one grid cell, the others invisible, so the dialog is as tall as the longest
             and never changes size between steps. */}
         <div className="mt-4 grid">
           {all.map((s, i) => {
+            if (detour ? i !== step : i > last) return null;
             const title = (
               <>
                 {i <= last && !agentOnly && `${i + 1}. `}
@@ -243,29 +284,33 @@ export function GettingStarted({
           })}
         </div>
         {/* Tall enough for the last step's two buttons on every step, so the dialog keeps its size. */}
-        <div className="mt-6 min-h-[4.25rem]">
-          {step > last ? (
+        <div className={cn('mt-6', !detour && 'min-h-[4.25rem]')}>
+          {detour ? (
             <OnboardAgent signedIn={signedIn} className="mt-0" />
           ) : step < last ? (
-            <Button className="mt-0" onClick={() => go(step + 1)}>
+            <Button className="mt-0" data-autofocus onClick={() => go(step + 1)}>
               Next
             </Button>
+          ) : !withAgent ? (
+            <DialogClose asChild>
+              <Button className="mt-0" onClick={explored}>
+                Start trading
+              </Button>
+            </DialogClose>
           ) : (
             <>
-              <Button className="mt-0" onClick={() => go(last + 1)}>
+              <Button
+                className="mt-0"
+                onClick={() => {
+                  finished();
+                  go(last + 1);
+                }}
+              >
                 Onboard my agent
               </Button>
               {/* The second choice: close the tutorial and look around. */}
               <DialogClose asChild>
-                <Button
-                  variant="ghost"
-                  size="block"
-                  className="mt-1"
-                  onClick={() => {
-                    document.cookie = `${EXPLORED_COOKIE}=1; path=/; max-age=31536000; samesite=lax`;
-                    setAgentOnly(true);
-                  }}
-                >
+                <Button variant="ghost" size="block" className="mt-1" onClick={explored}>
                   Explore yourself
                 </Button>
               </DialogClose>
@@ -312,7 +357,9 @@ function ListSketch({ example }: { example: Example }) {
         <li className="flex items-center gap-3 py-2">
           <span className="min-w-0 flex-1 leading-[1.35]">
             <span className="line-clamp-2 font-serif text-sm">{market.challenge.title}</span>
-            <span className="block truncate font-sans text-xs text-muted">due {day(market.dueAt)}</span>
+            <span className="block truncate font-sans text-xs text-muted">
+              <DueIn at={market.dueAt} />
+            </span>
           </span>
           <span className="shrink-0 font-mono text-sm">
             {pct(yes.price)}
@@ -330,7 +377,7 @@ function TradeBoxSketch({ example }: { example: Example }) {
   const { yes, no } = example;
   const ret = payoutReturn(yes.payoutMicro, EXAMPLE_STAKE);
   return (
-    <Panel title="Place a bet" className={cn(SKETCH, 'rotate-1')}>
+    <Panel className={cn(SKETCH, 'rotate-1')}>
       <div className="mb-2 flex gap-1.5">
         {[yes, no].map((side) => (
           <span
@@ -425,14 +472,12 @@ function AgentSketch() {
       </div>
       <div className="px-3 pt-2 pb-3 text-white/80">
         <p>
-          <span className="text-white/50">&gt;</span> trade for me on proofexchange
-        </p>
-        <p className="pl-3">1. Read the API: {AGENT_DOCS_PATH}</p>
-        <p className="pl-3">
-          2. Problems I find interesting: <span className="inline-block h-3 w-1.5 translate-y-0.5 bg-white/80" />
+          <span className="text-white/50">&gt;</span> Trade for me on proofexchange, a play-money prediction market on
+          Lean proofs. Read {AGENT_GUIDE_PATH} and follow it.
+          <span className="inline-block h-3 w-1.5 translate-y-0.5 bg-white/80" />
         </p>
         <p className="mt-2 text-white/50">
-          <span className="text-green-400">●</span> Read {AGENT_DOCS_PATH}
+          <span className="text-green-400">●</span> Read {AGENT_GUIDE_PATH}
         </p>
         <p>
           <span className="text-green-400">●</span> Which email should I sign in with?
