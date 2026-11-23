@@ -129,9 +129,9 @@ describe('lease', () => {
       token: 't'.repeat(40),
       paidForMs: 120_000,
       resources: small,
-      steps: raw().entrypoints.verify.steps,
+      steps: [{ ...raw().entrypoints.verify.steps[0], inputs: [{ from: 'job.submission', as: 'job.submission' }] }],
       params: {},
-      inputs: { 'job.submission': { url, sha256: sha } },
+      inputs: { 'job.submission': { url, sha256: sha, tree: false }, 'sources.lock': { value: [1] } },
       keep: [],
     }).success;
   it('takes https inputs only', () => {
@@ -311,7 +311,7 @@ describe('fan-out', () => {
     ['in a group with others', (s) => (s[2].group = 'c')],
     ['in the group of its list', (s) => (s[1].group = 'a')],
     ['without a maximum', (s) => Object.assign(s[1], { forEach: { list: 'list.items', max: 0 } })],
-    ['with a list too large to report', (s) => (s[0].outputs![0].maxBytes = 1_000_000)],
+    ['with a list too large to report', (s) => (s[0].outputs![0].maxBytes = 1_000_001)],
   ])('refuses one %s', (_, change) => {
     expect(fan().success).toBe(true);
     expect(fan(change).success).toBe(false);
@@ -332,7 +332,8 @@ describe('fan-out', () => {
 
   it('gives an item its value and the outputs of what it needs, and nothing else', () => {
     const [, first, second] = after(listed(items)).steps;
-    expect(first.item).toEqual({ index: 0, value: 'x' });
+    expect(first.item).toEqual({ index: 0, value: 'x', key: null, wants: [] });
+    expect(second.names).toEqual(['job.submission', 'need-0.out']);
     expect(second.inputs).toEqual(['job.submission', 'dep-0.out']);
     expect(first.image).toBe(second.image);
   });

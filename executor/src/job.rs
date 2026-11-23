@@ -1,9 +1,12 @@
 //! One job: its inputs, its steps, its report.
 use crate::api::{Api, Beat, ToUpload};
-use crate::contract::{CheckVerdict, Digest, End, Lease, Limit, MadeOutput, Report, StepReport};
+use crate::contract::{
+    Archive, CheckVerdict, Digest, End, Input, Lease, Limit, MadeOutput, Output, Report, Step, StepReport,
+};
 use crate::files::{self, Taken};
 use crate::images::Images;
 use crate::sandbox::{Run, Sandbox};
+use crate::trees;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,6 +19,8 @@ use std::time::{Duration, Instant};
 const FILES: &str = "files";
 const OUT: &str = "out";
 const LOGS: &str = "logs";
+/// Directories, as they are stored.
+const PACKED: &str = "packed";
 
 const MAX_LOG_BYTES: u64 = 5_000_000;
 /// With pauses of 1 to 30 seconds, about three minutes.
@@ -52,7 +57,7 @@ impl Runner<'_> {
             fs::remove_dir_all(&dir)?;
         }
         // Folders of their own, so no name a verifier picks can meet one of ours.
-        for folder in [FILES, OUT, LOGS] {
+        for folder in [FILES, OUT, LOGS, PACKED] {
             fs::create_dir_all(dir.join(folder))?;
         }
         let paid = Paid {
@@ -107,21 +112,48 @@ impl Runner<'_> {
         let mut have: BTreeMap<String, PathBuf> = BTreeMap::new();
         for (reference, input) in &lease.inputs {
             let path = dir.join(FILES).join(reference);
-            self.api.download(&input.url, &input.sha256, &path)?;
+            match input {
+                Input::Value { value } => fs::write(&path, serde_json::to_vec(value)?)?,
+                Input::Stored {
+                    url,
+                    sha256,
+                    tree: false,
+                } => self.api.download(url, sha256, &path)?,
+                Input::Stored {
+                    url,
+                    sha256,
+                    tree: true,
+                } => self.tree(url, sha256, dir, &path)?,
+            }
             have.insert(reference.clone(), path);
         }
         let mut reports = Vec::new();
         for step in &lease.steps {
-            if !step.inputs.iter().all(|i| have.contains_key(i)) {
+            if !step.inputs.iter().all(|i| have.contains_key(&i.from)) {
                 continue;
             }
             if stop() {
                 return Ok(None);
             }
+            let growing = step.outputs.iter().find(|o| o.grows);
+            if let (Some(output), Some(archive)) = (growing, step.archive.as_ref().filter(|a| a.complete)) {
+                reports.push(unchanged(step, output, archive));
+                continue;
+            }
             let out = dir.join(OUT).join(&step.name);
             fs::create_dir(&out)?;
-            let mut inputs: Vec<_> = step.inputs.iter().map(|i| (i.clone(), have[i].clone())).collect();
-            inputs.push(("job.json".into(), job_json.clone()));
+            if let Some(output) = growing {
+                self.archive(step, output, dir, &out)?;
+            }
+            let mut inputs: Vec<_> = step
+                .inputs
+                .iter()
+                .map(|i| (i.r#as.clone(), have[&i.from].clone()))
+                .collect();
+            // What an archive depends on is in its key, and the job isn't.
+            if growing.is_none() {
+                inputs.push(("job.json".into(), job_json.clone()));
+            }
             if let Some(item) = &step.item {
                 let path = dir.join(format!("item-{}.json", step.name));
                 fs::write(&path, serde_json::to_vec(item)?)?;
@@ -147,7 +179,19 @@ impl Runner<'_> {
             let mut verdict = None;
             if end == (End::Exited { code: 0 }) {
                 for output in &step.outputs {
-                    let to = dir.join(FILES).join(format!("{}.{}", step.name, output.name));
+                    let reference = format!("{}.{}", step.name, output.name);
+                    let to = dir.join(FILES).join(&reference);
+                    if output.tree || output.grows {
+                        match made_tree(step, output, &out, &to, &dir.join(PACKED).join(&reference))? {
+                            Made::Missing => {}
+                            Made::TooLarge => end = End::Limit { limit: Limit::Output },
+                            Made::Ok(made) => {
+                                have.insert(reference, to);
+                                outputs.push(made);
+                            }
+                        }
+                        continue;
+                    }
                     match files::take(&out.join(&output.name), &to, output.max_bytes)? {
                         Taken::Missing => {}
                         Taken::Refused => end = End::Limit { limit: Limit::Output },
@@ -165,6 +209,7 @@ impl Runner<'_> {
                                 sha256,
                                 bytes,
                                 value,
+                                has: None,
                             });
                         }
                     }
@@ -193,20 +238,44 @@ impl Runner<'_> {
         Ok(Some(reports))
     }
 
+    /// A packed directory, unpacked.
+    fn tree(&self, url: &str, sha256: &str, dir: &Path, to: &Path) -> Result<()> {
+        let packed = dir.join("download");
+        self.api.download(url, sha256, &packed)?;
+        trees::unpack(&packed, to)?;
+        Ok(fs::remove_file(packed)?)
+    }
+
+    /// Puts the archive as it is where the step finds and extends it. The step works on a copy.
+    fn archive(&self, step: &Step, output: &Output, dir: &Path, out: &Path) -> Result<()> {
+        let base = dir.join(FILES).join(format!("{}.{}", step.name, output.name));
+        match &step.archive {
+            Some(a) => self.tree(&a.url, &a.sha256, dir, &base)?,
+            None => fs::create_dir(&base)?,
+        }
+        // SAFETY: geteuid has no preconditions and can't fail.
+        let user = (unsafe { libc::geteuid() } == 0).then_some(crate::runsc::USER);
+        trees::copy_for_step(&base, &out.join(&output.name), user)
+    }
+
     /// Uploads logs and kept outputs, and reports, trying a few times while the lease is paid.
     fn tell(&self, lease: &Lease, dir: &Path, mut steps: Vec<StepReport>, paid: &Paid) -> Result<()> {
         let mut files = Vec::new();
         for step in &mut steps {
             for made in &step.outputs {
                 let name = format!("{}.{}", step.step, made.name);
-                if lease.keep.contains(&name) {
+                let unchanged = lease
+                    .steps
+                    .iter()
+                    .any(|s| s.name == step.step && s.archive.as_ref().is_some_and(|a| a.sha256 == made.sha256));
+                if lease.keep.contains(&name) && !unchanged {
                     let digest = Digest {
                         sha256: made.sha256.clone(),
                         bytes: made.bytes,
                     };
                     files.push(ToUpload {
                         is_log: false,
-                        path: dir.join(FILES).join(&name),
+                        path: stored_at(dir, &name),
                         name,
                         digest,
                     });
@@ -257,6 +326,83 @@ impl Runner<'_> {
     }
 }
 
+enum Made {
+    Missing,
+    TooLarge,
+    Ok(MadeOutput),
+}
+
+/// Takes a directory a step wrote: whole, or what is new in an archive.
+fn made_tree(step: &Step, output: &Output, out: &Path, to: &Path, packed: &Path) -> Result<Made> {
+    let from = out.join(&output.name);
+    if !fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir()) {
+        return Ok(Made::Missing);
+    }
+    readable(&from);
+    if !output.grows {
+        fs::create_dir(to)?;
+    }
+    let Some(added) = trees::add(&from, to, output.max_bytes)? else {
+        return Ok(Made::TooLarge);
+    };
+    let has = output
+        .grows
+        .then(|| wants(step).into_iter().filter(|w| trees::has(to, w)).collect());
+    let digest = match &step.archive {
+        Some(a) if added == 0 => Digest {
+            sha256: a.sha256.clone(),
+            bytes: a.bytes,
+        },
+        _ => trees::pack(to, packed)?,
+    };
+    if digest.bytes > output.max_bytes {
+        return Ok(Made::TooLarge);
+    }
+    Ok(Made::Ok(MadeOutput {
+        name: output.name.clone(),
+        sha256: digest.sha256,
+        bytes: digest.bytes,
+        value: None,
+        has,
+    }))
+}
+
+/// The files an item says its archive should have.
+fn wants(step: &Step) -> Vec<String> {
+    let item = step.item.as_ref();
+    let list = item.and_then(|i| i.get("wants")).and_then(|w| w.as_array());
+    list.into_iter()
+        .flatten()
+        .filter_map(|w| Some(w.as_str()?.to_owned()))
+        .collect()
+}
+
+/// The report of a step that had nothing to add.
+fn unchanged(step: &Step, output: &Output, archive: &Archive) -> StepReport {
+    StepReport {
+        step: step.name.clone(),
+        end: End::Exited { code: 0 },
+        outputs: vec![MadeOutput {
+            name: output.name.clone(),
+            sha256: archive.sha256.clone(),
+            bytes: archive.bytes,
+            value: None,
+            has: Some(wants(step)),
+        }],
+        verdict: None,
+        log: None,
+    }
+}
+
+fn stored_at(dir: &Path, reference: &str) -> PathBuf {
+    let packed = dir.join(PACKED).join(reference);
+    if packed.exists() {
+        packed
+    } else {
+        dir.join(FILES).join(reference)
+    }
+}
+
 /// Small, and not nested so deep that others choke on it.
 fn read_json(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&files::read_small(path, MAX_JSON_BYTES)?).ok()
@@ -268,9 +414,13 @@ fn log_path(dir: &Path, step: &str) -> PathBuf {
 
 /// A step's own files may have any mode.
 fn remove_out(out: &Path) {
+    readable(out);
+    let _ = fs::remove_dir_all(out);
+}
+
+fn readable(dir: &Path) {
     let _ = std::process::Command::new("chmod")
         .args(["-R", "u+rwX"])
-        .arg(out)
+        .arg(dir)
         .status();
-    let _ = fs::remove_dir_all(out);
 }

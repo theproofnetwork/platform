@@ -16,11 +16,7 @@
           "description": "The theorem in that module that a submission must prove."
         }
       },
-      "required": [
-        "snapshot",
-        "module",
-        "theorem"
-      ],
+      "required": ["snapshot", "module", "theorem"],
       "type": "object"
     },
     "CommitId": {
@@ -43,11 +39,7 @@
           "description": "sha256 over the commit's content, fixed when the locator was created."
         }
       },
-      "required": [
-        "repoUrl",
-        "commit",
-        "sha256"
-      ],
+      "required": ["repoUrl", "commit", "sha256"],
       "type": "object"
     },
     "LeanName": {
@@ -92,11 +84,7 @@
           "description": "sha256 over that commit's content (tree digest), fixed when the snapshot was\ntaken. The verifier recomputes it from the bundle."
         }
       },
-      "required": [
-        "commit",
-        "sha256",
-        "bundleSha256"
-      ],
+      "required": ["commit", "sha256", "bundleSha256"],
       "type": "object"
     },
     "SubmissionLocator": {
@@ -109,10 +97,7 @@
           "$ref": "#/$defs/Snapshot"
         }
       },
-      "required": [
-        "snapshot",
-        "module"
-      ],
+      "required": ["snapshot", "module"],
       "type": "object"
     },
     "VerifierLocator": {
@@ -130,11 +115,7 @@
           "description": "The image built from that folder at that commit. This is what runs."
         }
       },
-      "required": [
-        "git",
-        "folder",
-        "image"
-      ],
+      "required": ["git", "folder", "image"],
       "type": "object"
     }
   },
@@ -152,11 +133,7 @@
       "$ref": "#/$defs/VerifierLocator"
     }
   },
-  "required": [
-    "challenge",
-    "submission",
-    "verifier"
-  ],
+  "required": ["challenge", "submission", "verifier"],
   "title": "Job",
   "type": "object"
 }

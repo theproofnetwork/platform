@@ -1,0 +1,260 @@
+/** A run that asks for repositories and builds them into archives, as its nodes see it. */
+import { randomUUID } from 'node:crypto';
+import { desc, eq } from 'drizzle-orm';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { archives, fetches, jobs, runs } from '@/db/verify-schema';
+import { FetchLease, Lease, Manifest, type StepReport } from '@/lib/contract';
+import { expire, settleFetches, startRun } from '@/server/compute/queue';
+import { handle, registerNode, type Deps } from '@/verify-worker/app';
+import { closePool, db, resetDatabase } from './helpers';
+
+const sha = (c: string) => c.repeat(64);
+const small = { cpus: 1, memoryMb: 128, diskMb: 16 };
+const step = (name: string, group: string, inputs: string[], more: object) => ({
+  name,
+  group,
+  image: `x/y@sha256:${sha('a')}`,
+  command: ['run'],
+  inputs,
+  limits: { pids: 8 },
+  ...more,
+});
+const json = (name: string) => ({ name, maxBytes: 10_000, json: true });
+const manifest = Manifest.parse({
+  version: 1,
+  name: 'x',
+  groups: Object.fromEntries(['a', 'b', 'c', 'd'].map((g) => [g, { min: small, default: small }])),
+  entrypoints: {
+    verify: {
+      inputs: ['submission'],
+      fetches: [{ name: 'src', list: 'ask.wanted', max: 3 }],
+      evidence: ['ask.wanted'],
+      steps: [
+        step('ask', 'a', ['job.submission'], { outputs: [json('wanted')] }),
+        step('plan', 'b', ['src.lock', 'src.bundle'], { outputs: [json('items')] }),
+        step('dep', 'c', [], {
+          outputs: [{ name: 'lib', maxBytes: 1000, grows: true }],
+          forEach: { list: 'plan.items', max: 4, sources: 'src' },
+        }),
+        step('judge', 'd', ['dep.lib'], { check: true }),
+      ],
+    },
+  },
+});
+
+let now: Date;
+let deps: Deps;
+let token: string;
+let fetchToken: string;
+
+beforeEach(async () => {
+  await resetDatabase();
+  now = new Date();
+  const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'SK' };
+  deps = { db, secret: 's'.repeat(40), store, now: () => now };
+  const capacity = { cpus: 2, memoryMb: 7000, diskMb: 20_000 };
+  token = await registerNode(db, 'compute', new Date(now.getTime() + 1e8), capacity);
+  fetchToken = await registerNode(db, 'fetch', new Date(now.getTime() + 1e8), capacity, 'fetch');
+});
+afterAll(closePool);
+
+const post = (path: string, auth: string, body: unknown = {}) =>
+  handle(
+    new Request(`https://verify.test${path}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${auth}` },
+      body: JSON.stringify(body),
+    }),
+    deps,
+  );
+const begin = () =>
+  startRun(
+    db,
+    {
+      accountId: randomUUID(),
+      subject: randomUUID(),
+      entrypoint: 'verify',
+      payload: { manifest, params: {}, inputs: { submission: { key: 'k', sha256: sha('1') } }, resources: {} },
+    },
+    now,
+  );
+const lease = async () => {
+  const res = await post('/v1/lease', token);
+  return res.status === 204 ? null : Lease.parse(await res.json());
+};
+const tell = async (l: Lease, over: Partial<StepReport> & { outputs?: StepReport['outputs'] }) => {
+  const r = { step: l.steps[0].name, end: { kind: 'exited', code: 0 }, outputs: [], ...over };
+  return (await post(`/v1/jobs/${l.jobId}/report`, l.token, { leaseNo: l.leaseNo, report: { steps: [r] } })).status;
+};
+const out = (name: string, c: string, more: object = {}) => ({ name, sha256: sha(c), bytes: 5, ...more });
+const source = (name: string, c = '0') => ({ name, url: `https://github.com/x/${name}`, commit: c.repeat(40) });
+const fetchOne = async (report: object) => {
+  const l = FetchLease.parse(await (await post('/v1/fetches', fetchToken)).json());
+  return post(`/v1/fetches/${l.fetchId}/report`, l.token, { leaseNo: l.leaseNo, report });
+};
+const fetched = (tree: string, bundle: string) => ({
+  kind: 'fetched',
+  sha256: sha(tree),
+  bundleSha256: sha(bundle),
+  bytes: 10,
+  keptFile: null,
+});
+const result = async (id: string) => (await db.select().from(runs).where(eq(runs.id, id)))[0].result;
+
+/** Up to the leases of the fan-out, of one run for each list. */
+async function upToArchives(...lists: object[][]) {
+  for (let i = 0; i < lists.length; i++) await begin();
+  for (let i = 0; i < lists.length; i++) {
+    await tell((await lease())!, { outputs: [out('wanted', '2', { value: [source('a'), source('b')] })] });
+  }
+  const open = await db.select().from(fetches).where(eq(fetches.status, 'queued'));
+  for (const f of open) await fetchOne(fetched(f.repoUrl.endsWith('a') ? '4' : '5', 'e'));
+  const plans = [];
+  for (let i = 0; i < lists.length; i++) plans.push((await lease())!);
+  for (const [i, value] of lists.entries())
+    await tell(plans[i], { outputs: [out('items', '3', { value: value as never })] });
+  return (await db.select().from(runs).orderBy(desc(runs.createdAt)))[0];
+}
+
+describe('a run that asks for repositories', () => {
+  it('waits for them, and reads them with their lock', async () => {
+    await begin();
+    const ask = (await lease())!;
+    expect(ask.keep).toEqual(['ask.wanted']);
+    await tell(ask, { outputs: [out('wanted', '2', { value: [source('a'), source('b')] })] });
+    expect(await lease()).toBeNull();
+    await fetchOne(fetched('4', 'e'));
+    expect(await lease()).toBeNull();
+    await fetchOne(fetched('5', 'f'));
+    const plan = (await lease())!;
+    expect(plan.inputs['src.lock']).toEqual({
+      value: [
+        { ...source('a'), sha256: sha('4'), bundleSha256: sha('e') },
+        { ...source('b'), sha256: sha('5'), bundleSha256: sha('f') },
+      ],
+    });
+    expect(plan.inputs['src-1.bundle']).toMatchObject({ sha256: sha('f'), tree: false });
+    expect(JSON.stringify(plan.inputs['src-1.bundle'])).toContain(`/snapshots/${sha('f')}.bundle`);
+  });
+
+  it('goes on at once when all of them are there already', async () => {
+    await upToArchives([]);
+    await tell((await lease())!, { verdict: { status: 'accept', reason: 'ok', message: '' } });
+    await begin();
+    await tell((await lease())!, { outputs: [out('wanted', '2', { value: [source('a')] })] });
+    expect((await lease())!.steps[0].name).toBe('plan');
+    expect(await db.select().from(fetches)).toHaveLength(2);
+  });
+
+  it('asks for evidence to be kept apart from what is thrown away', async () => {
+    await begin();
+    const l = (await lease())!;
+    const files = [{ kind: 'output', ref: 'ask.wanted', sha256: sha('2'), bytes: 5 }];
+    const { uploads } = await (await post(`/v1/jobs/${l.jobId}/uploads`, l.token, { leaseNo: 1, files })).json();
+    expect(uploads[0].url).toContain(`/evidence/runs/`);
+  });
+
+  it.each<[string, unknown, string]>([
+    ['no list', 'x', 'invalid_list'],
+    ['a name twice', [source('a'), source('a')], 'invalid_list'],
+    ['another protocol', [{ ...source('a'), url: 'file:///etc' }], 'invalid_list'],
+    ['a branch', [{ ...source('a'), commit: 'main' }], 'invalid_list'],
+    ['too many', ['a', 'b', 'c', 'd'].map((n) => source(n)), 'too_many_items'],
+  ])('couldn’t finish with %s, and asks for nothing', async (_, value, reason) => {
+    const run = await begin();
+    await tell((await lease())!, { outputs: [out('wanted', '2', { value: value as never })] });
+    expect(await result(run.id)).toMatchObject({ verdict: 'couldnt_finish', reason });
+    expect(await db.select().from(fetches)).toEqual([]);
+  });
+
+  it('couldn’t finish when one can’t be copied', async () => {
+    const run = await begin();
+    await tell((await lease())!, { outputs: [out('wanted', '2', { value: [source('a'), source('b')] })] });
+    await fetchOne({ kind: 'refused', error: 'repository_unreachable' });
+    expect(await result(run.id)).toMatchObject({ verdict: 'couldnt_finish', reason: 'repository_unreachable' });
+    // What comes later changes nothing.
+    await fetchOne(fetched('5', 'f'));
+    expect(await settleFetches(db, now)).toBe(0);
+  });
+});
+
+describe('an archive', () => {
+  it('is made once, grows, and isn’t built again when it has everything', async () => {
+    const items = [{ source: 0, wants: ['m.olean'] }];
+    const run = await upToArchives(items);
+    const first = (await lease())!;
+    expect(first.steps[0]).toMatchObject({
+      archive: null,
+      inputs: [{ from: 'src-0.bundle', as: 'source.bundle' }],
+      item: { wants: ['m.olean'] },
+    });
+    const files = [{ kind: 'output', ref: 'dep-0.lib', sha256: sha('7'), bytes: 5 }];
+    const { uploads } = await (
+      await post(`/v1/jobs/${first.jobId}/uploads`, first.token, { leaseNo: 1, files })
+    ).json();
+    const path = new URL(uploads[0].url).pathname;
+    expect(path).toMatch(new RegExp(`^/b/cache/[0-9a-f]{64}/${sha('7')}\\.tar\\.zst$`));
+    await tell(first, { outputs: [out('lib', '7', { has: ['m.olean'] })] });
+    const judge = (await lease())!;
+    const input = judge.inputs['dep-0.lib'];
+    expect(input).toMatchObject({ sha256: sha('7'), tree: true });
+    expect('url' in input && new URL(input.url).pathname).toBe(path);
+    await tell(judge, { verdict: { status: 'accept', reason: 'ok', message: '' } });
+    expect(await result(run.id)).toMatchObject({ verdict: 'passed' });
+
+    await upToArchives(items);
+    const same = (await lease())!;
+    expect(same.steps[0].archive).toMatchObject({ sha256: sha('7'), complete: true });
+    await tell(same, { outputs: [out('lib', '7', { has: [] })] });
+    await tell((await lease())!, { verdict: { status: 'accept', reason: 'ok', message: '' } });
+    now = new Date(now.getTime() + 1000);
+
+    await upToArchives([{ source: 0, wants: ['m.olean', 'n.olean'] }]);
+    const more = (await lease())!;
+    expect(more.steps[0].archive).toMatchObject({ sha256: sha('7'), complete: false });
+    await tell(more, { outputs: [out('lib', '8', { has: ['m.olean', 'n.olean'] })] });
+    expect((await db.select().from(archives))[0]).toMatchObject({ sha256: sha('8'), has: ['m.olean', 'n.olean'] });
+  });
+
+  it('is added to by one job at a time, and a job without it goes first', async () => {
+    const items = [{ source: 0 }];
+    await upToArchives(items, items, [{ source: 1 }]);
+    const [one, two] = [(await lease())!, (await lease())!];
+    expect(one.steps[0].inputs[0].from).toBe('src-0.bundle');
+    expect(two.steps[0].inputs[0].from).toBe('src-1.bundle');
+    expect(await lease()).toBeNull();
+    await tell(one, { outputs: [out('lib', '7', { has: [] })] });
+    const rest = [(await lease())!, (await lease())!].map((l) => l.steps[0]);
+    expect(rest.find((s) => s.name === 'dep-0')?.archive).toMatchObject({ sha256: sha('7') });
+  });
+
+  it('isn’t replaced by a job that started from an older one', async () => {
+    await upToArchives([{ source: 0 }]);
+    const slow = (await lease())!;
+    const [{ archiveKey }] = await db.select().from(jobs).where(eq(jobs.id, slow.jobId));
+    await db.insert(archives).values({ key: archiveKey!, sha256: sha('9'), bytes: 1n, has: [], usedAt: now });
+    await tell(slow, { outputs: [out('lib', '7', { has: ['x'] })] });
+    expect((await db.select().from(archives))[0]).toMatchObject({ sha256: sha('9'), has: [] });
+    // This run reads what it made itself.
+    expect((await lease())!.inputs['dep-0.lib']).toMatchObject({ sha256: sha('7') });
+  });
+
+  it('is free again when its node is lost', async () => {
+    await upToArchives([{ source: 0 }]);
+    await lease();
+    now = new Date(now.getTime() + 200_000);
+    await expire(db, { now });
+    expect((await lease())?.steps[0].name).toBe('dep-0');
+  });
+
+  it('must be reported as one', async () => {
+    await upToArchives([{ source: 0 }]);
+    const l = (await lease())!;
+    await tell(l, { outputs: [out('lib', '7')] });
+    expect(await db.select().from(archives)).toEqual([]);
+    expect((await db.select().from(jobs).where(eq(jobs.id, l.jobId)))[0]).toMatchObject({
+      status: 'queued',
+      failures: 1,
+    });
+  });
+});

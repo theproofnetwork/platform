@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { jobs, nodes, runs, type Run } from '@/db/verify-schema';
+import { jobs, nodes, runs, type Job, type Run } from '@/db/verify-schema';
 import {
   FetchReport,
   Report,
@@ -12,10 +12,20 @@ import {
   type Resources,
   type StepReport,
 } from '@/lib/contract';
-import type { Plan } from '@/lib/contract/expand';
+import type { Plan, PlannedStep } from '@/lib/contract/expand';
+import { archiveKey, archiveObject, archiveOf } from '@/server/compute/archive';
 import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch } from '@/server/compute/fetches';
 import { snapshotKey } from '@/server/snapshots/key';
-import { failed, heartbeat, lease, planOf, report, reportsOf, type QueueOptions } from '@/server/compute/queue';
+import {
+  failed,
+  heartbeat,
+  lease,
+  planOf,
+  report,
+  reportsOf,
+  settleFetches,
+  type QueueOptions,
+} from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { presign, type StoreCredentials } from './presign';
 
@@ -46,7 +56,7 @@ export interface Deps {
   now?: () => Date;
 }
 
-const MAX_BODY_BYTES = 1_000_000;
+const MAX_BODY_BYTES = 4_000_000;
 /** Long enough for any input, short enough to be useless later. */
 const URL_SECONDS = 900;
 
@@ -87,19 +97,30 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const entry = planOf(run, reports);
   const steps = entry.steps.filter((s) => s.group === job.group);
   const own = new Set(steps.map((s) => s.name));
+  const url = (key: string) => presign(deps.store, 'GET', key, URL_SECONDS, {}, now);
   const inputs: Lease['inputs'] = {};
   for (const ref of new Set(steps.flatMap((s) => s.inputs))) {
-    const source = own.has(ref.split('.')[0]) ? null : sourceOf(ref, run, reports);
-    if (source)
-      inputs[ref] = { url: presign(deps.store, 'GET', source.key, URL_SECONDS, {}, now), sha256: source.sha256 };
+    const source = own.has(ref.split('.')[0]) ? null : sourceOf(ref, run, entry, reports);
+    if (source) {
+      inputs[ref] = 'key' in source ? { url: url(source.key), sha256: source.sha256, tree: source.tree } : source;
+    }
   }
+  const archive = job.archiveKey ? await archiveOf(deps.db, job.archiveKey) : undefined;
   const body: Lease = {
     jobId: job.id,
     leaseNo: job.leaseNo,
     token: leaseToken(deps.secret, job.id, job.leaseNo),
     paidForMs: job.paidUntil.getTime() - now.getTime(),
     resources: job.resources,
-    steps: steps.map((s) => ({ ...s, forEach: undefined }) as Lease['steps'][number]),
+    steps: steps.map(({ names, ...s }) => {
+      const grows = s.outputs.some((o) => o.grows);
+      return {
+        ...s,
+        forEach: undefined,
+        inputs: s.inputs.map((from, i) => ({ from, as: names[i] })),
+        ...(grows ? { archive: leasedArchive(job, archive, s.item?.wants ?? [], url) } : {}),
+      } as Lease['steps'][number];
+    }),
     params: run.payload.params,
     inputs,
     keep: kept(entry, job.group),
@@ -107,25 +128,77 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
   return json(body);
 }
 
-/** Where an input from outside the group is stored. */
-function sourceOf(ref: string, run: Run, reports: StepReport[]): { key: string; sha256: string } | null {
-  const [step, name] = ref.split('.');
-  if (step === 'job') return run.payload.inputs[name] ?? null;
-  const made = reports.find((r) => r.step === step)?.outputs.find((o) => o.name === name);
-  return made ? { key: outputKey(run.id, ref, made.sha256), sha256: made.sha256 } : null;
+/** The archive as it was when the job was leased; a later one isn't taken. */
+function leasedArchive(
+  job: Job,
+  archive: Awaited<ReturnType<typeof archiveOf>>,
+  wants: string[],
+  url: (key: string) => string,
+): NonNullable<Lease['steps'][number]['archive']> | null {
+  if (!archive || archive.sha256 !== job.archiveFrom) return null;
+  const has = new Set(archive.has);
+  return {
+    url: url(archiveObject(archive.key, archive.sha256)),
+    sha256: archive.sha256,
+    bytes: Number(archive.bytes),
+    complete: wants.length > 0 && wants.every((w) => has.has(w)),
+  };
+}
+
+/** Where an input from outside the group is stored, or what it is. */
+function sourceOf(
+  ref: string,
+  run: Run,
+  entry: Plan,
+  reports: StepReport[],
+): { key: string; sha256: string; tree: boolean } | { value: z.core.util.JSONType } | null {
+  const [from, name] = ref.split('.');
+  if (from === 'job') {
+    const input = run.payload.inputs[name];
+    return input ? { ...input, tree: false } : null;
+  }
+  const step = entry.steps.find((s) => s.name === from);
+  const output = step?.outputs.find((o) => o.name === name);
+  const made = reports.find((r) => r.step === from)?.outputs.find((o) => o.name === name);
+  if (!step || !output || !made) return null;
+  if (step.fetch && name === 'lock') return { value: made.value ?? null };
+  const key = outputKey(run, entry, step, name, made.sha256, reports);
+  return key ? { key, sha256: made.sha256, tree: output.tree || output.grows } : null;
 }
 
 /** Named by its content, so a later upload can't replace what was reported. */
-function outputKey(runId: string, ref: string, sha256: string): string {
-  return `work/${runId}/${ref}.${sha256}`;
+function outputKey(
+  run: Run,
+  entry: Plan,
+  step: PlannedStep,
+  name: string,
+  sha256: string,
+  reports: StepReport[],
+): string | null {
+  if (step.fetch) return snapshotKey(sha256);
+  if (step.outputs.some((o) => o.name === name && o.grows)) {
+    const key = archiveKey(run, entry, step, reports);
+    return key && archiveObject(key, sha256);
+  }
+  const ref = `${step.name}.${name}`;
+  // Of a fan-out, the evidence is every item's.
+  const stays = entry.evidence.includes(`${step.name.split('-')[0]}.${name}`);
+  return stays ? `evidence/runs/${run.id}/${ref}.${sha256}` : `work/${run.id}/${ref}.${sha256}`;
 }
 
-/** The outputs of a group that other groups read. */
+/** The outputs of a group that must be stored: others read them, or they stay. */
 function kept(entry: Plan, group: string): string[] {
-  const own = new Set(entry.steps.filter((s) => s.group === group).map((s) => s.name));
+  const own = entry.steps.filter((s) => s.group === group);
   // A step that isn't planned item by item yet reads from all items.
-  const read = entry.steps.filter((s) => s.group !== group).flatMap((s) => s.inputs);
-  return [...new Set(read)].filter((ref) => own.has(ref.split('.')[0]));
+  const read = new Set(entry.steps.filter((s) => s.group !== group).flatMap((s) => s.inputs));
+  return own.flatMap((s) =>
+    s.outputs
+      .filter((o) => {
+        const base = `${s.name.split('-')[0]}.${o.name}`;
+        return o.grows || entry.evidence.includes(base) || read.has(`${s.name}.${o.name}`) || read.has(base);
+      })
+      .map((o) => `${s.name}.${o.name}`),
+  );
 }
 
 /** The node a token belongs to, if it may do this. */
@@ -186,6 +259,7 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
     result = parsed.data;
   }
   if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
+  await settleFetches(deps.db, now);
   return json({});
 }
 
@@ -224,13 +298,15 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     if ((await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options)) === 'lost') {
       throw new HttpError(409, 'lease_lost');
     }
+    await settleFetches(deps.db, now);
     return json({});
   }
 
   const parsed = z.object({ files: z.array(Upload).max(64) }).safeParse(body);
   if (!parsed.success) throw new HttpError(400, 'invalid_body');
   const { run, group } = await heldJob(deps.db, jobId, leaseNo.data, now);
-  const entry = planOf(run, await reportsOf(deps.db, run.id));
+  const reports = await reportsOf(deps.db, run.id);
+  const entry = planOf(run, reports);
   const keep = new Set(kept(entry, group));
   const uploads = parsed.data.files.map((file) => {
     let key: string;
@@ -239,9 +315,12 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
       key = `evidence/${jobId}/${leaseNo.data}/${file.step}.log`;
     } else {
       const [step, name] = file.ref.split('.');
-      const output = entry.steps.find((s) => s.name === step)?.outputs.find((o) => o.name === name);
-      if (!keep.has(file.ref) || !output || file.bytes > output.maxBytes) throw new HttpError(400, 'invalid_body');
-      key = outputKey(run.id, file.ref, file.sha256);
+      const planned = entry.steps.find((s) => s.name === step);
+      const output = planned?.outputs.find((o) => o.name === name);
+      const at = planned && outputKey(run, entry, planned, name, file.sha256, reports);
+      if (!keep.has(file.ref) || !output || !at || file.bytes > output.maxBytes)
+        throw new HttpError(400, 'invalid_body');
+      key = at;
     }
     const headers = uploadHeaders(file);
     return { url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers };

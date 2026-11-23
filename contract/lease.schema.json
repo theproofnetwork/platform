@@ -55,10 +55,6 @@
       "items": {
         "type": "object",
         "properties": {
-          "group": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,31}$"
-          },
           "image": {
             "type": "string",
             "maxLength": 300,
@@ -91,6 +87,14 @@
                   "maximum": 5000000000
                 },
                 "json": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "tree": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "grows": {
                   "default": false,
                   "type": "boolean"
                 }
@@ -133,6 +137,10 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,31}$"
           },
+          "group": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}(-(0|[1-9][0-9]{0,2}))?$"
+          },
           "name": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,31}(-(0|[1-9][0-9]{0,2}))?$"
@@ -141,8 +149,22 @@
             "maxItems": 1024,
             "type": "array",
             "items": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,31}(-(0|[1-9][0-9]{0,2}))?\\.[a-z][a-z0-9_]{0,31}$"
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,31}(-(0|[1-9][0-9]{0,2}))?\\.[a-z][a-z0-9_]{0,31}$"
+                },
+                "as": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,31}(-(0|[1-9][0-9]{0,2}))?\\.[a-z][a-z0-9_]{0,31}$"
+                }
+              },
+              "required": [
+                "from",
+                "as"
+              ],
+              "additionalProperties": false
             }
           },
           "item": {
@@ -155,20 +177,68 @@
               },
               "value": {
                 "$ref": "#/$defs/__schema0"
+              },
+              "key": {
+                "$ref": "#/$defs/__schema1"
+              },
+              "wants": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 400,
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.@+-]*(\\/[A-Za-z0-9_][A-Za-z0-9_.@+-]*)*$"
+                }
               }
             },
             "required": [
               "index",
-              "value"
+              "value",
+              "key",
+              "wants"
             ],
             "additionalProperties": false
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "url",
+                  "sha256",
+                  "bytes",
+                  "complete"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "group",
           "image",
           "command",
           "limits",
+          "group",
           "name",
           "inputs"
         ],
@@ -189,22 +259,42 @@
         "pattern": "^[a-z][a-z0-9_]{0,31}(-(0|[1-9][0-9]{0,2}))?\\.[a-z][a-z0-9_]{0,31}$"
       },
       "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string",
-            "format": "uri"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "tree": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "url",
+              "sha256",
+              "tree"
+            ],
+            "additionalProperties": false
           },
-          "sha256": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
+          {
+            "type": "object",
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/__schema2"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "url",
-          "sha256"
-        ],
-        "additionalProperties": false
+        ]
       }
     },
     "keep": {
@@ -256,6 +346,68 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/__schema0"
+          }
+        }
+      ]
+    },
+    "__schema1": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema1"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema1"
+          }
+        }
+      ]
+    },
+    "__schema2": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema2"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema2"
           }
         }
       ]

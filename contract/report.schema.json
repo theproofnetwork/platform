@@ -98,6 +98,15 @@
                 },
                 "value": {
                   "$ref": "#/$defs/__schema0"
+                },
+                "has": {
+                  "maxItems": 20000,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 400,
+                    "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.@+-]*(\\/[A-Za-z0-9_][A-Za-z0-9_.@+-]*)*$"
+                  }
                 }
               },
               "required": [

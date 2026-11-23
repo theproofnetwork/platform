@@ -55,8 +55,8 @@ struct Upload {
     headers: BTreeMap<String, String>,
 }
 
-/// No input is larger; a snapshot is at most 100 MB.
-const MAX_INPUT_BYTES: u64 = 1 << 30;
+/// No input is larger: the limit of one upload.
+const MAX_INPUT_BYTES: u64 = 5_000_000_000;
 
 impl Api {
     pub fn new(url: &str, token: &str, allow_http: bool) -> Result<Self> {
@@ -177,7 +177,7 @@ impl Api {
         // With its length in a header, ureq streams the file as it is.
         let code = req
             .config()
-            .timeout_global(Some(Duration::from_secs(600)))
+            .timeout_global(Some(Duration::from_secs(3600)))
             .build()
             .send(File::open(path)?)
             .map_err(|e| anyhow!("uploading {what} failed: {}", kind_of(&e)))?
@@ -194,7 +194,7 @@ impl Api {
             .agent
             .get(url)
             .config()
-            .timeout_global(Some(Duration::from_secs(600)))
+            .timeout_global(Some(Duration::from_secs(3600)))
             .build()
             .call()
             .map_err(|_| anyhow!("downloading an input failed"))?;

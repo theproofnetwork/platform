@@ -169,15 +169,47 @@ export const jobs = verify.table(
     createdAt: at('created_at').notNull(),
     startedAt: at('started_at'),
     endedAt: at('ended_at'),
+    /** The archive it adds to. One job at a time does that. */
+    archiveKey: text('archive_key'),
+    /** The archive it was leased with. */
+    archiveFrom: text('archive_from'),
   },
   (t) => [
     uniqueIndex('jobs_group_key').on(t.runId, t.group),
+    index('jobs_archive_idx').on(t.archiveKey, t.status),
     index('jobs_queue_idx').on(t.status, t.seq),
     check(
       'jobs_leased_is_paid',
       sql`${t.status} <> 'leased' or (${t.paidUntil} is not null and ${t.nodeId} is not null)`,
     ),
   ],
+);
+
+/** Outputs that are kept between runs and only grow (`compute/archive.ts`). */
+export const archives = verify.table('archives', {
+  key: text('key').primaryKey(),
+  sha256: text('sha256').notNull(),
+  bytes: bigint('bytes', { mode: 'bigint' }).notNull(),
+  /** The files known to be in it, of those that were wanted. */
+  has: jsonb('has').$type<string[]>().notNull(),
+  usedAt: at('used_at').notNull(),
+});
+
+/** The repositories a run waits for. */
+export const runFetches = verify.table(
+  'run_fetches',
+  {
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id),
+    /** The fetch's name in the manifest. */
+    step: text('step').notNull(),
+    index: integer('index').notNull(),
+    fetchId: uuid('fetch_id')
+      .notNull()
+      .references(() => fetches.id),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.step, t.index] }), index('run_fetches_fetch_idx').on(t.fetchId)],
 );
 
 /** What ended, for the web app to act on. Written with the job, in one transaction. */

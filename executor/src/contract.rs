@@ -20,10 +20,35 @@ pub struct Lease {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Input {
+    /// `tree`: a packed directory.
+    Stored {
+        url: String,
+        sha256: String,
+        tree: bool,
+    },
+    Value {
+        value: serde_json::Value,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Input {
+pub struct StepInput {
+    pub from: String,
+    /// Below `/in`.
+    pub r#as: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Archive {
     pub url: String,
     pub sha256: String,
+    pub bytes: u64,
+    /// Nothing is missing, so nothing is run.
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -35,7 +60,7 @@ pub struct Step {
     pub image: String,
     pub command: Vec<String>,
     #[serde(default)]
-    pub inputs: Vec<String>,
+    pub inputs: Vec<StepInput>,
     #[serde(default)]
     pub outputs: Vec<Output>,
     pub limits: Limits,
@@ -47,6 +72,8 @@ pub struct Step {
     pub reject_on_failure: Option<String>,
     /// The item of a fan-out.
     pub item: Option<serde_json::Value>,
+    /// Of a step that makes one, as it is so far.
+    pub archive: Option<Archive>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -57,6 +84,12 @@ pub struct Output {
     /// Reported with its value.
     #[serde(default)]
     pub json: bool,
+    /// A directory.
+    #[serde(default)]
+    pub tree: bool,
+    /// A directory that is kept and only gets more files.
+    #[serde(default)]
+    pub grows: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -135,6 +168,8 @@ pub struct MadeOutput {
     pub bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub value: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub has: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,11 +294,16 @@ impl Lease {
             "bad references"
         );
         for input in self.inputs.values() {
-            anyhow::ensure!(is_sha256(&input.sha256), "bad input hash");
+            if let Input::Stored { sha256, .. } = input {
+                anyhow::ensure!(is_sha256(sha256), "bad input hash");
+            }
         }
         for step in &self.steps {
             anyhow::ensure!(is_instance(&step.name) && step.name != "job", "bad step name");
-            anyhow::ensure!(step.inputs.iter().all(|i| is_ref(i)), "bad step input");
+            anyhow::ensure!(
+                step.inputs.iter().all(|i| is_ref(&i.from) && is_ref(&i.r#as)),
+                "bad step input"
+            );
             anyhow::ensure!(step.outputs.iter().all(|o| is_name(&o.name)), "bad step output");
             anyhow::ensure!(!step.command.is_empty(), "no command");
             crate::images::digest_of(&step.image)?;

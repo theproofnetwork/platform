@@ -90,6 +90,10 @@ const submit = (n = 1) =>
       module: 'Solution',
     },
   });
+const at = (input: Lease['inputs'][string]) => {
+  if (!('url' in input)) throw new Error('not in the store');
+  return input;
+};
 const leased = async () => Lease.parse(await (await post('/v1/lease', token)).json());
 const report = (status: 'accept' | 'reject' | 'decline', over: Partial<StepReport> = {}) => ({
   steps: [
@@ -114,7 +118,7 @@ describe('leasing', () => {
     expect(Object.keys(lease.inputs).sort()).toEqual(['job.challenge', 'job.submission']);
     expect(lease.keep).toEqual([]);
     expect(lease.resources).toEqual(FOUR);
-    expect(lease.inputs['job.challenge'].url).toContain(`/b/snapshots/${'c'.repeat(64)}.bundle?`);
+    expect(at(lease.inputs['job.challenge']).url).toContain(`/b/snapshots/${'c'.repeat(64)}.bundle?`);
     expect(lease.params).toMatchObject({ submission: { module: 'Solution' } });
     expect(JSON.stringify(lease)).not.toContain('SK');
     expect((await db.select().from(nodes))[0].lastSeenAt).not.toBeNull();
@@ -231,7 +235,7 @@ describe('a leased job', () => {
   it('refuses a body over the limit', async () => {
     await submit();
     const lease = await leased();
-    const body = { leaseNo: 1, pad: 'x'.repeat(1_000_001) };
+    const body = { leaseNo: 1, pad: 'x'.repeat(4_000_001) };
     expect((await post(`/v1/jobs/${lease.jobId}/report`, lease.token, body)).status).toBe(413);
   });
 
@@ -267,8 +271,8 @@ describe('two groups', () => {
     const second = await leased();
     expect(second.steps.map((s) => s.name)).toEqual(['judge']);
     expect(Object.keys(second.inputs).sort()).toEqual(['build.export', 'job.challenge']);
-    expect(second.inputs['build.export'].sha256).toBe(sha);
-    expect(new URL(second.inputs['build.export'].url).pathname).toBe(key);
+    expect(at(second.inputs['build.export']).sha256).toBe(sha);
+    expect(new URL(at(second.inputs['build.export']).url).pathname).toBe(key);
     // The first lease's token is no good any more, for anything.
     expect((await post(`/v1/jobs/${first.jobId}/uploads`, first.token, { leaseNo: 1, files })).status).toBe(409);
     await post(`/v1/jobs/${second.jobId}/report`, second.token, { leaseNo: 1, report: report('accept') });

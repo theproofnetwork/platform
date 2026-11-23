@@ -44,6 +44,15 @@ const Output = z.strictObject({
   maxBytes: z.number().int().min(1).max(5_000_000_000),
   /** JSON, reported with its value: what a fan-out reads. */
   json: z.boolean().default(false),
+  /** A directory. Only its regular files are kept. */
+  tree: z.boolean().default(false),
+  /**
+   * A directory that is kept between runs and only ever gets more files. Its
+   * step finds in it what earlier ones made of the same inputs: which archive
+   * that is, the platform derives from everything the step can read
+   * (`archive.ts`), so nothing that differs can share one.
+   */
+  grows: z.boolean().default(false),
 });
 
 const Step = z.strictObject({
@@ -67,24 +76,63 @@ const Step = z.strictObject({
   /**
    * Runs the step once for each item of a list an earlier step made, at most
    * `max` times. A step that reads `<this>.<output>` gets it from every item.
+   * `sources`: the fetch whose repositories the items may name.
    */
-  forEach: z.strictObject({ list: Ref, max: z.number().int().min(1).max(256) }).optional(),
+  forEach: z.strictObject({ list: Ref, max: z.number().int().min(1).max(256), sources: Name.optional() }).optional(),
 });
 export type Step = z.infer<typeof Step>;
 
+/** A relative path, below an archive. */
+const Path = z
+  .string()
+  .max(400)
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9_.@+-]*(\/[A-Za-z0-9_][A-Za-z0-9_.@+-]*)*$/);
+
 /**
  * What a fan-out runs over. It may come from a submission, so it is only
- * data: it picks no image, command or resources. `needs` are earlier items
- * whose outputs the item gets.
+ * data: it picks no image, command or resources.
  */
 export const Items = z.array(
-  z.strictObject({ needs: z.array(z.number().int().min(0)).max(256).default([]), value: z.json().default(null) }),
+  z.strictObject({
+    /** Earlier items whose outputs the item gets, as `/in/need-<position here>.<output>`. */
+    needs: z.array(z.number().int().min(0)).max(256).default([]),
+    /** A repository the fetch got, as `/in/source.bundle`. */
+    source: z.number().int().min(0).optional(),
+    value: z.json().default(null),
+    /** Part of what tells archives apart, for whatever else decides what a step makes. */
+    key: z.json().default(null),
+    /** Files the step's archive should have. When it has them all, the step doesn't run. */
+    wants: z.array(Path).max(20_000).default([]),
+  }),
 );
-export const MAX_JSON_BYTES = 256_000;
+export const MAX_JSON_BYTES = 1_000_000;
+
+/** What a fetch gets: public repositories, each at a commit. */
+export const Sources = z.array(
+  z.strictObject({
+    name: z.string().min(1).max(200),
+    url: z
+      .string()
+      .max(500)
+      .regex(/^https:\/\/[a-z0-9.-]+(:443)?\/[A-Za-z0-9._~%/-]+$/),
+    commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+  }),
+);
+
+/**
+ * Repositories a step asked for, copied by the platform before the steps that
+ * read them. `<fetch>.lock` says what they are, with the digest of each;
+ * `<fetch>.bundle` is all of them, as `/in/<fetch>-<index>.bundle`.
+ */
+const Fetch = z.strictObject({ name: Name, list: Ref, max: z.number().int().min(1).max(128) });
+export type Fetch = z.infer<typeof Fetch>;
 
 const Entrypoint = z.strictObject({
   inputs: z.array(Name).min(1).max(16),
   steps: z.array(Step).min(1).max(32),
+  fetches: z.array(Fetch).max(8).default([]),
+  /** Outputs that stay, as evidence of what was judged. */
+  evidence: z.array(Ref).max(16).default([]),
 });
 export type Entrypoint = z.infer<typeof Entrypoint>;
 
@@ -127,7 +175,18 @@ function checkEntrypoint(
   const fail = (message: string) => report(`entry point "${name}": ${message}`);
   const known = new Set(entry.inputs.map((i) => `job.${i}`));
   if (known.size !== entry.inputs.length) fail('two inputs have the same name');
-  const names = new Set<string>(['job']);
+  // What items read has names of its own.
+  const names = new Set<string>(['job', 'need', 'source']);
+  const addFetches = () => {
+    for (const f of entry.fetches) {
+      if (names.has(f.name) || !known.has(f.list)) continue;
+      const [from, output] = f.list.split('.');
+      const maker = entry.steps.find((s) => s.name === from);
+      if (!maker?.outputs.some((o) => o.name === output && o.json) || maker.forEach) continue;
+      names.add(f.name);
+      known.add(`${f.name}.lock`).add(`${f.name}.bundle`);
+    }
+  };
   for (const step of entry.steps) {
     if (names.has(step.name)) fail(`the step name "${step.name}" is taken`);
     names.add(step.name);
@@ -144,14 +203,33 @@ function checkEntrypoint(
       }
       if (maker?.forEach) fail(`step "${step.name}" goes over a list of a step that is itself a fan-out`);
       if (maker?.group === step.group) fail(`step "${step.name}" goes over a list of its own group`);
+      if (step.forEach.sources && !known.has(`${step.forEach.sources}.lock`)) {
+        fail(`step "${step.name}" takes sources from "${step.forEach.sources}", which isn't a fetch before it`);
+      }
     }
     for (const o of step.outputs) {
       if (o.json && o.maxBytes > MAX_JSON_BYTES) fail(`a JSON output is at most ${MAX_JSON_BYTES} bytes`);
+      if (Number(o.json) + Number(o.tree) + Number(o.grows) > 1) fail('an output is of one kind');
+      if (o.grows && step.outputs.length > 1) fail(`step "${step.name}" has another output beside its archive`);
+      if (o.grows && step.check) fail(`the check "${step.name}" can't have an archive`);
+    }
+    if (step.outputs.some((o) => o.grows) && entry.steps.some((s) => s !== step && s.group === step.group)) {
+      fail(`step "${step.name}" shares its group, and has an archive`);
     }
     const outputs = new Set(step.outputs.map((o) => o.name));
     if (outputs.size !== step.outputs.length) fail(`step "${step.name}" has two outputs of the same name`);
     if (step.check && step.rejectOnFailure) fail(`the check "${step.name}" rejects through its verdict only`);
     for (const o of outputs) known.add(`${step.name}.${o}`);
+    addFetches();
+  }
+  for (const f of entry.fetches) {
+    if (!known.has(`${f.name}.lock`)) fail(`the fetch "${f.name}" has no usable list, or a name that is taken`);
+  }
+  if (new Set(entry.fetches.map((f) => f.name)).size !== entry.fetches.length) fail('two fetches have the same name');
+  for (const ref of entry.evidence) {
+    const [from, output] = ref.split('.');
+    if (!entry.steps.find((s) => s.name === from)?.outputs.some((o) => o.name === output && !o.grows))
+      fail(`the evidence "${ref}" is no step's output`);
   }
   // Each item is leased on its own, so a fan-out has its group to itself.
   for (const step of entry.steps.filter((s) => s.forEach)) {
@@ -159,7 +237,7 @@ function checkEntrypoint(
       fail(`the fan-out "${step.name}" shares its group`);
   }
   // A group runs in one go, so groups can't wait for each other in a circle.
-  const waiting = new Set(entry.steps.map((s) => s.group));
+  const waiting = new Set([...entry.steps.map((s) => s.group), ...entry.fetches.map((f) => fetchGroup(f.name))]);
   for (let before = -1; before !== waiting.size;) {
     before = waiting.size;
     for (const g of waiting) if (![...upstream(entry, g)].some((u) => waiting.has(u))) waiting.delete(g);
@@ -167,26 +245,61 @@ function checkEntrypoint(
   if (waiting.size > 0) fail('groups wait for each other in a circle');
 }
 
+/** A fetch takes its turn like a group, under a name no group can have. */
+export function fetchGroup(name: string): string {
+  return `@${name}`;
+}
+
 /** The groups whose outputs a group reads. */
 export function upstream(
-  entry: { steps: Pick<Step, 'name' | 'group' | 'inputs' | 'forEach'>[] },
+  entry: {
+    steps: Pick<Step, 'name' | 'group' | 'inputs' | 'forEach'>[];
+    fetches?: Pick<Fetch, 'name' | 'list'>[];
+  },
   group: string,
 ): Set<string> {
   const groupOf = new Map(entry.steps.map((s) => [s.name, s.group]));
-  const all = entry.steps
-    .filter((s) => s.group === group)
-    .flatMap((s) => [...s.inputs, ...(s.forEach ? [s.forEach.list] : [])])
-    .flatMap((ref) => groupOf.get(ref.split('.')[0]) ?? []);
+  for (const f of entry.fetches ?? []) groupOf.set(f.name, fetchGroup(f.name));
+  const all = [
+    ...entry.steps
+      .filter((s) => s.group === group)
+      .flatMap((s) => [
+        ...s.inputs,
+        ...(s.forEach ? [s.forEach.list] : []),
+        ...(s.forEach?.sources ? [`${s.forEach.sources}.lock`] : []),
+      ]),
+    ...(entry.fetches ?? []).filter((f) => fetchGroup(f.name) === group).map((f) => f.list),
+  ].flatMap((ref) => groupOf.get(ref.split('.')[0]) ?? []);
   return new Set(all.filter((g) => g !== group));
 }
 
 /** A step as a node gets it. */
-const LeasedStep = Step.omit({ forEach: true, name: true, inputs: true }).extend({
+const LeasedStep = Step.omit({ forEach: true, name: true, group: true, inputs: true }).extend({
+  group: Instance,
   name: Instance,
-  inputs: z.array(InstanceRef).max(1024),
+  /** `as`: below `/in`. A tree is a directory there. */
+  inputs: z.array(z.strictObject({ from: InstanceRef, as: InstanceRef })).max(1024),
   /** The item of a fan-out, for `/in/item.json`. */
-  item: z.strictObject({ index: z.number().int().min(0), value: z.json() }).optional(),
+  item: z
+    .strictObject({ index: z.number().int().min(0), value: z.json(), key: z.json(), wants: z.array(Path) })
+    .optional(),
+  /** The archive as it is: null when there is none yet. `complete`: it has all the item wants, so nothing is run. */
+  archive: z
+    .strictObject({
+      url: z.url({ protocol: /^https$/ }),
+      sha256: Sha256,
+      bytes: z.number().int().min(0),
+      complete: z.boolean(),
+    })
+    .nullable()
+    .optional(),
 });
+
+/** Where an input comes from: the store, or here. */
+const LeasedInput = z.union([
+  z.strictObject({ url: z.url({ protocol: /^https$/ }), sha256: Sha256, tree: z.boolean() }),
+  z.strictObject({ value: z.json() }),
+]);
 
 /** What a node gets: the steps of one group. The token is for this lease only. */
 export const Lease = z.strictObject({
@@ -200,7 +313,7 @@ export const Lease = z.strictObject({
   /** What the steps read as `/in/job.json`. */
   params: z.record(z.string(), z.unknown()),
   /** What comes from outside the group. A step whose input isn't here or made here is left out. */
-  inputs: z.record(InstanceRef, z.strictObject({ url: z.url({ protocol: /^https$/ }), sha256: Sha256 })),
+  inputs: z.record(InstanceRef, LeasedInput),
   /** Outputs other groups need: uploaded before the report. */
   keep: z.array(InstanceRef).max(512),
 });
@@ -222,7 +335,16 @@ const StepReport = z.strictObject({
     z.strictObject({ kind: z.literal('sandbox_error'), message: z.string().max(2000) }),
   ]),
   outputs: z
-    .array(z.strictObject({ name: Name, sha256: Sha256, bytes: z.number().int().min(0), value: z.json().optional() }))
+    .array(
+      z.strictObject({
+        name: Name,
+        sha256: Sha256,
+        bytes: z.number().int().min(0),
+        value: z.json().optional(),
+        /** Which of the wanted files an archive has now. */
+        has: z.array(Path).max(20_000).optional(),
+      }),
+    )
     .max(16),
   /** A check's `verdict.json`, when it wrote a valid one. */
   verdict: CheckVerdict.optional(),

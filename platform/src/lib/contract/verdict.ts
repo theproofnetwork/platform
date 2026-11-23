@@ -27,6 +27,7 @@ export function decide(entry: Plan, reports: StepReport[]): Verdict {
       const reason = { memory: 'out_of_memory', time: 'timeout' }[r.end.limit as string] ?? `${r.end.limit}_limit`;
       return couldnt(reason, `Step "${step.name}" reached its ${r.end.limit} limit.`);
     }
+    if (step.fetch && r.verdict) return couldnt(r.verdict.reason, r.verdict.message);
     if (!endedWell(r)) return couldnt('verifier_error', `Step "${step.name}" failed.`);
     if (!step.check) continue;
     if (!r.verdict) return couldnt('verifier_error', `The check "${step.name}" gave no verdict.`);
@@ -134,7 +135,13 @@ function withinLimits(allowed: Step['outputs'], r: StepReport): boolean {
   return (
     names.size === r.outputs.length &&
     r.outputs.every((o) =>
-      allowed.some((a) => a.name === o.name && o.bytes <= a.maxBytes && a.json === (o.value !== undefined)),
+      allowed.some(
+        (a) =>
+          a.name === o.name &&
+          o.bytes <= a.maxBytes &&
+          a.json === (o.value !== undefined) &&
+          a.grows === (o.has !== undefined),
+      ),
     )
   );
 }

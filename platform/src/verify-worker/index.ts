@@ -2,7 +2,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from '@/db/schema';
 import { expireFetches } from '@/server/compute/fetches';
-import { expire } from '@/server/compute/queue';
+import { expire, settleFetches } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
 import { ec2 } from './aws';
@@ -117,6 +117,7 @@ const worker = {
     return withDb(env, ctx, async (db) => {
       await expire(db);
       await expireFetches(db);
+      await settleFetches(db);
       await scaleNodes(env, db);
     });
   },

@@ -23,7 +23,7 @@ const GRANTS: Record<'app' | 'verify', string[]> = {
   ],
   verify: [
     'grant usage on schema verify to verify',
-    'grant select, insert, update on verify.wallets, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.nodes, verify.cloud_spend to verify',
+    'grant select, insert, update on verify.wallets, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.nodes, verify.cloud_spend, verify.archives, verify.run_fetches to verify',
     'grant select, insert on verify.usage_entries, verify.outbox to verify',
     'grant usage on all sequences in schema verify to verify',
   ],
