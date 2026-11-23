@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "inputs": {
+      "minItems": 1,
+      "maxItems": 16,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+      }
+    },
+    "steps": {
+      "minItems": 1,
+      "maxItems": 32,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "image": {
+            "type": "string",
+            "maxLength": 300,
+            "pattern": "^[a-z0-9][a-z0-9._\\-/:]*@sha256:[0-9a-f]{64}$"
+          },
+          "command": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "inputs": {
+            "default": [],
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}\\.[a-z][a-z0-9_]{0,31}$"
+            }
+          },
+          "outputs": {
+            "default": [],
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                },
+                "maxBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10737418240
+                }
+              },
+              "required": [
+                "name",
+                "maxBytes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "cpus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "memoryMb": {
+                "type": "integer",
+                "minimum": 64,
+                "maximum": 1048576
+              },
+              "diskMb": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1048576
+              },
+              "pids": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32768
+              }
+            },
+            "required": [
+              "cpus",
+              "memoryMb",
+              "diskMb",
+              "pids"
+            ],
+            "additionalProperties": false
+          },
+          "check": {
+            "default": false,
+            "type": "boolean"
+          },
+          "rejectOnFailure": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "required": [
+          "name",
+          "image",
+          "command",
+          "limits"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "version",
+    "name",
+    "inputs",
+    "steps"
+  ],
+  "additionalProperties": false
+}
