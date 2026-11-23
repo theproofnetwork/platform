@@ -11,7 +11,15 @@
   "inputs": {
     "job.submission": {
       "url": "https://example.com/x",
-      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tree": false
+    },
+    "sources.lock": {
+      "value": [
+        {
+          "name": "a"
+        }
+      ]
     }
   },
   "resources": {
@@ -29,7 +37,10 @@
         "cp /in/job.submission /out/export"
       ],
       "inputs": [
-        "job.submission"
+        {
+          "from": "job.submission",
+          "as": "job.submission"
+        }
       ],
       "outputs": [
         {
@@ -53,7 +64,10 @@
         "echo '{\"status\":\"accept\",\"reason\":\"ok\"}' > /out/verdict.json"
       ],
       "inputs": [
-        "build.export"
+        {
+          "from": "build.export",
+          "as": "build.export"
+        }
       ],
       "outputs": [],
       "limits": {

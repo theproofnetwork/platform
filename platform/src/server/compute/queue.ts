@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import {
+  archives,
   cloudSpend,
   jobs,
   nodes,
@@ -11,10 +12,12 @@ import {
   type RunPayload,
   type RunResultRow,
 } from '@/db/verify-schema';
-import { atLeast, type Resources, type StepReport } from '@/lib/contract';
+import { atLeast, fetchGroup, type Resources, type StepReport } from '@/lib/contract';
 import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
+import { archiveKey, growArchive } from './archive';
+import { askAll, settled } from './sources';
 import { charge, priceOf, refund } from './wallet';
 
 /**
@@ -95,12 +98,26 @@ export async function startRun(tx: Executor, run: NewRun, now: Date = new Date()
     .returning();
   if (!made) return (await tx.select().from(runs).where(eq(runs.subject, subject)))[0];
   const first = plan(entry, []);
-  await queueGroups(tx, made, first, nextGroups(first, [], [], []), now);
+  await queueGroups(tx, made, first, [], nextGroups(first, [], [], []), now);
   return made;
 }
 
-async function queueGroups(tx: Executor, run: Run, entry: Plan, groups: string[], now: Date): Promise<void> {
+async function queueGroups(
+  tx: Executor,
+  run: Run,
+  entry: Plan,
+  reports: StepReport[],
+  groups: string[],
+  now: Date,
+): Promise<void> {
   for (const group of groups) {
+    const own = entry.steps.filter((s) => s.group === group);
+    if (own[0].fetch) {
+      await askAll(tx, run, own[0].fetch, reports, now);
+      await tx.insert(steps).values({ runId: run.id, name: own[0].name });
+      continue;
+    }
+    const growing = own.find((s) => s.outputs.some((o) => o.grows));
     const resources = run.payload.resources[baseGroup(group)];
     const [job] = await tx
       .insert(jobs)
@@ -110,10 +127,10 @@ async function queueGroups(tx: Executor, run: Run, entry: Plan, groups: string[]
         accountId: run.accountId,
         resources,
         pricePerHourMicro: pricePerHour(resources),
+        archiveKey: growing ? archiveKey(run, entry, growing, reports) : null,
         createdAt: now,
       })
       .returning({ id: jobs.id });
-    const own = entry.steps.filter((s) => s.group === group);
     await tx.insert(steps).values(own.map((s) => ({ runId: run.id, name: s.name, jobId: job.id })));
   }
 }
@@ -150,6 +167,8 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
             sql`(${jobs.resources}->>'cpus')::int <= ${nodes.cpus}`,
             sql`(${jobs.resources}->>'memoryMb')::int <= ${nodes.memoryMb}`,
             sql`(${jobs.resources}->>'diskMb')::int <= ${nodes.diskMb}`,
+            // One job at a time adds to an archive; the next one then has less to do.
+            sql`not exists (select 1 from ${jobs} other where other.archive_key = ${jobs.archiveKey} and other.status = 'leased')`,
           ),
         )
         .orderBy(asc(jobs.seq))
@@ -164,12 +183,26 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
               .where(and(eq(jobs.id, id), eq(jobs.status, 'queued')))
               .for('update')
           : [];
-        if (run && job) return take(tx, run, job, nodeId, now);
+        if (run && job && (await archiveFree(tx, job))) return take(tx, run, job, nodeId, now);
       }
       return null;
     });
     if (found !== 'next') return found;
   }
+}
+
+/** Asked again under a lock, as two nodes may look at once. */
+async function archiveFree(tx: Tx, job: Job): Promise<boolean> {
+  if (!job.archiveKey) return true;
+  const { rows } = await tx.execute(
+    sql`select pg_try_advisory_xact_lock(hashtextextended(${job.archiveKey}, 0)) as ok`,
+  );
+  if (!rows[0]?.ok) return false;
+  const held = await tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.archiveKey, job.archiveKey), eq(jobs.status, 'leased')));
+  return held.length === 0;
 }
 
 /** Charges the first slice and leases the job, or ends its run when the wallet is empty. */
@@ -180,10 +213,12 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
     return 'next' as const;
   }
   const paidUntil = new Date(now.getTime() + SLICE_MS);
+  const [archive] = job.archiveKey ? await tx.select().from(archives).where(eq(archives.key, job.archiveKey)) : [];
   const [leased] = await tx
     .update(jobs)
     .set({
       status: 'leased',
+      archiveFrom: archive?.sha256 ?? null,
       nodeId,
       startedAt: now,
       leaseNo: job.leaseNo + 1,
@@ -261,32 +296,77 @@ export async function report(
     await giveBack(tx, job, unusedWorth(job, now), now);
     await tx.update(jobs).set({ status: 'done', endedAt: now, paidUntil: null }).where(eq(jobs.id, job.id));
     for (const r of reports) {
+      const grown = r.outputs.find((o) => o.has);
+      if (grown && job.archiveKey) await growArchive(tx, job.archiveKey, job.archiveFrom, grown, now);
+      // What an archive has is kept with the archive.
+      const kept = { ...r, outputs: r.outputs.map((o) => (o.has ? { ...o, has: [] } : o)) };
       await tx
         .update(steps)
-        .set({ report: r })
+        .set({ report: kept })
         .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
     }
-    const all = [...earlier, ...reports];
-    const after = planOf(run, all);
-    const rejected = rejection(after, all);
-    if (rejected) {
-      await finish(tx, run, { outcome: 'ran', ...rejected }, now);
-      return 'done';
-    }
-    const made = await tx.select({ group: jobs.group, status: jobs.status }).from(jobs).where(eq(jobs.runId, run.id));
-    const over = made.filter((j) => j.status === 'done').map((j) => j.group);
-    const next = nextGroups(
-      after,
-      all,
-      over,
-      made.map((j) => j.group),
-    );
-    await queueGroups(tx, run, after, next, now);
-    if (next.length === 0 && over.length === made.length) {
-      await finish(tx, run, { outcome: 'ran', ...decide(after, all) }, now);
-    }
+    await advance(tx, run, [...earlier, ...reports], now);
     return 'done';
   });
+}
+
+/** Starts what can start now, or ends the run. */
+async function advance(tx: Tx, run: Run, all: StepReport[], now: Date): Promise<void> {
+  const after = planOf(run, all);
+  const rejected = rejection(after, all);
+  if (rejected) return finish(tx, run, { outcome: 'ran', ...rejected }, now);
+  const made = await tx.select({ group: jobs.group, status: jobs.status }).from(jobs).where(eq(jobs.runId, run.id));
+  const asked = await tx
+    .select({ name: steps.name, report: steps.report })
+    .from(steps)
+    .where(and(eq(steps.runId, run.id), isNull(steps.jobId)));
+  const fetched = after.fetches
+    .map((f) => ({ group: fetchGroup(f.name), row: asked.find((a) => a.name === f.name) }))
+    .filter((f) => f.row);
+  const begun = [...made.map((j) => j.group), ...fetched.map((f) => f.group)];
+  const over = [
+    ...made.filter((j) => j.status === 'done').map((j) => j.group),
+    ...fetched.filter((f) => f.row?.report).map((f) => f.group),
+  ];
+  const next = nextGroups(after, all, over, begun);
+  await queueGroups(tx, run, after, all, next, now);
+  if (next.length === 0 && over.length === begun.length) {
+    await finish(tx, run, { outcome: 'ran', ...decide(after, all) }, now);
+  }
+}
+
+/** Goes on with the runs whose repositories are all there. Safe to repeat. Returns how many. */
+export async function settleFetches(database: Db, now: Date = new Date()): Promise<number> {
+  const waiting = await database
+    .select({ runId: steps.runId, name: steps.name })
+    .from(steps)
+    .innerJoin(runs, eq(runs.id, steps.runId))
+    .where(and(isNull(steps.jobId), isNull(steps.report), eq(runs.status, 'running')));
+  let count = 0;
+  for (const { runId, name } of waiting) {
+    const done = await database.transaction(async (tx) => {
+      const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update');
+      if (run?.status !== 'running') return false;
+      const [row] = await tx
+        .select()
+        .from(steps)
+        .where(and(eq(steps.runId, runId), eq(steps.name, name)));
+      if (!row || row.report) return false;
+      const earlier = await reportsOf(tx, runId);
+      const reports = await settled(tx, run, name, earlier);
+      if (!reports) return false;
+      for (const r of reports) {
+        await tx
+          .insert(steps)
+          .values({ runId, name: r.step, report: r })
+          .onConflictDoUpdate({ target: [steps.runId, steps.name], set: { report: r } });
+      }
+      await advance(tx, run, [...earlier, ...reports], now);
+      return true;
+    });
+    if (done) count++;
+  }
+  return count;
 }
 
 /** The node couldn't run the job: tried again, and free the first time. */

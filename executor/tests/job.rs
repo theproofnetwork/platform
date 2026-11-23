@@ -1,6 +1,6 @@
 //! A job against a Worker that misbehaves, with a sandbox that only records.
 use executor::api::Api;
-use executor::contract::{End, Lease};
+use executor::contract::{Archive, End, Input, Lease, StepInput};
 use executor::files::sha256_hex;
 use executor::images::Images;
 use executor::job::Runner;
@@ -51,11 +51,16 @@ fn worker(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, C
             seen.lock()
                 .unwrap()
                 .push((path, String::from_utf8_lossy(&data[body_at..]).into()));
+            let body = match body.strip_prefix("file:") {
+                Some(path) => fs::read(path).unwrap(),
+                None => body.into_bytes(),
+            };
             let _ = write!(
                 stream,
-                "HTTP/1.1 {code} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {code} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                 body.len()
             );
+            let _ = stream.write_all(&body);
         }
     });
     (url, calls)
@@ -76,11 +81,26 @@ impl Sandbox for Fake {
         *self.saw.lock().unwrap() = run
             .inputs
             .iter()
-            .map(|(n, p)| (n.clone(), fs::read_to_string(p).unwrap()))
+            .map(|(n, p)| {
+                // Of a directory, its files.
+                let list = || {
+                    fs::read_dir(p)
+                        .unwrap()
+                        .map(|e| e.unwrap().file_name().into_string().unwrap())
+                };
+                let text = if p.is_dir() {
+                    list().collect::<Vec<_>>().join(" ")
+                } else {
+                    fs::read_to_string(p).unwrap()
+                };
+                (n.clone(), text)
+            })
             .collect();
         fs::write(&run.log, "log").unwrap();
         if let Some((name, text)) = self.write {
-            fs::write(run.out.join(name), text).unwrap();
+            let to = run.out.join(name);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::write(to, text).unwrap();
         }
         let started = Instant::now();
         while self.ends.is_none() {
@@ -117,9 +137,14 @@ fn run_beating(
     let dir = tempfile::tempdir().unwrap();
     let mut lease: Lease = serde_json::from_str(include_str!("../../contract/examples/lease.json")).unwrap();
     lease.paid_for_ms = paid_ms;
-    let input = lease.inputs.get_mut("job.submission").unwrap();
-    input.url = format!("{url}/input");
-    input.sha256 = sha256_hex(b"data");
+    lease.inputs.insert(
+        "job.submission".into(),
+        Input::Stored {
+            url: format!("{url}/input"),
+            sha256: sha256_hex(b"data"),
+            tree: false,
+        },
+    );
     change(&mut lease);
     let digest = executor::images::digest_of(&lease.steps[0].image).unwrap();
     fs::create_dir_all(dir.path().join("images").join(digest)).unwrap();
@@ -149,6 +174,17 @@ fn normal(path: &str) -> (u16, String) {
             r#"{"uploads":[{"url":"{url}/put","headers":{"content-length":"3"}}]}"#.into(),
         ),
         _ => (200, "{}".into()),
+    }
+}
+
+/// The same, with this many uploads, whatever their length.
+fn normal_for(uploads: usize) -> impl Fn(&str) -> (u16, String) {
+    move |p| {
+        if p.ends_with("/uploads") {
+            let list = vec![r#"{"url":"{url}/put","headers":{}}"#; uploads].join(",");
+            return (200, format!(r#"{{"uploads":[{list}]}}"#));
+        }
+        normal(p)
     }
 }
 
@@ -397,5 +433,196 @@ fn no_output_name_meets_the_nodes_own_files() {
         })
         .unwrap();
         assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (1, 0), "{name}");
+    }
+}
+
+/// A lease of one step that makes an archive.
+fn growing(l: &mut Lease) {
+    l.steps.truncate(1);
+    l.steps[0].outputs[0].grows = true;
+    l.steps[0].outputs[0].max_bytes = 10_000;
+    l.steps[0].item = Some(serde_json::json!({ "wants": ["new", "old", "none"] }));
+}
+
+fn reported(calls: &Calls) -> serde_json::Value {
+    let calls = calls.lock().unwrap();
+    let body = &calls.iter().find(|(p, _)| p.ends_with("/report")).unwrap().1;
+    serde_json::from_str::<serde_json::Value>(body).unwrap()["report"]["steps"][0].clone()
+}
+
+/// `old` in an archive, and where to get it.
+fn stored() -> (tempfile::TempDir, Archive) {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir(d.path().join("a")).unwrap();
+    fs::write(d.path().join("a/old"), "old").unwrap();
+    let digest = executor::trees::pack(&d.path().join("a"), &d.path().join("packed")).unwrap();
+    let archive = Archive {
+        url: String::new(),
+        sha256: digest.sha256,
+        bytes: digest.bytes,
+        complete: false,
+    };
+    (d, archive)
+}
+
+#[test]
+fn adds_to_an_archive_and_says_what_it_has() {
+    let (d, archive) = stored();
+    let packed = format!("file:{}", d.path().join("packed").display());
+    let (url, calls) = worker(move |p| {
+        if p == "/archive" {
+            (200, packed.clone())
+        } else {
+            normal_for(2)(p)
+        }
+    });
+    let sandbox = Fake {
+        write: Some(("export/new", "new")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    run(&url, &sandbox, 60_000, |l| {
+        growing(l);
+        l.steps[0].archive = Some(Archive {
+            url: format!("{url}/archive"),
+            ..archive.clone()
+        });
+    })
+    .unwrap();
+    let saw = sandbox.saw.lock().unwrap();
+    assert!(saw.iter().all(|(n, _)| n != "job.json"), "{saw:?}");
+    let report = reported(&calls);
+    assert_eq!(report["outputs"][0]["has"], serde_json::json!(["new", "old"]));
+    assert_ne!(report["outputs"][0]["sha256"], archive.sha256.as_str());
+    assert_eq!(called(&calls, "/put"), 2);
+}
+
+#[test]
+fn stores_an_archive_only_when_it_grew() {
+    let (d, archive) = stored();
+    let packed = format!("file:{}", d.path().join("packed").display());
+    let (url, calls) = worker(move |p| {
+        if p == "/archive" {
+            (200, packed.clone())
+        } else {
+            normal(p)
+        }
+    });
+    // Changes what is there, which counts for nothing.
+    let sandbox = Fake {
+        write: Some(("export/old", "evil")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    run(&url, &sandbox, 60_000, |l| {
+        growing(l);
+        l.steps[0].archive = Some(Archive {
+            url: format!("{url}/archive"),
+            ..archive.clone()
+        });
+    })
+    .unwrap();
+    assert_eq!(reported(&calls)["outputs"][0]["sha256"], archive.sha256.as_str());
+    let calls = calls.lock().unwrap();
+    let asked = &calls.iter().find(|(p, _)| p.ends_with("/uploads")).unwrap().1;
+    assert!(!asked.contains("output"), "{asked}");
+}
+
+#[test]
+fn runs_nothing_when_an_archive_has_everything() {
+    let (_d, archive) = stored();
+    let (url, calls) = worker(normal);
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    run(&url, &sandbox, 60_000, |l| {
+        growing(l);
+        l.steps[0].archive = Some(Archive {
+            complete: true,
+            ..archive.clone()
+        });
+    })
+    .unwrap();
+    assert!(sandbox.ran.lock().unwrap().is_empty());
+    assert_eq!(reported(&calls)["outputs"][0]["sha256"], archive.sha256.as_str());
+    assert_eq!(called(&calls, "/uploads"), 0);
+}
+
+#[test]
+fn refuses_an_archive_that_is_too_large_or_not_the_one() {
+    let (url, calls) = worker(normal);
+    let sandbox = Fake {
+        write: Some(("export/new", "too large")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    run(&url, &sandbox, 60_000, |l| {
+        growing(l);
+        l.steps[0].outputs[0].max_bytes = 5;
+    })
+    .unwrap();
+    let report = reported(&calls);
+    assert_eq!(report["end"]["limit"], "output");
+    assert_eq!(report["outputs"], serde_json::json!([]));
+
+    let (_d, archive) = stored();
+    let (url, calls) = worker(|p| {
+        if p == "/archive" {
+            (200, "other".into())
+        } else {
+            normal(p)
+        }
+    });
+    run(&url, &sandbox, 60_000, |l| {
+        growing(l);
+        l.steps[0].archive = Some(Archive {
+            url: format!("{url}/archive"),
+            ..archive.clone()
+        });
+    })
+    .unwrap();
+    assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
+}
+
+#[test]
+fn hands_directories_and_values_to_a_step() {
+    let (d, archive) = stored();
+    let packed = format!("file:{}", d.path().join("packed").display());
+    let (url, _) = worker(move |p| {
+        if p == "/archive" {
+            (200, packed.clone())
+        } else {
+            normal_for(3)(p)
+        }
+    });
+    let sandbox = Fake {
+        write: Some(("export/new", "new")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    run(&url, &sandbox, 60_000, |l| {
+        l.steps.truncate(1);
+        l.steps[0].outputs[0].tree = true;
+        l.steps[0].outputs[0].max_bytes = 10_000;
+        let input = |from: &str, name: &str| StepInput {
+            from: from.into(),
+            r#as: name.into(),
+        };
+        l.steps[0].inputs = vec![input("dep-1.lib", "need-0.lib"), input("src.lock", "src.lock")];
+        l.inputs.insert(
+            "dep-1.lib".into(),
+            Input::Stored {
+                url: format!("{url}/archive"),
+                sha256: archive.sha256.clone(),
+                tree: true,
+            },
+        );
+        let value = serde_json::json!([1]);
+        l.inputs.insert("src.lock".into(), Input::Value { value });
+        // The same group reads what this step made.
+        let mut next = l.steps[0].clone();
+        next.name = "next".into();
+        next.inputs.push(input("build.export", "build.export"));
+        next.outputs.clear();
+        l.steps.push(next);
+    })
+    .unwrap();
+    let saw = sandbox.saw.lock().unwrap();
+    for expected in [("need-0.lib", "old"), ("src.lock", "[1]"), ("build.export", "new")] {
+        assert!(saw.iter().any(|(n, t)| (n.as_str(), t.as_str()) == expected), "{saw:?}");
     }
 }

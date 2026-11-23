@@ -10,3 +10,4 @@ pub mod net;
 pub mod runsc;
 pub mod sandbox;
 pub mod selftest;
+pub mod trees;

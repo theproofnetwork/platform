@@ -50,7 +50,7 @@ const manifest = Manifest.parse({
           group: 'part',
           image: IMAGE,
           // Each part holds its item, after the parts it needs.
-          command: sh('cat /in/part-*.out /in/item.json > /out/out 2>/dev/null; true'),
+          command: sh('cat /in/need-*.out /in/item.json > /out/out 2>/dev/null; true'),
           outputs: [{ name: 'out', maxBytes: 1000 }],
           forEach: { list: 'list.items', max: 5 },
           limits,

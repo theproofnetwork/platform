@@ -23,6 +23,9 @@ pub struct Runsc {
     pub work: PathBuf,
 }
 
+/// Who a step runs as.
+pub const USER: u32 = 65534;
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 /// gVisor's own threads, on top of the step's processes.
 const OWN_TASKS: u64 = 300;
@@ -94,7 +97,7 @@ impl Runsc {
         let none: [&str; 0] = [];
         // Without root (development), the sandbox can only make files as its own uid 0,
         // which is this user on the host. It has no capabilities either way.
-        let user = if Self::rootless() { 0 } else { 65534 };
+        let user = if Self::rootless() { 0 } else { USER };
         json!({
             "ociVersion": "1.0.2",
             "hostname": "sandbox",
@@ -126,7 +129,8 @@ impl Runsc {
         // a step that can't read its input fails, and that may count against a submission.
         fs::set_permissions(&run.out, fs::Permissions::from_mode(0o777))?;
         for input in run.inputs.iter().map(|(_, path)| path).chain(&run.hosts) {
-            fs::set_permissions(input, fs::Permissions::from_mode(0o444))?;
+            let mode = if input.is_dir() { 0o755 } else { 0o444 };
+            fs::set_permissions(input, fs::Permissions::from_mode(mode))?;
         }
         let facts = bundle.join("facts");
         // gVisor writes it once the sandbox exists.

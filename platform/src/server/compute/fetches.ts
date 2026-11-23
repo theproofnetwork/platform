@@ -2,7 +2,7 @@ import { and, asc, count, eq, gt, inArray, lte } from 'drizzle-orm';
 import { fetches, type FetchResult } from '@/db/verify-schema';
 import type { FetchReport } from '@/lib/contract';
 import type { GitRef } from '@/lib/locators';
-import type { Db } from '../ledger';
+import type { Db, Executor } from '../ledger';
 
 /**
  * Copying repositories into the snapshot store, done by nodes that have a
@@ -22,7 +22,7 @@ export type Asked = { state: 'waiting' } | { state: 'ended'; result: FetchResult
 
 /** Asks for a repository, or how it went. Safe to repeat. */
 export async function askForFetch(
-  database: Db,
+  database: Executor,
   ref: GitRef,
   keepFile: string,
   accountId: string | null,
@@ -54,6 +54,16 @@ export async function askForFetch(
     .values({ accountId, repoUrl: ref.repoUrl, commit: ref.commit, keepFile, createdAt: now })
     .onConflictDoNothing();
   return { state: 'waiting' };
+}
+
+/** Asks for a repository for a run. Its id, to look it up by. */
+export async function wantFetch(tx: Executor, ref: GitRef, now: Date): Promise<string> {
+  await askForFetch(tx, ref, '', null, now);
+  const [row] = await tx
+    .select({ id: fetches.id })
+    .from(fetches)
+    .where(and(eq(fetches.repoUrl, ref.repoUrl), eq(fetches.commit, ref.commit), eq(fetches.keepFile, '')));
+  return row.id;
 }
 
 /** The oldest waiting fetch, leased. */
