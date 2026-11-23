@@ -1,0 +1,97 @@
+# Backend redesign: design and work plan (issue #8)
+
+Maintained by the AI. **In progress (2026-11-23). Answers so far are in [Decisions](#decisions-2026-11-23); where they differ from the text above them, they win.** Spec changes it needs: [spec-questions.md](spec-questions.md#backend-redesign-2026-11-23).
+
+## Scope
+Issue #8: move the platform to Cloudflare, one Postgres, and a provider-agnostic node pool with gVisor. The Lean dependency pipeline (dependency cache, any Mathlib) is a later issue; this work must not block it.
+
+## Components
+
+| Component | Runs on | Task | Can reach |
+|---|---|---|---|
+| Web app Worker | Cloudflare | pages, `/api/v1`, trading engine; cron: outbox, due markets, mail, pruning | Postgres role `app`, R2 evidence (read), verification Worker (service binding) |
+| Verification Worker | Cloudflare | queue, leases, metering, verdict rules; cron: lease expiry, autoscaler | Postgres role `verify`, R2, provider APIs |
+| Fetcher | proposed: Cloudflare Container | copies a repository at a commit into R2 as a git bundle; runs no repository code | github.com, R2 |
+| Executor (Rust) | pool node | leases a job, runs its steps in `runsc`, uploads results | verification Worker, R2 through presigned URLs, GHCR. No inbound port, no database, no cloud credentials |
+| Postgres | one server | schemas `app` and `verify` | |
+| R2 | Cloudflare | `snapshots/` and `evidence/`, both under a bucket lock | |
+
+## Flow
+1. The web app accepts a submission: it stores the row with its timestamp, reserves the most the run can cost from the submitter's quota, and writes a queue row in the same transaction. No quota left: the submission is refused.
+2. The fetcher snapshots the repository. A repository that can't be copied ends the submission with a reason and releases the reservation.
+3. An executor polls `POST /lease`. The Worker claims the oldest job that fits the node (`FOR UPDATE SKIP LOCKED`) and returns the job, presigned inputs and a lease token.
+4. The executor heartbeats and runs each step in a fresh sandbox. A heartbeat answers `stop` when the job is cancelled or its budget is spent.
+5. The executor uploads evidence and reports the step results with the lease token. The Worker checks hashes and sizes and computes the verdict itself; the executor doesn't.
+6. The verdict, its cost and an outbox row commit in one transaction. The web app reads the outbox and calls `engine.ts`, so role `verify` has no write access to markets or the ledger. A service-binding call triggers this at once; cron is the fallback.
+
+**Run once:** a finished run is final. Only failures on our side (expired lease, lost node) are retried, at most 3 times, then the submission stalls and raises an alarm.
+**Fencing:** each lease has an increasing number. A report from an older lease is refused, so a late node can't overwrite a newer result.
+
+## Isolation
+- One `runsc` sandbox per step: no network, read-only image and inputs, a size-limited writable output, CPU, memory, pid and time limits. No bubblewrap, Landlock or Docker.
+- The Lean verifier's steps: unpack, build and export the challenge, build and export the submission, comparator, then one per kernel. No submitted code runs in the checking steps.
+- The sandbox sits behind a Rust trait (`Sandbox`: `runsc`, a fake for tests, microVMs later), as F-003 asks.
+- **Consequence to accept:** nodes are shared and a verifier runs once. Someone who escapes gVisor controls that node and can forge results of the jobs it leases, until it is recycled. The limits on this are short-lived, per-job lease tokens, no stored credentials on nodes, and regular replacement of nodes.
+
+## Contract
+A verifier is a manifest, pinned by hash, naming its image digests and an ordered list of steps with inputs, outputs and limits. No expressions and no `for_each` yet; the Lean pipeline issue adds that. The manifest, lease API and result have JSON Schemas generated from one source and checked on both sides.
+
+## Metering
+An append-only `verify` usage ledger per account: grant, reservation, charge, release. Cost = node price × resources reserved × seconds. Top-up and pay-as-you-go are two policies on that ledger. No payments in this issue. It never touches the play-money ledger.
+
+## Modules and subtasks
+
+| Module | Subtasks | Needs |
+|---|---|---|
+| **M0 Risk spikes** | app on Workers against Hyperdrive (row locks, sign-in CPU); `runsc` with real Mathlib: time, memory, parallel `lean` | access |
+| **M1 Database** | schemas and roles; queue, leases, outbox, usage ledger; migrations; per-request connections; tests that role `verify` can't touch markets | |
+| **M2 Storage** | R2 store behind the existing store interface; presigned URLs; bucket lock; evidence moves out of Postgres | |
+| **M3 Fetcher** | port `snapshots/git.ts`; asynchronous snapshot states in API and UI | M1, M2 |
+| **M4 Contract** | manifest, lease and result schemas; TypeScript and Rust types; contract tests | |
+| **M5 Verification Worker** | lease, heartbeat and report routes; verdict rules; retries; quota; alarms; cron | M1, M2, M4 |
+| **M6 Executor** | lease loop; `Sandbox` trait with `runsc` and fake; image cache; evidence upload; hostile-verifier tests; node installer | M4 |
+| **M7 Lean verifier** | split `verifier.sh` into steps; remove the jails; port the attack suite; comparator without kernels | M4, M6 |
+| **M8 Web app on Workers** | vinext; replace process-bound code (file reads, child processes, runtime code generation, pools); cron handlers | M1 |
+| **M9 Pool** | node image; OpenTofu for baseline nodes; autoscaler with an AWS provider | M5, M6 |
+| **M10 CI and previews** | Workers Builds, preview environments, staging deploy, end-to-end smoke test | M5, M8 |
+| **M11 Cutover** | delete the Rust API, SQLite, AWS adapter, compose and Traefik files; update notes, seed and diagrams | all |
+
+**Order:** M0; then M1, M2 and M4; then M5, M6 and M8 side by side; then M3 and M7; then M9, M10 and M11. First milestone: the fake verifier end to end on a Cloudflare dev instance with one node.
+
+## Recorded choices this replaces (needs the humans' OK)
+Runner as a separate service with SQLite and its own HTTP API; one EC2 VM per run; the two-run rule; snapshots on S3 with Object Lock; Postgres in compose; Traefik; one long-running verification worker. Kept: Next.js, Drizzle, `pg`, Better Auth, Rust on the nodes, OpenTofu, GHCR.
+
+## Checked facts (2026-11-23)
+- Workers: 64 MiB bundle and 128 MB memory on all plans; CPU per request 10 ms on Free, up to 5 min on Paid. Free is too little for server-rendered pages and password hashing.
+- A Worker can't run the `git` child processes the snapshots use.
+- Cloudflare's docs now recommend vinext over OpenNext for new Next.js apps. Issue #8 says OpenNext.
+- R2 bucket locks allow indefinite retention per prefix.
+- The Cloudflare MCP sees two accounts. R2 calls return 403 in both; Hyperdrive calls work in Yannick's and return 403 in Ben's.
+
+## Decisions (2026-11-23)
+- **M7 (Lean verifier) is out of scope,** and so is who fetches repositories (M3); both go to the coming Lean verifier issue. Milestones end with the fake verifier. Until then, the snapshot code stays behind its interface.
+- **Cloudflare:** Yannick's account (proofexchange.org). Workers Paid only if a measurement on Free shows it's needed.
+- **Postgres:** the teammate's VPS is production.
+- **Cutover:** start fresh, delete the old stack, close #9 (confirmed).
+- **Tests** aren't named after criteria, and cover more than the criteria. (`AGENTS.md` still says otherwise; it is read-only for the AI.)
+- **Framework: vinext** (Yannick's preference, Cloudflare's recommendation), instead of issue #8's OpenNext. Probe on 2026-11-23 with vinext 1.4.6, a throwaway copy, `vite preview` (local Workers runtime) and a real Postgres, without Hyperdrive:
+  - `vinext check`: 15 of 15 supported. Pages, API, 404, redirects, KaTeX, database reads and password sign-in work.
+  - Must change in our code: remove `output: 'standalone'`; no random bytes at module scope (`better-auth.ts`); no file read for the domain list; a database pool and auth instance per request (the global pool failed with "canceled this request"; `cacheForRequest` from `vinext/cache` fixed it); precompiled ajv validators; `version.ts` start time (reads 1970).
+  - Not tested: browser behaviour (hydration, navigation), trades, `vinext` dev server (issue #2813 reports Better Auth hangs there, workaround known), Hyperdrive, CPU on the real platform.
+  - Deploy with `vinext-cloudflare deploy` (gradual rollout), not a plain deploy (vinext issue #3623: empty 503s during rollouts).
+  - Pin versions: the generated setup uses `@cloudflare/vite-plugin` 2.0 release candidate and Vite 8. Fallback is OpenNext; keep vinext-only imports in one module so that stays cheap.
+- **Quota instead of a time limit (Yannick):** no full reservation and no job time limit; a job runs until the submitter's quota is spent. Replaces Flow step 1's reservation and the sandbox time limit.
+  - A node prepays short slices: 2 minutes at a time, renewed every minute. The lease is valid until `paid_until`, and the node kills the job at that moment even without contact to the Worker. Unused time is refunded, so a wallet never goes negative, also with several jobs at once.
+  - Starting needs one slice. Out of quota: `couldnt_finish` / `quota_exhausted`, the time used stays charged. Failures on our side are refunded in full.
+  - Pay-as-you-go always has a credit limit, since nothing else stops a hanging job. The platform cap blocks new jobs, not running ones.
+  - A node's maximum age only stops it from leasing new jobs.
+- **Environments:** two Postgres instances (prod, dev). Cloudflare Previews share whatever Hyperdrive config they name, don't run cron, and their service bindings call the bound Worker's *production* deployment. So dev gets its own pair of Workers, and previews hang off the dev pair, never off prod. A branch with a migration gets its own database on the dev instance and its own Hyperdrive config.
+- **Database route:** Tunnel and Workers VPC (beta, free on all plans), TLS with `verify_full`; Hyperdrive query caching off.
+
+- **Confirmed:** scale to zero on AWS; $1.00 free per account and month, $80 monthly platform cap; no production merge before the Lean verifier issue is done.
+
+- **AWS access** comes from the same teammate as the VPS (paid plan, limited credentials; needed for M9).
+- **Workers Paid is needed:** measured CPU without any database work is a median of 11 ms, p99 177 ms; Free allows 10 ms.
+
+## Open questions
+None for the humans right now.
