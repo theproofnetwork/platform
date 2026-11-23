@@ -233,6 +233,38 @@ export type StepReport = z.infer<typeof StepReport>;
 export const Report = z.strictObject({ steps: z.array(StepReport).max(32) });
 export type Report = z.infer<typeof Report>;
 
+/** What a fetch node gets. */
+export const FetchLease = z.strictObject({
+  fetchId: z.uuid(),
+  leaseNo: z.number().int().min(1),
+  token: z.string().min(32).max(200),
+  leasedForMs: z.number().int().min(0),
+  repoUrl: z
+    .string()
+    .max(500)
+    .regex(/^https:\/\/[a-z0-9.-]+(:443)?\/[A-Za-z0-9._~%/-]+$/),
+  commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+  keepFile: z.string().max(500).optional(),
+});
+export type FetchLease = z.infer<typeof FetchLease>;
+
+/** What a fetch node reports. A bundle must be uploaded before. */
+export const FetchReport = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('fetched'),
+    /** The commit's tree digest (`verifiers/lean/scripts/tree-digest.sh`). */
+    sha256: Sha256,
+    bundleSha256: Sha256,
+    bytes: z.number().int().min(1).max(100_000_000),
+    keptFile: z.string().max(600_000).nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal('refused'),
+    error: z.enum(['repository_unreachable', 'commit_not_found', 'submodules_not_supported', 'repository_too_large']),
+  }),
+]);
+export type FetchReport = z.infer<typeof FetchReport>;
+
 /** What a node may upload: one file, of exactly these bytes. */
 export const Upload = z.discriminatedUnion('kind', [
   z.strictObject({

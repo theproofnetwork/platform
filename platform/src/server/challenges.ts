@@ -82,7 +82,7 @@ export async function createChallenge(
   const found = await existing();
   if (found) return { challenge: found, created: false };
 
-  const taken = await snapshot(git, modulePath(module));
+  const taken = await snapshot(git, modulePath(module), input.createdBy);
   try {
     const challenge = await withFreeSlug(
       input.slug ?? slugify(input.title, 'challenge'),

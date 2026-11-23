@@ -4,7 +4,7 @@ import type { RunPayload } from '@/db/verify-schema';
 import { VERIFY, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
 import type { Db, Executor } from '../ledger';
-import { snapshotKey } from '../snapshots/store';
+import { snapshotKey } from '../snapshots/key';
 import { firstSlice, startRun } from './queue';
 import { available, lockWallet } from './wallet';
 

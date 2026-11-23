@@ -1,0 +1,138 @@
+import { and, asc, count, eq, gt, inArray, lte } from 'drizzle-orm';
+import { fetches, type FetchResult } from '@/db/verify-schema';
+import type { FetchReport } from '@/lib/contract';
+import type { GitRef } from '@/lib/locators';
+import type { Db } from '../ledger';
+
+/**
+ * Copying repositories into the snapshot store, done by nodes that have a
+ * network and run nothing else (`executor`, fetch mode). Fetching is free, so
+ * it is bounded per account instead.
+ */
+
+/** Long enough for a fetch at its limits; a fetch is never renewed. */
+export const FETCH_LEASE_MS = 300_000;
+const MAX_FAILURES = 3;
+/** Fetches an account may have waiting or running. */
+const PER_ACCOUNT = 5;
+/** A failure is final this long: after that, asking again tries again. */
+const FAILED_FOR_MS = 60_000;
+
+export type Asked = { state: 'waiting' } | { state: 'ended'; result: FetchResult } | { state: 'too_many' };
+
+/** Asks for a repository, or how it went. Safe to repeat. */
+export async function askForFetch(
+  database: Db,
+  ref: GitRef,
+  keepFile: string,
+  accountId: string | null,
+  now: Date = new Date(),
+): Promise<Asked> {
+  const what = and(eq(fetches.repoUrl, ref.repoUrl), eq(fetches.commit, ref.commit), eq(fetches.keepFile, keepFile));
+  const [row] = await database.select().from(fetches).where(what);
+  if (row?.status === 'done' && row.result) return { state: 'ended', result: row.result };
+  if (row?.status === 'failed' && row.result) {
+    if (row.endedAt && now.getTime() - row.endedAt.getTime() < FAILED_FOR_MS)
+      return { state: 'ended', result: row.result };
+    // A repository may have been made public, or a commit pushed, since.
+    await database
+      .update(fetches)
+      .set({ status: 'queued', result: null, failures: 0, createdAt: now })
+      .where(and(eq(fetches.id, row.id), eq(fetches.status, 'failed')));
+    return { state: 'waiting' };
+  }
+  if (row) return { state: 'waiting' };
+  if (accountId) {
+    const [open] = await database
+      .select({ n: count() })
+      .from(fetches)
+      .where(and(eq(fetches.accountId, accountId), inArray(fetches.status, ['queued', 'leased'])));
+    if (open.n >= PER_ACCOUNT) return { state: 'too_many' };
+  }
+  await database
+    .insert(fetches)
+    .values({ accountId, repoUrl: ref.repoUrl, commit: ref.commit, keepFile, createdAt: now })
+    .onConflictDoNothing();
+  return { state: 'waiting' };
+}
+
+/** The oldest waiting fetch, leased. */
+export async function leaseFetch(database: Db, now: Date = new Date()) {
+  return database.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(fetches)
+      .where(eq(fetches.status, 'queued'))
+      .orderBy(asc(fetches.seq))
+      .limit(1)
+      .for('update', { skipLocked: true });
+    if (!row) return null;
+    const [leased] = await tx
+      .update(fetches)
+      .set({ status: 'leased', leaseNo: row.leaseNo + 1, leasedUntil: new Date(now.getTime() + FETCH_LEASE_MS) })
+      .where(eq(fetches.id, row.id))
+      .returning();
+    return leased;
+  });
+}
+
+const heldBy = (id: string, leaseNo: number, now: Date) =>
+  and(eq(fetches.id, id), eq(fetches.status, 'leased'), eq(fetches.leaseNo, leaseNo), gt(fetches.leasedUntil, now));
+
+export async function holdsFetch(database: Db, id: string, leaseNo: number, now: Date): Promise<boolean> {
+  return (
+    (
+      await database
+        .select({ id: fetches.id })
+        .from(fetches)
+        .where(heldBy(id, leaseNo, now))
+    ).length > 0
+  );
+}
+
+/** Ends a lease with what came of it; null: the node couldn't do it. False when the lease is over. */
+export async function endFetch(
+  database: Db,
+  id: string,
+  leaseNo: number,
+  report: FetchReport | null,
+  now: Date = new Date(),
+): Promise<boolean> {
+  return database.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(fetches)
+      .where(heldBy(id, leaseNo, now))
+      .for('update');
+    if (!row) return false;
+    if (report?.kind === 'fetched') {
+      const { sha256, bundleSha256, bytes, keptFile } = report;
+      const result = { sha256, bundleSha256, bytes, keptFile };
+      await tx.update(fetches).set({ status: 'done', result, endedAt: now }).where(eq(fetches.id, id));
+    } else if (report) {
+      await tx
+        .update(fetches)
+        .set({ status: 'failed', result: { error: report.error }, endedAt: now })
+        .where(eq(fetches.id, id));
+    } else {
+      await tx.update(fetches).set(again(row.failures, now)).where(eq(fetches.id, id));
+    }
+    return true;
+  });
+}
+
+/** Queues fetches again whose node was lost. Returns how many. */
+export async function expireFetches(database: Db, now: Date = new Date()): Promise<number> {
+  const over = and(eq(fetches.status, 'leased'), lte(fetches.leasedUntil, now));
+  return database.transaction(async (tx) => {
+    const lost = await tx.select().from(fetches).where(over).for('update', { skipLocked: true });
+    for (const row of lost) await tx.update(fetches).set(again(row.failures, now)).where(eq(fetches.id, row.id));
+    return lost.length;
+  });
+}
+
+function again(failures: number, now: Date) {
+  return failures + 1 >= MAX_FAILURES
+    ? { status: 'failed' as const, failures: failures + 1, result: { error: 'snapshot_failed' as const }, endedAt: now }
+    : { status: 'queued' as const, failures: failures + 1 };
+}

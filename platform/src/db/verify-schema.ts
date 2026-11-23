@@ -26,6 +26,17 @@ export interface RunPayload {
   resources: Record<string, Resources>;
 }
 
+export type FetchResult =
+  | { sha256: string; bundleSha256: string; bytes: number; keptFile: string | null }
+  | {
+      error:
+        | 'repository_unreachable'
+        | 'commit_not_found'
+        | 'submodules_not_supported'
+        | 'repository_too_large'
+        | 'snapshot_failed';
+    };
+
 export type RunResultRow = ({ outcome: 'ran' } & Verdict) | { outcome: 'quota_exhausted' };
 
 /**
@@ -194,6 +205,8 @@ export const nodes = verify.table(
   {
     id: text('id').primaryKey(),
     tokenSha256: text('token_sha256').notNull(),
+    /** What it may lease. A fetch node has a network and never runs a verifier. */
+    pool: text('pool').$type<'compute' | 'fetch'>().notNull().default('compute'),
     /** What it can give a job. */
     cpus: integer('cpus').notNull(),
     memoryMb: integer('memory_mb').notNull(),
@@ -203,6 +216,37 @@ export const nodes = verify.table(
     lastSeenAt: at('last_seen_at'),
   },
   (t) => [uniqueIndex('nodes_token_key').on(t.tokenSha256)],
+);
+
+export const fetchStatus = verify.enum('fetch_status', ['queued', 'leased', 'done', 'failed']);
+
+/**
+ * A repository at a commit, to be copied into the snapshot store by a fetch
+ * node. One row per repository, commit and kept file: asking again is an
+ * answer, not a second copy.
+ */
+export const fetches = verify.table(
+  'fetches',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    seq: bigserial('seq', { mode: 'bigint' }).notNull(),
+    accountId: uuid('account_id'),
+    repoUrl: text('repo_url').notNull(),
+    commit: text('commit').notNull(),
+    /** A file to return the content of, or ''. */
+    keepFile: text('keep_file').notNull(),
+    status: fetchStatus('status').notNull().default('queued'),
+    failures: integer('failures').notNull().default(0),
+    leaseNo: integer('lease_no').notNull().default(0),
+    leasedUntil: at('leased_until'),
+    result: jsonb('result').$type<FetchResult>(),
+    createdAt: at('created_at').notNull(),
+    endedAt: at('ended_at'),
+  },
+  (t) => [
+    uniqueIndex('fetches_what_key').on(t.repoUrl, t.commit, t.keepFile),
+    index('fetches_queue_idx').on(t.status, t.seq),
+  ],
 );
 
 /** What the cloud really cost per month, including boot and idle time. The platform cap reads it. */

@@ -1,0 +1,156 @@
+/** Fetch nodes: copying repositories into the snapshot store, against a real Postgres. */
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { fetches, nodes } from '@/db/verify-schema';
+import { FetchLease } from '@/lib/contract';
+import { askForFetch, expireFetches, FETCH_LEASE_MS } from '@/server/compute/fetches';
+import { queueSnapshotter } from '@/server/snapshots/queue';
+import { handle, registerNode, type Deps } from '@/verify-worker/app';
+import { closePool, db, resetDatabase } from './helpers';
+
+const sha = 'a'.repeat(64);
+const ref = { repoUrl: 'https://github.com/example/x', commit: 'c'.repeat(40) };
+const capacity = { cpus: 2, memoryMb: 1000, diskMb: 1000 };
+let now: Date;
+let deps: Deps;
+let token: string;
+
+beforeEach(async () => {
+  await resetDatabase();
+  now = new Date();
+  const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'SK' };
+  deps = { db, secret: 's'.repeat(40), store, now: () => now };
+  token = await registerNode(db, 'fetch-1', new Date(now.getTime() + 1e7), capacity, 'fetch');
+});
+afterAll(closePool);
+
+const post = (path: string, auth: string, body: unknown = {}) =>
+  handle(
+    new Request(`https://verify.test${path}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${auth}` },
+      body: JSON.stringify(body),
+    }),
+    deps,
+  );
+const ask = (over: Partial<typeof ref> = {}, keep = '', account: string | null = null) =>
+  askForFetch(db, { ...ref, ...over }, keep, account, now);
+const leased = async () => FetchLease.parse(await (await post('/v1/fetches', token)).json());
+const fetched = { kind: 'fetched', sha256: sha, bundleSha256: 'b'.repeat(64), bytes: 10, keptFile: 'theorem' };
+const report = (l: FetchLease, r: unknown) =>
+  post(`/v1/fetches/${l.fetchId}/report`, l.token, { leaseNo: l.leaseNo, report: r });
+
+describe('fetch nodes', () => {
+  it('copy a repository once, whoever asks and how often', async () => {
+    await Promise.all([1, 2, 3, 4].map(() => ask()));
+    expect(await db.select().from(fetches)).toHaveLength(1);
+    const lease = await leased();
+    expect(lease).toMatchObject({ ...ref, leaseNo: 1 });
+    expect((await post('/v1/fetches', token)).status).toBe(204);
+    expect((await report(lease, fetched)).status).toBe(200);
+    expect(await ask()).toMatchObject({ state: 'ended', result: { sha256: sha, keptFile: 'theorem' } });
+    expect((await post('/v1/fetches', token)).status).toBe(204);
+  });
+
+  it('and verifying nodes can’t do each other’s work', async () => {
+    const compute = await registerNode(db, 'compute-1', new Date(now.getTime() + 1e7), capacity);
+    await ask();
+    expect((await post('/v1/fetches', compute)).status).toBe(401);
+    expect((await post('/v1/lease', token)).status).toBe(401);
+    expect((await db.select().from(nodes).where(eq(nodes.id, 'fetch-1')))[0].pool).toBe('fetch');
+  });
+
+  it('get an upload link for the snapshot store only, tied to the bytes', async () => {
+    await ask();
+    const l = await leased();
+    const upload = (file: unknown, auth = l.token) =>
+      post(`/v1/fetches/${l.fetchId}/upload`, auth, { leaseNo: 1, file });
+    const answer = await (await upload({ sha256: sha, bytes: 10 })).json();
+    expect(new URL(answer.url).pathname).toBe(`/b/snapshots/${sha}.bundle`);
+    expect(answer.headers).toMatchObject({ 'content-length': '10', 'if-none-match': '*' });
+    for (const bad of [{ sha256: '../x', bytes: 1 }, { sha256: sha, bytes: 100_000_001 }, {}]) {
+      expect((await upload(bad)).status).toBe(400);
+    }
+    expect((await upload({ sha256: sha, bytes: 10 }, token)).status).toBe(401);
+  });
+
+  it('are refused when their lease is over, and the fetch is done again', async () => {
+    await ask();
+    const old = await leased();
+    now = new Date(now.getTime() + FETCH_LEASE_MS);
+    expect((await report(old, fetched)).status).toBe(409);
+    expect(await expireFetches(db, now)).toBe(1);
+    const again = await leased();
+    expect(again.leaseNo).toBe(2);
+    expect((await report(old, fetched)).status).toBe(409);
+    expect((await report(again, fetched)).status).toBe(200);
+  });
+
+  it('give up after three failures on our side', async () => {
+    await ask();
+    for (let n = 1; n <= 3; n++) {
+      const l = await leased();
+      await post(`/v1/fetches/${l.fetchId}/failed`, l.token, { leaseNo: n });
+    }
+    expect(await ask()).toEqual({ state: 'ended', result: { error: 'snapshot_failed' } });
+    expect((await post('/v1/fetches', token)).status).toBe(204);
+  });
+
+  it('try a refused repository again, but not at once', async () => {
+    await ask();
+    await report(await leased(), { kind: 'refused', error: 'commit_not_found' });
+    expect(await ask()).toEqual({ state: 'ended', result: { error: 'commit_not_found' } });
+    now = new Date(now.getTime() + 60_000);
+    expect(await ask()).toEqual({ state: 'waiting' });
+    await report(await leased(), fetched);
+    expect(await ask()).toMatchObject({ state: 'ended', result: { sha256: sha } });
+  });
+
+  it('take no made-up error or size', async () => {
+    await ask();
+    const l = await leased();
+    for (const bad of [{ kind: 'refused', error: 'x' }, { ...fetched, bytes: 0 }, { ...fetched, sha256: 'x' }, null]) {
+      expect((await report(l, bad)).status).toBe(400);
+    }
+  });
+
+  it('serve an account only so many at once', async () => {
+    const account = '7434476e-e70d-4d74-82e0-d2fce96099f0';
+    for (let i = 0; i < 5; i++)
+      expect((await ask({ commit: String(i).repeat(40) }, '', account)).state).toBe('waiting');
+    expect(await ask({ commit: '9'.repeat(40) }, '', account)).toEqual({ state: 'too_many' });
+    // What it already asked for is still answered.
+    expect((await ask({ commit: '0'.repeat(40) }, '', account)).state).toBe('waiting');
+  });
+});
+
+describe('the queue as a snapshotter', () => {
+  const taker = (sleep: () => Promise<void>) =>
+    queueSnapshotter({ db: () => db, sleep, waitMs: 9_000, everyMs: 3_000 });
+
+  it('waits for a node and returns the snapshot', async () => {
+    const taken = await taker(async () => {
+      const res = await post('/v1/fetches', token);
+      if (res.status === 200) await report(FetchLease.parse(await res.json()), fetched);
+    }).take(ref, 'A.lean');
+    expect(taken).toEqual({
+      snapshot: { commit: ref.commit, sha256: sha, bundleSha256: 'b'.repeat(64) },
+      keptFile: 'theorem',
+    });
+  });
+
+  it('asks the user to come back when no node is there yet, and then has it', async () => {
+    await expect(taker(async () => {}).take(ref)).rejects.toMatchObject({ code: 'snapshots_busy' });
+    await report(await leased(), fetched);
+    expect((await taker(async () => {}).take(ref)).snapshot.sha256).toBe(sha);
+  });
+
+  it('says why a repository was refused', async () => {
+    const t = taker(async () => {
+      const res = await post('/v1/fetches', token);
+      if (res.status === 200)
+        await report(FetchLease.parse(await res.json()), { kind: 'refused', error: 'repository_too_large' });
+    });
+    await expect(t.take(ref)).rejects.toMatchObject({ code: 'repository_too_large' });
+  });
+});
