@@ -29,6 +29,14 @@ export const API_ERROR_CODES = [
   'rate_limited',
   'locator_conflict',
   'invalid_job',
+  // snapshots of challenge and submission repositories (server/snapshots/)
+  'repository_unreachable',
+  'commit_not_found',
+  'submodules_not_supported',
+  'repository_too_large',
+  'snapshot_failed',
+  'snapshots_unavailable',
+  'snapshots_busy',
   'method_not_allowed',
   'internal_error',
   // sign-up and agent codes

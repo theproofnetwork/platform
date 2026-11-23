@@ -43,7 +43,6 @@ function locator(n: number): SubmissionLocator {
     git: {
       repoUrl: 'https://github.com/example/solution',
       commit: String(n).padStart(40, '0'),
-      sha256: '2'.repeat(64),
     },
     module: 'Solution',
   };

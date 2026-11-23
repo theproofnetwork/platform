@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
-import { ChallengeLocator, Job, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
+import { ChallengeLocator, Job, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { RunResult } from '@/lib/runner';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
@@ -92,6 +92,11 @@ const Slug = z
   .regex(/^[a-z0-9][a-z0-9-]{0,59}$/)
   .meta({ description: 'Lower case `a-z0-9-`. Defaults to one made from the title.' });
 
+const SnapshotOrNull = Snapshot.nullable().meta({
+  description:
+    'The copy of the repository the platform took when this was created, which every run uses: the commit, its tree digest and the bundle’s sha256. Null for one created before snapshots.',
+});
+
 export const Challenge = z
   .object({
     id: Id,
@@ -99,6 +104,7 @@ export const Challenge = z
     title: z.string(),
     description: z.string().nullable().meta({ description: 'Markdown with TeX math. Never decides anything.' }),
     locator: ChallengeLocator,
+    snapshot: SnapshotOrNull,
     sourceUrl: z
       .string()
       .nullable()
@@ -114,7 +120,8 @@ export const CreateChallengeRequest = z
     title: z.string().trim().min(1).max(300),
     description: z.string().max(20_000).optional(),
     locator: ChallengeLocator.meta({
-      description: 'The theorem, stated with `sorry`, in a Lean package at a full commit (F-004).',
+      description:
+        'The theorem, stated with `sorry`, in a Lean package at a full commit (F-004). The platform snapshots the repository when the challenge is created: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
     }),
     slug: Slug.optional(),
   })
@@ -301,7 +308,7 @@ export const SubmitRequest = z
   .object({
     locator: SubmissionLocator.meta({
       description:
-        'A Lean package at a full commit declaring the challenge’s theorem, with the same full name, and its proof.',
+        'A Lean package at a full commit declaring the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
     }),
   })
   .meta({ id: 'SubmitRequest' });
@@ -313,6 +320,7 @@ export const Submission = z
     verifierId: Id,
     submitter: z.string().meta({ description: 'The submitter’s handle.' }),
     locator: SubmissionLocator,
+    snapshot: SnapshotOrNull,
     sourceUrl: z.string().nullable(),
     status: SubmissionStatus,
     reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or runner.' }),

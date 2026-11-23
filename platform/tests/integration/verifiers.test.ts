@@ -1,0 +1,69 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { openApiDocument } from '@/server/api/openapi';
+import { api, personWithToken } from './api-client';
+import { closePool, resetDatabase } from './helpers';
+
+/**
+ * Verifiers over the API: what an admin registers once per verifier image (the
+ * Lean verifier, F-004), and what everybody can read.
+ */
+
+beforeEach(async () => {
+  await resetDatabase();
+}, 60_000);
+
+afterAll(closePool);
+
+const lean = {
+  name: 'Lean 4 + Mathlib',
+  slug: 'lean',
+  locator: {
+    git: {
+      repoUrl: 'https://github.com/theproofnetwork/proofexchange.org',
+      commit: '1d7c3a8ac6b86e9a43fc929b56896e341f0515ee',
+      sha256: 'f0d0ccfab26adb41b428143bc792673c81861907dbc7d6986ed14506d1e2ad69',
+    },
+    folder: 'verifiers/lean',
+    image:
+      'ghcr.io/theproofnetwork/lean-verifier@sha256:678de89ef1d877071f5b01fc7744c9925061876be37d0fff6926f0c3a7a6f71d',
+  },
+};
+
+describe('verifiers', () => {
+  it('are registered by admins only, and read by everybody', async () => {
+    const trader = await personWithToken('trader');
+    const refused = await api('POST', '/verifiers', { token: trader.token, body: lean });
+    expect(refused.status).toBe(403);
+
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    const created = await api('POST', '/verifiers', { token: admin.token, body: lean });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ slug: 'lean', locator: lean.locator });
+
+    const again = await api('POST', '/verifiers', { token: admin.token, body: { ...lean, slug: 'lean-2' } });
+    expect(again.status).toBe(409);
+
+    const list = await api('GET', '/verifiers');
+    expect(list.status).toBe(200);
+    expect(list.body.items.map((v: { slug: string }) => v.slug)).toEqual(['lean']);
+    const one = await api('GET', '/verifiers/lean');
+    expect(one.body.id).toBe(created.body.id);
+    expect((await api('GET', '/verifiers/nope')).status).toBe(404);
+  });
+
+  it('refuse an image pinned by tag', async () => {
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    const res = await api('POST', '/verifiers', {
+      token: admin.token,
+      body: { ...lean, locator: { ...lean.locator, image: 'ghcr.io/theproofnetwork/lean-verifier:latest' } },
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('are in the OpenAPI document', () => {
+    const doc = openApiDocument();
+    expect(doc.paths?.['/verifiers']?.get).toBeTruthy();
+    expect(doc.paths?.['/verifiers']?.post).toBeTruthy();
+    expect(doc.paths?.['/verifiers/{id}']?.get).toBeTruthy();
+  });
+});

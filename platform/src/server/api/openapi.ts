@@ -9,7 +9,7 @@ import * as S from './schemas';
  * checks that every route file under `app/api/v1` has an operation here.
  */
 
-type Scope = 'read' | 'trade';
+type Scope = 'read' | 'trade' | 'admin';
 
 const json = <T extends z.ZodType>(schema: T, description: string) => ({
   description,
@@ -99,6 +99,43 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['meta'],
       summary: 'This document',
       ok: { status: 200, schema: z.record(z.string(), z.unknown()), description: 'OpenAPI 3.1.' },
+    }),
+  );
+
+  // -- verifiers --------------------------------------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/verifiers',
+      tags: ['verifiers'],
+      summary: 'List verifiers',
+      description: 'Every registered verifier: what a market is judged by (F-004).',
+      ok: { status: 200, schema: S.VerifierList, description: 'The verifiers.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/verifiers/{id}',
+      tags: ['verifiers'],
+      summary: 'A verifier',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Verifier, description: 'The verifier, by id or slug.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/verifiers',
+      tags: ['verifiers'],
+      summary: 'Register a verifier',
+      description:
+        'Admins only: a verifier is code the platform runs on every submission, so it registers only images it built itself (F-004). The image must be pinned by digest.',
+      scope: 'admin',
+      request: body(S.CreateVerifierRequest),
+      ok: { status: 201, schema: S.Verifier, description: 'The verifier.' },
+      errors: { 409: 'locator_conflict or slug_taken.' },
     }),
   );
 

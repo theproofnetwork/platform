@@ -35,15 +35,26 @@ function describe(error: ErrorObject): string {
   return `${error.instancePath || '(job)'} ${error.message ?? 'is invalid'}`;
 }
 
-/** The runner's job for a submission locator on a market's challenge and verifier. Not yet validated. */
-export function jobOf(s: Pick<Submission, 'repoUrl' | 'commit' | 'sha256' | 'module'>, c: Challenge, v: Verifier): Job {
+/**
+ * The runner's job for a submission on a market's challenge and verifier: both
+ * by their snapshots. Not yet validated; a challenge or submission from before
+ * snapshots has no `bundleSha256`, so its job fails validation.
+ */
+export function jobOf(
+  s: Pick<Submission, 'commit' | 'sha256' | 'bundleSha256' | 'module'>,
+  c: Challenge,
+  v: Verifier,
+): Job {
   return {
     challenge: {
-      git: { repoUrl: c.repoUrl, commit: c.commit, sha256: c.sha256 },
+      snapshot: { commit: c.commit, sha256: c.sha256, bundleSha256: c.bundleSha256 ?? '' },
       module: c.module,
       theorem: c.theorem,
     },
-    submission: { git: { repoUrl: s.repoUrl, commit: s.commit, sha256: s.sha256 }, module: s.module },
+    submission: {
+      snapshot: { commit: s.commit, sha256: s.sha256, bundleSha256: s.bundleSha256 ?? '' },
+      module: s.module,
+    },
     verifier: { git: { repoUrl: v.repoUrl, commit: v.commit, sha256: v.sha256 }, folder: v.folder, image: v.image },
   };
 }
