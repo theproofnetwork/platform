@@ -69,7 +69,7 @@ Runner as a separate service with SQLite and its own HTTP API; one EC2 VM per ru
 - The Cloudflare MCP sees two accounts. R2 calls return 403 in both; Hyperdrive calls work in Yannick's and return 403 in Ben's.
 
 ## Decisions (2026-11-23)
-- **M7 (Lean verifier) is out of scope,** and so is who fetches repositories (M3); both go to the coming Lean verifier issue. Milestones end with the fake verifier. Until then, the snapshot code stays behind its interface.
+- **M7 (Lean verifier, issue #10) is out of scope,** and so is who fetches repositories (M3); both go to the coming Lean verifier issue. Milestones end with the fake verifier. Until then, the snapshot code stays behind its interface.
 - **Cloudflare:** Yannick's account (proofexchange.org). Workers Paid only if a measurement on Free shows it's needed.
 - **Postgres:** the teammate's VPS is production.
 - **Cutover:** start fresh, delete the old stack, close #9 (confirmed).
@@ -93,5 +93,28 @@ Runner as a separate service with SQLite and its own HTTP API; one EC2 VM per ru
 - **AWS access** comes from the same teammate as the VPS (paid plan, limited credentials; needed for M9).
 - **Workers Paid is needed:** measured CPU without any database work is a median of 11 ms, p99 177 ms; Free allows 10 ms.
 
+## Issue #10 against what is built (2026-11-23)
+[#10](https://github.com/theproofnetwork/proofexchange.org/issues/10) makes the job language and several runner features requirements. The issue is about writing the Lean verifier, "not about implementing the runner system", so the runner part belongs to #8.
+
+| #10 asks for | Built | Missing |
+|---|---|---|
+| Fresh networkless sandbox per step, images by digest, declared inputs and outputs | yes | |
+| Checks report accept, reject, decline, fault; all must accept | yes, by result file | exit codes, other rules than "all" |
+| Steps running submitted code can't accept | yes (`untrusted`) | |
+| Limits never reject; a verifier can fix a time limit | yes (`limits.seconds`) | |
+| Wallet stops a job | yes | |
+| Images unpacked without trusting them | size cap, `tar` as the executor's user | unpacking in a sandbox, mirroring |
+| Directory trees and JSON with a schema | files only | both |
+| Entry points with typed inputs (`sources`, `check_challenge`, `build_deps`, `verify`) | one per manifest | all |
+| Fan-out with dependencies, up to a maximum | no | all |
+| Sources requested by a networkless step, fetched by a service | no | all |
+| Caches: whole results and growing archives, with leases | no | all |
+| Resource groups with a minimum and a default, chosen by the user | one machine class | all |
+| Steps in parallel | one after another | all |
+| Parameters per market | no | all |
+| Declared outputs kept as evidence | logs only | outputs |
+
+**The structural point:** today a lease covers a whole job, and files between steps stay on the node. Fan-out, shared caches and resource groups need the scheduler to see smaller units. Proposal: **one lease per group and item**, with data between groups in R2 and steps of one group on one node. Wallet, leases, fencing, sandbox, verdict rules and outbox stay as they are; `jobs` gets a parent run, and the manifest becomes `job.yml`.
+
 ## Open questions
-None for the humans right now.
+Asked on 2026-11-23: the lease unit, who builds the runner part of #10, who pays for shared dependency builds.
