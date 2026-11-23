@@ -13,6 +13,7 @@ export { Button, type ButtonProps } from './Button';
 export { Checkbox } from './Checkbox';
 export { Collapsible } from './Collapsible';
 export { cn } from './cn';
+export { CodeBlock } from './CodeBlock';
 export { CodeInput } from './CodeInput';
 export { ConfirmDialog } from './ConfirmDialog';
 export { CopyField } from './CopyField';

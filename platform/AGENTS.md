@@ -48,8 +48,8 @@ with the password the seed prints, or `SEED_DEV_PASSWORD`. Never seed a database
 ## UI components
 
 Shared UI lives in `src/components/ui/` (import from `@/components/ui`): `Button`, `Input`, `Textarea`, `Field`,
-`Checkbox`, `SegmentedControl`, `ConfirmDialog`, `CopyField`, `Note`, `Panel`, `KeyValue`, `Table`/`Th`/`Td`, `Fine`,
-`SectionHeading` and so on. Interactive pieces are built on Radix (the `radix-ui` package) and styled with our tokens
+`Checkbox`, `SegmentedControl`, `ConfirmDialog`, `CopyField`, `CodeBlock`, `Note`, `Panel`, `KeyValue`,
+`Table`/`Th`/`Td`, `Fine`, `SectionHeading` and so on. Interactive pieces are built on Radix (the `radix-ui` package) and styled with our tokens
 from `app/globals.css`. Every component merges its caller's `className` last with `cn()`, so a caller can override any
 part of its look.
 
