@@ -1,0 +1,25 @@
+//! What a job needs from an isolation technology. gVisor is `runsc.rs`;
+//! another one, such as microVMs, implements this trait.
+use crate::contract::{End, Limits};
+use std::path::PathBuf;
+
+/// One step: run `command` in `rootfs`, without network, seeing only these files.
+pub struct Run {
+    pub name: String,
+    pub rootfs: PathBuf,
+    pub command: Vec<String>,
+    /// Read-only, at `/in/<name>`.
+    pub inputs: Vec<(String, PathBuf)>,
+    /// Writable, empty, at `/out`.
+    pub out: PathBuf,
+    /// Where the output of the step goes, cut at `max_log_bytes`.
+    pub log: PathBuf,
+    pub max_log_bytes: u64,
+    pub limits: Limits,
+}
+
+pub trait Sandbox: Send + Sync {
+    /// Runs to the end, or until `stop` says so, and leaves nothing running.
+    /// `None`: stopped.
+    fn run(&self, run: &Run, stop: &dyn Fn() -> bool) -> Option<End>;
+}
