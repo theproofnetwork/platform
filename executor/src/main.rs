@@ -1,0 +1,78 @@
+//! Configuration, all from the environment:
+//!   EXECUTOR_URL         the verification Worker, https
+//!   EXECUTOR_TOKEN_FILE  a file with this node's token
+//!   EXECUTOR_WORK        a directory of its own (default /var/lib/proofexchange)
+//!   EXECUTOR_RUNSC, EXECUTOR_CRANE   the binaries (default: from PATH)
+//!   EXECUTOR_IDLE_EXIT_SECONDS       exit after this long without a job
+//!   EXECUTOR_MAX_AGE_SECONDS         lease nothing after this age
+//!   EXECUTOR_ALLOW_HTTP=1            development only
+use anyhow::{Context, Result};
+use executor::{api::Api, images::Images, job::Runner, runsc::Runsc};
+use std::env;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+fn seconds(name: &str) -> Result<Option<Duration>> {
+    env::var(name)
+        .ok()
+        .map(|v| Ok(Duration::from_secs(v.parse().with_context(|| name.to_string())?)))
+        .transpose()
+}
+
+fn path(name: &str, default: &str) -> PathBuf {
+    env::var_os(name).map_or_else(|| default.into(), PathBuf::from)
+}
+
+fn main() -> Result<()> {
+    let token = std::fs::read_to_string(env::var("EXECUTOR_TOKEN_FILE").context("EXECUTOR_TOKEN_FILE")?)?;
+    let allow_http = env::var("EXECUTOR_ALLOW_HTTP").is_ok_and(|v| v == "1");
+    let api = Api::new(
+        &env::var("EXECUTOR_URL").context("EXECUTOR_URL")?,
+        token.trim(),
+        allow_http,
+    )?;
+    let work = path("EXECUTOR_WORK", "/var/lib/proofexchange");
+    std::fs::create_dir_all(&work)?;
+    let images = Images {
+        dir: work.join("images"),
+        crane: path("EXECUTOR_CRANE", "crane"),
+        max_bytes: 60 << 30,
+    };
+    let sandbox = Runsc {
+        binary: path("EXECUTOR_RUNSC", "runsc"),
+        work: work.join("runsc"),
+    };
+    sandbox.sweep()?;
+    let heartbeat = seconds("EXECUTOR_HEARTBEAT_SECONDS")?.unwrap_or(Duration::from_secs(60));
+    let idle_exit = seconds("EXECUTOR_IDLE_EXIT_SECONDS")?;
+    let max_age = seconds("EXECUTOR_MAX_AGE_SECONDS")?;
+    let runner = Runner {
+        api: &api,
+        images: &images,
+        sandbox: &sandbox,
+        work: &work,
+        heartbeat,
+    };
+
+    let started = Instant::now();
+    let mut last_job = Instant::now();
+    loop {
+        if max_age.is_some_and(|d| started.elapsed() >= d) || idle_exit.is_some_and(|d| last_job.elapsed() >= d) {
+            return Ok(());
+        }
+        let asked = Instant::now();
+        match api.lease() {
+            Ok(Some(lease)) => {
+                println!("job {} lease {}", lease.job_id, lease.lease_no);
+                if let Err(e) = runner.run(&lease, asked) {
+                    eprintln!("job {}: {e:#}", lease.job_id);
+                }
+                last_job = Instant::now();
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("lease: {e:#}"),
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}

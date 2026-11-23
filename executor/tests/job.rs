@@ -1,0 +1,251 @@
+//! A job against a Worker that misbehaves, with a sandbox that only records.
+use executor::api::Api;
+use executor::contract::{End, Lease};
+use executor::files::sha256_hex;
+use executor::images::Images;
+use executor::job::Runner;
+use executor::sandbox::{Run, Sandbox};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+type Calls = Arc<Mutex<Vec<(String, String)>>>;
+
+/// Answers every request with what `answer` says, and remembers it.
+fn worker(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, Calls) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let calls: Calls = Default::default();
+    let seen = calls.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut data = Vec::new();
+            let mut buffer = [0; 4096];
+            let body_at = loop {
+                let n = stream.read(&mut buffer).unwrap_or(0);
+                if n == 0 {
+                    break None;
+                }
+                data.extend_from_slice(&buffer[..n]);
+                if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(i + 4);
+                }
+            };
+            let Some(body_at) = body_at else { continue };
+            let head = String::from_utf8_lossy(&data[..body_at]).to_lowercase();
+            let length = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length: "))
+                .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+            while data.len() < body_at + length {
+                let n = stream.read(&mut buffer).unwrap();
+                data.extend_from_slice(&buffer[..n]);
+            }
+            let path = head.split(' ').nth(1).unwrap().to_string();
+            let (code, body) = answer(&path);
+            seen.lock()
+                .unwrap()
+                .push((path, String::from_utf8_lossy(&data[body_at..]).into()));
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {code} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (url, calls)
+}
+
+/// Runs "forever" unless told to end, and counts what it was asked to run.
+struct Fake {
+    ends: Option<End>,
+    write: Option<(&'static str, &'static str)>,
+    ran: Mutex<Vec<String>>,
+}
+
+impl Sandbox for Fake {
+    fn run(&self, run: &Run, stop: &dyn Fn() -> bool) -> Option<End> {
+        self.ran.lock().unwrap().push(run.name.clone());
+        fs::write(&run.log, "log").unwrap();
+        if let Some((name, text)) = self.write {
+            fs::write(run.out.join(name), text).unwrap();
+        }
+        let started = Instant::now();
+        while self.ends.is_none() {
+            if stop() {
+                return None;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "nobody stopped it");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.ends.clone()
+    }
+}
+
+fn fake(ends: Option<End>) -> Fake {
+    Fake {
+        ends,
+        write: None,
+        ran: Mutex::default(),
+    }
+}
+
+fn run(url: &str, sandbox: &Fake, paid_ms: u64, change: impl Fn(&mut Lease)) -> anyhow::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lease: Lease = serde_json::from_str(include_str!("../../contract/examples/lease.json")).unwrap();
+    lease.paid_for_ms = paid_ms;
+    let input = lease.inputs.get_mut("submission").unwrap();
+    input.url = format!("{url}/input");
+    input.sha256 = sha256_hex(b"data");
+    change(&mut lease);
+    let digest = executor::images::digest_of(&lease.manifest.steps[0].image).unwrap();
+    fs::create_dir_all(dir.path().join("images").join(digest)).unwrap();
+    let images = Images {
+        dir: dir.path().join("images"),
+        crane: "/bin/false".into(),
+        max_bytes: 1,
+    };
+    let api = Api::new(url, "t", true).unwrap();
+    let heartbeat = Duration::from_millis(100);
+    Runner {
+        api: &api,
+        images: &images,
+        sandbox,
+        work: dir.path(),
+        heartbeat,
+    }
+    .run(&lease, Instant::now())
+}
+
+fn normal(path: &str) -> (u16, String) {
+    match path {
+        "/input" => (200, "data".into()),
+        p if p.ends_with("/heartbeat") => (200, r#"{"paidForMs":2000}"#.into()),
+        p if p.ends_with("/logs") => (200, r#"{"uploads":[]}"#.into()),
+        _ => (200, "{}".into()),
+    }
+}
+
+fn called(calls: &Calls, action: &str) -> usize {
+    calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(p, _)| p.ends_with(action))
+        .count()
+}
+
+#[test]
+fn stops_when_the_paid_time_ends_though_the_worker_is_gone() {
+    let (url, calls) = worker(|p| if p == "/input" { normal(p) } else { (500, String::new()) });
+    let started = Instant::now();
+    run(&url, &fake(None), 1500, |_| {}).unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(1400) && started.elapsed() < Duration::from_secs(4));
+    assert_eq!(called(&calls, "/report"), 0);
+}
+
+#[test]
+fn runs_on_while_it_is_paid_and_stops_when_the_wallet_is_empty() {
+    let started = Instant::now();
+    let (url, _) = worker(move |p| {
+        if p.ends_with("/heartbeat") {
+            // Paid up to three seconds in, then no more.
+            let left = Duration::from_secs(3).saturating_sub(started.elapsed()).as_millis();
+            return (200, format!(r#"{{"paidForMs":{left}}}"#));
+        }
+        normal(p)
+    });
+    run(&url, &fake(None), 500, |_| {}).unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(2800) && started.elapsed() < Duration::from_secs(6));
+}
+
+#[test]
+fn stops_at_once_when_the_lease_is_lost() {
+    let (url, calls) = worker(|p| {
+        if p.ends_with("/heartbeat") {
+            (409, String::new())
+        } else {
+            normal(p)
+        }
+    });
+    let started = Instant::now();
+    run(&url, &fake(None), 60_000, |_| {}).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(called(&calls, "/report"), 0);
+}
+
+#[test]
+fn reports_what_happened_and_skips_steps_without_their_input() {
+    let (url, calls) = worker(normal);
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    run(&url, &sandbox, 60_000, |_| {}).unwrap();
+    // The build ended well but made no output, so the check has nothing to run on.
+    assert_eq!(*sandbox.ran.lock().unwrap(), ["build"]);
+    let calls = calls.lock().unwrap();
+    let (_, body) = calls.iter().find(|(p, _)| p.ends_with("/report")).unwrap();
+    let body = body.replace([' ', '\n'], "");
+    assert!(body.contains(r#""step":"build""#) && !body.contains("judge") && !body.contains("\"passed\""));
+}
+
+#[test]
+fn takes_no_output_of_a_step_that_failed() {
+    let (url, calls) = worker(normal);
+    let sandbox = Fake {
+        write: Some(("export", "x")),
+        ..fake(Some(End::Exited { code: 1 }))
+    };
+    run(&url, &sandbox, 60_000, |_| {}).unwrap();
+    assert_eq!(*sandbox.ran.lock().unwrap(), ["build"]);
+    let calls = calls.lock().unwrap();
+    let (_, body) = calls.iter().find(|(p, _)| p.ends_with("/report")).unwrap();
+    let body = body.replace([' ', '\n'], "");
+    assert!(body.contains(r#""outputs":[]"#), "{body}");
+}
+
+#[test]
+fn refuses_an_input_with_another_hash() {
+    let (url, calls) = worker(|p| {
+        if p == "/input" {
+            (200, "other".into())
+        } else {
+            normal(p)
+        }
+    });
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    run(&url, &sandbox, 60_000, |_| {}).unwrap();
+    assert!(sandbox.ran.lock().unwrap().is_empty());
+    assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
+}
+
+#[test]
+fn runs_nothing_of_a_lease_it_does_not_trust() {
+    let (url, calls) = worker(normal);
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    run(&url, &sandbox, 60_000, |l| l.manifest.steps[1].name = "../x".into()).unwrap();
+    assert!(sandbox.ran.lock().unwrap().is_empty());
+    assert_eq!(called(&calls, "/failed"), 1);
+}
+
+#[test]
+fn tries_a_report_again() {
+    let tries = Arc::new(Mutex::new(0));
+    let (url, calls) = worker(move |p| {
+        if p.ends_with("/report") {
+            let mut n = tries.lock().unwrap();
+            *n += 1;
+            return (if *n < 3 { 503 } else { 200 }, "{}".into());
+        }
+        normal(p)
+    });
+    run(&url, &fake(Some(End::Exited { code: 0 })), 60_000, |_| {}).unwrap();
+    assert_eq!(called(&calls, "/report"), 3);
+}
+
+#[test]
+fn talks_https_only_unless_told_otherwise() {
+    assert!(Api::new("http://x.test", "t", false).is_err());
+    assert!(Api::new("https://x.test", "t", false).is_ok());
+}
