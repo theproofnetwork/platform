@@ -5,6 +5,9 @@ import { expireFetches } from '@/server/compute/fetches';
 import { expire } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
+import { ec2 } from './aws';
+import { presign, type StoreCredentials } from './presign';
+import { bootScript, scale } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
 interface Env {
@@ -14,6 +17,74 @@ interface Env {
   R2_BUCKET: string;
   R2_ACCESS_KEY_ID: string;
   R2_SECRET_ACCESS_KEY: string;
+  /** Without these, no machine is ever started. */
+  AWS_ACCESS_KEY_ID?: string;
+  AWS_SECRET_ACCESS_KEY?: string;
+  AWS_REGION?: string;
+  AWS_SUBNET_ID?: string;
+  AWS_SECURITY_GROUP_ID?: string;
+  AWS_IMAGE_ID?: string;
+  ENVIRONMENT?: string;
+  WORKER_URL?: string;
+  /** "<key>@<sha256>" of the executor's archive in the bucket. */
+  NODE_BUNDLE?: string;
+}
+
+/** The machine of both pools, as long as the AWS account is on the free plan: 2 CPUs, 8 GB. */
+const MACHINE = {
+  type: 'm7i-flex.large',
+  capacity: { cpus: 2, memoryMb: 7_000, diskMb: 20_000 },
+  // With its disk and address.
+  pricePerHourMicro: 115_000n,
+};
+
+async function scaleNodes(env: Env, db: Db): Promise<void> {
+  const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_SUBNET_ID, AWS_SECURITY_GROUP_ID } = env;
+  const { AWS_IMAGE_ID, ENVIRONMENT, WORKER_URL, NODE_BUNDLE } = env;
+  if (!AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY || !AWS_REGION || !AWS_SUBNET_ID || !AWS_SECURITY_GROUP_ID) return;
+  if (!AWS_IMAGE_ID || !ENVIRONMENT || !WORKER_URL || !NODE_BUNDLE) return;
+  const [key, bundleSha256] = NODE_BUNDLE.split('@');
+  const provider = ec2({
+    region: AWS_REGION,
+    accessKeyId: AWS_ACCESS_KEY_ID,
+    secretAccessKey: AWS_SECRET_ACCESS_KEY,
+    subnetId: AWS_SUBNET_ID,
+    securityGroupId: AWS_SECURITY_GROUP_ID,
+    imageId: AWS_IMAGE_ID,
+    environment: ENVIRONMENT,
+    diskGb: 30,
+  });
+  const userData = (pool: 'compute' | 'fetch', token: string) =>
+    bootScript(
+      {
+        workerUrl: WORKER_URL,
+        bundleUrl: presign(storeOf(env), 'GET', key, 3600),
+        bundleSha256,
+        idleSeconds: 600,
+      },
+      pool,
+      token,
+    );
+  const done = await scale({
+    db,
+    provider,
+    pools: [
+      { pool: 'compute', max: 2, ...MACHINE },
+      { pool: 'fetch', max: 1, ...MACHINE },
+    ],
+    userData,
+  });
+  if (done.started.length + done.removed.length > 0)
+    console.info(JSON.stringify({ level: 'info', msg: 'nodes', ...done }));
+}
+
+function storeOf(env: Env): StoreCredentials {
+  return {
+    endpoint: env.R2_ENDPOINT,
+    bucket: env.R2_BUCKET,
+    accessKeyId: env.R2_ACCESS_KEY_ID,
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+  };
 }
 
 interface Context {
@@ -36,21 +107,17 @@ const worker = {
       handle(req, {
         db,
         secret: env.LEASE_SECRET,
-        store: {
-          endpoint: env.R2_ENDPOINT,
-          bucket: env.R2_BUCKET,
-          accessKeyId: env.R2_ACCESS_KEY_ID,
-          secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-        },
+        store: storeOf(env),
       }),
     );
   },
 
-  /** Every minute: end leases that ran out. */
+  /** Every minute: end leases that ran out, then see to the machines. */
   scheduled(_event: unknown, env: Env, ctx: Context): Promise<void> {
     return withDb(env, ctx, async (db) => {
       await expire(db);
       await expireFetches(db);
+      await scaleNodes(env, db);
     });
   },
 };

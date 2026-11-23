@@ -99,7 +99,7 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
     token: leaseToken(deps.secret, job.id, job.leaseNo),
     paidForMs: job.paidUntil.getTime() - now.getTime(),
     resources: job.resources,
-    steps: steps.map(({ forEach: _, ...s }) => s as Lease['steps'][number]),
+    steps: steps.map(({ forEach: _forEach, ...s }) => s as Lease['steps'][number]),
     params: run.payload.params,
     inputs,
     keep: kept(entry, job.group),

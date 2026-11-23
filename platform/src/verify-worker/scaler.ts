@@ -1,0 +1,212 @@
+import { randomUUID } from 'node:crypto';
+import { and, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { cloudSpend, fetches, jobs, nodes } from '@/db/verify-schema';
+import type { Resources } from '@/lib/contract';
+import { monthOf, PLATFORM_CAP_MICRO, recordCloudSpend } from '@/server/compute/queue';
+import type { Db } from '@/server/ledger';
+import { registerNode } from './app';
+import type { Provider } from './aws';
+
+/**
+ * Keeps as many machines as there is work for, and none without. Machines end
+ * themselves when idle; this starts them, books what they really cost, and
+ * removes any that shouldn't be there. Called every minute.
+ */
+
+/** What a pool is made of. */
+export interface PoolConfig {
+  pool: 'compute' | 'fetch';
+  type: string;
+  capacity: Resources;
+  pricePerHourMicro: bigint;
+  max: number;
+}
+
+export interface ScalerOptions {
+  db: Db;
+  provider: Provider;
+  pools: PoolConfig[];
+  /** The script a machine runs: downloads the executor and starts it with this token. */
+  userData: (pool: 'compute' | 'fetch', token: string) => string | Promise<string>;
+  platformCapMicro?: bigint;
+  now?: Date;
+}
+
+/** A machine that hasn't asked for work this long after it started is broken. */
+const BOOT_MS = 10 * 60_000;
+/** A machine leases nothing any more at this age; its token ends then too. */
+export const MAX_AGE_MS = 6 * 3_600_000;
+/** And is removed at this one, whatever it does. Longer than any wallet's worth of compute. */
+const REMOVE_AFTER_MS = 12 * 3_600_000;
+/** After a machine that never came up, wait this long before the next. */
+const BACKOFF_MS = 10 * 60_000;
+
+export interface Scaled {
+  started: string[];
+  removed: string[];
+}
+
+export async function scale(options: ScalerOptions): Promise<Scaled> {
+  const now = options.now ?? new Date();
+  const machines = await options.provider.list();
+  const removed = await reconcile(options, machines, now);
+  const started: string[] = [];
+  for (const pool of options.pools) started.push(...(await grow(options, pool, now)));
+  return { started, removed };
+}
+
+/** Books costs, and ends machines that are gone, broken, too old or not ours to keep. */
+async function reconcile(options: ScalerOptions, machines: Awaited<ReturnType<Provider['list']>>, now: Date) {
+  const { db, provider } = options;
+  const removed: string[] = [];
+  const alive = new Map(machines.map((m) => [m.instanceId, m]));
+  const open = await db
+    .select()
+    .from(nodes)
+    .where(and(isNotNull(nodes.startedAt), isNull(nodes.endedAt)));
+  const known = new Set<string>();
+  for (const node of open) {
+    const started = node.startedAt ?? now;
+    // An answer that got lost: the machine carries its node's name.
+    const instanceId = node.instanceId ?? machines.find((m) => m.nodeId === node.id)?.instanceId ?? null;
+    if (instanceId) known.add(instanceId);
+    const age = now.getTime() - started.getTime();
+    const running = instanceId !== null && alive.has(instanceId);
+    const broken = node.lastSeenAt === null && age > BOOT_MS;
+    const over = broken || age > REMOVE_AFTER_MS;
+    // A machine takes a moment to show up after it was started.
+    const gone = !running && age > 2 * 60_000;
+    if (running && over) {
+      await provider.terminate(instanceId);
+      removed.push(instanceId);
+    }
+    await db.transaction(async (tx) => {
+      const [row] = await tx.select().from(nodes).where(eq(nodes.id, node.id)).for('update');
+      if (!row || row.endedAt) return;
+      const from = row.accountedUntil ?? started;
+      const ms = Math.max(0, now.getTime() - from.getTime());
+      if (instanceId && row.pricePerHourMicro && ms > 0) {
+        await recordCloudSpend(tx, (BigInt(ms) * row.pricePerHourMicro + 3_599_999n) / 3_600_000n, now);
+      }
+      const ended = gone || (running && over);
+      await tx
+        .update(nodes)
+        .set({ instanceId, accountedUntil: now, ...(ended ? { endedAt: now, revokedAt: row.revokedAt ?? now } : {}) })
+        .where(eq(nodes.id, node.id));
+    });
+  }
+  for (const machine of machines) {
+    if (known.has(machine.instanceId)) continue;
+    await provider.terminate(machine.instanceId);
+    removed.push(machine.instanceId);
+  }
+  return removed;
+}
+
+async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promise<string[]> {
+  const { db, provider } = options;
+  const made = await db.transaction(async (tx) => {
+    // One at a time: two ticks at once would each start machines for the same work.
+    const { rows } = await tx.execute(sql`select pg_try_advisory_xact_lock(5005006) as ok`);
+    if (!rows[0]?.ok) return [];
+    const [spend] = await tx
+      .select()
+      .from(cloudSpend)
+      .where(eq(cloudSpend.month, monthOf(now)));
+    if (spend && spend.spentMicro >= (options.platformCapMicro ?? PLATFORM_CAP_MICRO)) return [];
+    const [work] =
+      pool.pool === 'fetch'
+        ? await tx.select({ n: count() }).from(fetches).where(eq(fetches.status, 'queued'))
+        : await tx
+            .select({ n: count() })
+            .from(jobs)
+            .where(
+              and(
+                eq(jobs.status, 'queued'),
+                sql`(${jobs.resources}->>'cpus')::int <= ${pool.capacity.cpus}`,
+                sql`(${jobs.resources}->>'memoryMb')::int <= ${pool.capacity.memoryMb}`,
+                sql`(${jobs.resources}->>'diskMb')::int <= ${pool.capacity.diskMb}`,
+              ),
+            );
+    const mine = await tx
+      .select()
+      .from(nodes)
+      .where(and(eq(nodes.pool, pool.pool), isNotNull(nodes.startedAt)));
+    const broken = mine.some(
+      (n) => n.endedAt && n.lastSeenAt === null && now.getTime() - n.endedAt.getTime() < BACKOFF_MS,
+    );
+    if (broken) return [];
+    const open = mine.filter(
+      (n) => !n.endedAt && n.cpus === pool.capacity.cpus && now.getTime() - (n.startedAt ?? now).getTime() < MAX_AGE_MS,
+    ).length;
+    const wanted = Math.min(work.n, pool.max) - open;
+    const ids: { id: string; token: string }[] = [];
+    for (let i = 0; i < wanted; i++) {
+      const id = `${pool.pool}-${randomUUID()}`;
+      const token = await registerNode(
+        tx as unknown as Db,
+        id,
+        new Date(now.getTime() + MAX_AGE_MS),
+        pool.capacity,
+        pool.pool,
+      );
+      await tx
+        .update(nodes)
+        .set({ startedAt: now, accountedUntil: now, pricePerHourMicro: pool.pricePerHourMicro })
+        .where(eq(nodes.id, id));
+      ids.push({ id, token });
+    }
+    return ids;
+  });
+  const started: string[] = [];
+  for (const { id, token } of made) {
+    try {
+      const instanceId = await provider.start(pool.type, id, await options.userData(pool.pool, token));
+      await db.update(nodes).set({ instanceId }).where(eq(nodes.id, id));
+      started.push(instanceId);
+    } catch (err) {
+      console.error(
+        JSON.stringify({ level: 'error', msg: 'a node could not be started', pool: pool.pool, error: String(err) }),
+      );
+      // Counts as broken, so the next one waits.
+      await db.update(nodes).set({ endedAt: now, revokedAt: now }).where(eq(nodes.id, id));
+    }
+  }
+  return started;
+}
+
+export interface BootConfig {
+  workerUrl: string;
+  /** The executor, gVisor and crane as one archive, and its hash. */
+  bundleUrl: string;
+  bundleSha256: string;
+  idleSeconds: number;
+}
+
+/** The script. Values are checked, because they end up in a shell. */
+export function bootScript(config: BootConfig, pool: 'compute' | 'fetch', token: string): string {
+  for (const [value, shape] of [
+    [config.workerUrl, /^https:\/\/[a-z0-9.-]+$/],
+    [config.bundleUrl, /^https:\/\/[A-Za-z0-9.\-_/?&=%]+$/],
+    [config.bundleSha256, /^[0-9a-f]{64}$/],
+    [token, /^[A-Za-z0-9_-]+$/],
+    [String(config.idleSeconds), /^[0-9]+$/],
+  ] as const) {
+    if (!shape.test(value)) throw new Error('not a boot value');
+  }
+  return `#!/bin/bash
+# Whatever happens below, the machine ends itself.
+shutdown -h +${Math.floor(REMOVE_AFTER_MS / 60_000)}
+trap 'shutdown -h now' EXIT
+set -e
+mkdir -p /opt/px && cd /opt/px
+curl -fsS --retry 5 -o node.tgz '${config.bundleUrl}'
+echo '${config.bundleSha256}  node.tgz' | sha256sum -c
+tar xzf node.tgz
+(umask 077; echo '${token}' > token)
+export EXECUTOR_URL='${config.workerUrl}' EXECUTOR_TOKEN_FILE=/opt/px/token EXECUTOR_MODE=${pool}
+export EXECUTOR_RUNSC=/opt/px/bin/runsc EXECUTOR_CRANE=/opt/px/bin/crane
+export EXECUTOR_IDLE_EXIT_SECONDS=${config.idleSeconds} EXECUTOR_MAX_AGE_SECONDS=${MAX_AGE_MS / 1000 - 300}
+/opt/px/bin/proofexchange-executor
+`;
+}

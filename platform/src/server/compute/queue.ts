@@ -347,7 +347,7 @@ export async function recordCloudSpend(tx: Executor, micro: bigint, now: Date = 
 }
 
 /** UTC, like the budget it caps. */
-function monthOf(now: Date): string {
+export function monthOf(now: Date): string {
   return now.toISOString().slice(0, 7);
 }
 

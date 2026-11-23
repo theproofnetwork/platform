@@ -214,6 +214,13 @@ export const nodes = verify.table(
     expiresAt: at('expires_at').notNull(),
     revokedAt: at('revoked_at'),
     lastSeenAt: at('last_seen_at'),
+    /** Machines the autoscaler started. Others, such as a developer's, have none of these. */
+    instanceId: text('instance_id'),
+    startedAt: at('started_at'),
+    endedAt: at('ended_at'),
+    pricePerHourMicro: micro('price_per_hour_micro'),
+    /** Its cost is in `cloud_spend` up to here. */
+    accountedUntil: at('accounted_until'),
   },
   (t) => [uniqueIndex('nodes_token_key').on(t.tokenSha256)],
 );
