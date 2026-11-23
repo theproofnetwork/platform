@@ -1,12 +1,13 @@
 {
   // The verification Worker, dev. Its secrets: LEASE_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
-  // The Hyperdrive binding DB follows with the dev database.
   "name": "proofexchange-verify-dev",
   "account_id": "2471e795cf2fe83986f684c4b94e6939",
   "main": "src/verify-worker/index.ts",
   "compatibility_date": "2026-11-23",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  // proofexchange-dev-verify: the role `verify` on pg-dev, through the tunnel pg-dev.
+  "hyperdrive": [{ "binding": "DB", "id": "77eba716720e4c7e8fb1b909743b3fb7" }],
   "triggers": { "crons": ["* * * * *"] },
   "observability": { "enabled": true },
   "vars": {
