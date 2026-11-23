@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button } from './Button';
+import { CodeBlock } from './CodeBlock';
 import { cn } from './cn';
 
 /**
@@ -23,11 +24,9 @@ export function CopyField({
   const [copied, setCopied] = useState(false);
   return (
     <div className={cn('flex gap-2', wrap ? 'items-start' : 'items-center', className)}>
-      <code
-        className={cn('flex-1 overflow-x-auto bg-highlight px-2 py-1 font-mono text-xs', wrap && 'whitespace-pre-wrap')}
-      >
+      <CodeBlock wrap={wrap} className="flex-1">
         {value}
-      </code>
+      </CodeBlock>
       <Button
         type="button"
         variant="subtle"

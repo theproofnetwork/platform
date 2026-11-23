@@ -26,7 +26,7 @@ import { startingBalanceMicro } from '@/server/accounts';
 import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { countMarkets, hasTraded, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
+import { countMarkets, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
@@ -84,15 +84,10 @@ export default async function Home({
       PAGE,
     ),
   ]);
-  // Getting started until the viewer's first trade or "Explore yourself", illustrated with the most traded
-  // open market; then onboarding an AI agent, until they have one.
+  // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
+  // then onboarding an AI agent, until they have one.
   const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
-  const tutorial =
-    account && (await hasAgentKey(account))
-      ? null
-      : explored || (account && (await hasTraded(account.id)))
-        ? 'agent'
-        : 'start';
+  const tutorial = account && (await hasAgentKey(account)) ? null : explored ? 'agent' : 'start';
   const example = tutorial === 'start' ? await tutorialExample() : undefined;
   const cookieJar = await cookies();
   const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';

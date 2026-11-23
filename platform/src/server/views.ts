@@ -483,16 +483,6 @@ export async function accountPositions(accountId: string, database: Db = getDb()
   });
 }
 
-/** Whether `accountId` has placed any order: past getting started. */
-export async function hasTraded(accountId: string, database: Db = getDb()): Promise<boolean> {
-  const [row] = await database
-    .select({ one: sql`1` })
-    .from(orders)
-    .where(eq(orders.accountId, accountId))
-    .limit(1);
-  return row !== undefined;
-}
-
 export async function accountOrders(accountId: string, q: { cursor?: string; limit: number }, database: Db = getDb()) {
   const rows = await database
     .select({ order: orders, label: outcomes.label, slug: markets.slug })
