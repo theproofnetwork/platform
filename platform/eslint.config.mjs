@@ -20,7 +20,17 @@ const eslintConfig = defineConfig([
       ],
     },
   },
-  globalIgnores(['node_modules/**', '.next/**', 'out/**', 'build/**', 'next-env.d.ts', '.claude/**']),
+  globalIgnores([
+    'node_modules/**',
+    '.next/**',
+    '.cloudflare/**',
+    '.vinext/**',
+    'dist/**',
+    'out/**',
+    'build/**',
+    'next-env.d.ts',
+    '.claude/**',
+  ]),
 ]);
 
 export default eslintConfig;

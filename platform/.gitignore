@@ -17,3 +17,7 @@ next-env.d.ts
 
 # Claude Code local state and worktrees
 .claude/
+/dist/
+.vinext/
+.cloudflare/
+.dev.vars

@@ -1,7 +1,7 @@
-import { Ajv2020, type ErrorObject } from 'ajv/dist/2020.js';
+import type { ErrorObject } from 'ajv';
 import type { Challenge, Submission, Verifier } from '@/db/schema';
 import type { Job } from '@/lib/locators';
-import jobSchema from './job.schema.json';
+import validate from './job.validate.js';
 
 /**
  * The job the platform sends the runner, checked against the runner's own
@@ -9,11 +9,9 @@ import jobSchema from './job.schema.json';
  * can't disagree on what a valid job is.
  *
  * `job.schema.json` is a copy of `runner/schemas/job.schema.json` (the image
- * is built from `platform/` alone); `tests/unit/runner-contract.test.ts`
+ * is built from `platform/` alone), `job.validate.js` the code generated from it; `tests/unit/runner-contract.test.ts`
  * fails when they drift.
  */
-
-const validate = new Ajv2020({ allErrors: true, strict: true }).compile<Job>(jobSchema);
 
 export class InvalidJobError extends Error {
   override readonly name = 'InvalidJobError';

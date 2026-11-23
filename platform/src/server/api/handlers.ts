@@ -20,6 +20,7 @@ import { openApiDocument } from './openapi';
 import * as S from './schemas';
 import { normalizeSearch } from '@/lib/search';
 import { follow, unfollow } from '../follows';
+import { background } from '../runtime';
 
 /**
  * Every `/api/v1` handler. Route files under `app/api/v1` only bind these to
@@ -279,7 +280,7 @@ export const postMarketComment = route(async (req, params) => {
     parentId: body.parentId ?? null,
   });
   events.log('comment.posted', { accountId: principal.account.id, marketId: market.id });
-  void mailMentions(created.id).catch((err) => console.error('[mentions] mail failed', err));
+  background('mentions mail', () => mailMentions(created.id));
   const view = await getComment(created.id, principal.account.id);
   return respond(S.Comment, view, { status: 201, principal });
 });

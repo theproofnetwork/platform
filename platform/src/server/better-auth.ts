@@ -8,6 +8,7 @@ import { magicLink } from 'better-auth/plugins/magic-link';
 import { apiKey } from '@better-auth/api-key';
 import { getDb, type Database } from '@/db';
 import * as authSchema from '@/db/auth-schema';
+import { scoped } from './runtime';
 import { CLIENT_IP_HEADER } from './api/http';
 import { ensureAccountForUser } from './accounts';
 import { institutionForEmail } from './institution-domains';
@@ -112,7 +113,9 @@ const DISABLED_API_KEY_PATHS = [
  * account (`mailExistingAccount`). Random per process and never sent to a
  * client, so `/sign-in/magic-link`'s client-supplied `metadata` cannot forge it.
  */
-const EXISTING_ACCOUNT = randomBytes(16).toString('hex');
+let existingAccountMarker: string | undefined;
+/** Made on first use: Workers has no randomness while modules load. */
+const existingAccount = () => (existingAccountMarker ??= randomBytes(16).toString('hex'));
 
 /**
  * Onboarding with an address that already has a confirmed account: one mail
@@ -125,7 +128,7 @@ const EXISTING_ACCOUNT = randomBytes(16).toString('hex');
 export async function mailExistingAccount(email: string, callbackURL: string): Promise<void> {
   try {
     await getAuth().api.signInMagicLink({
-      body: { email, callbackURL, errorCallbackURL: callbackURL, metadata: { existingAccount: EXISTING_ACCOUNT } },
+      body: { email, callbackURL, errorCallbackURL: callbackURL, metadata: { existingAccount: existingAccount() } },
       headers: new Headers(),
     });
   } catch (err) {
@@ -348,7 +351,7 @@ export function createAuth(database: Database) {
               message: 'too many sign-in links to this address; try again later',
             });
           }
-          if (metadata?.existingAccount === EXISTING_ACCOUNT && (await authMailBudget(address))) {
+          if (metadata?.existingAccount === existingAccount() && (await authMailBudget(address))) {
             // Onboarding with an address that has an account: say so, and add
             // a code for the page the person is on (`/verify-email`'s
             // `CodeForm`). For a confirmed address that code signs in.
@@ -387,13 +390,8 @@ export function createAuth(database: Database) {
 
 export type Auth = ReturnType<typeof createAuth>;
 
-let cached: Auth | undefined;
-
 /**
  * Lazy, like `getDb()`: `next build` imports every route module and must not
  * need a database or a secret.
  */
-export function getAuth(): Auth {
-  cached ??= createAuth(getDb());
-  return cached;
-}
+export const getAuth = scoped((): Auth => createAuth(getDb()));

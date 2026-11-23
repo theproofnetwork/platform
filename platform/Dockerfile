@@ -17,7 +17,7 @@ CMD ["npm", "run", "db:migrate"]
 
 FROM deps AS build
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 DOCKER_BUILD=1
 RUN --mount=type=cache,target=/app/.next/cache npm run build
 
 FROM node:26-bookworm-slim AS app

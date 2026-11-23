@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import bundled from '../../config/institution-domains.json';
 import { hasSubaddress } from '@/lib/email-address';
 
 /**
@@ -18,7 +19,7 @@ import { hasSubaddress } from '@/lib/email-address';
  * A domain also admits its subdomains (`inf.ethz.ch` matches `ethz.ch`), and
  * matching never goes below two labels, so a bare TLD on the list admits
  * nobody. List exact institutional domains: `ac.uk` would admit every UK
- * university. The file is read once per process; restart after changing it.
+ * university. The file is part of the build; deploy after changing it.
  *
  * The file is generated (`npm run institutions:build`) from swot, ROR and
  * Hipo's list plus `config/institution-domains.curated.json`; see
@@ -30,16 +31,15 @@ export interface Institution {
   name: string;
 }
 
-const DEFAULT_PATH = 'config/institution-domains.json';
-
 let cached: { path: string; domains: Map<string, string> } | undefined;
 
 function domains(): Map<string, string> {
-  const path = process.env.INSTITUTION_DOMAINS_PATH || DEFAULT_PATH;
+  const path = process.env.INSTITUTION_DOMAINS_PATH || 'config/institution-domains.json';
   if (cached?.path === path) return cached.domains;
-  // Read at runtime from the working directory; the image copies config/ in
-  // itself. Traced, this one read pulls the whole project into standalone.
-  const parsed = JSON.parse(readFileSync(/*turbopackIgnore: true*/ path, 'utf8')) as {
+  // Bundled, because Workers has no file system; the override is for Node only.
+  const parsed = (
+    process.env.INSTITUTION_DOMAINS_PATH ? JSON.parse(readFileSync(/*turbopackIgnore: true*/ path, 'utf8')) : bundled
+  ) as {
     domains?: Record<string, unknown>;
   };
   if (!parsed.domains || typeof parsed.domains !== 'object') {
