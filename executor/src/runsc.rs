@@ -126,6 +126,7 @@ impl Runsc {
             .arg(format!("--unit={id}"))
             .arg(format!("--property=MemoryMax={}M", run.limits.memory_mb + OWN_MEMORY_MB))
             .arg("--property=MemorySwapMax=0")
+            .args(oom_policy())
             .arg(format!("--property=TasksMax={}", run.limits.pids + OWN_TASKS))
             .arg(format!("--property=CPUQuota={}%", u64::from(run.limits.cpus) * 100))
             // The shell is in the scope, so it can read what the limits did after the sandbox is gone.
@@ -211,6 +212,25 @@ impl Runsc {
         delete.args(["delete", "--force", id]);
         quiet(delete);
     }
+}
+
+/// systemd 253 and newer end a whole scope when one process runs out of memory,
+/// which would hide from us what happened. Older ones don't know the property.
+fn oom_policy() -> Option<&'static str> {
+    static VERSION: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let version = *VERSION.get_or_init(|| {
+        let out = Command::new("systemctl")
+            .arg("--version")
+            .output()
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        String::from_utf8_lossy(&out)
+            .split_whitespace()
+            .nth(1)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    });
+    (version >= 253).then_some("--property=OOMPolicy=continue")
 }
 
 /// What a step's end means. `facts` is what its scope saw; without them the

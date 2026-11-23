@@ -8,4 +8,4 @@ Runs on a node. It leases jobs from the verification Worker over HTTPS, runs eac
 
 Configuration: the top of [`src/main.rs`](src/main.rs). Build: `cargo build --release`.
 
-Tests: `cargo test`. The sandbox tests run hostile programs in real gVisor and skip themselves without `EXECUTOR_TEST_RUNSC` (the binary) and `EXECUTOR_TEST_ROOTFS` (an unpacked busybox). **Never run as root so far.**
+Tests: `cargo test`. The sandbox tests run hostile programs in real gVisor and skip themselves without `EXECUTOR_TEST_RUNSC` (the binary) and `EXECUTOR_TEST_ROOTFS` (an unpacked busybox). CI runs them as root, as on a node.
