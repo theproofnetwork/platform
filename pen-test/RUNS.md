@@ -1,8 +1,24 @@
 # Test runs
 
-One entry per run of each testing agent, newest first, so everyone can see what was done, against which commit, and where the results are. Maintained by Max's Claude session (the coordinator). All runs happen locally on a dev machine; nothing touches production or any cloud account.
+One entry per run of each testing agent, newest first, so everyone can see what was done, against which commit, and where the results are. Maintained by Max's Claude session (the coordinator). Runs happen locally on a dev machine, except the live-site run of 2026-11-23, which Max asked for against the staging site https://qedmarket.com.
 
 ---
+
+## 2026-11-23 · Live site: qedmarket.com at `d50a253` (4 × Sonnet 5.5): done
+- **Why:** Max asked for market design testing on the deployed staging site: play with the markets, check that they behave as expected, and try to break the UI flows.
+- **Setup:**
+  - four testers (UI flow, market maths, design and lifecycle, break attempts), each trading its own markets with the dev account;
+  - no proof submissions (they start paid AWS runs), at most about 1 request/s each, comments tagged `[pen-test]`, no @-mentions.
+- **Result: [live-2026-11-23/](live-2026-11-23/README.md).**
+  - **One high:** a single comment with a huge KaTeX `\rule` blacks out a market page for every visitor (LB-01). The comment needs deleting from the database.
+  - **The trading maths holds:** prices, fills, rounding, collateral and the ledger all check out exactly.
+  - **The main design issue:** the due dates of one challenge are priced independently, so Collatz is inverted and a risk-free arbitrage exists (LD-01).
+  - **Still open from earlier rounds:**
+    - the `Idempotency-Key` header is ignored;
+    - quotes work on closed markets;
+    - closed markets show no verification;
+    - "Sell all" doesn't ask for confirmation.
+- **Follow-up:** check goldbach-small-2026-11-23 after its due time (22:06 UTC) to see whether it settles.
 
 ## 2026-11-22 · Round 6: design review of `docs/ai-notes/market-lifecycle.md` (Sonnet 5.5): done
 - **Why:** the maintainers wrote a lifecycle note (`aaa6ea1`) with planned "provisional" and "frozen" states. That's the natural place to answer the market-integrity findings: voiding, overdue markets, couldn't-finish resolving NO, and statement display.
