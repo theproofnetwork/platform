@@ -21,6 +21,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN --mount=type=cache,target=/app/.next/cache npm run build
 
 FROM node:26-bookworm-slim AS app
+# git takes the snapshots of challenge and submission repositories (server/snapshots/).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 # The commit this image was built from: `docker inspect` shows it, and
 # `GET /api/v1/version` reports it. The build context has no .git.
 ARG GIT_COMMIT=unknown
