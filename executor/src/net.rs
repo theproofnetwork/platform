@@ -64,15 +64,24 @@ impl Namespace {
         // The rules first, so nothing is ever open.
         let list = allow.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
         nft(&format!(
-            "table inet pxfetch {{\n\
-             chain forward {{ type filter hook forward priority -10; policy accept;\n\
-               iifname \"{HOST_SIDE}\" ip daddr {{ {list} }} tcp dport 443 accept\n\
-               iifname \"{HOST_SIDE}\" drop\n\
-               oifname \"{HOST_SIDE}\" ct state established,related accept\n\
-               oifname \"{HOST_SIDE}\" drop }}\n\
-             chain input {{ type filter hook input priority -10; policy accept; iifname \"{HOST_SIDE}\" drop }}\n\
-             chain out {{ type nat hook postrouting priority 100; policy accept; ip saddr 10.200.77.2 masquerade }}\n\
-             }}\n"
+            "table inet pxfetch {{
+  chain forward {{
+    type filter hook forward priority -10; policy accept;
+    iifname \"{HOST_SIDE}\" ip daddr {{ {list} }} tcp dport 443 accept
+    iifname \"{HOST_SIDE}\" drop
+    oifname \"{HOST_SIDE}\" ct state established,related accept
+    oifname \"{HOST_SIDE}\" drop
+  }}
+  chain input {{
+    type filter hook input priority -10; policy accept;
+    iifname \"{HOST_SIDE}\" drop
+  }}
+  chain out {{
+    type nat hook postrouting priority 100; policy accept;
+    ip saddr 10.200.77.2 masquerade
+  }}
+}}
+"
         ))?;
         let n = ns.name.as_str();
         ip(&["netns", "add", n])?;
