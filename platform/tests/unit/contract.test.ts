@@ -3,35 +3,45 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { contractSchemas } from '../../scripts/contract-schemas';
-import { Lease, Manifest, Report, type StepReport } from '@/lib/contract';
-import { decide } from '@/lib/contract/verdict';
+import { Lease, Manifest, Report, type Resources, type StepReport } from '@/lib/contract';
+import { decide, nextGroups, problem } from '@/lib/contract/verdict';
 
 const sha = 'a'.repeat(64);
 const image = `ghcr.io/x/y@sha256:${sha}`;
-const limits = { cpus: 4, memoryMb: 16_000, diskMb: 1000, pids: 100 };
+const limits = { pids: 100 } as { pids: number; seconds?: number };
+const small: Resources = { cpus: 1, memoryMb: 64, diskMb: 1 };
 const raw = () => ({
   version: 1,
   name: 'lean',
-  inputs: ['submission'],
-  steps: [
-    {
-      name: 'build',
-      image,
-      command: ['build'],
-      inputs: ['job.submission'],
-      outputs: [{ name: 'export', maxBytes: 100 }],
-      limits,
-      rejectOnFailure: 'build_failed',
+  groups: { a: { min: small, default: small }, b: { min: small, default: small } } as Record<
+    string,
+    { min: Resources; default: Resources }
+  >,
+  entrypoints: {
+    verify: {
+      inputs: ['submission'],
+      steps: [
+        {
+          name: 'build',
+          group: 'a',
+          image,
+          command: ['build'],
+          inputs: ['job.submission'],
+          outputs: [{ name: 'export', maxBytes: 100 }],
+          limits,
+          rejectOnFailure: 'build_failed',
+        },
+        { name: 'kernel', group: 'b', image, command: ['k'], inputs: ['build.export'], limits, check: true },
+        { name: 'nanoda', group: 'b', image, command: ['n'], inputs: ['build.export'], limits, check: true },
+      ],
     },
-    { name: 'kernel', image, command: ['k'], inputs: ['build.export'], limits, check: true },
-    { name: 'nanoda', image, command: ['n'], inputs: ['build.export'], limits, check: true },
-  ],
+  },
 });
 type Raw = ReturnType<typeof raw>;
-const manifest = Manifest.parse(raw());
-const broken = (change: (m: Raw) => void) => {
+const entry = Manifest.parse(raw()).entrypoints.verify;
+const broken = (change: (steps: Raw['entrypoints']['verify']['steps'], m: Raw) => void) => {
   const m = raw();
-  change(m);
+  change(m.entrypoints.verify.steps, m);
   return Manifest.safeParse(m).success;
 };
 
@@ -49,27 +59,64 @@ const check = (step: string, status: 'accept' | 'reject' | 'decline' | 'fault', 
   verdict: { status, reason: `${step}_${status}`, message: '' },
   ...over,
 });
-const run = (...steps: StepReport[]) => decide(manifest, { steps });
 const good = [build(), check('kernel', 'accept'), check('nanoda', 'accept')];
+const groupOf = (step: string) => entry.steps.find((s) => s.name === step)?.group;
+/** As the queue does it: group by group, each one's reports checked when they arrive. */
+const run = (...steps: StepReport[]) => {
+  const earlier: StepReport[] = [];
+  const over: string[] = [];
+  for (;;) {
+    const next = nextGroups(entry, earlier, over, over);
+    if (next.length === 0) break;
+    for (const g of next) {
+      const mine = steps.filter((s) => groupOf(s.step) === g || (groupOf(s.step) === undefined && g === 'a'));
+      const why = problem(entry, g, earlier, mine);
+      if (why) return { verdict: 'infrastructure', reason: why, message: '' };
+      earlier.push(...mine);
+      over.push(g);
+    }
+  }
+  // A report of a group that never ran can't be handed in at all.
+  if (earlier.length !== steps.length) return { verdict: 'infrastructure', reason: 'never ran', message: '' };
+  return decide(entry, earlier);
+};
 
 describe('manifest', () => {
   it('accepts a good one', () => expect(broken(() => {})).toBe(true));
-  it.each<[string, (m: Raw) => void]>([
-    ['an image by tag', (m) => (m.steps[0].image = 'ghcr.io/x/y:latest')],
-    ['a step reading a later step', (m) => (m.steps[0].inputs = ['kernel.out'])],
-    ['a step reading itself', (m) => (m.steps[0].inputs = ['build.export'])],
-    ['an unknown job input', (m) => (m.steps[0].inputs = ['job.other'])],
-    ['two steps of one name', (m) => (m.steps[2].name = 'kernel')],
-    ['a step called job', (m) => (m.steps[0].name = 'job')],
-    ['no check', (m) => m.steps.splice(1)],
-    ['no steps', (m) => m.steps.splice(0)],
-    ['a path as a name', (m) => (m.steps[0].outputs![0].name = '../x')],
-    ['a doubled input', (m) => (m.steps[1].inputs = ['build.export', 'build.export'])],
-    ['an unknown field', (m) => Object.assign(m.steps[0], { network: true })],
-    ['a check that rejects by failing', (m) => Object.assign(m.steps[1], { rejectOnFailure: 'x' })],
-    ['only untrusted checks', (m) => m.steps.forEach((s) => Object.assign(s, { untrusted: true }))],
-    ['no command', (m) => (m.steps[0].command = [])],
-    ['no memory', (m) => (m.steps[0].limits = { ...limits, memoryMb: 0 })],
+  it.each<[string, (s: Raw['entrypoints']['verify']['steps'], m: Raw) => void]>([
+    ['an image by tag', (s) => (s[0].image = 'ghcr.io/x/y:latest')],
+    ['a step reading a later step', (s) => (s[0].inputs = ['kernel.out'])],
+    ['a step reading itself', (s) => (s[0].inputs = ['build.export'])],
+    ['an unknown job input', (s) => (s[0].inputs = ['job.other'])],
+    ['two steps of one name', (s) => (s[2].name = 'kernel')],
+    ['a step called job', (s) => (s[0].name = 'job')],
+    ['no check', (s) => s.splice(1)],
+    ['no steps', (s) => s.splice(0)],
+    ['a path as a name', (s) => (s[0].outputs![0].name = '../x')],
+    ['a doubled input', (s) => (s[1].inputs = ['build.export', 'build.export'])],
+    ['an unknown field', (s) => Object.assign(s[0], { network: true })],
+    ['a check that rejects by failing', (s) => Object.assign(s[1], { rejectOnFailure: 'x' })],
+    ['only untrusted checks', (s) => s.forEach((x) => Object.assign(x, { untrusted: true }))],
+    ['no command', (s) => (s[0].command = [])],
+    ['no processes', (s) => (s[0].limits = { pids: 0 })],
+    ['an unknown group', (s) => (s[0].group = 'zz')],
+    ['a group named like a property', (s) => (s[0].group = 'constructor')],
+    ['a default below the minimum', (_, m) => (m.groups.a.min = { ...small, cpus: 2 })],
+    ['no verify', (_, m) => Object.assign(m, { entrypoints: { other: m.entrypoints.verify } })],
+    [
+      'groups that wait for each other',
+      (s) => {
+        s[1].group = 'a';
+        s[1].inputs = ['mid.o'];
+        s.splice(1, 0, {
+          ...s[0],
+          name: 'mid',
+          group: 'b',
+          inputs: ['build.export'],
+          outputs: [{ name: 'o', maxBytes: 1 }],
+        } as never);
+      },
+    ],
   ])('refuses %s', (_, change) => expect(broken(change)).toBe(false));
 });
 
@@ -80,9 +127,11 @@ describe('lease', () => {
       leaseNo: 1,
       token: 't'.repeat(40),
       paidForMs: 120_000,
-      manifest: raw(),
+      resources: small,
+      steps: raw().entrypoints.verify.steps,
       params: {},
-      inputs: { submission: { url, sha256: sha } },
+      inputs: { 'job.submission': { url, sha256: sha } },
+      keep: [],
     }).success;
   it('takes https inputs only', () => {
     expect(lease('https://r2.example/x')).toBe(true);

@@ -10,9 +10,13 @@ pub struct Lease {
     pub lease_no: u64,
     pub token: String,
     pub paid_for_ms: u64,
-    pub manifest: Manifest,
+    pub resources: Resources,
+    pub steps: Vec<Step>,
     pub params: serde_json::Map<String, serde_json::Value>,
+    /// What comes from outside the group, by reference.
     pub inputs: BTreeMap<String, Input>,
+    /// Outputs other groups need.
+    pub keep: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -23,18 +27,11 @@ pub struct Input {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Manifest {
-    pub version: u32,
-    pub name: String,
-    pub inputs: Vec<String>,
-    pub steps: Vec<Step>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Step {
     pub name: String,
+    /// All steps of a lease are of one group.
+    pub group: String,
     pub image: String,
     pub command: Vec<String>,
     #[serde(default)]
@@ -60,11 +57,17 @@ pub struct Output {
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Limits {
+    pub pids: u64,
+    pub seconds: Option<u64>,
+}
+
+/// What a group runs on. Each step may use all of it.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Resources {
     pub cpus: u32,
     pub memory_mb: u64,
     pub disk_mb: u64,
-    pub pids: u64,
-    pub seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,20 +165,18 @@ impl Lease {
     /// The Worker checks manifests already. What this node turns into paths and
     /// arguments it checks again, so a broken Worker can't reach the node's files.
     pub fn check(&self) -> anyhow::Result<()> {
-        let m = &self.manifest;
-        anyhow::ensure!(m.version == 1, "unknown manifest version");
         anyhow::ensure!(
             self.job_id.len() == 36 && self.job_id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
             "not a job id"
         );
         anyhow::ensure!(
-            m.inputs.iter().all(|i| is_name(i) && self.inputs.contains_key(i)),
-            "bad inputs"
+            self.inputs.keys().chain(&self.keep).all(|r| is_ref(r)),
+            "bad references"
         );
         for input in self.inputs.values() {
             anyhow::ensure!(is_sha256(&input.sha256), "bad input hash");
         }
-        for step in &m.steps {
+        for step in &self.steps {
             anyhow::ensure!(is_name(&step.name) && step.name != "job", "bad step name");
             anyhow::ensure!(step.inputs.iter().all(|i| is_ref(i)), "bad step input");
             anyhow::ensure!(step.outputs.iter().all(|o| is_name(&o.name)), "bad step output");

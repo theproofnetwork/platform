@@ -1,40 +1,35 @@
 import { eq } from 'drizzle-orm';
 import { submissions, type Challenge, type Submission } from '@/db/schema';
-import type { Manifest } from '@/lib/contract';
+import type { RunPayload } from '@/db/verify-schema';
+import { VERIFY, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
 import type { Db, Executor } from '../ledger';
 import { snapshotKey } from '../snapshots/store';
-import { enqueue, PRICE_PER_HOUR_MICRO, SLICE_MS } from './queue';
-import { available, lockWallet, priceOf } from './wallet';
+import { firstSlice, startRun } from './queue';
+import { available, lockWallet } from './wallet';
 
-/** What a job's payload holds. Inputs are keys in the snapshot store. */
-export interface JobPayload {
-  manifest: Manifest;
-  params: Record<string, unknown>;
-  inputs: Record<string, { key: string; sha256: string }>;
-}
-
-/** The inputs a manifest may ask for. */
+/** The inputs a manifest's `verify` may ask for. */
 export const JOB_INPUTS = ['challenge', 'submission'] as const;
 
 /** Refuses a submission whose account can't pay for the first slice of its run. */
-export async function requireQuota(accountId: string, database: Db): Promise<void> {
+export async function requireQuota(accountId: string, manifest: Manifest, database: Db): Promise<void> {
   const now = new Date();
   const left = await database.transaction(async (tx) => available(await lockWallet(tx, accountId, now)));
-  if (left < priceOf(SLICE_MS, PRICE_PER_HOUR_MICRO)) {
+  const payload: RunPayload = { manifest, params: {}, inputs: {}, resources: {} };
+  if (left < firstSlice({ entrypoint: VERIFY, payload })) {
     throw new ApiError(402, 'quota_exhausted', 'your verification quota is used up; it refills over time');
   }
 }
 
-/** Queues the run of a submission, in the transaction that creates it. */
-export async function enqueueSubmission(
+/** Starts the run of a submission, in the transaction that creates it. */
+export async function runSubmission(
   tx: Executor,
   submission: Submission,
   challenge: Challenge,
   manifest: Manifest,
 ): Promise<void> {
   if (!challenge.bundleSha256 || !submission.bundleSha256) throw new Error('a run needs both snapshots');
-  const payload: JobPayload = {
+  const payload: RunPayload = {
     manifest,
     params: {
       challenge: {
@@ -49,17 +44,10 @@ export async function enqueueSubmission(
       challenge: { key: snapshotKey(challenge.bundleSha256), sha256: challenge.bundleSha256 },
       submission: { key: snapshotKey(submission.bundleSha256), sha256: submission.bundleSha256 },
     },
+    resources: {},
   };
-  await enqueue(
-    tx,
-    {
-      accountId: submission.accountId,
-      subject: subjectOf(submission.id),
-      payload,
-      pricePerHourMicro: PRICE_PER_HOUR_MICRO,
-    },
-    submission.createdAt,
-  );
+  const run = { accountId: submission.accountId, subject: subjectOf(submission.id), entrypoint: VERIFY, payload };
+  await startRun(tx, run, submission.createdAt);
 }
 
 export function subjectOf(submissionId: string): string {

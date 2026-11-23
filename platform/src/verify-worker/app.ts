@@ -1,12 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { jobs, nodes, type Job } from '@/db/verify-schema';
-import { LogUpload, Manifest, Report, type Lease } from '@/lib/contract';
-import { decide } from '@/lib/contract/verdict';
-import type { RanResult } from '@/server/compute/outbox';
-import { complete, failed, heartbeat, lease, type QueueOptions } from '@/server/compute/queue';
-import type { JobPayload } from '@/server/compute/submission';
+import { jobs, nodes, runs, type Run } from '@/db/verify-schema';
+import { Report, Upload, type Entrypoint, type Lease, type Resources, type StepReport } from '@/lib/contract';
+import { failed, heartbeat, lease, report, type QueueOptions } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { presign, type StoreCredentials } from './presign';
 
@@ -17,7 +14,7 @@ import { presign, type StoreCredentials } from './presign';
  *
  *   POST /v1/lease                 204, or a Lease
  *   POST /v1/jobs/{id}/heartbeat   { paidForMs }, or 409: stop now
- *   POST /v1/jobs/{id}/logs        where to upload logs
+ *   POST /v1/jobs/{id}/uploads     where to put logs, and outputs other groups need
  *   POST /v1/jobs/{id}/report      the run ended
  *   POST /v1/jobs/{id}/failed      the node couldn't run it
  */
@@ -49,7 +46,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     if (pathname === '/healthz' && req.method === 'GET') return json({ status: 'ok' });
     if (req.method !== 'POST') throw new HttpError(404, 'not_found');
     if (pathname === '/v1/lease') return await takeLease(req, deps);
-    const match = /^\/v1\/jobs\/([0-9a-f-]{36})\/(heartbeat|logs|report|failed)$/.exec(pathname);
+    const match = /^\/v1\/jobs\/([0-9a-f-]{36})\/(heartbeat|uploads|report|failed)$/.exec(pathname);
     if (!match) throw new HttpError(404, 'not_found');
     return await onJob(req, deps, match[1], match[2]);
   } catch (err) {
@@ -68,30 +65,54 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
     .returning({ id: nodes.id });
   if (!node) throw new HttpError(401, 'unauthorized');
 
-  const job = await lease(deps.db, node.id, { ...deps.queue, now });
-  if (!job) return new Response(null, { status: 204 });
-  const payload = job.payload as JobPayload;
-  const manifest = Manifest.safeParse(payload.manifest);
-  if (!manifest.success || !manifest.data.inputs.every((i) => payload.inputs[i]) || !job.paidUntil) {
-    await failed(deps.db, job.id, job.leaseNo, { now });
-    console.error(JSON.stringify({ level: 'error', msg: 'job cannot be leased', job: job.id }));
-    return new Response(null, { status: 204 });
+  const leased = await lease(deps.db, node.id, { ...deps.queue, now });
+  if (!leased) return new Response(null, { status: 204 });
+  const { job, run, reports } = leased;
+  const entry = entryOf(run);
+  const steps = entry.steps.filter((s) => s.group === job.group);
+  const own = new Set(steps.map((s) => s.name));
+  const inputs: Lease['inputs'] = {};
+  for (const ref of new Set(steps.flatMap((s) => s.inputs))) {
+    const source = own.has(ref.split('.')[0]) ? null : sourceOf(ref, run, reports);
+    if (source)
+      inputs[ref] = { url: presign(deps.store, 'GET', source.key, URL_SECONDS, {}, now), sha256: source.sha256 };
   }
   const body: Lease = {
     jobId: job.id,
     leaseNo: job.leaseNo,
     token: leaseToken(deps.secret, job.id, job.leaseNo),
     paidForMs: job.paidUntil.getTime() - now.getTime(),
-    manifest: manifest.data,
-    params: payload.params,
-    inputs: Object.fromEntries(
-      manifest.data.inputs.map((name) => {
-        const { key, sha256: hash } = payload.inputs[name];
-        return [name, { url: presign(deps.store, 'GET', key, URL_SECONDS, {}, now), sha256: hash }];
-      }),
-    ),
+    resources: job.resources,
+    steps,
+    params: run.payload.params,
+    inputs,
+    keep: kept(entry, job.group),
   };
   return json(body);
+}
+
+function entryOf(run: Run): Entrypoint {
+  return run.payload.manifest.entrypoints[run.entrypoint];
+}
+
+/** Where an input from outside the group is stored. */
+function sourceOf(ref: string, run: Run, reports: StepReport[]): { key: string; sha256: string } | null {
+  const [step, name] = ref.split('.');
+  if (step === 'job') return run.payload.inputs[name] ?? null;
+  const made = reports.find((r) => r.step === step)?.outputs.find((o) => o.name === name);
+  return made ? { key: outputKey(run.id, ref, made.sha256), sha256: made.sha256 } : null;
+}
+
+/** Named by its content, so a later upload can't replace what was reported. */
+function outputKey(runId: string, ref: string, sha256: string): string {
+  return `work/${runId}/${ref}.${sha256}`;
+}
+
+/** The outputs of a group that other groups read. */
+function kept(entry: Entrypoint, group: string): string[] {
+  const own = new Set(entry.steps.filter((s) => s.group === group).map((s) => s.name));
+  const read = entry.steps.filter((s) => s.group !== group).flatMap((s) => s.inputs);
+  return [...new Set(read)].filter((ref) => own.has(ref.split('.')[0]));
 }
 
 const LeaseNo = z.number().int().min(1);
@@ -114,53 +135,58 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     if (!(await failed(deps.db, jobId, leaseNo.data, options))) throw new HttpError(409, 'lease_lost');
     return json({});
   }
-  const job = await heldJob(deps.db, jobId, leaseNo.data, now);
-  const manifest = Manifest.parse((job.payload as JobPayload).manifest);
-
-  if (action === 'logs') {
-    const parsed = z.object({ logs: z.array(LogUpload).max(32) }).safeParse(body);
+  if (action === 'report') {
+    const parsed = Report.safeParse((body as { report?: unknown }).report);
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
-    const uploads = parsed.data.logs.map((log) => {
-      if (!manifest.steps.some((s) => s.name === log.step)) throw new HttpError(400, 'invalid_body');
-      const headers = {
-        'content-length': String(log.bytes),
-        'if-none-match': '*',
-        'x-amz-checksum-sha256': Buffer.from(log.sha256, 'hex').toString('base64'),
-      };
-      const key = `evidence/${jobId}/${leaseNo.data}/${log.step}.log`;
-      return { step: log.step, url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers };
-    });
-    return json({ uploads });
-  }
-
-  const report = Report.safeParse((body as { report?: unknown }).report);
-  if (!report.success) throw new HttpError(400, 'invalid_body');
-  const decision = decide(manifest, report.data);
-  if (decision.verdict === 'infrastructure') {
-    console.error(JSON.stringify({ level: 'error', msg: 'run failed', job: jobId, why: decision.message }));
-    if (!(await failed(deps.db, jobId, leaseNo.data, options))) throw new HttpError(409, 'lease_lost');
+    if ((await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options)) === 'lost') {
+      throw new HttpError(409, 'lease_lost');
+    }
     return json({});
   }
-  const result: RanResult = {
-    ...decision,
-    logs: Object.fromEntries(report.data.steps.flatMap((s) => (s.log ? [[`${s.step}.log`, s.log.sha256]] : []))),
-  };
-  if (!(await complete(deps.db, jobId, leaseNo.data, result, options))) throw new HttpError(409, 'lease_lost');
-  return json({});
+
+  const parsed = z.object({ files: z.array(Upload).max(64) }).safeParse(body);
+  if (!parsed.success) throw new HttpError(400, 'invalid_body');
+  const { run, group } = await heldJob(deps.db, jobId, leaseNo.data, now);
+  const entry = entryOf(run);
+  const keep = new Set(kept(entry, group));
+  const uploads = parsed.data.files.map((file) => {
+    let key: string;
+    if (file.kind === 'log') {
+      if (!entry.steps.some((s) => s.name === file.step && s.group === group)) throw new HttpError(400, 'invalid_body');
+      key = `evidence/${jobId}/${leaseNo.data}/${file.step}.log`;
+    } else {
+      const [step, name] = file.ref.split('.');
+      const output = entry.steps.find((s) => s.name === step)?.outputs.find((o) => o.name === name);
+      if (!keep.has(file.ref) || !output || file.bytes > output.maxBytes) throw new HttpError(400, 'invalid_body');
+      key = outputKey(run.id, file.ref, file.sha256);
+    }
+    const headers = {
+      'content-length': String(file.bytes),
+      'if-none-match': '*',
+      'x-amz-checksum-sha256': Buffer.from(file.sha256, 'hex').toString('base64'),
+    };
+    return { url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers };
+  });
+  return json({ uploads });
 }
 
-async function heldJob(db: Db, id: string, leaseNo: number, now: Date): Promise<Job> {
-  const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
+async function heldJob(db: Db, id: string, leaseNo: number, now: Date): Promise<{ run: Run; group: string }> {
+  const [found] = await db
+    .select({ job: jobs, run: runs })
+    .from(jobs)
+    .innerJoin(runs, eq(runs.id, jobs.runId))
+    .where(eq(jobs.id, id));
+  const job = found?.job;
   if (!job || job.status !== 'leased' || job.leaseNo !== leaseNo || !job.paidUntil || job.paidUntil <= now) {
     throw new HttpError(409, 'lease_lost');
   }
-  return job;
+  return { run: found.run, group: job.group };
 }
 
 /** Makes a node's token. Shown once; only its hash is stored. */
-export async function registerNode(db: Db, id: string, expiresAt: Date): Promise<string> {
+export async function registerNode(db: Db, id: string, expiresAt: Date, capacity: Resources): Promise<string> {
   const token = `pxn_${randomBytes(32).toString('base64url')}`;
-  await db.insert(nodes).values({ id, tokenSha256: sha256(token), expiresAt });
+  await db.insert(nodes).values({ id, tokenSha256: sha256(token), expiresAt, ...capacity });
   return token;
 }
 

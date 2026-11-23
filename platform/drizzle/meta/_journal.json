@@ -50,6 +50,20 @@
       "when": 1795467002589,
       "tag": "0006_nodes_and_manifests",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795473306511,
+      "tag": "0007_runs_drop",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795473308775,
+      "tag": "0008_runs_and_steps",
+      "breakpoints": true
     }
   ]
 }

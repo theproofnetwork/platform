@@ -3,10 +3,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
-import { jobs, nodes, outbox, wallets } from '@/db/verify-schema';
+import { jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
 import { Lease, Manifest, type StepReport } from '@/lib/contract';
 import { processOutbox } from '@/server/compute/outbox';
-import { enqueue, expire, MAX_RETRIES } from '@/server/compute/queue';
+import { expire, MAX_RETRIES } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
 import { createSubmission } from '@/server/submissions';
 import { MemoryAlarms } from '@/server/verification/alarms';
@@ -17,21 +17,33 @@ import { presign } from '@/verify-worker/presign';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
 
 const sha = 'a'.repeat(64);
-const manifest = Manifest.parse({
-  version: 1,
-  name: 'fake',
-  inputs: ['challenge', 'submission'],
-  steps: [
-    {
-      name: 'judge',
-      image: `x/y@sha256:${sha}`,
-      command: ['judge'],
-      inputs: ['job.challenge', 'job.submission'],
-      limits: { cpus: 1, memoryMb: 100, diskMb: 10, pids: 10 },
-      check: true,
-    },
-  ],
+const FOUR = { cpus: 4, memoryMb: 16_384, diskMb: 1000 };
+const stepOf = (name: string, group: string, inputs: string[], more: object = {}) => ({
+  name,
+  group,
+  image: `x/y@sha256:${sha}`,
+  command: ['x'],
+  inputs,
+  limits: { pids: 10 },
+  ...more,
 });
+const manifestOf = (steps: unknown[]) =>
+  Manifest.parse({
+    version: 1,
+    name: 'fake',
+    groups: { g: { min: FOUR, default: FOUR }, h: { min: FOUR, default: FOUR } },
+    entrypoints: { verify: { inputs: ['challenge', 'submission'], steps } },
+  });
+const manifest = manifestOf([stepOf('judge', 'g', ['job.challenge', 'job.submission'], { check: true })]);
+const twoGroups = manifestOf([
+  stepOf('build', 'g', ['job.submission'], {
+    outputs: [
+      { name: 'export', maxBytes: 100 },
+      { name: 'own', maxBytes: 100 },
+    ],
+  }),
+  stepOf('judge', 'h', ['build.export', 'job.challenge'], { check: true }),
+]);
 const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'SK' };
 let now: Date;
 let deps: Deps;
@@ -43,7 +55,7 @@ beforeEach(async () => {
   await resetDatabase();
   now = new Date();
   deps = { db, secret: 's'.repeat(40), store, now: () => now };
-  token = await registerNode(db, 'node-1', new Date(now.getTime() + 3_600_000));
+  token = await registerNode(db, 'node-1', new Date(now.getTime() + 3_600_000), FOUR);
   const challenge = await makeChallenge('collatz');
   await db.update((await import('@/db/schema')).challenges).set({ bundleSha256: 'c'.repeat(64) });
   const verifier = await makeVerifier();
@@ -99,8 +111,10 @@ describe('leasing', () => {
   it('gives a node everything it needs, and nothing else', async () => {
     await submit();
     const lease = await leased();
-    expect(Object.keys(lease.inputs).sort()).toEqual(['challenge', 'submission']);
-    expect(lease.inputs.challenge.url).toContain(`/b/snapshots/${'c'.repeat(64)}.bundle?`);
+    expect(Object.keys(lease.inputs).sort()).toEqual(['job.challenge', 'job.submission']);
+    expect(lease.keep).toEqual([]);
+    expect(lease.resources).toEqual(FOUR);
+    expect(lease.inputs['job.challenge'].url).toContain(`/b/snapshots/${'c'.repeat(64)}.bundle?`);
     expect(lease.params).toMatchObject({ submission: { module: 'Solution' } });
     expect(JSON.stringify(lease)).not.toContain('SK');
     expect((await db.select().from(nodes))[0].lastSeenAt).not.toBeNull();
@@ -112,7 +126,7 @@ describe('leasing', () => {
     ['no token', async () => null],
     ['a wrong token', async () => `pxn_${'x'.repeat(43)}`],
     ['a lease token', async () => leaseToken(deps.secret, randomUUID(), 1)],
-    ['an expired node', async () => registerNode(db, 'old', new Date(now.getTime() - 1))],
+    ['an expired node', async () => registerNode(db, 'old', new Date(now.getTime() - 1), FOUR)],
     [
       'a revoked node',
       async () => {
@@ -131,25 +145,13 @@ describe('leasing', () => {
     expect(JSON.stringify(node)).not.toContain(token);
     expect(node.tokenSha256).toBe(createHash('sha256').update(token).digest('hex'));
   });
-
-  it('hands a job whose manifest is broken to nobody', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    await enqueue(db, {
-      accountId: proverId,
-      subject: 'x',
-      payload: { manifest: {}, params: {}, inputs: {} },
-      pricePerHourMicro: 1n,
-    });
-    for (let i = 0; i <= MAX_RETRIES; i++) expect((await post('/v1/lease', token)).status).toBe(204);
-    expect((await job()).status).toBe('stalled');
-  });
 });
 
 describe('a leased job', () => {
-  it.each(['heartbeat', 'logs', 'report', 'failed'])('refuses %s with another token', async (action) => {
+  it.each(['heartbeat', 'uploads', 'report', 'failed'])('refuses %s with another token', async (action) => {
     await submit();
     const lease = await leased();
-    const body = { leaseNo: 1, logs: [], report: report('accept') };
+    const body = { leaseNo: 1, files: [], report: report('accept') };
     for (const auth of [null, token, leaseToken('other', lease.jobId, 1), leaseToken(deps.secret, randomUUID(), 1)]) {
       expect((await post(`/v1/jobs/${lease.jobId}/${action}`, auth, body)).status).toBe(401);
     }
@@ -175,7 +177,10 @@ describe('a leased job', () => {
     await submit();
     const lease = await leased();
     const ask = (step: string, bytes = 3) =>
-      post(`/v1/jobs/${lease.jobId}/logs`, lease.token, { leaseNo: 1, logs: [{ step, sha256: sha, bytes }] });
+      post(`/v1/jobs/${lease.jobId}/uploads`, lease.token, {
+        leaseNo: 1,
+        files: [{ kind: 'log', step, sha256: sha, bytes }],
+      });
     const { uploads } = await (await ask('judge')).json();
     expect(uploads[0].url).toContain(`/evidence/${lease.jobId}/1/judge.log?`);
     expect(uploads[0].url).toContain('content-length%3Bhost%3Bif-none-match%3Bx-amz-checksum-sha256');
@@ -191,7 +196,7 @@ describe('a leased job', () => {
       400,
     );
     await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: 1, report: report('reject') });
-    expect((await job()).result).toMatchObject({ outcome: 'ran', result: { verdict: 'rejected' } });
+    expect((await db.select().from(runs))[0].result).toMatchObject({ outcome: 'ran', verdict: 'rejected' });
   });
 
   it('is run again when the report makes no sense, and free only the first time', async () => {
@@ -234,6 +239,53 @@ describe('a leased job', () => {
     expect((await post('/v1/nodes', token, {})).status).toBe(404);
     expect((await post('/v1/jobs/../lease/report', token, {})).status).toBe(404);
     expect((await handle(new Request('https://verify.test/v1/lease'), deps)).status).toBe(404);
+  });
+});
+
+describe('two groups', () => {
+  beforeEach(() => db.update(verifiers).set({ manifest: twoGroups }));
+  const built = {
+    step: 'build',
+    end: { kind: 'exited', code: 0 },
+    outputs: [{ name: 'export', sha256: sha, bytes: 5 }],
+  };
+
+  it('hands a file from one node to the next through the store', async () => {
+    await submit();
+    const first = await leased();
+    expect(first.steps.map((s) => s.name)).toEqual(['build']);
+    expect(first.keep).toEqual(['build.export']);
+    expect(Object.keys(first.inputs)).toEqual(['job.submission']);
+    const files = [{ kind: 'output', ref: 'build.export', sha256: sha, bytes: 5 }];
+    const { uploads } = await (
+      await post(`/v1/jobs/${first.jobId}/uploads`, first.token, { leaseNo: 1, files })
+    ).json();
+    const key = new URL(uploads[0].url).pathname;
+    expect(key).toMatch(new RegExp(`^/b/work/[0-9a-f-]{36}/build\\.export\\.${sha}$`));
+    await post(`/v1/jobs/${first.jobId}/report`, first.token, { leaseNo: 1, report: { steps: [built] } });
+
+    const second = await leased();
+    expect(second.steps.map((s) => s.name)).toEqual(['judge']);
+    expect(Object.keys(second.inputs).sort()).toEqual(['build.export', 'job.challenge']);
+    expect(second.inputs['build.export'].sha256).toBe(sha);
+    expect(new URL(second.inputs['build.export'].url).pathname).toBe(key);
+    // The first lease's token is no good any more, for anything.
+    expect((await post(`/v1/jobs/${first.jobId}/uploads`, first.token, { leaseNo: 1, files })).status).toBe(409);
+    await post(`/v1/jobs/${second.jobId}/report`, second.token, { leaseNo: 1, report: report('accept') });
+    await processOutbox(db, alarms);
+    expect((await submission()).status).toBe('passed');
+  });
+
+  it.each([
+    ['one no other group reads', { kind: 'output', ref: 'build.own', sha256: sha, bytes: 5 }],
+    ['one of another group', { kind: 'output', ref: 'judge.x', sha256: sha, bytes: 5 }],
+    ['one that is too large', { kind: 'output', ref: 'build.export', sha256: sha, bytes: 101 }],
+    ['a log of another group', { kind: 'log', step: 'judge', sha256: sha, bytes: 5 }],
+    ['a path', { kind: 'output', ref: '../x.y', sha256: sha, bytes: 5 }],
+  ])('gives no upload link for %s', async (_, file) => {
+    await submit();
+    const l = await leased();
+    expect((await post(`/v1/jobs/${l.jobId}/uploads`, l.token, { leaseNo: 1, files: [file] })).status).toBe(400);
   });
 });
 
@@ -295,23 +347,16 @@ describe('from submission to outcome', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await submit();
     await finish('accept');
-    const good = (await job()).id;
-    await submit(2).catch(() => {});
+    const [good] = await db.select().from(runs);
     const [bad] = await db
-      .insert(jobs)
-      .values({
-        accountId: proverId,
-        subject: `submission:${randomUUID()}`,
-        payload: {},
-        pricePerHourMicro: 1n,
-        createdAt: now,
-      })
+      .insert(runs)
+      .values({ ...good, id: undefined, subject: `submission:${randomUUID()}`, result: null })
       .returning();
-    await db.insert(outbox).values({ kind: 'job.done', jobId: bad.id, createdAt: now });
+    await db.insert(outbox).values({ kind: 'run.done', runId: bad.id, createdAt: now });
     await processOutbox(db, alarms);
     const rows = await db.select().from(outbox);
-    expect(rows.find((o) => o.jobId === good)?.processedAt).not.toBeNull();
-    expect(rows.find((o) => o.jobId === bad.id)?.processedAt).toBeNull();
+    expect(rows.find((o) => o.runId === good.id)?.processedAt).not.toBeNull();
+    expect(rows.find((o) => o.runId === bad.id)?.processedAt).toBeNull();
   });
 
   it('ends as out of quota, and can be submitted again', async () => {

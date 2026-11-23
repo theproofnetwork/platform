@@ -19,6 +19,7 @@ fn worker(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, C
     let url = format!("http://{}", listener.local_addr().unwrap());
     let calls: Calls = Default::default();
     let seen = calls.clone();
+    let base = url.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
@@ -46,6 +47,7 @@ fn worker(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, C
             }
             let path = head.split(' ').nth(1).unwrap().to_string();
             let (code, body) = answer(&path);
+            let body = body.replace("{url}", &base);
             seen.lock()
                 .unwrap()
                 .push((path, String::from_utf8_lossy(&data[body_at..]).into()));
@@ -94,14 +96,24 @@ fn fake(ends: Option<End>) -> Fake {
 }
 
 fn run(url: &str, sandbox: &Fake, paid_ms: u64, change: impl Fn(&mut Lease)) -> anyhow::Result<()> {
+    run_beating(url, sandbox, paid_ms, change, Duration::from_millis(100))
+}
+
+fn run_beating(
+    url: &str,
+    sandbox: &Fake,
+    paid_ms: u64,
+    change: impl Fn(&mut Lease),
+    heartbeat: Duration,
+) -> anyhow::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let mut lease: Lease = serde_json::from_str(include_str!("../../contract/examples/lease.json")).unwrap();
     lease.paid_for_ms = paid_ms;
-    let input = lease.inputs.get_mut("submission").unwrap();
+    let input = lease.inputs.get_mut("job.submission").unwrap();
     input.url = format!("{url}/input");
     input.sha256 = sha256_hex(b"data");
     change(&mut lease);
-    let digest = executor::images::digest_of(&lease.manifest.steps[0].image).unwrap();
+    let digest = executor::images::digest_of(&lease.steps[0].image).unwrap();
     fs::create_dir_all(dir.path().join("images").join(digest)).unwrap();
     let images = Images {
         dir: dir.path().join("images"),
@@ -109,7 +121,6 @@ fn run(url: &str, sandbox: &Fake, paid_ms: u64, change: impl Fn(&mut Lease)) -> 
         max_bytes: 1,
     };
     let api = Api::new(url, "t", true).unwrap();
-    let heartbeat = Duration::from_millis(100);
     Runner {
         api: &api,
         images: &images,
@@ -123,8 +134,12 @@ fn run(url: &str, sandbox: &Fake, paid_ms: u64, change: impl Fn(&mut Lease)) -> 
 fn normal(path: &str) -> (u16, String) {
     match path {
         "/input" => (200, "data".into()),
+        "/put" => (200, String::new()),
         p if p.ends_with("/heartbeat") => (200, r#"{"paidForMs":2000}"#.into()),
-        p if p.ends_with("/logs") => (200, r#"{"uploads":[]}"#.into()),
+        p if p.ends_with("/uploads") => (
+            200,
+            r#"{"uploads":[{"url":"{url}/put","headers":{"content-length":"3"}}]}"#.into(),
+        ),
         _ => (200, "{}".into()),
     }
 }
@@ -224,7 +239,7 @@ fn refuses_an_input_with_another_hash() {
 fn runs_nothing_of_a_lease_it_does_not_trust() {
     let (url, calls) = worker(normal);
     let sandbox = fake(Some(End::Exited { code: 0 }));
-    run(&url, &sandbox, 60_000, |l| l.manifest.steps[1].name = "../x".into()).unwrap();
+    run(&url, &sandbox, 60_000, |l| l.steps[1].name = "../x".into()).unwrap();
     assert!(sandbox.ran.lock().unwrap().is_empty());
     assert_eq!(called(&calls, "/failed"), 1);
 }
@@ -248,4 +263,53 @@ fn tries_a_report_again() {
 fn talks_https_only_unless_told_otherwise() {
     assert!(Api::new("http://x.test", "t", false).is_err());
     assert!(Api::new("https://x.test", "t", false).is_ok());
+}
+
+#[test]
+fn uploads_what_other_groups_need_before_it_reports() {
+    let (url, calls) = worker(|p| {
+        if p.ends_with("/uploads") {
+            let one = |n: u8| format!(r#"{{"url":"{{url}}/put","headers":{{"content-length":"{n}"}}}}"#);
+            return (200, format!(r#"{{"uploads":[{},{}]}}"#, one(5), one(3)));
+        }
+        normal(p)
+    });
+    let sandbox = Fake {
+        write: Some(("export", "bytes")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    run(&url, &sandbox, 60_000, |l| l.steps.truncate(1)).unwrap();
+    let calls = calls.lock().unwrap();
+    let order: Vec<_> = calls
+        .iter()
+        .map(|(p, _)| p.rsplit('/').next().unwrap())
+        .filter(|p| *p != "heartbeat")
+        .collect();
+    assert_eq!(order, ["input", "uploads", "put", "put", "report"]);
+    let puts: Vec<_> = calls
+        .iter()
+        .filter(|(p, _)| p == "/put")
+        .map(|(_, b)| b.as_str())
+        .collect();
+    assert_eq!(puts, ["bytes", "log"]);
+    let asked = calls
+        .iter()
+        .find(|(p, _)| p.ends_with("/uploads"))
+        .unwrap()
+        .1
+        .replace([' ', '\n'], "");
+    assert!(
+        asked.contains(r#""kind":"output""#) && asked.contains(r#""ref":"build.export""#),
+        "{asked}"
+    );
+}
+
+#[test]
+fn reports_nothing_when_an_upload_fails() {
+    let (url, calls) = worker(|p| if p == "/put" { (500, String::new()) } else { normal(p) });
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    let change = |_: &mut Lease| {};
+    // Gives up though it is paid on and on: the account's money is at stake.
+    assert!(run_beating(&url, &sandbox, 60_000, change, Duration::from_millis(1)).is_err());
+    assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (0, 1));
 }

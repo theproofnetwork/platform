@@ -7,6 +7,7 @@ export default defineConfig({
   worker: defineWorker({
     name: 'proofexchange-web-dev',
     entrypoint: './src/worker.ts',
+    observability: { enabled: true },
     compatibilityDate: '2026-11-23',
     assets: {
       htmlHandling: 'none',

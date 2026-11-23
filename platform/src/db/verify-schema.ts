@@ -8,11 +8,25 @@ import {
   integer,
   jsonb,
   pgSchema,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { Manifest, Resources, StepReport } from '@/lib/contract';
+import type { Verdict } from '@/lib/contract/verdict';
+
+/** Inputs are keys in the snapshot store. */
+export interface RunPayload {
+  manifest: Manifest;
+  params: Record<string, unknown>;
+  inputs: Record<string, { key: string; sha256: string }>;
+  /** What each group runs on. Filled in when the run starts. */
+  resources: Record<string, Resources>;
+}
+
+export type RunResultRow = ({ outcome: 'ran' } & Verdict) | { outcome: 'quota_exhausted' };
 
 /**
  * Everything the verification Worker owns: compute wallets (real money, in
@@ -71,19 +85,58 @@ export const usageEntries = verify.table(
   ],
 );
 
-export const jobStatus = verify.enum('job_status', ['queued', 'leased', 'done', 'stalled']);
+export const jobStatus = verify.enum('job_status', ['queued', 'leased', 'done', 'stalled', 'cancelled']);
 
+export const runStatus = verify.enum('run_status', ['running', 'done', 'stalled']);
+
+/** One use of a verifier's entry point, such as judging a submission. */
+export const runs = verify.table(
+  'runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Who pays. */
+    accountId: uuid('account_id').notNull(),
+    /** What it is for, e.g. `submission:<id>`. One run each. */
+    subject: text('subject').notNull(),
+    entrypoint: text('entrypoint').notNull(),
+    payload: jsonb('payload').$type<RunPayload>().notNull(),
+    status: runStatus('status').notNull().default('running'),
+    result: jsonb('result').$type<RunResultRow>(),
+    createdAt: at('created_at').notNull(),
+    endedAt: at('ended_at'),
+  },
+  (t) => [uniqueIndex('runs_subject_key').on(t.subject)],
+);
+
+/** A step of a run, and what a node reported about it. */
+export const steps = verify.table(
+  'steps',
+  {
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id),
+    name: text('name').notNull(),
+    /** The unit that is leased. Today: all steps of one group. */
+    jobId: uuid('job_id').references(() => jobs.id),
+    report: jsonb('report').$type<StepReport>(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.name] }), index('steps_job_idx').on(t.jobId)],
+);
+
+/** What a node leases: the steps of one group of a run. */
 export const jobs = verify.table(
   'jobs',
   {
     id: uuid('id').primaryKey().defaultRandom(),
     /** The queue's order. */
     seq: bigserial('seq', { mode: 'bigint' }).notNull(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id),
+    group: text('group').notNull(),
     /** Who pays. */
     accountId: uuid('account_id').notNull(),
-    /** What the job is for, e.g. `submission:<id>`. One job each. */
-    subject: text('subject').notNull(),
-    payload: jsonb('payload').notNull(),
+    resources: jsonb('resources').$type<Resources>().notNull(),
     pricePerHourMicro: micro('price_per_hour_micro').notNull(),
     status: jobStatus('status').notNull().default('queued'),
     /** Failures on our side so far. */
@@ -102,13 +155,12 @@ export const jobs = verify.table(
     chargedPaidMicro: micro('charged_paid_micro')
       .notNull()
       .default(sql`0`),
-    result: jsonb('result'),
     createdAt: at('created_at').notNull(),
     startedAt: at('started_at'),
     endedAt: at('ended_at'),
   },
   (t) => [
-    uniqueIndex('jobs_subject_key').on(t.subject),
+    uniqueIndex('jobs_group_key').on(t.runId, t.group),
     index('jobs_queue_idx').on(t.status, t.seq),
     check(
       'jobs_leased_is_paid',
@@ -123,9 +175,9 @@ export const outbox = verify.table(
   {
     id: bigserial('id', { mode: 'bigint' }).primaryKey(),
     kind: text('kind').notNull(),
-    jobId: uuid('job_id')
+    runId: uuid('run_id')
       .notNull()
-      .references(() => jobs.id),
+      .references(() => runs.id),
     createdAt: at('created_at').notNull(),
     processedAt: at('processed_at'),
   },
@@ -142,6 +194,10 @@ export const nodes = verify.table(
   {
     id: text('id').primaryKey(),
     tokenSha256: text('token_sha256').notNull(),
+    /** What it can give a job. */
+    cpus: integer('cpus').notNull(),
+    memoryMb: integer('memory_mb').notNull(),
+    diskMb: integer('disk_mb').notNull(),
     expiresAt: at('expires_at').notNull(),
     revokedAt: at('revoked_at'),
     lastSeenAt: at('last_seen_at'),
@@ -158,3 +214,4 @@ export const cloudSpend = verify.table('cloud_spend', {
 
 export type Job = typeof jobs.$inferSelect;
 export type Wallet = typeof wallets.$inferSelect;
+export type Run = typeof runs.$inferSelect;
