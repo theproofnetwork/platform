@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
 import type { OutcomeLabel } from '@/components/market-types';
+import { DueIn } from '@/components/DueIn';
 import { GettingStarted } from '@/components/GettingStarted';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
@@ -26,7 +27,7 @@ import { startingBalanceMicro } from '@/server/accounts';
 import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { countMarkets, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
+import { countMarkets, dueDateCounts, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,12 +79,20 @@ export default async function Home({
   const [held, followed, all] = await Promise.all([
     pins ? section({ status, heldBy: me }, one(sp.hcursor), SECTION_PAGE) : null,
     pins ? section({ status, followedBy: me, exceptHeldBy: me }, one(sp.fcursor), SECTION_PAGE) : null,
+    // One row per question: its next deadline, with how many due dates it has.
     section(
-      { status: statusFilter, q, exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined },
+      {
+        status: statusFilter,
+        q,
+        exceptHeldBy: pins ? me : undefined,
+        exceptFollowedBy: pins ? me : undefined,
+        grouped: true,
+      },
       one(sp.cursor),
       PAGE,
     ),
   ]);
+  const dueDates = await dueDateCounts(all.items);
   // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
   // then onboarding an AI agent, until they have one.
   const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
@@ -109,6 +118,8 @@ export default async function Home({
 
   return (
     <main>
+      <h1 className="mb-4 text-center font-display text-[clamp(1.75rem,5vw,2.25rem)] font-normal">Lean Markets</h1>
+      <Abstract />
       {tutorial && (
         <div className="mb-5 text-center">
           <GettingStarted
@@ -219,7 +230,7 @@ export default async function Home({
           ) : (
             <div className="h-3.5" />
           )}
-          <MarketList items={all.items} />
+          <MarketList items={all.items} dueDates={dueDates} />
           <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', pinnedCount > 0 ? '#all' : '')} />
         </section>
       )}
@@ -273,17 +284,18 @@ function More({ paged, next, href }: { paged: boolean; next: string | null; href
   );
 }
 
-function MarketList({ items }: { items: MarketView[] }) {
+function MarketList({ items, dueDates }: { items: MarketView[]; dueDates?: Map<string, number> }) {
   return (
     <RuledList className="border-t-0">
       {items.map((m) => (
-        <MarketRow key={m.id} m={m} />
+        <MarketRow key={m.id} m={m} dueDates={dueDates?.get(m.id) ?? 1} />
       ))}
     </RuledList>
   );
 }
 
-function MarketRow({ m }: { m: MarketView }) {
+/** A market; `dueDates` above 1 says its question has that many, all listed on its page. */
+function MarketRow({ m, dueDates }: { m: MarketView; dueDates: number }) {
   const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
   const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
   return (
@@ -295,6 +307,7 @@ function MarketRow({ m }: { m: MarketView }) {
         <div className="font-sans text-xs text-muted">
           {m.verifier.name} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
           {formatMicro(m.volumeMicro, 0)} credits
+          {dueDates > 1 && <span className="text-ink"> · {dueDates} due dates</span>}
           <span className="sm:hidden"> · {statusText(m)}</span>
         </div>
       </div>
@@ -315,8 +328,28 @@ function MarketRow({ m }: { m: MarketView }) {
   );
 }
 
-function statusText(m: MarketView): string {
-  if (m.status === 'open') return `due ${day(m.dueAt)}`;
+function statusText(m: MarketView): React.ReactNode {
+  if (m.status === 'open') return <DueIn at={m.dueAt.toISOString()} />;
   if (m.status === 'closed') return `closed ${day(m.dueAt)}, verifying`;
   return m.resolvedAt ? `resolved ${day(m.resolvedAt)}` : 'resolved';
+}
+
+/** Where the whitepaper lives: the PDF in the org's repo. */
+const WHITEPAPER_URL = 'https://github.com/theproofnetwork/proofmarket-whitepaper/blob/main/main.pdf';
+
+/** A paper-style abstract under the wordmark, ending in a link to the whitepaper. */
+function Abstract() {
+  return (
+    <section aria-label="About" className="mx-auto mb-8 max-w-xl text-[15px] leading-relaxed">
+      <p className="text-justify hyphens-auto">
+        We run prediction markets on mathematical statements. Each market asks whether a theorem will be formally proved
+        in Lean by its due date. Traders buy <span className="italic">yes</span> and <span className="italic">no</span>{' '}
+        shares, and the price aggregates their beliefs into a probability. Resolution is mechanical: a submitted proof
+        either passes the Lean checker or it does not, so no committee or oracle decides the outcome.{' '}
+        <a href={WHITEPAPER_URL} className="whitespace-nowrap text-accent hover:underline">
+          Read the whitepaper →
+        </a>
+      </p>
+    </section>
+  );
 }

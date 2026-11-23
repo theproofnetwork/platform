@@ -2,6 +2,7 @@
 
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { MarketJson, OutcomeLabel } from '@/components/market-types';
+import { DueIn } from '@/components/DueIn';
 import { OnboardAgent } from '@/components/OnboardAgent';
 import { OUTCOME } from '@/components/outcome';
 import { sharesForStake } from '@/components/quote';
@@ -24,7 +25,7 @@ import {
 } from '@/components/ui';
 import { AGENT_GUIDE_PATH } from '@/lib/agent-prompt';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
-import { day, payoutReturn, pct, qed, UNIT } from '@/lib/format';
+import { payoutReturn, pct, qed, UNIT } from '@/lib/format';
 import { prices } from '@/lib/lmsr';
 import { formatMicro, microToUnits, unitsToMicro } from '@/lib/money';
 
@@ -352,7 +353,9 @@ function ListSketch({ example }: { example: Example }) {
         <li className="flex items-center gap-3 py-2">
           <span className="min-w-0 flex-1 leading-[1.35]">
             <span className="line-clamp-2 font-serif text-sm">{market.challenge.title}</span>
-            <span className="block truncate font-sans text-xs text-muted">due {day(market.dueAt)}</span>
+            <span className="block truncate font-sans text-xs text-muted">
+              <DueIn at={market.dueAt} />
+            </span>
           </span>
           <span className="shrink-0 font-mono text-sm">
             {pct(yes.price)}
@@ -370,7 +373,7 @@ function TradeBoxSketch({ example }: { example: Example }) {
   const { yes, no } = example;
   const ret = payoutReturn(yes.payoutMicro, EXAMPLE_STAKE);
   return (
-    <Panel title="Place a bet" className={cn(SKETCH, 'rotate-1')}>
+    <Panel className={cn(SKETCH, 'rotate-1')}>
       <div className="mb-2 flex gap-1.5">
         {[yes, no].map((side) => (
           <span

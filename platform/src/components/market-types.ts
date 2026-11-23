@@ -56,14 +56,50 @@ export interface PositionJson {
   saleValueMicro: string | null;
 }
 
-/** The YES price after each fill, from the tape (oldest first), starting from the opening price. */
-export function yesHistory(fills: FillJson[], opened: string): { at: string; prices: number[] }[] {
-  if (fills.length === 0) return [];
-  const yes = (f: FillJson, after: boolean) => {
-    const p = after ? f.priceAfter : f.priceBefore;
-    return f.outcome === 'yes' ? p : 1 - p;
-  };
-  const points = [{ at: opened, prices: [yes(fills[0], false), 1 - yes(fills[0], false)] }];
-  for (const f of fills) points.push({ at: f.createdAt, prices: [yes(f, true), 1 - yes(f, true)] });
-  return points;
+/** The YES price a fill left behind, or found. */
+function yesOf(f: FillJson, after: boolean): number {
+  const p = after ? f.priceAfter : f.priceBefore;
+  return f.outcome === 'yes' ? p : 1 - p;
+}
+
+/**
+ * The YES price of several markets on one timeline: the due dates of one
+ * question, for one chart. Every point is a moment something changed in one
+ * of them; each market's price is the one in force then, or `null` before it
+ * opened and after it ended (resolved, or past its due date), so its line has
+ * a start and an end. A resolved market ends at its verdict's price.
+ */
+export function dueDateHistory(series: { market: MarketJson; fills: FillJson[] }[]): ChartPointJson[] {
+  const tracks = series.map(({ market, fills }) => {
+    const open =
+      fills.length > 0 ? yesOf(fills[0], false) : (market.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5);
+    const events: [number, number][] = [[Date.parse(market.createdAt), open]];
+    for (const f of fills) events.push([Date.parse(f.createdAt), yesOf(f, true)]);
+    const last = events[events.length - 1][1];
+    const end =
+      market.status === 'resolved' && market.resolvedAt
+        ? Date.parse(market.resolvedAt)
+        : market.status === 'closed'
+          ? Date.parse(market.dueAt)
+          : null;
+    if (end !== null)
+      events.push([end, market.status === 'resolved' ? (market.resolvedOutcome === 'yes' ? 1 : 0) : last]);
+    return { events, start: events[0][0], end };
+  });
+  const times = [...new Set(tracks.flatMap((t) => t.events.map(([at]) => at)))].sort((a, b) => a - b);
+  const cursor = tracks.map(() => -1);
+  return times.map((at) => ({
+    at: new Date(at).toISOString(),
+    prices: tracks.map((t, i) => {
+      while (cursor[i] + 1 < t.events.length && t.events[cursor[i] + 1][0] <= at) cursor[i]++;
+      if (at < t.start || (t.end !== null && at > t.end)) return null;
+      return t.events[cursor[i]][1];
+    }),
+  }));
+}
+
+/** A point of a chart with several lines, as `PriceChart` takes it. */
+export interface ChartPointJson {
+  at: string;
+  prices: (number | null)[];
 }

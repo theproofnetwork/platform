@@ -6,7 +6,7 @@ import type { Db } from '../ledger';
 import type { Alarms } from './alarms';
 import type { Budget } from './budget';
 import { jobOf } from './job';
-import { afterVerdict } from './outcome';
+import { afterVerdict, settleDue } from './outcome';
 import { RunnerRefusedError, RunnerUnavailableError, type RunnerClient } from './runner-client';
 
 /**
@@ -42,6 +42,8 @@ export interface TickReport {
   ended: number;
   /** Runs sent to the runner. */
   sent: number;
+  /** Markets resolved because their due date passed (`settleDue`). */
+  settled: number;
 }
 
 /** A queued or verifying submission with its job. */
@@ -73,7 +75,9 @@ export class Verification {
   async tick(): Promise<TickReport> {
     const ended = await this.poll();
     const sent = await this.dispatch();
-    return { ended, sent };
+    // A market nobody proved in time resolves NO without any verdict to trigger it, so every tick looks.
+    const settled = (await settleDue(null, this.db, this.now())).length;
+    return { ended, sent, settled };
   }
 
   /**
