@@ -10,7 +10,7 @@ The proofexchange databases for the Cloudflare backend ([backend-redesign.md](..
 
 - **Image:** `postgres:19.0`, `max_connections` 200. The data lives in the volumes `proofexchange-db_pgdata-<env>`.
 - **Database `proofexchange`** with three logins, none a superuser: `migrator` (owns the database), `app` and `verify` (may connect; the migrations grant their table rights). Each instance has its own passwords.
-- **TLS:** required for every network connection, TLS 1.3 only. The certificates come from our own CA. Clients should use `sslmode=verify-full` with `ca.crt` as the root.
+- **TLS:** required for every network connection, TLS 1.3 only. The certificates come from our own CA. Clients should use `sslmode=verify-full` with [`ca.crt`](ca.crt) (in this directory, public) as the root. Its private key stays on the VPS.
 - **Who can connect:** the instance's tunnel (cloudflared shares a Docker network with its Postgres only) and the VPS itself through the loopback port. The superuser `postgres` can't log in over the network at all; it is for `docker exec -u postgres <container> psql`.
 
 ## Cloudflare side
