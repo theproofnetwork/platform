@@ -1,0 +1,45 @@
+# Postgres on the VPS
+
+The proofexchange databases for the Cloudflare backend ([backend-redesign.md](../../docs/ai-notes/backend-redesign.md)): two Postgres 19 instances, **dev** and **prod**, on Benedict's VPS (`ben-docker-1`), each reached by Cloudflare through its own Tunnel. No public port.
+
+| | dev | prod |
+|---|---|---|
+| Name on the tunnel (certificate) | `pg-dev.internal:5432` | `pg-prod.internal:5432` |
+| Port on the VPS loopback | `127.0.0.1:5433` | `127.0.0.1:5434` |
+| Compose services | `pg-dev`, `cloudflared-dev` | `pg-prod`, `cloudflared-prod` |
+
+- **Image:** `postgres:19.0`, `max_connections` 200. The data lives in the volumes `proofexchange-db_pgdata-<env>`.
+- **Database `proofexchange`** with three logins, none a superuser: `migrator` (owns the database), `app` and `verify` (may connect; the migrations grant their table rights). Each instance has its own passwords.
+- **TLS:** required for every network connection, TLS 1.3 only. The certificates come from our own CA. Clients should use `sslmode=verify-full` with `ca.crt` as the root.
+- **Who can connect:** the instance's tunnel (cloudflared shares a Docker network with its Postgres only) and the VPS itself through the loopback port. The superuser `postgres` can't log in over the network at all; it is for `docker exec -u postgres <container> psql`.
+
+## Cloudflare side
+
+Each tunnel is remote-managed (a token). In Cloudflare, point the tunnel's service (Workers VPC or a private hostname for Hyperdrive) at `pg-<env>.internal`, port `5432`. cloudflared resolves that name through Docker's DNS to its own environment's Postgres, and the certificate is valid for exactly that name.
+
+## Running migrations and debugging
+
+Forward the loopback port over SSH (or over Tailscale SSH, if the VPS is shared with you on Tailscale), then connect with `hostaddr` so the certificate check still uses the real name:
+
+```sh
+ssh -N -L 5433:127.0.0.1:5433 <user>@<vps>          # dev; prod is 5434
+psql "host=pg-dev.internal hostaddr=127.0.0.1 port=5433 dbname=proofexchange user=migrator sslmode=verify-full sslrootcert=ca.crt"
+```
+
+The same works as a URL: `postgres://migrator:<password>@pg-dev.internal:5433/proofexchange?hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=ca.crt`.
+
+## Operating it (on the VPS)
+
+```sh
+./setup.sh                    # once: CA, certificates and passwords in ./secrets (gitignored)
+# put each tunnel token in secrets/cloudflared-<env>.env as TUNNEL_TOKEN=..., mode 600
+docker compose up -d          # both; `docker compose up -d pg-dev cloudflared-dev` for dev only
+docker compose ps
+docker compose logs -f cloudflared-dev
+docker exec -it -u postgres proofexchange-db-pg-dev-1 psql -d proofexchange
+```
+
+- **Passwords:** `secrets/<env>.env`. The init script uses them only once, when the volume is empty. To change one later: `ALTER ROLE app PASSWORD '...'` as `postgres`, then update the file.
+- **A new server certificate:** delete `secrets/tls/pg-<env>.internal.{crt,key}`, run `./setup.sh`, then `docker compose up -d --force-recreate pg-<env>`. The CA (10 years) stays, so clients need nothing new.
+- **Secrets that must never leave the VPS:** `secrets/ca/ca.key`, the tunnel tokens and the passwords. `secrets/ca/ca.crt` is public; hand it to anyone who connects.
+- **Backups:** the host's nightly backup (`~/ops/scripts/backup.sh`) dumps both databases and copies `./secrets`.

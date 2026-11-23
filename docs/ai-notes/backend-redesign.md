@@ -87,6 +87,7 @@ Runner as a separate service with SQLite and its own HTTP API; one EC2 VM per ru
   - A node's maximum age only stops it from leasing new jobs.
 - **Environments:** two Postgres instances (prod, dev). Cloudflare Previews share whatever Hyperdrive config they name, don't run cron, and their service bindings call the bound Worker's *production* deployment. So dev gets its own pair of Workers, and previews hang off the dev pair, never off prod. A branch with a migration gets its own database on the dev instance and its own Hyperdrive config.
 - **Database route:** Tunnel and Workers VPC (beta, free on all plans), TLS with `verify_full`; Hyperdrive query caching off.
+- **Postgres setup (2026-11-23):** [infra/postgres](../../infra/postgres/README.md) on Benedict's VPS: Postgres 19.0, dev and prod as two compose services, one cloudflared per tunnel, our own CA for `pg-dev.internal` and `pg-prod.internal`, logins `migrator`, `app`, `verify`. Replaces Postgres in `platform/docker-compose.prod.yml`; qedmarket.com is taken down.
 
 - **Confirmed:** scale to zero on AWS; $1.00 free per account and month, $80 monthly platform cap; no production merge before the Lean verifier issue is done.
 
