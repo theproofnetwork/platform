@@ -1,5 +1,6 @@
 {
-  // The verification Worker, dev. Its secrets: LEASE_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
+  // The verification Worker, dev. Its secrets: LEASE_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
+  // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the scaler's user, infra/aws).
   "name": "proofexchange-verify-dev",
   "account_id": "2471e795cf2fe83986f684c4b94e6939",
   "main": "src/verify-worker/index.ts",
@@ -12,6 +13,15 @@
   "observability": { "enabled": true },
   "vars": {
     "R2_ENDPOINT": "https://2471e795cf2fe83986f684c4b94e6939.r2.cloudflarestorage.com",
-    "R2_BUCKET": "proofexchange-dev"
+    "R2_BUCKET": "proofexchange-dev",
+    "WORKER_URL": "https://proofexchange-verify-dev.yannick-funke.workers.dev",
+    "ENVIRONMENT": "dev",
+    // executor/bundle.sh, then scripts/publish-node-bundle.ts.
+    "NODE_BUNDLE": "nodes/463e53b9f00b2786c28c373a29ccb46b28f15b180e91f447a368c36b82942260.tgz@463e53b9f00b2786c28c373a29ccb46b28f15b180e91f447a368c36b82942260",
+    "AWS_REGION": "eu-north-1",
+    "AWS_SUBNET_ID": "subnet-053b92bd7b66f1932",
+    "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",
+    // Ubuntu 24.04.
+    "AWS_IMAGE_ID": "ami-08e03b36885006906"
   }
 }

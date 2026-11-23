@@ -1,7 +1,7 @@
 /**
  * Drives a local end-to-end run with a fake verifier, beside `wrangler dev` and an executor:
  *
- *   setup <token file>   a market on it, three submissions, and a node
+ *   setup [token file]   a market on it, three submissions, and a node (none without a file)
  *   outbox               what the web Worker's cron does
  *   check                the outcome; exits 1 when it isn't what it should be
  */
@@ -98,7 +98,7 @@ async function upload(text: string): Promise<string> {
   return sha(text);
 }
 
-async function setup(tokenFile: string) {
+async function setup(tokenFile?: string) {
   const db = getDb();
   const run = Date.now().toString(36);
   const [creator, prover] = await Promise.all(
@@ -155,6 +155,7 @@ async function setup(tokenFile: string) {
       },
     });
   }
+  if (!tokenFile) return;
   writeFileSync(
     tokenFile,
     await registerNode(db, `local-${run}`, new Date(Date.now() + 3_600_000), {

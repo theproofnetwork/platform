@@ -19,6 +19,8 @@ export default defineConfig({
     env: {
       ASSETS: bindings.assets(),
       BETTER_AUTH_URL: bindings.text('https://proofexchange-web-dev.yannick-funke.workers.dev'),
+      // Repositories are copied by fetch nodes.
+      SNAPSHOT_STORE: bindings.text('queue'),
       BETTER_AUTH_SECRET: bindings.secret(),
       // proofexchange-dev-app: the role `app` on pg-dev, through the tunnel pg-dev.
       DB: bindings.hyperdrive({ id: '41c2b9acf55a4a2aaf0d746153a56e6d' }),
