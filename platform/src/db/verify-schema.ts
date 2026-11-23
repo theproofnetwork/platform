@@ -1,0 +1,146 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  bigserial,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgSchema,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+/**
+ * Everything the verification Worker owns: compute wallets (real money, in
+ * micro-dollars), the job queue and the outbox. Its database role can write
+ * here and nowhere else (`grants.ts`), so it can never move play money or
+ * resolve a market (AGENTS.md
+ * invariant 5). Account ids have no foreign key, for the same reason.
+ */
+export const verify = pgSchema('verify');
+
+const micro = (name: string) => bigint(name, { mode: 'bigint' });
+const at = (name: string) => timestamp(name, { withTimezone: true });
+
+/** What an account can spend on compute. Every change has a `usage_entries` row. */
+export const wallets = verify.table(
+  'wallets',
+  {
+    accountId: uuid('account_id').primaryKey(),
+    /** The free quota, refilled over time up to a cap, as of `freeAt` (`compute/wallet.ts`). */
+    freeMicro: micro('free_micro').notNull(),
+    freeAt: at('free_at').notNull(),
+    /** Top-ups. Below zero only down to `-creditLimitMicro` (pay as you go). */
+    paidMicro: micro('paid_micro')
+      .notNull()
+      .default(sql`0`),
+    creditLimitMicro: micro('credit_limit_micro')
+      .notNull()
+      .default(sql`0`),
+  },
+  (t) => [
+    check('wallets_free_not_negative', sql`${t.freeMicro} >= 0`),
+    check('wallets_credit_not_negative', sql`${t.creditLimitMicro} >= 0`),
+    check('wallets_within_credit', sql`${t.paidMicro} >= -${t.creditLimitMicro}`),
+  ],
+);
+
+export const usageKind = verify.enum('usage_kind', ['refill', 'topup', 'charge', 'refund']);
+
+/** Append-only. The sum of an account's rows is its wallet's balance. */
+export const usageEntries = verify.table(
+  'usage_entries',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    accountId: uuid('account_id').notNull(),
+    kind: usageKind('kind').notNull(),
+    freeMicro: micro('free_micro').notNull(),
+    paidMicro: micro('paid_micro').notNull(),
+    jobId: uuid('job_id'),
+    /** Where it came from, e.g. a payment's id: the same one is never booked twice. */
+    ref: text('ref'),
+    createdAt: at('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('usage_entries_ref_key').on(t.kind, t.ref),
+    index('usage_entries_account_idx').on(t.accountId, t.id),
+  ],
+);
+
+export const jobStatus = verify.enum('job_status', ['queued', 'leased', 'done', 'stalled']);
+
+export const jobs = verify.table(
+  'jobs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** The queue's order. */
+    seq: bigserial('seq', { mode: 'bigint' }).notNull(),
+    /** Who pays. */
+    accountId: uuid('account_id').notNull(),
+    /** What the job is for, e.g. `submission:<id>`. One job each. */
+    subject: text('subject').notNull(),
+    payload: jsonb('payload').notNull(),
+    pricePerHourMicro: micro('price_per_hour_micro').notNull(),
+    status: jobStatus('status').notNull().default('queued'),
+    /** Failures on our side so far. */
+    failures: integer('failures').notNull().default(0),
+    /** Rises with every lease; a report with an older number is refused. */
+    leaseNo: integer('lease_no').notNull().default(0),
+    nodeId: text('node_id'),
+    /** The compute is paid until here, and the lease is valid until here. */
+    paidUntil: at('paid_until'),
+    /** The wallet couldn't cover the next slice: the job ends at `paidUntil`. */
+    exhausted: boolean('exhausted').notNull().default(false),
+    /** What the current lease has charged, for refunds. */
+    chargedFreeMicro: micro('charged_free_micro')
+      .notNull()
+      .default(sql`0`),
+    chargedPaidMicro: micro('charged_paid_micro')
+      .notNull()
+      .default(sql`0`),
+    result: jsonb('result'),
+    createdAt: at('created_at').notNull(),
+    endedAt: at('ended_at'),
+  },
+  (t) => [
+    uniqueIndex('jobs_subject_key').on(t.subject),
+    index('jobs_queue_idx').on(t.status, t.seq),
+    check(
+      'jobs_leased_is_paid',
+      sql`${t.status} <> 'leased' or (${t.paidUntil} is not null and ${t.nodeId} is not null)`,
+    ),
+  ],
+);
+
+/** What ended, for the web app to act on. Written with the job, in one transaction. */
+export const outbox = verify.table(
+  'outbox',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    kind: text('kind').notNull(),
+    jobId: uuid('job_id')
+      .notNull()
+      .references(() => jobs.id),
+    createdAt: at('created_at').notNull(),
+    processedAt: at('processed_at'),
+  },
+  (t) => [
+    index('outbox_open_idx')
+      .on(t.id)
+      .where(sql`processed_at is null`),
+  ],
+);
+
+/** What the cloud really cost per month, including boot and idle time. The platform cap reads it. */
+export const cloudSpend = verify.table('cloud_spend', {
+  /** `2026-11` */
+  month: text('month').primaryKey(),
+  spentMicro: micro('spent_micro').notNull(),
+});
+
+export type Job = typeof jobs.$inferSelect;
+export type Wallet = typeof wallets.$inferSelect;

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { applyGrants } from './grants';
 import { createDb, createPool } from './index';
 
 /**
@@ -12,6 +13,7 @@ async function main() {
   const pool = createPool(url);
   const db = createDb(pool);
   await migrate(db, { migrationsFolder: 'drizzle' });
+  await applyGrants(pool);
   await pool.end();
   console.log(`migrations applied to ${url.replace(/:\/\/[^@]*@/, '://***@')}`);
 }
