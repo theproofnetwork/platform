@@ -563,16 +563,24 @@ fn runs_nothing_when_an_archive_has_everything() {
     let (_d, archive) = stored();
     let (url, calls) = worker(normal);
     let sandbox = fake(Some(End::Exited { code: 0 }));
-    run(&url, &sandbox, 60_000, |l| {
+    let node = tempfile::tempdir().unwrap();
+    let kept = node.path().join("cache").join("e".repeat(64));
+    fs::create_dir_all(&kept).unwrap();
+    fs::write(kept.with_extension("bytes"), "1").unwrap();
+    let change = |l: &mut Lease| {
         growing(l);
+        l.resources.disk_mb = 1 << 30;
         l.steps[0].archive = Some(Archive {
             complete: true,
             ..archive.clone()
         });
-    })
-    .unwrap();
+    };
+    run_in(node.path(), &url, &sandbox, 60_000, change, BEAT).unwrap();
+    assert!(kept.exists());
     assert!(sandbox.ran.lock().unwrap().is_empty());
     assert_eq!(reported(&calls)["outputs"][0]["sha256"], archive.sha256.as_str());
+    // Nor does it need anything, or throw anything out of the cache for it.
+    assert_eq!(called(&calls, "/input"), 0);
     assert_eq!(called(&calls, "/uploads"), 0);
 }
 
