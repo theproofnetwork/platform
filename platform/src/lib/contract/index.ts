@@ -107,14 +107,14 @@ export const Items = z.array(
 );
 export const MAX_JSON_BYTES = 1_000_000;
 
+/** Any public host by name: no address in any notation, and nothing local. Where it really leads, the node checks. */
+const PUBLIC_REPO = /^https:\/\/([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(:443)?\/[A-Za-z0-9._~%/-]+$/;
+
 /** What a fetch gets: public repositories, each at a commit. */
 export const Sources = z.array(
   z.strictObject({
     name: z.string().min(1).max(200),
-    url: z
-      .string()
-      .max(500)
-      .regex(/^https:\/\/[a-z0-9.-]+(:443)?\/[A-Za-z0-9._~%/-]+$/),
+    url: z.string().max(500).regex(PUBLIC_REPO),
     commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   }),
 );
@@ -381,10 +381,7 @@ export const FetchLease = z.strictObject({
   leaseNo: z.number().int().min(1),
   token: z.string().min(32).max(200),
   leasedForMs: z.number().int().min(0),
-  repoUrl: z
-    .string()
-    .max(500)
-    .regex(/^https:\/\/[a-z0-9.-]+(:443)?\/[A-Za-z0-9._~%/-]+$/),
+  repoUrl: z.string().max(500).regex(PUBLIC_REPO),
   commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   keepFile: z.string().max(500).optional(),
 });

@@ -19,7 +19,7 @@ const GRANTS: Record<'app' | 'verify', string[]> = {
     'grant update (job_id) on verify.steps to app',
     'grant update on verify.wallets to app',
     'grant update (processed_at) on verify.outbox to app',
-    'grant update (status, result, failures, created_at) on verify.fetches to app',
+    'grant update (status, result, failures, retries, created_at) on verify.fetches to app',
   ],
   verify: [
     'grant usage on schema verify to verify',

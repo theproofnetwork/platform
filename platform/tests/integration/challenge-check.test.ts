@@ -132,6 +132,15 @@ describe('a challenge', () => {
   it('that can’t be judged gets no market, until it can', async () => {
     await expect(ask()).rejects.toMatchObject(checking);
     await run({ end: { kind: 'exited', code: 1 }, outputs: [] });
+    // Its build failed, which is no verdict on it.
+    await expect(ask()).rejects.toMatchObject({ status: 503, code: 'challenge_not_checked' });
+    const invalid = {
+      outcome: 'ran' as const,
+      verdict: 'couldnt_finish' as const,
+      reason: 'challenge_invalid',
+      message: 'm',
+    };
+    await db.update(runs).set({ result: invalid });
     await expect(ask()).rejects.toMatchObject({ status: 422, code: 'challenge_invalid' });
     await expect(checkedInputs(db, challenge.id, verifier.id, manifest)).rejects.toMatchObject({ code: 'invalid_job' });
     later();
@@ -146,6 +155,9 @@ describe('a challenge', () => {
       const { job } = (await lease(db, 'n', { now }))!;
       await failed(db, job.id, job.leaseNo, { now });
     }
+    await expect(ask()).rejects.toMatchObject({ status: 503, code: 'challenge_not_checked' });
+    expect(await db.select().from(runs)).toHaveLength(1);
+    later();
     await expect(ask()).rejects.toMatchObject(checking);
     await db.update(runs).set({ status: 'done', result: { outcome: 'quota_exhausted' }, endedAt: now });
     later();

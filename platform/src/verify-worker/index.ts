@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import * as schema from '@/db/schema';
 import { expireFetches } from '@/server/compute/fetches';
 import { cleanArchives } from '@/server/compute/archive';
+import { isolated } from '@/server/compute/isolated';
 import { expire, settleFetches } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
@@ -42,6 +43,12 @@ const MACHINE = {
   pricePerHourMicro: 115_000n,
 };
 
+/** Never many, whatever is configured. */
+function machines(value: string | undefined, standard: number): number {
+  const n = Number(value ?? standard);
+  return Number.isInteger(n) && n >= 0 ? Math.min(n, 10) : standard;
+}
+
 async function scaleNodes(env: Env, db: Db): Promise<void> {
   const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_SUBNET_ID, AWS_SECURITY_GROUP_ID } = env;
   const { AWS_IMAGE_ID, ENVIRONMENT, WORKER_URL, NODE_BUNDLE } = env;
@@ -73,8 +80,8 @@ async function scaleNodes(env: Env, db: Db): Promise<void> {
     db,
     provider,
     pools: [
-      { pool: 'compute', max: Number(env.MAX_COMPUTE_NODES ?? 2), ...MACHINE },
-      { pool: 'fetch', max: Number(env.MAX_FETCH_NODES ?? 1), ...MACHINE },
+      { pool: 'compute', max: machines(env.MAX_COMPUTE_NODES, 2), ...MACHINE },
+      { pool: 'fetch', max: machines(env.MAX_FETCH_NODES, 1), ...MACHINE },
     ],
     userData,
   });
@@ -106,7 +113,9 @@ async function withDb<T>(env: Env, ctx: Context, work: (db: Db) => Promise<T>): 
 }
 
 const worker = {
-  fetch(req: Request, env: Env, ctx: Context): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: Context): Promise<Response> {
+    // Tokens made with a guessable secret could be forged.
+    if (!env.LEASE_SECRET || env.LEASE_SECRET.length < 32) return new Response('not configured', { status: 500 });
     return withDb(env, ctx, (db) =>
       handle(req, {
         db,
@@ -119,15 +128,16 @@ const worker = {
   /** Every minute: end leases that ran out, then see to the machines. */
   scheduled(_event: unknown, env: Env, ctx: Context): Promise<void> {
     return withDb(env, ctx, async (db) => {
-      await expire(db);
-      await expireFetches(db);
-      await settleFetches(db);
-      await scaleNodes(env, db);
-      await cleanArchives(db, async (object) => {
+      await isolated('expire', () => expire(db));
+      await isolated('expire fetches', () => expireFetches(db));
+      await isolated('settle fetches', () => settleFetches(db));
+      await isolated('scale', () => scaleNodes(env, db));
+      const remove = async (object: string) => {
         if (!object.startsWith('cache/')) throw new Error('not an archive');
         const res = await fetch(presign(storeOf(env), 'DELETE', object, 300), { method: 'DELETE' });
         if (!res.ok && res.status !== 404) throw new Error(`deleting an archive answered ${res.status}`);
-      });
+      };
+      await isolated('clean archives', () => cleanArchives(db, remove));
     });
   },
 };

@@ -75,6 +75,9 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     const { pathname } = new URL(req.url);
     if (pathname === '/healthz' && req.method === 'GET') return json({ status: 'ok' });
     if (req.method !== 'POST') throw new HttpError(404, 'not_found');
+    // Before anything is read.
+    bearer(req);
+    if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) throw new HttpError(413, 'too_large');
     if (pathname === '/v1/lease') return await takeLease(req, deps);
     if (pathname === '/v1/fetches') return await takeFetch(req, deps);
     const fetchMatch = /^\/v1\/fetches\/([0-9a-f-]{36})\/(upload|report|failed)$/.exec(pathname);
@@ -296,9 +299,8 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   if (action === 'report') {
     const parsed = Report.safeParse((body as { report?: unknown }).report);
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
-    if ((await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options)) === 'lost') {
-      throw new HttpError(409, 'lease_lost');
-    }
+    const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
+    if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     await settleFetches(deps.db, now);
     return json({});
   }

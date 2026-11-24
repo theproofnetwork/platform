@@ -4,6 +4,7 @@ import { cloudSpend, fetches, jobs, nodes } from '@/db/verify-schema';
 import type { Resources } from '@/lib/contract';
 import { monthOf, PLATFORM_CAP_MICRO, recordCloudSpend } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
+import { isolated } from '@/server/compute/isolated';
 import { registerNode } from './app';
 import type { Provider } from './aws';
 
@@ -76,9 +77,11 @@ async function reconcile(options: ScalerOptions, machines: Awaited<ReturnType<Pr
     const over = broken || age > REMOVE_AFTER_MS;
     // A machine takes a moment to show up after it was started.
     const gone = !running && age > 2 * 60_000;
+    let ending = false;
     if (running && over) {
-      await provider.terminate(instanceId);
-      removed.push(instanceId);
+      // Its cost is booked even when this fails; it is tried again next time.
+      ending = (await isolated(instanceId, async () => (await provider.terminate(instanceId), true))) ?? false;
+      if (ending) removed.push(instanceId);
     }
     await db.transaction(async (tx) => {
       const [row] = await tx.select().from(nodes).where(eq(nodes.id, node.id)).for('update');
@@ -88,7 +91,7 @@ async function reconcile(options: ScalerOptions, machines: Awaited<ReturnType<Pr
       if (instanceId && row.pricePerHourMicro && ms > 0) {
         await recordCloudSpend(tx, (BigInt(ms) * row.pricePerHourMicro + 3_599_999n) / 3_600_000n, now);
       }
-      const ended = gone || (running && over);
+      const ended = gone || ending;
       await tx
         .update(nodes)
         .set({ instanceId, accountedUntil: now, ...(ended ? { endedAt: now, revokedAt: row.revokedAt ?? now } : {}) })
@@ -97,8 +100,8 @@ async function reconcile(options: ScalerOptions, machines: Awaited<ReturnType<Pr
   }
   for (const machine of machines) {
     if (known.has(machine.instanceId)) continue;
-    await provider.terminate(machine.instanceId);
-    removed.push(machine.instanceId);
+    const { instanceId } = machine;
+    if (await isolated(instanceId, async () => (await provider.terminate(instanceId), true))) removed.push(instanceId);
   }
   return removed;
 }
@@ -136,10 +139,12 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
       (n) => n.endedAt && n.lastSeenAt === null && now.getTime() - n.endedAt.getTime() < BACKOFF_MS,
     );
     if (broken) return [];
-    const open = mine.filter(
-      (n) => !n.endedAt && n.cpus === pool.capacity.cpus && now.getTime() - (n.startedAt ?? now).getTime() < MAX_AGE_MS,
-    ).length;
-    const wanted = Math.min(work.n, pool.max) - open;
+    const open = mine.filter((n) => !n.endedAt);
+    // An old one leases nothing any more, but it still runs, and counts.
+    const working = open.filter(
+      (n) => n.cpus === pool.capacity.cpus && now.getTime() - (n.startedAt ?? now).getTime() < MAX_AGE_MS,
+    );
+    const wanted = Math.min(work.n - working.length, pool.max - open.length);
     const ids: { id: string; token: string }[] = [];
     for (let i = 0; i < wanted; i++) {
       const id = `${pool.pool}-${randomUUID()}`;
