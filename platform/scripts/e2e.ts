@@ -2,12 +2,13 @@
  * Drives a local end-to-end run with a fake verifier, beside `wrangler dev` and an executor:
  *
  *   setup [token file]   a market on it, three submissions, and a node (none without a file)
+ *   setup-with <spec>    a market with another verifier (`Spec`), and its submissions
  *   outbox               what the web Worker's cron does
  *   check                the outcome; exits 1 when it isn't what it should be
  */
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { asc, eq } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
@@ -85,20 +86,52 @@ const manifest = Manifest.parse({
   },
 });
 
-const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
-async function upload(text: string): Promise<string> {
+async function upload(data: Buffer): Promise<string> {
   const e = process.env;
   const client = new S3Client({
     region: 'auto',
     endpoint: `https://${e.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId: e.R2_ACCESS_KEY_ID!, secretAccessKey: e.R2_SECRET_ACCESS_KEY! },
   });
-  await client.send(new PutObjectCommand({ Bucket: e.R2_BUCKET, Key: `snapshots/${sha(text)}.bundle`, Body: text }));
-  return sha(text);
+  await client.send(new PutObjectCommand({ Bucket: e.R2_BUCKET, Key: `snapshots/${sha(data)}.bundle`, Body: data }));
+  return sha(data);
 }
 
+/** A verifier, and what to judge with it. Bundles are files. */
+interface Spec {
+  manifest: unknown;
+  challenge: { bundle: string; commit: string; module: string; theorem: string };
+  submissions: { bundle: string; commit: string; module: string }[];
+}
+
+const text = (value: string, n: number) => ({ data: Buffer.from(value), commit: String(n).padStart(40, '0') });
+
 async function setup(tokenFile?: string) {
+  const run = Date.now().toString(36);
+  await begin(
+    manifest,
+    { ...text('a challenge', 0), module: 'E2E', theorem: 'E2E.t' },
+    ['broken', 'bad', `good ${run}`].map((t, i) => ({ ...text(t, i + 1), module: 'S' })),
+  );
+  if (tokenFile) await node(tokenFile);
+}
+
+async function setupWith(file: string, tokenFile?: string) {
+  const spec = JSON.parse(readFileSync(file, 'utf8')) as Spec;
+  const read = <T extends { bundle: string }>(s: T) => ({ ...s, data: readFileSync(s.bundle) });
+  await begin(Manifest.parse(spec.manifest), read(spec.challenge), spec.submissions.map(read));
+  if (tokenFile) await node(tokenFile);
+}
+
+interface Source {
+  data: Buffer;
+  commit: string;
+  module: string;
+}
+
+async function begin(manifest: Manifest, challengeSource: Source & { theorem: string }, sources: Source[]) {
   const db = getDb();
   const run = Date.now().toString(36);
   const [creator, prover] = await Promise.all(
@@ -111,23 +144,23 @@ async function setup(tokenFile?: string) {
     .values({
       slug: `e2e-${run}`,
       title: 'End to end',
-      repoUrl: 'https://github.com/example/e2e',
-      commit: sha(run).slice(0, 40),
+      repoUrl: `https://github.com/example/e2e-${run}`,
+      commit: challengeSource.commit,
       sha256: sha(run),
-      bundleSha256: await upload('a challenge'),
-      module: 'E2E',
-      theorem: 'E2E.t',
+      bundleSha256: await upload(challengeSource.data),
+      module: challengeSource.module,
+      theorem: challengeSource.theorem,
     })
     .returning();
   const [verifier] = await db
     .insert(verifiers)
     .values({
-      slug: `fake-${run}`,
-      name: 'fake',
+      slug: `${manifest.name}-${run}`,
+      name: manifest.name,
       repoUrl: 'https://github.com/example/verifier',
       commit: sha(`v${run}`).slice(0, 40),
       sha256: sha(run),
-      folder: 'verifiers/fake',
+      folder: `verifiers/${manifest.name}`,
       image: IMAGE,
       manifest,
     })
@@ -141,30 +174,23 @@ async function setup(tokenFile?: string) {
     },
     db,
   );
-  for (const [i, text] of ['broken', 'bad', `good ${run}`].entries()) {
-    const bundleSha256 = await upload(text);
+  for (const source of sources) {
+    const bundleSha256 = await upload(source.data);
     setSnapshotter({
-      take: async (git) => ({ snapshot: { ...git, sha256: sha(text), bundleSha256 }, keptFile: null }),
+      take: async (git) => ({ snapshot: { ...git, sha256: sha(source.data), bundleSha256 }, keptFile: null }),
     });
     await createSubmission({
       marketId: market.marketId,
       accountId: prover.id,
-      locator: {
-        git: { repoUrl: 'https://github.com/example/s', commit: String(i + 1).padStart(40, '0') },
-        module: 'S',
-      },
+      locator: { git: { repoUrl: 'https://github.com/example/s', commit: source.commit }, module: source.module },
     });
   }
-  if (!tokenFile) return;
-  writeFileSync(
-    tokenFile,
-    await registerNode(db, `local-${run}`, new Date(Date.now() + 3_600_000), {
-      cpus: 2,
-      memoryMb: 7000,
-      diskMb: 20_000,
-    }),
-    { mode: 0o600 },
-  );
+}
+
+async function node(tokenFile: string) {
+  const capacity = { cpus: 2, memoryMb: 7000, diskMb: 20_000 };
+  const token = await registerNode(getDb(), `local-${Date.now()}`, new Date(Date.now() + 3 * 3_600_000), capacity);
+  writeFileSync(tokenFile, token, { mode: 0o600 });
 }
 
 async function check() {
@@ -189,11 +215,12 @@ async function check() {
 }
 
 async function main() {
-  const [command, arg] = process.argv.slice(2);
+  const [command, arg, arg2] = process.argv.slice(2);
   if (command === 'setup') await setup(arg);
+  else if (command === 'setup-with') await setupWith(arg, arg2);
   else if (command === 'outbox') console.log('handled', await processOutbox(getDb(), new MemoryAlarms()));
   else if (command === 'check') await check();
-  else throw new Error('setup, outbox or check');
+  else throw new Error('setup, setup-with, outbox or check');
 }
 
 main()
