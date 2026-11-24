@@ -1,5 +1,5 @@
 #!/bin/bash
-# In the sandbox, with one host to reach: fetch a commit with its history into /out/bundle.
+# In the sandbox, with one host to reach: fetch a commit, without its history, into /out/bundle.
 # Exits 10 when the repository can't be reached, 11 when it has no such commit.
 set -u
 url=$1 commit=$2
@@ -9,7 +9,7 @@ repo=/out/repo
 git init --bare --quiet "$repo" || exit 1
 if ! git -C "$repo" -c fetch.fsckObjects=true -c transfer.fsckObjects=true -c gc.auto=0 -c core.hooksPath=/dev/null \
     -c http.followRedirects=true -c credential.helper= \
-    fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head "$url" "+$commit:refs/heads/snapshot" 2>/tmp/err; then
+    fetch --quiet --depth=1 --no-tags --no-recurse-submodules --no-write-fetch-head "$url" "+$commit:refs/heads/snapshot" 2>/tmp/err; then
   cat /tmp/err
   grep -qiE "not our ref|couldn't find remote ref|remote error: upload-pack|no such commit" /tmp/err && exit 11
   exit 10

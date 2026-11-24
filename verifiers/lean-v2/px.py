@@ -45,6 +45,8 @@ def clone(bundle, commit, to):
     if not COMMIT.match(commit):
         raise Bad("not a commit")
     git("init", "-q", "--object-format=" + ("sha256" if len(commit) == 64 else "sha1"), str(to))
+    # A bundle has no history.
+    (Path(to) / ".git" / "shallow").write_text(commit + "\n")
     git("fetch", "-q", "--no-tags", str(bundle), "+refs/*:refs/px/*", cwd=to)
     git("cat-file", "-e", commit + "^{commit}", cwd=to)
 
