@@ -213,7 +213,9 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
     return 'next' as const;
   }
   const paidUntil = new Date(now.getTime() + SLICE_MS);
-  const [archive] = job.archiveKey ? await tx.select().from(archives).where(eq(archives.key, job.archiveKey)) : [];
+  const [archive] = job.archiveKey
+    ? await tx.update(archives).set({ usedAt: now }).where(eq(archives.key, job.archiveKey)).returning()
+    : [];
   const [leased] = await tx
     .update(jobs)
     .set({

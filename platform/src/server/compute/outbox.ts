@@ -63,11 +63,19 @@ async function record(id: string, run: Run, database: Db) {
   const decidedAt = run.endedAt ?? new Date();
   const made = await database.select().from(jobs).where(eq(jobs.runId, run.id)).orderBy(asc(jobs.seq));
   const reports = await database.select().from(steps).where(eq(steps.runId, run.id));
+  const evidence = new Set(run.payload.manifest.entrypoints[run.entrypoint]?.evidence ?? []);
   const micro = made.reduce((sum, j) => sum + j.chargedFreeMicro + j.chargedPaidMicro, 0n);
   const started = made.flatMap((j) => j.startedAt?.getTime() ?? []);
   const result: RunResult = {
     ...verdict,
-    hashes: {},
+    // The outputs that stay, under `evidence/runs/<run>/<output>.<hash>`.
+    hashes: Object.fromEntries(
+      reports.flatMap((s) =>
+        (s.report?.outputs ?? [])
+          .map((o) => [`${s.name}.${o.name}`, o.sha256] as const)
+          .filter(([ref]) => evidence.has(ref.replace(/-[0-9]+\./, '.'))),
+      ),
+    ),
     versions: {},
     logs: Object.fromEntries(reports.flatMap((s) => (s.report?.log ? [[`${s.name}.log`, s.report.log.sha256]] : []))),
     machineId: [...new Set(made.flatMap((j) => j.nodeId ?? []))].join(',') || 'none',

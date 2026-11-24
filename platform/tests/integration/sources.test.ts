@@ -2,8 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { archives, fetches, jobs, runs } from '@/db/verify-schema';
+import { archives, fetches, jobs, runs, staleObjects } from '@/db/verify-schema';
 import { FetchLease, Lease, Manifest, type StepReport } from '@/lib/contract';
+import { archiveObject, cleanArchives } from '@/server/compute/archive';
 import { expire, settleFetches, startRun } from '@/server/compute/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
 import { closePool, db, resetDatabase } from './helpers';
@@ -245,6 +246,39 @@ describe('an archive', () => {
     now = new Date(now.getTime() + 200_000);
     await expire(db, { now });
     expect((await lease())?.steps[0].name).toBe('dep-0');
+  });
+
+  it('that is replaced stays until runs that use it are over, and then goes', async () => {
+    await upToArchives([{ source: 0, wants: ['m'] }]);
+    await tell((await lease())!, { outputs: [out('lib', '7', { has: [] })] });
+    await tell((await lease())!, { verdict: { status: 'accept', reason: 'ok', message: '' } });
+    await upToArchives([{ source: 0, wants: ['m'] }]);
+    await tell((await lease())!, { outputs: [out('lib', '8', { has: ['m'] })] });
+    const gone: string[] = [];
+    const clean = (days: number, maxBytes?: bigint) => {
+      const at = new Date(now.getTime() + days * 86_400_000);
+      return cleanArchives(db, async (o) => void gone.push(o), { now: at, maxBytes });
+    };
+    expect(await clean(1)).toBe(0);
+    expect(await clean(3)).toBe(1);
+    expect(gone[0]).toMatch(new RegExp(`^cache/[0-9a-f]{64}/${sha('7')}\\.tar\\.zst$`));
+    expect(await clean(4)).toBe(0);
+    // The current one goes when space is short and nobody uses it.
+    expect(await clean(2, 0n)).toBe(0);
+    expect(await db.select().from(archives)).toHaveLength(1);
+    await clean(4, 0n);
+    expect(await db.select().from(archives)).toEqual([]);
+    expect(await clean(7)).toBe(1);
+    expect(gone[1]).toContain(sha('8'));
+  });
+
+  it('that is on its way out and made again stays', async () => {
+    await upToArchives([{ source: 0 }]);
+    const l = (await lease())!;
+    const [{ archiveKey }] = await db.select().from(jobs).where(eq(jobs.id, l.jobId));
+    await db.insert(staleObjects).values({ key: archiveObject(archiveKey!, sha('7')), deleteAfter: now });
+    await tell(l, { outputs: [out('lib', '7', { has: [] })] });
+    expect(await db.select().from(staleObjects)).toEqual([]);
   });
 
   it('must be reported as one', async () => {

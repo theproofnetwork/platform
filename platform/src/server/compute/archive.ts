@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
-import { archives, type Run } from '@/db/verify-schema';
+import { and, asc, eq, lte } from 'drizzle-orm';
+import { archives, staleObjects, type Run } from '@/db/verify-schema';
 import type { StepReport } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
-import type { Executor, Tx } from '../ledger';
+import type { Db, Executor, Tx } from '../ledger';
 
 /**
  * Archives: outputs that are kept between runs and only grow. An archive
@@ -92,6 +92,7 @@ export async function growArchive(
 ): Promise<void> {
   const has = made.has ?? [];
   if (!from) {
+    await tx.delete(staleObjects).where(eq(staleObjects.key, archiveObject(key, made.sha256)));
     await tx
       .insert(archives)
       .values({ key, sha256: made.sha256, bytes: BigInt(made.bytes), has, usedAt: now })
@@ -100,6 +101,9 @@ export async function growArchive(
   }
   const [row] = await tx.select().from(archives).where(eq(archives.key, key)).for('update');
   if (!row || row.sha256 !== from) return;
+  if (made.sha256 !== from) await retire(tx, archiveObject(key, from), now);
+  // The same files make the same object, so one that was on its way out may be back.
+  await tx.delete(staleObjects).where(eq(staleObjects.key, archiveObject(key, made.sha256)));
   await tx
     .update(archives)
     .set({
@@ -114,4 +118,52 @@ export async function growArchive(
 /** Named by its content: an archive a run uses stays what it was. */
 export function archiveObject(key: string, sha256: string): string {
   return `cache/${key}/${sha256}.tar.zst`;
+}
+
+/** A run that uses an archive has read it by then. */
+const KEEP_STALE_MS = 2 * 86_400_000;
+/** Not used for this long, an archive may go when space is short. */
+const IDLE_MS = 3 * 86_400_000;
+/** What all archives together may take. */
+export const ARCHIVES_MAX_BYTES = 100_000_000_000n;
+
+async function retire(tx: Tx, object: string, now: Date): Promise<void> {
+  const deleteAfter = new Date(now.getTime() + KEEP_STALE_MS);
+  await tx
+    .insert(staleObjects)
+    .values({ key: object, deleteAfter })
+    .onConflictDoUpdate({ target: staleObjects.key, set: { deleteAfter } });
+}
+
+/**
+ * Frees space: forgets the archives that were least recently used until the
+ * rest fits, and deletes objects whose time has come. An archive can always
+ * be built again. Returns how many objects it deleted.
+ */
+export async function cleanArchives(
+  database: Db,
+  remove: (object: string) => Promise<void>,
+  options: { maxBytes?: bigint; now?: Date } = {},
+): Promise<number> {
+  const { maxBytes = ARCHIVES_MAX_BYTES, now = new Date() } = options;
+  await database.transaction(async (tx) => {
+    const all = await tx
+      .select({ key: archives.key, sha256: archives.sha256, bytes: archives.bytes, usedAt: archives.usedAt })
+      .from(archives)
+      .orderBy(asc(archives.usedAt))
+      .for('update');
+    let total = all.reduce((sum, a) => sum + a.bytes, 0n);
+    for (const a of all) {
+      if (total <= maxBytes || now.getTime() - a.usedAt.getTime() < IDLE_MS) break;
+      total -= a.bytes;
+      await tx.delete(archives).where(eq(archives.key, a.key));
+      await retire(tx, archiveObject(a.key, a.sha256), now);
+    }
+  });
+  const due = await database.select().from(staleObjects).where(lte(staleObjects.deleteAfter, now)).limit(20);
+  for (const { key } of due) {
+    await remove(key);
+    await database.delete(staleObjects).where(eq(staleObjects.key, key));
+  }
+  return due.length;
 }

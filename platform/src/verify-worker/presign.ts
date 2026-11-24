@@ -14,7 +14,7 @@ export interface StoreCredentials {
  */
 export function presign(
   store: StoreCredentials,
-  method: 'GET' | 'PUT',
+  method: 'GET' | 'PUT' | 'DELETE',
   key: string,
   expiresSeconds: number,
   headers: Record<string, string> = {},

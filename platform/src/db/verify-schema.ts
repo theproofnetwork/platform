@@ -195,6 +195,12 @@ export const archives = verify.table('archives', {
   usedAt: at('used_at').notNull(),
 });
 
+/** Objects nothing new refers to any more, and when they can go: runs that started before may still read them. */
+export const staleObjects = verify.table('stale_objects', {
+  key: text('key').primaryKey(),
+  deleteAfter: at('delete_after').notNull(),
+});
+
 /** The repositories a run waits for. */
 export const runFetches = verify.table(
   'run_fetches',
