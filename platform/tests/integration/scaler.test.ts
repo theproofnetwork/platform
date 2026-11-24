@@ -303,8 +303,8 @@ describe('the boot script', () => {
   });
   it('passes Cloudflare Access when there is one', () => {
     expect(bootScript(config, 'fetch', 'pxn_abc')).not.toContain('ACCESS');
-    const script = bootScript({ ...config, access: { id: 'a.access', secret: 'b' } }, 'fetch', 'pxn_abc');
-    expect(script).toContain("EXECUTOR_ACCESS_ID='a.access' EXECUTOR_ACCESS_SECRET='b'\n/opt/px/bin");
+    const script = bootScript({ ...config, access: { id: 'a.access', secret: 'b_c-d' } }, 'fetch', 'pxn_abc');
+    expect(script).toContain("EXECUTOR_ACCESS_ID='a.access' EXECUTOR_ACCESS_SECRET='b_c-d'\n/opt/px/bin");
   });
   it.each([
     ['the token', config, "a'; rm -rf /"],
