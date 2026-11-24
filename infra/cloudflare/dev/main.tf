@@ -66,6 +66,10 @@ module "environment" {
     name         = "proofexchange-web-dev.yannick-funke.workers.dev"
     members_only = true
   }
+  verify_route = {
+    host           = "proofexchange-verify-dev.yannick-funke.workers.dev"
+    nodes_token_id = "6819d861-b191-4916-9d40-13003d162b80"
+  }
   postgres_route = {
     host        = "pg-dev.proofexchange.org"
     zone_id     = "e7eaca14fd22355b4e488e7847bd16d7"

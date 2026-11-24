@@ -303,7 +303,7 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | RP-01 older verifiers | **Fixed:** copied when a market wants them |
 | 8 (scenario), BP-07 unauthenticated bodies | **Fixed on dev by Cloudflare Access** in front of the verification Worker: strangers get 401 before it runs. The Worker itself still reads up to 4 MB after a well-formed token |
 | 9, RL2-1 local tool | **Fixed:** no links, names checked, a half that adds nothing ends it |
-| 10, BL-7 tags | **Open until the merge:** publishing needs the branch now; afterwards only tags on `main` |
+| 10, BL-7 tags | **Open until the merge:** publishing needs the branch now; afterwards only tags on `main`. Moving the verifier to its own repository, with protected tags and publishing, is #17 |
 | 11, BO-06 storage | **Accepted:** two days for objects runs may still read |
 | 12, PF-02 somebody else's submission | **Fixed:** only a verdict is shared. Until then each account has its own submission and run, so one that can't pay ends only its own |
 | PF-03 due date and copying | **Fixed:** a submission is stored before its copy (`snapshotting`), counts from then, and holds the market |
