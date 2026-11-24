@@ -1,0 +1,6 @@
+name = "plan"
+
+[[lean_exe]]
+name = "plan"
+root = "Plan"
+supportInterpreter = true

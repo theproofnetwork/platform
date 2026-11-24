@@ -1,0 +1,126 @@
+"""Runs a verifier's `verify` on this machine: the manifest's steps in bubblewrap,
+without a network, on unpacked images. For tests of verifiers; not a sandbox to
+trust, and no limits."""
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+
+class Run:
+    def __init__(self, manifest, rootfs, work, cache, inputs, params, fetch):
+        """rootfs: image → directory. inputs: name → file. fetch: source → bundle file."""
+        self.entry = manifest["entrypoints"]["verify"]
+        self.rootfs, self.work, self.cache, self.fetch = rootfs, Path(work), Path(cache), fetch
+        self.files = {f"job.{k}": Path(v) for k, v in inputs.items()}
+        self.params, self.items, self.verdicts, self.ran, self.logs = params, {}, {}, [], {}
+        self.work.mkdir(parents=True)
+
+    def one(self, step, name, inputs, item=None, grown=None):
+        d = self.work / name
+        out = d / "out"
+        out.mkdir(parents=True)
+        if grown is not None:
+            (out / step["outputs"][0]["name"]).mkdir()
+            if grown.exists():
+                shutil.copytree(grown, out / step["outputs"][0]["name"], dirs_exist_ok=True, symlinks=True)
+        command = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", self.rootfs[step["image"]], "/",
+                   "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/in", "--bind", out, "/out"]
+        if grown is None:
+            inputs = {**inputs, "job.json": self.write(d / "job.json", self.params)}
+        if item is not None:
+            inputs = {**inputs, "item.json": self.write(d / "item.json", item)}
+        for n, path in inputs.items():
+            command += ["--ro-bind", path, f"/in/{n}"]
+        command += ["--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp", "--", *step["command"]]
+        p = subprocess.run([str(c) for c in command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        self.ran.append(name)
+        self.logs[name] = p.stdout
+        if os.environ.get("VERBOSE"):
+            print(f"--- {name}: {p.returncode}\n{p.stdout}", flush=True)
+        return p.returncode, out
+
+    def write(self, path, value):
+        path.write_text(json.dumps(value))
+        return path
+
+    def expand(self, refs):
+        found = {}
+        for ref in refs:
+            step, output = ref.split(".")
+            names = [f"{step}-{i}" for i in range(self.items[step])] if step in self.items and output != "lock" else [step]
+            for n in names:
+                if f"{n}.{output}" not in self.files:
+                    return None
+                found[f"{n}.{output}"] = self.files[f"{n}.{output}"]
+        return found
+
+    def do_fetches(self):
+        for f in self.entry["fetches"]:
+            if f["name"] in self.items or f["list"] not in self.files:
+                continue
+            lock = json.loads(self.files[f["list"]].read_text())
+            self.items[f["name"]] = len(lock)
+            self.files[f"{f['name']}.lock"] = self.write(self.work / "lock", lock)
+            for i, source in enumerate(lock):
+                self.files[f"{f['name']}-{i}.bundle"] = self.fetch(source)
+
+    def verify(self):
+        for step in self.entry["steps"]:
+            over = step.get("forEach")
+            runs = [(step["name"], None)]
+            if over:
+                if over["list"] not in self.files:
+                    continue
+                listed = json.loads(self.files[over["list"]].read_text())
+                runs = [(f"{step['name']}-{i}", it) for i, it in enumerate(listed)]
+            for i, (name, item) in enumerate(runs):
+                inputs = self.expand(step["inputs"])
+                if inputs is None:
+                    continue
+                grown = None
+                given = None
+                if item is not None:
+                    for at, n in enumerate(item["needs"]):
+                        for o in step["outputs"]:
+                            inputs[f"need-{at}.{o['name']}"] = self.files.get(f"{step['name']}-{n}.{o['name']}")
+                    if "source" in item:
+                        inputs["source.bundle"] = self.files[f"{over['sources']}-{item['source']}.bundle"]
+                    given = {"index": i, "value": item["value"], "key": item["key"], "wants": item["wants"]}
+                    if None in inputs.values():
+                        continue
+                if any(o.get("grows") for o in step["outputs"]):
+                    below = [self.files[f"{step['name']}-{n}.archive"].name for n in item["needs"]]
+                    key = json.dumps([step["image"], step["command"], item["key"], below], sort_keys=True)
+                    grown = self.cache / __import__("hashlib").sha256(key.encode()).hexdigest()
+                    if grown.exists() and all((grown / w).is_file() for w in item["wants"]):
+                        self.files[f"{name}.archive"] = grown
+                        continue
+                code, out = self.one(step, name, inputs, given, grown)
+                if code:
+                    if step.get("rejectOnFailure") and 1 <= code <= 125:
+                        return "rejected", step["rejectOnFailure"]
+                    self.verdicts[name] = ("failed", "verifier_error")
+                    continue
+                if grown is not None:
+                    shutil.copytree(out / "archive", grown, dirs_exist_ok=True)
+                    self.files[f"{name}.archive"] = grown
+                else:
+                    for o in step["outputs"]:
+                        if (out / o["name"]).is_file():
+                            self.files[f"{name}.{o['name']}"] = out / o["name"]
+                if step.get("check"):
+                    v = json.loads((out / "verdict.json").read_text())
+                    self.verdicts[name] = (v["status"], v["reason"])
+                    self.logs[name] += "\n" + v["message"]
+                    if v["status"] == "reject":
+                        return "rejected", v["reason"]
+            if over:
+                self.items[step["name"]] = len(runs)
+            self.do_fetches()
+        for status, reason in self.verdicts.values():
+            if status != "accept":
+                return "couldnt_finish", reason
+        checks = [s["name"] for s in self.entry["steps"] if s.get("check")]
+        return ("passed", "ok") if set(checks) <= set(self.verdicts) else ("couldnt_finish", "verifier_error")

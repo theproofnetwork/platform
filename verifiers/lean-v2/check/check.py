@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""check.py <comparator|lean|nanoda|eink0rn>: one check, on exports that no check
+wrote. Rejects only on positive evidence; anything that could also come from a
+limit, an unsupported feature or a fault isn't one."""
+import json
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, "/opt/px")
+import px  # noqa: E402
+
+EXPORT = "/in/s_build.export"
+MISMATCH = (
+    "Const not found in solution", "Constant not found in solution", "Const does not match between challenge and target",
+    "Challenge and solution constant kind don't match", "Challenge and solution theorem statement do not match",
+    "Solution constant is not a theorem", "Solution constant is not a definition",
+)
+CHALLENGE = ("Const not found in challenge", "Challenge constant is not a definition")
+
+
+def run(*command):
+    p = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/tmp",
+                       env={"PATH": "/usr/bin:/bin", "HOME": "/tmp", "LEAN_ABORT_ON_PANIC": "1"})
+    out, err = (x.decode("utf-8", "replace") for x in (p.stdout, p.stderr))
+    print(out[-20000:], err[-20000:], f"exit {p.returncode}", sep="\n", flush=True)
+    return p.returncode, out, err
+
+
+def error_of(err):
+    """The tool's own error. What a prover chose comes only after its fixed start."""
+    found = re.search(r"^uncaught exception: (.*)", err, re.M | re.S)
+    return found.group(1).strip()[:3000] if found else ""
+
+
+def comparator():
+    code, _, err = run("/opt/px/comparator", "--compare", "/in/ask.config")
+    message = error_of(err)
+    if code == 0:
+        return "accept", "ok", ""
+    if message.startswith("Illegal axiom detected: "):
+        return "reject", "disallowed_axiom", f"The proof depends on an axiom that isn't allowed (sorry counts as one): {message}"
+    if message.startswith(MISMATCH):
+        return "reject", "statement_mismatch", f"The submission doesn't state the theorem exactly as the challenge does: {message}"
+    if message.startswith(CHALLENGE):
+        return "decline", "challenge_invalid", f"The challenge's export is incomplete: {message}"
+    return "fault", "verifier_error", f"comparator failed ({code}): {message}"
+
+
+def lean():
+    code, out, err = run("/opt/px/comparator", "--kernel", EXPORT)
+    lines, message = out.splitlines(), error_of(err)
+    if code == 0 and "Lean default kernel accepts the solution" in lines:
+        return "accept", "ok", ""
+    if "Lean default kernel rejects the solution" in lines or "Quotient post-check rejects the solution" in lines:
+        if re.match(r"\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted)", message):
+            return "decline", "kernel_unsupported", f"The Lean kernel reached a limit: {message}"
+        return "reject", "kernel_rejected", f"The Lean kernel rejected the proof: {message}"
+    return "fault", "verifier_error", f"The Lean kernel failed ({code}): {message}"
+
+
+def nanoda():
+    config = json.loads(open("/in/ask.config").read())
+    with open("/tmp/nanoda.json", "w") as f:
+        json.dump({"use_stdin": False, "export_file_path": EXPORT, "permitted_axioms": config["permitted_axioms"],
+                   "unpermitted_axiom_hard_error": True, "num_threads": 4, "nat_extension": True,
+                   "string_extension": True}, f)
+    code, _, _ = run("/opt/px/nanoda_bin", "/tmp/nanoda.json")
+    # It panics on type errors as on its own faults, so it never counts against a proof.
+    return {0: ("accept", "ok", ""), 2: ("decline", "kernel_unsupported", "nanoda doesn't support something in the proof.")}.get(
+        code, ("fault", "verifier_error", f"nanoda didn't accept the proof (exit {code}), which may be its own fault."))
+
+
+def eink0rn():
+    code, _, _ = run("/opt/px/eink0rn", "--enforce-mutual-univ", "-j", EXPORT)
+    return {
+        0: ("accept", "ok", ""),
+        1: ("reject", "kernel_rejected", "eink0rn rejected the proof."),
+        2: ("decline", "kernel_unsupported", "eink0rn doesn't support something in the proof."),
+    }.get(code, ("fault", "verifier_error", f"eink0rn failed (exit {code})."))
+
+
+px.verdict(*{"comparator": comparator, "lean": lean, "nanoda": nanoda, "eink0rn": eink0rn}[sys.argv[1]]())

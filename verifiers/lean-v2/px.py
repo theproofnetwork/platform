@@ -1,0 +1,141 @@
+"""Shared by the steps of the Lean verifier. Only the Python standard library."""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+IN, OUT, TMP = Path("/in"), Path("/out"), Path("/tmp")
+COMMIT = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+URL = re.compile(r"^https://[a-z0-9.-]+(:443)?/[A-Za-z0-9._~%/-]+$")
+PACKAGE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_][A-Za-z0-9_.«»-]*$")
+TOOLCHAIN = "v4.34.0-rc2"
+
+
+class Bad(Exception):
+    """The package breaks a rule."""
+
+
+def job():
+    return json.loads((IN / "job.json").read_text())
+
+
+def verdict(status, reason, message=""):
+    text = {"status": status, "reason": reason, "message": message[:15000]}
+    (OUT / "verdict.json").write_text(json.dumps(text))
+
+
+def git(*args, cwd=None, text=True):
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": "/nonexistent",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ATTR_NOSYSTEM": "1",
+    }
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, env=env, check=True,
+                          stdout=subprocess.PIPE, text=text).stdout
+
+
+def clone(bundle, commit, to):
+    """The commit of a bundle, without a working tree."""
+    if not COMMIT.match(commit):
+        raise Bad("not a commit")
+    git("init", "-q", "--object-format=" + ("sha256" if len(commit) == 64 else "sha1"), str(to))
+    git("fetch", "-q", "--no-tags", str(bundle), "+refs/*:refs/px/*", cwd=to)
+    git("cat-file", "-e", commit + "^{commit}", cwd=to)
+
+
+def unpack(bundle, commit, to):
+    """The files of a commit, and nothing of git. Build output that was committed is left out."""
+    clone(bundle, commit, to)
+    git("checkout", "-q", "--detach", commit, cwd=to)
+    subprocess.run(["rm", "-rf", str(to / ".git"), str(to / ".lake")], check=True)
+
+
+def show(repo, commit, path, limit=5_000_000):
+    """A file of a commit: regular, and not through a link. None when there is none."""
+    entry = git("ls-tree", commit, "--", path, cwd=repo).split()
+    if not entry:
+        return None
+    if entry[0] not in ("100644", "100755"):
+        raise Bad(path + " is not a regular file")
+    if int(git("cat-file", "-s", entry[2], cwd=repo)) > limit:
+        raise Bad(path + " is too large")
+    return git("cat-file", "blob", entry[2], cwd=repo, text=False).decode("utf-8", "replace")
+
+
+def plain_dir(path):
+    """A path below a package, or ''."""
+    path = path or ""
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    if not isinstance(path, str) or path.startswith("/") or ".." in parts or len(path) > 200:
+        raise Bad("not a directory of the package: " + repr(path)[:200])
+    return "/".join(parts)
+
+
+def packages(text):
+    """The dependencies in a lake-manifest.json: [{name, url, commit, subDir, configFile, manifestFile, scope, inherited}]."""
+    try:
+        manifest = json.loads(text)
+        entries = manifest.get("packages") or []
+        if not isinstance(entries, list) or len(entries) > 100:
+            raise Bad("lake-manifest.json lists too many packages")
+        found = []
+        for e in entries:
+            name = e.get("name")
+            if not isinstance(name, str) or not PACKAGE.match(name) or len(name) > 100:
+                raise Bad("lake-manifest.json has a package with the name " + repr(name)[:200])
+            if e.get("type") != "git":
+                raise Bad(f"the dependency {name} isn't a git repository")
+            url, rev = e.get("url"), e.get("rev")
+            if not isinstance(url, str) or len(url) > 400 or not URL.match(url):
+                raise Bad(f"the dependency {name} has no https address")
+            if not isinstance(rev, str) or not COMMIT.match(rev):
+                raise Bad(f"the dependency {name} isn't pinned to a commit")
+            found.append({
+                "name": name, "url": url, "commit": rev,
+                "subDir": plain_dir(e.get("subDir")),
+                "configFile": plain_dir(e.get("configFile")) or "lakefile",
+                "manifestFile": plain_dir(e.get("manifestFile")) or "lake-manifest.json",
+                "scope": str(e.get("scope") or "")[:100], "inherited": bool(e.get("inherited")),
+            })
+    except (ValueError, AttributeError, TypeError) as e:
+        raise Bad("lake-manifest.json can't be read: " + str(e)[:300])
+    if len({p["name"] for p in found}) != len(found):
+        raise Bad("lake-manifest.json lists a package twice")
+    return found
+
+
+def overrides(entries, to):
+    """What tells Lake where the packages are: [(package, directory)]."""
+    text = {"schemaVersion": "1.2.0", "packages": [
+        {"type": "path", "dir": str(d), "name": p["name"], "scope": p["scope"], "inherited": p["inherited"],
+         "configFile": p["configFile"], "manifestFile": p["manifestFile"]} for p, d in entries]}
+    to.write_text(json.dumps(text))
+
+
+def ensure_manifest(package_dir, manifest_file="lake-manifest.json"):
+    """Without a manifest Lake would look for dependencies itself."""
+    path = package_dir / manifest_file
+    if not path.exists():
+        path.write_text(json.dumps({"version": "1.2.0", "packagesDir": ".lake/packages", "packages": []}))
+
+
+def lake_env():
+    return {"PATH": "/opt/lean/bin:/usr/bin:/bin", "HOME": "/tmp", "LEAN_ABORT_ON_PANIC": "1", "LANG": "C.UTF-8"}
+
+
+def run(command, **kw):
+    """Output goes to the log."""
+    print("+", " ".join(command)[:500], flush=True)
+    return subprocess.run(command, env=lake_env(), stderr=subprocess.STDOUT if "stdout" not in kw else None, **kw).returncode
+
+
+def fault(message):
+    """Neither the submission's fault nor a verdict: the run couldn't finish."""
+    print(message, flush=True)
+    sys.exit(126)
