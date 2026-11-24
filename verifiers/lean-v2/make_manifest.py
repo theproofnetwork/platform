@@ -51,10 +51,13 @@ print(json.dumps({
     "version": 1,
     "name": "lean",
     "groups": {"ask": group(SMALL), "plan": group(SMALL), "deps": group(BUILD), "build": group(BUILD),
-               **{g: group(CHECK) for g in ("comparator", "lean", "nanoda", "eink0rn")}},
+               **{g: group(CHECK) for g in ("challenge", "comparator", "lean", "nanoda", "eink0rn")}},
     "entrypoints": {
         # Once for each challenge. What it exports is what submissions are compared with, for good.
-        "check_challenge": entry(["challenge"], compiled("challenge"), results={"challenge_export": "build.export"}),
+        "check_challenge": entry(["challenge"], [
+            *compiled("challenge"),
+            check("challenge", ["ask.config", "build.export"]),
+        ], results={"challenge_export": "build.export"}),
         "verify": entry(["submission", "challenge_export"], [
             *compiled("submission"),
             check("comparator", ["ask.config", "job.challenge_export", "build.export"]),

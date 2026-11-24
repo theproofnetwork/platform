@@ -26,12 +26,12 @@ jobs:
         run: |
           for target in build check; do
             docker build -q -f verifiers/lean-v2/Dockerfile --target "$target" -t "lean-$target" verifiers
-            mkdir -p "$RUNNER_TEMP/$target"
-            docker export "$(docker create "lean-$target" true)" | sudo tar -x -C "$RUNNER_TEMP/$target" --exclude='dev/*'
-            sudo mkdir -p "$RUNNER_TEMP/$target/in" "$RUNNER_TEMP/$target/out"
+            sudo mkdir -p "/srv/$target"
+            docker export "$(docker create "lean-$target" true)" | sudo tar -x -C "/srv/$target" --exclude='dev/*'
+            sudo mkdir -p "/srv/$target/in" "/srv/$target/out"
           done
       - name: Tests
-        run: sudo env BUILD_ROOTFS="$RUNNER_TEMP/build" CHECK_ROOTFS="$RUNNER_TEMP/check" python3 -u verifiers/lean-v2/test/test_verifier.py -v
+        run: sudo env BUILD_ROOTFS=/srv/build CHECK_ROOTFS=/srv/check python3 -u verifiers/lean-v2/test/test_verifier.py -v
       - name: Publish
         if: github.event_name == 'workflow_dispatch'
         env:

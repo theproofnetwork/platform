@@ -48,9 +48,9 @@ const makeManifest = (verifySteps: unknown[], groups: Record<string, Resources>)
     groups: Object.fromEntries(
       Object.entries(groups).map(([k, r]) => [k, { min: { cpus: 1, memoryMb: 64, diskMb: 1 }, default: r }]),
     ),
-    entrypoints: { verify: { inputs: ['x'], steps: verifySteps } },
+    entrypoints: { verify: { inputs: ['submission'], steps: verifySteps } },
   });
-const ONE = makeManifest([step('judge', 'g', ['job.x'], { check: true })], { g: FOUR });
+const ONE = makeManifest([step('judge', 'g', ['job.submission'], { check: true })], { g: FOUR });
 const accepted = (name: string, status: 'accept' | 'reject' | 'decline' = 'accept'): StepReport => ({
   step: name,
   end: { kind: 'exited', code: 0 },
@@ -424,10 +424,10 @@ describe('groups', () => {
   /** build → (left, right) → last */
   const DIAMOND = makeManifest(
     [
-      step('build', 'a', ['job.x'], { ...out('o'), rejectOnFailure: 'build_failed' }),
+      step('build', 'a', ['job.submission'], { ...out('o'), rejectOnFailure: 'build_failed' }),
       step('left', 'b', ['build.o'], { check: true }),
       step('right', 'c', ['build.o'], { check: true }),
-      step('last', 'd', ['build.o', 'job.x'], { check: true }),
+      step('last', 'd', ['build.o', 'job.submission'], { check: true }),
     ],
     { a: FOUR, b: FOUR, c: { cpus: 1, memoryMb: 1000, diskMb: 10 }, d: { cpus: 2, memoryMb: 1000, diskMb: 10 } },
   );
@@ -599,8 +599,8 @@ describe('groups', () => {
   it('fans out over a list: each item is a job of its own, and the run ends when all are done', async () => {
     const fan = makeManifest(
       [
-        step('list', 'a', ['job.x'], { outputs: [{ name: 'items', maxBytes: 100, json: true }] }),
-        step('dep', 'b', ['job.x'], { ...out('o'), forEach: { list: 'list.items', max: 4 } }),
+        step('list', 'a', ['job.submission'], { outputs: [{ name: 'items', maxBytes: 100, json: true }] }),
+        step('dep', 'b', ['job.submission'], { ...out('o'), forEach: { list: 'list.items', max: 4 } }),
         step('last', 'c', ['dep.o'], { check: true }),
       ],
       { a: FOUR, b: FOUR, c: FOUR },
@@ -636,7 +636,7 @@ describe('groups', () => {
   it('ends when a fan-out’s list can’t be used', async () => {
     const fan = makeManifest(
       [
-        step('list', 'a', ['job.x'], { outputs: [{ name: 'items', maxBytes: 100, json: true }] }),
+        step('list', 'a', ['job.submission'], { outputs: [{ name: 'items', maxBytes: 100, json: true }] }),
         step('dep', 'b', [], { ...out('o'), forEach: { list: 'list.items', max: 1 } }),
         step('last', 'c', ['dep.o'], { check: true }),
       ],
