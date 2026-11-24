@@ -569,7 +569,7 @@ fn runs_nothing_when_an_archive_has_everything() {
     fs::write(kept.with_extension("bytes"), "1").unwrap();
     let change = |l: &mut Lease| {
         growing(l);
-        l.resources.disk_mb = 1 << 30;
+        l.resources.disk_mb = 1 << 20;
         l.steps[0].archive = Some(Archive {
             complete: true,
             ..archive.clone()
