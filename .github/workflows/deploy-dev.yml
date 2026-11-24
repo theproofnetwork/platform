@@ -18,6 +18,8 @@ permissions:
 
 jobs:
   deploy:
+    # The token must not reach whatever a branch installs.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-redesign'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -27,8 +29,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: 2471e795cf2fe83986f684c4b94e6939
       CI: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: platform/.node-version
       - run: npm ci

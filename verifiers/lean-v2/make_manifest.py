@@ -38,13 +38,13 @@ def compiled(side):
     ]
 
 
-def check(name, inputs):
-    return step(name, ["/opt/px/check.py", name], inputs, image=CHECK_IMAGE, check=True)
+def check(name, inputs, *more):
+    return step(name, ["/opt/px/check.py", name, *more], inputs, image=CHECK_IMAGE, check=True)
 
 
-def entry(inputs, steps, **more):
+def entry(inputs, steps, evidence, **more):
     return {"inputs": inputs, "fetches": [{"name": "src", "list": "ask.wanted", "max": 100}],
-            "evidence": ["ask.wanted", "build.export"], "steps": steps, **more}
+            "evidence": ["ask.wanted", *evidence], "steps": steps, **more}
 
 
 print(json.dumps({
@@ -57,13 +57,18 @@ print(json.dumps({
         "check_challenge": entry(["challenge"], [
             *compiled("challenge"),
             check("challenge", ["ask.config", "build.export"]),
-        ], results={"challenge_export": "build.export"}),
+            # A statement no kernel accepts would make every proof of it fail.
+            check("lean", ["build.export"], "of_challenge"),
+            check("nanoda", ["ask.config", "build.export"], "of_challenge"),
+            check("eink0rn", ["build.export"], "of_challenge"),
+        ], ["build.export"], results={"challenge_export": "build.export"}),
         "verify": entry(["submission", "challenge_export"], [
             *compiled("submission"),
             check("comparator", ["ask.config", "job.challenge_export", "build.export"]),
             check("lean", ["build.export"]),
             check("nanoda", ["ask.config", "build.export"]),
             check("eink0rn", ["build.export"]),
-        ]),
+            # Of a submission, its source is kept; the export's hash is in the report.
+        ], []),
     },
 }, indent=1))

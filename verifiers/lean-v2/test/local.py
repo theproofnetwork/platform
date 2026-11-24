@@ -15,7 +15,7 @@ class Run:
         self.rootfs, self.work, self.cache, self.fetch = rootfs, Path(work), Path(cache), fetch
         self.files = {f"job.{k}": Path(v) for k, v in inputs.items()}
         self.params, self.items, self.verdicts, self.ran, self.logs = params, {}, {}, [], {}
-        self.binds = binds or {}
+        self.binds, self.skip = binds or {}, set()
         self.work.mkdir(parents=True)
 
     def one(self, step, name, inputs, item=None, grown=None):
@@ -71,6 +71,8 @@ class Run:
 
     def go(self):
         for step in self.entry["steps"]:
+            if step["name"] in self.skip:
+                continue
             over = step.get("forEach")
             runs = [(step["name"], None)]
             if over:

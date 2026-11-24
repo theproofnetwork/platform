@@ -29,7 +29,7 @@ class Verifier(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.root = Path(self.dir.name)
-        self.sources, self.n, self.binds = {}, 0, {}
+        self.sources, self.n, self.binds, self.skip = {}, 0, {}, set()
 
     def package(self, files):
         """A repository: its commit and bundle."""
@@ -80,6 +80,7 @@ class Verifier(unittest.TestCase):
         self.n += 1
         self.run_ = Run(MANIFEST, entry, ROOTFS, self.root / f"run{self.n}", self.root / "cache", inputs, params,
                         lambda s: self.sources[(s["url"], s["commit"])], self.binds)
+        self.run_.skip = self.skip if entry == "verify" else set()
         return self.run_.go()
 
     def expect(self, want, *a, **kw):
@@ -195,6 +196,39 @@ class Verifier(unittest.TestCase):
         for text in ("def target : 1 + 1 = 2 := sorry\n", "axiom P : Prop\ntheorem target : P := sorry\n"):
             self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": text}))
             self.assertIn("challenge", self.run_.ran)
+
+    def test_a_challenge_no_kernel_accepts_is_invalid(self):
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean":
+            "import Lean\nopen Lean Elab Command\nrun_cmd liftCoreM do\n  withOptions (debug.skipKernelTC.set · true) do\n"
+            "    addDecl (Declaration.defnDecl { name := `f, levelParams := [], type := mkConst ``Nat, value := mkStrLit \"x\", hints := .abbrev, safety := .safe })\n"
+            "theorem target : f = f := sorry\n"}))
+
+    def test_tells_a_limit_of_the_kernel_from_a_rejection(self):
+        real, fake = "/usr/bin/nohup", self.root / "comparator"
+        for message, want in (("while replaying declaration 'f':\n(kernel) deep recursion detected", ("couldnt_finish", "kernel_unsupported")),
+                              ("(kernel) excessive memory consumption", ("couldnt_finish", "kernel_unsupported")),
+                              ("while replaying declaration 'f':\n(kernel) declaration type mismatch", ("rejected", "kernel_rejected"))):
+            # Only of the submission: the challenge's export has the `sorry`.
+            fake.write_text(f"""#!/bin/sh
+[ "$1" = --kernel ] && ! grep -q sorryAx "$2" || exec {real} "$@"
+echo 'Lean default kernel rejects the solution'
+cat >&2 <<'END'
+uncaught exception: {message}
+END
+exit 1
+""")
+            fake.chmod(0o755)
+            self.binds = {CHECK: [(Path(ROOTFS[CHECK]) / "opt/px/comparator", real), (fake, "/opt/px/comparator")]}
+            self.expect(want, self.sub(PROOF))
+
+    def test_a_list_of_all_of_mathlib_fits(self):
+        # 9,000 modules with names as long as Mathlib's.
+        names = [f"Dep.Algebra.Group.Subgroup.Mod{i:05}" for i in range(9000)]
+        self.skip = {"deps", "build"}
+        dep = self.dependency("Dep", {f"{n.replace('.', '/')}.lean": "" for n in names})
+        self.expect(("couldnt_finish", "verifier_error"), self.sub("".join(f"import {n}\n" for n in names) + PROOF, requires=[dep]))
+        size = len((self.run_.work / "plan" / "out" / "items").read_bytes())
+        self.assertLess(size, 600_000)
 
     def test_a_challenge_may_be_proven_already(self):
         self.expect(("passed", "ok"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": PROOF}))
