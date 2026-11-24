@@ -72,6 +72,10 @@ fn main() -> Result<()> {
         work: &work,
     };
 
+    if fetch {
+        fetcher.check().context("this node fetches nothing")?;
+    }
+
     let started = Instant::now();
     let mut last_job = Instant::now();
     loop {

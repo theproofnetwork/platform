@@ -12,6 +12,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const MAX_FILES: u64 = 500_000;
+/// Deeper or longer than this, a directory isn't taken. Far below what a path can hold.
+const MAX_DEPTH: usize = 64;
+const MAX_PATH: usize = 2000;
 
 /// Adds the regular files below `from` that `to` doesn't have. What is there
 /// already stays as it is. Returns how many it added; `None` when the files
@@ -34,10 +37,11 @@ pub fn add(from: &Path, to: &Path, max_bytes: u64) -> Result<Option<u64>> {
             }
         }
     }
-    let mut open = vec![(from.to_path_buf(), to.to_path_buf())];
-    while let Some((source, target)) = open.pop() {
-        // A step may have closed its own directory.
-        let Ok(entries) = fs::read_dir(&source) else { continue };
+    let mut open = vec![(from.to_path_buf(), to.to_path_buf(), 0)];
+    while let Some((source, target, depth)) = open.pop() {
+        let Ok(entries) = fs::read_dir(&source) else {
+            return Ok(None);
+        };
         for entry in entries {
             let entry = entry?;
             if left.1 == 0 {
@@ -48,6 +52,10 @@ pub fn add(from: &Path, to: &Path, max_bytes: u64) -> Result<Option<u64>> {
                 continue;
             };
             let to = target.join(&name);
+            // The step chose the names, so it can't make the node fail with them.
+            if depth >= MAX_DEPTH || to.as_os_str().len() > MAX_PATH {
+                return Ok(None);
+            }
             let there = fs::symlink_metadata(&to).ok();
             if meta.is_dir() {
                 if there.is_none() {
@@ -56,7 +64,7 @@ pub fn add(from: &Path, to: &Path, max_bytes: u64) -> Result<Option<u64>> {
                 } else if !there.is_some_and(|m| m.is_dir()) {
                     continue;
                 }
-                open.push((entry.path(), to));
+                open.push((entry.path(), to, depth + 1));
             } else if meta.is_file() && there.is_none() {
                 match files::take(&entry.path(), &to, left.0)? {
                     Taken::Ok { bytes, .. } => {
@@ -106,6 +114,7 @@ pub fn pack(dir: &Path, to: &Path) -> Result<Digest> {
             "--owner=0",
             "--group=0",
             "--numeric-owner",
+            "--mode=u=rwX,go=rX",
         ])
         .arg("--format=gnu")
         .arg("-C")
@@ -215,6 +224,17 @@ mod tests {
             assert!(fs::symlink_metadata(to.join(no)).is_err(), "{no}");
         }
         assert!(has(&to, "x/y/new") && !has(&to, "x/y") && !has(&to, "../a/one") && !has(&to, "x//y/new"));
+    }
+
+    #[test]
+    fn refuses_names_that_are_too_deep_or_long() {
+        for (parts, name) in [(70, "a".to_string()), (15, "a".repeat(200))] {
+            let (_d, from, to) = dirs();
+            let deep = (0..parts).fold(from.clone(), |p, _| p.join(&name));
+            fs::create_dir_all(&deep).unwrap();
+            fs::write(deep.join("f"), "x").unwrap();
+            assert_eq!(add(&from, &to, 1000).unwrap(), None, "{parts}");
+        }
     }
 
     #[test]

@@ -6,13 +6,14 @@
 //! made of it and the libraries it has loaded, so nothing needs fetching.
 use crate::contract::{End, Limit, Limits, Resources};
 use crate::files::{self, Taken};
+use crate::outdir::OutDir;
 use crate::sandbox::{Run, Sandbox};
 use crate::trees;
 use anyhow::{Context, Result, ensure};
 use std::fs;
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const CHILD: &str = "--self-test";
@@ -80,9 +81,9 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
     trees::unpack(&packed, &tree).context("self-test: unpack a directory")?;
 
     let started = Instant::now();
-    let go = |what: &str| -> Result<(Option<End>, PathBuf, String)> {
+    let go = |what: &str| -> Result<(Option<End>, OutDir, String)> {
         let out = dir.join(format!("{what}.out"));
-        fs::create_dir(&out)?;
+        let held = OutDir::create(&out, 8)?;
         let run = Run {
             name: what.into(),
             rootfs: rootfs.clone(),
@@ -104,11 +105,11 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
             hosts: None,
         };
         let end = sandbox.run(&run, &|| started.elapsed() > Duration::from_secs(180));
-        Ok((end, out, fs::read_to_string(&run.log).unwrap_or_default()))
+        Ok((end, held, fs::read_to_string(&run.log).unwrap_or_default()))
     };
     let (end, out, log) = go("check")?;
     ensure!(end == Some(End::Exited { code: 0 }), "self-test: {end:?}: {log}");
-    let taken = files::take(&out.join("o"), &dir.join("o"), 100)?;
+    let taken = files::take(&out.path.join("o"), &dir.join("o"), 100)?;
     let sha256 = files::sha256_hex(TEXT.as_bytes());
     ensure!(
         taken

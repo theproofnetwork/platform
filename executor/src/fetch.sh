@@ -8,11 +8,13 @@ export GIT_ALLOW_PROTOCOL=https GIT_NO_REPLACE_OBJECTS=1 LC_ALL=C
 repo=/out/repo
 git init --bare --quiet "$repo" || exit 1
 if ! git -C "$repo" -c fetch.fsckObjects=true -c transfer.fsckObjects=true -c gc.auto=0 -c core.hooksPath=/dev/null \
-    -c http.followRedirects=true -c credential.helper= \
+    -c http.followRedirects=initial -c credential.helper= \
     fetch --quiet --depth=1 --no-tags --no-recurse-submodules --no-write-fetch-head "$url" "+$commit:refs/heads/snapshot" 2>/tmp/err; then
   cat /tmp/err
   grep -qiE "not our ref|couldn't find remote ref|remote error: upload-pack|no such commit" /tmp/err && exit 11
-  exit 10
+  # Only what the other side said is an answer. Anything else may be this machine's network.
+  grep -qiE "repository .*not found|could not read Username|authentication failed|returned error: 4(0[0-9]|10)|is this a git repository" /tmp/err && exit 10
+  exit 1
 fi
 [ "$(git -C "$repo" rev-parse --verify --quiet 'refs/heads/snapshot^{commit}')" = "$commit" ] || exit 11
 git -C "$repo" bundle create --quiet /out/bundle refs/heads/snapshot || exit 1

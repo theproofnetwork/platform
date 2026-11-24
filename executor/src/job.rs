@@ -5,11 +5,13 @@ use crate::contract::{
 };
 use crate::files::{self, Taken};
 use crate::images::Images;
+use crate::outdir::{self, OutDir};
 use crate::sandbox::{Run, Sandbox};
 use crate::trees;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +27,7 @@ const PACKED: &str = "packed";
 const MAX_LOG_BYTES: u64 = 5_000_000;
 /// With pauses of 1 to 30 seconds, about three minutes.
 const REPORT_TRIES: u32 = 10;
-const MAX_JSON_BYTES: u64 = 256_000;
+const MAX_JSON_BYTES: u64 = crate::contract::MAX_JSON_BYTES;
 const MAX_VERDICT_BYTES: u64 = 64 * 1024;
 
 pub struct Runner<'a> {
@@ -54,6 +56,7 @@ impl Runner<'_> {
     pub fn run(&self, lease: &Lease, asked: Instant) -> Result<()> {
         let dir = self.work.join("job");
         if dir.exists() {
+            outdir::sweep(&dir);
             fs::remove_dir_all(&dir)?;
         }
         // Folders of their own, so no name a verifier picks can meet one of ours.
@@ -67,8 +70,12 @@ impl Runner<'_> {
         };
         let ended = std::thread::scope(|s| {
             s.spawn(|| self.keep_paid(lease, &paid));
-            let ended = self.steps(lease, &dir, &|| paid.over());
+            // Anything that panics is a fault of this node, and must not end it.
+            let ended = std::panic::catch_unwind(AssertUnwindSafe(|| self.steps(lease, &dir, &|| paid.over())))
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("a panic")));
             let told = match ended {
+                // Not a fault: there is no paid time left to report one in.
+                Err(_) if paid.over() => Ok(()),
                 Ok(Some(steps)) => self.tell(lease, &dir, steps, &paid),
                 Ok(None) => Ok(()),
                 Err(e) => {
@@ -118,12 +125,12 @@ impl Runner<'_> {
                     url,
                     sha256,
                     tree: false,
-                } => self.api.download(url, sha256, &path)?,
+                } => self.api.download(url, sha256, &path, stop)?,
                 Input::Stored {
                     url,
                     sha256,
                     tree: true,
-                } => self.tree(url, sha256, dir, &path)?,
+                } => self.tree(url, sha256, dir, &path, stop)?,
             }
             have.insert(reference.clone(), path);
         }
@@ -141,9 +148,9 @@ impl Runner<'_> {
                 continue;
             }
             let out = dir.join(OUT).join(&step.name);
-            fs::create_dir(&out)?;
+            let _out = OutDir::create(&out, lease.resources.disk_mb)?;
             if let Some(output) = growing {
-                self.archive(step, output, dir, &out)?;
+                self.archive(step, output, dir, &out, stop)?;
             }
             let mut inputs: Vec<_> = step
                 .inputs
@@ -233,24 +240,23 @@ impl Runner<'_> {
                 verdict,
                 log: None,
             });
-            remove_out(&out);
         }
         Ok(Some(reports))
     }
 
     /// A packed directory, unpacked.
-    fn tree(&self, url: &str, sha256: &str, dir: &Path, to: &Path) -> Result<()> {
+    fn tree(&self, url: &str, sha256: &str, dir: &Path, to: &Path, stop: &dyn Fn() -> bool) -> Result<()> {
         let packed = dir.join("download");
-        self.api.download(url, sha256, &packed)?;
+        self.api.download(url, sha256, &packed, stop)?;
         trees::unpack(&packed, to)?;
         Ok(fs::remove_file(packed)?)
     }
 
     /// Puts the archive as it is where the step finds and extends it. The step works on a copy.
-    fn archive(&self, step: &Step, output: &Output, dir: &Path, out: &Path) -> Result<()> {
+    fn archive(&self, step: &Step, output: &Output, dir: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<()> {
         let base = dir.join(FILES).join(format!("{}.{}", step.name, output.name));
         match &step.archive {
-            Some(a) => self.tree(&a.url, &a.sha256, dir, &base)?,
+            Some(a) => self.tree(&a.url, &a.sha256, dir, &base, stop)?,
             None => fs::create_dir(&base)?,
         }
         // SAFETY: geteuid has no preconditions and can't fail.
@@ -303,7 +309,7 @@ impl Runner<'_> {
         for left in (0..REPORT_TRIES).rev() {
             let told = (|| {
                 if !files.is_empty() {
-                    self.api.upload(lease, &files).context("uploads")?;
+                    self.api.upload(lease, &files, &|| paid.over()).context("uploads")?;
                 }
                 self.api.report(lease, &report)
             })();
@@ -413,11 +419,6 @@ fn log_path(dir: &Path, step: &str) -> PathBuf {
 }
 
 /// A step's own files may have any mode.
-fn remove_out(out: &Path) {
-    readable(out);
-    let _ = fs::remove_dir_all(out);
-}
-
 fn readable(dir: &Path) {
     let _ = std::process::Command::new("chmod")
         .args(["-R", "u+rwX"])

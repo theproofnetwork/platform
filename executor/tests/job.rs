@@ -134,6 +134,16 @@ fn run_beating(
     change: impl Fn(&mut Lease),
     heartbeat: Duration,
 ) -> anyhow::Result<()> {
+    run_with(url, sandbox, paid_ms, change, heartbeat)
+}
+
+fn run_with(
+    url: &str,
+    sandbox: &dyn Sandbox,
+    paid_ms: u64,
+    change: impl Fn(&mut Lease),
+    heartbeat: Duration,
+) -> anyhow::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let mut lease: Lease = serde_json::from_str(include_str!("../../contract/examples/lease.json")).unwrap();
     lease.paid_for_ms = paid_ms;
@@ -625,4 +635,36 @@ fn hands_directories_and_values_to_a_step() {
     for expected in [("need-0.lib", "old"), ("src.lock", "[1]"), ("build.export", "new")] {
         assert!(saw.iter().any(|(n, t)| (n.as_str(), t.as_str()) == expected), "{saw:?}");
     }
+}
+
+#[test]
+fn gives_up_a_transfer_when_the_paid_time_ends() {
+    let (url, calls) = worker(|p| {
+        if p == "/input" {
+            std::thread::sleep(Duration::from_secs(8));
+        }
+        normal(p)
+    });
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    let started = Instant::now();
+    // Nobody beats: the fake Worker serves one request at a time.
+    run_beating(&url, &sandbox, 500, |_| {}, Duration::from_secs(60)).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(sandbox.ran.lock().unwrap().is_empty());
+    assert_eq!(called(&calls, "/report"), 0);
+}
+
+struct Panics;
+
+impl Sandbox for Panics {
+    fn run(&self, _: &Run, _: &dyn Fn() -> bool) -> Option<End> {
+        panic!("a bug")
+    }
+}
+
+#[test]
+fn a_panic_is_a_fault_and_not_the_end_of_the_node() {
+    let (url, calls) = worker(normal);
+    run_with(&url, &Panics, 60_000, |_| {}, Duration::from_millis(100)).unwrap();
+    assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
 }

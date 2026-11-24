@@ -50,6 +50,7 @@ pub struct Namespace {
     pub name: String,
 }
 
+const NAME: &str = "pxfetch";
 const HOST_SIDE: &str = "pxh0";
 const INSIDE: &str = "pxi0";
 
@@ -59,7 +60,7 @@ impl Namespace {
             !allow.is_empty() && allow.iter().all(|ip| is_public(*ip)),
             "nothing to reach"
         );
-        let ns = Self { name: "pxfetch".into() };
+        let ns = Self { name: NAME.into() };
         ns.clean();
         // The rules first, so nothing is ever open.
         let list = allow.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
@@ -100,6 +101,11 @@ impl Namespace {
 
     pub fn path(&self) -> String {
         format!("/var/run/netns/{}", self.name)
+    }
+
+    /// What a crash left behind.
+    pub fn sweep() {
+        Self { name: NAME.into() }.clean();
     }
 
     fn clean(&self) {

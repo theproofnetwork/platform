@@ -2,7 +2,7 @@
 //! checks them against the digest; nothing in an image is run outside a sandbox.
 use anyhow::{Context, Result, bail, ensure};
 use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -45,7 +45,9 @@ impl Images {
         fs::create_dir(&tmp)?;
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
         // `crane export` applies the layers and gives one tar of the file system.
-        let mut crane = Command::new(&self.crane)
+        let mut crane = Command::new("timeout")
+            .arg("1200")
+            .arg(&self.crane)
             .args(["export", "--platform", "linux/amd64", image, "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -66,7 +68,12 @@ impl Images {
             .context("start tar")?;
         // Counted on the way: an image is untrusted, and may be a compression bomb.
         let mut from = crane.stdout.take().context("crane's output")?.take(self.max_bytes + 1);
-        let copied = std::io::copy(&mut from, &mut tar.stdin.take().context("tar's input")?);
+        let mut copied = std::io::copy(&mut from, &mut tar.stdin.take().context("tar's input")?);
+        if copied.as_ref().is_err_and(|e| e.kind() == ErrorKind::BrokenPipe) {
+            // tar stops reading at the end of the archive, whatever padding comes after it.
+            // If that was too early, it says so itself.
+            copied = std::io::copy(&mut from, &mut std::io::sink());
+        }
         let too_large = matches!(copied, Ok(n) if n > self.max_bytes);
         if too_large || copied.is_err() {
             let _ = crane.kill();
