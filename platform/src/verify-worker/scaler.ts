@@ -230,7 +230,7 @@ export function bootScript(config: BootConfig, pool: 'compute' | 'fetch', token:
     [token, /^[A-Za-z0-9_-]+$/],
     [String(config.idleSeconds), /^[0-9]+$/],
     [config.access?.id ?? 'x', /^[A-Za-z0-9.]+$/],
-    [config.access?.secret ?? 'x', /^[A-Za-z0-9]+$/],
+    [config.access?.secret ?? 'x', /^[A-Za-z0-9_-]+$/],
   ] as const) {
     if (!shape.test(value)) throw new Error('not a boot value');
   }
