@@ -158,6 +158,16 @@ class Verifier(unittest.TestCase):
         files = {"Sub.lean": "-- $Id$\n" + PROOF, ".gitattributes": "*.lean ident text eol=crlf\n"}
         self.expect(("passed", "ok"), self.lean("Sub", files))
 
+    def test_judges_the_commit_and_no_other_in_the_bundle(self):
+        good, _ = self.sub(PROOF)
+        repo = self.root / f"repo{self.n}"
+        (repo / "Sub.lean").write_text(CHALLENGE)
+        for args in (["commit", "-qam", "decoy"], ["bundle", "create", "-q", str(self.root / "decoy"), "main"]):
+            subprocess.run(["git", *args], cwd=repo, env=GIT, check=True, stderr=subprocess.DEVNULL)
+        self.expect(("passed", "ok"), (good, self.root / "decoy"))
+        # A commit that isn't in it can't be judged, and is nobody's fault.
+        self.expect(("couldnt_finish", "verifier_error"), ("0" * 40, self.root / "decoy"))
+
     def test_a_proof_that_imports_the_challenge_passes(self):
         chal = self.dependency("Chal", {"Chal.lean": "import Chal.Defs\n" + "theorem target : f 1 = 43 := sorry\n", "Chal/Defs.lean": "def f (n : Nat) := 42 + n\n"})
         challenge = (chal["commit"], self.sources[(chal["url"], chal["commit"])])

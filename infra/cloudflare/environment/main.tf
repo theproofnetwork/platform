@@ -150,11 +150,10 @@ resource "cloudflare_r2_bucket_lock" "files" {
 
 # -- who may see it ---------------------------------------------------------------------
 
-resource "cloudflare_zero_trust_access_service_token" "agent" {
-  count      = var.web_host.members_only || var.postgres_route != null ? 1 : 0
-  account_id = var.account_id
-  name       = "proofexchange ${var.environment} agent"
-  duration   = "720h"
+variable "agent_token_id" {
+  type        = string
+  default     = null
+  description = "The Access service token of the agent. Made by hand: its secret is shown once, and the provider would make another."
 }
 
 resource "cloudflare_zero_trust_access_application" "web" {
@@ -171,18 +170,17 @@ resource "cloudflare_zero_trust_access_application" "web" {
   ]
   policies = [
     {
-      name       = "proofexchange ${var.environment} team"
-      decision   = "allow"
-      precedence = 1
-      include    = [{ cloudflare_account_member = { account_id = var.account_id } }]
-    },
-    {
       name       = "proofexchange ${var.environment} agent"
       decision   = "non_identity"
-      precedence = 2
-      include    = [{ service_token = { token_id = cloudflare_zero_trust_access_service_token.agent[0].id } }]
+      precedence = 1
+      include    = [{ service_token = { token_id = var.agent_token_id } }]
     },
   ]
+  # Who may look is added by hand (all account members): the provider doesn't know that
+  # rule and drops it silently, so any update from here would lock everyone out.
+  lifecycle {
+    ignore_changes = all
+  }
 }
 
 resource "cloudflare_zero_trust_access_application" "postgres" {
@@ -199,7 +197,7 @@ resource "cloudflare_zero_trust_access_application" "postgres" {
       name       = "migrations agent"
       decision   = "non_identity"
       precedence = 1
-      include    = [{ service_token = { token_id = cloudflare_zero_trust_access_service_token.agent[0].id } }]
+      include    = [{ service_token = { token_id = var.agent_token_id } }]
     },
     {
       name       = "owner"

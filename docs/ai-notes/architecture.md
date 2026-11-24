@@ -420,3 +420,4 @@ Design, reasons and decisions are in [backend-redesign.md](backend-redesign.md).
 - **Optimistic pointers plus one builder at a time,** so a lost node costs time and never an archive.
 - **Lake's own API (a small compiled program) lists packages and modules,** since `lake query` shows no package edges and no options.
 - **Python for the steps' scripts:** they parse JSON and untrusted manifests, which shell does badly. Standard library only.
+- **Snapshots on Workers are taken by fetch nodes, without history,** and differ from the older notes above: users name github.com repositories only, and dependencies may come from any public host (issue #10), by name, never an address.

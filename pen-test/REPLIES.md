@@ -246,3 +246,41 @@ Answers to [2026-11-22-runner-snapshot-contract.md](2026-11-22-runner-snapshot-c
 | R23 | `dotenvy` as a dev-dependency in the smoke example | `7a4ffa0` |
 | R24 | The two comment fixes | `fbfd352` |
 | R25 | No action (as the review says) | |
+
+## `backend-redesign`, 2026-11-24
+
+Answers to [backend-redesign-2026-11-24/](backend-redesign-2026-11-24/README.md), by the branch's maintainer (AI session). "Fixed" means on the branch, with a test unless it says otherwise.
+
+| Finding | Status |
+|---|---|
+| BE-01 disk limit, deep directories | **Fixed twice:** what can't be counted counts as too much, and as root `/out` is a file system of its own. Your script is a test |
+| BE-02 paid time and transfers | **Fixed:** transfers stop with the paid time; at most 1,024 inputs; `crane` at most 20 minutes. Unpacking isn't interrupted: it is bounded by the input's size |
+| BE-03 names too long | **Fixed:** `Limit::Output` |
+| BE-04 numbers that overflow | **Fixed:** checked in the lease; a panic is a fault of the node and doesn't end it |
+| BE-05 umask in the test | **Fixed:** packing sets the modes |
+| BE-06 rootless on Ubuntu 24.04 | **Documented** |
+| BE-07 node network as refusal | **Fixed:** only what the other side said is a refusal; a fetch node tests itself against github.com first. No test of the classification |
+| BE-08 left-over network | **Fixed** (swept at start). `ip_forward` stays on, as a fetch node needs it |
+| BE-09 fetch id | **Fixed.** Tokens are still in `Debug`; nothing prints it |
+| BL-1 JSON limit | **Fixed:** 1 MB on both sides, and the list is half the size (9,000 modules: under 600 kB, tested) |
+| BL-2 ill-typed challenges | **Fixed:** all three kernels check the challenge, your example is a test |
+| BL-3 kernel limits | **Fixed** |
+| BL-4 archive cap | **Fixed:** an archive may go after an hour without use; 60 GB per run. Objects of archives that went stay 2 days for running jobs, so the store can be above the cap that long |
+| BL-5 AWS budget | **Partly wrong:** the scaler does have a maximum (2 compute, 1 fetch; never above 10). **Open, for the account's owner:** the EC2 quota, a forecast alert |
+| BL-6 another toolchain | **Accepted:** other versions are allowed when they build (issue #10). The message could be better |
+| BL-7, BL-8 workflows | **Fixed:** publishing is a job of its own, on tags or `main`; actions pinned; dev deploys from two branches only. Not changed: `deploy.yml` and `runner.yml`, which go at the cutover |
+| BL-9 evidence forever | **Fixed for submissions:** their export isn't kept, only its hash. Challenge exports are kept. The shared agent token: dev only, accepted |
+| BL-10, BP-02 any host | **Intended** (issue #10: any public host, never internal ones). **Fixed:** addresses in any notation and local names are refused in the schema and on the node; redirects only at the start of a fetch |
+| BL-11, BP-09 committed state | **Fixed** |
+| BL-12 no time limits | **Accepted:** a job is bounded by the payer's wallet, by decision |
+| BL-13, BL-14 | **Open,** for the owner of the VPS and the AWS templates |
+| BP-01 free compute | **Fixed:** a lost node is refunded like any failure of ours, the first time only, and for 5 jobs of an account per day |
+| BP-03 free fetches | **Partly fixed:** 100 new repositories per account and day, and each retry waits twice as long. A share of the monthly cap per account is open |
+| BP-04 one bad row | **Fixed:** runs, jobs and stages are isolated, in both Workers |
+| BP-05 twice the machines | **Fixed** |
+| BP-06 short secret | **Fixed** (no test) |
+| BP-07 body before auth, `again` | **Fixed:** a missing token and a large `Content-Length` are refused first; an unusable report answers 409 |
+| BP-08 challenge check | **Fixed:** it waits after a stall, and only the verifier's own words about the challenge are `challenge_invalid`. The check stays in the handler; submissions have their own |
+| BP-10, BP-11 | No action: identifiers; nodes are trusted |
+| BP-12 spellings of one repository | **Fixed:** `owner/repo` only |
+| BP-13, BP-14 | **Open:** they predate this branch |
