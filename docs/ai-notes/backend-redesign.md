@@ -104,7 +104,7 @@ None of these is in code yet; OpenTofu should import dev and then create prod fr
 | Workers VPC service | `proofexchange-pg-dev`, `verify_full` | none |
 | Hyperdrive, no caching, 10 connections | `proofexchange-dev-app`, `proofexchange-dev-verify` | none |
 | R2 bucket and key | `proofexchange-dev`, key for its objects only | none |
-| Access | app "proofexchange dev" (members, agent token), app "proofexchange pg-dev" (owner, agent token) | none |
+| Access | app "proofexchange dev" (members, agent token), app "proofexchange pg-dev" (owner, agent token), app "proofexchange verify-dev" (service token of the nodes) | none |
 | Service token | `proofexchange dev agent`, 30 days from 2026-11-23 | none |
 | DNS | `pg-dev.proofexchange.org` | none |
 | Secrets on Workers | `BETTER_AUTH_SECRET`; `LEASE_SECRET`, `R2_*` | none |
