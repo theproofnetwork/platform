@@ -146,6 +146,10 @@ impl Runner<'_> {
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<Vec<StepReport>>> {
         lease.check()?;
+        // When nothing is missing, nothing is needed either: no inputs, and no room in the cache.
+        if let Some(reports) = lease.steps.iter().map(complete).collect() {
+            return Ok(Some(reports));
+        }
         let job_json = dir.join("job.json");
         fs::write(&job_json, serde_json::to_vec(&lease.params)?)?;
         let mut took = Took::new();
@@ -194,8 +198,8 @@ impl Runner<'_> {
                 return Ok(None);
             }
             let growing = step.outputs.iter().find(|o| o.grows);
-            if let (Some(output), Some(archive)) = (growing, step.archive.as_ref().filter(|a| a.complete)) {
-                reports.push(unchanged(step, output, archive));
+            if let Some(report) = complete(step) {
+                reports.push(report);
                 continue;
             }
             let out = dir.join(OUT).join(&step.name);
@@ -543,7 +547,13 @@ fn no_room(lease: &Lease) -> Vec<StepReport> {
     lease.steps.iter().filter(has_all).map(report).collect()
 }
 
-/// The report of a step that had nothing to add.
+/// The report of a step whose archive has everything.
+fn complete(step: &Step) -> Option<StepReport> {
+    let output = step.outputs.iter().find(|o| o.grows)?;
+    let archive = step.archive.as_ref().filter(|a| a.complete)?;
+    Some(unchanged(step, output, archive))
+}
+
 fn unchanged(step: &Step, output: &Output, archive: &Archive) -> StepReport {
     StepReport {
         step: step.name.clone(),
