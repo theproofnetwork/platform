@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Whole verifications, with small packages. Needs the two images unpacked:
+    BUILD_ROOTFS=… CHECK_ROOTFS=… python3 test/test_verifier.py [name]"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from local import Run  # noqa: E402
+
+BUILD, CHECK = "x/build@sha256:" + "a" * 64, "x/check@sha256:" + "b" * 64
+ROOTFS = {BUILD: os.environ["BUILD_ROOTFS"], CHECK: os.environ["CHECK_ROOTFS"]}
+MANIFEST = json.loads(subprocess.check_output([sys.executable, HERE.parent / "make_manifest.py", BUILD, CHECK]))
+GIT = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
+       "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+       "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+TOML = 'name = "{n}"\n{requires}\n[[lean_lib]]\nname = "{lib}"\n'
+CHALLENGE = "theorem target : 1 + 1 = 2 := by sorry\n"
+PROOF = "theorem target : 1 + 1 = 2 := by rfl\n"
+
+
+class Verifier(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        self.sources, self.n = {}, 0
+
+    def package(self, files):
+        """A repository: its commit and bundle."""
+        self.n += 1
+        d = self.root / f"repo{self.n}"
+        for name, text in files.items():
+            (d / name).parent.mkdir(parents=True, exist_ok=True)
+            if text.startswith("->"):
+                (d / name).symlink_to(text[2:])
+            else:
+                (d / name).write_text(text)
+        git = lambda *a: subprocess.run(["git", *a], cwd=d, env=GIT, check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()  # noqa: E731
+        git("init", "-q", "-b", "main")
+        git("add", "-A", "-f")
+        git("commit", "-q", "-m", "x")
+        bundle = self.root / f"bundle{self.n}"
+        git("bundle", "create", "-q", str(bundle), "main")
+        return git("rev-parse", "HEAD"), bundle
+
+    def lean(self, name, files, requires=(), lakefile=None, manifest=True):
+        """A Lean package; requires: the results of `dependency`."""
+        toml = "".join(f'[[require]]\nname = "{r["name"]}"\ngit = "{r["url"]}"\nrev = "main"\n' + r.get("toml", "") for r in requires)
+        entries = [{"type": "git", "url": r["url"], "rev": r["commit"], "name": r["name"], "subDir": None, "scope": "",
+                    "inherited": r.get("inherited", False), "inputRev": "main", "configFile": "lakefile",
+                    "manifestFile": "lake-manifest.json"} for r in requires]
+        base = {"lakefile.toml": TOML.format(n=name, lib=name, requires=toml)} if lakefile is None else {"lakefile.lean": lakefile}
+        if manifest:
+            base["lake-manifest.json"] = json.dumps({"version": "1.2.0", "packagesDir": ".lake/packages", "packages": entries, "name": name, "lakeDir": ".lake"})
+        return self.package({**base, **files})
+
+    def dependency(self, name, files, requires=(), **more):
+        commit, bundle = self.lean(name, files, requires, lakefile=more.pop("lakefile", None))
+        url = f"https://github.com/x/{name}"
+        self.sources[(url, commit)] = bundle
+        return {"name": name, "url": url, "commit": commit, **more}
+
+    def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal"):
+        challenge = challenge or self.lean("Chal", {"Chal.lean": CHALLENGE})
+        self.n += 1
+        self.run_ = Run(MANIFEST, ROOTFS, self.root / f"run{self.n}", self.root / "cache",
+                        {"challenge": challenge[1], "submission": submission[1]},
+                        {"challenge": {"commit": challenge[0], "module": c_module, "theorem": theorem},
+                         "submission": {"commit": submission[0], "module": module}},
+                        lambda s: self.sources[(s["url"], s["commit"])])
+        return self.run_.verify()
+
+    def expect(self, want, *a, **kw):
+        got = self.judge(*a, **kw)
+        self.assertEqual(got, want, "\n".join(f"--- {k}\n{v[-3000:]}" for k, v in self.run_.logs.items()))
+
+    def sub(self, text, **kw):
+        return self.lean("Sub", {"Sub.lean": text}, **kw)
+
+    def test_accepts_a_proof(self):
+        self.expect(("passed", "ok"), self.sub(PROOF))
+
+    def test_rejects_a_proof_that_does_not_compile(self):
+        self.expect(("rejected", "build_failed"), self.sub("theorem target : 1 + 1 = 2 := by omg\n"))
+
+    def test_rejects_another_statement(self):
+        self.expect(("rejected", "statement_mismatch"), self.sub("theorem target : 1 + 1 = 1 + 1 := rfl\n"))
+
+    def test_rejects_a_missing_theorem(self):
+        self.expect(("rejected", "statement_mismatch"), self.sub("theorem other : 1 + 1 = 2 := rfl\n"))
+
+    def test_rejects_a_definition_instead_of_a_theorem(self):
+        self.expect(("rejected", "statement_mismatch"), self.sub("def target : 1 + 1 = 2 := rfl\n"))
+
+    def test_rejects_sorry_and_axioms(self):
+        self.expect(("rejected", "disallowed_axiom"), self.sub(CHALLENGE))
+        self.expect(("rejected", "disallowed_axiom"), self.sub("axiom cheat : False\ntheorem target : 1 + 1 = 2 := cheat.elim\n"))
+        self.expect(("rejected", "disallowed_axiom"), self.sub("theorem target : 1 + 1 = 2 := by native_decide\n"))
+
+    def test_rejects_a_proof_smuggled_past_the_kernel(self):
+        self.expect(("rejected", "kernel_rejected"), self.sub(
+            "import Lean\nopen Lean Elab Command\ntheorem good : 1 + 1 = 2 := rfl\n"
+            "run_cmd liftCoreM do\n"
+            "  let some info := (← getEnv).find? `good | return\n"
+            "  let decl := Declaration.thmDecl { name := `target, levelParams := [], type := info.type, value := mkConst ``True.intro }\n"
+            "  withOptions (debug.skipKernelTC.set · true) do addDecl decl\n"))
+
+    def test_rejects_another_meaning_of_the_statement(self):
+        chal = self.lean("Chal", {"Chal.lean": "def P : Prop := ∀ n : Nat, n = n + 1\ntheorem target : P := sorry\n"})
+        self.expect(("rejected", "statement_mismatch"), self.sub("def P : Prop := True\ntheorem target : P := trivial\n"), challenge=chal)
+
+    def test_rejects_packages_that_break_the_rules(self):
+        self.expect(("rejected", "invalid_package"), self.lean("Sub", {"Sub.lean": PROOF}, manifest=False))
+        self.expect(("rejected", "invalid_package"), self.sub(PROOF, requires=[{"name": "../x", "url": "https://github.com/x/y", "commit": "0" * 40}]))
+        self.expect(("rejected", "invalid_package"), self.sub(PROOF, requires=[{"name": "x", "url": "file:///etc", "commit": "0" * 40}]))
+        self.expect(("rejected", "invalid_package"), self.sub(PROOF, requires=[{"name": "x", "url": "https://github.com/x/y", "commit": "main"}]))
+        self.expect(("rejected", "invalid_package"), self.package({"lakefile.toml": "->/etc/passwd", "lake-manifest.json": "{}"}))
+        self.expect(("rejected", "invalid_package"), self.lean("Chal", {"Chal.lean": PROOF}), module="Chal")
+
+    def test_never_counts_a_bad_challenge_against_a_submission(self):
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": CHALLENGE}, manifest=False))
+        self.expect(("couldnt_finish", "verifier_error"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": "broken"}))
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), theorem="nothing like it")
+
+    def test_code_of_the_submission_reaches_nothing(self):
+        # It runs while it is compiled; whatever it writes or prints decides nothing.
+        self.expect(("rejected", "disallowed_axiom"), self.sub(
+            "import Lean\n#eval show IO Unit from do\n"
+            "  try IO.FS.writeFile \"/out/verdict.json\" \"{\\\"status\\\":\\\"accept\\\",\\\"reason\\\":\\\"ok\\\"}\" catch _ => pure ()\n"
+            "  try IO.FS.writeFile \"/out/export\" \"x\" catch _ => pure ()\n"
+            "  try IO.FS.writeFile \"/in/ask.config\" \"x\" catch _ => pure ()\n"
+            "  IO.println \"Your solution is okay!\"\n" + CHALLENGE))
+
+    def test_builds_dependencies_once_and_only_what_is_imported(self):
+        low = self.dependency("Low", {"Low/A.lean": "theorem low : 1 + 1 = 2 := rfl\n", "Low/B.lean": "this doesn't compile\n"})
+        high = self.dependency("High", {"High/A.lean": "import Low.A\ntheorem high : 1 + 1 = 2 := low\n",
+                                        "High/C.lean": "theorem other : 2 = 2 := rfl\n"}, [low])
+        requires = [high, {**low, "inherited": True}]
+        one = self.sub("import High.A\ntheorem target : 1 + 1 = 2 := high\n", requires=requires)
+        self.expect(("passed", "ok"), one)
+        self.assertIn("s_deps-0", self.run_.ran)
+        self.assertIn("s_deps-1", self.run_.ran)
+        self.expect(("passed", "ok"), self.sub("import High.A\n-- again\ntheorem target : 1 + 1 = 2 := high\n", requires=requires))
+        self.assertNotIn("s_deps-0", self.run_.ran)
+        self.assertNotIn("s_deps-1", self.run_.ran)
+        # A module more: only its package is built, and only that module.
+        self.expect(("passed", "ok"), self.sub("import High.A\nimport High.C\ntheorem target : 1 + 1 = 2 := high\n", requires=requires))
+        self.assertNotIn("s_deps-0", self.run_.ran)
+        self.assertIn("High.C", self.run_.logs["s_deps-1"])
+        self.assertNotIn("Built High.A", self.run_.logs["s_deps-1"])
+
+    def test_shares_archives_between_challenge_and_submission(self):
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
+        chal = self.lean("Chal", {"Chal.lean": "import Dep\ntheorem target : 1 + 1 = two := sorry\n"}, [dep])
+        self.expect(("passed", "ok"), self.sub("import Dep\ntheorem target : 1 + 1 = two := rfl\n", requires=[dep]), challenge=chal)
+        self.assertIn("c_deps-0", self.run_.ran)
+        self.assertNotIn("s_deps-0", self.run_.ran)
+
+    def test_a_dependency_changed_by_the_submission_is_another_one(self):
+        good = self.dependency("Dep", {"Dep.lean": "def P : Prop := False\n"})
+        chal = self.lean("Chal", {"Chal.lean": "import Dep\ntheorem target : P := sorry\n"}, [good])
+        bad = self.dependency("Dep", {"Dep.lean": "def P : Prop := True\n"})
+        self.expect(("rejected", "statement_mismatch"), self.sub("import Dep\ntheorem target : P := trivial\n", requires=[bad]), challenge=chal)
+        self.assertIn("s_deps-0", self.run_.ran)
+
+    def test_hostile_code_below_gets_an_archive_of_its_own(self):
+        low = self.dependency("Low", {"Low.lean": "def low := 1\n"})
+        evil = self.dependency("Low", {"Low.lean": "def low := 2\n"})
+        high = self.dependency("High", {"High.lean": "import Low\ndef high := low\n"}, [low])
+        self.expect(("passed", "ok"), self.sub("import High\n" + PROOF, requires=[high, {**low, "inherited": True}]))
+        self.expect(("passed", "ok"), self.sub("import High\n" + PROOF, requires=[high, {**evil, "inherited": True}]))
+        self.assertIn("s_deps-1", self.run_.ran)
+
+    def test_options_of_a_dependency_are_applied_and_tell_archives_apart(self):
+        lakefile = "import Lake\nopen Lake DSL\npackage Dep where\n  moreLeanArgs := if (get_config? x).isSome then #[\"-DmaxRecDepth=99999\"] else #[]\nlean_lib Dep\n"
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"},
+                              lakefile=lakefile)
+        text = "import Dep\ntheorem target : 1 + 1 = 2 := rfl\n"
+        self.expect(("passed", "ok"), self.sub(text, requires=[{**dep, "toml": 'options = {x = "1"}\n'}]))
+        self.assertIn("-Kx=1", self.run_.logs["s_deps-0"])
+        self.expect(("passed", "ok"), self.sub(text, requires=[dep]))
+        self.assertIn("s_deps-0", self.run_.ran)
+
+    def test_a_dependency_that_does_not_build_is_no_rejection(self):
+        dep = self.dependency("Dep", {"Dep.lean": "broken\n"})
+        self.expect(("couldnt_finish", "verifier_error"), self.sub("import Dep\n" + PROOF, requires=[dep]))
+
+
+if __name__ == "__main__":
+    unittest.main()
