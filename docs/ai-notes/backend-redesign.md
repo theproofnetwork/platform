@@ -131,7 +131,7 @@ In code: the Workers with their bindings and cron (`platform/cloudflare.config.t
 | Parallel steps | groups run in parallel; within a group one after another |
 | Evidence outputs | done (`evidence`), hashes in the evidence record |
 | Parameters per market (axioms) | open: needs a product decision |
-| Image mirroring, unpacking in a sandbox | open; today a size cap and `tar` without owners |
+| Image mirroring, unpacking in a sandbox | done: fetch nodes copy images into R2, every node unpacks in gVisor |
 | A killed step saves what it finished | open; a build that runs out of quota starts again |
 
 **A challenge is checked before its first market:** `POST /markets` answers 503 `challenge_being_checked` until the verifier's `check_challenge` has passed, then 422 `challenge_invalid` or the market. The creator pays. The challenge's export is fixed from then on; it is an input of every submission's run.
