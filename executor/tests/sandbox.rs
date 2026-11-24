@@ -170,7 +170,7 @@ fn a_link_in_out_reaches_nothing_on_the_node() {
     assert_eq!(end, ok());
     let to = b.dir.path().join("taken");
     assert_eq!(
-        executor::files::take(&out.join("o"), &to, 1 << 20).unwrap(),
+        executor::files::take(&out.join("o"), &to, 1 << 20, &|| false).unwrap(),
         executor::files::Taken::Refused
     );
     // The scan of its size doesn't follow it either.
@@ -390,10 +390,18 @@ fn an_archive_grows_without_being_changed() {
     };
     assert_eq!(b.sandbox.run(&run, &|| false), Some(ok()));
     assert_eq!(fs::read_to_string(&run.log).unwrap().trim(), "oldold");
-    assert_eq!(executor::trees::add(&added, &base, 1000).unwrap(), Some(2));
+    assert_eq!(executor::trees::add(&added, &base, 1000, &|| false).unwrap(), Some(2));
     for (name, text) in [("old", "old"), ("sub/old", "old"), ("sub/new", "new\n"), ("d/y", "x\n")] {
         assert_eq!(fs::read_to_string(base.join(name)).unwrap(), text, "{name}");
     }
     drop(out);
     assert!(!b.dir.path().join("o.fs").exists() && !b.dir.path().join("o").exists());
+}
+
+/// A file with holes takes no space here, but a copy of it does.
+#[test]
+fn disk_is_limited_for_files_with_holes_too() {
+    let b = sandbox!();
+    let (end, log, _) = b.run("truncate -s 20G /out/big || dd if=/dev/zero of=/out/big bs=1 count=1 seek=20G; exit 0");
+    assert_eq!(end, End::Limit { limit: Limit::Disk }, "{log}");
 }

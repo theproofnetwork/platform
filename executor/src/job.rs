@@ -130,7 +130,7 @@ impl Runner<'_> {
                     url,
                     sha256,
                     tree: true,
-                } => self.tree(url, sha256, dir, &path, stop)?,
+                } => self.tree(lease, url, sha256, dir, &path, stop)?,
             }
             have.insert(reference.clone(), path);
         }
@@ -151,7 +151,7 @@ impl Runner<'_> {
             let held = OutDir::create(&out, lease.resources.disk_mb)?;
             let out = held.path.clone();
             let added = match growing {
-                Some(output) => Some(self.archive(step, output, dir, &held, stop)?),
+                Some(output) => Some(self.archive(lease, step, output, dir, &held, stop)?),
                 None => None,
             };
             let mut inputs: Vec<_> = step
@@ -199,6 +199,7 @@ impl Runner<'_> {
                             &added.clone().unwrap_or_else(|| out.join(&output.name)),
                             &to,
                             &dir.join(PACKED).join(&reference),
+                            stop,
                         )? {
                             Made::Missing => {}
                             Made::TooLarge => end = End::Limit { limit: Limit::Output },
@@ -209,7 +210,7 @@ impl Runner<'_> {
                         }
                         continue;
                     }
-                    match files::take(&out.join(&output.name), &to, output.max_bytes)? {
+                    match files::take(&out.join(&output.name), &to, output.max_bytes, stop)? {
                         Taken::Missing => {}
                         Taken::Refused => end = End::Limit { limit: Limit::Output },
                         Taken::Ok { sha256, bytes } => {
@@ -260,16 +261,27 @@ impl Runner<'_> {
     }
 
     /// A packed directory, unpacked.
-    fn tree(&self, url: &str, sha256: &str, dir: &Path, to: &Path, stop: &dyn Fn() -> bool) -> Result<()> {
+    fn tree(
+        &self,
+        lease: &Lease,
+        url: &str,
+        sha256: &str,
+        dir: &Path,
+        to: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        // All of them together fit what the job pays for.
+        let max_bytes = (lease.resources.disk_mb << 20).saturating_sub(files::usage(&dir.join(FILES), u64::MAX));
         let packed = dir.join("download");
         self.api.download(url, sha256, &packed, stop)?;
-        trees::unpack(&packed, to)?;
+        trees::unpack(&packed, to, max_bytes, stop)?;
         Ok(fs::remove_file(packed)?)
     }
 
     /// Puts the archive as it is where the step finds and extends it. The step works on a copy.
     fn archive(
         &self,
+        lease: &Lease,
         step: &Step,
         output: &Output,
         dir: &Path,
@@ -278,7 +290,7 @@ impl Runner<'_> {
     ) -> Result<PathBuf> {
         let base = dir.join(FILES).join(format!("{}.{}", step.name, output.name));
         match &step.archive {
-            Some(a) => self.tree(&a.url, &a.sha256, dir, &base, stop)?,
+            Some(a) => self.tree(lease, &a.url, &a.sha256, dir, &base, stop)?,
             None => fs::create_dir(&base)?,
         }
         out.grow(&output.name, &base)
@@ -359,7 +371,14 @@ enum Made {
 }
 
 /// Takes a directory a step wrote: whole, or what is new in an archive.
-fn made_tree(step: &Step, output: &Output, from: &Path, to: &Path, packed: &Path) -> Result<Made> {
+fn made_tree(
+    step: &Step,
+    output: &Output,
+    from: &Path,
+    to: &Path,
+    packed: &Path,
+    stop: &dyn Fn() -> bool,
+) -> Result<Made> {
     if !fs::symlink_metadata(from).is_ok_and(|m| m.is_dir()) {
         return Ok(Made::Missing);
     }
@@ -367,7 +386,7 @@ fn made_tree(step: &Step, output: &Output, from: &Path, to: &Path, packed: &Path
     if !output.grows {
         fs::create_dir(to)?;
     }
-    let Some(added) = trees::add(from, to, output.max_bytes)? else {
+    let Some(added) = trees::add(from, to, output.max_bytes, stop)? else {
         return Ok(Made::TooLarge);
     };
     let has = output

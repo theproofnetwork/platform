@@ -120,12 +120,16 @@ impl Fetcher<'_> {
             End::Exited { code: 0 } => {}
             End::Exited { code: 10 } => return Ok(FetchReport::refused("repository_unreachable")),
             End::Exited { code: 11 } => return Ok(FetchReport::refused("commit_not_found")),
+            // Whose fault it is, this node can tell by fetching something that surely works.
+            End::Limit { limit: Limit::Time } | End::Exited { code: 1 } if self.check().is_ok() => {
+                return Ok(FetchReport::refused("repository_unreachable"));
+            }
             End::Limit { limit: Limit::Time } => anyhow::bail!("fetching took too long"),
             End::Limit { .. } => return Ok(FetchReport::refused("repository_too_large")),
             end => anyhow::bail!("fetching ended with {end:?}: {log}"),
         }
         let bundle = dir.join("bundle");
-        let (sha256, bytes) = match files::take(&out.path.join("bundle"), &bundle, MAX_BUNDLE_BYTES)? {
+        let (sha256, bytes) = match files::take(&out.path.join("bundle"), &bundle, MAX_BUNDLE_BYTES, stop)? {
             Taken::Ok { sha256, bytes } if bytes > 0 => (sha256, bytes),
             Taken::Refused => return Ok(FetchReport::refused("repository_too_large")),
             other => anyhow::bail!("the bundle is {other:?}"),
