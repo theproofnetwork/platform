@@ -22,7 +22,7 @@ impl Sandbox for Nothing {
     }
 }
 
-const IMAGE: &str = "x/y@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const IMAGE: &str = "ghcr.io/x/y@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 struct Setup {
     dir: tempfile::TempDir,
@@ -210,51 +210,107 @@ fn store() -> (String, Arc<Mutex<Vec<u8>>>) {
     (url, kept)
 }
 
-fn lease() -> ImageLease {
+fn lease(image: &str) -> ImageLease {
     ImageLease {
-        image: IMAGE.into(),
+        image: image.into(),
         lease_no: 1,
         token: "t".into(),
         leased_for_ms: 60_000,
     }
 }
 
+/// Makes an image as a registry has it, below `dir`, with this file in it. Returns its name.
+fn registry(dir: &Path, text: &str) -> String {
+    let script = r#"
+import gzip,hashlib,io,json,sys,tarfile
+def put(b):
+    h=hashlib.sha256(b).hexdigest(); open(sys.argv[1]+'/'+h,'wb').write(b); return {'digest':'sha256:'+h,'size':len(b)}
+raw=io.BytesIO(); t=tarfile.open(fileobj=raw,mode='w')
+d=tarfile.TarInfo('.'); d.type=tarfile.DIRTYPE; d.mode=0o755; t.addfile(d)
+i=tarfile.TarInfo('./bin/sh'); i.size=len(sys.argv[2]); i.mode=0o755; t.addfile(i,io.BytesIO(sys.argv[2].encode())); t.close()
+layer=raw.getvalue()
+config=put(json.dumps({'architecture':'amd64','os':'linux','config':{},'rootfs':{'type':'layers','diff_ids':['sha256:'+hashlib.sha256(layer).hexdigest()]}}).encode())
+t='application/vnd.oci.image.'
+m=put(json.dumps({'schemaVersion':2,'mediaType':t+'manifest.v1+json','config':{**config,'mediaType':t+'config.v1+json'},'layers':[{**put(gzip.compress(layer,mtime=0)),'mediaType':t+'layer.v1.tar+gzip'}]}).encode())
+l=put(json.dumps({'schemaVersion':2,'mediaType':t+'index.v1+json','manifests':[{**m,'mediaType':t+'manifest.v1+json','platform':{'os':'linux','architecture':'amd64'}}]}).encode())
+print(l['digest'])
+"#;
+    fs::create_dir_all(dir).unwrap();
+    let out = Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(dir)
+        .arg(text)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    format!("ghcr.io/x/y@{}", String::from_utf8_lossy(&out.stdout).trim())
+}
+
+/// A crane for that registry, and the real one for what a node serves itself.
+fn crane(registry: &Path, real: &str) -> String {
+    format!(
+        "case $1 in manifest|blob) cat {}/${{2##*:}} 2>/dev/null || {{ echo MANIFEST_UNKNOWN >&2; exit 1; }};; *) exec {real} \"$@\";; esac",
+        registry.display()
+    )
+}
+
 #[test]
-fn copies_an_image_and_runs_from_the_copy() {
+fn copies_an_image_and_trusts_only_its_digest() {
     let s = setup!();
-    let tar = s.archive("f('bin/sh',b'shell',mode=0o755)");
+    let Ok(real) = std::env::var("EXECUTOR_TEST_CRANE") else {
+        return eprintln!("skipped: no crane");
+    };
+    let dir = s.dir.path().join("registry");
+    let (image, other) = (registry(&dir, "shell"), registry(&dir, "evil"));
     let (url, kept) = store();
     let api = Api::new(&url, "t", true).unwrap();
-    let copier = s.images(&format!("exec cat {}", tar.display()));
-    let report = copier.copy(&api, &lease(), s.dir.path(), GO).unwrap();
-    let ImageReport::Copied { sha256, bytes } = report else {
-        panic!("{report:?}")
+    let copy_of = |image: &str| {
+        let copier = s.images(&crane(&dir, &real));
+        match copier.copy(&api, &lease(image), s.dir.path(), GO).unwrap() {
+            ImageReport::Copied { sha256, bytes } => {
+                let stored = kept.lock().unwrap().clone();
+                assert_eq!((sha256_hex(&stored), stored.len() as u64), (sha256.clone(), bytes));
+                (
+                    Copy {
+                        url: format!("{url}/get"),
+                        sha256,
+                    },
+                    stored,
+                )
+            }
+            report => panic!("{report:?}"),
+        }
     };
-    let stored = kept.lock().unwrap().clone();
-    assert_eq!((sha256_hex(&stored), stored.len() as u64), (sha256.clone(), bytes));
-    let copy = Copy {
-        url: format!("{url}/get"),
-        sha256,
-    };
-    let root = s.images("exit 1").rootfs(IMAGE, Some((&copy, &api)), GO).unwrap();
+    let (copy, _) = copy_of(&image);
+    let only_local = format!("case $1 in export) exec {real} \"$@\";; *) exit 1;; esac");
+    let root = s.images(&only_local).rootfs(&image, Some((&copy, &api)), GO).unwrap();
     assert_eq!(fs::read_to_string(root.join("bin/sh")).unwrap(), "shell");
-    // Not what it should be: refused.
     fs::remove_dir_all(&root).unwrap();
+
+    // A copy of another image, though its hash is the one that was reported.
+    let (wrong, stored) = copy_of(&other);
+    assert!(s.images(&only_local).rootfs(&image, Some((&wrong, &api)), GO).is_err());
+    // Or one with other bytes under the right names.
+    let text = String::from_utf8_lossy(&stored).len();
+    assert!(text > 0);
     *kept.lock().unwrap() = b"other".to_vec();
-    assert!(s.images("exit 1").rootfs(IMAGE, Some((&copy, &api)), GO).is_err());
+    assert!(s.images(&only_local).rootfs(&image, Some((&copy, &api)), GO).is_err());
 }
 
 #[test]
 fn says_why_an_image_is_refused_and_when_it_is_our_fault() {
     let s = setup!();
     let api = Api::new("http://127.0.0.1:1", "t", true).unwrap();
-    let copy = |crane: &str| s.images(crane).copy(&api, &lease(), s.dir.path(), GO);
+    let copy = |crane: &str| s.images(crane).copy(&api, &lease(IMAGE), s.dir.path(), GO);
     for (crane, error) in [
         ("echo MANIFEST_UNKNOWN >&2; exit 1", "image_not_found"),
         ("exec cat /dev/zero", "image_too_large"),
-        ("exec head -c 20000 /dev/urandom", "image_invalid"),
     ] {
         assert_eq!(copy(crane).unwrap(), ImageReport::refused(error), "{crane}");
     }
-    assert!(copy("echo 'connection refused' >&2; exit 1").is_err());
+    for crane in ["echo 'connection refused' >&2; exit 1", "echo '{}'"] {
+        assert!(copy(crane).is_err());
+    }
+    let elsewhere = lease(&IMAGE.replace("ghcr.io", "127.0.0.1:5000"));
+    assert!(s.images("exit 1").copy(&api, &elsewhere, s.dir.path(), GO).is_err());
 }

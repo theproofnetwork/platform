@@ -79,7 +79,7 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
     fs::create_dir(&made)?;
     fs::write(made.join("f"), TEXT)?;
     trees::pack(&made, &packed).context("self-test: pack a directory")?;
-    trees::unpack(&packed, &tree).context("self-test: unpack a directory")?;
+    trees::unpack(&packed, &tree, 1 << 20, &|| false).context("self-test: unpack a directory")?;
 
     let started = Instant::now();
     let go = |what: &str| -> Result<(Option<End>, OutDir, String)> {
@@ -110,7 +110,7 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
     };
     let (end, out, log) = go("check")?;
     ensure!(end == Some(End::Exited { code: 0 }), "self-test: {end:?}: {log}");
-    let taken = files::take(&out.path.join("o"), &dir.join("o"), 100)?;
+    let taken = files::take(&out.path.join("o"), &dir.join("o"), 100, &|| false)?;
     let sha256 = files::sha256_hex(TEXT.as_bytes());
     ensure!(
         taken

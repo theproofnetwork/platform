@@ -4,6 +4,8 @@
 //! file system as one packed file.
 use crate::api::Api;
 use crate::contract::{Copy, Digest, End, ImageLease, ImageReport, Limits, Resources};
+use crate::files;
+use crate::oci::{self, Refers, Registry};
 use crate::sandbox::{Run, Sandbox};
 use crate::trees;
 use anyhow::{Context, Result, bail, ensure};
@@ -76,30 +78,24 @@ impl Images<'_> {
         stop: &dyn Fn() -> bool,
     ) -> Result<PathBuf> {
         let tar = work.join("image.tar");
-        match copy {
-            Some((copy, api)) => {
-                let packed = work.join("packed");
+        let exported = match (copy, tools) {
+            (Some((copy, api)), Some(tools)) => {
+                let packed = work.join("copy.tar");
                 api.download(&copy.url, &copy.sha256, &packed, stop)?;
-                let unpacked = Command::new("zstd")
-                    .args(["-q", "-d", "-o"])
-                    .arg(&tar)
-                    .arg(&packed)
-                    .status()
-                    .context("start zstd")?;
-                ensure!(unpacked.success(), "our copy of {image} can't be unpacked");
-                fs::remove_file(packed)?;
+                self.export_copy(image, &packed, tools, work, &tar, stop)?
             }
-            None => match self.export(image, &tar, stop)? {
-                Exported::Done => {}
-                Exported::NotFound | Exported::TooLarge => bail!("fetching {image} failed"),
-            },
-        }
+            _ => {
+                ensure!(oci::is_public_registry(image), "not a public registry");
+                self.export(image, &tar, stop)?
+            }
+        };
+        ensure!(matches!(exported, Exported::Done), "fetching {image} failed");
         let root = work.join("root");
-        fs::create_dir(&root)?;
-        fs::set_permissions(&root, Permissions::from_mode(0o755))?;
         match tools {
             Some(tools) => self.unpack_in_sandbox(tools, &tar, &root, work, stop)?,
             None => {
+                fs::create_dir(&root)?;
+                fs::set_permissions(&root, Permissions::from_mode(0o755))?;
                 let unpacked = Command::new("tar")
                     .args(UNPACK)
                     .arg(&root)
@@ -122,6 +118,26 @@ impl Images<'_> {
         Ok(root)
     }
 
+    /// From our copy: its blobs, served to `crane`, which checks each against the image's digest.
+    fn export_copy(
+        &self,
+        image: &str,
+        packed: &Path,
+        tools: &Path,
+        work: &Path,
+        tar: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Exported> {
+        let blobs = work.join("served");
+        self.unpack_in_sandbox(tools, packed, &blobs, work, stop)?;
+        let registry = Registry::serve(&blobs)?;
+        let local = format!("{}/image@sha256:{}", registry.address, digest_of(image)?);
+        let exported = self.export(&local, tar, stop)?;
+        drop(registry);
+        remove_tree(&blobs)?;
+        Ok(exported)
+    }
+
     /// tar reads an archive an attacker made, so it does that where it can harm nothing but the result.
     fn unpack_in_sandbox(
         &self,
@@ -131,17 +147,20 @@ impl Images<'_> {
         work: &Path,
         stop: &dyn Fn() -> bool,
     ) -> Result<()> {
+        let out = work.join("unpack");
+        fs::create_dir(&out)?;
         let run = Run {
             name: "unpack".into(),
             rootfs: tools.into(),
-            command: ["/bin/tar"]
+            // Into a folder of the sandbox's own: an archive may also say what mode its top has.
+            command: ["/bin/sh", "-c", "mkdir /out/root && exec /bin/tar \"$@\"", "sh"]
                 .iter()
                 .chain(UNPACK)
-                .chain(&["/out", "-f", "/in/image.tar"])
+                .chain(&["/out/root", "-f", "/in/image.tar"])
                 .map(ToString::to_string)
                 .collect(),
             inputs: vec![("image.tar".into(), tar.into())],
-            out: root.into(),
+            out: out.clone(),
             log: work.join("log"),
             max_log_bytes: 10_000,
             limits: Limits {
@@ -159,17 +178,24 @@ impl Images<'_> {
         let end = self.sandbox.run(&run, stop).context("out of time")?;
         let log = fs::read_to_string(&run.log).unwrap_or_default();
         ensure!(end == (End::Exited { code: 0 }), "unpacking ended with {end:?}: {log}");
-        // The sandbox made it writable for its user, so as to write into it.
-        Ok(fs::set_permissions(root, Permissions::from_mode(0o755))?)
+        fs::set_permissions(out.join("root"), Permissions::from_mode(0o755))?;
+        fs::rename(out.join("root"), root)?;
+        Ok(fs::remove_dir(out)?)
     }
 
     /// `crane export` applies the layers and gives one tar of the file system.
     fn export(&self, image: &str, to: &Path, stop: &dyn Fn() -> bool) -> Result<Exported> {
+        let args = ["export", "--platform", "linux/amd64", image, "-"];
+        self.crane(&args, to, self.max_bytes, stop)
+    }
+
+    /// What `crane` prints, up to a size.
+    fn crane(&self, args: &[&str], to: &Path, max_bytes: u64, stop: &dyn Fn() -> bool) -> Result<Exported> {
         let errors = to.with_extension("err");
         let mut crane = Command::new("timeout")
             .arg("1800")
             .arg(&self.crane)
-            .args(["export", "--platform", "linux/amd64", image, "-"])
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(File::create(&errors)?)
@@ -178,7 +204,7 @@ impl Images<'_> {
         // Counted on the way: an image may be a compression bomb.
         let mut from = crane.stdout.take().context("crane's output")?;
         let mut file = File::create(to)?;
-        let mut left = self.max_bytes;
+        let mut left = max_bytes;
         let mut stopped = false;
         let whole = loop {
             let n = std::io::copy(&mut (&mut from).take(64 << 20), &mut file)?;
@@ -206,7 +232,11 @@ impl Images<'_> {
         let said = fs::read_to_string(&errors).unwrap_or_default();
         eprintln!("crane: {}", said.chars().take(500).collect::<String>());
         let gone = ["MANIFEST_UNKNOWN", "NAME_UNKNOWN", "DENIED", "UNAUTHORIZED", "404"];
-        ensure!(gone.iter().any(|g| said.contains(g)), "fetching {image} failed");
+        ensure!(
+            gone.iter().any(|g| said.contains(g)),
+            "fetching {} failed",
+            args.join(" ")
+        );
         Ok(Exported::NotFound)
     }
 
@@ -219,36 +249,80 @@ impl Images<'_> {
         }
         fs::create_dir_all(&dir)?;
         let made = self.copy_in(api, lease, &dir, stop);
-        fs::remove_dir_all(&dir)?;
+        remove_tree(&dir)?;
         made
     }
 
     fn copy_in(&self, api: &Api, lease: &ImageLease, dir: &Path, stop: &dyn Fn() -> bool) -> Result<ImageReport> {
-        let (tar, packed) = (dir.join("image.tar"), dir.join("packed"));
-        match self.export(&lease.image, &tar, stop)? {
-            Exported::Done => {}
-            Exported::NotFound => return Ok(ImageReport::refused("image_not_found")),
-            Exported::TooLarge => return Ok(ImageReport::refused("image_too_large")),
+        let blobs = dir.join("blobs");
+        fs::create_dir(&blobs)?;
+        ensure!(oci::is_public_registry(&lease.image), "not a public registry");
+        let (name, digest) = lease.image.split_once("@sha256:").context("no digest")?;
+        // A list of manifests, its manifest, and that one's blobs.
+        let mut left = crate::contract::MAX_IMAGE_BYTES;
+        let mut manifest = digest.to_owned();
+        let refers = loop {
+            match self.get(&["manifest"], name, &manifest, &blobs, &mut left, stop)? {
+                Got::Done => {}
+                Got::Not(report) => return Ok(report),
+            }
+            let bytes = files::read_small(&blobs.join(&manifest), 4 << 20).unwrap_or_default();
+            match oci::refers(&bytes) {
+                Ok(Refers::Manifest(next)) if next != manifest && !blobs.join(&next).exists() => manifest = next,
+                Ok(Refers::Blobs(blobs)) => break blobs,
+                Err(e) => {
+                    eprintln!("image {}: {e:#}", lease.image);
+                    return Ok(ImageReport::refused("image_invalid"));
+                }
+                Ok(Refers::Manifest(_)) => return Ok(ImageReport::refused("image_invalid")),
+            }
+        };
+        for blob in refers {
+            if !blobs.join(&blob).exists()
+                && let Got::Not(report) = self.get(&["blob"], name, &blob, &blobs, &mut left, stop)?
+            {
+                return Ok(report);
+            }
         }
-        let done = Command::new("zstd")
-            .args(["-q", "-T0", "-6", "-o"])
+        let packed = dir.join("copy.tar");
+        let done = Command::new("tar")
+            .args([
+                "-c",
+                "--sort=name",
+                "--mtime=@0",
+                "--owner=0",
+                "--group=0",
+                "--numeric-owner",
+            ])
+            .args(["--format=gnu", "--mode=u=rw,go=r", "--no-recursion", "-f"])
             .arg(&packed)
-            .arg(&tar)
+            .arg("-C")
+            .arg(&blobs)
+            .args(fs::read_dir(&blobs)?.flatten().map(|e| e.file_name()))
             .status()
-            .context("start zstd")?;
+            .context("start tar")?;
         ensure!(done.success(), "packing {} failed", lease.image);
-        // That it can be unpacked, before anyone relies on it.
+        // That it can be used, before anyone relies on it.
         let tools = self.rootfs(TOOLS, None, stop)?;
-        let root = dir.join("root");
-        fs::create_dir(&root)?;
-        let tried = self.unpack_in_sandbox(&tools, &tar, &root, dir, stop);
-        let emptied = remove_tree(&root);
-        if let Err(e) = tried {
-            ensure!(!stop(), "out of time");
-            eprintln!("image {}: {e:#}", lease.image);
-            return Ok(ImageReport::refused("image_invalid"));
+        let tried = (|| {
+            let tar = dir.join("image.tar");
+            let exported = self.export_copy(&lease.image, &packed, &tools, dir, &tar, stop)?;
+            if matches!(exported, Exported::TooLarge) {
+                return Ok(Some(ImageReport::refused("image_too_large")));
+            }
+            ensure!(matches!(exported, Exported::Done), "the copy can't be read");
+            self.unpack_in_sandbox(&tools, &tar, &dir.join("root"), dir, stop)?;
+            Ok(None)
+        })();
+        match tried {
+            Ok(None) => {}
+            Ok(Some(report)) => return Ok(report),
+            Err(e) => {
+                ensure!(!stop(), "out of time");
+                eprintln!("image {}: {e:#}", lease.image);
+                return Ok(ImageReport::refused("image_invalid"));
+            }
         }
-        emptied?;
         let digest: Digest = trees::digest(&packed)?;
         if digest.bytes > crate::contract::MAX_IMAGE_BYTES {
             return Ok(ImageReport::refused("image_too_large"));
@@ -259,6 +333,37 @@ impl Images<'_> {
             bytes: digest.bytes,
         })
     }
+
+    /// A manifest or a blob, by its hash, into a folder.
+    fn get(
+        &self,
+        command: &[&str],
+        name: &str,
+        digest: &str,
+        blobs: &Path,
+        left: &mut u64,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Got> {
+        let to = blobs.join("incoming");
+        let mut args = command.to_vec();
+        let reference = format!("{name}@sha256:{digest}");
+        args.push(&reference);
+        let most = if command == ["manifest"] { 4 << 20 } else { u64::MAX };
+        Ok(match self.crane(&args, &to, most.min(*left), stop)? {
+            Exported::Done => {
+                let file = oci::keep(blobs, digest, &to)?;
+                *left -= fs::metadata(file)?.len();
+                Got::Done
+            }
+            Exported::NotFound => Got::Not(ImageReport::refused("image_not_found")),
+            Exported::TooLarge => Got::Not(ImageReport::refused("image_too_large")),
+        })
+    }
+}
+
+enum Got {
+    Done,
+    Not(ImageReport),
 }
 
 /// Followed by where to. Nothing keeps its owner, and devices aren't made.

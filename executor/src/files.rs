@@ -1,6 +1,6 @@
 //! Reading what untrusted code wrote: regular files only, never through a
 //! symlink, up to a size.
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use sha2::{Digest as _, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -18,7 +18,7 @@ pub enum Taken {
     },
 }
 
-fn open_plain(path: &Path) -> std::io::Result<Option<File>> {
+pub fn open_plain(path: &Path) -> std::io::Result<Option<File>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -28,8 +28,24 @@ fn open_plain(path: &Path) -> std::io::Result<Option<File>> {
     Ok((meta.is_file() && meta.nlink() == 1).then_some(file))
 }
 
+/// A file's hash and size.
+pub fn digest(path: &Path) -> Result<(String, u64)> {
+    let mut file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    let mut bytes = 0;
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            return Ok((hex(&hash.finalize()), bytes));
+        }
+        bytes += n as u64;
+        hash.update(&buffer[..n]);
+    }
+}
+
 /// Copies a file that untrusted code made to a place it can't reach.
-pub fn take(from: &Path, to: &Path, max_bytes: u64) -> Result<Taken> {
+pub fn take(from: &Path, to: &Path, max_bytes: u64, stop: &dyn Fn() -> bool) -> Result<Taken> {
     let file = match open_plain(from) {
         Ok(Some(file)) => file,
         Ok(None) => return Ok(Taken::Refused),
@@ -46,6 +62,7 @@ pub fn take(from: &Path, to: &Path, max_bytes: u64) -> Result<Taken> {
         if n == 0 {
             break;
         }
+        ensure!(!stop(), "out of time");
         bytes += n as u64;
         if bytes > max_bytes {
             drop(out);
@@ -91,7 +108,8 @@ pub fn usage(dir: &Path, limit: u64) -> u64 {
                 Err(_) => return limit.saturating_add(1),
             };
             // An inode costs something too, so a flood of empty files counts.
-            total += meta.blocks() * 512 + 512;
+            // A file with holes counts as what it says it has: that is what a copy of it takes.
+            total += (meta.blocks() * 512).max(if meta.is_dir() { 0 } else { meta.len() }) + 512;
             if meta.is_dir() {
                 open.push(entry.path());
             }
@@ -120,26 +138,26 @@ mod tests {
     fn takes_plain_files_only() {
         let d = tempfile::tempdir().unwrap();
         let (a, to) = (d.path().join("a"), d.path().join("to"));
-        assert_eq!(take(&a, &to, 10).unwrap(), Taken::Missing);
+        assert_eq!(take(&a, &to, 10, &|| false).unwrap(), Taken::Missing);
         fs::write(&a, "hello").unwrap();
         assert_eq!(
-            take(&a, &to, 5).unwrap(),
+            take(&a, &to, 5, &|| false).unwrap(),
             Taken::Ok {
                 sha256: sha256_hex(b"hello"),
                 bytes: 5
             }
         );
-        assert_eq!(take(&a, &to, 4).unwrap(), Taken::Refused);
+        assert_eq!(take(&a, &to, 4, &|| false).unwrap(), Taken::Refused);
         let link = d.path().join("link");
         symlink("/etc/passwd", &link).unwrap();
-        assert_eq!(take(&link, &to, 1 << 20).unwrap(), Taken::Refused);
+        assert_eq!(take(&link, &to, 1 << 20, &|| false).unwrap(), Taken::Refused);
         assert!(read_small(&link, 1 << 20).is_none());
-        assert_eq!(take(d.path(), &to, 10).unwrap(), Taken::Refused);
+        assert_eq!(take(d.path(), &to, 10, &|| false).unwrap(), Taken::Refused);
         fs::hard_link(&a, d.path().join("b")).unwrap();
-        assert_eq!(take(&a, &to, 10).unwrap(), Taken::Refused);
+        assert_eq!(take(&a, &to, 10, &|| false).unwrap(), Taken::Refused);
         let fifo = d.path().join("fifo");
         std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
-        assert_eq!(take(&fifo, &to, 10).unwrap(), Taken::Refused);
+        assert_eq!(take(&fifo, &to, 10, &|| false).unwrap(), Taken::Refused);
     }
 
     #[test]

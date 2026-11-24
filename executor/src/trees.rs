@@ -4,9 +4,8 @@
 use crate::contract::Digest;
 use crate::files::{self, Taken};
 use anyhow::{Context, Result, ensure};
-use sha2::{Digest as _, Sha256};
-use std::fs::{self, File, Permissions};
-use std::io::Read;
+use std::fs::{self, Permissions};
+use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, lchown};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -19,7 +18,7 @@ const MAX_PATH: usize = 2000;
 /// Adds the regular files below `from` that `to` doesn't have. What is there
 /// already stays as it is. Returns how many it added; `None` when the files
 /// together are too many or too large, and `to` is of no use then.
-pub fn add(from: &Path, to: &Path, max_bytes: u64) -> Result<Option<u64>> {
+pub fn add(from: &Path, to: &Path, max_bytes: u64, stop: &dyn Fn() -> bool) -> Result<Option<u64>> {
     let mut left = (max_bytes, MAX_FILES);
     let mut added = 0;
     // What is there counts too.
@@ -66,7 +65,7 @@ pub fn add(from: &Path, to: &Path, max_bytes: u64) -> Result<Option<u64>> {
                 }
                 open.push((entry.path(), to, depth + 1));
             } else if meta.is_file() && there.is_none() {
-                match files::take(&entry.path(), &to, left.0)? {
+                match files::take(&entry.path(), &to, left.0, stop)? {
                     Taken::Ok { bytes, .. } => {
                         let mode = if meta.permissions().mode() & 0o111 == 0 {
                             0o644
@@ -134,26 +133,13 @@ pub fn pack(dir: &Path, to: &Path) -> Result<Digest> {
 }
 
 pub fn digest(path: &Path) -> Result<Digest> {
-    let mut hash = Sha256::new();
-    let mut file = File::open(path)?;
-    let mut buffer = vec![0; 64 * 1024];
-    let mut bytes = 0;
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        bytes += n as u64;
-        hash.update(&buffer[..n]);
-    }
-    Ok(Digest {
-        sha256: files::hex(&hash.finalize()),
-        bytes,
-    })
+    let (sha256, bytes) = files::digest(path)?;
+    Ok(Digest { sha256, bytes })
 }
 
-/// The opposite, of a file whose hash was checked. For anyone to read.
-pub fn unpack(file: &Path, to: &Path) -> Result<()> {
+/// The opposite, of a file whose hash was checked. For anyone to read. A small
+/// file can be a large directory: at most `max_bytes`, and only until `stop`.
+pub fn unpack(file: &Path, to: &Path, max_bytes: u64, stop: &dyn Fn() -> bool) -> Result<()> {
     fs::create_dir(to)?;
     fs::set_permissions(to, Permissions::from_mode(0o755))?;
     let mut zstd = Command::new("zstd")
@@ -163,16 +149,44 @@ pub fn unpack(file: &Path, to: &Path) -> Result<()> {
         .stdout(Stdio::piped())
         .spawn()
         .context("start zstd")?;
-    let unpacked = Command::new("tar")
+    let mut tar = Command::new("tar")
         .args(["-x", "--no-same-owner", "--preserve-permissions", "-C"])
         .arg(to)
-        .stdin(zstd.stdout.take().context("zstd's output")?)
-        .status()
+        .stdin(Stdio::piped())
+        .spawn()
         .context("start tar")?;
-    ensure!(
-        zstd.wait()?.success() && unpacked.success(),
-        "unpacking a directory failed"
-    );
+    let mut from = zstd.stdout.take().context("zstd's output")?;
+    let mut into = tar.stdin.take().context("tar's input")?;
+    // tar's own headers come on top of the files.
+    let mut left = max_bytes + max_bytes / 4 + (8 << 20);
+    let mut buffer = vec![0; 256 * 1024];
+    let copied = loop {
+        let n = match from.read(&mut buffer) {
+            Ok(0) => break Ok(()),
+            Ok(n) => n as u64,
+            Err(e) => break Err(e.into()),
+        };
+        if n > left || stop() {
+            break Err(anyhow::anyhow!("unpacking a directory takes too much space or time"));
+        }
+        left -= n;
+        if let Err(e) = into.write_all(&buffer[..n as usize]) {
+            // tar stops at the end of the archive, whatever padding follows. It says itself if that was too early.
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                let _ = std::io::copy(&mut (&mut from).take(left), &mut std::io::sink());
+                break Ok(());
+            }
+            break Err(e.into());
+        }
+    };
+    if copied.is_err() {
+        let _ = zstd.kill();
+        let _ = tar.kill();
+    }
+    drop((from, into));
+    let (read, unpacked) = (zstd.wait()?, tar.wait()?);
+    copied?;
+    ensure!(read.success() && unpacked.success(), "unpacking a directory failed");
     Ok(())
 }
 
@@ -191,6 +205,7 @@ pub fn has(dir: &Path, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::os::unix::fs::{MetadataExt, symlink};
 
     fn dirs() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
@@ -218,7 +233,7 @@ mod tests {
         Command::new("mkfifo").arg(from.join("fifo")).status().unwrap();
         fs::write(from.join("run"), "#!").unwrap();
         fs::set_permissions(from.join("run"), Permissions::from_mode(0o6711)).unwrap();
-        assert_eq!(add(&from, &to, 1000).unwrap(), Some(2));
+        assert_eq!(add(&from, &to, 1000, &|| false).unwrap(), Some(2));
         assert_eq!(fs::read_to_string(to.join("old")).unwrap(), "old");
         assert_eq!(fs::read_to_string(to.join("x/y/new")).unwrap(), "new");
         assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "a file, not a directory");
@@ -237,7 +252,7 @@ mod tests {
             let deep = (0..parts).fold(from.clone(), |p, _| p.join(&name));
             fs::create_dir_all(&deep).unwrap();
             fs::write(deep.join("f"), "x").unwrap();
-            assert_eq!(add(&from, &to, 1000).unwrap(), None, "{parts}");
+            assert_eq!(add(&from, &to, 1000, &|| false).unwrap(), None, "{parts}");
         }
     }
 
@@ -246,10 +261,21 @@ mod tests {
         let (_d, from, to) = dirs();
         fs::write(to.join("there"), "12345").unwrap();
         fs::write(from.join("a"), "12345").unwrap();
-        assert_eq!(add(&from, &to, 10).unwrap(), Some(1));
+        assert_eq!(add(&from, &to, 10, &|| false).unwrap(), Some(1));
         fs::write(from.join("b"), "1").unwrap();
-        assert_eq!(add(&from, &to, 10).unwrap(), None);
-        assert_eq!(add(&from, &to, 9).unwrap(), None);
+        assert_eq!(add(&from, &to, 10, &|| false).unwrap(), None);
+        assert_eq!(add(&from, &to, 9, &|| false).unwrap(), None);
+    }
+
+    #[test]
+    fn unpacks_only_so_much_and_only_so_long() {
+        let (d, from, _) = dirs();
+        File::create(from.join("zeros")).unwrap().set_len(100 << 20).unwrap();
+        let packed = d.path().join("p");
+        assert!(pack(&from, &packed).unwrap().bytes < 100_000);
+        assert!(unpack(&packed, &d.path().join("a"), 1 << 20, &|| false).is_err());
+        assert!(unpack(&packed, &d.path().join("b"), 1 << 30, &|| true).is_err());
+        assert!(unpack(&packed, &d.path().join("c"), 1 << 30, &|| false).is_ok());
     }
 
     #[test]
@@ -257,7 +283,7 @@ mod tests {
         let (d, from, to) = dirs();
         fs::create_dir(from.join("x")).unwrap();
         fs::write(from.join("x/f"), "data").unwrap();
-        add(&from, &to, 1000).unwrap();
+        add(&from, &to, 1000, &|| false).unwrap();
         let (one, two) = (d.path().join("1"), d.path().join("2"));
         let digest = pack(&to, &one).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -266,8 +292,8 @@ mod tests {
         copy_for_step(&to, &again, None).unwrap();
         assert_eq!(pack(&again, &two).unwrap(), digest);
         let out = d.path().join("out");
-        unpack(&one, &out).unwrap();
+        unpack(&one, &out, 1000, &|| false).unwrap();
         assert_eq!(fs::read_to_string(out.join("x/f")).unwrap(), "data");
-        assert!(unpack(&from.join("x/f"), &d.path().join("no")).is_err());
+        assert!(unpack(&from.join("x/f"), &d.path().join("no"), 1000, &|| false).is_err());
     }
 }

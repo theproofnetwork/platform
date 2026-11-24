@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
@@ -217,9 +219,12 @@ impl Api {
             .config()
             .timeout_global(Some(Duration::from_secs(3600)))
             .build();
-        until(stop, move || {
+        until(stop, move |cancel| {
             let res = req
-                .send(ureq::SendBody::from_owned_reader(file.take(length)))
+                .send(ureq::SendBody::from_owned_reader(Cancellable(
+                    file.take(length),
+                    cancel,
+                )))
                 .map_err(|e| anyhow!("{}", kind_of(&e)))?;
             ensure!(res.status() == 200, "answered {}", res.status());
             let etag = res.headers().get("etag").and_then(|v| v.to_str().ok());
@@ -328,10 +333,14 @@ impl Api {
             req = req.header(name, value);
         }
         // With its length in a header, ureq streams the file as it is.
-        let req = req.config().timeout_global(Some(Duration::from_secs(3600))).build();
         let file = File::open(path)?;
-        let sent = until(stop, move || {
-            req.send(file)
+        // Never in chunks, which the store refuses.
+        if !upload.headers.keys().any(|k| k.eq_ignore_ascii_case("content-length")) {
+            req = req.header("content-length", file.metadata()?.len());
+        }
+        let req = req.config().timeout_global(Some(Duration::from_secs(3600))).build();
+        let sent = until(stop, move |cancel| {
+            req.send(ureq::SendBody::from_owned_reader(Cancellable(file, cancel)))
                 .map(|res| res.status().as_u16())
                 .map_err(|e| anyhow!("{}", kind_of(&e)))
         });
@@ -346,7 +355,7 @@ impl Api {
         let (agent, url, sha256) = (self.agent.clone(), url.to_owned(), sha256.to_owned());
         // Opened here: if it goes on after it was given up, it can't reach the next job's files.
         let file = File::create(to)?;
-        until(stop, move || download(&agent, &url, &sha256, file))
+        until(stop, move |cancel| download(&agent, &url, &sha256, file, &cancel))
     }
 
     fn on_job(
@@ -371,21 +380,52 @@ impl Api {
     }
 }
 
-/// Does something in the background, and gives up on it when `stop` says so.
-/// A request can't be interrupted; it is bounded by its own time limit.
-fn until<T: Send + 'static>(stop: &dyn Fn() -> bool, work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+/// Does something in the background, and gives up on it when `stop` says so:
+/// then whatever it still reads or writes fails.
+fn until<T: Send + 'static>(
+    stop: &dyn Fn() -> bool,
+    work: impl FnOnce(Cancel) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let cancel = Cancel::default();
     let (tell, told) = mpsc::channel();
-    std::thread::spawn(move || tell.send(work()));
+    let theirs = cancel.clone();
+    std::thread::spawn(move || tell.send(work(theirs)));
     loop {
         match told.recv_timeout(Duration::from_millis(50)) {
             Ok(result) => return result,
             Err(RecvTimeoutError::Disconnected) => bail!("a transfer panicked"),
-            Err(RecvTimeoutError::Timeout) => ensure!(!stop(), "out of time"),
+            Err(RecvTimeoutError::Timeout) if stop() => {
+                cancel.0.store(true, Ordering::Relaxed);
+                bail!("out of time");
+            }
+            Err(RecvTimeoutError::Timeout) => {}
         }
     }
 }
 
-fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File) -> Result<()> {
+#[derive(Clone, Default)]
+struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    fn check(&self) -> std::io::Result<()> {
+        if self.0.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("given up"));
+        }
+        Ok(())
+    }
+}
+
+/// Reads until it is cancelled.
+struct Cancellable<R>(R, Cancel);
+
+impl<R: Read> Read for Cancellable<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.1.check()?;
+        self.0.read(buffer)
+    }
+}
+
+fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File, cancel: &Cancel) -> Result<()> {
     let mut res = agent
         .get(url)
         .config()
@@ -399,6 +439,7 @@ fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File) -> Res
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let n = reader.read(&mut buffer)?;
+        cancel.check()?;
         if n == 0 {
             break;
         }
