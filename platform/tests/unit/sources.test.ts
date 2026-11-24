@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '@/db/verify-schema';
-import { Manifest, type StepReport } from '@/lib/contract';
+import { Items, Manifest, type StepReport } from '@/lib/contract';
 import { plan } from '@/lib/contract/expand';
 import { decide, nextGroups } from '@/lib/contract/verdict';
 import { archiveKey } from '@/server/compute/archive';
@@ -146,6 +146,14 @@ describe('a fetch', () => {
     });
     expect(plan(entry, [...got, items([{ source: 2 }])]).error?.reason).toBe('invalid_list');
   });
+});
+
+describe('a wanted file', () => {
+  const wants = (path: string) => Items.safeParse([{ wants: [path] }]).success;
+  it.each(['a', '.lake/build/lib/lean/A/B.olean', 'a.b/..c'])('can be %s', (path) => expect(wants(path)).toBe(true));
+  it.each(['', '/a', 'a/', '..', 'a/../b', './a', 'a//b', 'a b', 'ä'])('can’t be %j', (path) =>
+    expect(wants(path)).toBe(false),
+  );
 });
 
 describe('an archive’s key', () => {

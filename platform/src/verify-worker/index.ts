@@ -28,6 +28,9 @@ interface Env {
   WORKER_URL?: string;
   /** "<key>@<sha256>" of the executor's archive in the bucket. */
   NODE_BUNDLE?: string;
+  /** Machines at once. */
+  MAX_COMPUTE_NODES?: string;
+  MAX_FETCH_NODES?: string;
 }
 
 /** The machine of both pools, as long as the AWS account is on the free plan: 2 CPUs, 8 GB. */
@@ -69,8 +72,8 @@ async function scaleNodes(env: Env, db: Db): Promise<void> {
     db,
     provider,
     pools: [
-      { pool: 'compute', max: 2, ...MACHINE },
-      { pool: 'fetch', max: 1, ...MACHINE },
+      { pool: 'compute', max: Number(env.MAX_COMPUTE_NODES ?? 2), ...MACHINE },
+      { pool: 'fetch', max: Number(env.MAX_FETCH_NODES ?? 1), ...MACHINE },
     ],
     userData,
   });
