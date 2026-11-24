@@ -183,6 +183,36 @@ resource "cloudflare_zero_trust_access_application" "web" {
   }
 }
 
+variable "verify_route" {
+  type        = object({ host = string, nodes_token_id = string })
+  default     = null
+  description = "Where the verification Worker answers, and the nodes' Access service token (made by hand, like the agent's). Null: not behind Access."
+}
+
+resource "cloudflare_zero_trust_access_application" "verify" {
+  count                = var.verify_route == null ? 0 : 1
+  account_id           = var.account_id
+  name                 = "proofexchange verify-${var.environment}"
+  type                 = "self_hosted"
+  domain               = var.verify_route.host
+  session_duration     = "24h"
+  app_launcher_visible = false
+  # Nodes are told, not sent to a login page.
+  service_auth_401_redirect = true
+  destinations = [
+    { type = "public", uri = var.verify_route.host },
+    { type = "public", uri = "*-${var.verify_route.host}" },
+  ]
+  policies = [
+    {
+      name       = "nodes"
+      decision   = "non_identity"
+      precedence = 1
+      include    = [{ service_token = { token_id = var.verify_route.nodes_token_id } }]
+    },
+  ]
+}
+
 resource "cloudflare_zero_trust_access_application" "postgres" {
   count                = var.postgres_route == null ? 0 : 1
   account_id           = var.account_id
