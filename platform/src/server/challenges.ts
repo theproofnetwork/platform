@@ -144,7 +144,7 @@ export interface CreateVerifierInput {
   slug?: string;
 }
 
-/** Register a verifier. Admins only (the route checks): the platform builds verifier images itself (F-004). */
+/** Register a verifier. Who may, the route checks (`requireAuthor`). */
 export async function createVerifier(input: CreateVerifierInput, database: Db = getDb()): Promise<Verifier> {
   const { git, folder, image } = input.locator;
   if (input.manifest) {

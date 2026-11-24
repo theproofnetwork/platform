@@ -307,7 +307,9 @@ async function wholeArchive(
   const archive = await archiveOf(tx, job.archiveKey);
   const has = new Set(archive?.has);
   if (!archive || !wants.every((w) => has.has(w))) return null;
-  await tx.update(archives).set({ usedAt: now }).where(eq(archives.key, archive.key));
+  // Saved half way once, it isn't any more.
+  const complete = archive.complete || isShared(step);
+  await tx.update(archives).set({ usedAt: now, complete }).where(eq(archives.key, archive.key));
   const output = { name: step.outputs[0].name, sha256: archive.sha256, bytes: Number(archive.bytes), has: [] };
   return { step: step.name, end: { kind: 'exited', code: 0 }, outputs: [output] };
 }
