@@ -19,7 +19,7 @@
     "WORKER_URL": "https://proofexchange-verify-dev.yannick-funke.workers.dev",
     "ENVIRONMENT": "dev",
     // executor/bundle.sh, then scripts/publish-node-bundle.ts.
-    "NODE_BUNDLE": "nodes/4edd7e5299a4d4e49e04e6841d018818a7f1aff0018d1630f286bacda07328fb.tgz@4edd7e5299a4d4e49e04e6841d018818a7f1aff0018d1630f286bacda07328fb",
+    "NODE_BUNDLE": "nodes/e6380ae1ed5b65e8d7d998ffd43d7d4fc8bb4134774990b9346d2972ab7ceb04.tgz@e6380ae1ed5b65e8d7d998ffd43d7d4fc8bb4134774990b9346d2972ab7ceb04",
     "AWS_REGION": "eu-north-1",
     "AWS_SUBNET_ID": "subnet-053b92bd7b66f1932",
     "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",

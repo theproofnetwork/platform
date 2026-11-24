@@ -17,8 +17,8 @@ MISMATCH = (
     "Challenge and solution constant kind don't match", "Challenge and solution theorem statement do not match",
     "Solution constant is not a theorem", "Solution constant is not a definition",
 )
-# The kernel's own words. What a prover named comes before them, in quotes.
-LIMIT = re.compile(r"(while replaying declaration '[^\n]*':\s*)?\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted)")
+# The kernel's own words, at the start of a line. What a prover named comes on the line before.
+LIMIT = re.compile(r"(while replaying declaration '[^\n]*':\n)?\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted)")
 CHALLENGE = ("Const not found in challenge", "Challenge constant is not a definition")
 
 
@@ -50,6 +50,24 @@ def comparator():
     return "fault", "verifier_error", f"comparator failed ({code}): {message}"
 
 
+def own_private_names(export, module):
+    """Declarations private to a module. No other module can state them, so nothing
+    that depends on one can be proven elsewhere."""
+    # `_private.<module>.0.<name>`: without the 0, it could be a module below.
+    names, want = {0: ()}, ("_private", *module.split("."), "0")
+    with open(export) as f:
+        for line in f:
+            if not line.startswith('{"in":'):
+                continue
+            entry = json.loads(line)
+            part = entry.get("str") or entry.get("num") or {}
+            name = (*names.get(part.get("pre"), ()), str(part.get("str", part.get("i"))))[:len(want)]
+            names[entry["in"]] = name
+            if name == want:
+                return True
+    return False
+
+
 def challenge():
     """Compared with itself: it has the theorem and all it stands on, on the allowed axioms and the `sorry` of its proof."""
     config = json.loads(open("/in/ask.config").read())
@@ -60,6 +78,9 @@ def challenge():
         code, _, err = run("/opt/px/comparator", "--compare", "/tmp/config.json")
         if "'sorryAx'" not in error_of(err):
             break
+    if code == 0 and own_private_names(EXPORT, config["challenge_module"]):
+        return ("decline", "challenge_invalid", "The statement depends on a private declaration of its own module, "
+                "which no submission can have.")
     if code == 0:
         return "accept", "ok", ""
     message = error_of(err)

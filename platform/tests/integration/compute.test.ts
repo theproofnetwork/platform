@@ -639,6 +639,7 @@ describe('groups', () => {
     const paid = 1_000_000n - (await balance(account));
     expect(paid).toBe(BigInt(12 - FREE_FAILURES_PER_DAY) * priceOf(1000, PRICE));
 
+    await db.update(jobs).set({ status: 'cancelled' });
     const long = randomUUID();
     await fund(long, 1_000_000n);
     const j = await add(long);

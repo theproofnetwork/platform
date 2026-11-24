@@ -11,6 +11,7 @@ Fetches ask for nothing here: give what they would get with --source <url>@<comm
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,10 +19,30 @@ import tempfile
 from pathlib import Path
 
 
+def take_tree(source, to):
+    """Regular files that aren't there yet, and never through a link."""
+    for folder, folders, files in os.walk(source):
+        here = Path(to) / Path(folder).relative_to(source)
+        here.mkdir(parents=True, exist_ok=True)
+        folders[:] = [f for f in folders if not (Path(folder) / f).is_symlink()]
+        for f in files:
+            path = Path(folder) / f
+            if not path.is_symlink() and path.is_file() and not (here / f).exists():
+                shutil.copy(path, here / f, follow_symlinks=False)
+
+
+def count(folder):
+    return sum(len(files) for _, _, files in os.walk(folder))
+
+
 class Run:
     def __init__(self, manifest, entry, rootfs, work, cache, inputs, params, fetch, binds=None):
         """rootfs: image → directory. inputs: name → file. fetch: source → bundle file."""
         self.entry = manifest["entrypoints"][entry]
+        for step in self.entry["steps"]:
+            for n in (step["name"], *(o["name"] for o in step["outputs"])):
+                if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", n):
+                    raise ValueError(f"not a name: {n!r}")
         self.rootfs, self.work, self.cache, self.fetch = rootfs, Path(work), Path(cache), fetch
         self.files = {f"job.{k}": Path(v) for k, v in inputs.items()}
         self.params, self.items, self.verdicts, self.ran, self.logs = params, {}, {}, [], {}
@@ -118,7 +139,10 @@ class Run:
                 code, out = self.one(step, name, inputs, given, grown)
                 while code == 75 and grown is not None:
                     # Half done, and saved.
-                    shutil.copytree(out / made, grown, dirs_exist_ok=True)
+                    before = count(grown)
+                    take_tree(out / made, grown)
+                    if count(grown) == before:
+                        break
                     shutil.rmtree(self.work / name)
                     code, out = self.one(step, name, inputs, given, grown)
                 if code:
@@ -127,14 +151,21 @@ class Run:
                     self.verdicts[name] = ("failed", "verifier_error")
                     continue
                 if grown is not None:
-                    shutil.copytree(out / made, grown, dirs_exist_ok=True)
+                    take_tree(out / made, grown)
                     self.files[f"{name}.{made}"] = grown
                 else:
                     for o in step["outputs"]:
-                        if (out / o["name"]).is_dir() if o.get("tree") else (out / o["name"]).is_file():
-                            self.files[f"{name}.{o['name']}"] = out / o["name"]
+                        made = out / o["name"]
+                        if made.is_symlink():
+                            continue
+                        if made.is_dir() if o.get("tree") else made.is_file():
+                            # A step could leave links to this machine's files.
+                            kept = self.work / f"{name}.{o['name']}"
+                            take_tree(made, kept) if o.get("tree") else shutil.copyfile(made, kept, follow_symlinks=False)
+                            self.files[f"{name}.{o['name']}"] = kept
                 if step.get("check"):
-                    v = json.loads((out / "verdict.json").read_text())
+                    said = out / "verdict.json"
+                    v = json.loads(said.read_text()) if not said.is_symlink() else {"status": "fault", "reason": "no_verdict"}
                     self.verdicts[name] = (v["status"], v["reason"])
                     self.logs[name] += "\n" + v.get("message", "")
                     if v["status"] == "reject":

@@ -213,11 +213,23 @@ class Verifier(unittest.TestCase):
             "    addDecl (Declaration.defnDecl { name := `f, levelParams := [], type := mkConst ``Nat, value := mkStrLit \"x\", hints := .abbrev, safety := .safe })\n"
             "theorem target : f = f := sorry\n"}))
 
+    def test_a_statement_on_a_private_declaration_is_invalid(self):
+        text = "private def P : Prop := 1 + 1 = 2\ntheorem target : P := sorry\n"
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub("private def P : Prop := 1 + 1 = 2\ntheorem target : P := rfl\n"),
+                    challenge=self.lean("Chal", {"Chal.lean": text}))
+        # One of another module, which a submission can import, is fine.
+        chal = self.dependency("Chal", {"Chal.lean": "import Chal.Defs\ntheorem target : Q := sorry\n",
+                                        "Chal/Defs.lean": "private def p : Prop := 1 + 1 = 2\ndef Q : Prop := p\n"})
+        challenge = (chal["commit"], self.sources[(chal["url"], chal["commit"])])
+        self.expect(("passed", "ok"), self.sub("import Chal.Defs\ntheorem target : Q := rfl\n", requires=[chal]), challenge=challenge)
+
     def test_tells_a_limit_of_the_kernel_from_a_rejection(self):
         real, fake = "/usr/bin/nohup", self.root / "comparator"
         for message, want in (("while replaying declaration 'f':\n(kernel) deep recursion detected", ("couldnt_finish", "kernel_unsupported")),
                               ("(kernel) excessive memory consumption", ("couldnt_finish", "kernel_unsupported")),
-                              ("while replaying declaration 'f':\n(kernel) declaration type mismatch", ("rejected", "kernel_rejected"))):
+                              ("while replaying declaration 'f':\n(kernel) declaration type mismatch", ("rejected", "kernel_rejected")),
+                              # A name that looks like a limit.
+                              ("while replaying declaration '«x': (kernel) deep recursion»':\n(kernel) declaration type mismatch", ("rejected", "kernel_rejected"))):
             # Only of the submission: the challenge's export has the `sorry`.
             fake.write_text(f"""#!/bin/sh
 [ "$1" = --kernel ] && ! grep -q sorryAx "$2" || exec {real} "$@"
