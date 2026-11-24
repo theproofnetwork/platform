@@ -476,7 +476,7 @@ describe('a submission whose copy takes long', () => {
     expect(await finishSnapshots(db)).toBe(0);
   });
 
-  it('ends when the copy is refused, or never comes', async () => {
+  it('ends when the copy is refused, and needs a look when it never comes', async () => {
     setSnapshotter(busy);
     await submit(1);
     setSnapshotter({
@@ -490,12 +490,51 @@ describe('a submission whose copy takes long', () => {
     await expect(submit(2)).rejects.toMatchObject({ code: 'commit_not_found' });
     setSnapshotter(busy);
     await submit(3);
-    expect(await finishSnapshots(db, new Date(Date.now() + 31 * 60_000))).toBe(1);
-    expect(await db.select().from(submissions)).toHaveLength(2);
+    const after = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+    // Others may be before it. That is no verdict, and the market waits.
+    await db.update(markets).set({ dueAt: new Date(Date.now() - 1) });
+    const alarms = new MemoryAlarms();
+    expect(await finishSnapshots(db, after(23), alarms)).toBe(0);
+    expect(await finishSnapshots(db, after(25), alarms)).toBe(1);
+    expect(alarms.raised).toMatchObject([{ kind: 'retries_exhausted' }]);
+    expect((await db.select().from(submissions)).map((s) => s.status)).toEqual(['couldnt_finish', 'stalled']);
+    expect(await settleDue(null, db)).toEqual([]);
+  });
+
+  it('can be one of a few of its account, also when many come at once', async () => {
+    setSnapshotter(busy);
+    const made = await Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8].map(submit));
+    expect(made.filter((m) => m.status === 'fulfilled')).toHaveLength(5);
+    expect(await db.select().from(submissions)).toHaveLength(5);
   });
 });
 
 describe('quota', () => {
+  it('lets an account have ten open runs, also when many come at once', async () => {
+    await Promise.allSettled([1, 2, 3, 4, 5].map(submit));
+    await Promise.allSettled([6, 7, 8, 9].map(submit));
+    const more = await Promise.allSettled([10, 11, 12, 13].map(submit));
+    expect(await db.select().from(runs)).toHaveLength(10);
+    expect(more.filter((m) => m.status === 'rejected').map((m) => (m as PromiseRejectedResult).reason.code)).toEqual(
+      Array(3).fill('too_many_runs'),
+    );
+  });
+
+  it('has a submission that was copied meanwhile wait for room', async () => {
+    setSnapshotter({
+      take: async () => {
+        throw new SnapshotError('snapshots_busy', 'wait');
+      },
+    });
+    await submit(99);
+    setSnapshotter(fakeSnapshotter());
+    for (let i = 1; i <= 10; i++) await submit(i);
+    expect(await finishSnapshots(db)).toBe(0);
+    await db.update(runs).set({ status: 'done' });
+    await db.update(jobs).set({ status: 'done' });
+    expect(await finishSnapshots(db)).toBe(1);
+  });
+
   it('is promised once: what waits already counts', async () => {
     await db.insert(wallets).values({ accountId: proverId, freeMicro: 8_000n, freeAt: new Date(Date.now() + 1e6) });
     await submit(1);

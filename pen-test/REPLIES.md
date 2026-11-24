@@ -320,3 +320,28 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | BQ-03, PF-07 | **Fixed** |
 | RL-1 service token in OpenTofu | **No:** it was never in the state; a plan after the change showed nothing to destroy, and it was applied |
 | RL-2, BQ-04, BR-3, BR-4, RP-05, RP-06 | **Accepted** for now: hand-managed access; a poisoned run is logged; `/out` has a hard wall; nodes are trusted with their uploads |
+
+## Backend redesign, rounds 6 and 7 (2026-11-24, at `4acff0d`)
+
+| Finding | Answer |
+|---|---|
+| RP-19, 1 fetch backlog | **Fixed:** a slow copy is no verdict. The submission and its market wait; after a day it is `stalled` and operators are told. Fetches for challenges and submissions go before those of runs, then whoever kept nodes busy the least today. Runs' fetches count for their account, also while they wait and when a node is lost. An account whose day is used up waits, unless another account wants the same repository: then it counts for that one |
+| E6-1, RE7-1 inputs over the disk | **Fixed:** the run's own limit (`disk_limit`), no fault of the node. Counted the same whether it comes from the cache or not |
+| E6-2 garbage copies | **Fixed:** a node that can't make the image out of a copy says so, and the copy is made again. Until then nodes take it from its registry |
+| E6-3 packing | **Fixed:** stops with the paid time |
+| E6-4 restart on the same folder | **Fixed** for `runsc`'s folder. Tests leave their mounts |
+| 2 many submissions at once | **Fixed:** counted under the wallet's lock |
+| RP-20 many `snapshotting` rows | **Fixed:** five per account, under a lock; each account's oldest first |
+| RP-23 a bad result again | **Fixed:** a run that doesn't pass drops the results it made and used |
+| `AGAIN` and the queue | **Fixed:** behind what waits by now, and at most 40 times. The replaced objects' two days: accepted |
+| 9 local tool | **Fixed:** no link as an archive, 40 halves, only paths as `wants` |
+| RP-08 half a character | **Fixed** |
+| RP-24 `limit: quota` from a node | **Accepted:** nodes are trusted with their reports, and it costs only that run |
+| RP-25 a lying node's report is kept | **Accepted** for the same reason; a run that doesn't pass drops it |
+| RP-26, RP-22, RE7-2 | **Accepted** |
+| 3 a public name spelled like a private one | **Accepted:** only its author can write it |
+| BL-3 a name with a line break | **Accepted:** such a proof was still rejected, by another kernel, and nothing passes. With the next image |
+| BL-12 no wall-clock limit | **Accepted:** the account's quota is the limit |
+| Access app without an import block | **No:** it was imported and applied, and the block removed after that. The plan shows no changes |
+| The nodes' token expires | Noted in `infra/cloudflare/README.md` |
+| Access for prod | Noted there too |

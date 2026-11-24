@@ -43,7 +43,7 @@ impl Cache {
         ensure!(is_sha256(sha256), "not a hash");
         let path = self.dir.join(sha256);
         if let Some(bytes) = bytes_of(&path) {
-            ensure!(bytes <= max_bytes, "the inputs take too much space");
+            ensure!(bytes <= max_bytes, trees::TooLarge);
             // Says when it was last used.
             fs::write(marker(&path), bytes.to_string())?;
             return Ok((path, bytes));

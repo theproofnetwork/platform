@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gt, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import { fetches, runFetches, runs, type FetchResult } from '@/db/verify-schema';
 import type { FetchReport } from '@/lib/contract';
 import type { GitRef } from '@/lib/locators';
@@ -33,6 +33,7 @@ export async function askForFetch(
   keepFile: string,
   accountId: string | null,
   now: Date = new Date(),
+  forRun = false,
 ): Promise<Asked> {
   const what = and(eq(fetches.repoUrl, ref.repoUrl), eq(fetches.commit, ref.commit), eq(fetches.keepFile, keepFile));
   const [row] = await database.select().from(fetches).where(what);
@@ -45,25 +46,50 @@ export async function askForFetch(
       .update(fetches)
       .set({ status: 'queued', result: null, failures: 0, retries: row.retries + 1, createdAt: now })
       .where(and(eq(fetches.id, row.id), eq(fetches.status, 'failed')));
+    await takeOver(database, row.id, accountId, forRun, now);
     return { state: 'waiting' };
   }
-  if (row) return { state: 'waiting' };
-  if (accountId) {
+  if (row) {
+    await takeOver(database, row.id, accountId, forRun, now);
+    return { state: 'waiting' };
+  }
+  if (accountId && !forRun) {
     const [open] = await database
       .select({ n: count() })
       .from(fetches)
-      .where(and(eq(fetches.accountId, accountId), inArray(fetches.status, ['queued', 'leased'])));
+      .where(
+        and(eq(fetches.accountId, accountId), eq(fetches.forRun, false), inArray(fetches.status, ['queued', 'leased'])),
+      );
     const [today] = await database
       .select({ n: count(), ms: sql<number>`coalesce(sum(${fetches.busyMs}), 0)::int` })
       .from(fetches)
-      .where(and(eq(fetches.accountId, accountId), gt(fetches.createdAt, new Date(now.getTime() - 86_400_000))));
+      .where(
+        and(
+          eq(fetches.accountId, accountId),
+          eq(fetches.forRun, false),
+          gt(fetches.createdAt, new Date(now.getTime() - 86_400_000)),
+        ),
+      );
     if (open.n >= PER_ACCOUNT || today.n >= PER_DAY || today.ms >= MS_PER_DAY) return { state: 'too_many' };
   }
   await database
     .insert(fetches)
-    .values({ accountId, repoUrl: ref.repoUrl, commit: ref.commit, keepFile, createdAt: now })
+    .values({ accountId, forRun, repoUrl: ref.repoUrl, commit: ref.commit, keepFile, createdAt: now })
     .onConflictDoNothing();
   return { state: 'waiting' };
+}
+
+/** A waiting fetch that others want too counts for whoever it comes sooner for. */
+async function takeOver(database: Executor, id: string, accountId: string | null, forRun: boolean, now: Date) {
+  if (!accountId) return;
+  const mine = busyToday(now, sql`${accountId}::uuid`, sql`${forRun}::boolean`);
+  const sooner = forRun
+    ? sql`${fetches.forRun} and ${mine} < ${busyToday(now)}`
+    : sql`(${fetches.forRun} or ${mine} < ${busyToday(now)})`;
+  await database
+    .update(fetches)
+    .set({ accountId, forRun })
+    .where(and(eq(fetches.id, id), eq(fetches.status, 'queued'), sooner));
 }
 
 /** Whether an account's runs have asked for too much today. */
@@ -78,8 +104,8 @@ export async function runsFetchTooMuch(tx: Executor, accountId: string, now: Dat
 }
 
 /** Asks for a repository for a run. Its id, to look it up by. */
-export async function wantFetch(tx: Executor, ref: GitRef, now: Date): Promise<string> {
-  await askForFetch(tx, ref, '', null, now);
+export async function wantFetch(tx: Executor, ref: GitRef, accountId: string, now: Date): Promise<string> {
+  await askForFetch(tx, ref, '', accountId, now, true);
   const [row] = await tx
     .select({ id: fetches.id })
     .from(fetches)
@@ -87,14 +113,40 @@ export async function wantFetch(tx: Executor, ref: GitRef, now: Date): Promise<s
   return row.id;
 }
 
-/** The oldest waiting fetch, leased. */
+/** How long nodes were busy today with what an account asked for: the one of a fetch, or another. */
+function busyToday(now: Date, account: SQL = sql`${fetches.accountId}`, forRun: SQL = sql`${fetches.forRun}`) {
+  const since = new Date(now.getTime() - 86_400_000).toISOString();
+  return sql<number>`(select coalesce(sum(f.busy_ms), 0)::int from ${fetches} f where f.account_id = ${account} and f.for_run = ${forRun} and f.created_at > ${since}::timestamptz)`;
+}
+
+/**
+ * The fetches nodes may do now. One whose account has used up its day waits,
+ * unless an account that hasn't asks for the same.
+ */
+export function leasable(now: Date) {
+  const most = sql.raw(`case when verify.fetches.for_run then ${MS_PER_DAY_OF_RUNS} else ${MS_PER_DAY} end`);
+  return and(eq(fetches.status, 'queued'), sql`${busyToday(now)} < ${most}`);
+}
+
+/** Whether nodes have been busy for an account's runs for too long today. */
+export async function runsKeptBusy(tx: Executor, accountId: string, now: Date): Promise<boolean> {
+  const [{ ms }] = (await tx.execute(sql`select ${busyToday(now, sql`${accountId}::uuid`, sql`true`)} as ms`)).rows as [
+    { ms: number },
+  ];
+  return ms >= MS_PER_DAY_OF_RUNS;
+}
+
+/**
+ * The next waiting fetch, leased. What somebody waits for goes before what a
+ * run needs, and whoever has kept nodes busy the least today before others.
+ */
 export async function leaseFetch(database: Db, now: Date = new Date()) {
   return database.transaction(async (tx) => {
     const [row] = await tx
       .select()
       .from(fetches)
-      .where(eq(fetches.status, 'queued'))
-      .orderBy(asc(fetches.seq))
+      .where(leasable(now))
+      .orderBy(asc(fetches.forRun), asc(busyToday(now)), asc(fetches.seq))
       .limit(1)
       .for('update', { skipLocked: true });
     if (!row) return null;
@@ -160,7 +212,14 @@ export async function expireFetches(database: Db, now: Date = new Date()): Promi
   const over = and(eq(fetches.status, 'leased'), lte(fetches.leasedUntil, now));
   return database.transaction(async (tx) => {
     const lost = await tx.select().from(fetches).where(over).for('update', { skipLocked: true });
-    for (const row of lost) await tx.update(fetches).set(again(row.failures, now)).where(eq(fetches.id, row.id));
+    for (const row of lost) {
+      // The node was busy with it until it was lost, or still is.
+      const busyMs = row.busyMs + FETCH_LEASE_MS;
+      await tx
+        .update(fetches)
+        .set({ ...again(row.failures, now), busyMs })
+        .where(eq(fetches.id, row.id));
+    }
     return lost.length;
   });
 }

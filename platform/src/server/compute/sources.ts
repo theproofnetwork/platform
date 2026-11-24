@@ -3,7 +3,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { fetches, runFetches, type Run } from '@/db/verify-schema';
 import { Sources, type Fetch, type StepReport } from '@/lib/contract';
 import type { Executor, Tx } from '../ledger';
-import { runsFetchTooMuch, wantFetch } from './fetches';
+import { runsFetchTooMuch, runsKeptBusy, wantFetch } from './fetches';
 
 /**
  * The repositories a step of a run asks for. Networkless steps make the list,
@@ -33,13 +33,19 @@ export async function askAll(tx: Executor, run: Run, fetch: Fetch, reports: Step
   if (await runsFetchTooMuch(tx, run.accountId, now)) return;
   const { list } = listed(fetch, reports);
   for (const [index, source] of (list ?? []).entries()) {
-    const fetchId = await wantFetch(tx, { repoUrl: source.url, commit: source.commit }, now);
+    const fetchId = await wantFetch(tx, { repoUrl: source.url, commit: source.commit }, run.accountId, now);
     await tx.insert(runFetches).values({ runId: run.id, step: fetch.name, index, fetchId });
   }
 }
 
 /** The reports of a fetch, once everything has come or something can't: its lock, and one per repository. */
-export async function settled(tx: Tx, run: Run, name: string, reports: StepReport[]): Promise<StepReport[] | null> {
+export async function settled(
+  tx: Tx,
+  run: Run,
+  name: string,
+  reports: StepReport[],
+  now: Date,
+): Promise<StepReport[] | null> {
   const fetch = run.payload.manifest.entrypoints[run.entrypoint].fetches.find((f) => f.name === name);
   if (!fetch) throw new Error(`no fetch "${name}"`);
   const failed = (reason: string, message: string): StepReport[] => [
@@ -65,6 +71,9 @@ export async function settled(tx: Tx, run: Run, name: string, reports: StepRepor
     }
     if (status !== 'done' || !result || 'error' in result) waiting = true;
     else lock.push({ ...asked.list[i], sha256: result.sha256, bundleSha256: result.bundleSha256, bytes: result.bytes });
+  }
+  if (waiting && rows.some((r) => r.status === 'queued') && (await runsKeptBusy(tx, run.accountId, now))) {
+    return failed('too_many_fetches', 'Copying what your runs asked for has taken too long today.');
   }
   if (waiting) return null;
   const ok = { kind: 'exited', code: 0 } as const;

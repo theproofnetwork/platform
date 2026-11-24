@@ -2,12 +2,22 @@ import { and, count, eq } from 'drizzle-orm';
 import { jobs, runs, type RunPayload } from '@/db/verify-schema';
 import { VERIFY, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
-import type { Db, Tx } from '../ledger';
+import type { Db, Executor, Tx } from '../ledger';
 import { firstSlice, SLICE_MS } from './queue';
 import { available, lockWallet, priceOf } from './wallet';
 
 /** Runs an account may have waiting or running. */
 export const OPEN_RUNS = 10;
+
+async function requireRoom(accountId: string, database: Executor): Promise<void> {
+  const [open] = await database
+    .select({ n: count() })
+    .from(runs)
+    .where(and(eq(runs.accountId, accountId), eq(runs.status, 'running')));
+  if (open.n >= OPEN_RUNS) {
+    throw new ApiError(429, 'too_many_runs', `at most ${OPEN_RUNS} of your submissions can wait or run at once`);
+  }
+}
 
 /** Refuses what an account can't pay the first slice of. */
 export async function requireQuota(
@@ -17,13 +27,7 @@ export async function requireQuota(
   entrypoint: string = VERIFY,
 ): Promise<void> {
   const now = new Date();
-  const [open] = await database
-    .select({ n: count() })
-    .from(runs)
-    .where(and(eq(runs.accountId, accountId), eq(runs.status, 'running')));
-  if (open.n >= OPEN_RUNS) {
-    throw new ApiError(429, 'too_many_runs', `at most ${OPEN_RUNS} of your submissions can wait or run at once`);
-  }
+  await requireRoom(accountId, database);
   const left = await database.transaction(async (tx) => available(await lockWallet(tx, accountId, now)));
   const payload: RunPayload = { manifest, params: {}, inputs: {}, resources: {} };
   if (left < firstSlice({ entrypoint, payload })) {
@@ -43,6 +47,8 @@ export async function reserveSlice(
   now: Date = new Date(),
 ): Promise<void> {
   const left = available(await lockWallet(tx, accountId, now));
+  // Under the lock, so that many at once count each other.
+  await requireRoom(accountId, tx);
   const waiting = await tx
     .select({ price: jobs.pricePerHourMicro })
     .from(jobs)

@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, lchown};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const MAX_FILES: u64 = 500_000;
 /// Deeper or longer than this, a directory isn't taken. Far below what a path can hold.
@@ -103,8 +104,8 @@ pub fn copy_for_step(from: &Path, to: &Path, user: Option<u32>) -> Result<()> {
     Ok(lchown(to, user, user)?)
 }
 
-/// Writes a directory into one file, the same way every time.
-pub fn pack(dir: &Path, to: &Path) -> Result<Digest> {
+/// Writes a directory into one file, the same way every time. Only until `stop`.
+pub fn pack(dir: &Path, to: &Path, stop: &dyn Fn() -> bool) -> Result<Digest> {
     let mut tar = Command::new("tar")
         .args([
             "-c",
@@ -122,13 +123,24 @@ pub fn pack(dir: &Path, to: &Path) -> Result<Digest> {
         .stdout(Stdio::piped())
         .spawn()
         .context("start tar")?;
-    let packed = Command::new("zstd")
+    let mut zstd = Command::new("zstd")
         .args(["-q", "-T0", "-3", "-f", "-o"])
         .arg(to)
         .stdin(tar.stdout.take().context("tar's output")?)
-        .status()
+        .spawn()
         .context("start zstd")?;
-    ensure!(tar.wait()?.success() && packed.success(), "packing a directory failed");
+    let packed = loop {
+        if let Some(status) = zstd.try_wait()? {
+            break status.success();
+        }
+        if stop() {
+            let _ = (zstd.kill(), tar.kill());
+            let _ = zstd.wait();
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    ensure!(tar.wait()?.success() && packed, "packing a directory failed");
     digest(to)
 }
 
@@ -136,6 +148,18 @@ pub fn digest(path: &Path) -> Result<Digest> {
     let (sha256, bytes) = files::digest(path)?;
     Ok(Digest { sha256, bytes })
 }
+
+/// The inputs of a job are more than its group has room for. Whoever made them is to blame, not the node.
+#[derive(Debug)]
+pub struct TooLarge;
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a directory takes more space than there is")
+    }
+}
+
+impl std::error::Error for TooLarge {}
 
 /// The opposite, of a file whose hash was checked. For anyone to read. A small
 /// file can be a large directory: at most `max_bytes`, and only until `stop`.
@@ -166,8 +190,11 @@ pub fn unpack(file: &Path, to: &Path, max_bytes: u64, stop: &dyn Fn() -> bool) -
             Ok(n) => n as u64,
             Err(e) => break Err(e.into()),
         };
-        if n > left || stop() {
-            break Err(anyhow::anyhow!("unpacking a directory takes too much space or time"));
+        if n > left {
+            break Err(TooLarge.into());
+        }
+        if stop() {
+            break Err(anyhow::anyhow!("unpacking a directory takes too much time"));
         }
         left -= n;
         if let Err(e) = into.write_all(&buffer[..n as usize]) {
@@ -187,6 +214,8 @@ pub fn unpack(file: &Path, to: &Path, max_bytes: u64, stop: &dyn Fn() -> bool) -
     let (read, unpacked) = (zstd.wait()?, tar.wait()?);
     copied?;
     ensure!(read.success() && unpacked.success(), "unpacking a directory failed");
+    // Exactly, now that it can be counted.
+    ensure!(files::usage(to, max_bytes) <= max_bytes, TooLarge);
     Ok(())
 }
 
@@ -272,9 +301,14 @@ mod tests {
         let (d, from, _) = dirs();
         File::create(from.join("zeros")).unwrap().set_len(100 << 20).unwrap();
         let packed = d.path().join("p");
-        assert!(pack(&from, &packed).unwrap().bytes < 100_000);
-        assert!(unpack(&packed, &d.path().join("a"), 1 << 20, &|| false).is_err());
-        assert!(unpack(&packed, &d.path().join("b"), 1 << 30, &|| true).is_err());
+        assert!(pack(&from, &packed, &|| false).unwrap().bytes < 100_000);
+        let small = unpack(&packed, &d.path().join("s"), 1 << 20, &|| false).unwrap_err();
+        assert!(small.is::<TooLarge>(), "{small:#}");
+        // What comes with a tar doesn't count, what is in it does.
+        let near = unpack(&packed, &d.path().join("e"), 99 << 20, &|| false).unwrap_err();
+        assert!(near.is::<TooLarge>(), "{near:#}");
+        assert!(pack(&from, &d.path().join("f"), &|| true).is_err());
+        assert!(unpack(&packed, &d.path().join("t"), 1 << 30, &|| true).is_err());
         assert!(unpack(&packed, &d.path().join("c"), 1 << 30, &|| false).is_ok());
     }
 
@@ -285,14 +319,14 @@ mod tests {
         fs::write(from.join("x/f"), "data").unwrap();
         add(&from, &to, 1000, &|| false).unwrap();
         let (one, two) = (d.path().join("1"), d.path().join("2"));
-        let digest = pack(&to, &one).unwrap();
+        let digest = pack(&to, &one, &|| false).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         fs::write(from.join("x/f"), "data").unwrap();
         let again = d.path().join("c");
         copy_for_step(&to, &again, None).unwrap();
-        assert_eq!(pack(&again, &two).unwrap(), digest);
+        assert_eq!(pack(&again, &two, &|| false).unwrap(), digest);
         let out = d.path().join("out");
-        unpack(&one, &out, 1000, &|| false).unwrap();
+        unpack(&one, &out, 100_000, &|| false).unwrap();
         assert_eq!(fs::read_to_string(out.join("x/f")).unwrap(), "data");
         assert!(unpack(&from.join("x/f"), &d.path().join("no"), 1000, &|| false).is_err());
     }

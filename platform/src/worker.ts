@@ -43,7 +43,7 @@ const worker = {
         return;
       }
       await isolated('outbox', () => processOutbox(db, operators()));
-      await isolated('snapshots', () => finishSnapshots(db));
+      await isolated('snapshots', () => finishSnapshots(db, new Date(), operators()));
       await isolated('due markets', () => settleDue(null, db));
     } finally {
       await pool.end();

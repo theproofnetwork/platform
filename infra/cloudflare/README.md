@@ -6,6 +6,10 @@
 
 **Not managed, on purpose:** who may open the dev site (the provider drops the "account members" rule, and any update from here would lock everyone out) and the service tokens of the agent and the nodes (an update could make a new secret). Read every plan for changes to Access before applying it.
 
+**Access tokens of dev expire:** the agent's on 2026-12-23, the nodes' on 2027-11-24. Without it no node reaches the Worker. Make a new one, name it in the policy (`nodes_token_id`), set the Worker's secrets `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`, and delete the old one when its nodes are gone.
+
+**Before production:** the verification Worker must be behind Access there too (`verify_route` in `prod/main.tf`). Two answers to the pen-test rest on it.
+
 ## Running it
 
 ```sh

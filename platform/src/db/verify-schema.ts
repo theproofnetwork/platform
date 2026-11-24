@@ -294,6 +294,8 @@ export const fetches = verify.table(
     id: uuid('id').primaryKey().defaultRandom(),
     seq: bigserial('seq', { mode: 'bigint' }).notNull(),
     accountId: uuid('account_id'),
+    /** Asked for by a run. Those of challenges and submissions, which somebody waits for, go first. */
+    forRun: boolean('for_run').notNull().default(false),
     repoUrl: text('repo_url').notNull(),
     commit: text('commit').notNull(),
     /** A file to return the content of, or ''. */

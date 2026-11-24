@@ -390,7 +390,11 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     });
   }
   if (action === 'failed') {
-    if (!(await failed(deps.db, jobId, leaseNo.data, options))) throw new HttpError(409, 'lease_lost');
+    const badCopy = z
+      .strictObject({ digest: Sha256, sha256: Sha256 })
+      .safeParse((body as { badCopy?: unknown }).badCopy);
+    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data })))
+      throw new HttpError(409, 'lease_lost');
     return json({});
   }
   if (action === 'report') {

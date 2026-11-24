@@ -150,6 +150,15 @@ export async function expireImages(database: Db, now: Date = new Date()): Promis
   });
 }
 
+/** A node found that a copy isn't what the image's digest says. It is made again. That isn't a failure of the image. */
+export async function copyAgain(tx: Executor, digest: string, sha256: string): Promise<void> {
+  const bad = and(eq(images.digest, digest), eq(images.sha256, sha256), eq(images.status, 'done'));
+  const [row] = await tx.select().from(images).where(bad).for('update');
+  if (!row) return;
+  console.error(JSON.stringify({ level: 'error', msg: 'a copy of an image is bad', image: row.name, sha256 }));
+  await tx.update(images).set({ status: 'queued', sha256: null }).where(eq(images.digest, digest));
+}
+
 function again(failures: number, now: Date) {
   return failures + 1 >= MAX_FAILURES
     ? { status: 'failed' as const, failures: failures + 1, error: 'image_failed', endedAt: now }

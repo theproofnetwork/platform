@@ -1,5 +1,6 @@
 //! The verification Worker, as a node sees it.
 use crate::contract::{Digest, FetchLease, FetchReport, ImageLease, ImageReport, Lease, Report};
+use crate::images::BadCopy;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -143,8 +144,13 @@ impl Api {
         self.end(lease, "report", serde_json::json!({ "report": report }))
     }
 
-    pub fn failed(&self, lease: &Lease) -> Result<bool> {
-        self.end(lease, "failed", serde_json::json!({}))
+    /// `bad_copy`: why, if it was a copy of an image.
+    pub fn failed(&self, lease: &Lease, bad_copy: Option<&BadCopy>) -> Result<bool> {
+        let body = match bad_copy {
+            Some(b) => serde_json::json!({ "badCopy": { "digest": b.digest, "sha256": b.sha256 } }),
+            None => serde_json::json!({}),
+        };
+        self.end(lease, "failed", body)
     }
 
     fn end(&self, lease: &Lease, action: &str, body: serde_json::Value) -> Result<bool> {

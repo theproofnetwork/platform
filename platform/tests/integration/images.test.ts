@@ -240,3 +240,38 @@ describe('a verifier', () => {
     expect(await db.select().from(images).where(eq(images.status, 'queued'))).toHaveLength(2);
   });
 });
+
+it('a copy that isn’t what it should be is made again', async () => {
+  await wantImages(db, [image('a'), image('b')], now);
+  await copyAll();
+  const run = {
+    accountId: crypto.randomUUID(),
+    entrypoint: 'verify',
+    payload: { manifest, params: {}, inputs: {}, resources: {} },
+  };
+  await startRun(db, { ...run, subject: 'x' }, now);
+  const compute = await registerNode(db, 'c', new Date(now.getTime() + 1e8), {
+    cpus: 2,
+    memoryMb: 7000,
+    diskMb: 20_000,
+  });
+  const status = async () =>
+    (
+      await db
+        .select()
+        .from(images)
+        .where(eq(images.digest, sha('a')))
+    )[0];
+  const bad = (await status()).sha256!;
+  const tell = async (badCopy: object) => {
+    const l = Lease.parse(await (await post('/v1/lease', compute)).json());
+    await post(`/v1/jobs/${l.jobId}/failed`, l.token, { leaseNo: l.leaseNo, badCopy });
+  };
+  // Only the copy it got, and of an image it was given.
+  await tell({ digest: sha('a'), sha256: sha('9') });
+  expect((await status()).status).toBe('done');
+  await tell({ digest: sha('a'), sha256: bad });
+  expect(await status()).toMatchObject({ status: 'queued', sha256: null });
+  // Until it is there, nodes take the image from its registry.
+  expect(Object.keys(Lease.parse(await (await post('/v1/lease', compute)).json()).images)).toEqual([sha('b')]);
+});

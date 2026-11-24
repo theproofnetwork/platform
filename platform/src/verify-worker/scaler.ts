@@ -12,6 +12,7 @@ import {
 } from '@/server/compute/queue';
 import type { Db, Executor } from '@/server/ledger';
 import { isolated } from '@/server/compute/isolated';
+import { leasable } from '@/server/compute/fetches';
 import { registerNode } from './app';
 import type { Provider } from './aws';
 
@@ -128,8 +129,8 @@ async function reconcile(options: ScalerOptions, machines: Awaited<ReturnType<Pr
   return removed;
 }
 
-async function waitingForFetch(tx: Executor): Promise<{ n: number }[]> {
-  const [repositories] = await tx.select({ n: count() }).from(fetches).where(eq(fetches.status, 'queued'));
+async function waitingForFetch(tx: Executor, now: Date): Promise<{ n: number }[]> {
+  const [repositories] = await tx.select({ n: count() }).from(fetches).where(leasable(now));
   const [copies] = await tx.select({ n: count() }).from(images).where(eq(images.status, 'queued'));
   return [{ n: repositories.n + copies.n }];
 }
@@ -149,7 +150,7 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
     if (spend && pool.pool === 'fetch' && spend.fetchMicro >= FETCH_CAP_MICRO) return [];
     const [work] =
       pool.pool === 'fetch'
-        ? await waitingForFetch(tx)
+        ? await waitingForFetch(tx, now)
         : await tx
             .select({ n: count() })
             .from(jobs)

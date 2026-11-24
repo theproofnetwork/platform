@@ -28,6 +28,22 @@ pub struct Images<'a> {
     pub sandbox: &'a dyn Sandbox,
 }
 
+/// Our copy of an image isn't what its digest says, or nothing at all.
+#[derive(Debug)]
+pub struct BadCopy {
+    pub digest: String,
+    pub sha256: String,
+    why: String,
+}
+
+impl std::fmt::Display for BadCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "the copy of {} is bad: {}", self.digest, self.why)
+    }
+}
+
+impl std::error::Error for BadCopy {}
+
 /// The digest of `name@sha256:…`. Tags are refused.
 pub fn digest_of(image: &str) -> Result<&str> {
     let Some((name, digest)) = image.split_once("@sha256:") else {
@@ -82,7 +98,18 @@ impl Images<'_> {
             (Some((copy, api)), Some(tools)) => {
                 let packed = work.join("copy.tar");
                 api.download(&copy.url, &copy.sha256, &packed, stop)?;
-                self.export_copy(image, &packed, tools, work, &tar, stop)?
+                let exported = self.export_copy(image, &packed, tools, work, &tar, stop);
+                if !stop() && !matches!(exported, Ok(Exported::Done)) {
+                    // The download was what the copy's hash says, so the copy itself is bad.
+                    let why = exported.err().map_or(String::new(), |e| format!("{e:#}"));
+                    return Err(BadCopy {
+                        digest: digest_of(image)?.into(),
+                        sha256: copy.sha256.clone(),
+                        why,
+                    }
+                    .into());
+                }
+                exported?
             }
             _ => {
                 ensure!(oci::is_public_registry(image), "not a public registry");

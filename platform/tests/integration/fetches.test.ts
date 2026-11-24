@@ -200,3 +200,67 @@ describe('the queue as a snapshotter', () => {
     expect((await ask({ repoUrl: 'https://github.com/x/9' }, '', null)).state).toBe('waiting');
   });
 });
+
+describe('the order of fetches', () => {
+  const a = '00000000-0000-4000-8000-00000000000a';
+  const b = '00000000-0000-4000-8000-00000000000b';
+  const repo = (n: string) => ({ repoUrl: `https://github.com/example/${n}` });
+  const forRun = (n: string, account: string) => askForFetch(db, { ...ref, ...repo(n) }, '', account, now, true);
+  const next = async () => (await leased()).repoUrl.split('/').at(-1);
+  const busy = (account: string, minutes: number, run = true) =>
+    db.insert(fetches).values({
+      accountId: account,
+      forRun: run,
+      repoUrl: 'https://github.com/example/done',
+      commit: ref.commit,
+      keepFile: `${account}${run}`,
+      status: 'done',
+      busyMs: minutes * 60_000,
+      createdAt: now,
+    });
+
+  it('has what somebody waits for first, and then who kept nodes busy the least', async () => {
+    await busy(a, 10);
+    for (const n of ['a1', 'a2', 'a3']) await forRun(n, a);
+    await forRun('b1', b);
+    await ask(repo('asked'), '', a);
+    expect([await next(), await next(), await next()]).toEqual(['asked', 'b1', 'a1']);
+  });
+
+  it('has nothing of an account whose day is used up, unless another wants it', async () => {
+    await busy(a, 61);
+    await forRun('a1', a);
+    expect((await post('/v1/fetches', token)).status).toBe(204);
+    await forRun('a1', b);
+    expect(await next()).toBe('a1');
+  });
+
+  it('can’t be turned back by whoever is behind', async () => {
+    await busy(a, 61, false);
+    await ask(repo('x'), '', a);
+    await ask(repo('x'), '', b);
+    await ask(repo('x'), '', a);
+    expect(await next()).toBe('x');
+    // What a run wants too is still what somebody waits for.
+    await ask(repo('y'), '', b);
+    await forRun('y', a);
+    expect(
+      (
+        await db
+          .select()
+          .from(fetches)
+          .where(eq(fetches.repoUrl, repo('y').repoUrl))
+      )[0],
+    ).toMatchObject({
+      forRun: false,
+      accountId: b,
+    });
+  });
+
+  it('counts a lost node’s time too', async () => {
+    await forRun('a1', a);
+    await leased();
+    await expireFetches(db, new Date(now.getTime() + FETCH_LEASE_MS + 1));
+    expect((await db.select().from(fetches))[0]).toMatchObject({ status: 'queued', busyMs: FETCH_LEASE_MS });
+  });
+});

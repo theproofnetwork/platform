@@ -487,7 +487,7 @@ fn stored() -> (tempfile::TempDir, Archive) {
     let d = tempfile::tempdir().unwrap();
     fs::create_dir(d.path().join("a")).unwrap();
     fs::write(d.path().join("a/old"), "old").unwrap();
-    let digest = executor::trees::pack(&d.path().join("a"), &d.path().join("packed")).unwrap();
+    let digest = executor::trees::pack(&d.path().join("a"), &d.path().join("packed"), &|| false).unwrap();
     let archive = Archive {
         url: String::new(),
         sha256: digest.sha256,
@@ -954,7 +954,13 @@ fn unpacks_a_directory_once_per_node_and_checks_it_all_the_same() {
     // A job pays for the room its inputs take, wherever they come from.
     run_in(node.path(), &url, &sandbox, 60_000, reads(0), BEAT).unwrap();
     assert_eq!(sandbox.ran.lock().unwrap().len(), 2);
-    assert_eq!(called(&calls, "/failed"), 1);
+    // That is the run's own limit, and no fault of the node.
+    assert_eq!(called(&calls, "/failed"), 0);
+    let calls = calls.lock().unwrap();
+    let last = &calls.iter().rfind(|(p, _)| p.ends_with("/report")).unwrap().1;
+    let last: serde_json::Value = serde_json::from_str(last).unwrap();
+    let want = serde_json::json!({ "kind": "limit", "limit": "disk" });
+    assert_eq!(last["report"]["steps"][0]["end"], want);
 }
 
 #[test]
