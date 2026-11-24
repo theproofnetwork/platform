@@ -79,7 +79,7 @@ class Verifier(unittest.TestCase):
     def go(self, entry, inputs, params):
         self.n += 1
         self.run_ = Run(MANIFEST, entry, ROOTFS, self.root / f"run{self.n}", self.root / "cache", inputs, params,
-                        lambda s: self.sources[(s["url"], s["commit"])], self.binds)
+                        lambda s: self.sources[(s["url"], s["commit"])], self.binds if entry == "verify" else None)
         self.run_.skip = self.skip if entry == "verify" else set()
         return self.run_.go()
 
