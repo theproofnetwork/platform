@@ -91,7 +91,7 @@ def plain_dir(path):
 
 
 def packages(text):
-    """The dependencies in a lake-manifest.json: [{name, url, commit, subDir, configFile, manifestFile, scope, inherited}]."""
+    """The dependencies in a lake-manifest.json: [{name, url, commit, subDir, configFile, manifestFile, inherited}]."""
     try:
         manifest = json.loads(text)
         entries = manifest.get("packages") or []
@@ -114,7 +114,7 @@ def packages(text):
                 "subDir": plain_dir(e.get("subDir")),
                 "configFile": plain_dir(e.get("configFile")) or "lakefile",
                 "manifestFile": plain_dir(e.get("manifestFile")) or "lake-manifest.json",
-                "scope": str(e.get("scope") or "")[:100], "inherited": bool(e.get("inherited")),
+                "inherited": bool(e.get("inherited")),
             })
     except (ValueError, AttributeError, TypeError, RecursionError) as e:
         raise Bad("lake-manifest.json can't be read: " + str(e)[:300])
@@ -124,9 +124,9 @@ def packages(text):
 
 
 def overrides(entries, to):
-    """What tells Lake where the packages are: [(package, directory)]."""
+    """What tells Lake where the packages are: [(package, directory)]. It finds them by name; a scope is only for its registry."""
     text = {"schemaVersion": "1.2.0", "packages": [
-        {"type": "path", "dir": str(d), "name": p["name"], "scope": p["scope"], "inherited": p["inherited"],
+        {"type": "path", "dir": str(d), "name": p["name"], "scope": "", "inherited": p["inherited"],
          "configFile": p["configFile"], "manifestFile": p["manifestFile"]} for p, d in entries]}
     to.write_text(json.dumps(text))
 

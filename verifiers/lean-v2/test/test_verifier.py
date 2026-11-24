@@ -55,8 +55,8 @@ class Verifier(unittest.TestCase):
     def lean(self, name, files, requires=(), lakefile=None, manifest=True):
         """A Lean package; requires: the results of `dependency`."""
         toml = "".join(f'[[require]]\nname = "{r["name"]}"\ngit = "{r["url"]}"\nrev = "main"\n' + r.get("toml", "") for r in requires)
-        entries = [{"type": "git", "url": r["url"], "rev": r["commit"], "name": r["name"], "subDir": None, "scope": "",
-                    "inherited": r.get("inherited", False), "inputRev": "main", "configFile": "lakefile",
+        entries = [{"type": "git", "url": r["url"], "rev": r["commit"], "name": r["name"], "subDir": None, "scope": r.get("scope", ""),
+                    "inherited": r.get("inherited", False), "inputRev": "main", "configFile": r.get("config", "lakefile"),
                     "manifestFile": "lake-manifest.json"} for r in requires]
         base = {"lakefile.toml": TOML.format(n=name, lib=name, requires=toml)} if lakefile is None else {"lakefile.lean": lakefile}
         if manifest:
@@ -369,6 +369,14 @@ exit 1
         dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
         chal = self.lean("Chal", {"Chal.lean": "import Dep\ntheorem target : 1 + 1 = two := sorry\n"}, [dep])
         self.expect(("passed", "ok"), self.sub("import Dep\ntheorem target : 1 + 1 = two := rfl\n", requires=[dep]), challenge=chal)
+        self.assertIn("deps-0", self.checked.ran)
+        self.assertNotIn("deps-0", self.run_.ran)
+
+    def test_shares_archives_however_the_dependency_is_required(self):
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
+        chal = self.lean("Chal", {"Chal.lean": "import Dep\ntheorem target : 1 + 1 = two := sorry\n"}, [dep])
+        other = {**dep, "scope": "someone", "config": "lakefile.toml", "toml": 'scope = "someone"\n'}
+        self.expect(("passed", "ok"), self.sub("import Dep\ntheorem target : 1 + 1 = two := rfl\n", requires=[other]), challenge=chal)
         self.assertIn("deps-0", self.checked.ran)
         self.assertNotIn("deps-0", self.run_.ran)
 
