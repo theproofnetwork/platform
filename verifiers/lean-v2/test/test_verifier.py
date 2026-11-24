@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent.parent / "tools"))
 from local import Run  # noqa: E402
 
 BUILD, CHECK = "x/build@sha256:" + "a" * 64, "x/check@sha256:" + "b" * 64

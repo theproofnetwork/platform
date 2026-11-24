@@ -28,6 +28,8 @@ jobs:
             docker export "$(docker create "lean-$target" true)" | sudo tar -x -C "/srv/$target" --exclude='dev/*'
             sudo mkdir -p "/srv/$target/in" "/srv/$target/out"
           done
+      - name: The local tool
+        run: sudo env ROOTFS=/srv/check python3 verifiers/tools/test_local.py
       - name: Tests
         run: sudo env BUILD_ROOTFS=/srv/build CHECK_ROOTFS=/srv/check python3 -u verifiers/lean-v2/test/test_verifier.py -v
 
