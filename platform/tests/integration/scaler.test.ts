@@ -2,10 +2,12 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cloudSpend, fetches, nodes } from '@/db/verify-schema';
+import { cloudSpend, fetches, nodes, outbox } from '@/db/verify-schema';
 import { Manifest } from '@/lib/contract';
 import { askForFetch } from '@/server/compute/fetches';
+import { processOutbox } from '@/server/compute/outbox';
 import { startRun } from '@/server/compute/queue';
+import { MemoryAlarms } from '@/server/verification/alarms';
 import { ec2, sign, type Machine, type Provider } from '@/verify-worker/aws';
 import { bootScript, scale, type PoolConfig } from '@/verify-worker/scaler';
 import { closePool, db, resetDatabase } from './helpers';
@@ -119,6 +121,30 @@ describe('scaling', () => {
     await addWork();
     await db.insert(cloudSpend).values({ month: '2026-11', spentMicro: 100n });
     expect((await tick(0, { platformCapMicro: 100n })).started).toEqual([]);
+  });
+});
+
+describe('the money of a month', () => {
+  it('has a part for fetching, and the rest goes on without it', async () => {
+    await db.insert(cloudSpend).values({ month: '2026-11', spentMicro: 15_000_000n, fetchMicro: 15_000_000n });
+    await askForFetch(db, { repoUrl: 'https://github.com/x/y', commit: 'c'.repeat(40) }, '', null, at(0));
+    expect((await tick(0)).started).toEqual([]);
+    await addWork();
+    expect((await tick(1)).started).toHaveLength(1);
+  });
+
+  it('is watched: operators are told once when half is spent', async () => {
+    const told = async () => (await db.select().from(outbox)).filter((o) => o.kind === 'spend.half').length;
+    await db.insert(cloudSpend).values({ month: '2026-11', spentMicro: 39_999_999n });
+    await tick(0);
+    expect(await told()).toBe(0);
+    await db.update(cloudSpend).set({ spentMicro: 40_000_000n });
+    await tick(1);
+    await tick(2);
+    expect(await told()).toBe(1);
+    const alarms = new MemoryAlarms();
+    await processOutbox(db, alarms);
+    expect(alarms.raised.map((a) => a.kind)).toEqual(['half_of_cap_spent']);
   });
 });
 
@@ -275,11 +301,17 @@ describe('the boot script', () => {
     expect(script.indexOf('shutdown -h +')).toBeLessThan(script.indexOf('curl'));
     expect(script).toContain('EXECUTOR_MODE=fetch');
   });
+  it('passes Cloudflare Access when there is one', () => {
+    expect(bootScript(config, 'fetch', 'pxn_abc')).not.toContain('ACCESS');
+    const script = bootScript({ ...config, access: { id: 'a.access', secret: 'b' } }, 'fetch', 'pxn_abc');
+    expect(script).toContain("EXECUTOR_ACCESS_ID='a.access' EXECUTOR_ACCESS_SECRET='b'\n/opt/px/bin");
+  });
   it.each([
     ['the token', config, "a'; rm -rf /"],
     ['the address', { ...config, workerUrl: "https://x'$(id)" }, 'pxn_a'],
     ['the archive', { ...config, bundleUrl: "https://x/'; id" }, 'pxn_a'],
     ['the hash', { ...config, bundleSha256: 'x' }, 'pxn_a'],
+    ['the access token', { ...config, access: { id: 'a', secret: "'; id" } }, 'pxn_a'],
   ])('takes no shell in %s', (_, c, token) =>
     expect(() => bootScript(c, 'compute', token)).toThrow('not a boot value'),
   );

@@ -1,6 +1,6 @@
 {
   // The verification Worker, dev. Its secrets: LEASE_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
-  // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the scaler's user, infra/aws).
+  // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the scaler's user, infra/aws), ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET (the nodes' service token).
   "name": "proofexchange-verify-dev",
   "account_id": "2471e795cf2fe83986f684c4b94e6939",
   "main": "src/verify-worker/index.ts",
@@ -9,6 +9,8 @@
   "workers_dev": true,
   // proofexchange-dev-verify: the role `verify` on pg-dev, through the tunnel pg-dev.
   "hyperdrive": [{ "binding": "DB", "id": "77eba716720e4c7e8fb1b909743b3fb7" }],
+  // Tells the web app of verdicts at once.
+  "services": [{ "binding": "WEB", "service": "proofexchange-web-dev", "entrypoint": "Verdicts" }],
   "triggers": { "crons": ["* * * * *"] },
   "observability": { "enabled": true },
   "vars": {
@@ -17,7 +19,7 @@
     "WORKER_URL": "https://proofexchange-verify-dev.yannick-funke.workers.dev",
     "ENVIRONMENT": "dev",
     // executor/bundle.sh, then scripts/publish-node-bundle.ts.
-    "NODE_BUNDLE": "nodes/c74481e9430ef08eb85d2fb6bdf292320082619c1c10cc9ade039dd508082d43.tgz@c74481e9430ef08eb85d2fb6bdf292320082619c1c10cc9ade039dd508082d43",
+    "NODE_BUNDLE": "nodes/4edd7e5299a4d4e49e04e6841d018818a7f1aff0018d1630f286bacda07328fb.tgz@4edd7e5299a4d4e49e04e6841d018818a7f1aff0018d1630f286bacda07328fb",
     "AWS_REGION": "eu-north-1",
     "AWS_SUBNET_ID": "subnet-053b92bd7b66f1932",
     "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",

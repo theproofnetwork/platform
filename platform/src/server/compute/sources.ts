@@ -3,7 +3,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { fetches, runFetches, type Run } from '@/db/verify-schema';
 import { Sources, type Fetch, type StepReport } from '@/lib/contract';
 import type { Executor, Tx } from '../ledger';
-import { wantFetch } from './fetches';
+import { runsFetchTooMuch, wantFetch } from './fetches';
 
 /**
  * The repositories a step of a run asks for. Networkless steps make the list,
@@ -30,6 +30,7 @@ function listed(fetch: Fetch, reports: StepReport[]) {
 
 /** Asks for everything on the list. Nothing, when it can't be used: `settled` says so then. */
 export async function askAll(tx: Executor, run: Run, fetch: Fetch, reports: StepReport[], now: Date): Promise<void> {
+  if (await runsFetchTooMuch(tx, run.accountId, now)) return;
   const { list } = listed(fetch, reports);
   for (const [index, source] of (list ?? []).entries()) {
     const fetchId = await wantFetch(tx, { repoUrl: source.url, commit: source.commit }, now);
@@ -52,6 +53,9 @@ export async function settled(tx: Tx, run: Run, name: string, reports: StepRepor
     .innerJoin(fetches, eq(fetches.id, runFetches.fetchId))
     .where(and(eq(runFetches.runId, run.id), eq(runFetches.step, name)))
     .orderBy(asc(runFetches.index));
+  if (rows.length === 0 && asked.list.length > 0) {
+    return failed('too_many_fetches', 'Your runs have asked for too many repositories today.');
+  }
   const lock = [];
   let waiting = rows.length !== asked.list.length;
   for (const [i, { result, status }] of rows.entries()) {

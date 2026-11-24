@@ -113,6 +113,13 @@
       "when": 1795535183072,
       "tag": "0015_challenge_parameters",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795536512401,
+      "tag": "0016_fair_use",
+      "breakpoints": true
     }
   ]
 }

@@ -19,7 +19,7 @@ export async function processOutbox(database: Db, alarms: Alarms, limit = 100): 
   const open = await database
     .select({ event: outbox, run: runs })
     .from(outbox)
-    .innerJoin(runs, eq(runs.id, outbox.runId))
+    .leftJoin(runs, eq(runs.id, outbox.runId))
     .where(isNull(outbox.processedAt))
     .orderBy(asc(outbox.id))
     .limit(limit);
@@ -39,7 +39,11 @@ export async function processOutbox(database: Db, alarms: Alarms, limit = 100): 
   return handled;
 }
 
-async function handle(kind: string, run: Run, database: Db, alarms: Alarms): Promise<void> {
+async function handle(kind: string, run: Run | null, database: Db, alarms: Alarms): Promise<void> {
+  if (kind === 'spend.half') {
+    await alarms.raise({ kind: 'half_of_cap_spent', message: 'Half of this month’s cloud budget is spent.' });
+  }
+  if (!run) return;
   const id = submissionOf(run.subject);
   if (!id) return;
   if (kind === 'run.stalled') {

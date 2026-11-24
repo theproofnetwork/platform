@@ -412,6 +412,26 @@ describe('from submission to outcome', () => {
   });
 });
 
+describe('what ended', () => {
+  it('is told to the web app at once, and only then', async () => {
+    const arrived = vi.fn();
+    deps.arrived = arrived;
+    await db.update(verifiers).set({ manifest: twoGroups });
+    await submit();
+    const first = await leased();
+    const built = {
+      step: 'build',
+      end: { kind: 'exited', code: 0 },
+      outputs: ['export', 'own'].map((name) => ({ name, sha256: sha, bytes: 5 })),
+    };
+    await post(`/v1/jobs/${first.jobId}/report`, first.token, { leaseNo: 1, report: { steps: [built] } });
+    expect(arrived).not.toHaveBeenCalled();
+    const second = await leased();
+    await post(`/v1/jobs/${second.jobId}/report`, second.token, { leaseNo: 1, report: report('accept') });
+    expect(arrived).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a large upload', () => {
   const big = 2_000_000_000;
   const large = manifestOf([

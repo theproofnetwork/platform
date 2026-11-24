@@ -184,4 +184,16 @@ describe('the queue as a snapshotter', () => {
     now = new Date(now.getTime() + 25 * 3_600_000);
     expect((await ask({}, '', account)).state).toBe('waiting');
   });
+
+  it('may keep nodes busy for so long per account and day', async () => {
+    const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    for (let i = 0; i < 5; i++) {
+      await ask({ repoUrl: `https://github.com/x/${i}` }, '', account);
+      const l = await leased();
+      now = new Date(now.getTime() + 250_000);
+      await report(l, fetched);
+    }
+    expect((await ask({ repoUrl: 'https://github.com/x/9' }, '', account)).state).toBe('too_many');
+    expect((await ask({ repoUrl: 'https://github.com/x/9' }, '', null)).state).toBe('waiting');
+  });
 });
