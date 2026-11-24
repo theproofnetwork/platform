@@ -1,6 +1,6 @@
 # Backend redesign: design and work plan (issue #8)
 
-Maintained by the AI. **In progress (2026-11-23). Answers so far are in [Decisions](#decisions-2026-11-23); where they differ from the text above them, they win.** Spec changes it needs: [spec-questions.md](spec-questions.md#backend-redesign-2026-11-23).
+Maintained by the AI. **Built (2026-11-25), except for production. The sections down to the work plan are the first design: where [Decisions](#decisions-2026-11-23) and the table of issue #10 differ, those win.** Spec changes it needs: [spec-questions.md](spec-questions.md).
 
 ## Scope
 Issue #8: move the platform to Cloudflare, one Postgres, and a provider-agnostic node pool with gVisor. The Lean dependency pipeline (dependency cache, any Mathlib) is a later issue; this work must not block it.
