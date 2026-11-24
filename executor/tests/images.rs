@@ -1,0 +1,260 @@
+//! Hostile images, unpacked in the real sandbox. Needs `EXECUTOR_TEST_RUNSC` and
+//! `EXECUTOR_TEST_GIT_ROOTFS` (the tools) and skips itself without them.
+use executor::api::Api;
+use executor::contract::{Copy, End, ImageLease, ImageReport};
+use executor::files::sha256_hex;
+use executor::images::{Images, TOOLS, digest_of};
+use executor::runsc::Runsc;
+use executor::sandbox::{Run, Sandbox};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+struct Nothing;
+
+impl Sandbox for Nothing {
+    fn run(&self, _: &Run, _: &dyn Fn() -> bool) -> Option<End> {
+        panic!("nothing should run")
+    }
+}
+
+const IMAGE: &str = "x/y@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+struct Setup {
+    dir: tempfile::TempDir,
+    runsc: Runsc,
+}
+
+fn setup() -> Option<Setup> {
+    let binary = PathBuf::from(std::env::var_os("EXECUTOR_TEST_RUNSC")?);
+    let tools = PathBuf::from(std::env::var_os("EXECUTOR_TEST_GIT_ROOTFS")?);
+    let dir = tempfile::tempdir().unwrap();
+    let runsc = Runsc {
+        binary,
+        work: dir.path().join("runsc"),
+    };
+    fs::create_dir_all(&runsc.work).unwrap();
+    fs::create_dir(dir.path().join("i")).unwrap();
+    std::os::unix::fs::symlink(tools, dir.path().join("i").join(digest_of(TOOLS).unwrap())).unwrap();
+    Some(Setup { dir, runsc })
+}
+
+macro_rules! setup {
+    () => {
+        match setup() {
+            Some(s) => s,
+            None => return eprintln!("skipped: no sandbox"),
+        }
+    };
+}
+
+impl Setup {
+    /// With a crane that runs this script.
+    fn images(&self, crane: &str) -> Images<'_> {
+        let path = self.dir.path().join("crane");
+        let _ = fs::remove_file(&path);
+        fs::write(&path, format!("#!/bin/sh\n{crane}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        Images {
+            dir: self.dir.path().join("i"),
+            crane: path,
+            max_bytes: 20 << 20,
+            sandbox: &self.runsc,
+        }
+    }
+
+    /// An archive that python makes.
+    fn archive(&self, python: &str) -> PathBuf {
+        let to = self.dir.path().join("made.tar");
+        let script = format!(
+            "import tarfile,io,sys\nt=tarfile.open(sys.argv[1],'w')\n\
+             def f(n,d=b'x',**k):\n i=tarfile.TarInfo(n); i.size=len(d); i.mode=0o644\n for a,v in k.items(): setattr(i,a,v)\n t.addfile(i,io.BytesIO(d))\n{python}\nt.close()"
+        );
+        let made = Command::new("python3")
+            .args(["-I", "-c", &script])
+            .arg(&to)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        to
+    }
+
+    fn left(&self) -> usize {
+        fs::read_dir(self.dir.path().join("i")).unwrap().count()
+    }
+}
+
+const GO: &dyn Fn() -> bool = &|| false;
+
+#[test]
+fn takes_images_by_digest_only() {
+    let d = "a".repeat(64);
+    assert_eq!(digest_of(&format!("ghcr.io/x/y@sha256:{d}")).unwrap(), d);
+    for bad in [
+        "x",
+        "x:latest",
+        "--x@sha256:",
+        &format!("-x@sha256:{d}"),
+        &format!("x y@sha256:{d}"),
+        "x@sha256:../..",
+    ] {
+        assert!(digest_of(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn leaves_nothing_behind_when_fetching_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let images = Images {
+        dir: dir.path().into(),
+        crane: "/bin/false".into(),
+        max_bytes: 100,
+        sandbox: &Nothing,
+    };
+    assert!(images.rootfs(IMAGE, None, GO).is_err());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn refuses_an_image_that_is_too_large() {
+    let s = setup!();
+    assert!(s.images("exec cat /dev/zero").rootfs(IMAGE, None, GO).is_err());
+    assert_eq!(s.left(), 1);
+}
+
+#[test]
+fn unpacks_files_links_and_modes_and_gives_it_mount_points() {
+    let s = setup!();
+    let tar = s.archive("f('bin/sh',mode=0o755)\nf('bin/su',mode=0o4755)\nf('etc/x')\nf('usr/dev/y')\nf('dev/z')\nf('l',b'',type=tarfile.SYMTYPE,linkname='/etc/x')\nf('in',b'',type=tarfile.SYMTYPE,linkname='/etc')");
+    let images = s.images(&format!("exec cat {}", tar.display()));
+    let root = images.rootfs(IMAGE, None, GO).unwrap();
+    assert_eq!(fs::read_link(root.join("l")).unwrap(), Path::new("/etc/x"));
+    assert!(root.join("usr/dev/y").exists() && !root.join("dev/z").exists());
+    assert!(fs::symlink_metadata(root.join("in")).unwrap().is_dir());
+    assert_eq!(fs::metadata(root.join("bin/sh")).unwrap().mode() & 0o777, 0o755);
+    // Again without fetching.
+    assert_eq!(s.images("exit 1").rootfs(IMAGE, None, GO).unwrap(), root);
+}
+
+#[test]
+fn an_archive_reaches_nothing_outside() {
+    let s = setup!();
+    let canary = s.dir.path().join("canary");
+    fs::create_dir(&canary).unwrap();
+    let c = canary.display();
+    for python in [
+        format!("f('a',b'',type=tarfile.SYMTYPE,linkname='{c}')\nf('a/evil')"),
+        format!("f('{c}/evil')"),
+        "f('../../../../../../../../../../../../tmp/evil-image')".into(),
+        format!("f('h',b'',type=tarfile.LNKTYPE,linkname='{c}/../made.tar')"),
+    ] {
+        let tar = s.archive(&python);
+        let images = s.images(&format!("exec cat {}", tar.display()));
+        let _ = images.rootfs(IMAGE, None, GO);
+        assert_eq!(fs::read_dir(&canary).unwrap().count(), 0, "{python}");
+        assert!(!Path::new("/tmp/evil-image").exists());
+        assert_eq!(fs::metadata(&tar).unwrap().nlink(), 1);
+        let done = s.dir.path().join("i").join("a".repeat(64));
+        let _ = Command::new("chmod").args(["-R", "u+rwX"]).arg(&done).status();
+        let _ = fs::remove_dir_all(done);
+    }
+}
+
+/// Keeps what is put, and serves it.
+fn store() -> (String, Arc<Mutex<Vec<u8>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let (base, held) = (url.clone(), kept.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let (mut data, mut buffer) = (Vec::new(), [0; 65536]);
+            let at = loop {
+                let n = stream.read(&mut buffer).unwrap();
+                data.extend_from_slice(&buffer[..n]);
+                if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break i + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&data[..at]).to_lowercase();
+            let length = head.lines().find_map(|l| l.strip_prefix("content-length: "));
+            let length: usize = length.map_or(0, |v| v.trim().parse().unwrap());
+            while data.len() < at + length {
+                let n = stream.read(&mut buffer).unwrap();
+                data.extend_from_slice(&buffer[..n]);
+            }
+            let body = data[at..].to_vec();
+            let answer = if head.starts_with("get") {
+                held.lock().unwrap().clone()
+            } else if head.contains("/upload ") {
+                let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let bytes = sent["file"]["bytes"].as_u64().unwrap();
+                format!(r#"{{"url":"{base}/put","headers":{{"content-length":"{bytes}"}}}}"#).into_bytes()
+            } else {
+                *held.lock().unwrap() = body;
+                Vec::new()
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                answer.len()
+            );
+            let _ = stream.write_all(&answer);
+        }
+    });
+    (url, kept)
+}
+
+fn lease() -> ImageLease {
+    ImageLease {
+        image: IMAGE.into(),
+        lease_no: 1,
+        token: "t".into(),
+        leased_for_ms: 60_000,
+    }
+}
+
+#[test]
+fn copies_an_image_and_runs_from_the_copy() {
+    let s = setup!();
+    let tar = s.archive("f('bin/sh',b'shell',mode=0o755)");
+    let (url, kept) = store();
+    let api = Api::new(&url, "t", true).unwrap();
+    let copier = s.images(&format!("exec cat {}", tar.display()));
+    let report = copier.copy(&api, &lease(), s.dir.path(), GO).unwrap();
+    let ImageReport::Copied { sha256, bytes } = report else {
+        panic!("{report:?}")
+    };
+    let stored = kept.lock().unwrap().clone();
+    assert_eq!((sha256_hex(&stored), stored.len() as u64), (sha256.clone(), bytes));
+    let copy = Copy {
+        url: format!("{url}/get"),
+        sha256,
+    };
+    let root = s.images("exit 1").rootfs(IMAGE, Some((&copy, &api)), GO).unwrap();
+    assert_eq!(fs::read_to_string(root.join("bin/sh")).unwrap(), "shell");
+    // Not what it should be: refused.
+    fs::remove_dir_all(&root).unwrap();
+    *kept.lock().unwrap() = b"other".to_vec();
+    assert!(s.images("exit 1").rootfs(IMAGE, Some((&copy, &api)), GO).is_err());
+}
+
+#[test]
+fn says_why_an_image_is_refused_and_when_it_is_our_fault() {
+    let s = setup!();
+    let api = Api::new("http://127.0.0.1:1", "t", true).unwrap();
+    let copy = |crane: &str| s.images(crane).copy(&api, &lease(), s.dir.path(), GO);
+    for (crane, error) in [
+        ("echo MANIFEST_UNKNOWN >&2; exit 1", "image_not_found"),
+        ("exec cat /dev/zero", "image_too_large"),
+        ("exec head -c 20000 /dev/urandom", "image_invalid"),
+    ] {
+        assert_eq!(copy(crane).unwrap(), ImageReport::refused(error), "{crane}");
+    }
+    assert!(copy("echo 'connection refused' >&2; exit 1").is_err());
+}

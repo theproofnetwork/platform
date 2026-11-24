@@ -5,7 +5,7 @@
 use crate::api::Api;
 use crate::contract::{Digest, End, FetchLease, FetchReport, Limit, Limits, Resources};
 use crate::files::{self, Taken};
-use crate::images::Images;
+use crate::images::{Images, TOOLS};
 use crate::net;
 use crate::outdir::{self, OutDir};
 use crate::sandbox::{Run, Sandbox};
@@ -14,9 +14,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// git, perl and coreutils, and nothing of ours. `buildpack-deps:bookworm-scm`.
-pub const IMAGE: &str =
-    "docker.io/library/buildpack-deps@sha256:43871fe79d288129dd83926d17113fc25c44a1ef5aef1244cea470c2cf7457a7";
 const MAX_BUNDLE_BYTES: u64 = 100_000_000;
 const MAX_KEPT_BYTES: u64 = 512 * 1024;
 /// The repository while fetching: packs and temporary files.
@@ -28,7 +25,7 @@ const INSPECT: &str = include_str!("inspect.pl");
 
 pub struct Fetcher<'a> {
     pub api: &'a Api,
-    pub images: &'a Images,
+    pub images: &'a Images<'a>,
     pub sandbox: &'a dyn Sandbox,
     pub work: &'a Path,
 }
@@ -78,7 +75,7 @@ impl Fetcher<'_> {
         fs::create_dir_all(&dir)?;
         let host = lease.host()?;
         let addresses = net::public_addresses(host).context("no address of github.com")?;
-        let rootfs = self.images.rootfs(IMAGE)?;
+        let rootfs = self.images.rootfs(TOOLS, None, &|| false)?;
         let (end, out, log) = self.first_half(&lease, &dir, &rootfs, host, &addresses, &|| false)?;
         ensure!(end == (End::Exited { code: 0 }), "fetching ended with {end:?}: {log}");
         drop(out);
@@ -117,7 +114,7 @@ impl Fetcher<'_> {
         let Some(addresses) = net::public_addresses(host) else {
             return Ok(FetchReport::refused("repository_unreachable"));
         };
-        let rootfs = self.images.rootfs(IMAGE)?;
+        let rootfs = self.images.rootfs(TOOLS, None, stop)?;
         let (end, out, log) = self.first_half(lease, dir, &rootfs, host, &addresses, stop)?;
         match end {
             End::Exited { code: 0 } => {}

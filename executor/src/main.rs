@@ -42,14 +42,15 @@ fn main() -> Result<()> {
     )?;
     let work = path("EXECUTOR_WORK", "/var/lib/proofexchange");
     std::fs::create_dir_all(&work)?;
-    let images = Images {
-        dir: work.join("images"),
-        crane: path("EXECUTOR_CRANE", "crane"),
-        max_bytes: 60 << 30,
-    };
     let sandbox = Runsc {
         binary: path("EXECUTOR_RUNSC", "runsc"),
         work: work.join("runsc"),
+    };
+    let images = Images {
+        dir: work.join("images"),
+        crane: path("EXECUTOR_CRANE", "crane"),
+        max_bytes: 30 << 30,
+        sandbox: &sandbox,
     };
     sandbox.sweep()?;
     selftest::run(&sandbox, &work, &env::current_exe()?).context("this node leases nothing")?;
@@ -92,7 +93,14 @@ fn main() -> Result<()> {
                     }
                     last_job = Instant::now();
                 }
-                Ok(None) => std::thread::sleep(Duration::from_secs(3)),
+                Ok(None) => match copy_image(&api, &images, &work) {
+                    Ok(true) => last_job = Instant::now(),
+                    Ok(false) => std::thread::sleep(Duration::from_secs(3)),
+                    Err(e) => {
+                        eprintln!("image: {e:#}");
+                        std::thread::sleep(Duration::from_secs(3));
+                    }
+                },
                 Err(e) => {
                     eprintln!("lease: {e:#}");
                     std::thread::sleep(Duration::from_secs(3));
@@ -114,4 +122,22 @@ fn main() -> Result<()> {
         }
         std::thread::sleep(Duration::from_secs(3));
     }
+}
+
+/// Copies an image that waits for it. False when none does.
+fn copy_image(api: &Api, images: &Images, work: &std::path::Path) -> Result<bool> {
+    let asked = Instant::now();
+    let Some(lease) = api.image_lease()? else {
+        return Ok(false);
+    };
+    println!("image {} lease {}", lease.image, lease.lease_no);
+    let until = asked + Duration::from_millis(lease.leased_for_ms.min(86_400_000));
+    match images.copy(api, &lease, work, &|| Instant::now() >= until) {
+        Ok(report) => api.image_report(&lease, &report)?,
+        Err(e) => {
+            eprintln!("image {}: {e:#}", lease.image);
+            api.image_failed(&lease)?
+        }
+    };
+    Ok(true)
 }

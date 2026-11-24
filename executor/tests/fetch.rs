@@ -3,8 +3,9 @@
 //! `reaches_one_host_only`. Needs `EXECUTOR_TEST_RUNSC` and `EXECUTOR_TEST_GIT_ROOTFS`.
 use executor::api::Api;
 use executor::contract::{End, FetchLease, Limits, Resources};
-use executor::fetch::{Fetcher, IMAGE};
+use executor::fetch::Fetcher;
 use executor::files::sha256_hex;
+use executor::images::TOOLS;
 use executor::images::{Images, digest_of};
 use executor::net::Allow;
 use executor::runsc::Runsc;
@@ -185,9 +186,10 @@ impl Setup {
             dir: self.dir.path().join("images"),
             crane: "/bin/false".into(),
             max_bytes: 1,
+            sandbox: half,
         };
         fs::create_dir_all(&images.dir).unwrap();
-        let unpacked = images.dir.join(digest_of(IMAGE).unwrap());
+        let unpacked = images.dir.join(digest_of(TOOLS).unwrap());
         if !unpacked.exists() {
             std::os::unix::fs::symlink(&self.rootfs, unpacked).unwrap();
         }
@@ -373,9 +375,10 @@ fn reaches_one_host_only() {
         dir: s.dir.path().join("images2"),
         crane: "/bin/false".into(),
         max_bytes: 1,
+        sandbox: &half,
     };
     fs::create_dir_all(&images.dir).unwrap();
-    std::os::unix::fs::symlink(&s.rootfs, images.dir.join(digest_of(IMAGE).unwrap())).unwrap();
+    std::os::unix::fs::symlink(&s.rootfs, images.dir.join(digest_of(TOOLS).unwrap())).unwrap();
     let api = Api::new(&url, "t", true).unwrap();
     let lease = |commit: &str, repo: &str| FetchLease {
         fetch_id: "7434476e-e70d-4d74-82e0-d2fce96099f0".into(),

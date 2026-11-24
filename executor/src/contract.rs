@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 /// As in the contract (`platform/src/lib/contract`).
 pub const MAX_JSON_BYTES: u64 = 1_000_000;
 pub const MAX_OUTPUT_BYTES: u64 = 50_000_000_000;
+pub const MAX_IMAGE_BYTES: u64 = 10_000_000_000;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -19,8 +20,18 @@ pub struct Lease {
     pub params: serde_json::Map<String, serde_json::Value>,
     /// What comes from outside the group, by reference.
     pub inputs: BTreeMap<String, Input>,
+    /// Our copies of images, by the image's digest.
+    #[serde(default)]
+    pub images: BTreeMap<String, Copy>,
     /// Outputs other groups need.
     pub keep: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Copy {
+    pub url: String,
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -226,6 +237,36 @@ impl FetchReport {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageLease {
+    pub image: String,
+    pub lease_no: u64,
+    pub token: String,
+    pub leased_for_ms: u64,
+}
+
+impl ImageLease {
+    pub fn check(&self) -> anyhow::Result<()> {
+        crate::images::digest_of(&self.image)?;
+        anyhow::ensure!(self.leased_for_ms <= 86_400_000, "too long a lease");
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImageReport {
+    Copied { sha256: String, bytes: u64 },
+    Refused { error: &'static str },
+}
+
+impl ImageReport {
+    pub fn refused(error: &'static str) -> Self {
+        Self::Refused { error }
+    }
+}
+
 impl FetchLease {
     /// The host of `https://<host>[:443]/<path>`, and nothing else.
     pub fn host(&self) -> anyhow::Result<&str> {
@@ -310,6 +351,9 @@ impl Lease {
             if let Input::Stored { sha256, .. } = input {
                 anyhow::ensure!(is_sha256(sha256), "bad input hash");
             }
+        }
+        for (digest, copy) in &self.images {
+            anyhow::ensure!(is_sha256(digest) && is_sha256(&copy.sha256), "bad image hash");
         }
         for step in &self.steps {
             anyhow::ensure!(is_instance(&step.name) && step.name != "job", "bad step name");
