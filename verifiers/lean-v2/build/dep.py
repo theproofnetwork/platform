@@ -19,6 +19,9 @@ def main():
         px.unpack(px.IN / "source.bundle", key["commit"], source)
         subprocess.run(["cp", "-r", f"{source}/.", str(ARCHIVE)], check=True)
     package = ARCHIVE / key["subDir"]
+    # Lake makes this folder in each package; below another package it couldn't.
+    (package / ".lake").mkdir(exist_ok=True)
+    (package / ".lake" / "archived").touch()
     px.ensure_manifest(package, key["manifestFile"])
     px.overrides([({**n, "inherited": False}, px.IN / f"need-{i}.archive" / n["subDir"])
                   for i, n in enumerate(key["needs"])], px.TMP / "overrides.json")
