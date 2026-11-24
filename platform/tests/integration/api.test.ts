@@ -70,7 +70,7 @@ describe('the API, as an agent uses it', () => {
     // No hash from the user: the platform snapshots the repository and computes it.
     const locator = {
       git: { repoUrl: 'https://github.com/example/solution', commit: hex('b', 40) },
-      module: 'Solution',
+      params: { module: 'Solution' },
     };
     const withHash = { ...locator, git: { ...locator.git, sha256: hex('2', 64) } };
     expect(

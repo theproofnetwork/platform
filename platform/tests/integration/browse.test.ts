@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { challenges, markets, verifiers } from '@/db/schema';
+import { challenges, markets } from '@/db/schema';
 import { createMarket } from '@/server/engine';
 import { countMarkets } from '@/server/views';
 import { api, personWithToken } from './api-client';
@@ -19,7 +19,7 @@ const DAY = 86_400_000;
 /** A market on a new challenge titled `title`, due `dueInDays` from now (negative: already closed). */
 async function market(creatorId: string, verifierId: string, title: string, dueInDays = 30) {
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  const challenge = await makeChallenge(slug);
+  const challenge = await makeChallenge(slug, verifierId);
   await db.update(challenges).set({ title }).where(eq(challenges.id, challenge.id));
   const now = Date.now();
   const created = await createMarket(
@@ -75,8 +75,6 @@ describe('browsing markets', () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const lean = await makeVerifier('lean');
-    // `makeVerifier` gives every verifier the same locator: move the first one aside.
-    await db.update(verifiers).set({ folder: 'verifiers/lean-1' }).where(eq(verifiers.id, lean.id));
     const other = await makeVerifier('coq-ish');
     const twin = await market(alice.account.id, lean.id, 'Twin prime conjecture', 400);
     await market(bob.account.id, other.id, 'Goldbach conjecture', 40);

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, exists, gt, inArray, lt, lte, not, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { getDb } from '@/db';
+import { parametersOf, valueOf, type Fields, type Values } from '@/lib/contract/parameters';
 import { verifierState } from './challenges';
 import {
   accounts,
@@ -23,7 +24,6 @@ import { costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat } from '@/lib/money';
 import { containsPattern, parseSearch, prefixOf, websearchOf, type SearchNode } from '@/lib/query';
 import type { Db } from './ledger';
-import { jobOf } from './verification/job';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -70,19 +70,29 @@ function page<T extends { createdAt: Date; id: string }, U>(rows: T[], limit: nu
 // ---------------------------------------------------------------------------
 
 /** The snapshot a challenge or submission was taken as; null for one from before snapshots. */
-function snapshotOf(r: { commit: string; sha256: string; bundleSha256: string | null }) {
-  return r.bundleSha256 ? { commit: r.commit, sha256: r.sha256, bundleSha256: r.bundleSha256 } : null;
+function snapshotOf(r: { commit: string | null; sha256: string | null; bundleSha256: string | null }) {
+  return r.bundleSha256 && r.commit && r.sha256
+    ? { commit: r.commit, sha256: r.sha256, bundleSha256: r.bundleSha256 }
+    : null;
 }
 
-export function presentChallenge(c: Challenge) {
+/** A link to the file it names, if the verifier's fields say which. */
+function linkOf(git: { repoUrl: string; commit: string } | null, fields: Fields, params: Values): string | null {
+  const moduleName = valueOf(fields, 'lean_module', params);
+  return git && moduleName ? sourceUrl(git, moduleName) : null;
+}
+
+export function presentChallenge(c: Challenge, v: Verifier) {
+  const git = c.repoUrl && c.commit ? { repoUrl: c.repoUrl, commit: c.commit } : null;
   return {
     id: c.id,
     slug: c.slug,
     title: c.title,
     description: c.description,
-    locator: { git: { repoUrl: c.repoUrl, commit: c.commit }, module: c.module, theorem: c.theorem },
+    verifierId: c.verifierId,
+    locator: { git, params: c.params },
     snapshot: snapshotOf(c),
-    sourceUrl: sourceUrl(c, c.module),
+    sourceUrl: linkOf(git, parametersOf(v).challenge.fields, c.params),
     createdAt: c.createdAt,
   };
 }
@@ -105,7 +115,7 @@ export function presentVerifier(v: Verifier) {
 /** With whether it takes new markets. */
 export async function presentVerifierDetail(v: Verifier, database: Db = getDb()) {
   const { state, reason } = await verifierState(v, database);
-  return { ...presentVerifier(v), state, stateReason: reason };
+  return { ...presentVerifier(v), state, stateReason: reason, parameters: parametersOf(v) };
 }
 
 function byRef<T extends AnyColumn>(id: T, slug: AnyColumn, ref: string): SQL {
@@ -126,16 +136,6 @@ export async function findVerifier(ref: string, database: Db = getDb()): Promise
     .from(verifiers)
     .where(byRef(verifiers.id, verifiers.slug, ref));
   return row ?? null;
-}
-
-export async function listChallenges(q: { cursor?: string; limit: number }, database: Db = getDb()) {
-  const rows = await database
-    .select()
-    .from(challenges)
-    .where(before(challenges, q.cursor))
-    .orderBy(desc(challenges.createdAt), desc(challenges.id))
-    .limit(q.limit + 1);
-  return page(rows, q.limit, presentChallenge);
 }
 
 export async function listVerifiers(database: Db = getDb()) {
@@ -170,7 +170,7 @@ function presentMarket(
     id: m.id,
     slug: m.slug,
     status: marketPhase(m),
-    challenge: presentChallenge(c),
+    challenge: presentChallenge(c, v),
     verifier: presentVerifier(v),
     dueAt: m.dueAt,
     b: m.b,
@@ -301,8 +301,8 @@ function searchPredicate(node: SearchNode): SQL {
     case 'match': {
       const column = {
         title: sql`${challenges.title}`,
-        theorem: sql`${challenges.theorem}`,
-        module: sql`${challenges.module}`,
+        theorem: sql`(${challenges.params}->>'theorem')`,
+        module: sql`(${challenges.params}->>'module')`,
         repo: sql`${challenges.repoUrl}`,
         verifier: sql`(${verifiers.name} || ' ' || ${verifiers.slug})`,
         creator: sql`(select a.handle from ${accounts} a where a.id = ${markets.createdBy})`,
@@ -567,15 +567,15 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
 // ---------------------------------------------------------------------------
 
 /** Submissions are public: the locator points at a public repository anyway. */
-export function presentSubmission(s: Submission, handle: string) {
+export function presentSubmission(s: Submission, handle: string, v: Verifier) {
   return {
     id: s.id,
     challengeId: s.challengeId,
     verifierId: s.verifierId,
     submitter: handle,
-    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, module: s.module },
+    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params },
     snapshot: snapshotOf(s),
-    sourceUrl: sourceUrl(s, s.module),
+    sourceUrl: linkOf(s, parametersOf(v).submission.fields, s.params),
     status: s.status,
     reason: s.reason,
     message: s.message,
@@ -590,11 +590,12 @@ export type SubmissionView = ReturnType<typeof presentSubmission>;
 export async function findSubmission(id: string, database: Db = getDb()): Promise<SubmissionView | null> {
   if (!UUID.test(id)) return null;
   const [row] = await database
-    .select({ submission: submissions, handle: accounts.handle })
+    .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+    .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
     .where(eq(submissions.id, id));
-  return row ? presentSubmission(row.submission, row.handle) : null;
+  return row ? presentSubmission(row.submission, row.handle, row.verifier) : null;
 }
 
 export async function listSubmissions(
@@ -609,9 +610,10 @@ export async function listSubmissions(
   database: Db = getDb(),
 ) {
   const rows = await database
-    .select({ submission: submissions, handle: accounts.handle })
+    .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+    .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
     .where(
       and(
         q.challengeId ? eq(submissions.challengeId, q.challengeId) : undefined,
@@ -626,7 +628,7 @@ export async function listSubmissions(
   return page(
     rows.map((r) => ({ ...r, createdAt: r.submission.createdAt, id: r.submission.id })),
     q.limit,
-    (r) => presentSubmission(r.submission, r.handle),
+    (r) => presentSubmission(r.submission, r.handle, r.verifier),
   );
 }
 
@@ -643,7 +645,11 @@ export async function findEvidence(submissionId: string, database: Db = getDb())
   const { evidence: e } = row;
   return {
     submissionId: e.submissionId,
-    job: jobOf(row.submission, row.challenge, row.verifier),
+    job: {
+      challenge: { snapshot: snapshotOf(row.challenge), params: row.challenge.params },
+      submission: { snapshot: snapshotOf(row.submission), params: row.submission.params },
+      verifier: presentVerifier(row.verifier).locator,
+    },
     verdict: e.verdict as Verdict,
     reason: e.reason,
     message: e.message,

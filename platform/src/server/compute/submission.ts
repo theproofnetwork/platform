@@ -4,7 +4,7 @@ import type { RunPayload } from '@/db/verify-schema';
 import { VERIFY, type Manifest } from '@/lib/contract';
 import type { Executor } from '../ledger';
 import { snapshotKey } from '../snapshots/key';
-import { checkedInputs } from './challenge';
+import { challengeInput, checkedInputs, describeChallenge } from './challenge';
 import { startRun } from './queue';
 
 /** Starts the run of a submission, in the transaction that creates it. */
@@ -14,20 +14,15 @@ export async function runSubmission(
   challenge: Challenge,
   manifest: Manifest,
 ): Promise<void> {
-  if (!challenge.bundleSha256 || !submission.bundleSha256) throw new Error('a run needs both snapshots');
+  if (!submission.bundleSha256) throw new Error('a run needs the submission');
   const payload: RunPayload = {
     manifest,
     params: {
-      challenge: {
-        commit: challenge.commit,
-        sha256: challenge.sha256,
-        module: challenge.module,
-        theorem: challenge.theorem,
-      },
-      submission: { commit: submission.commit, sha256: submission.sha256, module: submission.module },
+      challenge: describeChallenge(challenge),
+      submission: { commit: submission.commit, sha256: submission.sha256, params: submission.params },
     },
     inputs: {
-      challenge: { key: snapshotKey(challenge.bundleSha256), sha256: challenge.bundleSha256 },
+      ...challengeInput(challenge),
       submission: { key: snapshotKey(submission.bundleSha256), sha256: submission.bundleSha256 },
       ...(await checkedInputs(tx, challenge.id, submission.verifierId, manifest)),
     },

@@ -50,6 +50,13 @@ def entry(inputs, steps, evidence, **more):
 print(json.dumps({
     "version": 1,
     "name": "lean",
+    "parameters": {
+        "challenge": {"source": "required", "fields": {
+            "module": {"type": "string", "label": "Module", "format": "lean_module"},
+            "theorem": {"type": "string", "label": "Theorem", "format": "lean_name"},
+        }},
+        "submission": {"fields": {"module": {"type": "string", "label": "Module", "format": "lean_module"}}},
+    },
     "groups": {"ask": group(SMALL), "plan": group(SMALL), "deps": group(BUILD), "build": group(BUILD),
                **{g: group(CHECK) for g in ("challenge", "comparator", "lean", "nanoda", "eink0rn")}},
     "entrypoints": {

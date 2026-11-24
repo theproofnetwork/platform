@@ -31,7 +31,8 @@ export async function makeTrader(handle: string, grantMicro = STARTING_MICRO) {
 
 const hex = (char: string, length: number) => char.repeat(length);
 
-export async function makeChallenge(slug: string) {
+/** On the verifier `lean`, made if it isn't there, unless another is given. */
+export async function makeChallenge(slug: string, verifierId?: string) {
   const [row] = await db
     .insert(challenges)
     .values({
@@ -41,14 +42,19 @@ export async function makeChallenge(slug: string) {
       commit: hex('a', 40),
       sha256: hex('1', 64),
       bundleSha256: hex('4', 64),
-      module: 'Challenges',
-      theorem: `Challenges.${slug.replace(/[^A-Za-z0-9_]/g, '_')}`,
+      verifierId: verifierId ?? (await makeVerifier()).id,
+      params: { module: 'Challenges', theorem: `Challenges.${slug.replace(/[^A-Za-z0-9_]/g, '_')}` },
     })
     .returning();
   return row;
 }
 
 export async function makeVerifier(slug = 'lean') {
+  const [known] = await db
+    .select()
+    .from(verifiers)
+    .where(sql`${verifiers.slug} = ${slug}`);
+  if (known) return known;
   const [row] = await db
     .insert(verifiers)
     .values({
@@ -57,7 +63,7 @@ export async function makeVerifier(slug = 'lean') {
       repoUrl: 'https://github.com/theproofnetwork/proofexchange.org',
       commit: hex('c', 40),
       sha256: hex('3', 64),
-      folder: 'verifiers/lean',
+      folder: `verifiers/${slug}`,
       image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${hex('d', 64)}`,
     })
     .returning();
@@ -87,7 +93,7 @@ export async function makeMarket(creatorId: string, slug = 'two-plus-two', title
     .from(verifiers)
     .where(sql`${verifiers.slug} = 'lean'`);
   const verifier = existing ?? (await makeVerifier());
-  const challenge = await makeChallenge(slug);
+  const challenge = await makeChallenge(slug, verifier.id);
   if (title !== slug)
     await db
       .update(challenges)

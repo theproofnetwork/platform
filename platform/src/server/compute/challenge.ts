@@ -44,9 +44,10 @@ export async function requireChecked(
     if (verdict !== 'rejected' && reason !== 'challenge_invalid') throw notChecked(message);
     throw new ApiError(422, 'challenge_invalid', `the verifier can't use this challenge: ${message}`);
   }
-  if (!challenge.bundleSha256) throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot');
+  if (challenge.repoUrl && !challenge.bundleSha256) {
+    throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot');
+  }
   await requireQuota(accountId, manifest, database, CHECK_CHALLENGE);
-  const { commit, sha256, module, theorem, bundleSha256 } = challenge;
   const run = {
     accountId,
     // Two at once start the same one.
@@ -54,13 +55,22 @@ export async function requireChecked(
     entrypoint: CHECK_CHALLENGE,
     payload: {
       manifest,
-      params: { challenge: { commit, sha256, module, theorem } },
-      inputs: { challenge: { key: snapshotKey(bundleSha256), sha256: bundleSha256 } },
+      params: { challenge: describeChallenge(challenge) },
+      inputs: challengeInput(challenge),
       resources: {},
     },
   };
   await database.transaction((tx) => startRun(tx, run, now));
   throw beingChecked();
+}
+
+/** What steps read about a challenge in `job.json`. */
+export function describeChallenge({ commit, sha256, params }: Challenge) {
+  return commit ? { commit, sha256, params } : { params };
+}
+
+export function challengeInput({ bundleSha256 }: Challenge): RunPayload['inputs'] {
+  return bundleSha256 ? { challenge: { key: snapshotKey(bundleSha256), sha256: bundleSha256 } } : {};
 }
 
 function notChecked(why: string): ApiError {

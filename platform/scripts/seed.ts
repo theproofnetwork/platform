@@ -243,7 +243,7 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
   );
 }
 
-async function seedChallenges(creators: Account[]) {
+async function seedChallenges(creators: Account[], verifierId: string) {
   const out = new Map<string, { challenge: Challenge; seed: ChallengeSeed }>();
   for (const seed of CHALLENGES) {
     const { challenge } = await createChallenge(
@@ -251,13 +251,13 @@ async function seedChallenges(creators: Account[]) {
         title: seed.title,
         description: seed.description,
         slug: seed.slug,
+        verifierId,
         locator: {
           git: {
             repoUrl: seed.git?.repoUrl ?? 'https://github.com/theproofnetwork/challenges',
             commit: seed.git?.commit ?? sha1(`challenge:${seed.slug}`),
           },
-          module: seed.module,
-          theorem: seed.theorem,
+          params: { module: seed.module, theorem: seed.theorem },
         },
         createdBy: pick(creators).id,
       },
@@ -421,7 +421,7 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
       repoUrl: `https://github.com/${who}/proofs`,
       commit: sha1(`submission:${who}:${n}`),
     },
-    module: 'Proofs.Main',
+    params: { module: 'Proofs.Main' },
   });
   const plan: Array<[market: SeededMarket, by: Account, n: number, outcome: ScriptedOutcome | 'queued']> = [
     [bySlug('sqrt-two-irrational'), people[3], 1, { verdict: 'rejected', reason: 'sorry' }],
@@ -522,7 +522,7 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
         repoUrl: `https://github.com/${by.handle}/proofs`,
         commit: sha1(`submission:${by.handle}:${n}`),
       },
-      module: 'Proofs.Main',
+      params: { module: 'Proofs.Main' },
     };
     const { submission } = await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
     await moveIntoPast(market);
@@ -599,7 +599,7 @@ async function main() {
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
   const verifier = await seedVerifier(dev.admin);
-  const challenges = await seedChallenges([...people, dev.admin]);
+  const challenges = await seedChallenges([...people, dev.admin], verifier.id);
   const all = await seedMarkets(challenges, verifier, people);
   const open = all.filter((m) => !m.due);
   const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);

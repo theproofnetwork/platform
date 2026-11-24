@@ -135,22 +135,24 @@ export const getMarket = route(async (req, params) => {
 export const postMarket = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.CreateMarketRequest);
-  const verifier = await views.findVerifier(body.verifier);
-  if (!verifier) throw new ApiError(404, 'not_found', `no verifier ${body.verifier}`);
+  let challenge = body.challenge ? await views.findChallenge(body.challenge) : null;
+  if (body.challenge && !challenge) throw new ApiError(404, 'not_found', `no challenge ${body.challenge}`);
+  const wanted = body.verifier ?? challenge?.verifierId;
+  const verifier = wanted ? await views.findVerifier(wanted) : null;
+  if (!verifier)
+    throw new ApiError(404, 'not_found', wanted ? `no verifier ${wanted}` : 'a new challenge needs a verifier');
   await requireReady(verifier);
-  let challengeId: string;
   if (body.newChallenge) {
-    challengeId = (await createChallenge({ ...body.newChallenge, createdBy: principal.account.id })).challenge.id;
-  } else {
-    const challenge = await views.findChallenge(body.challenge!);
-    if (!challenge) throw new ApiError(404, 'not_found', `no challenge ${body.challenge}`);
-    challengeId = challenge.id;
+    const input = { ...body.newChallenge, verifierId: verifier.id, createdBy: principal.account.id };
+    challenge = (await createChallenge(input)).challenge;
   }
-  const challenge = await views.findChallenge(challengeId);
-  if (challenge) await requireChecked(challenge, verifier, principal.account.id, getDb());
+  if (!challenge) throw new ApiError(400, 'validation_error', 'no challenge');
+  if (challenge.verifierId !== verifier.id) {
+    throw new ApiError(400, 'validation_error', 'the challenge is for another verifier');
+  }
+  await requireChecked(challenge, verifier, principal.account.id, getDb());
   const created = await engine.createMarket({
-    challengeId,
-    verifierId: verifier.id,
+    challengeId: challenge.id,
     dueAt: new Date(body.dueAt),
     creatorId: principal.account.id,
     slug: body.slug,

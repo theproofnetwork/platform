@@ -38,6 +38,21 @@ It accepts a submission whose program prints the same as the challenge's file `e
 - **Groups** are what is paid for and run on one machine, one step after another. Groups that don't wait for each other run at the same time.
 - **Untrusted.** Mark every step that runs submitted code. Never let one decide to accept: at least one `check` must be trusted, and read only bytes.
 
+## Fields
+
+`parameters` declares what a challenge and a submission have beside their repository. The platform checks the values, shows them, and passes them in `/in/job.json`: `{"challenge": {"commit", "sha256", "params"}, "submission": {…}}`.
+
+```json
+"parameters": {
+  "challenge":  {"source": "required", "fields": {
+    "score": {"type": "integer", "label": "Score to beat", "min": 0},
+    "mode":  {"type": "choice", "label": "Mode", "options": ["strict", "loose"], "optional": true}}},
+  "submission": {"fields": {"entry": {"type": "string", "label": "File to run", "maxLength": 100}}}
+}
+```
+
+Types: `string`, `integer`, `boolean`, `choice`, `choices`. `"source": "none"` is for challenges without a repository. A challenge belongs to one verifier; another value is another challenge.
+
 ## Verdicts
 
 A step with `"check": true` writes `/out/verdict.json`: `{"status": "accept", "reason": "ok", "message": ""}`.

@@ -12,7 +12,7 @@ import px  # noqa: E402
 
 def main(side):
     job = px.job()
-    module = job[side]["module"]
+    module = job[side]["params"]["module"]
     ws = px.TMP / "ws"
     px.unpack(px.IN / f"job.{side}", job[side]["commit"], ws)
     packages = json.loads((px.IN / "plan.packages").read_text())

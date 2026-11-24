@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AnyValues } from './contract/parameters';
 
 /**
  * Locators (specs/platform.md, "Core concepts"), as Zod. These are the same
@@ -79,20 +80,19 @@ export type Snapshot = z.infer<typeof Snapshot>;
 
 export const LeanName = z.string().min(1).max(200).regex(LEAN_NAME, 'a Lean name');
 
-/** A challenge as a user names it: a Lean package at a commit, the module and the theorem. */
+/** A challenge as a user names it: the verifier's fields, and a repository if it wants one. */
 export const ChallengeLocator = z
   .object({
-    git: GitRef,
-    module: LeanName.meta({ example: 'Challenges.Collatz' }),
-    theorem: LeanName.meta({ example: 'collatz' }),
+    git: GitRef.nullable().default(null),
+    params: AnyValues.meta({ example: { module: 'Challenges.Collatz', theorem: 'collatz' } }),
   })
   .strict()
   .meta({ id: 'ChallengeLocator' });
 export type ChallengeLocator = z.infer<typeof ChallengeLocator>;
 
-/** A submission as a user names it: a Lean package at a commit and the module with the proof. */
+/** A submission as a user names it: a repository at a commit, and the verifier's fields. */
 export const SubmissionLocator = z
-  .object({ git: GitRef, module: LeanName.meta({ example: 'Solution' }) })
+  .object({ git: GitRef, params: AnyValues.meta({ example: { module: 'Solution' } }) })
   .strict()
   .meta({ id: 'SubmissionLocator' });
 export type SubmissionLocator = z.infer<typeof SubmissionLocator>;

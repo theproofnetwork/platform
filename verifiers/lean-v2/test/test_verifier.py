@@ -68,12 +68,12 @@ class Verifier(unittest.TestCase):
 
     def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal"):
         challenge = challenge or self.lean("Chal", {"Chal.lean": CHALLENGE})
-        params = {"challenge": {"commit": challenge[0], "module": c_module, "theorem": theorem}}
+        params = {"challenge": {"commit": challenge[0], "params": {"module": c_module, "theorem": theorem}}}
         done = self.go("check_challenge", {"challenge": challenge[1]}, params)
         if done != ("passed", "ok"):
             return done
         self.checked = self.run_
-        params["submission"] = {"commit": submission[0], "module": module}
+        params["submission"] = {"commit": submission[0], "params": {"module": module}}
         return self.go("verify", {"submission": submission[1], "challenge_export": self.run_.files["build.export"]}, params)
 
     def go(self, entry, inputs, params):

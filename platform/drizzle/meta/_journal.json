@@ -106,6 +106,13 @@
       "when": 1795524393998,
       "tag": "0014_images_and_blocked_verifiers",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795535183072,
+      "tag": "0015_challenge_parameters",
+      "breakpoints": true
     }
   ]
 }
