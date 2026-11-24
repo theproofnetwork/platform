@@ -7,6 +7,7 @@
 use crate::contract::{End, Limit, Limits, Resources};
 use crate::files::{self, Taken};
 use crate::sandbox::{Run, Sandbox};
+use crate::trees;
 use anyhow::{Context, Result, ensure};
 use std::fs;
 use std::net::{SocketAddr, TcpStream};
@@ -42,6 +43,11 @@ fn checks() -> Result<()> {
         fs::read_to_string("/in/job.x").context("read the input")? == TEXT,
         "another input"
     );
+    ensure!(
+        fs::read_to_string("/in/job.tree/f").context("read a directory")? == TEXT,
+        "another file"
+    );
+    ensure!(fs::write("/in/job.tree/g", "y").is_err(), "a directory can be written");
     fs::write("/out/o", TEXT).context("write the output")?;
     fs::write("/tmp/t", "x").context("write to /tmp")?;
     ensure!(fs::write("/in/job.x", "y").is_err(), "the input can be written");
@@ -66,6 +72,12 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
     make_rootfs(&rootfs, program)?;
     let input = dir.join("input");
     fs::write(&input, TEXT)?;
+    // A directory, as it comes from the store.
+    let (made, packed, tree) = (dir.join("made"), dir.join("packed"), dir.join("tree"));
+    fs::create_dir(&made)?;
+    fs::write(made.join("f"), TEXT)?;
+    trees::pack(&made, &packed).context("self-test: pack a directory")?;
+    trees::unpack(&packed, &tree).context("self-test: unpack a directory")?;
 
     let started = Instant::now();
     let go = |what: &str| -> Result<(Option<End>, PathBuf, String)> {
@@ -75,7 +87,7 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
             name: what.into(),
             rootfs: rootfs.clone(),
             command: vec!["/self".into(), CHILD.into(), what.into()],
-            inputs: vec![("job.x".into(), input.clone())],
+            inputs: vec![("job.x".into(), input.clone()), ("job.tree".into(), tree.clone())],
             out: out.clone(),
             log: dir.join(format!("{what}.log")),
             max_log_bytes: 10_000,
