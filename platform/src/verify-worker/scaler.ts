@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { and, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
-import { cloudSpend, fetches, jobs, nodes } from '@/db/verify-schema';
+import { cloudSpend, fetches, images, jobs, nodes } from '@/db/verify-schema';
 import type { Resources } from '@/lib/contract';
 import { monthOf, PLATFORM_CAP_MICRO, recordCloudSpend } from '@/server/compute/queue';
-import type { Db } from '@/server/ledger';
+import type { Db, Executor } from '@/server/ledger';
 import { isolated } from '@/server/compute/isolated';
 import { registerNode } from './app';
 import type { Provider } from './aws';
@@ -106,6 +106,12 @@ async function reconcile(options: ScalerOptions, machines: Awaited<ReturnType<Pr
   return removed;
 }
 
+async function waitingForFetch(tx: Executor): Promise<{ n: number }[]> {
+  const [repositories] = await tx.select({ n: count() }).from(fetches).where(eq(fetches.status, 'queued'));
+  const [copies] = await tx.select({ n: count() }).from(images).where(eq(images.status, 'queued'));
+  return [{ n: repositories.n + copies.n }];
+}
+
 async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promise<string[]> {
   const { db, provider } = options;
   const made = await db.transaction(async (tx) => {
@@ -119,7 +125,7 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
     if (spend && spend.spentMicro >= (options.platformCapMicro ?? PLATFORM_CAP_MICRO)) return [];
     const [work] =
       pool.pool === 'fetch'
-        ? await tx.select({ n: count() }).from(fetches).where(eq(fetches.status, 'queued'))
+        ? await waitingForFetch(tx)
         : await tx
             .select({ n: count() })
             .from(jobs)

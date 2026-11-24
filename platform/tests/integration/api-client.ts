@@ -21,6 +21,7 @@ const ROUTES = [
   'openapi.json',
   'verifiers',
   'verifiers/[id]',
+  'verifiers/[id]/block',
   'markets',
   'markets/[id]',
   'markets/[id]/quote',

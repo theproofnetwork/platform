@@ -296,6 +296,27 @@ export const fetches = verify.table(
   ],
 );
 
+/** Copies of verifiers' images (`compute/images.ts`). */
+export const images = verify.table(
+  'images',
+  {
+    /** Of the image in its registry. */
+    digest: text('digest').primaryKey(),
+    name: text('name').notNull(),
+    status: fetchStatus('status').notNull().default('queued'),
+    failures: integer('failures').notNull().default(0),
+    leaseNo: integer('lease_no').notNull().default(0),
+    leasedUntil: at('leased_until'),
+    /** Of the copy. */
+    sha256: text('sha256'),
+    bytes: bigint('bytes', { mode: 'bigint' }),
+    error: text('error'),
+    createdAt: at('created_at').notNull(),
+    endedAt: at('ended_at'),
+  },
+  (t) => [index('images_queue_idx').on(t.status, t.createdAt)],
+);
+
 /** What the cloud really cost per month, including boot and idle time. The platform cap reads it. */
 export const cloudSpend = verify.table('cloud_spend', {
   /** `2026-11` */

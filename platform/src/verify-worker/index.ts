@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import * as schema from '@/db/schema';
 import { expireFetches } from '@/server/compute/fetches';
 import { cleanArchives } from '@/server/compute/archive';
+import { expireImages } from '@/server/compute/images';
 import { isolated } from '@/server/compute/isolated';
 import { expire, settleFetches } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
@@ -130,6 +131,7 @@ const worker = {
     return withDb(env, ctx, async (db) => {
       await isolated('expire', () => expire(db));
       await isolated('expire fetches', () => expireFetches(db));
+      await isolated('expire images', () => expireImages(db));
       await isolated('settle fetches', () => settleFetches(db));
       await isolated('scale', () => scaleNodes(env, db));
       const remove = async (object: string) => {

@@ -139,7 +139,18 @@ export const Verifier = z
   })
   .meta({ id: 'Verifier' });
 
-export const VerifierList = z.object({ items: z.array(Verifier) }).meta({ id: 'VerifierList' });
+export const VerifierDetail = Verifier.extend({
+  state: z.enum(['ready', 'preparing', 'failed', 'blocked']).meta({
+    description: 'Only a `ready` verifier takes new markets. `preparing`: its images are being copied.',
+  }),
+  stateReason: z.string().nullable(),
+}).meta({ id: 'VerifierDetail' });
+
+export const VerifierList = z.object({ items: z.array(VerifierDetail) }).meta({ id: 'VerifierList' });
+
+export const BlockVerifierRequest = z
+  .object({ reason: z.string().trim().min(1).max(1000).nullable().meta({ description: 'null allows it again.' }) })
+  .meta({ id: 'BlockVerifierRequest' });
 
 export const CreateVerifierRequest = z
   .object({
@@ -258,16 +269,20 @@ export const Quote = z
   })
   .meta({ id: 'Quote' });
 
+/** Any text Postgres can store. */
+export const IdempotencyKey = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[^\u0000]*$/);
+
 export const OrderRequest = TradeRequest.extend({
   maxCostMicro: MicroInput.meta({
     description: 'Slippage limit, signed like `costMicro`: the order fails if it would cost more.',
   }),
-  idempotencyKey: z
-    .string()
-    .min(1)
-    .max(200)
-    .optional()
-    .meta({ description: 'Retrying with the same key returns the original fill.' }),
+  idempotencyKey: IdempotencyKey.optional().meta({
+    description: 'Retrying with the same key returns the original fill. The header `Idempotency-Key` works too.',
+  }),
 }).meta({ id: 'OrderRequest' });
 
 export const Fill = Quote.extend({

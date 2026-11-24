@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CheckVerdict, FetchLease, FetchReport, Lease, Manifest, Report } from '../src/lib/contract';
+import { CheckVerdict, FetchLease, FetchReport, ImageLease, ImageReport, Lease, Manifest, Report } from '../src/lib/contract';
 
 /** File name to content. */
 export function contractSchemas(): Record<string, string> {
@@ -10,6 +10,8 @@ export function contractSchemas(): Record<string, string> {
     verdict: CheckVerdict,
     'fetch-lease': FetchLease,
     'fetch-report': FetchReport,
+    'image-lease': ImageLease,
+    'image-report': ImageReport,
   };
   return Object.fromEntries(
     Object.entries(parts).map(([name, schema]) => [
