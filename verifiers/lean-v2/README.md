@@ -14,7 +14,8 @@ Mathlib and any dependency that works with its Lean version.
 | (fetch `src`) | – | The platform copies the dependencies and locks them by their digests |
 | `plan` | build | Asks Lake which modules of which packages are needed. Untrusted |
 | `deps` | build | Once per package, lowest first: compiles what its archive lacks, with only its own dependencies in reach |
-| `build` | build | Compiles the module and exports the theorem with everything it depends on |
+| `compile` | build | Compiles the module. Its directory is an archive, so a run that ran out of quota goes on later |
+| `build` | build | Exports the theorem with everything it depends on |
 | `comparator` | check | Statement unchanged, axioms allowed |
 | `lean`, `nanoda`, `eink0rn` | check | One kernel each, in a sandbox of its own, on the same bytes |
 

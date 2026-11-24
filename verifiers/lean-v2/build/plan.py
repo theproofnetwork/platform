@@ -66,8 +66,9 @@ def main(side):
     place = {n: i for i, n in enumerate(order)}
 
     def about(name):
+        # How a package is required must not matter here, or its archive would be made once for each way.
         p, _ = found[name]
-        return {k: p[k] for k in ("name", "subDir", "configFile", "manifestFile", "scope")}
+        return {"configFile": by_name[name]["config"], **{k: p[k] for k in ("name", "subDir", "manifestFile")}}
 
     items = []
     for name in order:
