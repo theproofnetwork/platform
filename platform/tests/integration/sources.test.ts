@@ -462,6 +462,16 @@ describe('a step that is out of quota', () => {
     expect((await db.select().from(archives)).map((a) => a.sha256)).toEqual([sha('7')]);
   });
 
+  it('has what it saved kept like any other once somebody needs no more than that', async () => {
+    await upToArchives([{ source: 0, wants: ['m', 'n'] }]);
+    await tell((await lease())!, { end, outputs: [out('lib', '7', { has: ['m'] })] });
+    expect((await db.select().from(archives))[0].complete).toBe(false);
+    now = new Date(now.getTime() + 1000);
+    await upToArchives([{ source: 0, wants: ['m'] }]);
+    expect((await lease())!.steps[0].name).toBe('judge');
+    expect((await db.select().from(archives))[0].complete).toBe(true);
+  });
+
   it('is told how long its account can pay', async () => {
     await upToArchives([{ source: 0 }]);
     const l = (await lease())!;
