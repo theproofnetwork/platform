@@ -64,6 +64,9 @@ impl OutDir {
             fs::create_dir(dir)?;
         }
         chown(&upper, Some(crate::runsc::USER), Some(crate::runsc::USER))?;
+        // The step may add files anywhere in it. What is below stays out of its reach.
+        let owner = format!("{0}:{0}", crate::runsc::USER);
+        tool(Command::new("chown").args(["-R", "-h", &owner]).arg(base))?;
         let option = |p: &Path| -> Result<String> {
             let p = p.to_str().context("an odd path")?;
             ensure!(!p.contains([',', ':', '\\']), "an odd path");
