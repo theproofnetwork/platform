@@ -5,6 +5,7 @@ import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-code
 import { setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
 import { getComment, listComments, listMentions, listReplies, postComment } from '../comments';
+import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
@@ -152,6 +153,8 @@ export const postMarket = route(async (req) => {
     if (!challenge) throw new ApiError(404, 'not_found', `no challenge ${body.challenge}`);
     challengeId = challenge.id;
   }
+  const challenge = await views.findChallenge(challengeId);
+  if (challenge) await requireChecked(challenge, verifier, principal.account.id, getDb());
   const created = await engine.createMarket({
     challengeId,
     verifierId: verifier.id,

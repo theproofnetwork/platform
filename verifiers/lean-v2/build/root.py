@@ -11,12 +11,12 @@ import px  # noqa: E402
 
 
 def main(side):
-    job, letter = px.job(), side[0]
+    job = px.job()
     module = job[side]["module"]
     ws = px.TMP / "ws"
     px.unpack(px.IN / f"job.{side}", job[side]["commit"], ws)
-    packages = json.loads((px.IN / f"{letter}_plan.packages").read_text())
-    px.overrides([({**p, "inherited": False}, px.IN / f"{letter}_deps-{i}.archive" / p["subDir"])
+    packages = json.loads((px.IN / "plan.packages").read_text())
+    px.overrides([({**p, "inherited": False}, px.IN / f"deps-{i}.archive" / p["subDir"])
                   for i, p in enumerate(packages)], px.TMP / "overrides.json")
     over = f"--packages={px.TMP}/overrides.json"
     if px.run(["lake", "build", "--no-cache", over, f"+{module}"], cwd=ws):

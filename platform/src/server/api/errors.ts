@@ -38,6 +38,8 @@ export const API_ERROR_CODES = [
   'snapshot_failed',
   'snapshots_unavailable',
   'snapshots_busy',
+  'challenge_being_checked',
+  'challenge_invalid',
   'method_not_allowed',
   'internal_error',
   // sign-up and agent codes

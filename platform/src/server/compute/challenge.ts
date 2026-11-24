@@ -1,0 +1,103 @@
+import { desc, like } from 'drizzle-orm';
+import type { Challenge, Verifier } from '@/db/schema';
+import { runs, type Run, type RunPayload } from '@/db/verify-schema';
+import { CHECK_CHALLENGE, type Manifest } from '@/lib/contract';
+import { ApiError } from '../api/errors';
+import type { Db, Executor } from '../ledger';
+import { snapshotKey } from '../snapshots/key';
+import { evidenceKey } from './evidence';
+import { reportsOf, startRun } from './queue';
+import { requireQuota } from './quota';
+
+/**
+ * A verifier with the entry point `check_challenge` looks at a challenge once,
+ * before the first market on it: a challenge that can't be judged fails before
+ * anyone trades on it. What it makes of the challenge is fixed from then on,
+ * and every submission is judged with it. Whoever creates the market pays.
+ */
+
+/** After a check without a verdict, asking again checks again. */
+const FAILED_FOR_MS = 60_000;
+
+export type CheckedInputs = RunPayload['inputs'];
+
+/** Throws unless the verifier found the challenge fit, and starts looking if nobody has asked yet. */
+export async function requireChecked(
+  challenge: Challenge,
+  verifier: Verifier,
+  accountId: string,
+  database: Db,
+  now: Date = new Date(),
+): Promise<void> {
+  const manifest = verifier.manifest;
+  if (!manifest?.entrypoints[CHECK_CHALLENGE]) return;
+  const checks = await checksOf(challenge.id, verifier.id, database);
+  const last = checks[0] as Run | undefined;
+  if (last?.status === 'running') throw beingChecked();
+  if (checks.some(passed)) return;
+  if (last?.result?.outcome === 'ran' && last.endedAt && now.getTime() - last.endedAt.getTime() < FAILED_FOR_MS) {
+    const { reason, message } = last.result;
+    throw new ApiError(422, 'challenge_invalid', `the verifier can't use this challenge: ${message || reason}`);
+  }
+  if (!challenge.bundleSha256) throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot');
+  await requireQuota(accountId, manifest, database, CHECK_CHALLENGE);
+  const { commit, sha256, module, theorem, bundleSha256 } = challenge;
+  const run = {
+    accountId,
+    // Two at once start the same one.
+    subject: `${prefix(challenge.id, verifier.id)}${checks.length}`,
+    entrypoint: CHECK_CHALLENGE,
+    payload: {
+      manifest,
+      params: { challenge: { commit, sha256, module, theorem } },
+      inputs: { challenge: { key: snapshotKey(bundleSha256), sha256: bundleSha256 } },
+      resources: {},
+    },
+  };
+  await database.transaction((tx) => startRun(tx, run, now));
+  throw beingChecked();
+}
+
+function beingChecked(): ApiError {
+  return new ApiError(503, 'challenge_being_checked', 'the challenge is being checked; try again in a few minutes');
+}
+
+/** What the check made of the challenge, as inputs of `verify`. */
+export async function checkedInputs(
+  tx: Executor,
+  challengeId: string,
+  verifierId: string,
+  manifest: Manifest,
+): Promise<CheckedInputs> {
+  const entry = manifest.entrypoints[CHECK_CHALLENGE];
+  if (!entry) return {};
+  // The first that passed: later ones change nothing.
+  const run = (await checksOf(challengeId, verifierId, tx)).filter(passed).at(-1);
+  if (!run) throw new ApiError(422, 'invalid_job', 'the verifier has not checked this challenge');
+  const reports = await reportsOf(tx, run.id);
+  return Object.fromEntries(
+    Object.entries(entry.results).map(([name, ref]) => {
+      const [step, output] = ref.split('.');
+      const made = reports.find((r) => r.step === step)?.outputs.find((o) => o.name === output);
+      if (!made) throw new Error(`run ${run.id} passed without ${ref}`);
+      return [name, { key: evidenceKey(run.id, ref, made.sha256), sha256: made.sha256 }];
+    }),
+  );
+}
+
+function prefix(challengeId: string, verifierId: string): string {
+  return `challenge:${challengeId}:${verifierId}:`;
+}
+
+/** The newest first. */
+async function checksOf(challengeId: string, verifierId: string, tx: Executor): Promise<Run[]> {
+  return tx
+    .select()
+    .from(runs)
+    .where(like(runs.subject, `${prefix(challengeId, verifierId)}%`))
+    .orderBy(desc(runs.createdAt));
+}
+
+function passed(run: Run): boolean {
+  return run.result?.outcome === 'ran' && run.result.verdict === 'passed';
+}
