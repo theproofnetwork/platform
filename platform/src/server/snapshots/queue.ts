@@ -1,5 +1,6 @@
 import { getDb } from '@/db';
 import { askForFetch } from '../compute/fetches';
+import { wakeMachines } from '../compute/wake';
 import type { Db } from '../ledger';
 import { SnapshotError } from './errors';
 import type { Snapshotter } from './index';
@@ -37,6 +38,7 @@ export function queueSnapshotter(
           const { sha256, bundleSha256, keptFile } = asked.result;
           return { snapshot: { commit: ref.commit, sha256, bundleSha256 }, keptFile };
         }
+        if (waited === 0) wakeMachines();
         if (waited >= waitMs) {
           throw new SnapshotError('snapshots_busy', 'the repository is still being copied; try again in a minute');
         }

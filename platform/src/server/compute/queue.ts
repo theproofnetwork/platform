@@ -19,7 +19,7 @@ import { AGAIN, atLeast, fetchGroup, type Resources, type StepReport } from '@/l
 import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
-import { archiveKey, groupKey, growArchive, isShared, keepResults, resultsOf } from './archive';
+import { archiveKey, archiveOf, groupKey, growArchive, isShared, keepResults, resultsOf } from './archive';
 import { copyAgain, digestOf } from './images';
 import { isolated } from './isolated';
 import { askAll, settled } from './sources';
@@ -254,6 +254,16 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
     await advance(tx, run, [...earlier, ...made], now);
     return 'next' as const;
   }
+  const whole = await wholeArchive(tx, run, job, earlier, now);
+  if (whole) {
+    await tx.update(jobs).set({ status: 'done', endedAt: now }).where(eq(jobs.id, job.id));
+    await tx
+      .update(steps)
+      .set({ report: whole })
+      .where(and(eq(steps.runId, run.id), eq(steps.name, whole.step)));
+    await advance(tx, run, [...earlier, whole], now);
+    return 'next' as const;
+  }
   const slice = await charge(tx, job.accountId, priceOf(SLICE_MS, job.pricePerHourMicro), job.id, now);
   if (!slice) {
     await finish(tx, run, { outcome: 'quota_exhausted' }, now);
@@ -279,6 +289,27 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
     .where(eq(jobs.id, job.id))
     .returning();
   return { job: { ...leased, paidUntil }, run, reports: earlier };
+}
+
+/** What a node would report of a job whose archive has all that is wanted: nothing is left to run. */
+async function wholeArchive(
+  tx: Tx,
+  run: Run,
+  job: Job,
+  earlier: StoredReport[],
+  now: Date,
+): Promise<StoredReport | null> {
+  if (!job.archiveKey) return null;
+  const own = planOf(run, earlier).steps.filter((s) => s.group === job.group);
+  const [step] = own;
+  const wants = step?.item?.wants ?? [];
+  if (own.length !== 1 || wants.length === 0) return null;
+  const archive = await archiveOf(tx, job.archiveKey);
+  const has = new Set(archive?.has);
+  if (!archive || !wants.every((w) => has.has(w))) return null;
+  await tx.update(archives).set({ usedAt: now }).where(eq(archives.key, archive.key));
+  const output = { name: step.outputs[0].name, sha256: archive.sha256, bytes: Number(archive.bytes), has: [] };
+  return { step: step.name, end: { kind: 'exited', code: 0 }, outputs: [output] };
 }
 
 /**

@@ -8,6 +8,7 @@ import { snapshotKey } from '../snapshots/key';
 import { evidenceKey } from './evidence';
 import { reportsOf, startRun } from './queue';
 import { requireQuota, reserveSlice } from './quota';
+import { wakeMachines } from './wake';
 
 /**
  * A verifier with the entry point `check_challenge` looks at a challenge once,
@@ -64,6 +65,7 @@ export async function requireChecked(
     await reserveSlice(tx, accountId, manifest, CHECK_CHALLENGE, now);
     await startRun(tx, run, now);
   });
+  wakeMachines();
   throw beingChecked();
 }
 

@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from '@/db/schema';
@@ -10,7 +11,7 @@ import type { Db } from '@/server/ledger';
 import { handle } from './app';
 import { ec2 } from './aws';
 import { presign, type StoreCredentials } from './presign';
-import { bootScript, scale } from './scaler';
+import { bootScript, scale, wake, type ScalerOptions } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
 interface Env {
@@ -58,11 +59,13 @@ function machines(value: string | undefined, standard: number): number {
   return Number.isInteger(n) && n >= 0 ? Math.min(n, 10) : standard;
 }
 
-async function scaleNodes(env: Env, db: Db): Promise<void> {
+/** The scaler's settings, or null where there are no machines to start. */
+function scaler(env: Env, db: Db): ScalerOptions | null {
   const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_SUBNET_ID, AWS_SECURITY_GROUP_ID } = env;
   const { AWS_IMAGE_ID, ENVIRONMENT, WORKER_URL, NODE_BUNDLE } = env;
-  if (!AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY || !AWS_REGION || !AWS_SUBNET_ID || !AWS_SECURITY_GROUP_ID) return;
-  if (!AWS_IMAGE_ID || !ENVIRONMENT || !WORKER_URL || !NODE_BUNDLE) return;
+  if (!AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY || !AWS_REGION || !AWS_SUBNET_ID || !AWS_SECURITY_GROUP_ID)
+    return null;
+  if (!AWS_IMAGE_ID || !ENVIRONMENT || !WORKER_URL || !NODE_BUNDLE) return null;
   const [key, bundleSha256] = NODE_BUNDLE.split('@');
   const provider = ec2({
     region: AWS_REGION,
@@ -89,7 +92,7 @@ async function scaleNodes(env: Env, db: Db): Promise<void> {
       pool,
       token,
     );
-  const done = await scale({
+  return {
     db,
     provider,
     pools: [
@@ -97,9 +100,28 @@ async function scaleNodes(env: Env, db: Db): Promise<void> {
       { pool: 'fetch', max: machines(env.MAX_FETCH_NODES, 1), ...MACHINE },
     ],
     userData,
-  });
+  };
+}
+
+async function scaleNodes(env: Env, db: Db): Promise<void> {
+  const options = scaler(env, db);
+  if (!options) return;
+  const done = await scale(options);
   if (done.started.length + done.removed.length > 0)
     console.info(JSON.stringify({ level: 'info', msg: 'nodes', ...done }));
+}
+
+async function wakeNodes(env: Env, db: Db): Promise<void> {
+  const options = scaler(env, db);
+  const started = options ? await wake(options) : [];
+  if (started.length > 0) console.info(JSON.stringify({ level: 'info', msg: 'woken', started }));
+}
+
+/** For the web Worker only: named entry points have no address. Something waits for a machine. */
+export class Machines extends WorkerEntrypoint<Env> {
+  async wake(): Promise<void> {
+    await withDb(this.env, this.ctx, (db) => isolated('wake', () => wakeNodes(this.env, db)));
+  }
 }
 
 function storeOf(env: Env): StoreCredentials {
@@ -138,6 +160,8 @@ const worker = {
           // Best effort: the web Worker looks every minute anyway.
           if (env.WEB) ctx.waitUntil(env.WEB.arrived().catch((e) => console.error('the web app was not told', e)));
         },
+        // On a connection of its own: this request's ends with it.
+        queued: () => ctx.waitUntil(withDb(env, ctx, (own) => isolated('wake', () => wakeNodes(env, own)))),
       }),
     );
   },

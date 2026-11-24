@@ -2,6 +2,7 @@ import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import handler from 'vinext/server/fetch-handler';
 import { createDb, createPool } from '@/db';
 import { isolated } from '@/server/compute/isolated';
+import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { finishSnapshots } from '@/server/submissions';
@@ -15,6 +16,15 @@ const DAILY = '17 3 * * *';
 function connectDatabase(): void {
   const { DB } = env as { DB?: { connectionString: string } };
   if (DB) process.env.DATABASE_URL = DB.connectionString;
+  const { VERIFY } = env as { VERIFY?: { wake(): Promise<void> } };
+  setWaker(VERIFY ? () => VERIFY.wake() : null);
+}
+
+async function startWhatWasCopied(db: ReturnType<typeof createDb>): Promise<void> {
+  const started = await isolated('snapshots', () => finishSnapshots(db, new Date(), operators()));
+  // Here nothing may outlast the call, so it isn't left to the background.
+  const { VERIFY } = env as { VERIFY?: { wake(): Promise<void> } };
+  if (started && VERIFY) await isolated('wake', () => VERIFY.wake());
 }
 
 function operators(): OperatorAlarms {
@@ -43,7 +53,7 @@ const worker = {
         return;
       }
       await isolated('outbox', () => processOutbox(db, operators()));
-      await isolated('snapshots', () => finishSnapshots(db, new Date(), operators()));
+      await startWhatWasCopied(db);
       await isolated('due markets', () => settleDue(null, db));
     } finally {
       await pool.end();
@@ -60,7 +70,10 @@ export class Verdicts extends WorkerEntrypoint {
     connectDatabase();
     const pool = createPool();
     try {
-      await processOutbox(createDb(pool), operators());
+      const db = createDb(pool);
+      await isolated('outbox', () => processOutbox(db, operators()));
+      // A copy may have arrived, too.
+      await startWhatWasCopied(db);
     } finally {
       await pool.end();
     }
