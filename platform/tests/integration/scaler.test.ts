@@ -9,7 +9,7 @@ import { processOutbox } from '@/server/compute/outbox';
 import { startRun } from '@/server/compute/queue';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { ec2, sign, type Machine, type Provider } from '@/verify-worker/aws';
-import { bootScript, scale, type PoolConfig } from '@/verify-worker/scaler';
+import { bootScript, scale, wake, type PoolConfig } from '@/verify-worker/scaler';
 import { closePool, db, resetDatabase } from './helpers';
 
 const T0 = new Date(Date.UTC(2026, 10, 24, 12));
@@ -96,6 +96,20 @@ describe('scaling', () => {
     const rows = await db.select().from(nodes);
     expect(rows.map((n) => n.pool)).toEqual(['compute', 'compute']);
     expect(rows.every((n) => n.instanceId && n.expiresAt > at(60))).toBe(true);
+  });
+
+  it('starts machines at once when it is woken, and the same ones only once', async () => {
+    await addWork();
+    const options = {
+      db,
+      provider: cloud,
+      pools,
+      userData: (pool: string, token: string) => `${pool} ${token}`,
+      now: at(0),
+    };
+    const woken = await Promise.all([wake(options), wake(options), wake(options)]);
+    expect(woken.flat()).toHaveLength(1);
+    expect((await tick(1)).started).toHaveLength(0);
   });
 
   it('starts fetch machines for fetches only', async () => {

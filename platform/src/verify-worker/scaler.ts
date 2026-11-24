@@ -60,9 +60,7 @@ export async function scale(options: ScalerOptions): Promise<Scaled> {
   const machines = await options.provider.list();
   const removed = await reconcile(options, machines, now);
   await warnOfSpend(options.db, options.platformCapMicro ?? PLATFORM_CAP_MICRO, now);
-  const started: string[] = [];
-  for (const pool of options.pools) started.push(...(await grow(options, pool, now)));
-  return { started, removed };
+  return { started: await wake({ ...options, now }), removed };
 }
 
 /** Tells operators once a month that half of the cap is spent. */
@@ -77,6 +75,14 @@ async function warnOfSpend(db: Db, cap: bigint, now: Date): Promise<void> {
       .returning();
     if (told) await tx.insert(outbox).values({ kind: 'spend.half', createdAt: now });
   });
+}
+
+/** Starts machines for what waits now, between two looks at everything. */
+export async function wake(options: ScalerOptions): Promise<string[]> {
+  const now = options.now ?? new Date();
+  const started: string[] = [];
+  for (const pool of options.pools) started.push(...(await grow(options, pool, now)));
+  return started;
 }
 
 /** Books costs, and ends machines that are gone, broken, too old or not ours to keep. */

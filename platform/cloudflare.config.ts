@@ -22,6 +22,8 @@ export default defineConfig({
       // Repositories are copied by fetch nodes.
       SNAPSHOT_STORE: bindings.text('queue'),
       BETTER_AUTH_SECRET: bindings.secret(),
+      // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.
+      VERIFY: bindings.worker({ worker: 'proofexchange-verify-dev', exportName: 'Machines' }),
       // proofexchange-dev-app: the role `app` on pg-dev, through the tunnel pg-dev.
       DB: bindings.hyperdrive({ id: '41c2b9acf55a4a2aaf0d746153a56e6d' }),
     },

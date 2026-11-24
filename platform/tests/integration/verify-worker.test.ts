@@ -8,6 +8,8 @@ import { Lease, Manifest, type StepReport } from '@/lib/contract';
 import { LEAN } from '@/lib/contract/parameters';
 import { processOutbox } from '@/server/compute/outbox';
 import { expire, MAX_RETRIES } from '@/server/compute/queue';
+import { setWaker } from '@/server/compute/wake';
+import { queueSnapshotter } from '@/server/snapshots/queue';
 import { createMarket } from '@/server/engine';
 import { createSubmission, finishSnapshots } from '@/server/submissions';
 import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
@@ -560,6 +562,30 @@ describe('what ended', () => {
     const second = await leased();
     await post(`/v1/jobs/${second.jobId}/report`, second.token, { leaseNo: 1, report: report('accept') });
     expect(arrived).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what waits for a machine', () => {
+  it('is told when a job is reported, when a submission comes, and when its copy does', async () => {
+    const queued = vi.fn();
+    deps.queued = queued;
+    const wake = vi.fn(async () => {});
+    setWaker(wake);
+    try {
+      await submit();
+      expect(wake).toHaveBeenCalled();
+      const l = await leased();
+      expect(queued).not.toHaveBeenCalled();
+      await post(`/v1/jobs/${l.jobId}/report`, l.token, { leaseNo: 1, report: report('accept') });
+      expect(queued).toHaveBeenCalledTimes(1);
+      wake.mockClear();
+      const copied = queueSnapshotter({ waitMs: 0, db: () => db });
+      const ref = { repoUrl: 'https://github.com/example/new', commit: '7'.repeat(40) };
+      await expect(copied.take(ref, undefined, proverId)).rejects.toMatchObject({ code: 'snapshots_busy' });
+      expect(wake).toHaveBeenCalledTimes(1);
+    } finally {
+      setWaker(null);
+    }
   });
 });
 

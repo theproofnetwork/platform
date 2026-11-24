@@ -66,6 +66,8 @@ export interface Deps {
   now?: () => Date;
   /** Something ended that the web app acts on. */
   arrived?: () => void;
+  /** Jobs may have been queued that no running machine takes. */
+  queued?: () => void;
   /** To the store. */
   send?: typeof fetch;
 }
@@ -278,6 +280,9 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
   }
   if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
   await settleFetches(deps.db, now);
+  // Of a run, the next jobs; of a submission, what the web app does next.
+  deps.queued?.();
+  if (action === 'report') deps.arrived?.();
   return json({});
 }
 
@@ -403,6 +408,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     await settleFetches(deps.db, now);
+    deps.queued?.();
     await tellOfNews(deps);
     return json({});
   }

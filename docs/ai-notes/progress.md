@@ -59,7 +59,8 @@ Our part is the runner and the Lean verifier; the platform team builds the web a
   - Verdicts reach the web app at once through a service binding (`Verdicts`). Compute nodes wait 5 minutes idle, fetch nodes 3.
   - Dev's verification Worker is behind Cloudflare Access, managed by OpenTofu.
   - Steps are reused, and builds saved before the quota is used up (`compute/archive.ts`, `executor/src/job.rs`, `verifiers/lean-v2/px.py`).
-  - Open: full Mathlib on AWS (`scripts/seed-archives.ts`, #14), pausing and voiding markets (#16), comment height (frontend), production.
+  - Full Mathlib runs on AWS with seeded archives (#14). Nodes keep unpacked archives (`executor/src/cache.rs`): a warm `import Mathlib` submission took 140 s instead of 350 s. Archives that are whole need no node, and machines start when something waits (`compute/wake.ts`). Follow-ups: #17, #19, #20, #21.
+  - Open: pausing and voiding markets (#16), comment height (frontend), production.
 - **F-003 AWS adapter** (`runner/src/adapters/aws.rs`, `aws_sdk.rs`, `ssh.rs`): works live in `eu-north-1`.
   - The live test is `SMOKE_SMALL=1 cargo run --example aws_smoke`: boot, firewall phases, SSH, image pull, `prepare` and teardown, about 80 s, 1 cent, nothing left over.
   - The account is on AWS's free plan, so the machine is `m7i-flex.large` for now (`RUNNER_AWS_INSTANCE=free-plan`; `standard` is F-003's 4 vCPU, 16 GB machine). `/v1/limits` reports the machine in use.

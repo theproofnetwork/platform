@@ -231,11 +231,20 @@ describe('an archive', () => {
     await tell(judge, { verdict: { status: 'accept', reason: 'ok', message: '' } });
     expect(await result(run.id)).toMatchObject({ verdict: 'passed' });
 
-    await upToArchives(items);
+    // No node is asked then, and nobody pays for it.
+    now = new Date(now.getTime() + 1000);
+    const again = await upToArchives(items);
     const same = (await lease())!;
-    expect(same.steps[0].archive).toMatchObject({ sha256: sha('7'), complete: true });
-    await tell(same, { outputs: [out('lib', '7', { has: [] })] });
-    await tell((await lease())!, { verdict: { status: 'accept', reason: 'ok', message: '' } });
+    expect(same.steps[0].name).toBe('judge');
+    const reused = same.inputs['dep-0.lib'];
+    expect('url' in reused && new URL(reused.url).pathname).toBe(path);
+    const [dep] = await db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.runId, again.id), eq(jobs.group, 'c-0')));
+    expect(dep).toMatchObject({ status: 'done', nodeId: null, chargedFreeMicro: 0n });
+    await tell(same, { verdict: { status: 'accept', reason: 'ok', message: '' } });
+    expect(await result(again.id)).toMatchObject({ verdict: 'passed' });
     now = new Date(now.getTime() + 1000);
 
     await upToArchives([{ source: 0, wants: ['m.olean', 'n.olean'] }]);
@@ -368,8 +377,8 @@ describe('what an earlier run made', () => {
     await tell((await lease())!, accept);
     expect(await result(first.id)).toMatchObject({ verdict: 'passed' });
     await askedAgain();
-    // The plan is known. The step with an archive, and the check, are always leased.
-    expect((await lease())!.steps[0]).toMatchObject({ name: 'dep-0', archive: { complete: true } });
+    // The plan is known, and the archive is whole. The check is always leased.
+    expect((await lease())!.steps[0].name).toBe('judge');
   });
 
   it('isn’t taken for a run that is about something else', async () => {

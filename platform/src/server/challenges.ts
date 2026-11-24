@@ -9,6 +9,7 @@ import { checkValues, parametersOf, valueOf } from '@/lib/contract/parameters';
 import { slugify } from '@/lib/slug';
 import { modulePath } from '@/lib/statement';
 import { imagesOf, imagesState, refusedImage, wantImages } from './compute/images';
+import { wakeMachines } from './compute/wake';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db } from './ledger';
@@ -173,7 +174,10 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
         .returning();
       return row;
     });
-    if (input.manifest) await wantImages(database, imagesOf(input.manifest));
+    if (input.manifest) {
+      await wantImages(database, imagesOf(input.manifest));
+      wakeMachines();
+    }
     events.log('verifier.created', { accountId: input.createdBy });
     return verifier;
   } catch (err) {

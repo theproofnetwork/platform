@@ -7,6 +7,7 @@ import { canonical, SubmissionLocator } from '@/lib/locators';
 import { ApiError } from './api/errors';
 import { requireQuota } from './compute/quota';
 import { runSubmission } from './compute/submission';
+import { wakeMachines } from './compute/wake';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db } from './ledger';
@@ -159,7 +160,7 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
     throw err;
   }
   const { sha256, bundleSha256 } = taken.snapshot;
-  return database.transaction(async (tx) => {
+  const started = await database.transaction(async (tx) => {
     const [pair] = await tx
       .select({ challenge: challenges, verifier: verifiers })
       .from(challenges)
@@ -184,6 +185,8 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
     if (verifier.manifest) await runSubmission(tx, row, challenge, verifier.manifest);
     return row;
   });
+  wakeMachines();
+  return started;
 }
 
 /** Submissions of an account whose repositories are being copied. */

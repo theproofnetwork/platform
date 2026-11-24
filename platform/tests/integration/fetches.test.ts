@@ -1,6 +1,6 @@
 /** Fetch nodes: copying repositories into the snapshot store, against a real Postgres. */
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetches, nodes } from '@/db/verify-schema';
 import { FetchLease } from '@/lib/contract';
 import { askForFetch, expireFetches, FETCH_LEASE_MS } from '@/server/compute/fetches';
@@ -199,6 +199,14 @@ describe('the queue as a snapshotter', () => {
     expect((await ask({ repoUrl: 'https://github.com/x/9' }, '', account)).state).toBe('too_many');
     expect((await ask({ repoUrl: 'https://github.com/x/9' }, '', null)).state).toBe('waiting');
   });
+});
+
+it('a copy that came is told to both sides at once', async () => {
+  const [arrived, queued] = [vi.fn(), vi.fn()];
+  Object.assign(deps, { arrived, queued });
+  await ask();
+  await report(await leased(), fetched);
+  expect([arrived.mock.calls.length, queued.mock.calls.length]).toEqual([1, 1]);
 });
 
 describe('the order of fetches', () => {
