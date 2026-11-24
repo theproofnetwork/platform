@@ -152,7 +152,16 @@ export const VerifierDetail = Verifier.extend({
 export const VerifierList = z.object({ items: z.array(VerifierDetail) }).meta({ id: 'VerifierList' });
 
 export const BlockVerifierRequest = z
-  .object({ reason: z.string().trim().min(1).max(1000).nullable().meta({ description: 'null allows it again.' }) })
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .regex(/^[^\u0000]*$/)
+      .nullable()
+      .meta({ description: 'null allows it again.' }),
+  })
   .meta({ id: 'BlockVerifierRequest' });
 
 export const CreateVerifierRequest = z
@@ -326,10 +335,10 @@ export const TapeQuery = z.object({
 // ---------------------------------------------------------------------------
 
 export const SubmissionStatus = z
-  .enum(['queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
+  .enum(['snapshotting', 'queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
   .meta({
     description:
-      '`queued`: waiting for the runner (also between a first pass and its confirming second run, and before a retry). `verifying`: a run is at the runner. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (timeout, out of memory, the two runs disagreed, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
+      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: waiting for the runner (also between a first pass and its confirming second run, and before a retry). `verifying`: a run is at the runner. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (timeout, out of memory, the two runs disagreed, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
   });
 
 export const SubmitRequest = z

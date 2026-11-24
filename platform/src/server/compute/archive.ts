@@ -4,6 +4,7 @@ import { archives, staleObjects, type Run } from '@/db/verify-schema';
 import type { StepReport } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
 import type { Db, Executor, Tx } from '../ledger';
+import { isolated } from './isolated';
 
 /**
  * Archives: outputs that are kept between runs and only grow. An archive
@@ -162,8 +163,11 @@ export async function cleanArchives(
   });
   const due = await database.select().from(staleObjects).where(lte(staleObjects.deleteAfter, now)).limit(20);
   for (const { key } of due) {
-    await remove(key);
-    await database.delete(staleObjects).where(eq(staleObjects.key, key));
+    // One that can't be deleted holds up no other.
+    await isolated(key, async () => {
+      await remove(key);
+      await database.delete(staleObjects).where(eq(staleObjects.key, key));
+    });
   }
   return due.length;
 }

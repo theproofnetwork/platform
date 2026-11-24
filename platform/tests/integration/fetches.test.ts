@@ -15,11 +15,14 @@ let now: Date;
 let deps: Deps;
 let token: string;
 
+/** The store has everything, ten bytes each. */
+const stored = (async () => new Response(null, { headers: { 'content-length': '10' } })) as unknown as typeof fetch;
+
 beforeEach(async () => {
   await resetDatabase();
   now = new Date();
   const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'SK' };
-  deps = { db, secret: 's'.repeat(40), store, now: () => now };
+  deps = { db, secret: 's'.repeat(40), store, now: () => now, send: stored };
   token = await registerNode(db, 'fetch-1', new Date(now.getTime() + 1e7), capacity, 'fetch');
 });
 afterAll(closePool);

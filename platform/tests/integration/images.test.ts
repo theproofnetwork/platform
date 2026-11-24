@@ -33,11 +33,14 @@ let now: Date;
 let deps: Deps;
 let token: string;
 
+/** The store has everything, ten bytes each. */
+const stored = (async () => new Response(null, { headers: { 'content-length': '10' } })) as unknown as typeof fetch;
+
 beforeEach(async () => {
   await resetDatabase();
   now = new Date();
   const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'SK' };
-  deps = { db, secret: 's'.repeat(40), store, now: () => now };
+  deps = { db, secret: 's'.repeat(40), store, now: () => now, send: stored };
   token = await registerNode(
     db,
     'f',
@@ -76,7 +79,7 @@ describe('copying images', () => {
     const first = await lease();
     const file = { sha256: sha('7'), bytes: 10 };
     const { url } = await (await post(`/v1/images/${digest(first)}/upload`, first.token, { leaseNo: 1, file })).json();
-    expect(new URL(url).pathname).toBe(`/b/images/${digest(first)}/${sha('7')}.tar.zst`);
+    expect(new URL(url).pathname).toBe(`/b/images/${digest(first)}/${sha('7')}.tar`);
     expect(await tell(first, copied('7'))).toBe(200);
     expect((await imagesState(db, manifest)).state).toBe('preparing');
     await tell(await lease(), copied('8'));
@@ -94,6 +97,14 @@ describe('copying images', () => {
     const job = Lease.parse(await (await post('/v1/lease', compute)).json());
     expect(Object.keys(job.images).sort()).toEqual([sha('a'), sha('b')]);
     expect(job.images[digest(first)]).toMatchObject({ sha256: sha('7') });
+  });
+
+  it('is believed only when it is in the store', async () => {
+    await want(image('a'));
+    const l = await lease();
+    expect(await tell(l, { ...copied('7'), bytes: 11 })).toBe(400);
+    expect((await db.select().from(images))[0].status).toBe('leased');
+    expect(await tell(l, copied('7'))).toBe(200);
   });
 
   it('is for fetch nodes, and for the lease’s own image', async () => {
@@ -159,6 +170,33 @@ describe('a verifier', () => {
     expect((await api('GET', `/verifiers/${made.body.slug}`)).body.state).toBe('ready');
     const challenge = await api('GET', '/markets');
     expect(challenge.body.items).toEqual([]);
+  });
+
+  it('from before there were copies gets them when a market wants it', async () => {
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    const made = await api('POST', '/verifiers', { token: admin.token, body: body() });
+    await db.delete(images);
+    expect((await market(admin.token, made.body.slug)).body.error.code).toBe('verifier_not_ready');
+    await copyAll();
+    expect((await api('GET', `/verifiers/${made.body.slug}`)).body.state).toBe('ready');
+  });
+
+  it('that is too large, or already there, asks for nothing', async () => {
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    const huge = raw();
+    huge.entrypoints.verify.steps[0].command = Array.from({ length: 50 }, () => 'x'.repeat(1000));
+    const many = { ...huge, entrypoints: { ...huge.entrypoints } } as Record<string, unknown>;
+    (many.entrypoints as Record<string, unknown>).other = {
+      inputs: ['submission'],
+      steps: Array.from({ length: 5 }, (_, i) => ({ ...huge.entrypoints.verify.steps[0], name: `s${i}` })),
+    };
+    const post_ = (manifest: unknown) => api('POST', '/verifiers', { token: admin.token, body: body({ manifest }) });
+    expect((await post_(many)).status).toBe(400);
+    expect(await db.select().from(images)).toEqual([]);
+    expect((await post_(raw())).status).toBe(201);
+    await tell(await lease(), { kind: 'refused', error: 'image_not_found' });
+    expect((await post_(raw())).status).toBe(409);
+    expect(await db.select().from(images).where(eq(images.status, 'failed'))).toHaveLength(1);
   });
 
   it('whose image can’t be copied takes none, and says why', async () => {

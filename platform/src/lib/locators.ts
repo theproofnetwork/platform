@@ -48,6 +48,13 @@ const Sha256 = z.string().regex(SHA256_HEX, 'a sha256 hex digest');
 export const GitRef = z.object({ repoUrl: RepoUrl, commit: CommitId }).strict().meta({ id: 'GitRef' });
 export type GitRef = z.infer<typeof GitRef>;
 
+/** One spelling of a GitHub repository: its names don't tell cases apart, and `.git` is the same repository. */
+export function canonical(git: GitRef): GitRef {
+  const m = /^https:\/\/github\.com(?::443)?\/([^/]+)\/([^/]+?)(?:\.git)?$/i.exec(git.repoUrl);
+  if (!m) return git;
+  return { ...git, repoUrl: `https://github.com/${m[1].toLowerCase()}/${m[2].toLowerCase()}` };
+}
+
 /** A verifier's repository at a commit, with the sha256 over its content (the runner's `GitCommit`). */
 export const GitCommit = z
   .object({

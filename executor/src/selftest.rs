@@ -90,7 +90,7 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
             rootfs: rootfs.clone(),
             command: vec!["/self".into(), CHILD.into(), what.into()],
             inputs: vec![("job.x".into(), input.clone()), ("job.tree".into(), tree.clone())],
-            out: out.clone(),
+            out: held.path.clone(),
             log: dir.join(format!("{what}.log")),
             max_log_bytes: 10_000,
             limits: Limits {

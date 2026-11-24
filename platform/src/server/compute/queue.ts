@@ -20,7 +20,7 @@ import type { Db, Executor, Tx } from '../ledger';
 import { archiveKey, growArchive } from './archive';
 import { isolated } from './isolated';
 import { askAll, settled } from './sources';
-import { charge, priceOf, refund } from './wallet';
+import { charge, lockWallet, priceOf, refund } from './wallet';
 
 /**
  * The compute queue. A run is one use of a verifier's entry point. Its steps
@@ -44,6 +44,10 @@ export const SLICE_MS = 120_000;
 export const MAX_RETRIES = 3;
 /** Jobs of an account per day whose first failure is refunded in full. */
 export const FREE_FAILURES_PER_DAY = 5;
+/** And how much of it. A build that saves its progress loses no more. */
+export const FREE_FAILURE_MS = 20 * 60_000;
+/** How often a job may stop half way and go on. */
+const MAX_HALVES = 100;
 /** The platform's cap on real cloud spending per month. */
 export const PLATFORM_CAP_MICRO = 80_000_000n;
 /** Fetching is free, so it has its own part of it. */
@@ -318,7 +322,7 @@ export async function report(
     }
     await giveBack(tx, job, unusedWorth(job, now), now);
     const half = reports.find((r) => r.end.kind === 'exited' && r.end.code === AGAIN)?.outputs.find((o) => o.has);
-    if (half && job.archiveKey && half.sha256 !== job.archiveFrom) {
+    if (half && job.archiveKey && half.sha256 !== job.archiveFrom && job.leaseNo <= MAX_HALVES) {
       await growArchive(tx, job.archiveKey, job.archiveFrom, half, now);
       await tx
         .update(jobs)
@@ -526,13 +530,17 @@ async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<vo
  * first time is free, and only for a few jobs of an account per day.
  */
 async function ourFailure(tx: Tx, run: Run, job: Job, now: Date): Promise<void> {
+  // One failure of an account at a time, or many at once would each count none of the others.
+  await lockWallet(tx, job.accountId, now);
   const since = new Date(now.getTime() - 86_400_000);
   const [recent] = await tx
     .select({ n: count() })
     .from(jobs)
     .where(and(eq(jobs.accountId, job.accountId), gt(jobs.failures, 0), gt(jobs.startedAt, since)));
   const free = job.failures === 0 && recent.n < FREE_FAILURES_PER_DAY;
-  await giveBack(tx, job, free ? chargedSum(job) : unusedWorth(job, now), now);
+  const most = priceOf(FREE_FAILURE_MS, job.pricePerHourMicro) + unusedWorth(job, now);
+  const all = chargedSum(job);
+  await giveBack(tx, job, free ? (all < most ? all : most) : unusedWorth(job, now), now);
   await retry(tx, run, job, now);
 }
 

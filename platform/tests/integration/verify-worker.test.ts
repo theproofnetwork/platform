@@ -1,7 +1,7 @@
 /** The verification Worker's routes, and from a submission to a resolved market, against a real Postgres. */
 import { createHash, randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
 import { Lease, Manifest, type StepReport } from '@/lib/contract';
@@ -9,7 +9,9 @@ import { LEAN } from '@/lib/contract/parameters';
 import { processOutbox } from '@/server/compute/outbox';
 import { expire, MAX_RETRIES } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
-import { createSubmission } from '@/server/submissions';
+import { createSubmission, finishSnapshots } from '@/server/submissions';
+import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
+import { settleDue } from '@/server/verification/outcome';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { Verification } from '@/server/verification/service';
 import { findEvidence } from '@/server/views';
@@ -409,6 +411,96 @@ describe('from submission to outcome', () => {
     const old = new Verification({ db, runner, budget: {} as never, alarms });
     expect(await old.dispatch()).toBe(0);
     expect(runner.limits).not.toHaveBeenCalled();
+  });
+});
+
+describe('a submission of somebody else’s repository', () => {
+  const by = (accountId: string) =>
+    createSubmission({
+      marketId,
+      accountId,
+      locator: {
+        git: { repoUrl: 'https://github.com/example/solution', commit: '1'.repeat(40) },
+        params: { module: 'S' },
+      },
+    });
+
+  it('doesn’t stand in for theirs until it has a verdict', async () => {
+    const other = (await makeTrader('other')).id;
+    const first = await by(other);
+    const mine = await by(proverId);
+    expect(mine.created).toBe(true);
+    expect((await by(proverId)).submission.id).toBe(mine.submission.id);
+    // The other one can't pay: that is the other one's verdict only.
+    await db.update(submissions).set({ status: 'couldnt_finish' }).where(eq(submissions.id, first.submission.id));
+    await db.update(markets).set({ dueAt: new Date(Date.now() - 1) });
+    expect(await settleDue(null, db)).toEqual([]);
+    await db.update(submissions).set({ status: 'passed' }).where(eq(submissions.id, mine.submission.id));
+    expect((await by(other)).submission.id).toBe(mine.submission.id);
+  });
+
+  it('is one, however the repository is spelled', async () => {
+    const spelled = (repoUrl: string) =>
+      createSubmission({
+        marketId,
+        accountId: proverId,
+        locator: { git: { repoUrl, commit: '1'.repeat(40) }, params: { module: 'S' } },
+      });
+    const { submission: one } = await spelled('https://github.com/Example/Solution');
+    for (const url of ['https://github.com/example/solution.git', 'https://github.com:443/example/SOLUTION']) {
+      expect((await spelled(url)).submission.id).toBe(one.id);
+    }
+  });
+});
+
+describe('a submission whose copy takes long', () => {
+  afterEach(() => setSnapshotter(fakeSnapshotter()));
+  const busy = {
+    take: async () => {
+      throw new SnapshotError('snapshots_busy', 'wait');
+    },
+  };
+
+  it('counts from when it was made, and holds the market', async () => {
+    setSnapshotter(busy);
+    const { submission: waiting } = await submit();
+    expect(waiting.status).toBe('snapshotting');
+    expect(await db.select().from(runs)).toEqual([]);
+    await db.update(markets).set({ dueAt: new Date(Date.now() - 1) });
+    expect(await settleDue(null, db)).toEqual([]);
+    expect(await finishSnapshots(db)).toBe(0);
+    setSnapshotter(fakeSnapshotter());
+    expect(await finishSnapshots(db)).toBe(1);
+    expect((await submission()).status).toBe('queued');
+    expect(await db.select().from(runs)).toHaveLength(1);
+    expect(await finishSnapshots(db)).toBe(0);
+  });
+
+  it('ends when the copy is refused, or never comes', async () => {
+    setSnapshotter(busy);
+    await submit(1);
+    setSnapshotter({
+      take: async () => {
+        throw new SnapshotError('commit_not_found', 'no such commit');
+      },
+    });
+    expect(await finishSnapshots(db)).toBe(1);
+    expect(await submission()).toMatchObject({ status: 'couldnt_finish', reason: 'commit_not_found' });
+    // Refused at once, it was never a submission.
+    await expect(submit(2)).rejects.toMatchObject({ code: 'commit_not_found' });
+    setSnapshotter(busy);
+    await submit(3);
+    expect(await finishSnapshots(db, new Date(Date.now() + 31 * 60_000))).toBe(1);
+    expect(await db.select().from(submissions)).toHaveLength(2);
+  });
+});
+
+describe('quota', () => {
+  it('is promised once: what waits already counts', async () => {
+    await db.insert(wallets).values({ accountId: proverId, freeMicro: 8_000n, freeAt: new Date(Date.now() + 1e6) });
+    await submit(1);
+    await expect(submit(2)).rejects.toMatchObject({ status: 402, code: 'quota_exhausted' });
+    expect(await db.select().from(submissions)).toHaveLength(1);
   });
 });
 

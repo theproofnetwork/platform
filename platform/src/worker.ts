@@ -4,6 +4,7 @@ import { createDb, createPool } from '@/db';
 import { isolated } from '@/server/compute/isolated';
 import { processOutbox } from '@/server/compute/outbox';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
+import { finishSnapshots } from '@/server/submissions';
 import { OperatorAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
 
@@ -42,6 +43,7 @@ const worker = {
         return;
       }
       await isolated('outbox', () => processOutbox(db, operators()));
+      await isolated('snapshots', () => finishSnapshots(db));
       await isolated('due markets', () => settleDue(null, db));
     } finally {
       await pool.end();

@@ -287,6 +287,7 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
     const parsed = FetchReport.safeParse(body?.report);
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
     result = parsed.data;
+    if (result.kind === 'fetched') await requireStored(deps, snapshotKey(result.bundleSha256), result.bytes, now);
   }
   if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
   await settleFetches(deps.db, now);
@@ -333,9 +334,17 @@ async function onImage(req: Request, deps: Deps, digest: string, action: string)
     const parsed = ImageReport.safeParse(body?.report);
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
     result = parsed.data;
+    if (result.kind === 'copied') await requireStored(deps, imageKey(digest, result.sha256), result.bytes, now);
   }
   if (!(await endImage(deps.db, digest, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
   return json({});
+}
+
+/** What a node says it stored, and others rely on for good, must be there. */
+async function requireStored(deps: Deps, key: string, bytes: number, now: Date): Promise<void> {
+  const send = deps.send ?? fetch;
+  const res = await send(presign(deps.store, 'HEAD', key, 300, {}, now), { method: 'HEAD' });
+  if (!res.ok || Number(res.headers.get('content-length')) !== bytes) throw new HttpError(400, 'not_uploaded');
 }
 
 /** Where to put a file: in one request, or in parts. */

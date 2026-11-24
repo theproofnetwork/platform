@@ -22,6 +22,7 @@ const PER_DAY = 100;
 const MS_PER_DAY = 20 * 60_000;
 /** The same of its runs, which are paid for. */
 const PER_DAY_OF_RUNS = 500;
+const MS_PER_DAY_OF_RUNS = 60 * 60_000;
 
 export type Asked = { state: 'waiting' } | { state: 'ended'; result: FetchResult } | { state: 'too_many' };
 
@@ -68,12 +69,12 @@ export async function askForFetch(
 /** Whether an account's runs have asked for too much today. */
 export async function runsFetchTooMuch(tx: Executor, accountId: string, now: Date): Promise<boolean> {
   const [today] = await tx
-    .select({ n: count() })
+    .select({ n: count(), ms: sql<number>`coalesce(sum(${fetches.busyMs}), 0)::int` })
     .from(runFetches)
     .innerJoin(runs, eq(runs.id, runFetches.runId))
     .innerJoin(fetches, eq(fetches.id, runFetches.fetchId))
     .where(and(eq(runs.accountId, accountId), gt(fetches.createdAt, new Date(now.getTime() - 86_400_000))));
-  return today.n >= PER_DAY_OF_RUNS;
+  return today.n >= PER_DAY_OF_RUNS || today.ms >= MS_PER_DAY_OF_RUNS;
 }
 
 /** Asks for a repository for a run. Its id, to look it up by. */

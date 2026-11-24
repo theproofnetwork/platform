@@ -1,10 +1,10 @@
 import { and, count, eq } from 'drizzle-orm';
-import { runs, type RunPayload } from '@/db/verify-schema';
+import { jobs, runs, type RunPayload } from '@/db/verify-schema';
 import { VERIFY, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
-import type { Db } from '../ledger';
-import { firstSlice } from './queue';
-import { available, lockWallet } from './wallet';
+import type { Db, Tx } from '../ledger';
+import { firstSlice, SLICE_MS } from './queue';
+import { available, lockWallet, priceOf } from './wallet';
 
 /** Runs an account may have waiting or running. */
 export const OPEN_RUNS = 10;
@@ -27,6 +27,29 @@ export async function requireQuota(
   const left = await database.transaction(async (tx) => available(await lockWallet(tx, accountId, now)));
   const payload: RunPayload = { manifest, params: {}, inputs: {}, resources: {} };
   if (left < firstSlice({ entrypoint, payload })) {
+    throw new ApiError(402, 'quota_exhausted', 'your verification quota is used up; it refills over time');
+  }
+}
+
+/**
+ * Makes sure, in the transaction that starts a run, that its account can pay
+ * the first slice of it and of everything of it that waits already.
+ */
+export async function reserveSlice(
+  tx: Tx,
+  accountId: string,
+  manifest: Manifest,
+  entrypoint: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const left = available(await lockWallet(tx, accountId, now));
+  const waiting = await tx
+    .select({ price: jobs.pricePerHourMicro })
+    .from(jobs)
+    .where(and(eq(jobs.accountId, accountId), eq(jobs.status, 'queued')));
+  const promised = waiting.reduce((sum, j) => sum + priceOf(SLICE_MS, j.price), 0n);
+  const payload: RunPayload = { manifest, params: {}, inputs: {}, resources: {} };
+  if (left < promised + firstSlice({ entrypoint, payload })) {
     throw new ApiError(402, 'quota_exhausted', 'your verification quota is used up; it refills over time');
   }
 }

@@ -2,14 +2,15 @@ import { eq } from 'drizzle-orm';
 import { submissions, type Challenge, type Submission } from '@/db/schema';
 import type { RunPayload } from '@/db/verify-schema';
 import { VERIFY, type Manifest } from '@/lib/contract';
-import type { Executor } from '../ledger';
+import type { Executor, Tx } from '../ledger';
 import { snapshotKey } from '../snapshots/key';
 import { challengeInput, checkedInputs, describeChallenge } from './challenge';
+import { reserveSlice } from './quota';
 import { startRun } from './queue';
 
 /** Starts the run of a submission, in the transaction that creates it. */
 export async function runSubmission(
-  tx: Executor,
+  tx: Tx,
   submission: Submission,
   challenge: Challenge,
   manifest: Manifest,
@@ -29,7 +30,8 @@ export async function runSubmission(
     resources: {},
   };
   const run = { accountId: submission.accountId, subject: subjectOf(submission.id), entrypoint: VERIFY, payload };
-  await startRun(tx, run, submission.createdAt);
+  await reserveSlice(tx, submission.accountId, manifest, VERIFY);
+  await startRun(tx, run, new Date());
 }
 
 export function subjectOf(submissionId: string): string {

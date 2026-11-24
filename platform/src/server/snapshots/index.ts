@@ -19,7 +19,12 @@ export { SnapshotError } from './git';
  */
 export interface Snapshotter {
   /** Snapshots the repository at the commit; `keepFile` is returned for display. */
-  take(ref: GitRef, keepFile?: string, accountId?: string): Promise<{ snapshot: Snapshot; keptFile: string | null }>;
+  take(
+    ref: GitRef,
+    keepFile?: string,
+    accountId?: string,
+    waitMs?: number,
+  ): Promise<{ snapshot: Snapshot; keptFile: string | null }>;
 }
 
 /** At most this many snapshots at once; at most this many more wait. */
@@ -95,9 +100,11 @@ export async function snapshot(
   ref: GitRef,
   keepFile?: string,
   accountId?: string,
+  /** How long to wait for it, at most. */
+  waitMs?: number,
 ): Promise<{ snapshot: Snapshot; keptFile: string | null }> {
   try {
-    return await getSnapshotter().take(ref, keepFile, accountId);
+    return await getSnapshotter().take(ref, keepFile, accountId, waitMs);
   } catch (err) {
     if (!(err instanceof SnapshotError)) throw err;
     const status = err.code === 'snapshots_unavailable' || err.code === 'snapshots_busy' ? 503 : 422;
