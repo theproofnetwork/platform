@@ -9,12 +9,13 @@ from pathlib import Path
 
 
 class Run:
-    def __init__(self, manifest, entry, rootfs, work, cache, inputs, params, fetch):
+    def __init__(self, manifest, entry, rootfs, work, cache, inputs, params, fetch, binds=None):
         """rootfs: image → directory. inputs: name → file. fetch: source → bundle file."""
         self.entry = manifest["entrypoints"][entry]
         self.rootfs, self.work, self.cache, self.fetch = rootfs, Path(work), Path(cache), fetch
         self.files = {f"job.{k}": Path(v) for k, v in inputs.items()}
         self.params, self.items, self.verdicts, self.ran, self.logs = params, {}, {}, [], {}
+        self.binds = binds or {}
         self.work.mkdir(parents=True)
 
     def one(self, step, name, inputs, item=None, grown=None):
@@ -33,6 +34,8 @@ class Run:
             inputs = {**inputs, "item.json": self.write(d / "item.json", item)}
         for n, path in inputs.items():
             command += ["--ro-bind", path, f"/in/{n}"]
+        for path, to in self.binds.get(step["image"], []):
+            command += ["--ro-bind", path, to]
         command += ["--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp", "--", *step["command"]]
         p = subprocess.run([str(c) for c in command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         self.ran.append(name)

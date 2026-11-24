@@ -18,6 +18,9 @@ def read(side, job):
     px.clone(px.IN / f"job.{side}", commit, repo)
     if not px.MODULE.match(job[side]["module"]) or len(job[side]["module"]) > 200:
         raise px.Bad("the module name isn't supported: dotted ASCII identifiers only")
+    for path in px.git("ls-tree", "-r", "-t", "-z", "--name-only", commit, cwd=repo).split("\0"):
+        if px.COMPILED.search(path):
+            raise px.Bad("there is compiled code in it: " + path[:200])
     if not any(px.show(repo, commit, f) is not None for f in ("lakefile.toml", "lakefile.lean")):
         raise px.Bad("there is no lakefile.toml or lakefile.lean")
     manifest = px.show(repo, commit, "lake-manifest.json")

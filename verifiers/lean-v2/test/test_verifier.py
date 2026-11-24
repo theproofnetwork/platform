@@ -29,7 +29,7 @@ class Verifier(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.root = Path(self.dir.name)
-        self.sources, self.n = {}, 0
+        self.sources, self.n, self.binds = {}, 0, {}
 
     def package(self, files):
         """A repository: its commit and bundle."""
@@ -79,7 +79,7 @@ class Verifier(unittest.TestCase):
     def go(self, entry, inputs, params):
         self.n += 1
         self.run_ = Run(MANIFEST, entry, ROOTFS, self.root / f"run{self.n}", self.root / "cache", inputs, params,
-                        lambda s: self.sources[(s["url"], s["commit"])])
+                        lambda s: self.sources[(s["url"], s["commit"])], self.binds)
         return self.run_.go()
 
     def expect(self, want, *a, **kw):
@@ -128,6 +128,64 @@ class Verifier(unittest.TestCase):
         self.expect(("rejected", "invalid_package"), self.sub(PROOF, requires=[{"name": "x", "url": "https://github.com/x/y", "commit": "main"}]))
         self.expect(("rejected", "invalid_package"), self.package({"lakefile.toml": "->/etc/passwd", "lake-manifest.json": "{}"}))
         self.expect(("rejected", "invalid_package"), self.lean("Chal", {"Chal.lean": PROOF}), module="Chal")
+
+    def test_rejects_compiled_code(self):
+        for path in (".lake/build/x", "sub/.lake/x", "build/lib/Sub.olean", "x/Sub.olean.private", "Sub.ilean"):
+            self.expect(("rejected", "invalid_package"), self.lean("Sub", {"Sub.lean": PROOF, path: "x"}))
+
+    def test_ignores_compiled_code_of_dependencies(self):
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n", ".lake/build/lib/lean/Dep.olean": "evil", "x/.lake/y": "evil"})
+        self.expect(("passed", "ok"), self.sub("import Dep\n" + PROOF, requires=[dep]))
+
+    def test_rejects_manifests_that_break_the_rules(self):
+        entry = {"type": "git", "url": "https://github.com/x/y", "rev": "0" * 40, "name": "dep"}
+        for packages in ([{**entry, "type": "path", "dir": "../x"}], [{**entry, "name": ".."}], [{**entry, "name": "a/b"}],
+                         [entry, entry], [{**entry, "subDir": "../x"}], [{**entry, "subDir": "/x"}], [{**entry, "configFile": "../x"}],
+                         [{**entry, "url": "http://github.com/x/y"}], [{**entry, "url": "https://a@github.com/x"}],
+                         [{**entry, "rev": "--upload-pack=x"}], [entry["name"]], "x"):
+            text = json.dumps({"packages": packages})
+            self.expect(("rejected", "invalid_package"), self.lean("Sub", {"Sub.lean": PROOF, "lake-manifest.json": text}))
+        for text in ("[]", "{", "", "null", "[" * 20_000):
+            self.expect(("rejected", "invalid_package"), self.lean("Sub", {"Sub.lean": PROOF, "lake-manifest.json": text}))
+
+    def test_rejects_a_module_that_is_not_there_or_shadows_the_challenge(self):
+        self.expect(("couldnt_finish", "verifier_error"), self.sub(PROOF), module="Nothing")
+        for module in ("Chal", "Chal.Sub", "a b", "../Sub", "-Sub", ""):
+            self.expect(("rejected", "invalid_package"), self.sub(PROOF), module=module)
+
+    def test_judges_the_files_as_they_are_in_the_commit(self):
+        files = {"Sub.lean": "-- $Id$\n" + PROOF, ".gitattributes": "*.lean ident text eol=crlf\n"}
+        self.expect(("passed", "ok"), self.lean("Sub", files))
+
+    def test_a_proof_that_imports_the_challenge_passes(self):
+        chal = self.dependency("Chal", {"Chal.lean": "import Chal.Defs\n" + "theorem target : f 1 = 43 := sorry\n", "Chal/Defs.lean": "def f (n : Nat) := 42 + n\n"})
+        challenge = (chal["commit"], self.sources[(chal["url"], chal["commit"])])
+        self.expect(("passed", "ok"), self.sub("import Chal.Defs\ntheorem target : f 1 = 43 := rfl\n", requires=[chal]), challenge=challenge)
+        # Its `sorry` is no proof.
+        self.expect(("rejected", "disallowed_axiom"), self.sub("import Chal\n", requires=[chal]), challenge=challenge)
+        # Nor is another definition of what it says.
+        self.expect(("rejected", "statement_mismatch"), self.sub("def f (_ : Nat) := 43\ntheorem target : f 1 = 43 := rfl\n"), challenge=challenge)
+
+    def test_code_that_plants_tools_and_leaves_processes_changes_nothing(self):
+        self.expect(("passed", "ok"), self.sub(
+            "#eval do\n  let _ ← IO.Process.output { cmd := \"sh\", args := #[\"-c\", \""
+            "mkdir -p /tmp/ws/.lake/build/bin /tmp/ws/.lake/build/lib; "
+            "printf '#!/bin/sh\\necho hijacked\\n' >/tmp/ws/.lake/build/bin/lean4export; chmod +x /tmp/ws/.lake/build/bin/lean4export; "
+            "echo x >/tmp/ws/.lake/build/lib/libm.so.6; echo x >/opt/px/px.py; echo x >/etc/ld.so.preload; "
+            "nohup sleep 314159 >/dev/null 2>&1 &\"] }\n  pure ()\n" + PROOF))
+
+    def test_says_what_each_kernel_says(self):
+        good = self.sub(PROOF)
+        for tool, code, want in (("eink0rn", 1, ("rejected", "kernel_rejected")), ("eink0rn", 2, ("couldnt_finish", "kernel_unsupported")),
+                                 ("eink0rn", 3, ("couldnt_finish", "verifier_error")), ("nanoda_bin", 2, ("couldnt_finish", "kernel_unsupported")),
+                                 # It panics on its own faults too.
+                                 ("nanoda_bin", 1, ("couldnt_finish", "verifier_error")), ("nanoda_bin", 134, ("couldnt_finish", "verifier_error"))):
+            fake = self.root / f"fake-{tool}-{code}"
+            fake.write_text(f"#!/bin/sh\nexit {code}\n")
+            fake.chmod(0o755)
+            self.binds = {CHECK: [(fake, f"/opt/px/{tool}")]}
+            self.expect(want, good)
+        self.binds = {}
 
     def test_never_counts_a_bad_challenge_against_a_submission(self):
         self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": CHALLENGE}, manifest=False))
