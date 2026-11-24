@@ -57,7 +57,8 @@ fn worker(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, C
             };
             let _ = write!(
                 stream,
-                "HTTP/1.1 {code} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                "HTTP/1.1 {code} x\r\netag: \"e{}\"\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                seen.lock().unwrap().len(),
                 body.len()
             );
             let _ = stream.write_all(&body);
@@ -667,4 +668,38 @@ fn a_panic_is_a_fault_and_not_the_end_of_the_node() {
     let (url, calls) = worker(normal);
     run_with(&url, &Panics, 60_000, |_| {}, Duration::from_millis(100)).unwrap();
     assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
+}
+
+#[test]
+fn uploads_a_large_file_in_parts_and_tries_one_again() {
+    let failed = Arc::new(Mutex::new(false));
+    let (url, calls) = worker(move |p| {
+        if p.ends_with("/uploads") {
+            let parts = r#"{"multipart":{"uploadId":"u","partBytes":2,"urls":["{url}/p/1","{url}/p/2","{url}/p/3"]}}"#;
+            let log = r#"{"url":"{url}/put","headers":{"content-length":"3"}}"#;
+            return (200, format!(r#"{{"uploads":[{parts},{log}]}}"#));
+        }
+        if p == "/p/2" && !std::mem::replace(&mut *failed.lock().unwrap(), true) {
+            return (500, String::new());
+        }
+        normal(p)
+    });
+    let sandbox = Fake {
+        write: Some(("export", "bytes")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    run(&url, &sandbox, 60_000, |l| l.steps.truncate(1)).unwrap();
+    let calls = calls.lock().unwrap();
+    let parts: Vec<_> = calls
+        .iter()
+        .filter(|(p, _)| p.starts_with("/p/"))
+        .map(|(p, b)| (p.as_str(), b.as_str()))
+        .collect();
+    assert_eq!(parts, [("/p/1", "by"), ("/p/2", "te"), ("/p/2", "te"), ("/p/3", "s")]);
+    let place = |path: &str| calls.iter().position(|(p, _)| p.ends_with(path)).unwrap();
+    assert!(place("/uploaded") > place("/p/3") && place("/report") > place("/uploaded"));
+    let body: serde_json::Value = serde_json::from_str(&calls[place("/uploaded")].1).unwrap();
+    assert_eq!(body["upload"]["uploadId"], "u");
+    assert_eq!(body["upload"]["etags"].as_array().unwrap().len(), 3);
+    assert_eq!(body["upload"]["file"]["bytes"], 5);
 }

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
@@ -47,7 +47,23 @@ struct Paid {
 
 #[derive(Deserialize)]
 struct Uploads {
-    uploads: Vec<Upload>,
+    uploads: Vec<Place>,
+}
+
+/// Where to put a file: as it is, or in parts.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Place {
+    Whole(Upload),
+    Parts { multipart: Multipart },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Multipart {
+    upload_id: String,
+    part_bytes: u64,
+    urls: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -56,8 +72,10 @@ struct Upload {
     headers: BTreeMap<String, String>,
 }
 
-/// No input is larger: the limit of one upload.
-const MAX_INPUT_BYTES: u64 = 5_000_000_000;
+/// No input is larger.
+const MAX_INPUT_BYTES: u64 = crate::contract::MAX_OUTPUT_BYTES;
+/// Tries of one part of a large upload.
+const PART_TRIES: u32 = 4;
 
 impl Api {
     pub fn new(url: &str, token: &str, allow_http: bool) -> Result<Self> {
@@ -122,14 +140,76 @@ impl Api {
                 serde_json::json!({ "kind": kind, key: f.name, "sha256": f.digest.sha256, "bytes": f.digest.bytes })
             })
             .collect();
-        let mut res = self.on_job(lease, "uploads", serde_json::json!({ "files": list }))?;
+        let mut res = self.on_job(lease, "uploads", serde_json::json!({ "files": &list }))?;
         ensure!(res.status() == 200, "uploads answered {}", res.status());
         let uploads = res.body_mut().read_json::<Uploads>()?.uploads;
         ensure!(uploads.len() == files.len(), "not the uploads asked for");
-        for (upload, file) in uploads.iter().zip(files) {
-            self.put(upload, &file.name, &file.path, stop)?;
+        for ((place, file), described) in uploads.iter().zip(files).zip(list) {
+            match place {
+                Place::Whole(upload) => self.put(upload, &file.name, &file.path, stop)?,
+                Place::Parts { multipart } => self.put_parts(lease, multipart, file, described, stop)?,
+            }
         }
         Ok(())
+    }
+
+    fn put_parts(
+        &self,
+        lease: &Lease,
+        parts: &Multipart,
+        file: &ToUpload,
+        described: serde_json::Value,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let bytes = file.digest.bytes;
+        ensure!(
+            parts.part_bytes > 0 && parts.urls.len() as u64 == bytes.div_ceil(parts.part_bytes),
+            "not the parts of this file"
+        );
+        let mut etags = Vec::new();
+        for (url, i) in parts.urls.iter().zip(0..) {
+            let from = i * parts.part_bytes;
+            let length = parts.part_bytes.min(bytes - from);
+            let mut tries = 0;
+            let etag = loop {
+                tries += 1;
+                match self.put_part(url, &file.path, from, length, stop) {
+                    Ok(etag) => break etag,
+                    Err(e) if tries == PART_TRIES || stop() => {
+                        return Err(e.context(format!("uploading {}", file.name)));
+                    }
+                    Err(e) => {
+                        eprintln!("part {i} of {}: {e:#}", file.name);
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            };
+            etags.push(etag);
+        }
+        let upload = serde_json::json!({ "file": described, "uploadId": parts.upload_id, "etags": etags });
+        let res = self.on_job(lease, "uploaded", serde_json::json!({ "upload": upload }))?;
+        ensure!(res.status() == 200, "uploaded answered {}", res.status());
+        Ok(())
+    }
+
+    fn put_part(&self, url: &str, path: &Path, from: u64, length: u64, stop: &dyn Fn() -> bool) -> Result<String> {
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(from))?;
+        let req = self
+            .agent
+            .put(url)
+            .header("content-length", length.to_string())
+            .config()
+            .timeout_global(Some(Duration::from_secs(3600)))
+            .build();
+        until(stop, move || {
+            let res = req
+                .send(ureq::SendBody::from_owned_reader(file.take(length)))
+                .map_err(|e| anyhow!("{}", kind_of(&e)))?;
+            ensure!(res.status() == 200, "answered {}", res.status());
+            let etag = res.headers().get("etag").and_then(|v| v.to_str().ok());
+            Ok(etag.context("no etag")?.trim_matches('"').to_owned())
+        })
     }
 
     pub fn fetch_lease(&self) -> Result<Option<FetchLease>> {

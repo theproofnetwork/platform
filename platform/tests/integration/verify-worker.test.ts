@@ -410,6 +410,69 @@ describe('from submission to outcome', () => {
   });
 });
 
+describe('a large upload', () => {
+  const big = 2_000_000_000;
+  const large = manifestOf([
+    stepOf('build', 'g', ['job.submission'], { outputs: [{ name: 'export', maxBytes: big }] }),
+    stepOf('judge', 'h', ['build.export', 'job.challenge'], { check: true }),
+  ]);
+  const file = { kind: 'output', ref: 'build.export', sha256: sha, bytes: big };
+  let sent: { method?: string; url: URL; body?: unknown }[];
+  const answers = (close: string) => {
+    sent = [];
+    deps.send = (async (url: string, init: RequestInit) => {
+      const at = new URL(url);
+      sent.push({ method: init.method, url: at, body: init.body });
+      return new Response(at.searchParams.has('uploads') ? '<R><UploadId>up/1+x</UploadId></R>' : close);
+    }) as typeof fetch;
+  };
+  const lease = async () => {
+    await db.update(verifiers).set({ manifest: large });
+    await submit();
+    return leased();
+  };
+  const close = (l: Lease, over: object = {}) =>
+    post(`/v1/jobs/${l.jobId}/uploaded`, l.token, {
+      leaseNo: 1,
+      upload: { file, uploadId: 'up/1+x', etags: Array.from({ length: 8 }, (_, i) => `e${i}`), ...over },
+    });
+
+  it('is opened here, sent in parts, and closed here', async () => {
+    answers('<CompleteMultipartUploadResult/>');
+    const l = await lease();
+    const res = await post(`/v1/jobs/${l.jobId}/uploads`, l.token, { leaseNo: 1, files: [file] });
+    const { multipart } = (await res.json()).uploads[0];
+    expect(multipart).toMatchObject({ uploadId: 'up/1+x', partBytes: 256_000_000 });
+    expect(multipart.urls).toHaveLength(8);
+    const last = new URL(multipart.urls[7]).searchParams;
+    expect([last.get('partNumber'), last.get('uploadId')]).toEqual(['8', 'up/1+x']);
+    expect((await close(l)).status).toBe(200);
+    expect(sent.map((s) => s.method)).toEqual(['POST', 'POST']);
+    expect(sent[1].url.pathname).toBe(sent[0].url.pathname);
+    expect(sent[1].body).toContain('<PartNumber>8</PartNumber><ETag>"e7"</ETag>');
+  });
+
+  it('isn’t there when the store says so, whatever its status', async () => {
+    answers('<Error><Code>InvalidPart</Code></Error>');
+    expect((await close(await lease())).status).toBe(400);
+  });
+
+  it('is closed only for what this job may store, with all its parts', async () => {
+    answers('<CompleteMultipartUploadResult/>');
+    const l = await lease();
+    for (const over of [
+      { etags: ['e'] },
+      { etags: Array(8).fill('<x>') },
+      { file: { ...file, ref: 'judge.export' } },
+      { file: { ...file, bytes: big + 1 } },
+      { uploadId: '' },
+    ]) {
+      expect((await close(l, over)).status).toBe(400);
+    }
+    expect(sent).toEqual([]);
+  });
+});
+
 describe('presigned urls', () => {
   it('signs the method, key, lifetime and headers', () => {
     const at = new Date('2026-11-23T12:00:00Z');

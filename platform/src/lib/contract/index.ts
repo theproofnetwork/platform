@@ -39,9 +39,12 @@ export type Resources = z.infer<typeof Resources>;
 /** Steps that run on one node, one after another, and hand files over there. */
 const Group = z.strictObject({ min: Resources, default: Resources });
 
+/** What nodes have the disk for, and an upload the parts. */
+export const MAX_OUTPUT_BYTES = 50_000_000_000;
+
 const Output = z.strictObject({
   name: Name,
-  maxBytes: z.number().int().min(1).max(5_000_000_000),
+  maxBytes: z.number().int().min(1).max(MAX_OUTPUT_BYTES),
   /** JSON, reported with its value: what a fan-out reads. */
   json: z.boolean().default(false),
   /** A directory. Only its regular files are kept. */
@@ -414,3 +417,14 @@ export const Upload = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('output'), ref: InstanceRef, sha256: Sha256, bytes: z.number().int().min(0) }),
 ]);
+export type Upload = z.infer<typeof Upload>;
+
+/** That all parts of a large upload are there, in order. */
+export const Uploaded = z.strictObject({
+  file: Upload,
+  uploadId: z.string().min(1).max(2000),
+  etags: z
+    .array(z.string().regex(/^[A-Za-z0-9._-]{1,200}$/))
+    .min(1)
+    .max(200),
+});
