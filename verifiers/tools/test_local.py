@@ -39,4 +39,25 @@ class Local(unittest.TestCase):
                 self.assertEqual(p.returncode, 0 if want.startswith("passed") else 1)
 
 
+    def test_links_reach_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "secret").mkdir()
+            (Path(d) / "secret" / "f").write_text("good")
+            m = json.loads(json.dumps(MANIFEST))
+            make, judge = m["entrypoints"]["verify"]["steps"]
+            make["command"][2] = f"ln -s {d}/secret /out/d"
+            judge["command"][2] = f"set -- reject; {SAYS}"
+            for script in (f"ln -s {d}/secret /out/d", f"mkdir /out/d; ln -s {d}/secret /out/d/s; ln -s {d}/secret/f /out/d/f"):
+                make["command"][2] = script
+                judge["command"][2] = f"set -- reject; grep -rq good /in/make.d && set -- accept; {SAYS}"
+                (Path(d) / "m").write_text(json.dumps(m))
+                p = subprocess.run([sys.executable, HERE / "local.py", f"{d}/m", "--image", f"{IMAGE}={os.environ['ROOTFS']}",
+                                    "--input", f"submission={d}/secret/f"], stdout=subprocess.PIPE, text=True)
+                self.assertNotIn("passed", p.stdout)
+            make["name"] = "../x"
+            (Path(d) / "m").write_text(json.dumps(m))
+            p = subprocess.run([sys.executable, HERE / "local.py", f"{d}/m"], stderr=subprocess.PIPE, text=True)
+            self.assertIn("not a name", p.stderr)
+
+
 unittest.main()
