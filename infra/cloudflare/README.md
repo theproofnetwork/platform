@@ -4,7 +4,7 @@
 
 **State:** dev is applied (2026-11-24; a plan shows no changes), prod isn't. State is encrypted with the passphrase, in the R2 bucket `proofexchange-tofu-state`. The first apply ends with a provider bug ("inconsistent result … modified_on"); the changes are made, and the next plan is clean.
 
-**Not managed, on purpose:** who may open the dev site (the provider drops the "account members" rule, and any update from here would lock everyone out) and the agent's service token (an update could make a new secret). Read every plan for changes to Access before applying it.
+**Not managed, on purpose:** who may open the dev site (the provider drops the "account members" rule, and any update from here would lock everyone out) and the service tokens of the agent and the nodes (an update could make a new secret). Read every plan for changes to Access before applying it.
 
 ## Running it
 

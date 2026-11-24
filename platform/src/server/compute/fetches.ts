@@ -1,5 +1,5 @@
-import { and, asc, count, eq, gt, inArray, lte } from 'drizzle-orm';
-import { fetches, type FetchResult } from '@/db/verify-schema';
+import { and, asc, count, eq, gt, inArray, lte, sql } from 'drizzle-orm';
+import { fetches, runFetches, runs, type FetchResult } from '@/db/verify-schema';
 import type { FetchReport } from '@/lib/contract';
 import type { GitRef } from '@/lib/locators';
 import type { Db, Executor } from '../ledger';
@@ -17,8 +17,11 @@ const MAX_FAILURES = 3;
 const PER_ACCOUNT = 5;
 /** A failure is final this long, and twice as long each time: after that, asking again tries again. */
 const FAILED_FOR_MS = 60_000;
-/** New repositories an account may ask for per day. */
+/** New repositories an account may ask for per day, and how long nodes may be busy with them. */
 const PER_DAY = 100;
+const MS_PER_DAY = 20 * 60_000;
+/** The same of its runs, which are paid for. */
+const PER_DAY_OF_RUNS = 500;
 
 export type Asked = { state: 'waiting' } | { state: 'ended'; result: FetchResult } | { state: 'too_many' };
 
@@ -50,16 +53,27 @@ export async function askForFetch(
       .from(fetches)
       .where(and(eq(fetches.accountId, accountId), inArray(fetches.status, ['queued', 'leased'])));
     const [today] = await database
-      .select({ n: count() })
+      .select({ n: count(), ms: sql<number>`coalesce(sum(${fetches.busyMs}), 0)::int` })
       .from(fetches)
       .where(and(eq(fetches.accountId, accountId), gt(fetches.createdAt, new Date(now.getTime() - 86_400_000))));
-    if (open.n >= PER_ACCOUNT || today.n >= PER_DAY) return { state: 'too_many' };
+    if (open.n >= PER_ACCOUNT || today.n >= PER_DAY || today.ms >= MS_PER_DAY) return { state: 'too_many' };
   }
   await database
     .insert(fetches)
     .values({ accountId, repoUrl: ref.repoUrl, commit: ref.commit, keepFile, createdAt: now })
     .onConflictDoNothing();
   return { state: 'waiting' };
+}
+
+/** Whether an account's runs have asked for too much today. */
+export async function runsFetchTooMuch(tx: Executor, accountId: string, now: Date): Promise<boolean> {
+  const [today] = await tx
+    .select({ n: count() })
+    .from(runFetches)
+    .innerJoin(runs, eq(runs.id, runFetches.runId))
+    .innerJoin(fetches, eq(fetches.id, runFetches.fetchId))
+    .where(and(eq(runs.accountId, accountId), gt(fetches.createdAt, new Date(now.getTime() - 86_400_000))));
+  return today.n >= PER_DAY_OF_RUNS;
 }
 
 /** Asks for a repository for a run. Its id, to look it up by. */
@@ -121,6 +135,9 @@ export async function endFetch(
       .where(heldBy(id, leaseNo, now))
       .for('update');
     if (!row) return false;
+    const leasedAt = (row.leasedUntil?.getTime() ?? now.getTime()) - FETCH_LEASE_MS;
+    const busyMs = row.busyMs + Math.max(0, now.getTime() - leasedAt);
+    await tx.update(fetches).set({ busyMs }).where(eq(fetches.id, id));
     if (report?.kind === 'fetched') {
       const { sha256, bundleSha256, bytes, keptFile } = report;
       const result = { sha256, bundleSha256, bytes, keptFile };

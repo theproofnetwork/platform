@@ -727,3 +727,35 @@ fn keeps_what_a_step_with_an_archive_has_half_way() {
     run(&url, &sandbox, 60_000, |l| l.steps.truncate(1)).unwrap();
     assert_eq!(reported(&calls)["outputs"], serde_json::json!([]));
 }
+
+#[test]
+fn passes_access_at_the_worker_and_nowhere_else() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let seen = heads.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut data = vec![0; 8192];
+            let n = stream.read(&mut data).unwrap();
+            seen.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&data[..n]).to_lowercase());
+            let _ = write!(
+                stream,
+                "HTTP/1.1 204 x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+        }
+    });
+    let api = Api::new(&url, "t", true).unwrap().with_access("id1", "secret1");
+    assert!(api.lease().unwrap().is_none());
+    let to = tempfile::tempdir().unwrap();
+    assert!(
+        api.download(&format!("{url}/get"), "x", &to.path().join("f"), &|| false)
+            .is_err()
+    );
+    let heads = heads.lock().unwrap();
+    assert!(heads[0].contains("cf-access-client-id: id1") && heads[0].contains("cf-access-client-secret: secret1"));
+    assert!(heads[1].starts_with("get") && !heads[1].contains("access"));
+}

@@ -13,6 +13,8 @@ pub struct Api {
     agent: ureq::Agent,
     url: String,
     token: String,
+    /// For Cloudflare Access, in front of the Worker. Never sent to the store.
+    access: Vec<(String, String)>,
 }
 
 /// A step's log (`name` is the step) or an output (`name` is its reference).
@@ -95,7 +97,17 @@ impl Api {
             agent,
             url: url.trim_end_matches('/').into(),
             token: token.into(),
+            access: Vec::new(),
         })
+    }
+
+    /// Passes Cloudflare Access with a service token.
+    pub fn with_access(mut self, id: &str, secret: &str) -> Self {
+        self.access = vec![
+            ("cf-access-client-id".into(), id.into()),
+            ("cf-access-client-secret".into(), secret.into()),
+        ];
+        self
     }
 
     pub fn lease(&self) -> Result<Option<Lease>> {
@@ -348,11 +360,14 @@ impl Api {
     }
 
     fn post(&self, path: &str, token: &str, body: &serde_json::Value) -> Result<ureq::http::Response<ureq::Body>> {
-        Ok(self
+        let mut req = self
             .agent
             .post(format!("{}{path}", self.url))
-            .header("authorization", format!("Bearer {token}"))
-            .send_json(body)?)
+            .header("authorization", format!("Bearer {token}"));
+        for (name, value) in &self.access {
+            req = req.header(name, value);
+        }
+        Ok(req.send_json(body)?)
     }
 }
 

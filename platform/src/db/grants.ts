@@ -14,7 +14,7 @@ const GRANTS: Record<'app' | 'verify', string[]> = {
     'grant usage on schema public, verify to app',
     'grant select, insert, update, delete on all tables in schema public to app',
     'grant usage on all sequences in schema public, verify to app',
-    'grant select on verify.wallets, verify.usage_entries, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.outbox, verify.images to app',
+    'grant select on verify.wallets, verify.usage_entries, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.outbox, verify.images, verify.cloud_spend to app',
     'grant insert on verify.images to app',
     'grant update (name, status, failures, error) on verify.images to app',
     'grant insert on verify.fetches, verify.runs, verify.steps, verify.jobs, verify.wallets, verify.usage_entries to app',

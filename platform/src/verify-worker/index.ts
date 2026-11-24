@@ -31,10 +31,18 @@ interface Env {
   WORKER_URL?: string;
   /** "<key>@<sha256>" of the executor's archive in the bucket. */
   NODE_BUNDLE?: string;
+  /** The web Worker's entry point for what ended (`src/worker.ts`). */
+  WEB?: { arrived(): Promise<void> };
+  /** For nodes, when Cloudflare Access is in front of this Worker. */
+  ACCESS_CLIENT_ID?: string;
+  ACCESS_CLIENT_SECRET?: string;
   /** Machines at once. */
   MAX_COMPUTE_NODES?: string;
   MAX_FETCH_NODES?: string;
 }
+
+/** A machine without work ends after this long. */
+const IDLE_SECONDS = { fetch: 180, compute: 300 };
 
 /** The machine of both pools, as long as the AWS account is on the free plan: 2 CPUs, 8 GB. */
 const MACHINE = {
@@ -64,7 +72,8 @@ async function scaleNodes(env: Env, db: Db): Promise<void> {
     securityGroupId: AWS_SECURITY_GROUP_ID,
     imageId: AWS_IMAGE_ID,
     environment: ENVIRONMENT,
-    diskGb: 30,
+    // Room for all of Mathlib beside the images.
+    diskGb: 60,
   });
   const userData = (pool: 'compute' | 'fetch', token: string) =>
     bootScript(
@@ -72,7 +81,10 @@ async function scaleNodes(env: Env, db: Db): Promise<void> {
         workerUrl: WORKER_URL,
         bundleUrl: presign(storeOf(env), 'GET', key, 3600),
         bundleSha256,
-        idleSeconds: 600,
+        idleSeconds: IDLE_SECONDS[pool],
+        ...(env.ACCESS_CLIENT_ID && env.ACCESS_CLIENT_SECRET
+          ? { access: { id: env.ACCESS_CLIENT_ID, secret: env.ACCESS_CLIENT_SECRET } }
+          : {}),
       },
       pool,
       token,
@@ -122,6 +134,10 @@ const worker = {
         db,
         secret: env.LEASE_SECRET,
         store: storeOf(env),
+        arrived: () => {
+          // Best effort: the web Worker looks every minute anyway.
+          if (env.WEB) ctx.waitUntil(env.WEB.arrived().catch((e) => console.error('the web app was not told', e)));
+        },
       }),
     );
   },

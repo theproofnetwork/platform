@@ -224,9 +224,8 @@ export const outbox = verify.table(
   {
     id: bigserial('id', { mode: 'bigint' }).primaryKey(),
     kind: text('kind').notNull(),
-    runId: uuid('run_id')
-      .notNull()
-      .references(() => runs.id),
+    /** Of events about a run. */
+    runId: uuid('run_id').references(() => runs.id),
     createdAt: at('created_at').notNull(),
     processedAt: at('processed_at'),
   },
@@ -281,6 +280,8 @@ export const fetches = verify.table(
     /** A file to return the content of, or ''. */
     keepFile: text('keep_file').notNull(),
     status: fetchStatus('status').notNull().default('queued'),
+    /** How long nodes were busy with it. */
+    busyMs: integer('busy_ms').notNull().default(0),
     /** How often it was tried again after it had failed. */
     retries: integer('retries').notNull().default(0),
     failures: integer('failures').notNull().default(0),
@@ -322,6 +323,12 @@ export const cloudSpend = verify.table('cloud_spend', {
   /** `2026-11` */
   month: text('month').primaryKey(),
   spentMicro: micro('spent_micro').notNull(),
+  /** Of it, for fetch machines. */
+  fetchMicro: micro('fetch_micro')
+    .notNull()
+    .default(sql`0`),
+  /** Operators were told that half of the cap is spent. */
+  alarmedAt: at('alarmed_at'),
 });
 
 export type Job = typeof jobs.$inferSelect;

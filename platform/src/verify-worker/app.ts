@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { jobs, nodes, runs, type Job, type Run } from '@/db/verify-schema';
+import { jobs, nodes, outbox, runs, type Job, type Run } from '@/db/verify-schema';
 import {
   FetchReport,
   ImageReport,
@@ -64,6 +64,8 @@ export interface Deps {
   store: StoreCredentials;
   queue?: Pick<QueueOptions, 'platformCapMicro'>;
   now?: () => Date;
+  /** Something ended that the web app acts on. */
+  arrived?: () => void;
   /** To the store. */
   send?: typeof fetch;
 }
@@ -356,6 +358,12 @@ async function close(
   if (!made) throw new HttpError(400, 'not_uploaded');
 }
 
+async function tellOfNews(deps: Deps): Promise<void> {
+  if (!deps.arrived) return;
+  const [news] = await deps.db.select({ id: outbox.id }).from(outbox).where(isNull(outbox.processedAt)).limit(1);
+  if (news) deps.arrived();
+}
+
 /** Ties an upload to its bytes, and never replaces what is there. */
 function uploadHeaders(file: { sha256: string; bytes: number }): Record<string, string> {
   return {
@@ -391,6 +399,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     await settleFetches(deps.db, now);
+    await tellOfNews(deps);
     return json({});
   }
 

@@ -22,6 +22,7 @@ import {
   startRun,
   type QueueOptions,
 } from '@/server/compute/queue';
+import { OPEN_RUNS, requireQuota } from '@/server/compute/quota';
 import { charge, FREE_CAP_MICRO, FREE_PERIOD_MS, priceOf, refilled, topUp } from '@/server/compute/wallet';
 import { closePool, db, resetDatabase } from './helpers';
 
@@ -574,6 +575,36 @@ describe('groups', () => {
       expect(await report(db, j.id, n, reports, { now: T0 })).toBe('again');
     }
     expect((await jobsOf(run.id)).a.failures).toBe(3);
+  });
+
+  it('serves the account with the least running first', async () => {
+    const [many, one] = [randomUUID(), randomUUID()];
+    for (let i = 0; i < 4; i++) await add(many);
+    await add(one);
+    const order = [];
+    for (let i = 0; i < 5; i++)
+      order.push((await lease(db, `n${i}`, { now: T0 }))!.accountId === many ? 'many' : 'one');
+    expect(order).toEqual(['many', 'one', 'many', 'many', 'many']);
+  });
+
+  it('keeps the last part of the platform’s cap for accounts that pay', async () => {
+    const [free, paying] = [randomUUID(), randomUUID()];
+    await add(free);
+    await fund(paying, 0n, 1_000_000n);
+    const paid = await add(paying);
+    await recordCloudSpend(db, 85n, T0);
+    expect((await lease(db, 'n', { now: T0, platformCapMicro: 100n }))?.id).toBe(paid.id);
+    expect(await lease(db, 'n', { now: T0, platformCapMicro: 100n })).toBeNull();
+    expect(await lease(db, 'n', { now: T0, platformCapMicro: 200n })).not.toBeNull();
+  });
+
+  it('lets an account have so many open runs', async () => {
+    const account = randomUUID();
+    for (let i = 0; i < OPEN_RUNS - 1; i++) await add(account);
+    await expect(requireQuota(account, ONE, db)).resolves.toBeUndefined();
+    await add(account);
+    await expect(requireQuota(account, ONE, db)).rejects.toMatchObject({ status: 429, code: 'too_many_runs' });
+    await expect(requireQuota(randomUUID(), ONE, db)).resolves.toBeUndefined();
   });
 
   it('refunds a lost node like any failure of ours: the first time, and for a few jobs a day', async () => {

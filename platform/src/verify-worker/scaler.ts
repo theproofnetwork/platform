@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
-import { cloudSpend, fetches, images, jobs, nodes } from '@/db/verify-schema';
+import { and, count, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
+import { cloudSpend, fetches, images, jobs, nodes, outbox } from '@/db/verify-schema';
 import type { Resources } from '@/lib/contract';
-import { monthOf, PLATFORM_CAP_MICRO, recordCloudSpend } from '@/server/compute/queue';
+import {
+  FETCH_CAP_MICRO,
+  monthOf,
+  payingOnly,
+  PLATFORM_CAP_MICRO,
+  recordCloudSpend,
+  reserveOf,
+} from '@/server/compute/queue';
 import type { Db, Executor } from '@/server/ledger';
 import { isolated } from '@/server/compute/isolated';
 import { registerNode } from './app';
@@ -51,9 +58,24 @@ export async function scale(options: ScalerOptions): Promise<Scaled> {
   const now = options.now ?? new Date();
   const machines = await options.provider.list();
   const removed = await reconcile(options, machines, now);
+  await warnOfSpend(options.db, options.platformCapMicro ?? PLATFORM_CAP_MICRO, now);
   const started: string[] = [];
   for (const pool of options.pools) started.push(...(await grow(options, pool, now)));
   return { started, removed };
+}
+
+/** Tells operators once a month that half of the cap is spent. */
+async function warnOfSpend(db: Db, cap: bigint, now: Date): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [told] = await tx
+      .update(cloudSpend)
+      .set({ alarmedAt: now })
+      .where(
+        and(eq(cloudSpend.month, monthOf(now)), isNull(cloudSpend.alarmedAt), gte(cloudSpend.spentMicro, cap / 2n)),
+      )
+      .returning();
+    if (told) await tx.insert(outbox).values({ kind: 'spend.half', createdAt: now });
+  });
 }
 
 /** Books costs, and ends machines that are gone, broken, too old or not ours to keep. */
@@ -89,7 +111,7 @@ async function reconcile(options: ScalerOptions, machines: Awaited<ReturnType<Pr
       const from = row.accountedUntil ?? started;
       const ms = Math.max(0, now.getTime() - from.getTime());
       if (instanceId && row.pricePerHourMicro && ms > 0) {
-        await recordCloudSpend(tx, (BigInt(ms) * row.pricePerHourMicro + 3_599_999n) / 3_600_000n, now);
+        await recordCloudSpend(tx, (BigInt(ms) * row.pricePerHourMicro + 3_599_999n) / 3_600_000n, now, node.pool);
       }
       const ended = gone || ending;
       await tx
@@ -122,7 +144,9 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
       .select()
       .from(cloudSpend)
       .where(eq(cloudSpend.month, monthOf(now)));
-    if (spend && spend.spentMicro >= (options.platformCapMicro ?? PLATFORM_CAP_MICRO)) return [];
+    const cap = options.platformCapMicro ?? PLATFORM_CAP_MICRO;
+    if (spend && spend.spentMicro >= cap) return [];
+    if (spend && pool.pool === 'fetch' && spend.fetchMicro >= FETCH_CAP_MICRO) return [];
     const [work] =
       pool.pool === 'fetch'
         ? await waitingForFetch(tx)
@@ -132,6 +156,7 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
             .where(
               and(
                 eq(jobs.status, 'queued'),
+                spend && spend.spentMicro >= reserveOf(cap) ? payingOnly() : undefined,
                 sql`(${jobs.resources}->>'cpus')::int <= ${pool.capacity.cpus}`,
                 sql`(${jobs.resources}->>'memoryMb')::int <= ${pool.capacity.memoryMb}`,
                 sql`(${jobs.resources}->>'diskMb')::int <= ${pool.capacity.diskMb}`,
@@ -192,6 +217,8 @@ export interface BootConfig {
   bundleUrl: string;
   bundleSha256: string;
   idleSeconds: number;
+  /** A service token for Cloudflare Access, if it is in front of the Worker. */
+  access?: { id: string; secret: string };
 }
 
 /** The script. Values are checked, because they end up in a shell. */
@@ -202,6 +229,8 @@ export function bootScript(config: BootConfig, pool: 'compute' | 'fetch', token:
     [config.bundleSha256, /^[0-9a-f]{64}$/],
     [token, /^[A-Za-z0-9_-]+$/],
     [String(config.idleSeconds), /^[0-9]+$/],
+    [config.access?.id ?? 'x', /^[A-Za-z0-9.]+$/],
+    [config.access?.secret ?? 'x', /^[A-Za-z0-9]+$/],
   ] as const) {
     if (!shape.test(value)) throw new Error('not a boot value');
   }
@@ -218,6 +247,6 @@ tar xzf node.tgz
 export EXECUTOR_URL='${config.workerUrl}' EXECUTOR_TOKEN_FILE=/opt/px/token EXECUTOR_MODE=${pool}
 export EXECUTOR_RUNSC=/opt/px/bin/runsc EXECUTOR_CRANE=/opt/px/bin/crane
 export EXECUTOR_IDLE_EXIT_SECONDS=${config.idleSeconds} EXECUTOR_MAX_AGE_SECONDS=${MAX_AGE_MS / 1000 - 300}
-/opt/px/bin/proofexchange-executor
+${config.access ? `export EXECUTOR_ACCESS_ID='${config.access.id}' EXECUTOR_ACCESS_SECRET='${config.access.secret}'\n` : ''}/opt/px/bin/proofexchange-executor
 `;
 }

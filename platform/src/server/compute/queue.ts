@@ -7,6 +7,7 @@ import {
   outbox,
   runs,
   steps,
+  wallets,
   type Job,
   type Run,
   type RunPayload,
@@ -45,6 +46,18 @@ export const MAX_RETRIES = 3;
 export const FREE_FAILURES_PER_DAY = 5;
 /** The platform's cap on real cloud spending per month. */
 export const PLATFORM_CAP_MICRO = 80_000_000n;
+/** Fetching is free, so it has its own part of it. */
+export const FETCH_CAP_MICRO = 15_000_000n;
+
+/** Beyond this part of the cap, free usage stops, so that paid work goes on. */
+export function reserveOf(cap: bigint): bigint {
+  return (cap * 4n) / 5n;
+}
+
+/** Jobs of accounts that can pay beyond their free quota. */
+export function payingOnly() {
+  return sql`exists (select 1 from ${wallets} w where w.account_id = ${jobs.accountId} and w.paid_micro + w.credit_limit_micro > 0)`;
+}
 
 /** How many waiting jobs a node looks at in one go. */
 const CANDIDATES = 50;
@@ -170,11 +183,16 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
             sql`(${jobs.resources}->>'cpus')::int <= ${nodes.cpus}`,
             sql`(${jobs.resources}->>'memoryMb')::int <= ${nodes.memoryMb}`,
             sql`(${jobs.resources}->>'diskMb')::int <= ${nodes.diskMb}`,
+            spend && spend.spentMicro >= reserveOf(cap) ? payingOnly() : undefined,
             // One job at a time adds to an archive; the next one then has less to do.
             sql`not exists (select 1 from ${jobs} other where other.archive_key = ${jobs.archiveKey} and other.status = 'leased')`,
           ),
         )
-        .orderBy(asc(jobs.seq))
+        // Whoever has the least running goes first; the oldest of those.
+        .orderBy(
+          sql`(select count(*) from ${jobs} busy where busy.account_id = ${jobs.accountId} and busy.status = 'leased')`,
+          asc(jobs.seq),
+        )
         .limit(CANDIDATES);
       for (const { id, runId } of waiting) {
         // Skips runs another node is leasing from right now.
@@ -436,11 +454,23 @@ export async function expire(database: Db, options: QueueOptions = {}): Promise<
 }
 
 /** Adds to what the cloud really cost this month. */
-export async function recordCloudSpend(tx: Executor, micro: bigint, now: Date = new Date()): Promise<void> {
+export async function recordCloudSpend(
+  tx: Executor,
+  micro: bigint,
+  now: Date = new Date(),
+  pool: 'compute' | 'fetch' = 'compute',
+): Promise<void> {
+  const fetchMicro = pool === 'fetch' ? micro : 0n;
   await tx
     .insert(cloudSpend)
-    .values({ month: monthOf(now), spentMicro: micro })
-    .onConflictDoUpdate({ target: cloudSpend.month, set: { spentMicro: sql`${cloudSpend.spentMicro} + ${micro}` } });
+    .values({ month: monthOf(now), spentMicro: micro, fetchMicro })
+    .onConflictDoUpdate({
+      target: cloudSpend.month,
+      set: {
+        spentMicro: sql`${cloudSpend.spentMicro} + ${micro}`,
+        fetchMicro: sql`${cloudSpend.fetchMicro} + ${fetchMicro}`,
+      },
+    });
 }
 
 /** UTC, like the budget it caps. */

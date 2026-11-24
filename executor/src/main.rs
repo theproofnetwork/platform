@@ -1,6 +1,7 @@
 //! Configuration, all from the environment:
 //!   EXECUTOR_URL         the verification Worker, https
 //!   EXECUTOR_TOKEN_FILE  a file with this node's token
+//!   EXECUTOR_ACCESS_ID, EXECUTOR_ACCESS_SECRET   Cloudflare Access, if it is in front of the Worker
 //!   EXECUTOR_WORK        a directory of its own (default /var/lib/proofexchange)
 //!   EXECUTOR_RUNSC, EXECUTOR_CRANE   the binaries (default: from PATH)
 //!   EXECUTOR_IDLE_EXIT_SECONDS       exit after this long without a job
@@ -35,11 +36,14 @@ fn main() -> Result<()> {
     unsafe { libc::umask(0o022) };
     let token = std::fs::read_to_string(env::var("EXECUTOR_TOKEN_FILE").context("EXECUTOR_TOKEN_FILE")?)?;
     let allow_http = env::var("EXECUTOR_ALLOW_HTTP").is_ok_and(|v| v == "1");
-    let api = Api::new(
+    let mut api = Api::new(
         &env::var("EXECUTOR_URL").context("EXECUTOR_URL")?,
         token.trim(),
         allow_http,
     )?;
+    if let (Ok(id), Ok(secret)) = (env::var("EXECUTOR_ACCESS_ID"), env::var("EXECUTOR_ACCESS_SECRET")) {
+        api = api.with_access(&id, &secret);
+    }
     let work = path("EXECUTOR_WORK", "/var/lib/proofexchange");
     std::fs::create_dir_all(&work)?;
     let sandbox = Runsc {
