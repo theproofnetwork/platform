@@ -566,7 +566,7 @@ describe('what ended', () => {
 });
 
 describe('what waits for a machine', () => {
-  it('is told when a job is reported, when a submission comes, and when its copy does', async () => {
+  it('is told when a submission comes and when its copy is asked for, but not for the next jobs of a run', async () => {
     const queued = vi.fn();
     deps.queued = queued;
     const wake = vi.fn(async () => {});
@@ -577,7 +577,7 @@ describe('what waits for a machine', () => {
       const l = await leased();
       expect(queued).not.toHaveBeenCalled();
       await post(`/v1/jobs/${l.jobId}/report`, l.token, { leaseNo: 1, report: report('accept') });
-      expect(queued).toHaveBeenCalledTimes(1);
+      expect(queued).not.toHaveBeenCalled();
       wake.mockClear();
       const copied = queueSnapshotter({ waitMs: 0, db: () => db });
       const ref = { repoUrl: 'https://github.com/example/new', commit: '7'.repeat(40) };
