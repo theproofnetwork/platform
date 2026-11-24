@@ -1,5 +1,14 @@
 import { z } from 'zod';
-import { CheckVerdict, FetchLease, FetchReport, ImageLease, ImageReport, Lease, Manifest, Report } from '../src/lib/contract';
+import {
+  CheckVerdict,
+  FetchLease,
+  FetchReport,
+  ImageLease,
+  ImageReport,
+  Lease,
+  Manifest,
+  Report,
+} from '../src/lib/contract';
 
 /** File name to content. */
 export function contractSchemas(): Record<string, string> {

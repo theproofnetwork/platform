@@ -39,19 +39,19 @@ function describe(error: ErrorObject): string {
  * snapshots has no `bundleSha256`, so its job fails validation.
  */
 export function jobOf(
-  s: Pick<Submission, 'commit' | 'sha256' | 'bundleSha256' | 'module'>,
+  s: Pick<Submission, 'commit' | 'sha256' | 'bundleSha256' | 'params'>,
   c: Challenge,
   v: Verifier,
 ): Job {
   return {
     challenge: {
-      snapshot: { commit: c.commit, sha256: c.sha256, bundleSha256: c.bundleSha256 ?? '' },
-      module: c.module,
-      theorem: c.theorem,
+      snapshot: { commit: c.commit ?? '', sha256: c.sha256 ?? '', bundleSha256: c.bundleSha256 ?? '' },
+      module: String(c.params.module ?? ''),
+      theorem: String(c.params.theorem ?? ''),
     },
     submission: {
       snapshot: { commit: s.commit, sha256: s.sha256, bundleSha256: s.bundleSha256 ?? '' },
-      module: s.module,
+      module: String(s.params.module ?? ''),
     },
     verifier: { git: { repoUrl: v.repoUrl, commit: v.commit, sha256: v.sha256 }, folder: v.folder, image: v.image },
   };

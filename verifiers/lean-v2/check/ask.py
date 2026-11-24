@@ -16,7 +16,7 @@ def read(side, job):
     commit = job[side]["commit"]
     repo = px.TMP / side
     px.clone(px.IN / f"job.{side}", commit, repo)
-    if not px.MODULE.match(job[side]["module"]) or len(job[side]["module"]) > 200:
+    if not px.MODULE.match(job[side]["params"]["module"]) or len(job[side]["params"]["module"]) > 200:
         raise px.Bad("the module name isn't supported: dotted ASCII identifiers only")
     for path in px.git("ls-tree", "-r", "-t", "-z", "--name-only", commit, cwd=repo).split("\0"):
         if px.COMPILED.search(path):
@@ -38,8 +38,8 @@ def out(name, text):
 
 def main(side):
     job = px.job()
-    theorem, c = job["challenge"]["theorem"], job["challenge"]["module"]
-    s = job["submission"]["module"] if side == "submission" else c
+    theorem, c = job["challenge"]["params"]["theorem"], job["challenge"]["params"]["module"]
+    s = job["submission"]["params"]["module"] if side == "submission" else c
     try:
         packages = read(side, job)
         if side == "challenge" and (not theorem or len(theorem) > 200 or any(x.isspace() or not x.isprintable() for x in theorem)):

@@ -42,7 +42,7 @@ def main(side):
         entries.append((p, to / p["subDir"]))
         found[p["name"]] = (p, source)
     px.overrides(entries, px.TMP / "overrides.json")
-    if px.run(["/opt/px/plan", str(ws), str(px.TMP / "overrides.json"), job[side]["module"], str(px.TMP / "plan.json")]):
+    if px.run(["/opt/px/plan", str(ws), str(px.TMP / "overrides.json"), job[side]["params"]["module"], str(px.TMP / "plan.json")]):
         sys.exit(1)
     plan = json.loads((px.TMP / "plan.json").read_text())["packages"]
 

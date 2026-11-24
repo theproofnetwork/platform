@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { challenges, type Challenge } from '@/db/schema';
+import { challenges, type Challenge, type Verifier } from '@/db/schema';
+import { parametersOf, valueOf } from '@/lib/contract/parameters';
 import { blobUrl, excerptDeclaration, rawSourceUrl, type Statement } from '@/lib/statement';
 import type { Db } from './ledger';
 
@@ -21,10 +22,17 @@ const FETCH_TIMEOUT_MS = 4_000;
  */
 export async function challengeStatement(
   challenge: Challenge,
+  verifier: Pick<Verifier, 'manifest'>,
   options: { db?: Db; fetch?: typeof fetch } = {},
 ): Promise<Statement | null> {
   const database = options.db ?? getDb();
-  const raw = rawSourceUrl(challenge, challenge.module);
+  const { fields } = parametersOf(verifier).challenge;
+  const moduleName = valueOf(fields, 'lean_module', challenge.params);
+  const theorem = valueOf(fields, 'lean_name', challenge.params);
+  const { repoUrl, commit } = challenge;
+  if (!moduleName || !theorem || !repoUrl || !commit) return null;
+  const git = { repoUrl, commit };
+  const raw = rawSourceUrl(git, moduleName);
   if (!raw) return null;
 
   let source = challenge.source;
@@ -34,9 +42,9 @@ export async function challengeStatement(
     await database.update(challenges).set({ source }).where(eq(challenges.id, challenge.id));
   }
 
-  const excerpt = excerptDeclaration(source, challenge.theorem);
-  const url = blobUrl(challenge, challenge.module, { start: excerpt.startLine, end: excerpt.endLine });
-  return url ? { ...excerpt, url, module: challenge.module, commit: challenge.commit } : null;
+  const excerpt = excerptDeclaration(source, theorem);
+  const url = blobUrl(git, moduleName, { start: excerpt.startLine, end: excerpt.endLine });
+  return url ? { ...excerpt, url, module: moduleName, commit } : null;
 }
 
 async function fetchSource(url: string, fetcher: typeof fetch): Promise<string | null> {

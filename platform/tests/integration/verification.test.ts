@@ -44,7 +44,7 @@ function locator(n: number): SubmissionLocator {
       repoUrl: 'https://github.com/example/solution',
       commit: String(n).padStart(40, '0'),
     },
-    module: 'Solution',
+    params: { module: 'Solution' },
   };
 }
 
@@ -273,7 +273,14 @@ describe('F-005-AC6: evidence', () => {
     expect(decided.evidenceUrl).toBe(`http://test.local/api/v1/submissions/${id}/evidence`);
 
     const evidence = (await findEvidence(id))!;
-    expect(evidence).toMatchObject({ submissionId: id, verdict: 'passed', job: h.runner.created[0].job });
+    expect(evidence).toMatchObject({
+      submissionId: id,
+      verdict: 'passed',
+      job: {
+        submission: { params: { module: 'Solution' }, snapshot: h.runner.created[0].job.submission.snapshot },
+        verifier: h.runner.created[0].job.verifier,
+      },
+    });
     expect(evidence.runs).toHaveLength(2);
     for (const run of evidence.runs) {
       expect(run.logs['check.log']).toContain(run.machineId);
@@ -370,7 +377,7 @@ describe('F-005-AC7: recovery after a restart', () => {
 describe('F-005-AC8: jobs are validated against the runner’s job schema', () => {
   const invalid: Array<[string, SubmissionLocator]> = [
     ['an http repository', { ...locator(1), git: { ...locator(1).git, repoUrl: 'http://github.com/x/y' } }],
-    ['shell characters in a module name', { ...locator(1), module: 'Solution;rm -rf /' }],
+    ['shell characters in a module name', { ...locator(1), params: { module: 'Solution;rm -rf /' } }],
     ['a short commit id', { ...locator(1), git: { ...locator(1).git, commit: 'abc123' } }],
     [
       'a query string in the repository URL',

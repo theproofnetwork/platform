@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
 import { Lease, Manifest, type StepReport } from '@/lib/contract';
+import { LEAN } from '@/lib/contract/parameters';
 import { processOutbox } from '@/server/compute/outbox';
 import { expire, MAX_RETRIES } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
@@ -31,6 +32,7 @@ const manifestOf = (steps: unknown[]) =>
   Manifest.parse({
     version: 1,
     name: 'fake',
+    parameters: LEAN,
     groups: { g: { min: FOUR, default: FOUR }, h: { min: FOUR, default: FOUR } },
     entrypoints: { verify: { inputs: ['challenge', 'submission'], steps } },
   });
@@ -87,7 +89,7 @@ const submit = (n = 1) =>
     accountId: proverId,
     locator: {
       git: { repoUrl: 'https://github.com/example/solution', commit: String(n).padStart(40, '0') },
-      module: 'Solution',
+      params: { module: 'Solution' },
     },
   });
 const at = (input: Lease['inputs'][string]) => {
@@ -119,7 +121,7 @@ describe('leasing', () => {
     expect(lease.keep).toEqual([]);
     expect(lease.resources).toEqual(FOUR);
     expect(at(lease.inputs['job.challenge']).url).toContain(`/b/snapshots/${'c'.repeat(64)}.bundle?`);
-    expect(lease.params).toMatchObject({ submission: { module: 'Solution' } });
+    expect(lease.params).toMatchObject({ submission: { params: { module: 'Solution' } } });
     expect(JSON.stringify(lease)).not.toContain('SK');
     expect((await db.select().from(nodes))[0].lastSeenAt).not.toBeNull();
   });

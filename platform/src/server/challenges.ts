@@ -1,10 +1,11 @@
 import type { Manifest } from '@/lib/contract';
 import { randomBytes } from 'node:crypto';
-import { and, count, eq, gt } from 'drizzle-orm';
+import { and, count, eq, gt, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { ChallengeLocator, type VerifierLocator } from '@/lib/locators';
+import { checkValues, parametersOf, valueOf } from '@/lib/contract/parameters';
 import { slugify } from '@/lib/slug';
 import { modulePath } from '@/lib/statement';
 import { imagesOf, imagesState, refusedImage, wantImages } from './compute/images';
@@ -37,6 +38,7 @@ async function withFreeSlug<T>(wanted: string, explicit: boolean, insert: (slug:
 export interface CreateChallengeInput {
   title: string;
   description?: string | null;
+  verifierId: string;
   locator: ChallengeLocator;
   createdBy: string;
   slug?: string;
@@ -65,17 +67,26 @@ export async function createChallenge(
       parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
     );
   }
-  const { git, module, theorem } = parsed.data;
+  const { git } = parsed.data;
+  const [verifier] = await database.select().from(verifiers).where(eq(verifiers.id, input.verifierId));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  const { source, fields } = parametersOf(verifier).challenge;
+  if (source === 'required' && !git)
+    throw new ApiError(400, 'validation_error', 'git: the verifier needs a repository');
+  if (source === 'none' && git) throw new ApiError(400, 'validation_error', 'git: the verifier takes no repository');
+  const checked = checkValues(fields, parsed.data.params);
+  if ('problem' in checked) throw new ApiError(400, 'validation_error', `params.${checked.problem}`);
+  const params = checked.values;
   const existing = async () => {
     const [row] = await database
       .select()
       .from(challenges)
       .where(
         and(
-          eq(challenges.repoUrl, git.repoUrl),
-          eq(challenges.commit, git.commit),
-          eq(challenges.module, module),
-          eq(challenges.theorem, theorem),
+          eq(challenges.verifierId, verifier.id),
+          git ? eq(challenges.repoUrl, git.repoUrl) : isNull(challenges.repoUrl),
+          git ? eq(challenges.commit, git.commit) : isNull(challenges.commit),
+          eq(challenges.params, params),
         ),
       );
     return row;
@@ -83,7 +94,8 @@ export async function createChallenge(
   const found = await existing();
   if (found) return { challenge: found, created: false };
 
-  const taken = await snapshot(git, modulePath(module), input.createdBy);
+  const moduleName = valueOf(fields, 'lean_module', params);
+  const taken = git ? await snapshot(git, moduleName ? modulePath(moduleName) : undefined, input.createdBy) : null;
   try {
     const challenge = await withFreeSlug(
       input.slug ?? slugify(input.title, 'challenge'),
@@ -95,13 +107,13 @@ export async function createChallenge(
             slug,
             title: input.title,
             description: input.description ?? null,
-            repoUrl: git.repoUrl,
-            commit: git.commit,
-            sha256: taken.snapshot.sha256,
-            bundleSha256: taken.snapshot.bundleSha256,
-            module,
-            theorem,
-            source: taken.keptFile,
+            verifierId: verifier.id,
+            params,
+            repoUrl: git?.repoUrl ?? null,
+            commit: git?.commit ?? null,
+            sha256: taken?.snapshot.sha256 ?? null,
+            bundleSha256: taken?.snapshot.bundleSha256 ?? null,
+            source: taken?.keptFile ?? null,
             createdBy: input.createdBy,
           })
           .returning();

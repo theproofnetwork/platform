@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Parameters } from './parameters';
 
 /**
  * The contract between the verification Worker, the nodes and verifiers: the
@@ -131,7 +132,7 @@ const Fetch = z.strictObject({ name: Name, list: Ref, max: z.number().int().min(
 export type Fetch = z.infer<typeof Fetch>;
 
 const Entrypoint = z.strictObject({
-  inputs: z.array(Name).min(1).max(16),
+  inputs: z.array(Name).max(16),
   steps: z.array(Step).min(1).max(32),
   fetches: z.array(Fetch).max(8).default([]),
   /** Outputs that stay, as evidence of what was judged. */
@@ -152,6 +153,7 @@ export const Manifest = z
     version: z.literal(1),
     name: Name,
     groups: z.record(Name, Group),
+    parameters: Parameters.default(Parameters.parse({})),
     entrypoints: z.record(Name, Entrypoint),
   })
   .superRefine((m, ctx) => {
@@ -163,9 +165,10 @@ export const Manifest = z
     }
     for (const [name, entry] of Object.entries(m.entrypoints)) checkEntrypoint(name, entry, m.groups, fail);
     const check = m.entrypoints[CHECK_CHALLENGE];
+    const source = m.parameters.challenge.source === 'required' ? ['challenge'] : [];
     const given: Record<string, string[]> = {
-      [VERIFY]: ['challenge', 'submission', ...Object.keys(check?.results ?? {})],
-      [CHECK_CHALLENGE]: ['challenge'],
+      [VERIFY]: [...source, 'submission', ...Object.keys(check?.results ?? {})],
+      [CHECK_CHALLENGE]: source,
     };
     for (const [name, inputs] of Object.entries(given)) {
       const unknown = m.entrypoints[name]?.inputs.filter((i) => !inputs.includes(i)) ?? [];

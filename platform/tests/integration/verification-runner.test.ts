@@ -114,7 +114,7 @@ let solutionUrl: string;
 let challengeUrl: string;
 
 function locator(module: string, repoUrl = solutionUrl): SubmissionLocator {
-  return { git: { repoUrl, commit: newCommit(repoUrl) }, module };
+  return { git: { repoUrl, commit: newCommit(repoUrl) }, params: { module } };
 }
 
 /** A market on a challenge snapshotted from `repoUrl`. */
@@ -122,7 +122,11 @@ async function makeMarket(repoUrl: string, verifierId: string) {
   const creator = await makeTrader(`creator-${crypto.randomUUID().slice(0, 8)}`);
   const { challenge } = await createChallenge({
     title: 'Collatz',
-    locator: { git: { repoUrl, commit: newCommit(repoUrl) }, module: 'Challenge', theorem: 'Challenge.main' },
+    locator: {
+      git: { repoUrl, commit: newCommit(repoUrl) },
+      params: { module: 'Challenge', theorem: 'Challenge.main' },
+    },
+    verifierId,
     createdBy: creator.id,
   });
   return (
@@ -233,7 +237,7 @@ describe.skipIf(!configured)('F-005 against a real runner (docker, verifiers/fak
     const [challenge] = await db.select().from(challenges);
     const sub = locator('Reject');
     const { snapshot } = await getSnapshotter().take(sub.git);
-    const job = jobOf({ ...snapshot, module: sub.module }, challenge, verifier);
+    const job = jobOf({ ...snapshot, params: sub.params }, challenge, verifier);
     const key = `test-${crypto.randomUUID()}`;
     const first = await runner().startRun(job, key);
     const again = await runner().startRun(job, key);

@@ -19,6 +19,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { Manifest } from '@/lib/contract';
+import type { Values } from '@/lib/contract/parameters';
 import type { CurrentRun, RunResult } from '@/lib/runner';
 import { user } from './auth-schema';
 
@@ -107,9 +108,10 @@ const gitCommit = () => ({
 });
 
 /**
- * A challenge: a challenge locator (git commit, Lean module, theorem name)
- * plus a human title and description. The locator is what decides; the title
- * and description never do. Immutable once created, and unique by locator.
+ * A challenge: a question a verifier can judge answers to. What decides is the
+ * verifier, the values of the fields it declares (`lib/contract/parameters.ts`)
+ * and, if it wants one, a repository at a commit. The title and description
+ * never do. Immutable once created, and unique by what decides.
  */
 export const challenges = pgTable(
   'challenges',
@@ -119,17 +121,24 @@ export const challenges = pgTable(
     title: text('title').notNull(),
     /** Markdown with TeX math. Never decides anything. */
     description: text('description'),
-    ...gitCommit(),
+    /** Another verifier is another question, so a challenge is tied to one. */
+    verifierId: uuid('verifier_id')
+      .notNull()
+      .references((): AnyPgColumn => verifiers.id),
+    /** The values of the verifier's fields. */
+    params: jsonb('params').$type<Values>().notNull(),
+    /** Null for a verifier whose challenges have no repository. */
+    repoUrl: text('repo_url'),
+    commit: text('commit'),
+    sha256: text('sha256'),
     /**
      * The snapshot of the repository at the commit (`server/snapshots/`): `sha256` above is
      * its tree digest, this the sha256 of the bundle, its name in the snapshot store. Null
      * for challenges from before snapshots; those can't be run.
      */
     bundleSha256: text('bundle_sha256'),
-    module: text('module').notNull(),
-    theorem: text('theorem').notNull(),
     /**
-     * The module's Lean file at the commit, fetched from GitHub the first time
+     * The file it names at the commit, fetched from GitHub the first time
      * the market page shows it (`server/challenge-source.ts`). Display only,
      * never decides anything; null until fetched or when it can't be.
      */
@@ -138,16 +147,21 @@ export const challenges = pgTable(
     createdAt: createdAt(),
     /**
      * What the home page's search matches: the title, then the slug and the
-     * Lean names, then the description. Lean names are split on `.` and `_`, so
+     * values, then the description. values are split on `.` and `_`, so
      * `Nat.twin_prime` is found by "twin prime".
      */
     searchVector: tsvector('search_vector').generatedAlwaysAs(
-      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || coalesce(theorem, '') || ' ' || coalesce(module, ''), '-._', '   ')), 'B') || setweight(to_tsvector('english', coalesce(description, '')), 'C')`,
+      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || params::text, '-._":{}[]', '          ')), 'B') || setweight(to_tsvector('english', coalesce(description, '')), 'C')`,
     ),
   },
   (t) => [
     uniqueIndex('challenges_slug_key').on(t.slug),
-    uniqueIndex('challenges_locator_key').on(t.repoUrl, t.commit, t.module, t.theorem),
+    uniqueIndex('challenges_locator_key').on(
+      t.verifierId,
+      sql`coalesce(${t.repoUrl}, '')`,
+      sql`coalesce(${t.commit}, '')`,
+      sql`md5(${t.params}::text)`,
+    ),
     index('challenges_created_idx').on(t.createdAt, t.id),
     index('challenges_search_idx').using('gin', t.searchVector),
   ],
@@ -377,9 +391,9 @@ export const submissionStatus = pgEnum('submission_status', [
 ]);
 
 /**
- * A submission: a submission locator (git commit, Lean module) claimed to
- * prove a challenge under a verifier. It belongs to the (challenge, verifier)
- * pair, not to one market: a pass resolves YES every market on the pair whose
+ * A submission: a repository at a commit, with the values of the verifier's
+ * fields, claimed to solve a challenge. It belongs to the challenge (and its
+ * verifier), not to one market: a pass resolves YES every market on it whose
  * due date it was made by. Public from the start; the locator points at a
  * public repository anyway.
  *
@@ -406,7 +420,8 @@ export const submissions = pgTable(
     ...gitCommit(),
     /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
     bundleSha256: text('bundle_sha256'),
-    module: text('module').notNull(),
+    /** The values of the verifier's fields for a submission. */
+    params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),
     /** A stable reason code from the verifier or runner, such as `disallowed_axiom`. */
     reason: text('reason'),
@@ -437,7 +452,7 @@ export const submissions = pgTable(
     index('submissions_account_id_idx').on(t.accountId),
     // One live submission per locator and pair; a `couldnt_finish` one may be retried.
     uniqueIndex('submissions_locator_key')
-      .on(t.challengeId, t.verifierId, t.repoUrl, t.commit, t.module)
+      .on(t.challengeId, t.verifierId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
       .where(sql`status <> 'couldnt_finish'`),
   ],
 );

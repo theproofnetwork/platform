@@ -110,7 +110,7 @@ describe('a challenge', () => {
     const { submission } = await createSubmission({
       marketId: market.marketId,
       accountId: (await makeTrader('prover')).id,
-      locator: { git: { repoUrl: 'https://github.com/x/s', commit: '1'.repeat(40) }, module: 'S' },
+      locator: { git: { repoUrl: 'https://github.com/x/s', commit: '1'.repeat(40) }, params: {} },
     });
     const all = await db.select().from(runs);
     const verify = all.find((r) => r.subject === `submission:${submission.id}`);

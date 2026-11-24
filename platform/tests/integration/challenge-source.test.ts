@@ -33,7 +33,7 @@ describe('the statement on the market page', () => {
     const challenge = await makeChallenge('collatz');
     const { fetcher, urls } = fakeFetch(() => new Response(SOURCE));
 
-    const first = await challengeStatement(challenge, { db, fetch: fetcher });
+    const first = await challengeStatement(challenge, { manifest: null }, { db, fetch: fetcher });
     expect(urls).toEqual([`https://raw.githubusercontent.com/example/challenges/${'a'.repeat(40)}/Challenges.lean`]);
     expect(first).toMatchObject({
       found: true,
@@ -45,7 +45,7 @@ describe('the statement on the market page', () => {
 
     const [stored] = await db.select().from(challenges).where(eq(challenges.id, challenge.id));
     expect(stored.source).toBe(SOURCE);
-    const again = await challengeStatement(stored, { db, fetch: fetcher });
+    const again = await challengeStatement(stored, { manifest: null }, { db, fetch: fetcher });
     expect(again).toEqual(first);
     expect(urls).toHaveLength(1);
   });
@@ -53,7 +53,7 @@ describe('the statement on the market page', () => {
   it('shows nothing, and stores nothing, when the file cannot be fetched', async () => {
     const challenge = await makeChallenge('collatz');
     const { fetcher } = fakeFetch(() => new Response('Not Found', { status: 404 }));
-    expect(await challengeStatement(challenge, { db, fetch: fetcher })).toBeNull();
+    expect(await challengeStatement(challenge, { manifest: null }, { db, fetch: fetcher })).toBeNull();
     const [stored] = await db.select().from(challenges).where(eq(challenges.id, challenge.id));
     expect(stored.source).toBeNull();
   });
@@ -63,14 +63,18 @@ describe('the statement on the market page', () => {
     const fetcher = (async () => {
       throw new TypeError('fetch failed');
     }) as typeof fetch;
-    expect(await challengeStatement(challenge, { db, fetch: fetcher })).toBeNull();
+    expect(await challengeStatement(challenge, { manifest: null }, { db, fetch: fetcher })).toBeNull();
   });
 
   it('never fetches for a repository outside GitHub', async () => {
     const challenge = await makeChallenge('collatz');
     const { fetcher, urls } = fakeFetch(() => new Response(SOURCE));
     expect(
-      await challengeStatement({ ...challenge, repoUrl: 'https://gitlab.com/x/y' }, { db, fetch: fetcher }),
+      await challengeStatement(
+        { ...challenge, repoUrl: 'https://gitlab.com/x/y' },
+        { manifest: null },
+        { db, fetch: fetcher },
+      ),
     ).toBeNull();
     expect(urls).toEqual([]);
   });

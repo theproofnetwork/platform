@@ -2,6 +2,7 @@ import { and, eq, ne } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
+import { checkValues, parametersOf } from '@/lib/contract/parameters';
 import { SubmissionLocator } from '@/lib/locators';
 import { ApiError } from './api/errors';
 import { requireQuota } from './compute/quota';
@@ -43,12 +44,15 @@ export async function createSubmission(
       parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
     );
   }
-  const { git, module } = parsed.data;
+  const { git } = parsed.data;
   const [pair] = await database
     .select({ challenge: challenges, verifier: verifiers })
     .from(challenges)
     .innerJoin(verifiers, eq(verifiers.id, market.verifierId))
     .where(eq(challenges.id, market.challengeId));
+  const checked = checkValues(parametersOf(pair.verifier).submission.fields, parsed.data.params);
+  if ('problem' in checked) throw new ApiError(422, 'invalid_job', `params.${checked.problem}`);
+  const params = checked.values;
 
   const live = async () => {
     const [row] = await database
@@ -60,7 +64,7 @@ export async function createSubmission(
           eq(submissions.verifierId, market.verifierId),
           eq(submissions.repoUrl, git.repoUrl),
           eq(submissions.commit, git.commit),
-          eq(submissions.module, module),
+          eq(submissions.params, params),
           ne(submissions.status, 'couldnt_finish'),
         ),
       );
@@ -74,16 +78,16 @@ export async function createSubmission(
   if (now.getTime() >= market.dueAt.getTime()) {
     throw new EngineError('market_closed', `market ${market.id} is past its due date`);
   }
-  if (!pair.challenge.bundleSha256) {
+  if (pair.challenge.repoUrl && !pair.challenge.bundleSha256) {
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
 
   if (pair.verifier.manifest) await requireQuota(input.accountId, pair.verifier.manifest, database);
 
   const taken = await snapshot(git, undefined, input.accountId);
-  const row = { ...taken.snapshot, module };
+  const row = { ...taken.snapshot, params };
   try {
-    parseJob(jobOf(row, pair.challenge, pair.verifier));
+    if (!pair.verifier.manifest) parseJob(jobOf(row, pair.challenge, pair.verifier));
   } catch (err) {
     if (err instanceof InvalidJobError) throw new ApiError(422, 'invalid_job', err.message);
     throw err;
@@ -100,7 +104,7 @@ export async function createSubmission(
           commit: git.commit,
           sha256: taken.snapshot.sha256,
           bundleSha256: taken.snapshot.bundleSha256,
-          module,
+          params,
           createdAt: now,
         })
         .returning();

@@ -14,6 +14,7 @@ import { asc, eq } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import { challenges, markets, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { Manifest } from '@/lib/contract';
+import { LEAN } from '@/lib/contract/parameters';
 import { createAccount } from '@/server/accounts';
 import { ApiError } from '@/server/api/errors';
 import { requireChecked } from '@/server/compute/challenge';
@@ -33,6 +34,7 @@ const sh = (script: string) => ['/bin/sh', '-c', script];
 const manifest = Manifest.parse({
   version: 1,
   name: 'fake',
+  parameters: LEAN,
   groups: Object.fromEntries(['list', 'part', 'build', 'check'].map((g) => [g, { min: SMALL, default: SMALL }])),
   entrypoints: {
     verify: {
@@ -142,19 +144,6 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
       createAccount({ handle: `${n}-${run}`, displayName: n, grantMicro: 1_000_000_000n }, db),
     ),
   );
-  const [challenge] = await db
-    .insert(challenges)
-    .values({
-      slug: `e2e-${run}`,
-      title: 'End to end',
-      repoUrl: `https://github.com/example/e2e-${run}`,
-      commit: challengeSource.commit,
-      sha256: sha(run),
-      bundleSha256: await upload(challengeSource.data),
-      module: challengeSource.module,
-      theorem: challengeSource.theorem,
-    })
-    .returning();
   const [verifier] = await db
     .insert(verifiers)
     .values({
@@ -166,6 +155,19 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
       folder: `verifiers/${manifest.name}`,
       image: IMAGE,
       manifest,
+    })
+    .returning();
+  const [challenge] = await db
+    .insert(challenges)
+    .values({
+      slug: `e2e-${run}`,
+      title: 'End to end',
+      repoUrl: `https://github.com/example/e2e-${run}`,
+      commit: challengeSource.commit,
+      sha256: sha(run),
+      bundleSha256: await upload(challengeSource.data),
+      verifierId: verifier.id,
+      params: { module: challengeSource.module, theorem: challengeSource.theorem },
     })
     .returning();
   for (;;) {
@@ -180,7 +182,6 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
   const market = await createMarket(
     {
       challengeId: challenge.id,
-      verifierId: verifier.id,
       creatorId: creator.id,
       dueAt: new Date(Date.now() + 86_400_000),
     },
@@ -194,7 +195,10 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
     await createSubmission({
       marketId: market.marketId,
       accountId: prover.id,
-      locator: { git: { repoUrl: 'https://github.com/example/s', commit: source.commit }, module: source.module },
+      locator: {
+        git: { repoUrl: 'https://github.com/example/s', commit: source.commit },
+        params: { module: source.module },
+      },
     });
   }
 }
