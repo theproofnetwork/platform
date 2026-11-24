@@ -3,14 +3,14 @@
 //! has no network and works out what was fetched. Nothing from the repository
 //! is checked out or run.
 use crate::api::Api;
-use crate::contract::{Digest, End, FetchLease, FetchReport, Limits, Resources};
+use crate::contract::{Digest, End, FetchLease, FetchReport, Limit, Limits, Resources};
 use crate::files::{self, Taken};
 use crate::images::Images;
 use crate::net;
+use crate::outdir::{self, OutDir};
 use crate::sandbox::{Run, Sandbox};
 use anyhow::{Context, Result, ensure};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,7 @@ impl Fetcher<'_> {
     pub fn run(&self, lease: &FetchLease, asked: Instant) -> Result<()> {
         let dir = self.work.join("fetch");
         if dir.exists() {
+            outdir::sweep(&dir);
             fs::remove_dir_all(&dir)?;
         }
         fs::create_dir_all(&dir)?;
@@ -57,6 +58,58 @@ impl Fetcher<'_> {
         told.map(|_| ())
     }
 
+    /// Fails unless this node can fetch. Its network may be the problem, and
+    /// must not be reported as that of somebody's repository.
+    pub fn check(&self) -> Result<()> {
+        let lease = FetchLease {
+            fetch_id: "00000000-0000-0000-0000-000000000000".into(),
+            lease_no: 1,
+            token: String::new(),
+            leased_for_ms: 0,
+            repo_url: "https://github.com/octocat/Hello-World".into(),
+            commit: "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d".into(),
+            keep_file: None,
+        };
+        let dir = self.work.join("fetch-check");
+        if dir.exists() {
+            outdir::sweep(&dir);
+            fs::remove_dir_all(&dir)?;
+        }
+        fs::create_dir_all(&dir)?;
+        let host = lease.host()?;
+        let addresses = net::public_addresses(host).context("no address of github.com")?;
+        let rootfs = self.images.rootfs(IMAGE)?;
+        let (end, out, log) = self.first_half(&lease, &dir, &rootfs, host, &addresses, &|| false)?;
+        ensure!(end == (End::Exited { code: 0 }), "fetching ended with {end:?}: {log}");
+        drop(out);
+        Ok(fs::remove_dir_all(&dir)?)
+    }
+
+    fn first_half(
+        &self,
+        lease: &FetchLease,
+        dir: &Path,
+        rootfs: &Path,
+        host: &str,
+        addresses: &[std::net::Ipv4Addr],
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(End, OutDir, String)> {
+        let hosts = dir.join("hosts");
+        // The sandbox has no DNS: this is the only name it knows.
+        fs::write(
+            &hosts,
+            addresses.iter().map(|a| format!("{a} {host}\n")).collect::<String>(),
+        )?;
+        let fetch = Step {
+            name: "fetch",
+            script: FETCH,
+            network: true,
+            hosts: Some(hosts),
+            bundle: None,
+        };
+        self.step(lease, dir, rootfs, &fetch, addresses, stop)
+    }
+
     /// An error is the node's failure.
     fn copy(&self, lease: &FetchLease, dir: &Path, stop: &dyn Fn() -> bool) -> Result<FetchReport> {
         lease.check()?;
@@ -65,30 +118,17 @@ impl Fetcher<'_> {
             return Ok(FetchReport::refused("repository_unreachable"));
         };
         let rootfs = self.images.rootfs(IMAGE)?;
-        let hosts = dir.join("hosts");
-        // The sandbox has no DNS: this is the only name it knows.
-        fs::write(
-            &hosts,
-            addresses.iter().map(|a| format!("{a} {host}\n")).collect::<String>(),
-        )?;
-
-        let fetch = Step {
-            name: "fetch",
-            script: FETCH,
-            network: true,
-            hosts: Some(hosts),
-            bundle: None,
-        };
-        let (end, out, log) = self.step(lease, dir, &rootfs, &fetch, &addresses, stop)?;
+        let (end, out, log) = self.first_half(lease, dir, &rootfs, host, &addresses, stop)?;
         match end {
             End::Exited { code: 0 } => {}
             End::Exited { code: 10 } => return Ok(FetchReport::refused("repository_unreachable")),
             End::Exited { code: 11 } => return Ok(FetchReport::refused("commit_not_found")),
+            End::Limit { limit: Limit::Time } => anyhow::bail!("fetching took too long"),
             End::Limit { .. } => return Ok(FetchReport::refused("repository_too_large")),
             end => anyhow::bail!("fetching ended with {end:?}: {log}"),
         }
         let bundle = dir.join("bundle");
-        let (sha256, bytes) = match files::take(&out.join("bundle"), &bundle, MAX_BUNDLE_BYTES)? {
+        let (sha256, bytes) = match files::take(&out.path.join("bundle"), &bundle, MAX_BUNDLE_BYTES)? {
             Taken::Ok { sha256, bytes } if bytes > 0 => (sha256, bytes),
             Taken::Refused => return Ok(FetchReport::refused("repository_too_large")),
             other => anyhow::bail!("the bundle is {other:?}"),
@@ -108,11 +148,11 @@ impl Fetcher<'_> {
             End::Exited { code: 13 } | End::Limit { .. } => return Ok(FetchReport::refused("repository_too_large")),
             end => anyhow::bail!("inspecting ended with {end:?}: {log}"),
         }
-        let digest = files::read_small(&out.join("digest"), 100).context("no digest")?;
+        let digest = files::read_small(&out.path.join("digest"), 100).context("no digest")?;
         let digest = String::from_utf8(digest)?.trim().to_string();
         ensure!(crate::contract::is_sha256(&digest), "not a digest");
-        let kept =
-            files::read_small(&out.join("kept"), MAX_KEPT_BYTES).map(|b| String::from_utf8_lossy(&b).replace('\0', ""));
+        let kept = files::read_small(&out.path.join("kept"), MAX_KEPT_BYTES)
+            .map(|b| String::from_utf8_lossy(&b).replace('\0', ""));
         ensure!(!stop(), "out of time");
         self.api.upload_bundle(
             lease,
@@ -121,6 +161,7 @@ impl Fetcher<'_> {
                 bytes,
             },
             &bundle,
+            stop,
         )?;
         Ok(FetchReport::Fetched {
             sha256: digest,
@@ -138,10 +179,9 @@ impl Fetcher<'_> {
         step: &Step,
         allow: &[std::net::Ipv4Addr],
         stop: &dyn Fn() -> bool,
-    ) -> Result<(End, PathBuf, String)> {
+    ) -> Result<(End, OutDir, String)> {
         let out = dir.join(format!("out-{}", step.name));
-        fs::create_dir(&out)?;
-        fs::set_permissions(&out, fs::Permissions::from_mode(0o777))?;
+        let held = OutDir::create(&out, DISK_MB)?;
         let script = dir.join(format!("script-{}", step.name));
         fs::write(&script, step.script)?;
         let mut inputs = vec![("script".to_string(), script)];
@@ -190,7 +230,7 @@ impl Fetcher<'_> {
             .chars()
             .take(2000)
             .collect();
-        Ok((end, out, log))
+        Ok((end, held, log))
     }
 }
 

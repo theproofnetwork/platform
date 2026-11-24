@@ -7,6 +7,7 @@ pub mod files;
 pub mod images;
 pub mod job;
 pub mod net;
+pub mod outdir;
 pub mod runsc;
 pub mod sandbox;
 pub mod selftest;

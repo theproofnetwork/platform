@@ -69,14 +69,27 @@ pub fn read_small(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
     (data.len() as u64 <= max_bytes).then_some(data)
 }
 
-/// Bytes on disk below a directory. Stops counting past `limit`.
+/// Bytes on disk below a directory. Stops counting past `limit`. What can't be
+/// counted counts as too much: a path can be too long to open, and hide files.
 pub fn usage(dir: &Path, limit: u64) -> u64 {
     let mut total = 0;
     let mut open = vec![dir.to_path_buf()];
     while let Some(d) = open.pop() {
-        let Ok(entries) = fs::read_dir(&d) else { continue };
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
+        let entries = match fs::read_dir(&d) {
+            Ok(entries) => entries,
+            // It may go away while the step runs.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return limit.saturating_add(1),
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return limit.saturating_add(1);
+            };
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return limit.saturating_add(1),
+            };
             // An inode costs something too, so a flood of empty files counts.
             total += meta.blocks() * 512 + 512;
             if meta.is_dir() {
@@ -127,6 +140,22 @@ mod tests {
         let fifo = d.path().join("fifo");
         std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
         assert_eq!(take(&fifo, &to, 10).unwrap(), Taken::Refused);
+    }
+
+    #[test]
+    fn counts_what_it_cannot_open_as_too_much() {
+        let d = tempfile::tempdir().unwrap();
+        let mut at = d.path().join("leaf");
+        fs::create_dir(&at).unwrap();
+        // Built from the inside out, as a step can with short paths.
+        for i in 0..60 {
+            let outer = d.path().join(format!("{i}{}", "a".repeat(99)));
+            fs::create_dir(&outer).unwrap();
+            fs::rename(&at, outer.join(at.file_name().unwrap())).unwrap();
+            at = outer;
+        }
+        assert!(usage(d.path(), 1 << 40) > 1 << 40);
+        fs::remove_dir_all(d.path()).unwrap();
     }
 
     #[test]

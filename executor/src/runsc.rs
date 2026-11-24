@@ -52,6 +52,9 @@ impl Runsc {
             .args(["stop", "pxstep-*.scope"])
             .stderr(Stdio::null())
             .status()?;
+        if !Self::rootless() {
+            Namespace::sweep();
+        }
         if self.work.exists() {
             fs::remove_dir_all(&self.work)?;
         }

@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// As in the contract (`platform/src/lib/contract`).
+pub const MAX_JSON_BYTES: u64 = 1_000_000;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Lease {
@@ -233,7 +236,7 @@ impl FetchLease {
         let host = authority.strip_suffix(":443").unwrap_or(authority);
         let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-';
         anyhow::ensure!(
-            !host.is_empty() && host.len() <= 253 && !host.starts_with('-') && host.chars().all(plain),
+            is_host(host) && host.len() <= 253 && !host.starts_with('-') && host.chars().all(plain),
             "not a host"
         );
         anyhow::ensure!(
@@ -245,6 +248,8 @@ impl FetchLease {
 
     pub fn check(&self) -> anyhow::Result<()> {
         self.host()?;
+        anyhow::ensure!(is_id(&self.fetch_id), "not a fetch id");
+        anyhow::ensure!(self.leased_for_ms <= 86_400_000, "too long a lease");
         let hex = |s: &str| s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
         anyhow::ensure!(
             matches!(self.commit.len(), 40 | 64) && hex(&self.commit),
@@ -285,9 +290,16 @@ impl Lease {
     /// The Worker checks manifests already. What this node turns into paths and
     /// arguments it checks again, so a broken Worker can't reach the node's files.
     pub fn check(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(is_id(&self.job_id), "not a job id");
+        // Nothing sensible is larger, and larger ones could overflow.
+        let r = &self.resources;
         anyhow::ensure!(
-            self.job_id.len() == 36 && self.job_id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
-            "not a job id"
+            (1..=64).contains(&r.cpus) && r.memory_mb <= 1_048_576 && r.disk_mb <= 1_048_576,
+            "too many resources"
+        );
+        anyhow::ensure!(
+            self.paid_for_ms <= 86_400_000 && self.steps.len() <= 32 && self.inputs.len() <= 1024,
+            "too large a lease"
         );
         anyhow::ensure!(
             self.inputs.keys().chain(&self.keep).all(|r| is_ref(r)),
@@ -306,10 +318,31 @@ impl Lease {
             );
             anyhow::ensure!(step.outputs.iter().all(|o| is_name(&o.name)), "bad step output");
             anyhow::ensure!(!step.command.is_empty(), "no command");
+            anyhow::ensure!(
+                step.limits.pids <= 32_768 && step.limits.seconds.is_none_or(|s| s <= 86_400),
+                "bad limits"
+            );
+            anyhow::ensure!(
+                step.outputs.iter().all(|o| o.max_bytes <= 5_000_000_000),
+                "too large an output"
+            );
             crate::images::digest_of(&step.image)?;
         }
         Ok(())
     }
+}
+
+fn is_id(s: &str) -> bool {
+    s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// A name with a top-level domain: no address in any notation, and nothing local.
+fn is_host(host: &str) -> bool {
+    let labels: Vec<_> = host.split('.').collect();
+    let top = labels
+        .last()
+        .is_some_and(|t| t.len() >= 2 && t.chars().all(|c| c.is_ascii_lowercase()));
+    labels.len() >= 2 && labels.iter().all(|l| !l.is_empty()) && top
 }
 
 pub fn is_sha256(s: &str) -> bool {
@@ -386,9 +419,32 @@ mod tests {
     }
 
     #[test]
+    fn refuses_numbers_that_make_no_sense() {
+        let lease = || -> Lease {
+            let text = include_str!("../../contract/examples/lease.json");
+            serde_json::from_str(text).unwrap()
+        };
+        let changes: [fn(&mut Lease); 7] = [
+            |l| l.resources.memory_mb = u64::MAX,
+            |l| l.resources.disk_mb = u64::MAX,
+            |l| l.resources.cpus = 0,
+            |l| l.steps[0].limits.pids = u64::MAX,
+            |l| l.steps[0].limits.seconds = Some(u64::MAX),
+            |l| l.steps[0].outputs[0].max_bytes = u64::MAX,
+            |l| l.paid_for_ms = u64::MAX,
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut l = lease();
+            l.check().unwrap();
+            change(&mut l);
+            assert!(l.check().is_err(), "{i}");
+        }
+    }
+
+    #[test]
     fn takes_https_addresses_only() {
         let lease = |url: &str| FetchLease {
-            fetch_id: String::new(),
+            fetch_id: "7434476e-e70d-4d74-82e0-d2fce96099f0".into(),
             lease_no: 1,
             token: String::new(),
             leased_for_ms: 1,
@@ -411,6 +467,12 @@ mod tests {
             "https://x/y?z",
             "file:///etc",
             "https:///x",
+            "https://127.0.0.1/x",
+            "https://2130706433/x",
+            "https://0x7f000001/x",
+            "https://localhost/x",
+            "https://a..bc/x",
+            "https://x.y1/z",
         ] {
             assert!(lease(bad).host().is_err(), "{bad}");
         }
@@ -422,7 +484,7 @@ mod tests {
             let l = FetchLease {
                 commit: commit.into(),
                 keep_file: keep.map(Into::into),
-                ..lease("https://x.y/z")
+                ..lease("https://x.yz/z")
             };
             assert!(l.check().is_err(), "{commit} {keep:?}");
         }

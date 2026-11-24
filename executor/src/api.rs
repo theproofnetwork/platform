@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 pub struct Api {
@@ -113,7 +114,7 @@ impl Api {
     }
 
     /// Uploads files that must be there before the report.
-    pub fn upload(&self, lease: &Lease, files: &[ToUpload]) -> Result<()> {
+    pub fn upload(&self, lease: &Lease, files: &[ToUpload], stop: &dyn Fn() -> bool) -> Result<()> {
         let list: Vec<_> = files
             .iter()
             .map(|f| {
@@ -126,7 +127,7 @@ impl Api {
         let uploads = res.body_mut().read_json::<Uploads>()?.uploads;
         ensure!(uploads.len() == files.len(), "not the uploads asked for");
         for (upload, file) in uploads.iter().zip(files) {
-            self.put(upload, &file.name, &file.path)?;
+            self.put(upload, &file.name, &file.path, stop)?;
         }
         Ok(())
     }
@@ -140,11 +141,17 @@ impl Api {
         }
     }
 
-    pub fn upload_bundle(&self, lease: &FetchLease, digest: &Digest, path: &Path) -> Result<()> {
+    pub fn upload_bundle(
+        &self,
+        lease: &FetchLease,
+        digest: &Digest,
+        path: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
         let body = serde_json::json!({ "file": { "sha256": digest.sha256, "bytes": digest.bytes } });
         let mut res = self.on_fetch(lease, "upload", body)?;
         ensure!(res.status() == 200, "upload answered {}", res.status());
-        self.put(&res.body_mut().read_json::<Upload>()?, "the bundle", path)
+        self.put(&res.body_mut().read_json::<Upload>()?, "the bundle", path, stop)
     }
 
     pub fn fetch_report(&self, lease: &FetchLease, report: &FetchReport) -> Result<bool> {
@@ -169,53 +176,31 @@ impl Api {
         self.post(&format!("/v1/fetches/{}/{action}", lease.fetch_id), &lease.token, &body)
     }
 
-    fn put(&self, upload: &Upload, what: &str, path: &Path) -> Result<()> {
+    fn put(&self, upload: &Upload, what: &str, path: &Path, stop: &dyn Fn() -> bool) -> Result<()> {
         let mut req = self.agent.put(&upload.url);
         for (name, value) in &upload.headers {
             req = req.header(name, value);
         }
         // With its length in a header, ureq streams the file as it is.
-        let code = req
-            .config()
-            .timeout_global(Some(Duration::from_secs(3600)))
-            .build()
-            .send(File::open(path)?)
-            .map_err(|e| anyhow!("uploading {what} failed: {}", kind_of(&e)))?
-            .status()
-            .as_u16();
+        let req = req.config().timeout_global(Some(Duration::from_secs(3600))).build();
+        let file = File::open(path)?;
+        let sent = until(stop, move || {
+            req.send(file)
+                .map(|res| res.status().as_u16())
+                .map_err(|e| anyhow!("{}", kind_of(&e)))
+        });
+        let code = sent.with_context(|| format!("uploading {what} failed"))?;
         // 409: there, and locked. 412: an earlier try already stored these bytes.
         ensure!(matches!(code, 200 | 409 | 412), "uploading {what} answered {code}");
         Ok(())
     }
 
     /// Downloads an input and checks its hash.
-    pub fn download(&self, url: &str, sha256: &str, to: &Path) -> Result<()> {
-        let mut res = self
-            .agent
-            .get(url)
-            .config()
-            .timeout_global(Some(Duration::from_secs(3600)))
-            .build()
-            .call()
-            .map_err(|_| anyhow!("downloading an input failed"))?;
-        ensure!(res.status() == 200, "an input answered {}", res.status());
-        let mut reader = res.body_mut().with_config().limit(MAX_INPUT_BYTES).reader();
-        let mut file = File::create(to)?;
-        let mut hash = <sha2::Sha256 as sha2::Digest>::new();
-        let mut buffer = vec![0; 64 * 1024];
-        loop {
-            let n = reader.read(&mut buffer)?;
-            if n == 0 {
-                break;
-            }
-            sha2::Digest::update(&mut hash, &buffer[..n]);
-            file.write_all(&buffer[..n])?;
-        }
-        ensure!(
-            crate::files::hex(&sha2::Digest::finalize(hash)) == sha256,
-            "an input has the wrong hash"
-        );
-        Ok(())
+    pub fn download(&self, url: &str, sha256: &str, to: &Path, stop: &dyn Fn() -> bool) -> Result<()> {
+        let (agent, url, sha256) = (self.agent.clone(), url.to_owned(), sha256.to_owned());
+        // Opened here: if it goes on after it was given up, it can't reach the next job's files.
+        let file = File::create(to)?;
+        until(stop, move || download(&agent, &url, &sha256, file))
     }
 
     fn on_job(
@@ -235,6 +220,47 @@ impl Api {
             .header("authorization", format!("Bearer {token}"))
             .send_json(body)?)
     }
+}
+
+/// Does something in the background, and gives up on it when `stop` says so.
+/// A request can't be interrupted; it is bounded by its own time limit.
+fn until<T: Send + 'static>(stop: &dyn Fn() -> bool, work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || tell.send(work()));
+    loop {
+        match told.recv_timeout(Duration::from_millis(50)) {
+            Ok(result) => return result,
+            Err(RecvTimeoutError::Disconnected) => bail!("a transfer panicked"),
+            Err(RecvTimeoutError::Timeout) => ensure!(!stop(), "out of time"),
+        }
+    }
+}
+
+fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File) -> Result<()> {
+    let mut res = agent
+        .get(url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(3600)))
+        .build()
+        .call()
+        .map_err(|_| anyhow!("downloading an input failed"))?;
+    ensure!(res.status() == 200, "an input answered {}", res.status());
+    let mut reader = res.body_mut().with_config().limit(MAX_INPUT_BYTES).reader();
+    let mut hash = <sha2::Sha256 as sha2::Digest>::new();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        sha2::Digest::update(&mut hash, &buffer[..n]);
+        file.write_all(&buffer[..n])?;
+    }
+    ensure!(
+        crate::files::hex(&sha2::Digest::finalize(hash)) == sha256,
+        "an input has the wrong hash"
+    );
+    Ok(())
 }
 
 fn ended(code: u16) -> Result<bool> {
