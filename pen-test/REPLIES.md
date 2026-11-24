@@ -283,4 +283,4 @@ Answers to [backend-redesign-2026-11-24/](backend-redesign-2026-11-24/README.md)
 | BP-08 challenge check | **Fixed:** it waits after a stall, and only the verifier's own words about the challenge are `challenge_invalid`. The check stays in the handler; submissions have their own |
 | BP-10, BP-11 | No action: identifiers; nodes are trusted |
 | BP-12 spellings of one repository | **Fixed:** `owner/repo` only |
-| BP-13, BP-14 | **Open:** they predate this branch |
+| BP-13, BP-14 | **Fixed:** the header works as well as the field, NUL bytes are refused, quotes end with trading, KaTeX is bounded (no test), the five handlers are gone |

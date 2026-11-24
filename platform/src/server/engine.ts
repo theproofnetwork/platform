@@ -257,8 +257,17 @@ function outcomeIndex(board: Board, outcomeId: string, marketId: string): number
 export async function quote(marketId: string, outcomeId: string, sharesMicro: bigint, database: Db = getDb()) {
   const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
   if (!market) throw new EngineError('not_found', `no market ${marketId}`);
+  requireTradable(market, new Date());
   const board = await readBoard(database, market);
   return priceTrade(board, outcomeIndex(board, outcomeId, marketId), sharesMicro, marketId);
+}
+
+/** Trading stops at the due date; the market resolves once its submissions are verified. */
+function requireTradable(market: typeof markets.$inferSelect, now: Date): void {
+  if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
+  if (now.getTime() >= market.dueAt.getTime()) {
+    throw new EngineError('market_closed', `market ${market.id} closed for trading at its due date`);
+  }
 }
 
 /**
@@ -319,13 +328,7 @@ async function runTrade(
       const replay = await findFillByIdempotencyKey(tx, accountId, idempotencyKey);
       if (replay) return replay;
     }
-    if (market.status !== 'open') {
-      throw new EngineError('market_not_open', `market ${marketId} is ${market.status}`);
-    }
-    // Trading stops at the due date; the market resolves once its submissions are verified.
-    if (Date.now() >= market.dueAt.getTime()) {
-      throw new EngineError('market_closed', `market ${marketId} closed for trading at its due date`);
-    }
+    requireTradable(market, new Date());
 
     const account = await lockAccount(tx, accountId);
     const board = await readBoard(tx, market);

@@ -1,12 +1,13 @@
 import type { Manifest } from '@/lib/contract';
 import { randomBytes } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq, gt } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { ChallengeLocator, type VerifierLocator } from '@/lib/locators';
 import { slugify } from '@/lib/slug';
 import { modulePath } from '@/lib/statement';
+import { imagesOf, imagesState, refusedImage, wantImages } from './compute/images';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db } from './ledger';
@@ -129,6 +130,12 @@ export interface CreateVerifierInput {
 /** Register a verifier. Admins only (the route checks): the platform builds verifier images itself (F-004). */
 export async function createVerifier(input: CreateVerifierInput, database: Db = getDb()): Promise<Verifier> {
   const { git, folder, image } = input.locator;
+  if (input.manifest) {
+    const refused = imagesOf(input.manifest).map(refusedImage).find(Boolean);
+    if (refused) throw new ApiError(400, 'validation_error', refused);
+    // Idempotent, so a registration that fails below costs a copy at most.
+    await wantImages(database, imagesOf(input.manifest));
+  }
   try {
     const verifier = await withFreeSlug(input.slug ?? slugify(input.name, 'verifier'), !!input.slug, async (slug) => {
       const [row] = await database
@@ -156,4 +163,54 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
     }
     throw err;
   }
+}
+
+export type VerifierState = 'ready' | 'preparing' | 'failed' | 'blocked';
+
+/** Whether markets can be made on a verifier. */
+export async function verifierState(
+  verifier: Verifier,
+  database: Db = getDb(),
+): Promise<{ state: VerifierState; reason: string | null }> {
+  if (verifier.blockedReason !== null) return { state: 'blocked', reason: verifier.blockedReason };
+  if (!verifier.manifest) return { state: 'ready', reason: null };
+  const copies = await imagesState(database, verifier.manifest);
+  return { state: copies.state, reason: copies.state === 'failed' ? copies.error : null };
+}
+
+/** Refuses a new market on a verifier that isn't ready for one. */
+export async function requireReady(verifier: Verifier, database: Db = getDb()): Promise<void> {
+  const { state, reason } = await verifierState(verifier, database);
+  if (state === 'ready') return;
+  if (state === 'preparing') {
+    throw new ApiError(503, 'verifier_not_ready', 'the verifier is being prepared; try again in a few minutes');
+  }
+  throw new ApiError(422, 'verifier_unusable', `this verifier takes no new markets: ${reason}`);
+}
+
+/** Blocks a verifier for new markets, or allows it again (null). */
+export async function blockVerifier(id: string, reason: string | null, database: Db = getDb()): Promise<Verifier> {
+  const [row] = await database.update(verifiers).set({ blockedReason: reason }).where(eq(verifiers.id, id)).returning();
+  return row;
+}
+
+/** Verifiers an account may register per day, when not only admins may. */
+const PER_DAY = 5;
+
+/** Who may register verifiers: admins, and everybody once `VERIFIER_AUTHORS` says so. */
+export async function requireAuthor(
+  accountId: string,
+  isAdmin: boolean,
+  database: Db = getDb(),
+  now: Date = new Date(),
+): Promise<void> {
+  if (isAdmin) return;
+  if (process.env.VERIFIER_AUTHORS !== 'everyone') {
+    throw new ApiError(403, 'forbidden', 'only admins register verifiers for now');
+  }
+  const [today] = await database
+    .select({ n: count() })
+    .from(verifiers)
+    .where(and(eq(verifiers.createdBy, accountId), gt(verifiers.createdAt, new Date(now.getTime() - 86_400_000))));
+  if (today.n >= PER_DAY) throw new ApiError(429, 'rate_limited', `at most ${PER_DAY} verifiers per day`);
 }

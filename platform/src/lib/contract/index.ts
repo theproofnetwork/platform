@@ -337,6 +337,8 @@ export const Lease = z.strictObject({
   params: z.record(z.string(), z.unknown()),
   /** What comes from outside the group. A step whose input isn't here or made here is left out. */
   inputs: z.record(InstanceRef, LeasedInput),
+  /** Our copies of the steps' images, by digest. An image without one comes from its registry. */
+  images: z.record(Sha256, z.strictObject({ url: z.url({ protocol: /^https$/ }), sha256: Sha256 })).default({}),
   /** Outputs other groups need: uploaded before the report. */
   keep: z.array(InstanceRef).max(512),
 });
@@ -428,3 +430,24 @@ export const Uploaded = z.strictObject({
     .min(1)
     .max(200),
 });
+
+/** What a fetch node gets to copy an image. */
+export const ImageLease = z.strictObject({
+  image: Image,
+  leaseNo: z.number().int().min(1),
+  token: z.string().min(32).max(200),
+  leasedForMs: z.number().int().min(0),
+});
+export type ImageLease = z.infer<typeof ImageLease>;
+
+/** An image as one file system may be this large, packed. */
+export const MAX_IMAGE_BYTES = 10_000_000_000;
+
+export const ImageReport = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('copied'), sha256: Sha256, bytes: z.number().int().min(1).max(MAX_IMAGE_BYTES) }),
+  z.strictObject({
+    kind: z.literal('refused'),
+    error: z.enum(['image_not_found', 'image_too_large', 'image_invalid']),
+  }),
+]);
+export type ImageReport = z.infer<typeof ImageReport>;

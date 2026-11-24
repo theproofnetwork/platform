@@ -99,6 +99,13 @@
       "when": 1795521689167,
       "tag": "0013_fetch_retries",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795524393998,
+      "tag": "0014_images_and_blocked_verifiers",
+      "breakpoints": true
     }
   ]
 }

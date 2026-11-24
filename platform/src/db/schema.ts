@@ -174,6 +174,8 @@ export const verifiers = pgTable(
     manifest: jsonb('manifest').$type<Manifest>(),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
+    /** No new markets on it. Those there are go on: people bet on them. */
+    blockedReason: text('blocked_reason'),
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),

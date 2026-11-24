@@ -120,7 +120,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['verifiers'],
       summary: 'A verifier',
       request: { params: idParam },
-      ok: { status: 200, schema: S.Verifier, description: 'The verifier, by id or slug.' },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, by id or slug.' },
       errors: { 404: 'not_found' },
     }),
   );
@@ -131,11 +131,24 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['verifiers'],
       summary: 'Register a verifier',
       description:
-        'Admins only: a verifier is code the platform runs on every submission, so it registers only images it built itself (F-004). The image must be pinned by digest.',
-      scope: 'admin',
+        'A verifier is code the platform runs on every submission, in sandboxes. Admins only for now. Images must be pinned by digest and on a public registry; the platform copies them, and markets can be made once the verifier is `ready`.',
+      scope: 'trade',
       request: body(S.CreateVerifierRequest),
-      ok: { status: 201, schema: S.Verifier, description: 'The verifier.' },
-      errors: { 409: 'locator_conflict or slug_taken.' },
+      ok: { status: 201, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 403: 'forbidden', 409: 'locator_conflict or slug_taken.', 429: 'rate_limited' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/verifiers/{id}/block',
+      tags: ['verifiers'],
+      summary: 'Block a verifier',
+      description: 'Admins only. A blocked verifier takes no new markets; markets it has go on.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.BlockVerifierRequest) },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found' },
     }),
   );
 

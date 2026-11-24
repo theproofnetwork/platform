@@ -4,11 +4,14 @@ import { z } from 'zod';
 import { jobs, nodes, runs, type Job, type Run } from '@/db/verify-schema';
 import {
   FetchReport,
+  ImageReport,
+  MAX_IMAGE_BYTES,
   Report,
   Sha256,
   Upload,
   Uploaded,
   type FetchLease,
+  type ImageLease,
   type Lease,
   type Resources,
   type StepReport,
@@ -17,6 +20,7 @@ import {
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
 import { archiveKey, archiveObject, archiveOf } from '@/server/compute/archive';
 import { evidenceKey } from '@/server/compute/evidence';
+import { copiesOf, endImage, holdsImage, IMAGE_LEASE_MS, imageKey, leaseImage } from '@/server/compute/images';
 import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch } from '@/server/compute/fetches';
 import { snapshotKey } from '@/server/snapshots/key';
 import {
@@ -51,6 +55,7 @@ import { presign, type StoreCredentials } from './presign';
  *   POST /v1/fetches/{id}/upload   where to put the bundle
  *   POST /v1/fetches/{id}/report   what came of it
  *   POST /v1/fetches/{id}/failed   the node couldn't do it
+ *   POST /v1/images                204, or an ImageLease; then the same for {digest}
  */
 export interface Deps {
   db: Db;
@@ -90,6 +95,9 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     if (pathname === '/v1/fetches') return await takeFetch(req, deps);
     const fetchMatch = /^\/v1\/fetches\/([0-9a-f-]{36})\/(upload|report|failed)$/.exec(pathname);
     if (fetchMatch) return await onFetch(req, deps, fetchMatch[1], fetchMatch[2]);
+    if (pathname === '/v1/images') return await takeImage(req, deps);
+    const imageMatch = /^\/v1\/images\/([0-9a-f]{64})\/(upload|uploaded|report|failed)$/.exec(pathname);
+    if (imageMatch) return await onImage(req, deps, imageMatch[1], imageMatch[2]);
     const match = /^\/v1\/jobs\/([0-9a-f-]{36})\/(heartbeat|uploads|uploaded|report|failed)$/.exec(pathname);
     if (!match) throw new HttpError(404, 'not_found');
     return await onJob(req, deps, match[1], match[2]);
@@ -135,6 +143,14 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
     }),
     params: run.payload.params,
     inputs,
+    images: Object.fromEntries(
+      (
+        await copiesOf(
+          deps.db,
+          steps.map((s) => s.image),
+        )
+      ).map((c) => [c.digest, { url: url(imageKey(c.digest, c.sha256)), sha256: c.sha256 }]),
+    ),
     keep: kept(entry, job.group),
   };
   return json(body);
@@ -275,6 +291,71 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
   return json({});
 }
 
+async function takeImage(req: Request, deps: Deps): Promise<Response> {
+  const now = deps.now?.() ?? new Date();
+  await nodeOf(req, deps.db, 'fetch', now);
+  const row = await leaseImage(deps.db, now);
+  if (!row) return new Response(null, { status: 204 });
+  const body: ImageLease = {
+    image: row.name,
+    leaseNo: row.leaseNo,
+    token: leaseToken(deps.secret, `image:${row.digest}`, row.leaseNo),
+    leasedForMs: IMAGE_LEASE_MS,
+  };
+  return json(body);
+}
+
+const ImageFile = z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(MAX_IMAGE_BYTES) });
+
+async function onImage(req: Request, deps: Deps, digest: string, action: string): Promise<Response> {
+  const now = deps.now?.() ?? new Date();
+  const token = bearer(req);
+  const body = (await readJson(req)) as Record<string, unknown> | null;
+  const leaseNo = LeaseNo.safeParse(body?.leaseNo);
+  if (!leaseNo.success) throw new HttpError(400, 'invalid_body');
+  if (!same(token, leaseToken(deps.secret, `image:${digest}`, leaseNo.data))) throw new HttpError(401, 'unauthorized');
+  if (action === 'upload' || action === 'uploaded') {
+    if (!(await holdsImage(deps.db, digest, leaseNo.data, now))) throw new HttpError(409, 'lease_lost');
+    if (action === 'upload') {
+      const file = ImageFile.safeParse(body?.file);
+      if (!file.success) throw new HttpError(400, 'invalid_body');
+      return json(await place(deps, imageKey(digest, file.data.sha256), file.data, now));
+    }
+    const done = Uploaded.extend({ file: ImageFile }).safeParse(body?.upload);
+    if (!done.success) throw new HttpError(400, 'invalid_body');
+    await close(deps, imageKey(digest, done.data.file.sha256), done.data, now);
+    return json({});
+  }
+  let result: ImageReport | null = null;
+  if (action === 'report') {
+    const parsed = ImageReport.safeParse(body?.report);
+    if (!parsed.success) throw new HttpError(400, 'invalid_body');
+    result = parsed.data;
+  }
+  if (!(await endImage(deps.db, digest, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
+  return json({});
+}
+
+/** Where to put a file: in one request, or in parts. */
+async function place(deps: Deps, key: string, file: { sha256: string; bytes: number }, now: Date) {
+  if (file.bytes > SINGLE_BYTES) {
+    return { multipart: await openMultipart(deps.store, key, file.bytes, now, deps.send) };
+  }
+  const headers = uploadHeaders(file);
+  return { url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers };
+}
+
+async function close(
+  deps: Deps,
+  key: string,
+  upload: { file: { bytes: number }; uploadId: string; etags: string[] },
+  now: Date,
+): Promise<void> {
+  if (upload.etags.length !== Math.ceil(upload.file.bytes / PART_BYTES)) throw new HttpError(400, 'invalid_body');
+  const made = await closeMultipart(deps.store, key, upload.uploadId, upload.etags, now, deps.send);
+  if (!made) throw new HttpError(400, 'not_uploaded');
+}
+
 /** Ties an upload to its bytes, and never replaces what is there. */
 function uploadHeaders(file: { sha256: string; bytes: number }): Record<string, string> {
   return {
@@ -336,27 +417,15 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
 
   if (action === 'uploaded') {
     const parsed = Uploaded.safeParse((body as { upload?: unknown }).upload);
-    if (!parsed.success || parsed.data.etags.length !== Math.ceil(parsed.data.file.bytes / PART_BYTES)) {
-      throw new HttpError(400, 'invalid_body');
-    }
-    const { file, uploadId, etags } = parsed.data;
-    const made = await closeMultipart(deps.store, keyOf(file), uploadId, etags, now, deps.send);
-    if (!made) throw new HttpError(400, 'not_uploaded');
+    if (!parsed.success) throw new HttpError(400, 'invalid_body');
+    await close(deps, keyOf(parsed.data.file), parsed.data, now);
     return json({});
   }
 
   const parsed = z.object({ files: z.array(Upload).max(64) }).safeParse(body);
   if (!parsed.success) throw new HttpError(400, 'invalid_body');
   const uploads = [];
-  for (const file of parsed.data.files) {
-    const key = keyOf(file);
-    if (file.bytes > SINGLE_BYTES) {
-      uploads.push({ multipart: await openMultipart(deps.store, key, file.bytes, now, deps.send) });
-      continue;
-    }
-    const headers = uploadHeaders(file);
-    uploads.push({ url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers });
-  }
+  for (const file of parsed.data.files) uploads.push(await place(deps, keyOf(file), file, now));
   return json({ uploads });
 }
 

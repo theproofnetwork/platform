@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, exists, gt, inArray, lt, lte, not, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { getDb } from '@/db';
+import { verifierState } from './challenges';
 import {
   accounts,
   challenges,
@@ -101,6 +102,12 @@ export function presentVerifier(v: Verifier) {
   };
 }
 
+/** With whether it takes new markets. */
+export async function presentVerifierDetail(v: Verifier, database: Db = getDb()) {
+  const { state, reason } = await verifierState(v, database);
+  return { ...presentVerifier(v), state, stateReason: reason };
+}
+
 function byRef<T extends AnyColumn>(id: T, slug: AnyColumn, ref: string): SQL {
   return UUID.test(ref) ? eq(id, ref) : eq(slug, ref);
 }
@@ -133,7 +140,7 @@ export async function listChallenges(q: { cursor?: string; limit: number }, data
 
 export async function listVerifiers(database: Db = getDb()) {
   const rows = await database.select().from(verifiers).orderBy(desc(verifiers.createdAt), desc(verifiers.id));
-  return { items: rows.map(presentVerifier) };
+  return { items: await Promise.all(rows.map((v) => presentVerifierDetail(v, database))) };
 }
 
 // ---------------------------------------------------------------------------

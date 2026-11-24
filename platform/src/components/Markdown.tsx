@@ -93,7 +93,8 @@ export function Markdown({
             ? [remarkMentions(mentions, (a) => (a === you ? `${mention} bg-highlight px-0.5` : mention))]
             : []),
         ]}
-        rehypePlugins={[rehypeKatex]}
+        // Bounded: a formula must not cover the page or grow without end.
+        rehypePlugins={[[rehypeKatex, { maxSize: 20, maxExpand: 500 }]]}
         urlTransform={safeUrl}
         components={components}
       >

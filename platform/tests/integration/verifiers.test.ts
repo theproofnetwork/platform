@@ -38,7 +38,7 @@ describe('verifiers', () => {
     const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
     const created = await api('POST', '/verifiers', { token: admin.token, body: lean });
     expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({ slug: 'lean', locator: lean.locator });
+    expect(created.body).toMatchObject({ slug: 'lean', locator: lean.locator, state: 'ready' });
 
     const again = await api('POST', '/verifiers', { token: admin.token, body: { ...lean, slug: 'lean-2' } });
     expect(again.status).toBe(409);
