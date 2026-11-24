@@ -1,8 +1,8 @@
 /** A run that asks for repositories and builds them into archives, as its nodes see it. */
 import { randomUUID } from 'node:crypto';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { archives, fetches, jobs, runs, staleObjects, steps } from '@/db/verify-schema';
+import { archives, fetches, jobs, results, runs, staleObjects, steps, wallets } from '@/db/verify-schema';
 import { FetchLease, Lease, Manifest, type StepReport } from '@/lib/contract';
 import { archiveObject, cleanArchives } from '@/server/compute/archive';
 import { expire, settleFetches, startRun } from '@/server/compute/queue';
@@ -52,6 +52,7 @@ let fetchToken: string;
 const stored = (async () => new Response(null, { headers: { 'content-length': '10' } })) as unknown as typeof fetch;
 
 beforeEach(async () => {
+  about = null;
   await resetDatabase();
   now = new Date();
   const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'SK' };
@@ -71,6 +72,8 @@ const post = (path: string, auth: string, body: unknown = {}) =>
     }),
     deps,
   );
+/** Each is about something else, unless it is said. */
+let about: object | null = null;
 const begin = () =>
   startRun(
     db,
@@ -78,7 +81,12 @@ const begin = () =>
       accountId: randomUUID(),
       subject: randomUUID(),
       entrypoint: 'verify',
-      payload: { manifest, params: {}, inputs: { submission: { key: 'k', sha256: sha('1') } }, resources: {} },
+      payload: {
+        manifest,
+        params: { ...(about ?? { n: randomUUID() }) },
+        inputs: { submission: { key: 'k', sha256: sha('1') } },
+        resources: {},
+      },
     },
     now,
   );
@@ -333,4 +341,244 @@ describe('an archive', () => {
       failures: 1,
     });
   });
+});
+
+describe('what an earlier run made', () => {
+  const days = (n: number) => new Date(now.getTime() + n * 86_400_000);
+  const items = [{ source: 0, wants: ['m'] }];
+  const accept = { verdict: { status: 'accept', reason: 'ok', message: '' } } as const;
+
+  /** A second run, up to where it would plan. */
+  async function askedAgain() {
+    await begin();
+    await tell((await lease())!, { outputs: [out('wanted', '2', { value: [source('a'), source('b')] })] });
+  }
+
+  it('is taken instead of making it again', async () => {
+    about = { x: 1 };
+    const first = await upToArchives(items);
+    await tell((await lease())!, { outputs: [out('lib', '7', { has: ['m'] })] });
+    await tell((await lease())!, accept);
+    expect(await result(first.id)).toMatchObject({ verdict: 'passed' });
+    await askedAgain();
+    // The plan is known. The step with an archive, and the check, are always leased.
+    expect((await lease())!.steps[0]).toMatchObject({ name: 'dep-0', archive: { complete: true } });
+  });
+
+  it('isn’t taken for a run that is about something else', async () => {
+    about = { x: 1 };
+    await upToArchives(items);
+    about = { x: 2 };
+    await tell((await lease())!, { outputs: [out('lib', '7', { has: ['m'] })] });
+    await tell((await lease())!, accept);
+    await askedAgain();
+    expect((await lease())!.steps[0].name).toBe('plan');
+  });
+
+  it('isn’t taken when it failed', async () => {
+    about = { x: 1 };
+    await begin();
+    await tell((await lease())!, { outputs: [out('wanted', '2', { value: [source('a')] })] });
+    await fetchOne(fetched('4', 'e'));
+    await tell((await lease())!, { end: { kind: 'exited', code: 3 } });
+    await begin();
+    await tell((await lease())!, { outputs: [out('wanted', '2', { value: [source('a')] })] });
+    expect((await lease())!.steps[0].name).toBe('plan');
+  });
+
+  it.each([
+    ['a day after it was last used', 1.1, 0],
+    ['two days after it was made, though it is used', 2.1, 2],
+  ])('is gone %s', async (_, after, usedAfter) => {
+    about = { x: 1 };
+    await upToArchives(items);
+    await db.update(results).set({ usedAt: days(usedAfter) });
+    const at = days(after);
+    await cleanArchives(db, async () => {}, { now: at });
+    expect(await db.select().from(results)).toEqual([]);
+  });
+
+  it('stays for a day', async () => {
+    about = { x: 1 };
+    await upToArchives(items);
+    await cleanArchives(db, async () => {}, { now: days(0.9) });
+    expect(await db.select().from(results)).toHaveLength(1);
+  });
+});
+
+describe('a step that is out of quota', () => {
+  const end = { kind: 'limit', limit: 'quota' } as const;
+
+  it('has its archive kept, and a later run goes on from there', async () => {
+    const run = await upToArchives([{ source: 0, wants: ['m', 'n'] }]);
+    await tell((await lease())!, { end, outputs: [out('lib', '7', { has: ['m'] })] });
+    expect(await result(run.id)).toEqual({ outcome: 'quota_exhausted' });
+    await upToArchives([{ source: 0, wants: ['m', 'n'] }]);
+    expect((await lease())!.steps[0].archive).toMatchObject({ sha256: sha('7'), complete: false });
+  });
+
+  it('ends its run also when it saved nothing', async () => {
+    const run = await upToArchives([{ source: 0 }]);
+    await tell((await lease())!, { end });
+    expect(await result(run.id)).toEqual({ outcome: 'quota_exhausted' });
+    expect(await db.select().from(archives)).toEqual([]);
+  });
+
+  it('has what it saved kept for a day, unless it was complete before', async () => {
+    const days = (n: number) => new Date(now.getTime() + n * 86_400_000);
+    await upToArchives([{ source: 0, wants: ['m'] }], [{ source: 1, wants: ['m', 'n'] }]);
+    const [whole, half] = [(await lease())!, (await lease())!];
+    await tell(whole, { outputs: [out('lib', '7', { has: ['m'] })] });
+    await tell(half, { end, outputs: [out('lib', '8', { has: ['m'] })] });
+    await cleanArchives(db, async () => {}, { now: days(0.9) });
+    expect(await db.select().from(archives)).toHaveLength(2);
+    await cleanArchives(db, async () => {}, { now: days(1.1) });
+    expect((await db.select().from(archives)).map((a) => a.sha256)).toEqual([sha('7')]);
+  });
+
+  it('is told how long its account can pay', async () => {
+    await upToArchives([{ source: 0 }]);
+    const l = (await lease())!;
+    const beat = async () =>
+      (await (await post(`/v1/jobs/${l.jobId}/heartbeat`, l.token, { leaseNo: 1 })).json()) as {
+        paidForMs: number;
+        affordableMs: number;
+      };
+    const [{ accountId, pricePerHourMicro }] = await db.select().from(jobs).where(eq(jobs.id, l.jobId));
+    await db.update(wallets).set({ freeMicro: pricePerHourMicro, freeAt: now }).where(eq(wallets.accountId, accountId));
+    const { paidForMs, affordableMs } = await beat();
+    expect(affordableMs).toBeGreaterThanOrEqual(3_600_000 + paidForMs - 1000);
+    expect(affordableMs).toBeLessThanOrEqual(3_600_000 + paidForMs);
+    await db.update(wallets).set({ freeMicro: 0n, freeAt: now }).where(eq(wallets.accountId, accountId));
+    expect((await beat()).affordableMs).toBe(paidForMs);
+  });
+});
+
+describe('an archive without a fan-out', () => {
+  const own = Manifest.parse({
+    ...manifest,
+    entrypoints: {
+      verify: {
+        inputs: ['submission'],
+        steps: [
+          step('compile', 'a', ['job.submission'], {
+            outputs: [{ name: 'built', maxBytes: 1000, grows: true }],
+            rejectOnFailure: 'build_failed',
+          }),
+          step('export', 'a', ['compile.built'], { outputs: [{ name: 'o', maxBytes: 100 }] }),
+          step('judge', 'b', ['export.o'], { check: true }),
+        ],
+      },
+    },
+  });
+  const start = (params: object, input: object) =>
+    startRun(
+      db,
+      {
+        accountId: randomUUID(),
+        subject: randomUUID(),
+        entrypoint: 'verify',
+        payload: {
+          manifest: own,
+          params: { ...params },
+          inputs: { submission: { key: 'k', sha256: sha('1'), ...input } },
+          resources: {},
+        },
+      },
+      now,
+    );
+  const keyOf = async (runId: string) => (await db.select().from(jobs).where(eq(jobs.runId, runId)))[0].archiveKey;
+
+  it('belongs to what the run is about and to what its repository contains', async () => {
+    const one = await keyOf((await start({ a: 1 }, { tree: sha('4') })).id);
+    expect(one).toMatch(/^[0-9a-f]{64}$/);
+    // Another copy of the same commit.
+    expect(await keyOf((await start({ a: 1 }, { tree: sha('4'), sha256: sha('9') })).id)).toBe(one);
+    expect(await keyOf((await start({ a: 2 }, { tree: sha('4') })).id)).not.toBe(one);
+    expect(await keyOf((await start({ a: 1 }, { tree: sha('5') })).id)).not.toBe(one);
+  });
+
+  it('is kept when its step stops half way, and that doesn’t reject', async () => {
+    const run = await start({ a: 1 }, {});
+    await tell((await lease())!, { end: { kind: 'exited', code: 75 }, outputs: [out('built', '7', { has: [] })] });
+    const l = (await lease())!;
+    expect(l.steps.map((s) => s.name)).toEqual(['compile', 'export']);
+    expect(l.steps[0].archive).toMatchObject({ sha256: sha('7'), complete: false });
+    // Without any progress it ends, but not as a rejection.
+    await tell(l, { end: { kind: 'exited', code: 75 }, outputs: [out('built', '7', { has: [] })] });
+    expect(await result(run.id)).toMatchObject({ verdict: 'couldnt_finish' });
+  });
+
+  it('is kept for a short time only, also when it is whole', async () => {
+    await start({ a: 1 }, {});
+    const l = (await lease())!;
+    const ok = { kind: 'exited', code: 0 };
+    const reports = [
+      { step: 'compile', end: ok, outputs: [out('built', '7', { has: [] })] },
+      { step: 'export', end: ok, outputs: [out('o', '8')] },
+    ];
+    await post(`/v1/jobs/${l.jobId}/report`, l.token, { leaseNo: 1, report: { steps: reports } });
+    expect(await db.select().from(archives)).toHaveLength(1);
+    await cleanArchives(db, async () => {}, { now: new Date(now.getTime() + 1.1 * 86_400_000) });
+    expect(await db.select().from(archives)).toEqual([]);
+  });
+
+  it('must be of the first step of its group', () => {
+    const steps = own.entrypoints.verify.steps;
+    const wrong = {
+      ...own,
+      entrypoints: {
+        verify: { inputs: ['submission'], steps: [{ ...steps[2], name: 'first', group: 'a', inputs: [] }, ...steps] },
+      },
+    };
+    expect(Manifest.safeParse(wrong).success).toBe(false);
+  });
+});
+
+it('a reused result is read from where it was made', async () => {
+  const two = Manifest.parse({
+    ...manifest,
+    entrypoints: {
+      verify: {
+        inputs: ['submission'],
+        steps: [
+          step('make', 'a', ['job.submission'], { outputs: [{ name: 'o', maxBytes: 100 }] }),
+          step('judge', 'b', ['make.o'], { check: true }),
+        ],
+      },
+    },
+  });
+  const start = () =>
+    startRun(
+      db,
+      {
+        accountId: randomUUID(),
+        subject: randomUUID(),
+        entrypoint: 'verify',
+        payload: { manifest: two, params: {}, inputs: { submission: { key: 'k', sha256: sha('1') } }, resources: {} },
+      },
+      now,
+    );
+  const first = await start();
+  await tell((await lease())!, { outputs: [out('o', '7')], log: { sha256: sha('a'), bytes: 3 } });
+  const accept = { verdict: { status: 'accept', reason: 'ok', message: '' } } as const;
+  await tell((await lease())!, accept);
+  const second = await start();
+  const judge = (await lease())!;
+  const input = judge.inputs['make.o'];
+  expect(judge.steps[0].name).toBe('judge');
+  expect('url' in input && new URL(input.url).pathname).toBe(`/b/work/${first.id}/make.o.${sha('7')}`);
+  await tell(judge, accept);
+  expect(await result(second.id)).toMatchObject({ verdict: 'passed' });
+  const [made] = await db
+    .select()
+    .from(steps)
+    .where(and(eq(steps.runId, second.id), eq(steps.name, 'make')));
+  expect(made.report?.log).toBeUndefined();
+  // It cost nothing, and nobody ran it.
+  const [job] = await db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.runId, second.id), eq(jobs.group, 'a')));
+  expect(job).toMatchObject({ status: 'done', nodeId: null, chargedFreeMicro: 0n });
 });

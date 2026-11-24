@@ -54,7 +54,9 @@ const Output = z.strictObject({
    * A directory that is kept between runs and only ever gets more files. Its
    * step finds in it what earlier ones made of the same inputs: which archive
    * that is, the platform derives from everything the step can read
-   * (`archive.ts`), so nothing that differs can share one.
+   * (`archive.ts`), so nothing that differs can share one. The step must be
+   * the first of its group. When the account's quota is nearly used up, it gets
+   * SIGTERM, and what it has is kept if it then exits with `AGAIN` in time.
    */
   grows: z.boolean().default(false),
 });
@@ -232,8 +234,9 @@ function checkEntrypoint(
       if (o.grows && step.outputs.length > 1) fail(`step "${step.name}" has another output beside its archive`);
       if (o.grows && step.check) fail(`the check "${step.name}" can't have an archive`);
     }
-    if (step.outputs.some((o) => o.grows) && entry.steps.some((s) => s !== step && s.group === step.group)) {
-      fail(`step "${step.name}" shares its group, and has an archive`);
+    // A group has one archive at most, and what is leased together starts with it.
+    if (step.outputs.some((o) => o.grows) && entry.steps.find((s) => s.group === step.group) !== step) {
+      fail(`step "${step.name}" has an archive and isn't the first of its group`);
     }
     const outputs = new Set(step.outputs.map((o) => o.name));
     if (outputs.size !== step.outputs.length) fail(`step "${step.name}" has two outputs of the same name`);
@@ -356,10 +359,13 @@ export const CheckVerdict = z.strictObject({
 
 const StepReport = z.strictObject({
   step: Instance,
-  /** How it ended. `sandbox_error` is the node's own failure. */
+  /**
+   * How it ended. `sandbox_error` is the node's own failure. `quota`: the node
+   * had it stop, as its account's quota was nearly used up; its archive is kept.
+   */
   end: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('exited'), code: z.number().int().min(0).max(255) }),
-    z.strictObject({ kind: z.literal('limit'), limit: z.enum(['memory', 'disk', 'pids', 'output', 'time']) }),
+    z.strictObject({ kind: z.literal('limit'), limit: z.enum(['memory', 'disk', 'pids', 'output', 'time', 'quota']) }),
     z.strictObject({ kind: z.literal('sandbox_error'), message: z.string().max(2000) }),
   ]),
   outputs: z

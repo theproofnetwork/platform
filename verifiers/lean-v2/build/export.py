@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""root.py <challenge|submission>: compiles the module on the archives of its
-dependencies, and exports what a verdict needs. Exits with 1 when the package
-itself doesn't compile, with 126 for anything else."""
-import json
+"""export.py <challenge|submission>: exports what a verdict needs from the compiled module."""
 import subprocess
 import sys
 
@@ -11,17 +8,10 @@ import px  # noqa: E402
 
 
 def main(side):
-    job = px.job()
-    module = job[side]["params"]["module"]
-    ws = px.TMP / "ws"
-    px.unpack(px.IN / f"job.{side}", job[side]["commit"], ws)
-    packages = json.loads((px.IN / "plan.packages").read_text())
-    px.overrides([({**p, "inherited": False}, px.IN / f"deps-{i}.archive" / p["subDir"])
-                  for i, p in enumerate(packages)], px.TMP / "overrides.json")
-    over = f"--packages={px.TMP}/overrides.json"
-    if px.run(["lake", "build", "--no-cache", over, f"+{module}"], cwd=ws):
-        print("the module doesn't compile")
-        sys.exit(1)
+    ws, module = px.TMP / "ws", px.job()[side]["params"]["module"]
+    subprocess.run(["cp", "-r", "--no-preserve=mode", f"{px.IN}/compile.archive", str(ws)], check=True)
+    px.source(side, ws)
+    over = px.deps()
     env = subprocess.run(["lake", over, "env", "/usr/bin/printenv", "LEAN_PATH"], cwd=ws, env=px.lake_env(),
                          stdout=subprocess.PIPE, text=True)
     if env.returncode:
@@ -47,5 +37,5 @@ def main(side):
 
 try:
     main(sys.argv[1])
-except (OSError, ValueError, px.Bad, subprocess.CalledProcessError) as e:
+except Exception as e:  # A fault of ours must not look like a failed build.
     px.fault(repr(e))

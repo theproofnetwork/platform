@@ -129,7 +129,7 @@ async function main() {
     const digest = await sha256(packed);
     const bytes = statSync(packed).size;
     await upload(archiveObject(key, digest), packed, bytes);
-    const row = { sha256: digest, bytes: BigInt(bytes), has: item.wants, usedAt: new Date() };
+    const row = { sha256: digest, bytes: BigInt(bytes), has: item.wants, usedAt: new Date(), madeAt: new Date(), complete: true };
     await db
       .insert(archives)
       .values({ key, ...row })

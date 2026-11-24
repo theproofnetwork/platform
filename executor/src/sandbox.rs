@@ -27,4 +27,9 @@ pub trait Sandbox: Send + Sync {
     /// Runs to the end, or until `stop` says so, and leaves nothing running.
     /// `None`: stopped.
     fn run(&self, run: &Run, stop: &dyn Fn() -> bool) -> Option<End>;
+
+    /// The same, but the step gets SIGTERM once `save` says so, and goes on.
+    fn run_saving(&self, run: &Run, stop: &dyn Fn() -> bool, _save: &dyn Fn() -> bool) -> Option<End> {
+        self.run(run, stop)
+    }
 }

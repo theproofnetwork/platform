@@ -5,6 +5,7 @@ import {
   jobs,
   nodes,
   outbox,
+  results,
   runs,
   steps,
   wallets,
@@ -12,15 +13,16 @@ import {
   type Run,
   type RunPayload,
   type RunResultRow,
+  type StoredReport,
 } from '@/db/verify-schema';
 import { AGAIN, atLeast, fetchGroup, type Resources, type StepReport } from '@/lib/contract';
 import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
-import { archiveKey, growArchive } from './archive';
+import { archiveKey, groupKey, growArchive, isShared, keepResults, resultsOf } from './archive';
 import { isolated } from './isolated';
 import { askAll, settled } from './sources';
-import { charge, lockWallet, priceOf, refund } from './wallet';
+import { charge, lockWallet, priceOf, refilled, refund } from './wallet';
 
 /**
  * The compute queue. A run is one use of a verifier's entry point. Its steps
@@ -230,8 +232,27 @@ async function archiveFree(tx: Tx, job: Job): Promise<boolean> {
   return held.length === 0;
 }
 
-/** Charges the first slice and leases the job, or ends its run when the wallet is empty. */
+/**
+ * Charges the first slice and leases the job, or ends its run when the wallet
+ * is empty. What an earlier run made of the same is taken from there instead,
+ * for free: whoever was first paid for it.
+ */
 async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Promise<Leased | 'next'> {
+  const earlier = await reportsOf(tx, run.id);
+  const key = groupKey(run, planOf(run, earlier), job.group, earlier);
+  const made = key ? await resultsOf(tx, key, now) : null;
+  if (key && made) {
+    await tx.update(results).set({ usedAt: now }).where(eq(results.key, key));
+    await tx.update(jobs).set({ status: 'done', endedAt: now }).where(eq(jobs.id, job.id));
+    for (const r of made) {
+      await tx
+        .update(steps)
+        .set({ report: r })
+        .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
+    }
+    await advance(tx, run, [...earlier, ...made], now);
+    return 'next' as const;
+  }
   const slice = await charge(tx, job.accountId, priceOf(SLICE_MS, job.pricePerHourMicro), job.id, now);
   if (!slice) {
     await finish(tx, run, { outcome: 'quota_exhausted' }, now);
@@ -256,7 +277,7 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
     })
     .where(eq(jobs.id, job.id))
     .returning();
-  return { job: { ...leased, paidUntil }, run, reports: await reportsOf(tx, run.id) };
+  return { job: { ...leased, paidUntil }, run, reports: earlier };
 }
 
 /**
@@ -296,6 +317,25 @@ export async function heartbeat(
 }
 
 /**
+ * How long a job can go on as things are, with the account's other jobs. Only
+ * an estimate: a top-up, or another job, changes it.
+ */
+export async function affordableMs(database: Db, jobId: string, now: Date = new Date()): Promise<number> {
+  const [job] = await database.select().from(jobs).where(eq(jobs.id, jobId));
+  if (!job?.paidUntil) return 0;
+  const [wallet] = await database.select().from(wallets).where(eq(wallets.accountId, job.accountId));
+  const [busy] = await database
+    .select({ price: sql<string>`coalesce(sum(${jobs.pricePerHourMicro}), 0)` })
+    .from(jobs)
+    .where(and(eq(jobs.accountId, job.accountId), eq(jobs.status, 'leased')));
+  const price = BigInt(busy.price);
+  const free = wallet ? refilled(wallet.freeMicro, wallet.freeAt, now).free : 0n;
+  const balance = wallet ? free + wallet.paidMicro + wallet.creditLimitMicro : 0n;
+  const ahead = Math.max(0, job.paidUntil.getTime() - now.getTime());
+  return ahead + (price > 0n ? Number((balance * 3_600_000n) / price) : 0);
+}
+
+/**
  * The job ran to its end. Refunds the time it didn't use, then starts the
  * groups that waited for it, or ends the run. `again`: the reports made no
  * sense, so it is run again. `lost`: the lease isn't this node's any more.
@@ -321,9 +361,18 @@ export async function report(
       return 'again';
     }
     await giveBack(tx, job, unusedWorth(job, now), now);
-    const half = reports.find((r) => r.end.kind === 'exited' && r.end.code === AGAIN)?.outputs.find((o) => o.has);
+    const partOf = (r: StepReport | undefined) => r?.outputs.find((o) => o.has);
+    const stopped = reports.find((r) => r.end.kind === 'limit' && r.end.limit === 'quota');
+    if (stopped) {
+      const part = partOf(stopped);
+      if (part && job.archiveKey) await growArchive(tx, job.archiveKey, job.archiveFrom, part, now, false);
+      await tx.update(jobs).set({ status: 'done', endedAt: now, paidUntil: null }).where(eq(jobs.id, job.id));
+      await finish(tx, run, { outcome: 'quota_exhausted' }, now);
+      return 'done';
+    }
+    const half = partOf(reports.find((r) => r.end.kind === 'exited' && r.end.code === AGAIN));
     if (half && job.archiveKey && half.sha256 !== job.archiveFrom && job.leaseNo <= MAX_HALVES) {
-      await growArchive(tx, job.archiveKey, job.archiveFrom, half, now);
+      await growArchive(tx, job.archiveKey, job.archiveFrom, half, now, false);
       await tx
         .update(jobs)
         .set({ status: 'queued', paidUntil: null, exhausted: false, chargedFreeMicro: 0n, chargedPaidMicro: 0n })
@@ -333,7 +382,11 @@ export async function report(
     await tx.update(jobs).set({ status: 'done', endedAt: now, paidUntil: null }).where(eq(jobs.id, job.id));
     for (const r of reports) {
       const grown = r.outputs.find((o) => o.has);
-      if (grown && job.archiveKey) await growArchive(tx, job.archiveKey, job.archiveFrom, grown, now);
+      const step = entry.steps.find((s) => s.name === r.step);
+      if (grown && step && job.archiveKey) {
+        const hasAll = step.item?.wants.every((w) => grown.has?.includes(w)) ?? false;
+        await growArchive(tx, job.archiveKey, job.archiveFrom, grown, now, isShared(step) && ranWell(r) && hasAll);
+      }
       // What an archive has is kept with the archive.
       const kept = { ...r, outputs: r.outputs.map((o) => (o.has ? { ...o, has: [] } : o)) };
       await tx
@@ -341,9 +394,16 @@ export async function report(
         .set({ report: kept })
         .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
     }
+    const ran = entry.steps.filter((s) => s.group === job.group).length === reports.length && reports.every(ranWell);
+    const key = ran ? groupKey(run, entry, job.group, earlier) : null;
+    if (key) await keepResults(tx, key, run.id, reports, now);
     await advance(tx, run, [...earlier, ...reports], now);
     return 'done';
   });
+}
+
+function ranWell(r: StepReport): boolean {
+  return r.end.kind === 'exited' && r.end.code === 0;
 }
 
 /** Starts what can start now, or ends the run. */
@@ -501,7 +561,7 @@ export function planOf(run: Run, reports: StepReport[]): Plan {
   return plan(run.payload.manifest.entrypoints[run.entrypoint], reports);
 }
 
-export async function reportsOf(tx: Executor, runId: string): Promise<StepReport[]> {
+export async function reportsOf(tx: Executor, runId: string): Promise<StoredReport[]> {
   const rows = await tx.select({ report: steps.report }).from(steps).where(eq(steps.runId, runId));
   return rows.flatMap((r) => r.report ?? []);
 }

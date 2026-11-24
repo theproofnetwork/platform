@@ -9,6 +9,7 @@ use crate::outdir::{self, OutDir};
 use crate::sandbox::{Run, Sandbox};
 use crate::trees;
 use anyhow::{Context, Result};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::panic::AssertUnwindSafe;
@@ -25,6 +26,11 @@ const LOGS: &str = "logs";
 const PACKED: &str = "packed";
 
 const MAX_LOG_BYTES: u64 = 5_000_000;
+/// How long before its quota is used up a step with an archive is told to save it:
+/// this, and what packing and storing it may take. Nobody looks any earlier than `LOOK_WITHIN`.
+const SAVE_TIME: Duration = Duration::from_secs(90);
+const SAVE_BYTES_PER_SECOND: u64 = 30_000_000;
+const LOOK_WITHIN: Duration = Duration::from_secs(3600);
 /// With pauses of 1 to 30 seconds, about three minutes.
 const REPORT_TRIES: u32 = 10;
 const MAX_JSON_BYTES: u64 = crate::contract::MAX_JSON_BYTES;
@@ -41,11 +47,19 @@ pub struct Runner<'a> {
 /// Until when the job is paid. The job is killed at that moment, whether or not the Worker can be reached.
 struct Paid {
     until: Mutex<Instant>,
+    /// Until when the account could pay, as things are.
+    affordable: Mutex<Option<Instant>>,
     lost: AtomicBool,
     done: AtomicBool,
 }
 
 impl Paid {
+    /// Whether the account can pay only this long from now.
+    fn ends_within(&self, time: Duration) -> bool {
+        let affordable = *self.affordable.lock().unwrap_or_else(|e| e.into_inner());
+        affordable.is_some_and(|end| end <= Instant::now() + time)
+    }
+
     fn over(&self) -> bool {
         self.lost.load(Ordering::Relaxed) || Instant::now() >= *self.until.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -65,13 +79,14 @@ impl Runner<'_> {
         }
         let paid = Paid {
             until: Mutex::new(asked + Duration::from_millis(lease.paid_for_ms)),
+            affordable: Mutex::new(None),
             lost: AtomicBool::new(false),
             done: AtomicBool::new(false),
         };
         let ended = std::thread::scope(|s| {
             s.spawn(|| self.keep_paid(lease, &paid));
             // Anything that panics is a fault of this node, and must not end it.
-            let ended = std::panic::catch_unwind(AssertUnwindSafe(|| self.steps(lease, &dir, &|| paid.over())))
+            let ended = std::panic::catch_unwind(AssertUnwindSafe(|| self.steps(lease, &dir, &paid, &|| paid.over())))
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("a panic")));
             let told = match ended {
                 // Not a fault: there is no paid time left to report one in.
@@ -100,7 +115,11 @@ impl Runner<'_> {
             next = Instant::now() + self.heartbeat;
             let asked = Instant::now();
             match self.api.heartbeat(lease) {
-                Ok(Beat::PaidFor(d)) => *paid.until.lock().unwrap_or_else(|e| e.into_inner()) = asked + d,
+                Ok(Beat::PaidFor(d, affordable)) => {
+                    *paid.until.lock().unwrap_or_else(|e| e.into_inner()) = asked + d;
+                    *paid.affordable.lock().unwrap_or_else(|e| e.into_inner()) =
+                        affordable.and_then(|a| asked.checked_add(a));
+                }
                 Ok(Beat::Stop) => paid.lost.store(true, Ordering::Relaxed),
                 // Runs on until the paid time ends; tries again sooner.
                 Err(e) => {
@@ -112,7 +131,13 @@ impl Runner<'_> {
     }
 
     /// `None`: stopped. An error is the node's failure.
-    fn steps(&self, lease: &Lease, dir: &Path, stop: &dyn Fn() -> bool) -> Result<Option<Vec<StepReport>>> {
+    fn steps(
+        &self,
+        lease: &Lease,
+        dir: &Path,
+        paid: &Paid,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<StepReport>>> {
         lease.check()?;
         let job_json = dir.join("job.json");
         fs::write(&job_json, serde_json::to_vec(&lease.params)?)?;
@@ -159,8 +184,8 @@ impl Runner<'_> {
                 .iter()
                 .map(|i| (i.r#as.clone(), have[&i.from].clone()))
                 .collect();
-            // What an archive depends on is in its key, and the job isn't.
-            if growing.is_none() {
+            // What an archive depends on is in its key. Of a fan-out, the job isn't.
+            if growing.is_none() || step.item.is_none() {
                 inputs.push(("job.json".into(), job_json.clone()));
             }
             if let Some(item) = &step.item {
@@ -181,7 +206,24 @@ impl Runner<'_> {
                 network: Default::default(),
                 hosts: None,
             };
-            let Some(mut end) = self.sandbox.run(&run, stop) else {
+            // Packing and storing an archive takes its time, which must still be paid.
+            let asked = Cell::new(false);
+            let next_look = Cell::new(Instant::now());
+            let save = || {
+                if growing.is_none()
+                    || asked.get()
+                    || Instant::now() < next_look.get()
+                    || !paid.ends_within(LOOK_WITHIN)
+                {
+                    return asked.get();
+                }
+                next_look.set(Instant::now() + Duration::from_secs(10).min(self.heartbeat));
+                let kept = growing.map(|o| dir.join(FILES).join(format!("{}.{}", step.name, o.name)));
+                let bytes = files::usage(&out, u64::MAX) + kept.map_or(0, |k| files::usage(&k, u64::MAX));
+                asked.set(paid.ends_within(SAVE_TIME + Duration::from_secs(bytes / SAVE_BYTES_PER_SECOND)));
+                asked.get()
+            };
+            let Some(mut end) = self.sandbox.run_saving(&run, stop, &save) else {
                 return Ok(None);
             };
             let mut outputs = Vec::new();
@@ -243,6 +285,16 @@ impl Runner<'_> {
                     have.remove(&format!("{}.{}", step.name, o.name));
                 }
                 verdict = None;
+            }
+            if end != (End::Exited { code: 0 }) {
+                // What was only saved isn't for the steps after it.
+                for o in &outputs {
+                    have.remove(&format!("{}.{}", step.name, o.name));
+                }
+                // However it ended: it was told to.
+                if asked.get() {
+                    end = End::Limit { limit: Limit::Quota };
+                }
             }
             reports.push(StepReport {
                 step: step.name.clone(),

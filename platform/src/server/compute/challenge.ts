@@ -72,8 +72,9 @@ export function describeChallenge({ commit, sha256, params }: Challenge) {
   return commit ? { commit, sha256, params } : { params };
 }
 
-export function challengeInput({ bundleSha256 }: Challenge): RunPayload['inputs'] {
-  return bundleSha256 ? { challenge: { key: snapshotKey(bundleSha256), sha256: bundleSha256 } } : {};
+export function challengeInput({ bundleSha256, sha256 }: Challenge): RunPayload['inputs'] {
+  if (!bundleSha256) return {};
+  return { challenge: { key: snapshotKey(bundleSha256), sha256: bundleSha256, tree: sha256 ?? undefined } };
 }
 
 function notChecked(why: string): ApiError {

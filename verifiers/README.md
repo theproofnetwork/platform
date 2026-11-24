@@ -71,7 +71,11 @@ Only a `reject`, or a step with `rejectOnFailure` that exits with 1 to 125, coun
 - **`check_challenge`:** an entry point that looks at a challenge before its first market. Its `results` can be inputs of `verify`.
 - **`fetches`:** a step lists repositories (`[{"name", "url", "commit"}]`), and the platform copies them before the steps that read them.
 - **`forEach`:** runs a step for each item of a list an earlier step made. Items come from untrusted data, so they choose no image, command or resources.
-- **`grows`:** the platform finds the directory by a hash of everything the step can read. You can't and needn't name a key.
+- **Reuse:** when all steps of a group ended with 0, a later run that would make the same takes their outputs instead, for a day. That needs no option. Checks, evidence and groups with a `grows` step always run. So a step should make the same of the same inputs.
+- **`grows`:** the platform finds the directory by a hash of everything the step can read. You can't and needn't name a key. Files are only added, never replaced. The step must be the first of its group. Only with `forEach` it doesn't get `/in/job.json`.
+- **Stopping half way:** a `grows` step may exit with 75. What it has is saved, and it is run again at once. Each time, there must be something new.
+- **Out of quota:** a little before its account's quota is used up, a `grows` step gets SIGTERM. Remove what is half written and exit with 75: it is saved, the run ends as `quota_exhausted`, and a later run goes on from there. Other exits save nothing.
+- **How long it stays:** what only one challenge or submission can use, or was never finished, goes a day after its last use, or two days after it last grew. The rest stays as long as there is room.
 
 ## Trying it
 

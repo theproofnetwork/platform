@@ -24,7 +24,11 @@ export async function runSubmission(
     },
     inputs: {
       ...challengeInput(challenge),
-      submission: { key: snapshotKey(submission.bundleSha256), sha256: submission.bundleSha256 },
+      submission: {
+        key: snapshotKey(submission.bundleSha256),
+        sha256: submission.bundleSha256,
+        tree: submission.sha256,
+      },
       ...(await checkedInputs(tx, challenge.id, submission.verifierId, manifest)),
     },
     resources: {},

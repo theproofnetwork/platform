@@ -38,6 +38,16 @@ const RESOURCES: Resources = Resources {
 
 impl Box_ {
     fn run_until(&self, script: &str, limits: Limits, stop: &dyn Fn() -> bool) -> (Option<End>, String, PathBuf) {
+        self.run_saving(script, limits, stop, &|| false)
+    }
+
+    fn run_saving(
+        &self,
+        script: &str,
+        limits: Limits,
+        stop: &dyn Fn() -> bool,
+        save: &dyn Fn() -> bool,
+    ) -> (Option<End>, String, PathBuf) {
         let out = self
             .dir
             .path()
@@ -62,7 +72,7 @@ impl Box_ {
             network: Default::default(),
             hosts: None,
         };
-        let end = self.sandbox.run(&run, stop);
+        let end = self.sandbox.run_saving(&run, stop, save);
         (end, fs::read_to_string(&run.log).unwrap_or_default(), out)
     }
 
@@ -404,4 +414,17 @@ fn disk_is_limited_for_files_with_holes_too() {
     let b = sandbox!();
     let (end, log, _) = b.run("truncate -s 20G /out/big || dd if=/dev/zero of=/out/big bs=1 count=1 seek=20G; exit 0");
     assert_eq!(end, End::Limit { limit: Limit::Disk }, "{log}");
+}
+
+#[test]
+fn tells_a_step_once_to_save_what_it_has() {
+    let b = sandbox!();
+    let started = Instant::now();
+    let save = || started.elapsed() > Duration::from_secs(2);
+    let stop = || started.elapsed() > Duration::from_secs(30);
+    // Whatever it was running at the time, and however long it then takes.
+    let script = "n=0; trap 'n=$((n+1)); echo told >> /out/o; sleep 2; exit 75' TERM; while true; do sleep 0.1; done";
+    let (end, log, out) = b.run_saving(script, LIMITS, &stop, &save);
+    assert_eq!(end, Some(End::Exited { code: 75 }), "{log}");
+    assert_eq!(fs::read_to_string(out.join("o")).unwrap(), "told\n");
 }

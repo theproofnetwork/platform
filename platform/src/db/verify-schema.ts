@@ -17,14 +17,17 @@ import {
 import type { Manifest, Resources, StepReport } from '@/lib/contract';
 import type { Verdict } from '@/lib/contract/verdict';
 
-/** Inputs are keys in the snapshot store. */
+/** Inputs are keys in the snapshot store. `tree`: the hash of what a repository contains. */
 export interface RunPayload {
   manifest: Manifest;
   params: Record<string, unknown>;
-  inputs: Record<string, { key: string; sha256: string }>;
+  inputs: Record<string, { key: string; sha256: string; tree?: string }>;
   /** What each group runs on. Filled in when the run starts. */
   resources: Record<string, Resources>;
 }
+
+/** `from`: the run whose outputs these are, if it isn't the step's own. */
+export type StoredReport = StepReport & { from?: string };
 
 export type FetchResult =
   | { sha256: string; bundleSha256: string; bytes: number; keptFile: string | null }
@@ -129,7 +132,7 @@ export const steps = verify.table(
     name: text('name').notNull(),
     /** The unit that is leased. Today: all steps of one group. */
     jobId: uuid('job_id').references(() => jobs.id),
-    report: jsonb('report').$type<StepReport>(),
+    report: jsonb('report').$type<StoredReport>(),
   },
   (t) => [primaryKey({ columns: [t.runId, t.name] }), index('steps_job_idx').on(t.jobId)],
 );
@@ -192,6 +195,22 @@ export const archives = verify.table('archives', {
   bytes: bigint('bytes', { mode: 'bigint' }).notNull(),
   /** The files known to be in it, of those that were wanted. */
   has: jsonb('has').$type<string[]>().notNull(),
+  usedAt: at('used_at').notNull(),
+  /** When it last got anything. */
+  madeAt: at('made_at').notNull().defaultNow(),
+  /** It is of use to other runs, and once had all that was wanted. Others are kept for a short time only. */
+  complete: boolean('complete').notNull().default(true),
+});
+
+/** What groups of steps made, for runs that would make the same (`compute/archive.ts`). */
+export const results = verify.table('results', {
+  key: text('key').primaryKey(),
+  /** The run that made it: its outputs are stored under it. */
+  runId: uuid('run_id')
+    .notNull()
+    .references(() => runs.id),
+  reports: jsonb('reports').$type<StepReport[]>().notNull(),
+  madeAt: at('made_at').notNull(),
   usedAt: at('used_at').notNull(),
 });
 

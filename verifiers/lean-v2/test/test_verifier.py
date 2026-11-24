@@ -3,9 +3,12 @@
     BUILD_ROOTFS=… CHECK_ROOTFS=… python3 test/test_verifier.py [name]"""
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -246,7 +249,7 @@ exit 1
     def test_a_list_of_all_of_mathlib_fits(self):
         # 9,000 modules with names as long as Mathlib's.
         names = [f"Dep.Algebra.Group.Subgroup.Mod{i:05}" for i in range(9000)]
-        self.skip = {"deps", "build"}
+        self.skip = {"deps", "compile", "build"}
         dep = self.dependency("Dep", {f"{n.replace('.', '/')}.lean": "" for n in names})
         self.expect(("couldnt_finish", "verifier_error"), self.sub("".join(f"import {n}\n" for n in names) + PROOF, requires=[dep]))
         size = len((self.run_.work / "plan" / "out" / "items").read_bytes())
@@ -290,6 +293,77 @@ exit 1
         dep = self.dependency("Dep", {f"Dep/{n}.lean": f"def {n.lower()}0 := 1\n" for n in "ABC"})
         self.expect(("passed", "ok"), self.sub("import Dep.A\nimport Dep.B\nimport Dep.C\n" + PROOF, requires=[dep]))
         self.assertEqual(self.run_.ran.count("deps-0"), 3)
+
+    def told_to_save(self, script, when):
+        """Sends a step SIGTERM once `when` says so of its output directory, as the platform does. Only the first time."""
+        one = Run.one
+
+        def watched(run, step, name, *a):
+            if step["command"][1] != script or Run.told:
+                return one(run, step, name, *a)
+            Run.told = True
+
+            def tell():
+                for _ in range(1200):
+                    if when(run.work / name / "out"):
+                        break
+                    time.sleep(0.05)
+                for d in Path("/proc").glob("[0-9]*"):
+                    try:
+                        argv = (d / "cmdline").read_bytes().split(b"\0")
+                    except OSError:
+                        continue
+                    if argv[0] == b"/usr/bin/python3" and script.encode() in argv:
+                        os.kill(int(d.name), signal.SIGTERM)
+            threading.Thread(target=tell, daemon=True).start()
+            return one(run, step, name, *a)
+        Run.told = False
+        Run.one = watched
+        self.addCleanup(setattr, Run, "one", one)
+
+    SLOW = "import Lean\nrun_cmd (IO.sleep 4000 : IO Unit)\n"
+
+    def test_saves_the_submissions_own_build_and_goes_on(self):
+        self.told_to_save("/opt/px/compile.py", lambda out: any(out.glob("archive/.lake/build/lib/lean/Sub/A.trace")))
+        challenge = self.lean("Chal", {"Chal.lean": CHALLENGE})
+        Run.told = True  # Not the challenge's.
+        check = Run.one
+
+        def arm(run, step, name, *a):
+            if run.entry["inputs"] == ["submission", "challenge_export"] and not getattr(self, "armed", False):
+                self.armed, Run.told = True, False
+            return check(run, step, name, *a)
+        Run.one = arm
+        sub = self.lean("Sub", {"Sub/A.lean": "def a := 1\n", "Sub/B.lean": "import Sub.A\n" + self.SLOW,
+                                "Sub.lean": "import Sub.B\n" + PROOF, "README.md": "->x"})
+        self.expect(("passed", "ok"), sub, challenge=challenge)
+        self.assertEqual(self.run_.ran.count("compile"), 2)
+        # The second time, only what was missing.
+        self.assertNotIn("Built Sub.A", self.run_.logs["compile"])
+        self.assertIn("Built Sub.B", self.run_.logs["compile"])
+
+    def test_saves_a_dependency_in_the_middle_of_a_part(self):
+        dep = self.dependency("Dep", {"Dep/A.lean": "def a := 1\n", "Dep/B.lean": "import Dep.A\n" + self.SLOW})
+        self.told_to_save("/opt/px/dep.py", lambda out: any(out.glob("archive/.lake/build/lib/lean/Dep/A.trace")))
+        self.expect(("passed", "ok"), self.sub("import Dep.A\nimport Dep.B\n" + PROOF, requires=[dep]))
+        self.assertEqual(self.run_.ran.count("deps-0"), 2)
+        self.assertNotIn("Built Dep.A", self.run_.logs["deps-0"])
+
+    def test_drops_what_was_killed_half_way(self):
+        sys.path.insert(0, str(HERE.parent))
+        import px
+        lean = self.root / "p/.lake/build/lib/lean/M"
+        ir = self.root / "p/.lake/build/ir/M"
+        for d in (lean, ir):
+            d.mkdir(parents=True)
+        for d, name in ((lean, "Done.olean"), (lean, "Done.olean.hash"), (ir, "Done.c"), (lean, "Half.olean"), (ir, "Half.c"),
+                        (lean, "Cut.olean")):
+            (d / name).write_text("x")
+        (lean / "Done.trace").write_text("{}")
+        (lean / "Cut.trace").write_text("{")
+        px.drop_unfinished(self.root / "p")
+        self.assertEqual(sorted(p.name for p in (self.root / "p").rglob("*") if p.is_file()),
+                         ["Done.c", "Done.olean", "Done.olean.hash", "Done.trace"])
 
     def test_shares_archives_between_challenge_and_submission(self):
         dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})

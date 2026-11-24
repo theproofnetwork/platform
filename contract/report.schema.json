@@ -47,7 +47,8 @@
                       "disk",
                       "pids",
                       "output",
-                      "time"
+                      "time",
+                      "quota"
                     ]
                   }
                 },
