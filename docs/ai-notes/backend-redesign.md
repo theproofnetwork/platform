@@ -34,7 +34,7 @@ Issue #8: move the platform to Cloudflare, one Postgres, and a provider-agnostic
 - **Consequence to accept:** nodes are shared and a verifier runs once. Someone who escapes gVisor controls that node and can forge results of the jobs it leases, until it is recycled. The limits on this are short-lived, per-job lease tokens, no stored credentials on nodes, and regular replacement of nodes.
 
 ## Contract
-A verifier is a manifest, pinned by hash, naming its image digests and an ordered list of steps with inputs, outputs and limits. No expressions and no `for_each` yet; the Lean pipeline issue adds that. The manifest, lease API and result have JSON Schemas generated from one source and checked on both sides.
+(First design; see the issue #10 table below for what it is now.) A verifier is a manifest, pinned by hash, naming its image digests and an ordered list of steps with inputs, outputs and limits. No expressions and no `for_each` yet; the Lean pipeline issue adds that. The manifest, lease API and result have JSON Schemas generated from one source and checked on both sides.
 
 ## Metering
 An append-only `verify` usage ledger per account: grant, reservation, charge, release. Cost = node price × resources reserved × seconds. Top-up and pay-as-you-go are two policies on that ledger. No payments in this issue. It never touches the play-money ledger.
@@ -113,28 +113,32 @@ In code: the Workers with their bindings and cron (`platform/cloudflare.config.t
 
 **Migrations on dev:** `platform/scripts/dev-db.sh npm run db:migrate`, through `pg-dev.proofexchange.org` behind Access.
 
-## Issue #10 against what is built (2026-11-23)
-[#10](https://github.com/theproofnetwork/proofexchange.org/issues/10) makes the job language and several runner features requirements. The issue is about writing the Lean verifier, "not about implementing the runner system", so the runner part belongs to #8.
+## Issue #10 against what is built (2026-11-24)
+[#10](https://github.com/theproofnetwork/proofexchange.org/issues/10)'s runner part is done here (Yannick, 2026-11-23). The job language is the manifest in `platform/src/lib/contract`.
 
-| #10 asks for | Built | Missing |
-|---|---|---|
-| Fresh networkless sandbox per step, images by digest, declared inputs and outputs | yes | |
-| Checks report accept, reject, decline, fault; all must accept | yes, by result file | exit codes, other rules than "all" |
-| Steps running submitted code can't accept | yes (`untrusted`) | |
-| Limits never reject; a verifier can fix a time limit | yes (`limits.seconds`) | |
-| Wallet stops a job | yes | |
-| Images unpacked without trusting them | size cap, `tar` as the executor's user | unpacking in a sandbox, mirroring |
-| Directory trees and JSON with a schema | files only | both |
-| Entry points with typed inputs (`sources`, `check_challenge`, `build_deps`, `verify`) | one per manifest | all |
-| Fan-out with dependencies, up to a maximum | no | all |
-| Sources requested by a networkless step, fetched by a service | no | all |
-| Caches: whole results and growing archives, with leases | no | all |
-| Resource groups with a minimum and a default, chosen by the user | one machine class | all |
-| Steps in parallel | one after another | all |
-| Parameters per market | no | all |
-| Declared outputs kept as evidence | logs only | outputs |
+| #10 asks for | State |
+|---|---|
+| Fresh networkless sandbox per step, images by digest, declared inputs and outputs | done |
+| Files, directories (`tree`) and JSON between steps | done; JSON has a size limit, but no schema per output |
+| Entry points | `verify`, `check_challenge`; others can be in a manifest, nothing calls them yet (`build_deps`) |
+| Fan-out with dependencies, up to a maximum | done (`forEach`) |
+| Sources requested by a networkless step | done (`fetches`): part of the run, not an entry point. Fetch nodes copy them, the lock has each one's digest |
+| Growing archives | done (`grows`): the key comes from everything the step can read; one job at a time adds; old versions and idle archives are deleted |
+| Caching whole results | not built; `complete` archives cover the Lean verifier |
+| Checks report accept, reject, decline, fault; all must accept | done, by result file |
+| Untrusted steps can't accept; limits never reject | done |
+| Resource groups with a minimum and a default | done; the user's choice isn't in the API yet |
+| Parallel steps | groups run in parallel; within a group one after another |
+| Evidence outputs | done (`evidence`), hashes in the evidence record |
+| Parameters per market (axioms) | open: needs a product decision |
+| Image mirroring, unpacking in a sandbox | open; today a size cap and `tar` without owners |
+| A killed step saves what it finished | open; a build that runs out of quota starts again |
 
-**The structural point:** today a lease covers a whole job, and files between steps stay on the node. Fan-out, shared caches and resource groups need the scheduler to see smaller units. Proposal: **one lease per group and item**, with data between groups in R2 and steps of one group on one node. Wallet, leases, fencing, sandbox, verdict rules and outbox stay as they are; `jobs` gets a parent run, and the manifest becomes `job.yml`.
+**A challenge is checked before its first market:** `POST /markets` answers 503 `challenge_being_checked` until the verifier's `check_challenge` has passed, then 422 `challenge_invalid` or the market. The creator pays. The challenge's export is fixed from then on; it is an input of every submission's run.
+
+**Measured on a laptop (2 of 12 CPUs, gVisor `systrap`, rootless):** Lake's plan of a Mathlib import 13 s; 17 Batteries modules 52 s; 43 Mathlib modules 212 s; a complete archive 0 to 5 s; building a submission on them 19 s; each check 2 to 4 s. Without gVisor and with 12 CPUs: 12 s, 40 s. `import Mathlib.Tactic.Linarith` (with ProofWidgets) builds and passes outside gVisor: 14 minutes, 1 GB of archives. A full Mathlib would take about 10 hours at 2 CPUs in gVisor, so it needs a larger machine once per release, and more than the 5 GB of one upload.
 
 ## Open questions
-Asked on 2026-11-23: the lease unit, who builds the runner part of #10, who pays for shared dependency builds.
+- Who pays for shared dependency builds. Today: whoever triggers one, in full. Yannick's idea: give it back as others use it, to the same balance, never more than it cost.
+- Axioms and other parameters per market.
+- Where mirrored images live.
