@@ -32,7 +32,7 @@ const MAX_VERDICT_BYTES: u64 = 64 * 1024;
 
 pub struct Runner<'a> {
     pub api: &'a Api,
-    pub images: &'a Images,
+    pub images: &'a Images<'a>,
     pub sandbox: &'a dyn Sandbox,
     pub work: &'a Path,
     pub heartbeat: Duration,
@@ -168,7 +168,7 @@ impl Runner<'_> {
             }
             let run = Run {
                 name: step.name.clone(),
-                rootfs: self.images.rootfs(&step.image)?,
+                rootfs: self.rootfs(lease, &step.image, stop)?,
                 command: step.command.clone(),
                 inputs,
                 out: out.clone(),
@@ -242,6 +242,11 @@ impl Runner<'_> {
             });
         }
         Ok(Some(reports))
+    }
+
+    fn rootfs(&self, lease: &Lease, image: &str, stop: &dyn Fn() -> bool) -> Result<PathBuf> {
+        let copy = lease.images.get(crate::images::digest_of(image)?);
+        self.images.rootfs(image, copy.map(|c| (c, self.api)), stop)
     }
 
     /// A packed directory, unpacked.

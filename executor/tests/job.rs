@@ -163,6 +163,7 @@ fn run_with(
         dir: dir.path().join("images"),
         crane: "/bin/false".into(),
         max_bytes: 1,
+        sandbox,
     };
     let api = Api::new(url, "t", true).unwrap();
     Runner {

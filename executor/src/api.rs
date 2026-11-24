@@ -1,5 +1,5 @@
 //! The verification Worker, as a node sees it.
-use crate::contract::{Digest, FetchLease, FetchReport, Lease, Report};
+use crate::contract::{Digest, FetchLease, FetchReport, ImageLease, ImageReport, Lease, Report};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -147,7 +147,13 @@ impl Api {
         for ((place, file), described) in uploads.iter().zip(files).zip(list) {
             match place {
                 Place::Whole(upload) => self.put(upload, &file.name, &file.path, stop)?,
-                Place::Parts { multipart } => self.put_parts(lease, multipart, file, described, stop)?,
+                Place::Parts { multipart } => {
+                    let etags = self.put_parts(multipart, &file.name, &file.digest, &file.path, stop)?;
+                    let upload =
+                        serde_json::json!({ "file": described, "uploadId": multipart.upload_id, "etags": etags });
+                    let res = self.on_job(lease, "uploaded", serde_json::json!({ "upload": upload }))?;
+                    ensure!(res.status() == 200, "uploaded answered {}", res.status());
+                }
             }
         }
         Ok(())
@@ -155,13 +161,13 @@ impl Api {
 
     fn put_parts(
         &self,
-        lease: &Lease,
         parts: &Multipart,
-        file: &ToUpload,
-        described: serde_json::Value,
+        what: &str,
+        digest: &Digest,
+        path: &Path,
         stop: &dyn Fn() -> bool,
-    ) -> Result<()> {
-        let bytes = file.digest.bytes;
+    ) -> Result<Vec<String>> {
+        let bytes = digest.bytes;
         ensure!(
             parts.part_bytes > 0 && parts.urls.len() as u64 == bytes.div_ceil(parts.part_bytes),
             "not the parts of this file"
@@ -173,23 +179,20 @@ impl Api {
             let mut tries = 0;
             let etag = loop {
                 tries += 1;
-                match self.put_part(url, &file.path, from, length, stop) {
+                match self.put_part(url, path, from, length, stop) {
                     Ok(etag) => break etag,
                     Err(e) if tries == PART_TRIES || stop() => {
-                        return Err(e.context(format!("uploading {}", file.name)));
+                        return Err(e.context(format!("uploading {what}")));
                     }
                     Err(e) => {
-                        eprintln!("part {i} of {}: {e:#}", file.name);
+                        eprintln!("part {i} of {what}: {e:#}");
                         std::thread::sleep(Duration::from_secs(1));
                     }
                 }
             };
             etags.push(etag);
         }
-        let upload = serde_json::json!({ "file": described, "uploadId": parts.upload_id, "etags": etags });
-        let res = self.on_job(lease, "uploaded", serde_json::json!({ "upload": upload }))?;
-        ensure!(res.status() == 200, "uploaded answered {}", res.status());
-        Ok(())
+        Ok(etags)
     }
 
     fn put_part(&self, url: &str, path: &Path, from: u64, length: u64, stop: &dyn Fn() -> bool) -> Result<String> {
@@ -244,6 +247,57 @@ impl Api {
 
     pub fn fetch_failed(&self, lease: &FetchLease) -> Result<bool> {
         ended(self.on_fetch(lease, "failed", serde_json::json!({}))?.status().as_u16())
+    }
+
+    pub fn image_lease(&self) -> Result<Option<ImageLease>> {
+        let mut res = self.post("/v1/images", &self.token, &serde_json::json!({}))?;
+        match res.status().as_u16() {
+            204 => Ok(None),
+            200 => Ok(Some(res.body_mut().read_json().context("read the lease")?)),
+            code => bail!("leasing answered {code}"),
+        }
+    }
+
+    pub fn upload_image(
+        &self,
+        lease: &ImageLease,
+        digest: &Digest,
+        path: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let file = serde_json::json!({ "sha256": digest.sha256, "bytes": digest.bytes });
+        let mut res = self.on_image(lease, "upload", serde_json::json!({ "file": &file }))?;
+        ensure!(res.status() == 200, "upload answered {}", res.status());
+        match res.body_mut().read_json::<Place>()? {
+            Place::Whole(upload) => self.put(&upload, "the image", path, stop),
+            Place::Parts { multipart } => {
+                let etags = self.put_parts(&multipart, "the image", digest, path, stop)?;
+                let upload = serde_json::json!({ "file": file, "uploadId": multipart.upload_id, "etags": etags });
+                let res = self.on_image(lease, "uploaded", serde_json::json!({ "upload": upload }))?;
+                ensure!(res.status() == 200, "uploaded answered {}", res.status());
+                Ok(())
+            }
+        }
+    }
+
+    pub fn image_report(&self, lease: &ImageLease, report: &ImageReport) -> Result<bool> {
+        let body = serde_json::json!({ "report": report });
+        ended(self.on_image(lease, "report", body)?.status().as_u16())
+    }
+
+    pub fn image_failed(&self, lease: &ImageLease) -> Result<bool> {
+        ended(self.on_image(lease, "failed", serde_json::json!({}))?.status().as_u16())
+    }
+
+    fn on_image(
+        &self,
+        lease: &ImageLease,
+        action: &str,
+        mut body: serde_json::Value,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
+        body["leaseNo"] = lease.lease_no.into();
+        let digest = crate::images::digest_of(&lease.image)?;
+        self.post(&format!("/v1/images/{digest}/{action}"), &lease.token, &body)
     }
 
     fn on_fetch(

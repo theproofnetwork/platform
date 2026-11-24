@@ -130,8 +130,12 @@ pub fn pack(dir: &Path, to: &Path) -> Result<Digest> {
         .status()
         .context("start zstd")?;
     ensure!(tar.wait()?.success() && packed.success(), "packing a directory failed");
+    digest(to)
+}
+
+pub fn digest(path: &Path) -> Result<Digest> {
     let mut hash = Sha256::new();
-    let mut file = File::open(to)?;
+    let mut file = File::open(path)?;
     let mut buffer = vec![0; 64 * 1024];
     let mut bytes = 0;
     loop {
