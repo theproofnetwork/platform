@@ -14,11 +14,12 @@ export interface StoreCredentials {
  */
 export function presign(
   store: StoreCredentials,
-  method: 'GET' | 'PUT' | 'DELETE',
+  method: 'GET' | 'PUT' | 'POST' | 'DELETE',
   key: string,
   expiresSeconds: number,
   headers: Record<string, string> = {},
   now: Date = new Date(),
+  parameters: Record<string, string> = {},
 ): string {
   if (!/^[A-Za-z0-9/_.-]+$/.test(key) || key.split('/').some((p) => p === '' || p === '.' || p === '..')) {
     throw new Error(`not a key: ${key}`);
@@ -37,7 +38,9 @@ export function presign(
     ['X-Amz-Date', stamp],
     ['X-Amz-Expires', String(expiresSeconds)],
     ['X-Amz-SignedHeaders', names.join(';')],
+    ...Object.entries(parameters),
   ]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
     .join('&');
   const path = `/${store.bucket}/${key}`;

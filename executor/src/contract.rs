@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 /// As in the contract (`platform/src/lib/contract`).
 pub const MAX_JSON_BYTES: u64 = 1_000_000;
+pub const MAX_OUTPUT_BYTES: u64 = 50_000_000_000;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -323,7 +324,7 @@ impl Lease {
                 "bad limits"
             );
             anyhow::ensure!(
-                step.outputs.iter().all(|o| o.max_bytes <= 5_000_000_000),
+                step.outputs.iter().all(|o| o.max_bytes <= MAX_OUTPUT_BYTES),
                 "too large an output"
             );
             crate::images::digest_of(&step.image)?;

@@ -7,10 +7,12 @@ import {
   Report,
   Sha256,
   Upload,
+  Uploaded,
   type FetchLease,
   type Lease,
   type Resources,
   type StepReport,
+  type Upload as UploadFile,
 } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
 import { archiveKey, archiveObject, archiveOf } from '@/server/compute/archive';
@@ -28,6 +30,7 @@ import {
   type QueueOptions,
 } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
+import { closeMultipart, openMultipart, PART_BYTES, SINGLE_BYTES } from './multipart';
 import { presign, type StoreCredentials } from './presign';
 
 /**
@@ -38,6 +41,7 @@ import { presign, type StoreCredentials } from './presign';
  *   POST /v1/lease                 204, or a Lease
  *   POST /v1/jobs/{id}/heartbeat   { paidForMs }, or 409: stop now
  *   POST /v1/jobs/{id}/uploads     where to put logs, and outputs other groups need
+ *   POST /v1/jobs/{id}/uploaded    the parts of a large one are there
  *   POST /v1/jobs/{id}/report      the run ended
  *   POST /v1/jobs/{id}/failed      the node couldn't run it
  *
@@ -55,8 +59,12 @@ export interface Deps {
   store: StoreCredentials;
   queue?: Pick<QueueOptions, 'platformCapMicro'>;
   now?: () => Date;
+  /** To the store. */
+  send?: typeof fetch;
 }
 
+/** More than any honest run needs, even with all of Mathlib. */
+const MAX_RUN_ARCHIVE_BYTES = 60_000_000_000;
 const MAX_BODY_BYTES = 4_000_000;
 /** Long enough for any input, short enough to be useless later. */
 const URL_SECONDS = 900;
@@ -82,7 +90,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     if (pathname === '/v1/fetches') return await takeFetch(req, deps);
     const fetchMatch = /^\/v1\/fetches\/([0-9a-f-]{36})\/(upload|report|failed)$/.exec(pathname);
     if (fetchMatch) return await onFetch(req, deps, fetchMatch[1], fetchMatch[2]);
-    const match = /^\/v1\/jobs\/([0-9a-f-]{36})\/(heartbeat|uploads|report|failed)$/.exec(pathname);
+    const match = /^\/v1\/jobs\/([0-9a-f-]{36})\/(heartbeat|uploads|uploaded|report|failed)$/.exec(pathname);
     if (!match) throw new HttpError(404, 'not_found');
     return await onJob(req, deps, match[1], match[2]);
   } catch (err) {
@@ -305,30 +313,56 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     return json({});
   }
 
-  const parsed = z.object({ files: z.array(Upload).max(64) }).safeParse(body);
-  if (!parsed.success) throw new HttpError(400, 'invalid_body');
   const { run, group } = await heldJob(deps.db, jobId, leaseNo.data, now);
   const reports = await reportsOf(deps.db, run.id);
   const entry = planOf(run, reports);
   const keep = new Set(kept(entry, group));
-  const uploads = parsed.data.files.map((file) => {
-    let key: string;
+  const keyOf = (file: UploadFile): string => {
     if (file.kind === 'log') {
       if (!entry.steps.some((s) => s.name === file.step && s.group === group)) throw new HttpError(400, 'invalid_body');
-      key = `evidence/${jobId}/${leaseNo.data}/${file.step}.log`;
-    } else {
-      const [step, name] = file.ref.split('.');
-      const planned = entry.steps.find((s) => s.name === step);
-      const output = planned?.outputs.find((o) => o.name === name);
-      const at = planned && outputKey(run, entry, planned, name, file.sha256, reports);
-      if (!keep.has(file.ref) || !output || !at || file.bytes > output.maxBytes)
-        throw new HttpError(400, 'invalid_body');
-      key = at;
+      return `evidence/${jobId}/${leaseNo.data}/${file.step}.log`;
+    }
+    const [step, name] = file.ref.split('.');
+    const planned = entry.steps.find((s) => s.name === step);
+    const output = planned?.outputs.find((o) => o.name === name);
+    const key = planned && outputKey(run, entry, planned, name, file.sha256, reports);
+    if (!keep.has(file.ref) || !output || !key || file.bytes > output.maxBytes)
+      throw new HttpError(400, 'invalid_body');
+    if (output.grows && file.bytes + archivedBytes(reports) > MAX_RUN_ARCHIVE_BYTES) {
+      throw new HttpError(400, 'too_many_archives');
+    }
+    return key;
+  };
+
+  if (action === 'uploaded') {
+    const parsed = Uploaded.safeParse((body as { upload?: unknown }).upload);
+    if (!parsed.success || parsed.data.etags.length !== Math.ceil(parsed.data.file.bytes / PART_BYTES)) {
+      throw new HttpError(400, 'invalid_body');
+    }
+    const { file, uploadId, etags } = parsed.data;
+    const made = await closeMultipart(deps.store, keyOf(file), uploadId, etags, now, deps.send);
+    if (!made) throw new HttpError(400, 'not_uploaded');
+    return json({});
+  }
+
+  const parsed = z.object({ files: z.array(Upload).max(64) }).safeParse(body);
+  if (!parsed.success) throw new HttpError(400, 'invalid_body');
+  const uploads = [];
+  for (const file of parsed.data.files) {
+    const key = keyOf(file);
+    if (file.bytes > SINGLE_BYTES) {
+      uploads.push({ multipart: await openMultipart(deps.store, key, file.bytes, now, deps.send) });
+      continue;
     }
     const headers = uploadHeaders(file);
-    return { url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers };
-  });
+    uploads.push({ url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers });
+  }
   return json({ uploads });
+}
+
+/** The archives a run has made or used so far. */
+function archivedBytes(reports: StepReport[]): number {
+  return reports.reduce((sum, r) => sum + r.outputs.filter((o) => o.has).reduce((n, o) => n + o.bytes, 0), 0);
 }
 
 async function heldJob(db: Db, id: string, leaseNo: number, now: Date): Promise<{ run: Run; group: string }> {

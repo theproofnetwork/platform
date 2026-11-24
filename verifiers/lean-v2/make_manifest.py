@@ -31,7 +31,7 @@ def compiled(side):
              [out("wanted", 0.2, json=True), out("config", 0.1), out("targets", 0.1)], image=CHECK_IMAGE, check=True),
         step("plan", ["/opt/px/plan.py", side], [f"job.{side}", "src.lock", "src.bundle"],
              [out("items", 1, json=True), out("packages", 1, json=True)], untrusted=True),
-        step("deps", ["/opt/px/dep.py"], [], [out("archive", 4900, grows=True)],
+        step("deps", ["/opt/px/dep.py"], [], [out("archive", 20000, grows=True)],
              forEach={"list": "plan.items", "max": 100, "sources": "src"}, untrusted=True),
         step("build", ["/opt/px/root.py", side], [f"job.{side}", "ask.targets", "plan.packages", "deps.archive"],
              [out("export", 2000)], untrusted=True, **fails),
