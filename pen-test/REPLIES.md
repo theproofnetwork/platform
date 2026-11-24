@@ -284,3 +284,39 @@ Answers to [backend-redesign-2026-11-24/](backend-redesign-2026-11-24/README.md)
 | BP-10, BP-11 | No action: identifiers; nodes are trusted |
 | BP-12 spellings of one repository | **Fixed:** `owner/repo` only |
 | BP-13, BP-14 | **Fixed:** the header works as well as the field, NUL bytes are refused, quotes end with trading, KaTeX is bounded (no test), the five handlers are gone |
+
+## `backend-redesign`, second round, 2026-11-24
+
+Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchange.org/pull/11). Again with a test unless it says otherwise.
+
+| Finding | Status |
+|---|---|
+| 1, BO-01 fetches of runs | **Fixed:** they count for the account's runs (500 repositories and one hour of fetching a day). A remote that fails or hangs is a refusal if the node can still fetch from github.com (no test), so it isn't retried. Fetching has $15 of the monthly cap; from 80% on, only accounts that pay go on; an alarm at 50% |
+| 2, BO-03 one slice, many runs | **Fixed:** what waits counts as spent; at most 10 open runs per account; the queue serves the account with the least running first |
+| 2, BP-01 refunds | **Fixed:** counted under a lock, and at most 20 minutes of a job. A lost node still counts towards the five, as we can't tell whose fault it was |
+| 3, BK-2 private declarations | **Fixed:** `check_challenge` declines a statement on a private declaration of its own module. Those of modules a submission can import are fine |
+| 4, RP-07 tall comments | **Open:** frontend, done separately |
+| 5, E2-1 sparse outputs | **Fixed:** a file counts as what it says it has; copying, packing and unpacking stop with the paid time. Inputs of a job together may take what its group's disk has |
+| 8, BE-02 step inputs | **Fixed** the same way. A transfer that was given up stops writing |
+| 6, E2-2 image copies | **Fixed at the root:** a copy is now the registry's own manifests and blobs. A node serves them to `crane` locally, which checks all of it against the image's digest, so neither a fetch node nor its token can change an image. What a node says it stored must be in the store |
+| 7, RP-03 many copies | **Fixed:** at most 20 images per verifier; a registration that is refused asks for nothing |
+| RP-01 older verifiers | **Fixed:** copied when a market wants them |
+| 8 (scenario), BP-07 unauthenticated bodies | **Fixed on dev by Cloudflare Access** in front of the verification Worker: strangers get 401 before it runs. The Worker itself still reads up to 4 MB after a well-formed token |
+| 9, RL2-1 local tool | **Fixed:** no links, names checked, a half that adds nothing ends it |
+| 10, BL-7 tags | **Open until the merge:** publishing needs the branch now; afterwards only tags on `main` |
+| 11, BO-06 storage | **Accepted:** two days for objects runs may still read |
+| 12, PF-02 somebody else's submission | **Fixed:** only a verdict is shared. Until then each account has its own submission and run, so one that can't pay ends only its own |
+| PF-03 due date and copying | **Fixed:** a submission is stored before its copy (`snapshotting`), counts from then, and holds the market |
+| 13 manifest size | **Fixed:** 200,000 characters |
+| 14, E2-3 compute node's token | **Accepted:** nodes are trusted; whoever has one can report anything. Access and short lives limit who has one |
+| RE2-1 images with a `.` entry | **Fixed** |
+| BL-3 names that look like limits | **Fixed** |
+| BP-12 spellings | **Fixed** for what users name. The fetch schemas take other spellings; they cost a second copy |
+| RP-02 reused key | **Fixed:** 422 |
+| RE2-2 registries on the node | **Fixed** |
+| RE-1, example lease | **Fixed:** the example has `images` |
+| `AGAIN` without a limit | **Fixed:** 100 times (no test) |
+| PF-04 blocked verifiers | **Open, a product decision:** what happens to markets on a blocked verifier |
+| BQ-03, PF-07 | **Fixed** |
+| RL-1 service token in OpenTofu | **No:** it was never in the state; a plan after the change showed nothing to destroy, and it was applied |
+| RL-2, BQ-04, BR-3, BR-4, RP-05, RP-06 | **Accepted** for now: hand-managed access; a poisoned run is logged; `/out` has a hard wall; nodes are trusted with their uploads |
