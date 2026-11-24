@@ -59,5 +59,21 @@ class Local(unittest.TestCase):
             p = subprocess.run([sys.executable, HERE / "local.py", f"{d}/m"], stderr=subprocess.PIPE, text=True)
             self.assertIn("not a name", p.stderr)
 
+    def test_an_archive_reaches_nothing_and_ends(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "secret").mkdir()
+            (Path(d) / "secret" / "f").write_text("good")
+            m = json.loads(json.dumps(MANIFEST))
+            make, judge = m["entrypoints"]["verify"]["steps"]
+            make.update(outputs=[{"name": "d", "maxBytes": 100, "grows": True}], rejectOnFailure=None)
+            judge["command"][2] = f"set -- reject; grep -rq good /in/make.d && set -- accept; {SAYS}"
+            for script, want in ((f"rm -rf /out/d; ln -s {d}/secret /out/d", "couldnt_finish"),
+                                 ("echo x > /out/d/$(ls /out/d | wc -l); exit 75", "couldnt_finish")):
+                make["command"][2] = script
+                (Path(d) / "m").write_text(json.dumps(m))
+                p = subprocess.run([sys.executable, HERE / "local.py", f"{d}/m", "--image", f"{IMAGE}={os.environ['ROOTFS']}",
+                                    "--input", f"submission={d}/secret/f"], stdout=subprocess.PIPE, text=True)
+                self.assertIn(want, p.stdout.strip().splitlines()[-1])
+
 
 unittest.main()

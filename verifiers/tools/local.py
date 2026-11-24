@@ -20,8 +20,15 @@ import tempfile
 from pathlib import Path
 
 
+# As on the platform.
+MAX_HALVES = 40
+PATH = re.compile(r"(?!\.{1,2}(/|$))[A-Za-z0-9_.@+-]+(/(?!\.{1,2}(/|$))[A-Za-z0-9_.@+-]+)*")
+
+
 def take_tree(source, to):
     """Regular files that aren't there yet, and never through a link."""
+    if Path(source).is_symlink():
+        return
     for folder, folders, files in os.walk(source):
         here = Path(to) / Path(folder).relative_to(source)
         here.mkdir(parents=True, exist_ok=True)
@@ -117,6 +124,9 @@ class Run:
                     continue
                 empty = {"needs": [], "value": None, "key": None, "wants": []}
                 listed = [{**empty, **it} for it in json.loads(self.files[over["list"]].read_text())]
+                for it in listed:
+                    if not all(PATH.fullmatch(w) for w in it["wants"]):
+                        raise ValueError("an item wants what isn't a path")
                 runs = [(f"{step['name']}-{i}", it) for i, it in enumerate(listed)]
             for i, (name, item) in enumerate(runs):
                 inputs = self.expand(step["inputs"])
@@ -144,7 +154,9 @@ class Run:
                         self.files[f"{name}.{made}"] = grown
                         continue
                 code, out = self.one(step, name, inputs, given, grown)
-                while code == 75 and grown is not None:
+                halves = 0
+                while code == 75 and grown is not None and halves < MAX_HALVES:
+                    halves += 1
                     # Half done, and saved.
                     before = count(grown)
                     take_tree(out / made, grown)
@@ -159,7 +171,8 @@ class Run:
                     continue
                 if grown is not None:
                     take_tree(out / made, grown)
-                    self.files[f"{name}.{made}"] = grown
+                    if grown.is_dir():
+                        self.files[f"{name}.{made}"] = grown
                 else:
                     for o in step["outputs"]:
                         made = out / o["name"]

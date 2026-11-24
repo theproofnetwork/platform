@@ -56,6 +56,7 @@ impl Runsc {
             Namespace::sweep();
         }
         if self.work.exists() {
+            crate::outdir::sweep(&self.work);
             fs::remove_dir_all(&self.work)?;
         }
         Ok(fs::create_dir_all(&self.work)?)

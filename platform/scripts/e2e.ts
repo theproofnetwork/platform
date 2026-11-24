@@ -175,7 +175,8 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
       await requireChecked(challenge, verifier, creator.id, db);
       break;
     } catch (err) {
-      if (!(err instanceof ApiError && err.code === 'challenge_being_checked')) throw err;
+      // A lost connection is worth another try: a check can take minutes.
+      if (err instanceof ApiError && err.code !== 'challenge_being_checked') throw err;
       await new Promise((resolve) => setTimeout(resolve, 5000));
     }
   }

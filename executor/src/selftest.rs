@@ -78,7 +78,7 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
     let (made, packed, tree) = (dir.join("made"), dir.join("packed"), dir.join("tree"));
     fs::create_dir(&made)?;
     fs::write(made.join("f"), TEXT)?;
-    trees::pack(&made, &packed).context("self-test: pack a directory")?;
+    trees::pack(&made, &packed, &|| false).context("self-test: pack a directory")?;
     trees::unpack(&packed, &tree, 1 << 20, &|| false).context("self-test: unpack a directory")?;
 
     let started = Instant::now();

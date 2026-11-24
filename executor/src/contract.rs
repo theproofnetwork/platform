@@ -204,6 +204,9 @@ pub struct StepReport {
     /// How long it ran, without what comes before and after.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ms: Option<u64>,
+    /// What else the node spent time on since the last step, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub took: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

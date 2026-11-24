@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
@@ -11,6 +11,7 @@ import { EngineError } from './errors';
 import * as events from './events';
 import type { Db } from './ledger';
 import { snapshot } from './snapshots';
+import type { Alarms } from './verification/alarms';
 import { InvalidJobError, jobOf, parseJob } from './verification/job';
 import { afterVerdict } from './verification/outcome';
 
@@ -92,24 +93,40 @@ export async function createSubmission(
   }
 
   if (pair.verifier.manifest) await requireQuota(input.accountId, pair.verifier.manifest, database);
+  const { accountId } = input;
 
   // Stored before the copy, which takes a while: the due date may pass meanwhile, and the market must wait.
   let submission: Submission;
   try {
-    [submission] = await database
-      .insert(submissions)
-      .values({
-        challengeId: market.challengeId,
-        verifierId: market.verifierId,
-        accountId: input.accountId,
-        repoUrl: git.repoUrl,
-        commit: git.commit,
-        sha256: '',
-        params,
-        status: 'snapshotting',
-        createdAt: now,
-      })
-      .returning();
+    submission = await database.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`snapshotting:${accountId}`}, 0))`);
+      const [open] = await tx
+        .select({ n: count() })
+        .from(submissions)
+        .where(and(eq(submissions.accountId, accountId), eq(submissions.status, 'snapshotting')));
+      if (open.n >= SNAPSHOTTING) {
+        throw new ApiError(
+          429,
+          'snapshots_busy',
+          'you have too many repositories being copied; wait for one to finish',
+        );
+      }
+      const [row] = await tx
+        .insert(submissions)
+        .values({
+          challengeId: market.challengeId,
+          verifierId: market.verifierId,
+          accountId: input.accountId,
+          repoUrl: git.repoUrl,
+          commit: git.commit,
+          sha256: '',
+          params,
+          status: 'snapshotting',
+          createdAt: now,
+        })
+        .returning();
+      return row;
+    });
   } catch (err) {
     const raced = isUniqueViolation(err) ? await live() : undefined;
     if (raced) return { submission: raced, created: false };
@@ -169,25 +186,50 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
   });
 }
 
-/** A copy that takes longer than this never comes. */
-const GIVE_UP_MS = 30 * 60_000;
+/** Submissions of an account whose repositories are being copied. */
+const SNAPSHOTTING = 5;
+/**
+ * A copy takes as long as others are before it. One that takes this long needs
+ * a look: until then, and then, the market waits for it. Only that a
+ * repository can't be copied is the submission's fault.
+ */
+const GIVE_UP_MS = 86_400_000;
 
 /** Goes on with submissions whose repositories are being copied. Every minute. Returns how many it ended or started. */
-export async function finishSnapshots(database: Db = getDb(), now: Date = new Date()): Promise<number> {
+export async function finishSnapshots(
+  database: Db = getDb(),
+  now: Date = new Date(),
+  alarms?: Alarms,
+): Promise<number> {
   const waiting = await database
     .select()
     .from(submissions)
     .where(eq(submissions.status, 'snapshotting'))
-    .orderBy(asc(submissions.createdAt))
+    // Each account's oldest first, so nobody's many hold up others.
+    .orderBy(
+      sql`row_number() over (partition by ${submissions.accountId} order by ${submissions.createdAt})`,
+      asc(submissions.createdAt),
+    )
     .limit(20);
-  let count = 0;
+  let done = 0;
   for (const submission of waiting) {
     let reason: string | null = null;
     try {
-      if ((await finishSnapshot(submission, database, 0)).status !== 'snapshotting') count++;
-      else if (now.getTime() - submission.createdAt.getTime() > GIVE_UP_MS) reason = 'snapshot_failed';
+      if ((await finishSnapshot(submission, database, 0)).status !== 'snapshotting') done++;
+      else if (now.getTime() - submission.createdAt.getTime() > GIVE_UP_MS) {
+        const [row] = await database
+          .update(submissions)
+          .set({ status: 'stalled', stalledReason: 'retries_exhausted' })
+          .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
+          .returning();
+        const message = 'its repository was not copied within a day';
+        if (row) await alarms?.raise({ kind: 'retries_exhausted', submissionId: row.id, message });
+        done++;
+      }
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
+      // It was made in time. It starts when others of its account are over.
+      if (err.code === 'too_many_runs') continue;
       reason = err.code;
     }
     if (!reason) continue;
@@ -197,7 +239,7 @@ export async function finishSnapshots(database: Db = getDb(), now: Date = new Da
       .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
       .returning();
     if (row) await afterVerdict(row, database);
-    count++;
+    done++;
   }
-  return count;
+  return done;
 }

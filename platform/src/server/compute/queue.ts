@@ -20,6 +20,7 @@ import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
 import { archiveKey, groupKey, growArchive, isShared, keepResults, resultsOf } from './archive';
+import { copyAgain, digestOf } from './images';
 import { isolated } from './isolated';
 import { askAll, settled } from './sources';
 import { charge, lockWallet, priceOf, refilled, refund } from './wallet';
@@ -49,7 +50,7 @@ export const FREE_FAILURES_PER_DAY = 5;
 /** And how much of it. A build that saves its progress loses no more. */
 export const FREE_FAILURE_MS = 20 * 60_000;
 /** How often a job may stop half way and go on. */
-const MAX_HALVES = 100;
+const MAX_HALVES = 40;
 /** The platform's cap on real cloud spending per month. */
 export const PLATFORM_CAP_MICRO = 80_000_000n;
 /** Fetching is free, so it has its own part of it. */
@@ -375,7 +376,15 @@ export async function report(
       await growArchive(tx, job.archiveKey, job.archiveFrom, half, now, false);
       await tx
         .update(jobs)
-        .set({ status: 'queued', paidUntil: null, exhausted: false, chargedFreeMicro: 0n, chargedPaidMicro: 0n })
+        .set({
+          status: 'queued',
+          // Behind what waits by now.
+          seq: sql`nextval(pg_get_serial_sequence('verify.jobs', 'seq'))`,
+          paidUntil: null,
+          exhausted: false,
+          chargedFreeMicro: 0n,
+          chargedPaidMicro: 0n,
+        })
         .where(eq(jobs.id, job.id));
       return 'done';
     }
@@ -450,7 +459,7 @@ export async function settleFetches(database: Db, now: Date = new Date()): Promi
           .where(and(eq(steps.runId, runId), eq(steps.name, name)));
         if (!row || row.report) return false;
         const earlier = await reportsOf(tx, runId);
-        const reports = await settled(tx, run, name, earlier);
+        const reports = await settled(tx, run, name, earlier, now);
         if (!reports) return false;
         for (const r of reports) {
           await tx
@@ -472,13 +481,19 @@ export async function failed(
   database: Db,
   jobId: string,
   leaseNo: number,
-  options: QueueOptions = {},
+  options: QueueOptions & { badCopy?: { digest: string; sha256: string } } = {},
 ): Promise<boolean> {
   const now = options.now ?? new Date();
   return database.transaction(async (tx) => {
     const run = await lockRunOf(tx, jobId);
     const job = run && (await held(tx, jobId, leaseNo, now));
     if (!run || !job) return false;
+    const { badCopy } = options;
+    // Only of an image it was given.
+    const own = planOf(run, []).steps.filter((s) => baseGroup(s.group) === baseGroup(job.group));
+    if (badCopy && own.some((s) => digestOf(s.image) === badCopy.digest)) {
+      await copyAgain(tx, badCopy.digest, badCopy.sha256);
+    }
     await ourFailure(tx, run, job, now);
     return true;
   });
@@ -619,6 +634,11 @@ async function retry(tx: Tx, run: Run, job: Job, now: Date): Promise<void> {
 
 /** Ends a run and whatever of it still waits or runs. */
 async function finish(tx: Tx, run: Run, result: RunResultRow, now: Date): Promise<void> {
+  if (result.outcome === 'ran' && result.verdict !== 'passed') {
+    // If something in them was wrong, the next try shouldn't get it again.
+    const from = (await reportsOf(tx, run.id)).flatMap((r) => r.from ?? []);
+    await tx.delete(results).where(inArray(results.runId, [...new Set([run.id, ...from])]));
+  }
   await cancelRest(tx, run, now);
   await tx.update(runs).set({ status: 'done', result, endedAt: now }).where(eq(runs.id, run.id));
   await tx.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });

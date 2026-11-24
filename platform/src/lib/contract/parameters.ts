@@ -91,6 +91,8 @@ function checkValue(field: Field, value: Value): Value | null {
       return typeof value === 'string' &&
         value.length >= 1 &&
         value.length <= field.maxLength &&
+        // Half a character can't be stored.
+        value.isWellFormed() &&
         FORMATS[field.format].test(value)
         ? value
         : null;

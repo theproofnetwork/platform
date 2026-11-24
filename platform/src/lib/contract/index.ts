@@ -385,6 +385,8 @@ const StepReport = z.strictObject({
   log: z.strictObject({ sha256: Sha256, bytes: z.number().int().min(0) }).optional(),
   /** How long it ran, without what comes before and after. */
   ms: z.number().int().min(0).optional(),
+  /** What else the node spent time on since the last step, in words. */
+  took: z.string().max(500).optional(),
 });
 export type StepReport = z.infer<typeof StepReport>;
 

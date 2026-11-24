@@ -3,6 +3,7 @@
 use executor::api::Api;
 use executor::contract::{Copy, End, ImageLease, ImageReport};
 use executor::files::sha256_hex;
+use executor::images::BadCopy;
 use executor::images::{Images, TOOLS, digest_of};
 use executor::runsc::Runsc;
 use executor::sandbox::{Run, Sandbox};
@@ -289,7 +290,12 @@ fn copies_an_image_and_trusts_only_its_digest() {
 
     // A copy of another image, though its hash is the one that was reported.
     let (wrong, stored) = copy_of(&other);
-    assert!(s.images(&only_local).rootfs(&image, Some((&wrong, &api)), GO).is_err());
+    let bad = s
+        .images(&only_local)
+        .rootfs(&image, Some((&wrong, &api)), GO)
+        .unwrap_err();
+    let bad = bad.downcast_ref::<BadCopy>().unwrap();
+    assert_eq!((&bad.sha256, image.ends_with(&bad.digest)), (&wrong.sha256, true));
     // Or one with other bytes under the right names.
     let text = String::from_utf8_lossy(&stored).len();
     assert!(text > 0);

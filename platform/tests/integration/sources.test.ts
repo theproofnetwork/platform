@@ -323,6 +323,13 @@ describe('an archive', () => {
     expect(await result(run.id)).toBeNull();
   });
 
+  it('lets others go first each time it stops half way', async () => {
+    await upToArchives([{ source: 0, wants: ['m', 'n'] }], [{ source: 1 }]);
+    const half = (await lease())!;
+    await tell(half, { end: { kind: 'exited', code: 75 }, outputs: [out('lib', '7', { has: ['m'] })] });
+    expect((await lease())!.steps[0].inputs[0].from).toBe('src-1.bundle');
+  });
+
   it('that didn’t grow isn’t half of anything', async () => {
     const run = await upToArchives([{ source: 0, wants: ['m', 'n'] }]);
     const half = { kind: 'exited', code: 75 } as const;
@@ -373,6 +380,16 @@ describe('what an earlier run made', () => {
     await tell((await lease())!, accept);
     await askedAgain();
     expect((await lease())!.steps[0].name).toBe('plan');
+  });
+
+  it('isn’t taken after a run that didn’t pass with it', async () => {
+    about = { x: 1 };
+    const run = await upToArchives(items);
+    expect(await db.select().from(results)).toHaveLength(1);
+    await tell((await lease())!, { outputs: [out('lib', '7', { has: ['m'] })] });
+    await tell((await lease())!, { verdict: { status: 'decline', reason: 'x', message: '' } });
+    expect(await result(run.id)).toMatchObject({ verdict: 'couldnt_finish' });
+    expect(await db.select().from(results)).toEqual([]);
   });
 
   it('isn’t taken when it failed', async () => {

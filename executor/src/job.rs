@@ -91,6 +91,10 @@ impl Runner<'_> {
             // Anything that panics is a fault of this node, and must not end it.
             let ended = std::panic::catch_unwind(AssertUnwindSafe(|| self.steps(lease, &dir, &paid, &|| paid.over())))
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("a panic")));
+            let ended = match ended {
+                Err(e) if e.is::<trees::TooLarge>() => Ok(Some(no_room(lease))),
+                ended => ended,
+            };
             let told = match ended {
                 // Not a fault: there is no paid time left to report one in.
                 Err(_) if paid.over() => Ok(()),
@@ -98,7 +102,7 @@ impl Runner<'_> {
                 Ok(None) => Ok(()),
                 Err(e) => {
                     eprintln!("job {} failed: {e:#}", lease.job_id);
-                    self.api.failed(lease).map(|_| ())
+                    self.api.failed(lease, e.downcast_ref()).map(|_| ())
                 }
             };
             paid.done.store(true, Ordering::Relaxed);
@@ -144,6 +148,7 @@ impl Runner<'_> {
         lease.check()?;
         let job_json = dir.join("job.json");
         fs::write(&job_json, serde_json::to_vec(&lease.params)?)?;
+        let mut took = Took::new();
         let mut have: BTreeMap<String, PathBuf> = BTreeMap::new();
         let trees = lease.inputs.values().filter_map(|i| match i {
             Input::Stored { sha256, tree: true, .. } => Some(sha256.as_str()),
@@ -153,6 +158,7 @@ impl Runner<'_> {
         let room = (lease.resources.disk_mb * 17 / 8 + 64) << 20;
         self.cache.make_room(room, &trees.collect::<BTreeSet<_>>())?;
         let mut cached = 0;
+        took.mark("room");
         for (reference, input) in &lease.inputs {
             let path = dir.join(FILES).join(reference);
             match input {
@@ -178,6 +184,7 @@ impl Runner<'_> {
             }
             have.insert(reference.clone(), path);
         }
+        took.mark("inputs");
         let mut reports = Vec::new();
         for step in &lease.steps {
             if !step.inputs.iter().all(|i| have.contains_key(&i.from)) {
@@ -198,6 +205,7 @@ impl Runner<'_> {
                 Some(output) => Some(self.archive(lease, step, output, dir, &held, stop)?),
                 None => None,
             };
+            took.mark("out");
             let mut inputs: Vec<_> = step
                 .inputs
                 .iter()
@@ -225,6 +233,7 @@ impl Runner<'_> {
                 network: Default::default(),
                 hosts: None,
             };
+            took.mark("image");
             // Packing and storing an archive takes its time, which must still be paid.
             let asked = Cell::new(false);
             let next_look = Cell::new(Instant::now());
@@ -247,6 +256,7 @@ impl Runner<'_> {
                 return Ok(None);
             };
             let ms = Some(started.elapsed().as_millis() as u64);
+            took.mark("run");
             let mut outputs = Vec::new();
             let mut verdict = None;
             // With an archive, a step may stop half way and have it kept.
@@ -317,6 +327,8 @@ impl Runner<'_> {
                     end = End::Limit { limit: Limit::Quota };
                 }
             }
+            drop(held);
+            took.mark("outputs");
             reports.push(StepReport {
                 step: step.name.clone(),
                 end,
@@ -324,6 +336,7 @@ impl Runner<'_> {
                 verdict,
                 log: None,
                 ms,
+                took: Some(std::mem::take(&mut took.line)),
             });
         }
         Ok(Some(reports))
@@ -424,7 +437,7 @@ impl Runner<'_> {
                 Err(e) if paid.over() => return Err(e),
                 Err(e) if left == 0 => {
                     // Trying on would only spend the account's money.
-                    self.api.failed(lease)?;
+                    self.api.failed(lease, None)?;
                     return Err(e);
                 }
                 Err(e) => {
@@ -435,6 +448,26 @@ impl Runner<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// What the node spent its time on around a step: the account pays for that too.
+struct Took {
+    last: Instant,
+    line: String,
+}
+
+impl Took {
+    fn new() -> Self {
+        Self {
+            last: Instant::now(),
+            line: String::new(),
+        }
+    }
+
+    fn mark(&mut self, what: &str) {
+        self.line += &format!(" {what} {:.1}s", self.last.elapsed().as_secs_f32());
+        self.last = Instant::now();
     }
 }
 
@@ -471,7 +504,7 @@ fn made_tree(
             sha256: a.sha256.clone(),
             bytes: a.bytes,
         },
-        _ => trees::pack(to, packed)?,
+        _ => trees::pack(to, packed, stop)?,
     };
     if digest.bytes > output.max_bytes {
         return Ok(Made::TooLarge);
@@ -495,6 +528,21 @@ fn wants(step: &Step) -> Vec<String> {
         .collect()
 }
 
+/// The reports when the inputs don't fit: of the steps that had all of theirs.
+fn no_room(lease: &Lease) -> Vec<StepReport> {
+    let has_all = |s: &&Step| s.inputs.iter().all(|i| lease.inputs.contains_key(&i.from));
+    let report = |s: &Step| StepReport {
+        step: s.name.clone(),
+        end: End::Limit { limit: Limit::Disk },
+        outputs: Vec::new(),
+        verdict: None,
+        log: None,
+        ms: None,
+        took: None,
+    };
+    lease.steps.iter().filter(has_all).map(report).collect()
+}
+
 /// The report of a step that had nothing to add.
 fn unchanged(step: &Step, output: &Output, archive: &Archive) -> StepReport {
     StepReport {
@@ -510,6 +558,7 @@ fn unchanged(step: &Step, output: &Output, archive: &Archive) -> StepReport {
         verdict: None,
         log: None,
         ms: None,
+        took: None,
     }
 }
 
