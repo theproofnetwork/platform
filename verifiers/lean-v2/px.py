@@ -51,11 +51,21 @@ def clone(bundle, commit, to):
     git("cat-file", "-e", commit + "^{commit}", cwd=to)
 
 
+# What Lake would take for its own work. (`.trace` isn't one: ProofWidgets commits a trace of its scripts.)
+COMPILED = re.compile(r"(^|/)\.lake(/|$)|\.(olean|ilean|ir)(\.[a-z]+)?$")
+
+
 def unpack(bundle, commit, to):
-    """The files of a commit, and nothing of git. Build output that was committed is left out."""
+    """The files of a commit, byte for byte, without git's and without anything compiled."""
     clone(bundle, commit, to)
+    # Over the repository's own attributes, which could change what is checked out.
+    (Path(to) / ".git" / "info").mkdir(exist_ok=True)
+    (Path(to) / ".git" / "info" / "attributes").write_text("* -text -ident -filter -working-tree-encoding !eol\n")
     git("checkout", "-q", "--detach", commit, cwd=to)
-    subprocess.run(["rm", "-rf", str(to / ".git"), str(to / ".lake")], check=True)
+    subprocess.run(["rm", "-rf", str(to / ".git")], check=True)
+    for path in sorted(to.rglob("*")):
+        if COMPILED.search(str(path.relative_to(to))):
+            subprocess.run(["rm", "-rf", "--", str(path)], check=True)
 
 
 def show(repo, commit, path, limit=5_000_000):
@@ -105,7 +115,7 @@ def packages(text):
                 "manifestFile": plain_dir(e.get("manifestFile")) or "lake-manifest.json",
                 "scope": str(e.get("scope") or "")[:100], "inherited": bool(e.get("inherited")),
             })
-    except (ValueError, AttributeError, TypeError) as e:
+    except (ValueError, AttributeError, TypeError, RecursionError) as e:
         raise Bad("lake-manifest.json can't be read: " + str(e)[:300])
     if len({p["name"] for p in found}) != len(found):
         raise Bad("lake-manifest.json lists a package twice")
