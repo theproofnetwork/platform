@@ -13,7 +13,10 @@ ARCHIVE = px.OUT / "archive"
 
 def main():
     item = json.loads((px.IN / "item.json").read_text())
-    key, modules = item["key"], item["value"]["modules"]
+    key = item["key"]
+    lib = f"{key['subDir']}/{item['value']['lib']}/".lstrip("/")
+    modules = item["value"]["modules"] + [w[len(lib):-len(".olean")].replace("/", ".") for w in item["wants"]
+                                          if w.startswith(lib) and w.endswith(".olean")]
     if not any(ARCHIVE.iterdir()):
         source = px.TMP / "source"
         px.unpack(px.IN / "source.bundle", key["commit"], source)

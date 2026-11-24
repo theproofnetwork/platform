@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check.py <challenge|comparator|lean|nanoda|eink0rn>: one check, on exports that no check
+"""check.py <challenge|comparator|lean|nanoda|eink0rn> [of_challenge]: one check, on exports that no check
 wrote. Rejects only on positive evidence; anything that could also come from a
 limit, an unsupported feature or a fault isn't one."""
 import json
@@ -10,12 +10,15 @@ import sys
 sys.path.insert(0, "/opt/px")
 import px  # noqa: E402
 
+OF_CHALLENGE = sys.argv[2:] == ["of_challenge"]
 EXPORT = "/in/build.export"
 MISMATCH = (
     "Const not found in solution", "Constant not found in solution", "Const does not match between challenge and target",
     "Challenge and solution constant kind don't match", "Challenge and solution theorem statement do not match",
     "Solution constant is not a theorem", "Solution constant is not a definition",
 )
+# The kernel's own words. What a prover named comes before them, in quotes.
+LIMIT = re.compile(r"(while replaying declaration '[^\n]*':\s*)?\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted)")
 CHALLENGE = ("Const not found in challenge", "Challenge constant is not a definition")
 
 
@@ -71,7 +74,7 @@ def lean():
     if code == 0 and "Lean default kernel accepts the solution" in lines:
         return "accept", "ok", ""
     if "Lean default kernel rejects the solution" in lines or "Quotient post-check rejects the solution" in lines:
-        if re.match(r"\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted)", message):
+        if LIMIT.match(message):
             return "decline", "kernel_unsupported", f"The Lean kernel reached a limit: {message}"
         return "reject", "kernel_rejected", f"The Lean kernel rejected the proof: {message}"
     return "fault", "verifier_error", f"The Lean kernel failed ({code}): {message}"
@@ -80,7 +83,7 @@ def lean():
 def nanoda():
     config = json.loads(open("/in/ask.config").read())
     with open("/tmp/nanoda.json", "w") as f:
-        json.dump({"use_stdin": False, "export_file_path": EXPORT, "permitted_axioms": config["permitted_axioms"],
+        json.dump({"use_stdin": False, "export_file_path": EXPORT, "permitted_axioms": config["permitted_axioms"] + (["sorryAx"] if OF_CHALLENGE else []),
                    "unpermitted_axiom_hard_error": True, "num_threads": 4, "nat_extension": True,
                    "string_extension": True}, f)
     code, _, _ = run("/opt/px/nanoda_bin", "/tmp/nanoda.json")
@@ -98,4 +101,9 @@ def eink0rn():
     }.get(code, ("fault", "verifier_error", f"eink0rn failed (exit {code})."))
 
 
-px.verdict(*{"challenge": challenge, "comparator": comparator, "lean": lean, "nanoda": nanoda, "eink0rn": eink0rn}[sys.argv[1]]())
+status, reason, message = {"challenge": challenge, "comparator": comparator, "lean": lean, "nanoda": nanoda,
+                           "eink0rn": eink0rn}[sys.argv[1]]()
+if OF_CHALLENGE and status == "reject":
+    # Whoever proved it would be rejected for what the challenge contains.
+    status, reason = "decline", "challenge_invalid"
+px.verdict(status, reason, message)

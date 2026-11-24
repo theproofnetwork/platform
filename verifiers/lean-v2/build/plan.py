@@ -10,6 +10,13 @@ sys.path.insert(0, "/opt/px")
 import px  # noqa: E402
 
 
+LIB = ".lake/build/lib/lean"
+
+
+def default(module):
+    return f"{LIB}/{module.replace('.', '/')}.olean"
+
+
 def wants(sub, modules):
     """The compiled modules an archive should have, and whether it can say so for all of them."""
     paths = []
@@ -74,7 +81,8 @@ def main(side):
             "source": source,
             "key": {**about(name), "opts": by_name[name]["opts"], "needs": [about(n) for n in needs], "commit": p["commit"]},
             "wants": sorted(set([f"{sub}/{config}" if sub else config] + wants(sub, modules))),
-            "value": {"modules": [m for m, _ in modules]},
+            # Most modules follow from what is wanted (dep.py); only the others are named.
+            "value": {"lib": LIB, "modules": [m for m, o in modules if o != default(m)]},
         })
     (px.OUT / "items").write_text(json.dumps(items))
     (px.OUT / "packages").write_text(json.dumps([about(n) for n in order]))
