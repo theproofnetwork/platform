@@ -71,5 +71,7 @@ Issue #8 against the specs; design in [backend-redesign.md](backend-redesign.md)
 10. **F-001:** "a restart" to reload the domain list and "weekly from cron" for `users:prune` don't exist on Workers (a deploy, a cron trigger).
 11. **`roadmap.md`:** the backend redesign is in no phase.
 12. **`AGENTS.md`:** paths say `specs/` and `ai-notes/`, the folders are `docs/specs/` and `docs/ai-notes/`; `.claude/settings.json`, which should hold the write protection, doesn't exist.
+13. **A market on an unchecked challenge** isn't in any spec: creating one now answers 503 `challenge_being_checked` until the verifier has checked the challenge (issue #10), and 422 `challenge_invalid` if it can't be judged. No market is made meanwhile. Should the UI show that as a state instead?
+14. **Snapshots** have no history any more, so Mathlib-sized repositories fit. Nothing said they must have it.
 
 Not contradicted by #8, only by the later Lean pipeline: F-004's prebuilt Mathlib, Mathlib-only dependencies, `lakefile.toml`, AC6 and AC7.
