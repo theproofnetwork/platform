@@ -1,10 +1,20 @@
+#!/usr/bin/env python3
 """Runs an entry point of a verifier on this machine: the manifest's steps in bubblewrap,
-without a network, on unpacked images. For tests of verifiers; not a sandbox to
-trust, and no limits."""
+without a network, on unpacked images. For authors and tests; not a sandbox to trust,
+and without limits. Try a verifier on the platform before you rely on it.
+
+    local.py <manifest.json> --image <name@sha256:…>=<unpacked directory> … \\
+        --input submission=<file> --input challenge=<file> --params params.json [--entry verify]
+
+Inputs are git bundles of one commit: git bundle create <file> main
+Fetches ask for nothing here: give what they would get with --source <url>@<commit>=<bundle>."""
+import argparse
 import json
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 
@@ -78,7 +88,8 @@ class Run:
             if over:
                 if over["list"] not in self.files:
                     continue
-                listed = json.loads(self.files[over["list"]].read_text())
+                empty = {"needs": [], "value": None, "key": None, "wants": []}
+                listed = [{**empty, **it} for it in json.loads(self.files[over["list"]].read_text())]
                 runs = [(f"{step['name']}-{i}", it) for i, it in enumerate(listed)]
             for i, (name, item) in enumerate(runs):
                 inputs = self.expand(step["inputs"])
@@ -96,11 +107,13 @@ class Run:
                     if None in inputs.values():
                         continue
                 if any(o.get("grows") for o in step["outputs"]):
-                    below = [self.files[f"{step['name']}-{n}.archive"].name for n in item["needs"]]
-                    key = json.dumps([step["image"], step["command"], item["key"], below], sort_keys=True)
+                    made = step["outputs"][0]["name"]
+                    needs = item["needs"] if item else []
+                    below = [self.files[f"{step['name']}-{n}.{made}"].name for n in needs]
+                    key = json.dumps([step["image"], step["command"], item and item["key"], below], sort_keys=True)
                     grown = self.cache / __import__("hashlib").sha256(key.encode()).hexdigest()
-                    if grown.exists() and all((grown / w).is_file() for w in item["wants"]):
-                        self.files[f"{name}.archive"] = grown
+                    if grown.exists() and item and item["wants"] and all((grown / w).is_file() for w in item["wants"]):
+                        self.files[f"{name}.{made}"] = grown
                         continue
                 code, out = self.one(step, name, inputs, given, grown)
                 if code:
@@ -109,16 +122,16 @@ class Run:
                     self.verdicts[name] = ("failed", "verifier_error")
                     continue
                 if grown is not None:
-                    shutil.copytree(out / "archive", grown, dirs_exist_ok=True)
-                    self.files[f"{name}.archive"] = grown
+                    shutil.copytree(out / made, grown, dirs_exist_ok=True)
+                    self.files[f"{name}.{made}"] = grown
                 else:
                     for o in step["outputs"]:
-                        if (out / o["name"]).is_file():
+                        if (out / o["name"]).is_dir() if o.get("tree") else (out / o["name"]).is_file():
                             self.files[f"{name}.{o['name']}"] = out / o["name"]
                 if step.get("check"):
                     v = json.loads((out / "verdict.json").read_text())
                     self.verdicts[name] = (v["status"], v["reason"])
-                    self.logs[name] += "\n" + v["message"]
+                    self.logs[name] += "\n" + v.get("message", "")
                     if v["status"] == "reject":
                         return "rejected", v["reason"]
             if over:
@@ -130,3 +143,28 @@ class Run:
         checks = [s["name"] for s in self.entry["steps"] if s.get("check")]
         results = [r for r in self.entry.get("results", {}).values() if r not in self.files]
         return ("passed", "ok") if set(checks) <= set(self.verdicts) and not results else ("couldnt_finish", "verifier_error")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("manifest")
+    parser.add_argument("--entry", default="verify")
+    parser.add_argument("--params")
+    for name in ("image", "input", "source"):
+        parser.add_argument(f"--{name}", action="append", default=[], type=lambda v: v.rsplit("=", 1))
+    args = parser.parse_args()
+    params = json.loads(Path(args.params).read_text()) if args.params else {}
+    sources = dict(args.source)
+    with tempfile.TemporaryDirectory() as work:
+        run = Run(json.loads(Path(args.manifest).read_text()), args.entry, dict(args.image), f"{work}/run", f"{work}/cache",
+                  dict(args.input), params, lambda s: Path(sources[f"{s['url']}@{s['commit']}"]))
+        verdict, reason = run.go()
+        for name, log in run.logs.items():
+            print(f"--- {name}\n{log}")
+        print(f"\n{verdict}: {reason}")
+        subprocess.run(["chmod", "-R", "u+rwX", work])
+    sys.exit(0 if verdict == "passed" else 1)
+
+
+if __name__ == "__main__":
+    main()
