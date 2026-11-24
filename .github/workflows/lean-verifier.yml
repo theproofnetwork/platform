@@ -5,8 +5,9 @@ on:
     paths: ["verifiers/**", ".github/workflows/lean-verifier.yml"]
   push:
     branches: [main]
+    tags: ["lean-v2-*"]
     paths: ["verifiers/**", ".github/workflows/lean-verifier.yml"]
-  # By hand: also publishes the images and shows the manifest to register.
+  # Publishes the images and shows the manifest to register: by hand, or with a tag `lean-v2-*`.
   workflow_dispatch:
 
 permissions:
@@ -33,7 +34,7 @@ jobs:
       - name: Tests
         run: sudo env BUILD_ROOTFS=/srv/build CHECK_ROOTFS=/srv/check python3 -u verifiers/lean-v2/test/test_verifier.py -v
       - name: Publish
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/lean-v2-')
         env:
           TOKEN: ${{ github.token }}
         run: |
