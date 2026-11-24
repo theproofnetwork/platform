@@ -1,5 +1,6 @@
 //! One job: its inputs, its steps, its report.
 use crate::api::{Api, Beat, ToUpload};
+use crate::cache::Cache;
 use crate::contract::{
     AGAIN, Archive, CheckVerdict, Digest, End, Input, Lease, Limit, MadeOutput, Output, Report, Step, StepReport,
 };
@@ -10,7 +11,7 @@ use crate::sandbox::{Run, Sandbox};
 use crate::trees;
 use anyhow::{Context, Result};
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,8 @@ pub struct Runner<'a> {
     pub api: &'a Api,
     pub images: &'a Images<'a>,
     pub sandbox: &'a dyn Sandbox,
+    /// Of directories that steps read.
+    pub cache: &'a Cache,
     pub work: &'a Path,
     pub heartbeat: Duration,
 }
@@ -142,6 +145,14 @@ impl Runner<'_> {
         let job_json = dir.join("job.json");
         fs::write(&job_json, serde_json::to_vec(&lease.params)?)?;
         let mut have: BTreeMap<String, PathBuf> = BTreeMap::new();
+        let trees = lease.inputs.values().filter_map(|i| match i {
+            Input::Stored { sha256, tree: true, .. } => Some(sha256.as_str()),
+            _ => None,
+        });
+        // For its inputs, and for what it writes (`outdir.rs`).
+        let room = (lease.resources.disk_mb * 17 / 8 + 64) << 20;
+        self.cache.make_room(room, &trees.collect::<BTreeSet<_>>())?;
+        let mut cached = 0;
         for (reference, input) in &lease.inputs {
             let path = dir.join(FILES).join(reference);
             match input {
@@ -155,7 +166,15 @@ impl Runner<'_> {
                     url,
                     sha256,
                     tree: true,
-                } => self.tree(lease, url, sha256, dir, &path, stop)?,
+                } => {
+                    // All of them together fit what the job pays for.
+                    let used = cached + files::usage(&dir.join(FILES), u64::MAX);
+                    let left = (lease.resources.disk_mb << 20).saturating_sub(used);
+                    let (path, bytes) = self.cache.get(self.api, url, sha256, left, stop)?;
+                    cached += bytes;
+                    have.insert(reference.clone(), path);
+                    continue;
+                }
             }
             have.insert(reference.clone(), path);
         }
@@ -223,9 +242,11 @@ impl Runner<'_> {
                 asked.set(paid.ends_within(SAVE_TIME + Duration::from_secs(bytes / SAVE_BYTES_PER_SECOND)));
                 asked.get()
             };
+            let started = Instant::now();
             let Some(mut end) = self.sandbox.run_saving(&run, stop, &save) else {
                 return Ok(None);
             };
+            let ms = Some(started.elapsed().as_millis() as u64);
             let mut outputs = Vec::new();
             let mut verdict = None;
             // With an archive, a step may stop half way and have it kept.
@@ -302,6 +323,7 @@ impl Runner<'_> {
                 outputs,
                 verdict,
                 log: None,
+                ms,
             });
         }
         Ok(Some(reports))
@@ -487,6 +509,7 @@ fn unchanged(step: &Step, output: &Output, archive: &Archive) -> StepReport {
         }],
         verdict: None,
         log: None,
+        ms: None,
     }
 }
 

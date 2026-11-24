@@ -383,6 +383,8 @@ const StepReport = z.strictObject({
   /** A check's `verdict.json`, when it wrote a valid one. */
   verdict: CheckVerdict.optional(),
   log: z.strictObject({ sha256: Sha256, bytes: z.number().int().min(0) }).optional(),
+  /** How long it ran, without what comes before and after. */
+  ms: z.number().int().min(0).optional(),
 });
 export type StepReport = z.infer<typeof StepReport>;
 

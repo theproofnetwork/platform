@@ -201,6 +201,9 @@ pub struct StepReport {
     pub verdict: Option<CheckVerdict>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log: Option<Digest>,
+    /// How long it ran, without what comes before and after.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

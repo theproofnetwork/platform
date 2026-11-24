@@ -133,6 +133,7 @@ In code: the Workers with their bindings and cron (`platform/cloudflare.config.t
 | Parameters per market (axioms) | dropped; a challenge has its verifier's own fields, axioms stay fixed |
 | Image mirroring, unpacking in a sandbox | done: fetch nodes copy images into R2, every node unpacks in gVisor |
 | A killed step saves what it finished | done: dependencies and the submission's own build are archives. A step is told (SIGTERM) before the quota is used up and saves; the run ends as `quota_exhausted`, and resubmitting goes on from there (Yannick: no waiting runs, no effect on markets) |
+| Unpacked inputs on a node | kept by hash while there is room (`executor/src/cache.rs`), read-only; an archive a job extends is always its own copy |
 | Reusing finished steps | done: the results of a group without checks, evidence and archives are reused for 24 h after use, 48 h after they were made, found by a hash of everything its steps read (`groupKey`). Looked up when the job would be leased |
 
 **A challenge is checked before its first market:** `POST /markets` answers 503 `challenge_being_checked` until the verifier's `check_challenge` has passed, then 422 `challenge_invalid` or the market. The creator pays. The challenge's export is fixed from then on; it is an input of every submission's run.
