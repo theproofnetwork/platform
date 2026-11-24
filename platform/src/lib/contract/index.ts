@@ -86,7 +86,7 @@ export type Step = z.infer<typeof Step>;
 const Path = z
   .string()
   .max(400)
-  .regex(/^[A-Za-z0-9_][A-Za-z0-9_.@+-]*(\/[A-Za-z0-9_][A-Za-z0-9_.@+-]*)*$/);
+  .regex(/^(?!\.{1,2}(\/|$))[A-Za-z0-9_.@+-]+(\/(?!\.{1,2}(\/|$))[A-Za-z0-9_.@+-]+)*$/);
 
 /**
  * What a fan-out runs over. It may come from a submission, so it is only
