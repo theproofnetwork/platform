@@ -330,3 +330,30 @@ fn the_self_test_fails_on_a_broken_node() {
         assert!(executor::selftest::run(&Broken(case), dir.path(), program.as_ref()).is_err());
     }
 }
+
+/// Built from the inside out, so every path the step uses is short, and the file is out of our reach.
+#[test]
+fn disk_is_limited_however_deep_the_files_are() {
+    let b = sandbox!();
+    let script = "cd /out; mkdir leaf; exec 3> leaf/big; cur=leaf; i=0; \
+        while [ $i -lt 60 ]; do n=$(printf 'a%.0s' $(seq 1 99))$i; mkdir $n && mv $cur $n/ || exit 3; cur=$n; i=$((i+1)); done; \
+        mv $cur /out/nest; dd if=/dev/zero bs=1M count=300 >&3";
+    let (end, log, _) = b.run(script);
+    assert_eq!(end, End::Limit { limit: Limit::Disk }, "{log}");
+}
+
+/// As root: a step that outruns every look at its files still can't fill the node.
+#[test]
+fn out_is_a_file_system_of_its_own() {
+    // SAFETY: geteuid can't fail.
+    if unsafe { libc::geteuid() } != 0 {
+        return eprintln!("skipped: not root");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("out");
+    let out = executor::outdir::OutDir::create(&path, 8).unwrap();
+    let full = fs::write(path.join("big"), vec![1; 200 << 20]);
+    assert!(full.is_err(), "200 MB fit into 8");
+    drop(out);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}

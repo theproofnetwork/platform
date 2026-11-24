@@ -67,6 +67,7 @@ fn checks() -> Result<()> {
 pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
     let dir = work.join("selftest");
     if dir.exists() {
+        crate::outdir::sweep(&dir);
         fs::remove_dir_all(&dir)?;
     }
     let rootfs = dir.join("rootfs");
@@ -119,6 +120,7 @@ pub fn run(sandbox: &dyn Sandbox, work: &Path, program: &Path) -> Result<()> {
             },
         "self-test: the output is {taken:?}"
     );
+    drop(out);
     let (end, _, log) = go("fail")?;
     ensure!(
         end == Some(End::Exited { code: 7 }),
