@@ -61,6 +61,7 @@ module "environment" {
   postgres_ca_certificate_id = "3c76d5a2-69c1-4cb9-a0b1-b6cafc1faeac"
   passwords                  = var.passwords
   keep_forever               = false
+  agent_token_id             = "bcfc22fd-77f7-45c8-9a54-d3a3a888afca"
   web_host = {
     name         = "proofexchange-web-dev.yannick-funke.workers.dev"
     members_only = true

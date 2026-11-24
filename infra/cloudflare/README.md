@@ -2,7 +2,9 @@
 
 [OpenTofu](https://opentofu.org) 1.13. `environment/` describes one environment; `dev/` and `prod/` are its two uses. The Workers deploy themselves and only need the ids this prints (`worker_bindings`).
 
-**State:** validated against the provider, never planned or applied. `dev/import.tf` adopts what exists, so the first plan for dev must create nothing but the lifecycle rules (they exist, but the provider cannot import them), and destroy nothing. Read it before applying.
+**State:** dev is applied (2026-11-24; a plan shows no changes), prod isn't. State is encrypted with the passphrase, in the R2 bucket `proofexchange-tofu-state`. The first apply ends with a provider bug ("inconsistent result … modified_on"); the changes are made, and the next plan is clean.
+
+**Not managed, on purpose:** who may open the dev site (the provider drops the "account members" rule, and any update from here would lock everyone out) and the agent's service token (an update could make a new secret). Read every plan for changes to Access before applying it.
 
 ## Running it
 
