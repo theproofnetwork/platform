@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check.py <comparator|lean|nanoda|eink0rn>: one check, on exports that no check
+"""check.py <challenge|comparator|lean|nanoda|eink0rn>: one check, on exports that no check
 wrote. Rejects only on positive evidence; anything that could also come from a
 limit, an unsupported feature or a fault isn't one."""
 import json
@@ -47,6 +47,24 @@ def comparator():
     return "fault", "verifier_error", f"comparator failed ({code}): {message}"
 
 
+def challenge():
+    """Compared with itself: it has the theorem and all it stands on, on the allowed axioms and the `sorry` of its proof."""
+    config = json.loads(open("/in/ask.config").read())
+    config["challenge_export"] = config["solution_export"]
+    for sorry in ([], ["sorryAx"]):
+        with open("/tmp/config.json", "w") as f:
+            json.dump({**config, "permitted_axioms": config["permitted_axioms"] + sorry}, f)
+        code, _, err = run("/opt/px/comparator", "--compare", "/tmp/config.json")
+        if "'sorryAx'" not in error_of(err):
+            break
+    if code == 0:
+        return "accept", "ok", ""
+    message = error_of(err)
+    if message.startswith(MISMATCH + CHALLENGE + ("Illegal axiom detected: ",)):
+        return "decline", "challenge_invalid", f"The challenge can't be judged: {message}"
+    return "fault", "verifier_error", f"comparator failed ({code}): {message}"
+
+
 def lean():
     code, out, err = run("/opt/px/comparator", "--kernel", EXPORT)
     lines, message = out.splitlines(), error_of(err)
@@ -80,4 +98,4 @@ def eink0rn():
     }.get(code, ("fault", "verifier_error", f"eink0rn failed (exit {code})."))
 
 
-px.verdict(*{"comparator": comparator, "lean": lean, "nanoda": nanoda, "eink0rn": eink0rn}[sys.argv[1]]())
+px.verdict(*{"challenge": challenge, "comparator": comparator, "lean": lean, "nanoda": nanoda, "eink0rn": eink0rn}[sys.argv[1]]())

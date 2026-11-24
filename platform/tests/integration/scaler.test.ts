@@ -62,7 +62,7 @@ async function addWork(resources = small) {
     groups: { g: { min: small, default: resources } },
     entrypoints: {
       verify: {
-        inputs: ['x'],
+        inputs: ['submission'],
         steps: [
           {
             name: 's',

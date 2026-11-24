@@ -15,6 +15,8 @@ import { getDb, getPool } from '@/db';
 import { challenges, markets, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { Manifest } from '@/lib/contract';
 import { createAccount } from '@/server/accounts';
+import { ApiError } from '@/server/api/errors';
+import { requireChecked } from '@/server/compute/challenge';
 import { processOutbox } from '@/server/compute/outbox';
 import { createMarket } from '@/server/engine';
 import { setSnapshotter } from '@/server/snapshots';
@@ -121,8 +123,9 @@ async function setup(tokenFile?: string) {
 async function setupWith(file: string, tokenFile?: string) {
   const spec = JSON.parse(readFileSync(file, 'utf8')) as Spec;
   const read = <T extends { bundle: string }>(s: T) => ({ ...s, data: readFileSync(s.bundle) });
-  await begin(Manifest.parse(spec.manifest), read(spec.challenge), spec.submissions.map(read));
+  // First: the challenge may have to be checked.
   if (tokenFile) await node(tokenFile);
+  await begin(Manifest.parse(spec.manifest), read(spec.challenge), spec.submissions.map(read));
 }
 
 interface Source {
@@ -165,6 +168,15 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
       manifest,
     })
     .returning();
+  for (;;) {
+    try {
+      await requireChecked(challenge, verifier, creator.id, db);
+      break;
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === 'challenge_being_checked')) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+  }
   const market = await createMarket(
     {
       challengeId: challenge.id,

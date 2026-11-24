@@ -133,6 +133,13 @@ class Verifier(unittest.TestCase):
         self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": CHALLENGE}, manifest=False))
         self.expect(("couldnt_finish", "verifier_error"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": "broken"}))
         self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), theorem="nothing like it")
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), theorem="missing")
+        for text in ("def target : 1 + 1 = 2 := sorry\n", "axiom P : Prop\ntheorem target : P := sorry\n"):
+            self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": text}))
+            self.assertIn("challenge", self.run_.ran)
+
+    def test_a_challenge_may_be_proven_already(self):
+        self.expect(("passed", "ok"), self.sub(PROOF), challenge=self.lean("Chal", {"Chal.lean": PROOF}))
 
     def test_code_of_the_submission_reaches_nothing(self):
         # It runs while it is compiled; whatever it writes or prints decides nothing.
