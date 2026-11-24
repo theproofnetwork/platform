@@ -17,6 +17,10 @@ $ENV{GIT_CONFIG_GLOBAL} = '/dev/null';
 $ENV{GIT_NO_REPLACE_OBJECTS} = 1;
 my $repo = '/out/repo';
 system('git', 'init', '--bare', '--quiet', $repo) == 0 or die "init\n";
+# Its parents aren't in the bundle.
+open(my $shallow, '>', "$repo/shallow") or die "shallow\n";
+print {$shallow} "$commit\n";
+close $shallow;
 system('git', '-C', $repo, '-c', 'fetch.fsckObjects=true', 'fetch', '--quiet', '--no-write-fetch-head', '/in/bundle',
     '+refs/heads/snapshot:refs/heads/snapshot') == 0 or die "the bundle can't be read\n";
 chomp(my $head = `git -C $repo rev-parse refs/heads/snapshot`);
