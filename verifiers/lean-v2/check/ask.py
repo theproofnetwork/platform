@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Reads both packages without running anything of them: which repositories they
-need, and what an export must contain. A submission that breaks the package
-rules is rejected here."""
+"""ask.py <challenge|submission>: reads a package without running anything of it:
+which repositories it needs, and what its export must contain. A submission that
+breaks the package rules is rejected here."""
 import json
 import subprocess
 import sys
@@ -29,38 +29,34 @@ def read(side, job):
     return px.packages(manifest)
 
 
-def main():
+def out(name, text):
+    (px.OUT / name).write_text(text)
+
+
+def main(side):
     job = px.job()
-    theorem = job["challenge"]["theorem"]
+    theorem, c = job["challenge"]["theorem"], job["challenge"]["module"]
+    s = job["submission"]["module"] if side == "submission" else c
     try:
-        challenge = read("challenge", job)
-        if not theorem or len(theorem) > 200 or any(c.isspace() or not c.isprintable() for c in theorem):
+        packages = read(side, job)
+        if side == "challenge" and (not theorem or len(theorem) > 200 or any(x.isspace() or not x.isprintable() for x in theorem)):
             raise px.Bad("the theorem's name isn't supported")
-    except px.Bad as e:
-        return px.verdict("decline", "challenge_invalid", f"The challenge breaks the package rules: {e}.")
-    try:
-        submission = read("submission", job)
-        c, s = job["challenge"]["module"], job["submission"]["module"]
-        if s == c or s.startswith(c + "."):
+        if side == "submission" and (s == c or s.startswith(c + ".")):
             raise px.Bad(f"the submission's module may not be the challenge's, {c}, or below it")
     except px.Bad as e:
+        if side == "challenge":
+            return px.verdict("decline", "challenge_invalid", f"The challenge breaks the package rules: {e}.")
         return px.verdict("reject", "invalid_package", f"The submission breaks the package rules: {e}.")
 
-    wanted, seen = [], set()
-    for p in challenge + submission:
-        what = (p["url"], p["commit"])
-        if what not in seen:
-            seen.add(what)
-            wanted.append({"name": f"{len(wanted)}-{p['name']}"[:200], "url": p["url"], "commit": p["commit"]})
-    (px.OUT / "wanted").write_text(json.dumps(wanted))
-
-    config = {"challenge_module": c, "solution_module": s, "theorem_names": [theorem], "permitted_axioms": AXIOMS,
-              "challenge_export": "/in/c_build.export", "solution_export": "/in/s_build.export"}
-    (px.OUT / "config").write_text(json.dumps(config))
-    targets = subprocess.run(["/opt/px/comparator", "--print-export-targets", str(px.OUT / "config")],
-                             check=True, stdout=subprocess.PIPE, text=True).stdout
-    (px.OUT / "targets").write_text(targets)
+    seen = dict.fromkeys((p["url"], p["commit"]) for p in packages)
+    out("wanted", json.dumps([{"name": f"{i}-{url.rsplit('/', 1)[-1]}"[:200], "url": url, "commit": commit}
+                              for i, (url, commit) in enumerate(seen)]))
+    out("config", json.dumps({
+        "challenge_module": c, "solution_module": s, "theorem_names": [theorem], "permitted_axioms": AXIOMS,
+        "challenge_export": "/in/job.challenge_export", "solution_export": "/in/build.export"}))
+    out("targets", subprocess.run(["/opt/px/comparator", "--print-export-targets", str(px.OUT / "config")],
+                                  check=True, stdout=subprocess.PIPE, text=True).stdout)
     px.verdict("accept", "ok")
 
 
-main()
+main(sys.argv[1])

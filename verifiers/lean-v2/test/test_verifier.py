@@ -68,13 +68,19 @@ class Verifier(unittest.TestCase):
 
     def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal"):
         challenge = challenge or self.lean("Chal", {"Chal.lean": CHALLENGE})
+        params = {"challenge": {"commit": challenge[0], "module": c_module, "theorem": theorem}}
+        done = self.go("check_challenge", {"challenge": challenge[1]}, params)
+        if done != ("passed", "ok"):
+            return done
+        self.checked = self.run_
+        params["submission"] = {"commit": submission[0], "module": module}
+        return self.go("verify", {"submission": submission[1], "challenge_export": self.run_.files["build.export"]}, params)
+
+    def go(self, entry, inputs, params):
         self.n += 1
-        self.run_ = Run(MANIFEST, ROOTFS, self.root / f"run{self.n}", self.root / "cache",
-                        {"challenge": challenge[1], "submission": submission[1]},
-                        {"challenge": {"commit": challenge[0], "module": c_module, "theorem": theorem},
-                         "submission": {"commit": submission[0], "module": module}},
+        self.run_ = Run(MANIFEST, entry, ROOTFS, self.root / f"run{self.n}", self.root / "cache", inputs, params,
                         lambda s: self.sources[(s["url"], s["commit"])])
-        return self.run_.verify()
+        return self.run_.go()
 
     def expect(self, want, *a, **kw):
         got = self.judge(*a, **kw)
@@ -144,30 +150,30 @@ class Verifier(unittest.TestCase):
         requires = [high, {**low, "inherited": True}]
         one = self.sub("import High.A\ntheorem target : 1 + 1 = 2 := high\n", requires=requires)
         self.expect(("passed", "ok"), one)
-        self.assertIn("s_deps-0", self.run_.ran)
-        self.assertIn("s_deps-1", self.run_.ran)
+        self.assertIn("deps-0", self.run_.ran)
+        self.assertIn("deps-1", self.run_.ran)
         self.expect(("passed", "ok"), self.sub("import High.A\n-- again\ntheorem target : 1 + 1 = 2 := high\n", requires=requires))
-        self.assertNotIn("s_deps-0", self.run_.ran)
-        self.assertNotIn("s_deps-1", self.run_.ran)
+        self.assertNotIn("deps-0", self.run_.ran)
+        self.assertNotIn("deps-1", self.run_.ran)
         # A module more: only its package is built, and only that module.
         self.expect(("passed", "ok"), self.sub("import High.A\nimport High.C\ntheorem target : 1 + 1 = 2 := high\n", requires=requires))
-        self.assertNotIn("s_deps-0", self.run_.ran)
-        self.assertIn("High.C", self.run_.logs["s_deps-1"])
-        self.assertNotIn("Built High.A", self.run_.logs["s_deps-1"])
+        self.assertNotIn("deps-0", self.run_.ran)
+        self.assertIn("High.C", self.run_.logs["deps-1"])
+        self.assertNotIn("Built High.A", self.run_.logs["deps-1"])
 
     def test_shares_archives_between_challenge_and_submission(self):
         dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
         chal = self.lean("Chal", {"Chal.lean": "import Dep\ntheorem target : 1 + 1 = two := sorry\n"}, [dep])
         self.expect(("passed", "ok"), self.sub("import Dep\ntheorem target : 1 + 1 = two := rfl\n", requires=[dep]), challenge=chal)
-        self.assertIn("c_deps-0", self.run_.ran)
-        self.assertNotIn("s_deps-0", self.run_.ran)
+        self.assertIn("deps-0", self.checked.ran)
+        self.assertNotIn("deps-0", self.run_.ran)
 
     def test_a_dependency_changed_by_the_submission_is_another_one(self):
         good = self.dependency("Dep", {"Dep.lean": "def P : Prop := False\n"})
         chal = self.lean("Chal", {"Chal.lean": "import Dep\ntheorem target : P := sorry\n"}, [good])
         bad = self.dependency("Dep", {"Dep.lean": "def P : Prop := True\n"})
         self.expect(("rejected", "statement_mismatch"), self.sub("import Dep\ntheorem target : P := trivial\n", requires=[bad]), challenge=chal)
-        self.assertIn("s_deps-0", self.run_.ran)
+        self.assertIn("deps-0", self.run_.ran)
 
     def test_hostile_code_below_gets_an_archive_of_its_own(self):
         low = self.dependency("Low", {"Low.lean": "def low := 1\n"})
@@ -175,7 +181,7 @@ class Verifier(unittest.TestCase):
         high = self.dependency("High", {"High.lean": "import Low\ndef high := low\n"}, [low])
         self.expect(("passed", "ok"), self.sub("import High\n" + PROOF, requires=[high, {**low, "inherited": True}]))
         self.expect(("passed", "ok"), self.sub("import High\n" + PROOF, requires=[high, {**evil, "inherited": True}]))
-        self.assertIn("s_deps-1", self.run_.ran)
+        self.assertIn("deps-1", self.run_.ran)
 
     def test_options_of_a_dependency_are_applied_and_tell_archives_apart(self):
         lakefile = "import Lake\nopen Lake DSL\npackage Dep where\n  moreLeanArgs := if (get_config? x).isSome then #[\"-DmaxRecDepth=99999\"] else #[]\nlean_lib Dep\n"
@@ -183,9 +189,9 @@ class Verifier(unittest.TestCase):
                               lakefile=lakefile)
         text = "import Dep\ntheorem target : 1 + 1 = 2 := rfl\n"
         self.expect(("passed", "ok"), self.sub(text, requires=[{**dep, "toml": 'options = {x = "1"}\n'}]))
-        self.assertIn("-Kx=1", self.run_.logs["s_deps-0"])
+        self.assertIn("-Kx=1", self.run_.logs["deps-0"])
         self.expect(("passed", "ok"), self.sub(text, requires=[dep]))
-        self.assertIn("s_deps-0", self.run_.ran)
+        self.assertIn("deps-0", self.run_.ran)
 
     def test_a_dependency_that_does_not_build_is_no_rejection(self):
         dep = self.dependency("Dep", {"Dep.lean": "broken\n"})

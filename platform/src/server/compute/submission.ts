@@ -2,24 +2,10 @@ import { eq } from 'drizzle-orm';
 import { submissions, type Challenge, type Submission } from '@/db/schema';
 import type { RunPayload } from '@/db/verify-schema';
 import { VERIFY, type Manifest } from '@/lib/contract';
-import { ApiError } from '../api/errors';
-import type { Db, Executor } from '../ledger';
+import type { Executor } from '../ledger';
 import { snapshotKey } from '../snapshots/key';
-import { firstSlice, startRun } from './queue';
-import { available, lockWallet } from './wallet';
-
-/** The inputs a manifest's `verify` may ask for. */
-export const JOB_INPUTS = ['challenge', 'submission'] as const;
-
-/** Refuses a submission whose account can't pay for the first slice of its run. */
-export async function requireQuota(accountId: string, manifest: Manifest, database: Db): Promise<void> {
-  const now = new Date();
-  const left = await database.transaction(async (tx) => available(await lockWallet(tx, accountId, now)));
-  const payload: RunPayload = { manifest, params: {}, inputs: {}, resources: {} };
-  if (left < firstSlice({ entrypoint: VERIFY, payload })) {
-    throw new ApiError(402, 'quota_exhausted', 'your verification quota is used up; it refills over time');
-  }
-}
+import { checkedInputs } from './challenge';
+import { startRun } from './queue';
 
 /** Starts the run of a submission, in the transaction that creates it. */
 export async function runSubmission(
@@ -43,6 +29,7 @@ export async function runSubmission(
     inputs: {
       challenge: { key: snapshotKey(challenge.bundleSha256), sha256: challenge.bundleSha256 },
       submission: { key: snapshotKey(submission.bundleSha256), sha256: submission.bundleSha256 },
+      ...(await checkedInputs(tx, challenge.id, submission.verifierId, manifest)),
     },
     resources: {},
   };

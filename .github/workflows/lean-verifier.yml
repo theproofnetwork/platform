@@ -1,0 +1,48 @@
+name: Lean verifier
+
+on:
+  pull_request:
+    paths: ["verifiers/**", ".github/workflows/lean-verifier.yml"]
+  push:
+    branches: [main]
+    paths: ["verifiers/**", ".github/workflows/lean-verifier.yml"]
+  # By hand: also publishes the images and shows the manifest to register.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+      - name: Images
+        run: |
+          for target in build check; do
+            docker build -q -f verifiers/lean-v2/Dockerfile --target "$target" -t "lean-$target" verifiers
+            mkdir -p "$RUNNER_TEMP/$target"
+            docker export "$(docker create "lean-$target" true)" | sudo tar -x -C "$RUNNER_TEMP/$target" --exclude='dev/*'
+            sudo mkdir -p "$RUNNER_TEMP/$target/in" "$RUNNER_TEMP/$target/out"
+          done
+      - name: Tests
+        run: sudo env BUILD_ROOTFS="$RUNNER_TEMP/build" CHECK_ROOTFS="$RUNNER_TEMP/check" python3 -u verifiers/lean-v2/test/test_verifier.py -v
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          names=()
+          for target in build check; do
+            image="ghcr.io/theproofnetwork/lean-$target"
+            docker tag "lean-$target" "$image:$GITHUB_SHA"
+            docker push -q "$image:$GITHUB_SHA"
+            names+=("$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$GITHUB_SHA")")
+          done
+          python3 verifiers/lean-v2/make_manifest.py "${names[@]}" | tee manifest.json

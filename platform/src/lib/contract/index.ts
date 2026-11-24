@@ -133,11 +133,15 @@ const Entrypoint = z.strictObject({
   fetches: z.array(Fetch).max(8).default([]),
   /** Outputs that stay, as evidence of what was judged. */
   evidence: z.array(Ref).max(16).default([]),
+  /** Of its evidence, what other entry points may have as an input, by that input's name. */
+  results: z.record(Name, Ref).default({}),
 });
 export type Entrypoint = z.infer<typeof Entrypoint>;
 
 /** The entry point that judges a submission. Every manifest has it. */
 export const VERIFY = 'verify';
+/** Looks at a challenge before there is a market on it. What it makes of it, `verify` gets: made once, and fixed. */
+export const CHECK_CHALLENGE = 'check_challenge';
 
 /** Cross-references are checked here and aren't part of the JSON Schema. */
 export const Manifest = z
@@ -155,6 +159,15 @@ export const Manifest = z
       if (!atLeast(g.default, g.min)) fail(`the default of group "${name}" is below its minimum`);
     }
     for (const [name, entry] of Object.entries(m.entrypoints)) checkEntrypoint(name, entry, m.groups, fail);
+    const check = m.entrypoints[CHECK_CHALLENGE];
+    const given: Record<string, string[]> = {
+      [VERIFY]: ['challenge', 'submission', ...Object.keys(check?.results ?? {})],
+      [CHECK_CHALLENGE]: ['challenge'],
+    };
+    for (const [name, inputs] of Object.entries(given)) {
+      const unknown = m.entrypoints[name]?.inputs.filter((i) => !inputs.includes(i)) ?? [];
+      if (unknown.length > 0) fail(`nothing gives "${name}" the inputs ${unknown.join(', ')}`);
+    }
     const verify = m.entrypoints[VERIFY];
     if (!verify) fail('a manifest needs the entry point "verify"');
     else if (!verify.steps.some((s) => s.check && !s.untrusted))
@@ -230,6 +243,13 @@ function checkEntrypoint(
     const [from, output] = ref.split('.');
     if (!entry.steps.find((s) => s.name === from)?.outputs.some((o) => o.name === output && !o.grows))
       fail(`the evidence "${ref}" is no step's output`);
+  }
+  for (const [name, ref] of Object.entries(entry.results)) {
+    const maker = entry.steps.find((s) => s.name === ref.split('.')[0]);
+    const output = maker?.outputs.find((o) => `${maker.name}.${o.name}` === ref);
+    if (name === 'challenge' || name === 'submission') fail(`the result "${name}" has the name of an input`);
+    if (!entry.evidence.includes(ref)) fail(`the result "${name}" isn't part of the evidence`);
+    if (maker?.forEach || output?.tree) fail(`the result "${name}" isn't one file`);
   }
   // Each item is leased on its own, so a fan-out has its group to itself.
   for (const step of entry.steps.filter((s) => s.forEach)) {

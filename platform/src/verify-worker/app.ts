@@ -14,6 +14,7 @@ import {
 } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
 import { archiveKey, archiveObject, archiveOf } from '@/server/compute/archive';
+import { evidenceKey } from '@/server/compute/evidence';
 import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch } from '@/server/compute/fetches';
 import { snapshotKey } from '@/server/snapshots/key';
 import {
@@ -183,7 +184,7 @@ function outputKey(
   const ref = `${step.name}.${name}`;
   // Of a fan-out, the evidence is every item's.
   const stays = entry.evidence.includes(`${step.name.split('-')[0]}.${name}`);
-  return stays ? `evidence/runs/${run.id}/${ref}.${sha256}` : `work/${run.id}/${ref}.${sha256}`;
+  return stays ? evidenceKey(run.id, ref, sha256) : `work/${run.id}/${ref}.${sha256}`;
 }
 
 /** The outputs of a group that must be stored: others read them, or they stay. */

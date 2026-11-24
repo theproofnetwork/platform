@@ -1,4 +1,4 @@
-"""Runs a verifier's `verify` on this machine: the manifest's steps in bubblewrap,
+"""Runs an entry point of a verifier on this machine: the manifest's steps in bubblewrap,
 without a network, on unpacked images. For tests of verifiers; not a sandbox to
 trust, and no limits."""
 import json
@@ -9,9 +9,9 @@ from pathlib import Path
 
 
 class Run:
-    def __init__(self, manifest, rootfs, work, cache, inputs, params, fetch):
+    def __init__(self, manifest, entry, rootfs, work, cache, inputs, params, fetch):
         """rootfs: image → directory. inputs: name → file. fetch: source → bundle file."""
-        self.entry = manifest["entrypoints"]["verify"]
+        self.entry = manifest["entrypoints"][entry]
         self.rootfs, self.work, self.cache, self.fetch = rootfs, Path(work), Path(cache), fetch
         self.files = {f"job.{k}": Path(v) for k, v in inputs.items()}
         self.params, self.items, self.verdicts, self.ran, self.logs = params, {}, {}, [], {}
@@ -66,7 +66,7 @@ class Run:
             for i, source in enumerate(lock):
                 self.files[f"{f['name']}-{i}.bundle"] = self.fetch(source)
 
-    def verify(self):
+    def go(self):
         for step in self.entry["steps"]:
             over = step.get("forEach")
             runs = [(step["name"], None)]
@@ -123,4 +123,5 @@ class Run:
             if status != "accept":
                 return "couldnt_finish", reason
         checks = [s["name"] for s in self.entry["steps"] if s.get("check")]
-        return ("passed", "ok") if set(checks) <= set(self.verdicts) else ("couldnt_finish", "verifier_error")
+        results = [r for r in self.entry.get("results", {}).values() if r not in self.files]
+        return ("passed", "ok") if set(checks) <= set(self.verdicts) and not results else ("couldnt_finish", "verifier_error")

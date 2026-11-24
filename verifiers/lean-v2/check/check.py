@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, "/opt/px")
 import px  # noqa: E402
 
-EXPORT = "/in/s_build.export"
+EXPORT = "/in/build.export"
 MISMATCH = (
     "Const not found in solution", "Constant not found in solution", "Const does not match between challenge and target",
     "Challenge and solution constant kind don't match", "Challenge and solution theorem statement do not match",
