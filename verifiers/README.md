@@ -2,7 +2,7 @@
 
 A verifier decides whether a submission solves a challenge. It is a **manifest** (JSON) and the **container images** it names. The platform runs the manifest's steps, each in its own sandbox, and works out the verdict. [lean-v2](lean-v2/README.md) is a complete example; `../contract/manifest.schema.json` is the exact format.
 
-For now only admins register verifiers.
+For now only admins register verifiers (`VERIFIER_AUTHORS=everyone` opens it, 5 a day for each account).
 
 ## A small one
 

@@ -22,7 +22,7 @@ Mathlib and any dependency that works with its Lean version.
 `check_challenge` is the first half, for the challenge, once before its first market. Its export is what every
 submission is compared with.
 
-Why it is safe, in short: the code of a package runs only in `plan`, `deps` and `build`, and those can't accept
+Why it is safe, in short: the code of a package runs only in `plan`, `deps`, `compile` and `build`, and those can't accept
 anything. An archive is found by a hash of everything its step could read (the platform computes it), so code can only
 affect archives of packages that contain it. The checks read one export that none of them wrote, and all must accept.
 A submission is rejected only for a package that breaks the rules, a module that doesn't compile, comparator's own
@@ -35,6 +35,6 @@ findings, or a rejection by the Lean kernel or eink0rn. nanoda can't reject: it 
 
 ## Not yet
 
-- Axioms per market (today: `propext`, `Quot.sound`, `Classical.choice`).
+- Axioms are `propext`, `Quot.sound`, `Classical.choice`, for every challenge.
 - `fixedToolchain` isn't enforced; another toolchain is only a hint in the log.
 - A package that comes twice, under two names, from one repository is compiled twice.

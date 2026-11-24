@@ -2,6 +2,8 @@
 
 Maintained by the AI. A proposal (2026-11-21), split out of [benchmark.md](benchmark.md): nothing here is built or on the [roadmap](../specs/roadmap.md). Diagram: [01-services.md](diagrams/01-services.md#4-environments-staging-and-disposable-copies-proposed).
 
+**Written before the backend redesign** ([backend-redesign.md](backend-redesign.md)): it describes the old stack.
+
 ## The idea
 (The code that would provision the hosts, cloud accounts and images underneath is a separate gap: [infrastructure.md](infrastructure.md).)
 

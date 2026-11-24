@@ -2,6 +2,8 @@
 
 Maintained by the AI. A gap analysis and proposal (2026-11-21), from reading the repo: nothing here is built or on the [roadmap](../specs/roadmap.md). Diagram: [04-infrastructure.md](diagrams/04-infrastructure.md). It is the foundation for [staging.md](staging.md): the same code should provision persistent staging and disposable copies.
 
+**Written before the backend redesign** ([backend-redesign.md](backend-redesign.md)): it describes the old stack.
+
 ## Short answer
 **Almost none of the infrastructure is code today.** What exists as code: the Dockerfiles, a production compose file, a deploy script, one manually triggered deploy workflow, and the runner's *run-time* AWS provisioning (a fresh VM and firewall per run, created through the AWS SDK). Everything underneath is manual or undecided: the hosts, DNS and TLS, the AWS account setup (permissions, network, budgets, machine image), the image registry, secrets, CI, backups and monitoring.
 

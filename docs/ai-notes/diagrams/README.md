@@ -1,6 +1,6 @@
 # Diagrams
 
-Maintained by the AI. Visualizations of how the platform is put together. Updated 2026-11-21.
+Maintained by the AI. Visualizations of how the platform is put together. Updated 2026-11-21: **they show the stack before the backend redesign** ([backend-redesign.md](../backend-redesign.md)), and change at the cutover.
 
 | File | Answers |
 |---|---|
