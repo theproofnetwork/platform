@@ -352,8 +352,48 @@ fn out_is_a_file_system_of_its_own() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("out");
     let out = executor::outdir::OutDir::create(&path, 8).unwrap();
-    let full = fs::write(path.join("big"), vec![1; 200 << 20]);
+    let full = fs::write(out.path.join("big"), vec![1; 200 << 20]);
     assert!(full.is_err(), "200 MB fit into 8");
     drop(out);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// As root, an archive isn't copied: the step works on top of it.
+#[test]
+fn an_archive_grows_without_being_changed() {
+    let b = sandbox!();
+    let base = b.dir.path().join("base");
+    fs::create_dir_all(base.join("sub")).unwrap();
+    for (name, text) in [("old", "old"), ("sub/old", "old")] {
+        fs::write(base.join(name), text).unwrap();
+    }
+    let out = executor::outdir::OutDir::create(&b.dir.path().join("o"), 8).unwrap();
+    let added = out.grow("lib", &base).unwrap();
+    let run = Run {
+        name: "t".into(),
+        rootfs: b.rootfs.clone(),
+        command: [
+            "/bin/sh",
+            "-c",
+            "cd /out/lib; cat old sub/old; echo evil > old; rm sub/old; echo new > sub/new; mkdir d; echo x > d/y",
+        ]
+        .map(String::from)
+        .into(),
+        inputs: vec![],
+        out: out.path.clone(),
+        log: b.dir.path().join("log"),
+        max_log_bytes: 1000,
+        limits: LIMITS,
+        resources: RESOURCES,
+        network: Default::default(),
+        hosts: None,
+    };
+    assert_eq!(b.sandbox.run(&run, &|| false), Some(ok()));
+    assert_eq!(fs::read_to_string(&run.log).unwrap().trim(), "oldold");
+    assert_eq!(executor::trees::add(&added, &base, 1000).unwrap(), Some(2));
+    for (name, text) in [("old", "old"), ("sub/old", "old"), ("sub/new", "new\n"), ("d/y", "x\n")] {
+        assert_eq!(fs::read_to_string(base.join(name)).unwrap(), text, "{name}");
+    }
+    drop(out);
+    assert!(!b.dir.path().join("o.fs").exists() && !b.dir.path().join("o").exists());
 }

@@ -147,6 +147,11 @@ def run(command, **kw):
     return subprocess.run(command, env=lake_env(), stderr=subprocess.STDOUT if "stdout" not in kw else None, **kw).returncode
 
 
+def again():
+    """Keep what is there, and go on in another run."""
+    sys.exit(75)
+
+
 def fault(message):
     """Neither the submission's fault nor a verdict: the run couldn't finish."""
     print(message, flush=True)

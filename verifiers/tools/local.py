@@ -116,6 +116,11 @@ class Run:
                         self.files[f"{name}.{made}"] = grown
                         continue
                 code, out = self.one(step, name, inputs, given, grown)
+                while code == 75 and grown is not None:
+                    # Half done, and saved.
+                    shutil.copytree(out / made, grown, dirs_exist_ok=True)
+                    shutil.rmtree(self.work / name)
+                    code, out = self.one(step, name, inputs, given, grown)
                 if code:
                     if step.get("rejectOnFailure") and 1 <= code <= 125:
                         return "rejected", step["rejectOnFailure"]

@@ -380,6 +380,12 @@ export type StepReport = z.infer<typeof StepReport>;
 export const Report = z.strictObject({ steps: z.array(StepReport).max(32) });
 export type Report = z.infer<typeof Report>;
 
+/**
+ * What a step with an archive exits with to have what it made so far kept,
+ * and to be run again. Each time, something new must have been made.
+ */
+export const AGAIN = 75;
+
 /** What a fetch node gets. */
 export const FetchLease = z.strictObject({
   fetchId: z.uuid(),

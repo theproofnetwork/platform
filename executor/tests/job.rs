@@ -704,3 +704,26 @@ fn uploads_a_large_file_in_parts_and_tries_one_again() {
     assert_eq!(body["upload"]["etags"].as_array().unwrap().len(), 3);
     assert_eq!(body["upload"]["file"]["bytes"], 5);
 }
+
+#[test]
+fn keeps_what_a_step_with_an_archive_has_half_way() {
+    let (url, calls) = worker(normal_for(2));
+    let sandbox = Fake {
+        write: Some(("export/new", "new")),
+        ..fake(Some(End::Exited { code: 75 }))
+    };
+    run(&url, &sandbox, 60_000, growing).unwrap();
+    let report = reported(&calls);
+    assert_eq!(
+        (report["end"]["code"].as_u64(), &report["outputs"][0]["has"]),
+        (Some(75), &serde_json::json!(["new"]))
+    );
+    // Of any other step it is a failure like others.
+    let (url, calls) = worker(normal);
+    let sandbox = Fake {
+        write: Some(("export", "x")),
+        ..fake(Some(End::Exited { code: 75 }))
+    };
+    run(&url, &sandbox, 60_000, |l| l.steps.truncate(1)).unwrap();
+    assert_eq!(reported(&calls)["outputs"], serde_json::json!([]));
+}
