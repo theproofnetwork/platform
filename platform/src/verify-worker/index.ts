@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from '@/db/schema';
 import { expireFetches } from '@/server/compute/fetches';
+import { cleanArchives } from '@/server/compute/archive';
 import { expire, settleFetches } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
@@ -122,6 +123,11 @@ const worker = {
       await expireFetches(db);
       await settleFetches(db);
       await scaleNodes(env, db);
+      await cleanArchives(db, async (object) => {
+        if (!object.startsWith('cache/')) throw new Error('not an archive');
+        const res = await fetch(presign(storeOf(env), 'DELETE', object, 300), { method: 'DELETE' });
+        if (!res.ok && res.status !== 404) throw new Error(`deleting an archive answered ${res.status}`);
+      });
     });
   },
 };
