@@ -24,7 +24,7 @@ const LEAN_NAME = /^[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*$/;
  * Repositories are snapshotted from GitHub only, over https (`server/snapshots/`):
  * one host whose behaviour we know, and never `file:`, `ssh:` or a local path.
  */
-const GITHUB_REPO = /^https:\/\/github\.com(?::443)?\/[A-Za-z0-9._~%/-]+$/;
+const GITHUB_REPO = /^https:\/\/github\.com(?::443)?\/(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/(?!\.{1,2}$)[A-Za-z0-9._~-]+$/;
 
 const RepoUrl = z
   .url()

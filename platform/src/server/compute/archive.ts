@@ -123,7 +123,7 @@ export function archiveObject(key: string, sha256: string): string {
 /** A run that uses an archive has read it by then. */
 const KEEP_STALE_MS = 2 * 86_400_000;
 /** Not used for this long, an archive may go when space is short. */
-const IDLE_MS = 3 * 86_400_000;
+const IDLE_MS = 3_600_000;
 /** What all archives together may take. */
 export const ARCHIVES_MAX_BYTES = 100_000_000_000n;
 

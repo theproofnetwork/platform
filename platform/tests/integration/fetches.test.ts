@@ -153,4 +153,35 @@ describe('the queue as a snapshotter', () => {
     });
     await expect(t.take(ref)).rejects.toMatchObject({ code: 'repository_too_large' });
   });
+
+  it('waits longer before each new try', async () => {
+    const fail = async () => report(await leased(), { kind: 'refused', error: 'commit_not_found' });
+    const minutes = (n: number) => (now = new Date(now.getTime() + n * 60_000));
+    await ask();
+    await fail();
+    minutes(1);
+    expect((await ask()).state).toBe('waiting');
+    await fail();
+    minutes(1);
+    expect((await ask()).state).toBe('ended');
+    minutes(1);
+    expect((await ask()).state).toBe('waiting');
+  });
+
+  it('are limited per account and day', async () => {
+    const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    await db.insert(fetches).values(
+      Array.from({ length: 100 }, (_, i) => ({
+        accountId: account,
+        repoUrl: `https://github.com/x/${i}`,
+        commit: ref.commit,
+        keepFile: '',
+        status: 'done' as const,
+        createdAt: now,
+      })),
+    );
+    expect((await ask({}, '', account)).state).toBe('too_many');
+    now = new Date(now.getTime() + 25 * 3_600_000);
+    expect((await ask({}, '', account)).state).toBe('waiting');
+  });
 });

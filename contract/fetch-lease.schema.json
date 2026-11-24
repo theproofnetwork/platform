@@ -25,7 +25,7 @@
     "repoUrl": {
       "type": "string",
       "maxLength": 500,
-      "pattern": "^https:\\/\\/[a-z0-9.-]+(:443)?\\/[A-Za-z0-9._~%/-]+$"
+      "pattern": "^https:\\/\\/([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}(:443)?\\/[A-Za-z0-9._~%/-]+$"
     },
     "commit": {
       "type": "string",

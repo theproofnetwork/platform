@@ -10,6 +10,7 @@ import { Manifest, type Resources, type StepReport } from '@/lib/contract';
 import {
   expire,
   failed,
+  FREE_FAILURES_PER_DAY,
   firstSlice,
   heartbeat,
   lease as leaseJob,
@@ -573,6 +574,26 @@ describe('groups', () => {
       expect(await report(db, j.id, n, reports, { now: T0 })).toBe('again');
     }
     expect((await jobsOf(run.id)).a.failures).toBe(3);
+  });
+
+  it('refunds a lost node like any failure of ours: the first time, and for a few jobs a day', async () => {
+    const account = randomUUID();
+    await fund(account, 1_000_000n);
+    const lose = async (id: string, from: number) => {
+      const held = (await lease(db, 'n', { now: at(from) }))!;
+      expect(held.id).toBe(id);
+      await expire(db, { now: at(from + 10 * 60_000) });
+    };
+    for (let i = 0; i < FREE_FAILURES_PER_DAY; i++) {
+      const j = await add(account);
+      await lose(j.id, 0);
+      await db.update(jobs).set({ status: 'cancelled' }).where(eq(jobs.id, j.id));
+    }
+    expect(await balance(account)).toBe(1_000_000n);
+    const last = await add(account);
+    await lose(last.id, 0);
+    expect(await balance(account)).toBe(1_000_000n - SLICE);
+    await expectBooksBalance();
   });
 
   it('gives a node only what fits it, and doesn’t wait for what doesn’t', async () => {

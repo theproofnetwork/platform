@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import handler from 'vinext/server/fetch-handler';
 import { createDb, createPool } from '@/db';
+import { isolated } from '@/server/compute/isolated';
 import { processOutbox } from '@/server/compute/outbox';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { OperatorAlarms } from '@/server/verification/alarms';
@@ -36,8 +37,8 @@ const worker = {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      await processOutbox(db, new OperatorAlarms(admins, process.env.BETTER_AUTH_URL ?? ''));
-      await settleDue(null, db);
+      await isolated('outbox', () => processOutbox(db, new OperatorAlarms(admins, process.env.BETTER_AUTH_URL ?? '')));
+      await isolated('due markets', () => settleDue(null, db));
     } finally {
       await pool.end();
     }

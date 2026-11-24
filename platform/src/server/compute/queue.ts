@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import {
   archives,
   cloudSpend,
@@ -17,6 +17,7 @@ import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
 import { archiveKey, growArchive } from './archive';
+import { isolated } from './isolated';
 import { askAll, settled } from './sources';
 import { charge, priceOf, refund } from './wallet';
 
@@ -40,6 +41,8 @@ import { charge, priceOf, refund } from './wallet';
 export const SLICE_MS = 120_000;
 /** Failures on our side before a run stalls and operators are alarmed. */
 export const MAX_RETRIES = 3;
+/** Jobs of an account per day whose first failure is refunded in full. */
+export const FREE_FAILURES_PER_DAY = 5;
 /** The platform's cap on real cloud spending per month. */
 export const PLATFORM_CAP_MICRO = 80_000_000n;
 
@@ -344,31 +347,33 @@ export async function settleFetches(database: Db, now: Date = new Date()): Promi
     .from(steps)
     .innerJoin(runs, eq(runs.id, steps.runId))
     .where(and(isNull(steps.jobId), isNull(steps.report), eq(runs.status, 'running')));
-  let count = 0;
+  let went = 0;
   for (const { runId, name } of waiting) {
-    const done = await database.transaction(async (tx) => {
-      const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update');
-      if (run?.status !== 'running') return false;
-      const [row] = await tx
-        .select()
-        .from(steps)
-        .where(and(eq(steps.runId, runId), eq(steps.name, name)));
-      if (!row || row.report) return false;
-      const earlier = await reportsOf(tx, runId);
-      const reports = await settled(tx, run, name, earlier);
-      if (!reports) return false;
-      for (const r of reports) {
-        await tx
-          .insert(steps)
-          .values({ runId, name: r.step, report: r })
-          .onConflictDoUpdate({ target: [steps.runId, steps.name], set: { report: r } });
-      }
-      await advance(tx, run, [...earlier, ...reports], now);
-      return true;
-    });
-    if (done) count++;
+    const done = await isolated(`run ${runId}`, () =>
+      database.transaction(async (tx) => {
+        const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update');
+        if (run?.status !== 'running') return false;
+        const [row] = await tx
+          .select()
+          .from(steps)
+          .where(and(eq(steps.runId, runId), eq(steps.name, name)));
+        if (!row || row.report) return false;
+        const earlier = await reportsOf(tx, runId);
+        const reports = await settled(tx, run, name, earlier);
+        if (!reports) return false;
+        for (const r of reports) {
+          await tx
+            .insert(steps)
+            .values({ runId, name: r.step, report: r })
+            .onConflictDoUpdate({ target: [steps.runId, steps.name], set: { report: r } });
+        }
+        await advance(tx, run, [...earlier, ...reports], now);
+        return true;
+      }),
+    );
+    if (done) went++;
   }
-  return count;
+  return went;
 }
 
 /** The node couldn't run the job: tried again, and free the first time. */
@@ -396,28 +401,29 @@ export async function expire(database: Db, options: QueueOptions = {}): Promise<
   const now = options.now ?? new Date();
   const over = and(eq(jobs.status, 'leased'), lte(jobs.paidUntil, now));
   const due = await database.select({ id: jobs.id }).from(jobs).where(over).orderBy(asc(jobs.paidUntil));
-  let count = 0;
+  let ended = 0;
   for (const { id } of due) {
-    const done = await database.transaction(async (tx) => {
-      const run = await lockRunOf(tx, id);
-      const [job] = await tx
-        .select()
-        .from(jobs)
-        .where(and(eq(jobs.id, id), over))
-        .for('update');
-      if (!run || !job) return false;
-      if (job.exhausted) {
-        await tx.update(jobs).set({ status: 'done', endedAt: now, paidUntil: null }).where(eq(jobs.id, id));
-        await finish(tx, run, { outcome: 'quota_exhausted' }, now);
-      } else {
-        await giveBack(tx, job, chargedSum(job), now);
-        await retry(tx, run, job, now);
-      }
-      return true;
-    });
-    if (done) count++;
+    const done = await isolated(`job ${id}`, () =>
+      database.transaction(async (tx) => {
+        const run = await lockRunOf(tx, id);
+        const [job] = await tx
+          .select()
+          .from(jobs)
+          .where(and(eq(jobs.id, id), over))
+          .for('update');
+        if (!run || !job) return false;
+        if (job.exhausted) {
+          await tx.update(jobs).set({ status: 'done', endedAt: now, paidUntil: null }).where(eq(jobs.id, id));
+          await finish(tx, run, { outcome: 'quota_exhausted' }, now);
+        } else {
+          await ourFailure(tx, run, job, now);
+        }
+        return true;
+      }),
+    );
+    if (done) ended++;
   }
-  return count;
+  return ended;
 }
 
 /** Adds to what the cloud really cost this month. */
@@ -476,9 +482,18 @@ async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<vo
     .where(eq(jobs.id, job.id));
 }
 
-/** A submission can make its own sandbox fail, so only the first time is free. */
+/**
+ * A submission can make its own sandbox, or even its node, fail. So only the
+ * first time is free, and only for a few jobs of an account per day.
+ */
 async function ourFailure(tx: Tx, run: Run, job: Job, now: Date): Promise<void> {
-  await giveBack(tx, job, job.failures === 0 ? chargedSum(job) : unusedWorth(job, now), now);
+  const since = new Date(now.getTime() - 86_400_000);
+  const [recent] = await tx
+    .select({ n: count() })
+    .from(jobs)
+    .where(and(eq(jobs.accountId, job.accountId), gt(jobs.failures, 0), gt(jobs.startedAt, since)));
+  const free = job.failures === 0 && recent.n < FREE_FAILURES_PER_DAY;
+  await giveBack(tx, job, free ? chargedSum(job) : unusedWorth(job, now), now);
   await retry(tx, run, job, now);
 }
 
@@ -490,7 +505,7 @@ async function retry(tx: Tx, run: Run, job: Job, now: Date): Promise<void> {
     .set({ status: stalled ? 'stalled' : 'queued', failures, paidUntil: null, exhausted: false })
     .where(eq(jobs.id, job.id));
   if (!stalled) return;
-  await tx.update(runs).set({ status: 'stalled' }).where(eq(runs.id, run.id));
+  await tx.update(runs).set({ status: 'stalled', endedAt: now }).where(eq(runs.id, run.id));
   await cancelRest(tx, run, now);
   await tx.insert(outbox).values({ kind: 'run.stalled', runId: run.id, createdAt: now });
 }

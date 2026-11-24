@@ -15,8 +15,10 @@ export const FETCH_LEASE_MS = 300_000;
 const MAX_FAILURES = 3;
 /** Fetches an account may have waiting or running. */
 const PER_ACCOUNT = 5;
-/** A failure is final this long: after that, asking again tries again. */
+/** A failure is final this long, and twice as long each time: after that, asking again tries again. */
 const FAILED_FOR_MS = 60_000;
+/** New repositories an account may ask for per day. */
+const PER_DAY = 100;
 
 export type Asked = { state: 'waiting' } | { state: 'ended'; result: FetchResult } | { state: 'too_many' };
 
@@ -32,12 +34,12 @@ export async function askForFetch(
   const [row] = await database.select().from(fetches).where(what);
   if (row?.status === 'done' && row.result) return { state: 'ended', result: row.result };
   if (row?.status === 'failed' && row.result) {
-    if (row.endedAt && now.getTime() - row.endedAt.getTime() < FAILED_FOR_MS)
+    if (row.endedAt && now.getTime() - row.endedAt.getTime() < FAILED_FOR_MS * 2 ** Math.min(row.retries, 12))
       return { state: 'ended', result: row.result };
     // A repository may have been made public, or a commit pushed, since.
     await database
       .update(fetches)
-      .set({ status: 'queued', result: null, failures: 0, createdAt: now })
+      .set({ status: 'queued', result: null, failures: 0, retries: row.retries + 1, createdAt: now })
       .where(and(eq(fetches.id, row.id), eq(fetches.status, 'failed')));
     return { state: 'waiting' };
   }
@@ -47,7 +49,11 @@ export async function askForFetch(
       .select({ n: count() })
       .from(fetches)
       .where(and(eq(fetches.accountId, accountId), inArray(fetches.status, ['queued', 'leased'])));
-    if (open.n >= PER_ACCOUNT) return { state: 'too_many' };
+    const [today] = await database
+      .select({ n: count() })
+      .from(fetches)
+      .where(and(eq(fetches.accountId, accountId), gt(fetches.createdAt, new Date(now.getTime() - 86_400_000))));
+    if (open.n >= PER_ACCOUNT || today.n >= PER_DAY) return { state: 'too_many' };
   }
   await database
     .insert(fetches)

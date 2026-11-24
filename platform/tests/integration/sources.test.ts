@@ -1,8 +1,8 @@
 /** A run that asks for repositories and builds them into archives, as its nodes see it. */
 import { randomUUID } from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { archives, fetches, jobs, runs, staleObjects } from '@/db/verify-schema';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { archives, fetches, jobs, runs, staleObjects, steps } from '@/db/verify-schema';
 import { FetchLease, Lease, Manifest, type StepReport } from '@/lib/contract';
 import { archiveObject, cleanArchives } from '@/server/compute/archive';
 import { expire, settleFetches, startRun } from '@/server/compute/queue';
@@ -160,6 +160,9 @@ describe('a run that asks for repositories', () => {
     ['a name twice', [source('a'), source('a')], 'invalid_list'],
     ['another protocol', [{ ...source('a'), url: 'file:///etc' }], 'invalid_list'],
     ['a branch', [{ ...source('a'), commit: 'main' }], 'invalid_list'],
+    ['an address', [{ ...source('a'), url: 'https://127.0.0.1/x' }], 'invalid_list'],
+    ['a number as an address', [{ ...source('a'), url: 'https://2130706433/x' }], 'invalid_list'],
+    ['a local name', [{ ...source('a'), url: 'https://localhost/x' }], 'invalid_list'],
     ['too many', ['a', 'b', 'c', 'd'].map((n) => source(n)), 'too_many_items'],
   ])('couldn’t finish with %s, and asks for nothing', async (_, value, reason) => {
     const run = await begin();
@@ -176,6 +179,20 @@ describe('a run that asks for repositories', () => {
     // What comes later changes nothing.
     await fetchOne(fetched('5', 'f'));
     expect(await settleFetches(db, now)).toBe(0);
+  });
+});
+
+describe('a run that makes no sense', () => {
+  it('holds up no other', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bad = await begin();
+    await db.insert(steps).values({ runId: bad.id, name: 'ghost' });
+    await tell((await lease())!, { end: { kind: 'exited', code: 1 } });
+    await begin();
+    await tell((await lease())!, { outputs: [out('wanted', '2', { value: [source('a')] })] });
+    await db.update(runs).set({ status: 'running' }).where(eq(runs.id, bad.id));
+    await fetchOne(fetched('4', 'e'));
+    expect((await lease())?.steps[0].name).toBe('plan');
   });
 });
 
@@ -264,11 +281,11 @@ describe('an archive', () => {
     expect(gone[0]).toMatch(new RegExp(`^cache/[0-9a-f]{64}/${sha('7')}\\.tar\\.zst$`));
     expect(await clean(4)).toBe(0);
     // The current one goes when space is short and nobody uses it.
-    expect(await clean(2, 0n)).toBe(0);
+    expect(await clean(0, 0n)).toBe(0);
     expect(await db.select().from(archives)).toHaveLength(1);
-    await clean(4, 0n);
+    await clean(1, 0n);
     expect(await db.select().from(archives)).toEqual([]);
-    expect(await clean(7)).toBe(1);
+    expect(await clean(4)).toBe(1);
     expect(gone[1]).toContain(sha('8'));
   });
 

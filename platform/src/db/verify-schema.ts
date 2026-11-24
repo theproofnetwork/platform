@@ -281,6 +281,8 @@ export const fetches = verify.table(
     /** A file to return the content of, or ''. */
     keepFile: text('keep_file').notNull(),
     status: fetchStatus('status').notNull().default('queued'),
+    /** How often it was tried again after it had failed. */
+    retries: integer('retries').notNull().default(0),
     failures: integer('failures').notNull().default(0),
     leaseNo: integer('lease_no').notNull().default(0),
     leasedUntil: at('leased_until'),

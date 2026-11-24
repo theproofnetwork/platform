@@ -35,9 +35,14 @@ export async function requireChecked(
   const last = checks[0] as Run | undefined;
   if (last?.status === 'running') throw beingChecked();
   if (checks.some(passed)) return;
-  if (last?.result?.outcome === 'ran' && last.endedAt && now.getTime() - last.endedAt.getTime() < FAILED_FOR_MS) {
-    const { reason, message } = last.result;
-    throw new ApiError(422, 'challenge_invalid', `the verifier can't use this challenge: ${message || reason}`);
+  const recent = last?.endedAt && now.getTime() - last.endedAt.getTime() < FAILED_FOR_MS;
+  if (recent && last.status === 'stalled') throw notChecked('too many failures on our side');
+  if (recent && last.result?.outcome === 'ran') {
+    const { verdict, reason } = last.result;
+    const message = (last.result.message || reason).slice(0, 1000);
+    // Only what the verifier says about the challenge itself is the challenge's fault.
+    if (verdict !== 'rejected' && reason !== 'challenge_invalid') throw notChecked(message);
+    throw new ApiError(422, 'challenge_invalid', `the verifier can't use this challenge: ${message}`);
   }
   if (!challenge.bundleSha256) throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot');
   await requireQuota(accountId, manifest, database, CHECK_CHALLENGE);
@@ -56,6 +61,10 @@ export async function requireChecked(
   };
   await database.transaction((tx) => startRun(tx, run, now));
   throw beingChecked();
+}
+
+function notChecked(why: string): ApiError {
+  return new ApiError(503, 'challenge_not_checked', `the challenge could not be checked, try again later: ${why}`);
 }
 
 function beingChecked(): ApiError {
