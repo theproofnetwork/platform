@@ -9,7 +9,7 @@
 //!   EXECUTOR_MODE=fetch              copy repositories instead of running verifiers; needs root
 //!   EXECUTOR_ALLOW_HTTP=1            development only
 use anyhow::{Context, Result};
-use executor::{api::Api, fetch::Fetcher, images::Images, job::Runner, runsc::Runsc, selftest};
+use executor::{api::Api, cache::Cache, fetch::Fetcher, images::Images, job::Runner, runsc::Runsc, selftest};
 use std::env;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -61,10 +61,12 @@ fn main() -> Result<()> {
     let heartbeat = seconds("EXECUTOR_HEARTBEAT_SECONDS")?.unwrap_or(Duration::from_secs(60));
     let idle_exit = seconds("EXECUTOR_IDLE_EXIT_SECONDS")?;
     let max_age = seconds("EXECUTOR_MAX_AGE_SECONDS")?;
+    let cache = Cache::open(work.join("cache"))?;
     let runner = Runner {
         api: &api,
         images: &images,
         sandbox: &sandbox,
+        cache: &cache,
         work: &work,
         heartbeat,
     };

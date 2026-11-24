@@ -1,5 +1,6 @@
 //! A job against a Worker that misbehaves, with a sandbox that only records.
 use executor::api::Api;
+use executor::cache::Cache;
 use executor::contract::{Archive, End, Input, Lease, StepInput};
 use executor::files::sha256_hex;
 use executor::images::Images;
@@ -145,7 +146,25 @@ fn run_with(
     change: impl Fn(&mut Lease),
     heartbeat: Duration,
 ) -> anyhow::Result<()> {
-    let dir = tempfile::tempdir().unwrap();
+    run_in(
+        tempfile::tempdir().unwrap().path(),
+        url,
+        sandbox,
+        paid_ms,
+        change,
+        heartbeat,
+    )
+}
+
+/// On a node that may have run something before.
+fn run_in(
+    dir: &std::path::Path,
+    url: &str,
+    sandbox: &dyn Sandbox,
+    paid_ms: u64,
+    change: impl Fn(&mut Lease),
+    heartbeat: Duration,
+) -> anyhow::Result<()> {
     let mut lease: Lease = serde_json::from_str(include_str!("../../contract/examples/lease.json")).unwrap();
     lease.paid_for_ms = paid_ms;
     lease.inputs.insert(
@@ -158,9 +177,9 @@ fn run_with(
     );
     change(&mut lease);
     let digest = executor::images::digest_of(&lease.steps[0].image).unwrap();
-    fs::create_dir_all(dir.path().join("images").join(digest)).unwrap();
+    fs::create_dir_all(dir.join("images").join(digest)).unwrap();
     let images = Images {
-        dir: dir.path().join("images"),
+        dir: dir.join("images"),
         crane: "/bin/false".into(),
         max_bytes: 1,
         sandbox,
@@ -169,8 +188,9 @@ fn run_with(
     Runner {
         api: &api,
         images: &images,
+        cache: &Cache::open(dir.join("cache")).unwrap(),
         sandbox,
-        work: dir.path(),
+        work: dir,
         heartbeat,
     }
     .run(&lease, Instant::now())
@@ -884,4 +904,62 @@ fn a_step_with_an_archive_and_no_item_reads_the_job_and_the_next_one_its_archive
         half.saw.lock().unwrap().iter().filter(|(n, _)| n == "job.json").count(),
         1
     );
+}
+
+#[test]
+fn unpacks_a_directory_once_per_node_and_checks_it_all_the_same() {
+    let (d, archive) = stored();
+    let packed = format!("file:{}", d.path().join("packed").display());
+    let (url, calls) = worker(move |p| {
+        if p == "/archive" {
+            (200, packed.clone())
+        } else {
+            normal_for(1)(p)
+        }
+    });
+    let node = tempfile::tempdir().unwrap();
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    let sha = archive.sha256.clone();
+    let reads = |disk_mb: u64| {
+        let (url, sha) = (format!("{url}/archive"), sha.clone());
+        move |l: &mut Lease| {
+            l.steps.truncate(1);
+            l.resources.disk_mb = disk_mb;
+            l.steps[0].inputs = vec![executor::contract::StepInput {
+                from: "dep.archive".into(),
+                r#as: "dep.archive".into(),
+            }];
+            let (url, sha256) = (url.clone(), sha.clone());
+            l.inputs.insert(
+                "dep.archive".into(),
+                Input::Stored {
+                    url,
+                    sha256,
+                    tree: true,
+                },
+            );
+        }
+    };
+    for _ in 0..2 {
+        run_in(node.path(), &url, &sandbox, 60_000, reads(100), BEAT).unwrap();
+        assert!(
+            sandbox
+                .saw
+                .lock()
+                .unwrap()
+                .contains(&("dep.archive".into(), "old".into()))
+        );
+    }
+    assert_eq!(called(&calls, "/archive"), 1);
+    // A job pays for the room its inputs take, wherever they come from.
+    run_in(node.path(), &url, &sandbox, 60_000, reads(0), BEAT).unwrap();
+    assert_eq!(sandbox.ran.lock().unwrap().len(), 2);
+    assert_eq!(called(&calls, "/failed"), 1);
+}
+
+#[test]
+fn says_how_long_a_step_ran() {
+    let (url, calls) = worker(normal);
+    run(&url, &fake(Some(End::Exited { code: 0 })), 60_000, |_| {}).unwrap();
+    assert!(reported(&calls)["ms"].as_u64().unwrap() < 10_000);
 }
