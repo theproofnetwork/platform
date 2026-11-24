@@ -66,7 +66,7 @@ export interface Deps {
   now?: () => Date;
   /** Something ended that the web app acts on. */
   arrived?: () => void;
-  /** Jobs may have been queued that no running machine takes. */
+  /** Something was queued while perhaps no machine runs. */
   queued?: () => void;
   /** To the store. */
   send?: typeof fetch;
@@ -407,8 +407,8 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
     const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
+    // Nobody is woken: this node asks for the next jobs at once, which are often short. If they aren't, the next minute's look adds a machine.
     await settleFetches(deps.db, now);
-    deps.queued?.();
     await tellOfNews(deps);
     return json({});
   }
