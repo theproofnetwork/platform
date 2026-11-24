@@ -12,7 +12,7 @@ import {
   type RunPayload,
   type RunResultRow,
 } from '@/db/verify-schema';
-import { atLeast, fetchGroup, type Resources, type StepReport } from '@/lib/contract';
+import { AGAIN, atLeast, fetchGroup, type Resources, type StepReport } from '@/lib/contract';
 import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
@@ -299,6 +299,15 @@ export async function report(
       return 'again';
     }
     await giveBack(tx, job, unusedWorth(job, now), now);
+    const half = reports.find((r) => r.end.kind === 'exited' && r.end.code === AGAIN)?.outputs.find((o) => o.has);
+    if (half && job.archiveKey && half.sha256 !== job.archiveFrom) {
+      await growArchive(tx, job.archiveKey, job.archiveFrom, half, now);
+      await tx
+        .update(jobs)
+        .set({ status: 'queued', paidUntil: null, exhausted: false, chargedFreeMicro: 0n, chargedPaidMicro: 0n })
+        .where(eq(jobs.id, job.id));
+      return 'done';
+    }
     await tx.update(jobs).set({ status: 'done', endedAt: now, paidUntil: null }).where(eq(jobs.id, job.id));
     for (const r of reports) {
       const grown = r.outputs.find((o) => o.has);

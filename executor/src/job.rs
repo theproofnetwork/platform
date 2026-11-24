@@ -1,7 +1,7 @@
 //! One job: its inputs, its steps, its report.
 use crate::api::{Api, Beat, ToUpload};
 use crate::contract::{
-    Archive, CheckVerdict, Digest, End, Input, Lease, Limit, MadeOutput, Output, Report, Step, StepReport,
+    AGAIN, Archive, CheckVerdict, Digest, End, Input, Lease, Limit, MadeOutput, Output, Report, Step, StepReport,
 };
 use crate::files::{self, Taken};
 use crate::images::Images;
@@ -148,10 +148,12 @@ impl Runner<'_> {
                 continue;
             }
             let out = dir.join(OUT).join(&step.name);
-            let _out = OutDir::create(&out, lease.resources.disk_mb)?;
-            if let Some(output) = growing {
-                self.archive(step, output, dir, &out, stop)?;
-            }
+            let held = OutDir::create(&out, lease.resources.disk_mb)?;
+            let out = held.path.clone();
+            let added = match growing {
+                Some(output) => Some(self.archive(step, output, dir, &held, stop)?),
+                None => None,
+            };
             let mut inputs: Vec<_> = step
                 .inputs
                 .iter()
@@ -184,12 +186,20 @@ impl Runner<'_> {
             };
             let mut outputs = Vec::new();
             let mut verdict = None;
-            if end == (End::Exited { code: 0 }) {
+            // With an archive, a step may stop half way and have it kept.
+            let again = growing.is_some() && end == (End::Exited { code: AGAIN });
+            if again || end == (End::Exited { code: 0 }) {
                 for output in &step.outputs {
                     let reference = format!("{}.{}", step.name, output.name);
                     let to = dir.join(FILES).join(&reference);
                     if output.tree || output.grows {
-                        match made_tree(step, output, &out, &to, &dir.join(PACKED).join(&reference))? {
+                        match made_tree(
+                            step,
+                            output,
+                            &added.clone().unwrap_or_else(|| out.join(&output.name)),
+                            &to,
+                            &dir.join(PACKED).join(&reference),
+                        )? {
                             Made::Missing => {}
                             Made::TooLarge => end = End::Limit { limit: Limit::Output },
                             Made::Ok(made) => {
@@ -226,7 +236,7 @@ impl Runner<'_> {
                         .and_then(|b| CheckVerdict::parse(&b));
                 }
             }
-            if end != (End::Exited { code: 0 }) {
+            if end != (End::Exited { code: 0 }) && !(again && end == (End::Exited { code: AGAIN })) {
                 // Nothing of a step that didn't end well is used.
                 for o in outputs.drain(..) {
                     have.remove(&format!("{}.{}", step.name, o.name));
@@ -258,15 +268,20 @@ impl Runner<'_> {
     }
 
     /// Puts the archive as it is where the step finds and extends it. The step works on a copy.
-    fn archive(&self, step: &Step, output: &Output, dir: &Path, out: &Path, stop: &dyn Fn() -> bool) -> Result<()> {
+    fn archive(
+        &self,
+        step: &Step,
+        output: &Output,
+        dir: &Path,
+        out: &OutDir,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<PathBuf> {
         let base = dir.join(FILES).join(format!("{}.{}", step.name, output.name));
         match &step.archive {
             Some(a) => self.tree(&a.url, &a.sha256, dir, &base, stop)?,
             None => fs::create_dir(&base)?,
         }
-        // SAFETY: geteuid has no preconditions and can't fail.
-        let user = (unsafe { libc::geteuid() } == 0).then_some(crate::runsc::USER);
-        trees::copy_for_step(&base, &out.join(&output.name), user)
+        out.grow(&output.name, &base)
     }
 
     /// Uploads logs and kept outputs, and reports, trying a few times while the lease is paid.
@@ -344,16 +359,15 @@ enum Made {
 }
 
 /// Takes a directory a step wrote: whole, or what is new in an archive.
-fn made_tree(step: &Step, output: &Output, out: &Path, to: &Path, packed: &Path) -> Result<Made> {
-    let from = out.join(&output.name);
-    if !fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir()) {
+fn made_tree(step: &Step, output: &Output, from: &Path, to: &Path, packed: &Path) -> Result<Made> {
+    if !fs::symlink_metadata(from).is_ok_and(|m| m.is_dir()) {
         return Ok(Made::Missing);
     }
-    readable(&from);
+    readable(from);
     if !output.grows {
         fs::create_dir(to)?;
     }
-    let Some(added) = trees::add(&from, to, output.max_bytes)? else {
+    let Some(added) = trees::add(from, to, output.max_bytes)? else {
         return Ok(Made::TooLarge);
     };
     let has = output

@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 /// As in the contract (`platform/src/lib/contract`).
 pub const MAX_JSON_BYTES: u64 = 1_000_000;
 pub const MAX_OUTPUT_BYTES: u64 = 50_000_000_000;
+/// A step with an archive exits with this to save what it has and be run again.
+pub const AGAIN: u8 = 75;
 pub const MAX_IMAGE_BYTES: u64 = 10_000_000_000;
 
 #[derive(Debug, Clone, Deserialize)]

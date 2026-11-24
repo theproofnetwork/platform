@@ -270,6 +270,15 @@ exit 1
         self.assertIn("High.C", self.run_.logs["deps-1"])
         self.assertNotIn("Built High.A", self.run_.logs["deps-1"])
 
+    def test_saves_half_of_a_dependency_and_goes_on(self):
+        text = (HERE.parent / "build" / "dep.py").read_text()
+        eager = self.root / "dep.py"
+        eager.write_text(text.replace("PART = 200", "PART = 1").replace('"SAVE_SECONDS", 1200', '"SAVE_SECONDS", 0'))
+        self.binds = {BUILD: [(eager, "/opt/px/dep.py")]}
+        dep = self.dependency("Dep", {f"Dep/{n}.lean": f"def {n.lower()}0 := 1\n" for n in "ABC"})
+        self.expect(("passed", "ok"), self.sub("import Dep.A\nimport Dep.B\nimport Dep.C\n" + PROOF, requires=[dep]))
+        self.assertEqual(self.run_.ran.count("deps-0"), 3)
+
     def test_shares_archives_between_challenge_and_submission(self):
         dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
         chal = self.lean("Chal", {"Chal.lean": "import Dep\ntheorem target : 1 + 1 = two := sorry\n"}, [dep])

@@ -298,6 +298,28 @@ describe('an archive', () => {
     expect(await db.select().from(staleObjects)).toEqual([]);
   });
 
+  it('is kept half way, and the job goes on from there', async () => {
+    const run = await upToArchives([{ source: 0, wants: ['m', 'n'] }]);
+    const half = { kind: 'exited', code: 75 } as const;
+    const first = (await lease())!;
+    await tell(first, { end: half, outputs: [out('lib', '7', { has: ['m'] })] });
+    const second = (await lease())!;
+    expect(second).toMatchObject({ jobId: first.jobId, leaseNo: 2 });
+    expect(second.steps[0].archive).toMatchObject({ sha256: sha('7'), complete: false });
+    await tell(second, { outputs: [out('lib', '8', { has: ['m', 'n'] })] });
+    expect((await lease())!.inputs['dep-0.lib']).toMatchObject({ sha256: sha('8') });
+    expect((await db.select().from(jobs).where(eq(jobs.id, first.jobId)))[0].failures).toBe(0);
+    expect(await result(run.id)).toBeNull();
+  });
+
+  it('that didn’t grow isn’t half of anything', async () => {
+    const run = await upToArchives([{ source: 0, wants: ['m', 'n'] }]);
+    const half = { kind: 'exited', code: 75 } as const;
+    await tell((await lease())!, { end: half, outputs: [out('lib', '7', { has: ['m'] })] });
+    await tell((await lease())!, { end: half, outputs: [out('lib', '7', { has: ['m'] })] });
+    expect(await result(run.id)).toMatchObject({ verdict: 'couldnt_finish' });
+  });
+
   it('must be reported as one', async () => {
     await upToArchives([{ source: 0 }]);
     const l = (await lease())!;
