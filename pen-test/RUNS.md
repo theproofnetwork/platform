@@ -4,6 +4,18 @@ One entry per run of each testing agent, newest first, so everyone can see what 
 
 ---
 
+## 2026-11-24 · `backend-redesign` branch, PR #11 at `a27d4c1` (3 × Sonnet 5.5): done
+- **Why:** Max asked for the unmerged backend redesign to be tested, "testable stuff, without spending money".
+- **Setup:**
+  - three testers (executor, platform and Worker, Lean v2 with contract, CI and infra), each in its own worktree;
+  - local only, no cloud calls, no cloud credentials on the machine;
+  - the autoscaler tested with fakes.
+- **Result: [backend-redesign-2026-11-24/](backend-redesign-2026-11-24/README.md).**
+  - All suites pass apart from one umask-dependent unit test.
+  - Two highs: a disk-limit bypass with deep directories (BE-01), and a 256 KB vs 1 MB JSON limit mismatch that blocks proofs with many imports (BL-1).
+  - Medium findings on free compute after node loss (BP-01), challenge traps without a kernel check (BL-2), uncapped spend (BL-5, BP-03), and the minute tick stopping on one bad row (BP-04).
+  - No credentials in the branch.
+
 ## 2026-11-23 · Live site: qedmarket.com at `d50a253` (4 × Sonnet 5.5): done
 - **Why:** Max asked for market design testing on the deployed staging site: play with the markets, check that they behave as expected, and try to break the UI flows.
 - **Setup:**
