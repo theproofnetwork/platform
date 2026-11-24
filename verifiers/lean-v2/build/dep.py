@@ -19,11 +19,6 @@ SAVE_SECONDS = int(os.environ.get("SAVE_SECONDS", 1200))
 LIB = ".lake/build/lib/lean"
 
 
-def clean(package):
-    # Lake's own, of this workspace only.
-    subprocess.run(["rm", "-rf", str(package / ".lake" / "config")], check=True)
-
-
 def main():
     item = json.loads((px.IN / "item.json").read_text())
     key = item["key"]
@@ -48,14 +43,15 @@ def main():
         started = time.monotonic()
         for at in range(0, len(missing), PART):
             part = missing[at:at + PART]
-            code = px.run(["lake", "build", "--no-cache", f"--packages={px.TMP}/overrides.json", f"--file={key['configFile']}",
-                           *options, *[f"+{m}" for m in part]], cwd=package)
+            # Of modules in odd places, it couldn't tell which are finished.
+            code = px.build(["lake", "build", "--no-cache", f"--packages={px.TMP}/overrides.json", f"--file={key['configFile']}",
+                           *options, *[f"+{m}" for m in part]], package, can_save=not item["value"]["modules"])
             if code:
                 px.fault(f"the dependency {key['name']} doesn't build")
             if time.monotonic() - started > SAVE_SECONDS and at + PART < len(missing):
-                clean(package)
+                px.clean(package)
                 px.again()
-    clean(package)
+    px.clean(package)
 
 
 main()

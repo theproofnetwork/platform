@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, lte } from 'drizzle-orm';
-import { archives, staleObjects, type Run } from '@/db/verify-schema';
+import { and, asc, eq, gt, lt, lte, or, sql } from 'drizzle-orm';
+import { archives, jobs, results, staleObjects, type Run, type StoredReport } from '@/db/verify-schema';
 import type { StepReport } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
 import type { Db, Executor, Tx } from '../ledger';
@@ -29,23 +29,87 @@ export function archiveKey(run: Run, plan: Plan, step: PlannedStep, reports: Ste
   }
   inputs.sort(([a], [b]) => (a < b ? -1 : 1));
   const { pids, seconds = null } = step.limits;
-  return hash([
-    1,
-    step.image,
-    step.command,
-    output.name,
-    output.maxBytes,
-    pids,
-    seconds,
-    sorted(step.item?.key ?? null),
-    inputs,
-  ]);
+  const parts = [1, step.image, step.command, output.name, output.maxBytes, pids, seconds];
+  // Without an item, a step reads what the run is about instead.
+  const about = step.item ? [sorted(step.item.key ?? null)] : [null, { params: sorted(run.payload.params) }];
+  return hash([...parts, ...about, inputs]);
+}
+
+/** Whether an archive can be of use to other runs than those of one challenge or submission. */
+export function isShared(step: PlannedStep): boolean {
+  return step.item !== undefined && !step.inputs.some((ref) => ref.startsWith('job.'));
+}
+
+/**
+ * The key of what a group makes: everything its steps can read decides it.
+ * Null when its results aren't reused: those of checks, so that a verdict is
+ * always fresh; evidence, which every run keeps its own of; and archives,
+ * which have keys themselves.
+ */
+export function groupKey(run: Run, plan: Plan, group: string, reports: StepReport[]): string | null {
+  const own = plan.steps.filter((s) => s.group === group);
+  const names = new Set(own.map((s) => s.name));
+  const parts: unknown[] = [];
+  for (const step of own) {
+    if (step.fetch || step.forEach || step.check || step.outputs.some((o) => o.grows)) return null;
+    if (step.outputs.some((o) => plan.evidence.includes(`${step.name.split('-')[0]}.${o.name}`))) return null;
+    const inputs: [string, string][] = [];
+    for (const [i, ref] of step.inputs.entries()) {
+      const content = names.has(ref.split('.')[0]) ? `own:${ref}` : contentOf(run, plan, ref, reports);
+      if (!content) return null;
+      inputs.push([step.names[i], content]);
+    }
+    inputs.sort(([a], [b]) => (a < b ? -1 : 1));
+    const { pids, seconds = null } = step.limits;
+    parts.push([step.name, step.image, step.command, step.outputs, pids, seconds, step.item ?? null, inputs]);
+  }
+  return hash(sorted(['group', 1, kept(plan, group), run.payload.params, parts]));
+}
+
+/** The outputs of a group that must be stored: others read them, or they stay. */
+export function kept(plan: Plan, group: string): string[] {
+  const own = plan.steps.filter((s) => s.group === group);
+  // A step that isn't planned item by item yet reads from all items.
+  const read = new Set(plan.steps.filter((s) => s.group !== group).flatMap((s) => s.inputs));
+  return own.flatMap((s) =>
+    s.outputs
+      .filter((o) => {
+        const base = `${s.name.split('-')[0]}.${o.name}`;
+        return o.grows || plan.evidence.includes(base) || read.has(`${s.name}.${o.name}`) || read.has(base);
+      })
+      .map((o) => `${s.name}.${o.name}`),
+  );
+}
+
+/** What a group made, if it was made lately and everything in it ended well. */
+export async function resultsOf(tx: Executor, key: string, now: Date): Promise<StoredReport[] | null> {
+  const [row] = await tx
+    .select()
+    .from(results)
+    .where(and(eq(results.key, key), gt(results.usedAt, ago(IDLE_HALF_MS, now)), gt(results.madeAt, ago(OLD_MS, now))));
+  return row ? row.reports.map((r) => ({ ...r, from: row.runId })) : null;
+}
+
+/** Keeps them for the next run. A log stays with the run it is of. */
+export async function keepResults(tx: Tx, key: string, runId: string, reports: StepReport[], now: Date): Promise<void> {
+  const row = { runId, reports: reports.map((r) => ({ ...r, log: undefined })), madeAt: now, usedAt: now };
+  // What is there may have expired; what is newer is at least as good.
+  await tx
+    .insert(results)
+    .values({ key, ...row })
+    .onConflictDoUpdate({ target: results.key, set: row });
+}
+
+function ago(ms: number, now: Date): Date {
+  return new Date(now.getTime() - ms);
 }
 
 function contentOf(run: Run, plan: Plan, ref: string, reports: StepReport[]): string | null {
   const [from, name] = ref.split('.');
   if (from === 'job') {
     const input = run.payload.inputs[name];
+    // Of a repository, what it contains; its bundle may differ from copy to copy.
+    if (input?.tree) return `tree:${input.tree}`;
     return input ? `file:${input.sha256}` : null;
   }
   const step = plan.steps.find((s) => s.name === from);
@@ -90,13 +154,15 @@ export async function growArchive(
   from: string | null,
   made: { sha256: string; bytes: number; has?: string[] },
   now: Date,
+  /** It is of use to other runs, and what was wanted is all in it. */
+  complete: boolean,
 ): Promise<void> {
   const has = made.has ?? [];
   if (!from) {
     await tx.delete(staleObjects).where(eq(staleObjects.key, archiveObject(key, made.sha256)));
     await tx
       .insert(archives)
-      .values({ key, sha256: made.sha256, bytes: BigInt(made.bytes), has, usedAt: now })
+      .values({ key, sha256: made.sha256, bytes: BigInt(made.bytes), has, usedAt: now, madeAt: now, complete })
       .onConflictDoNothing();
     return;
   }
@@ -112,6 +178,8 @@ export async function growArchive(
       bytes: BigInt(made.bytes),
       has: [...new Set([...row.has, ...has])].sort(),
       usedAt: now,
+      ...(made.sha256 === from ? {} : { madeAt: now }),
+      complete: row.complete || complete,
     })
     .where(and(eq(archives.key, key), eq(archives.sha256, from)));
 }
@@ -125,6 +193,10 @@ export function archiveObject(key: string, sha256: string): string {
 const KEEP_STALE_MS = 2 * 86_400_000;
 /** Not used for this long, an archive may go when space is short. */
 const IDLE_MS = 3_600_000;
+/** What only one submission could use, or is half done, goes when it isn't used for this long, */
+const IDLE_HALF_MS = 86_400_000;
+/** or hasn't got any further for this long. */
+const OLD_MS = 2 * 86_400_000;
 /** What all archives together may take. */
 export const ARCHIVES_MAX_BYTES = 100_000_000_000n;
 
@@ -148,6 +220,22 @@ export async function cleanArchives(
 ): Promise<number> {
   const { maxBytes = ARCHIVES_MAX_BYTES, now = new Date() } = options;
   await database.transaction(async (tx) => {
+    const tooOld = (t: typeof archives | typeof results) =>
+      or(lt(t.usedAt, ago(IDLE_HALF_MS, now)), lt(t.madeAt, ago(OLD_MS, now)));
+    const gone = await tx
+      .delete(archives)
+      .where(
+        and(
+          eq(archives.complete, false),
+          tooOld(archives),
+          // One that a job grows right now gets its turn after that.
+          sql`not exists (select 1 from ${jobs} busy where busy.archive_key = ${archives.key} and busy.status = 'leased')`,
+        ),
+      )
+      .returning();
+    for (const a of gone) await retire(tx, archiveObject(a.key, a.sha256), now);
+    // Their objects are below `work/`, which the store clears itself, later.
+    await tx.delete(results).where(tooOld(results));
     const all = await tx
       .select({ key: archives.key, sha256: archives.sha256, bytes: archives.bytes, usedAt: archives.usedAt })
       .from(archives)

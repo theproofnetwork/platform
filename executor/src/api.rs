@@ -38,7 +38,8 @@ fn kind_of(e: &ureq::Error) -> &'static str {
 
 /// The answer to a heartbeat.
 pub enum Beat {
-    PaidFor(Duration),
+    /// And how long the account could go on paying, as things are.
+    PaidFor(Duration, Option<Duration>),
     /// The lease isn't ours any more.
     Stop,
 }
@@ -47,6 +48,7 @@ pub enum Beat {
 #[serde(rename_all = "camelCase")]
 struct Paid {
     paid_for_ms: u64,
+    affordable_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -124,9 +126,13 @@ impl Api {
     pub fn heartbeat(&self, lease: &Lease) -> Result<Beat> {
         let mut res = self.on_job(lease, "heartbeat", serde_json::json!({}))?;
         match res.status().as_u16() {
-            200 => Ok(Beat::PaidFor(Duration::from_millis(
-                res.body_mut().read_json::<Paid>()?.paid_for_ms,
-            ))),
+            200 => {
+                let paid = res.body_mut().read_json::<Paid>()?;
+                Ok(Beat::PaidFor(
+                    Duration::from_millis(paid.paid_for_ms),
+                    paid.affordable_ms.map(Duration::from_millis),
+                ))
+            }
             401 | 409 => Ok(Beat::Stop),
             code => bail!("the heartbeat answered {code}"),
         }

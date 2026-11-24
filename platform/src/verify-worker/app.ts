@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { jobs, nodes, outbox, runs, type Job, type Run } from '@/db/verify-schema';
+import { jobs, nodes, outbox, runs, type Job, type Run, type StoredReport } from '@/db/verify-schema';
 import {
   FetchReport,
   ImageReport,
@@ -14,17 +14,17 @@ import {
   type ImageLease,
   type Lease,
   type Resources,
-  type StepReport,
   type Upload as UploadFile,
 } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
-import { archiveKey, archiveObject, archiveOf } from '@/server/compute/archive';
+import { archiveKey, archiveObject, archiveOf, kept } from '@/server/compute/archive';
 import { evidenceKey } from '@/server/compute/evidence';
 import { copiesOf, endImage, holdsImage, IMAGE_LEASE_MS, imageKey, leaseImage } from '@/server/compute/images';
 import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch } from '@/server/compute/fetches';
 import { snapshotKey } from '@/server/snapshots/key';
 import {
   failed,
+  affordableMs,
   heartbeat,
   lease,
   planOf,
@@ -43,7 +43,7 @@ import { presign, type StoreCredentials } from './presign';
  * happened; the verdict is decided here (`lib/contract/verdict.ts`).
  *
  *   POST /v1/lease                 204, or a Lease
- *   POST /v1/jobs/{id}/heartbeat   { paidForMs }, or 409: stop now
+ *   POST /v1/jobs/{id}/heartbeat   { paidForMs, affordableMs }, or 409: stop now
  *   POST /v1/jobs/{id}/uploads     where to put logs, and outputs other groups need
  *   POST /v1/jobs/{id}/uploaded    the parts of a large one are there
  *   POST /v1/jobs/{id}/report      the run ended
@@ -180,7 +180,7 @@ function sourceOf(
   ref: string,
   run: Run,
   entry: Plan,
-  reports: StepReport[],
+  reports: StoredReport[],
 ): { key: string; sha256: string; tree: boolean } | { value: z.core.util.JSONType } | null {
   const [from, name] = ref.split('.');
   if (from === 'job') {
@@ -203,7 +203,7 @@ function outputKey(
   step: PlannedStep,
   name: string,
   sha256: string,
-  reports: StepReport[],
+  reports: StoredReport[],
 ): string | null {
   if (step.fetch) return snapshotKey(sha256);
   if (step.outputs.some((o) => o.name === name && o.grows)) {
@@ -211,24 +211,11 @@ function outputKey(
     return key && archiveObject(key, sha256);
   }
   const ref = `${step.name}.${name}`;
+  // A result that was reused is stored where it was made.
+  const from = reports.find((r) => r.step === step.name)?.from ?? run.id;
   // Of a fan-out, the evidence is every item's.
   const stays = entry.evidence.includes(`${step.name.split('-')[0]}.${name}`);
-  return stays ? evidenceKey(run.id, ref, sha256) : `work/${run.id}/${ref}.${sha256}`;
-}
-
-/** The outputs of a group that must be stored: others read them, or they stay. */
-function kept(entry: Plan, group: string): string[] {
-  const own = entry.steps.filter((s) => s.group === group);
-  // A step that isn't planned item by item yet reads from all items.
-  const read = new Set(entry.steps.filter((s) => s.group !== group).flatMap((s) => s.inputs));
-  return own.flatMap((s) =>
-    s.outputs
-      .filter((o) => {
-        const base = `${s.name.split('-')[0]}.${o.name}`;
-        return o.grows || entry.evidence.includes(base) || read.has(`${s.name}.${o.name}`) || read.has(base);
-      })
-      .map((o) => `${s.name}.${o.name}`),
-  );
+  return stays ? evidenceKey(run.id, ref, sha256) : `work/${from}/${ref}.${sha256}`;
 }
 
 /** The node a token belongs to, if it may do this. */
@@ -396,7 +383,11 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   if (action === 'heartbeat') {
     const until = await heartbeat(deps.db, jobId, leaseNo.data, options);
     if (!until) throw new HttpError(409, 'lease_lost');
-    return json({ paidForMs: until.getTime() - now.getTime() });
+    // So that a step with an archive can save what it has in time.
+    return json({
+      paidForMs: until.getTime() - now.getTime(),
+      affordableMs: await affordableMs(deps.db, jobId, now),
+    });
   }
   if (action === 'failed') {
     if (!(await failed(deps.db, jobId, leaseNo.data, options))) throw new HttpError(409, 'lease_lost');
@@ -448,7 +439,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
 }
 
 /** The archives a run has made or used so far. */
-function archivedBytes(reports: StepReport[]): number {
+function archivedBytes(reports: StoredReport[]): number {
   return reports.reduce((sum, r) => sum + r.outputs.filter((o) => o.has).reduce((n, o) => n + o.bytes, 0), 0);
 }
 

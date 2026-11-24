@@ -9,6 +9,7 @@ and without limits. Try a verifier on the platform before you rely on it.
 Inputs are git bundles of one commit: git bundle create <file> main
 Fetches ask for nothing here: give what they would get with --source <url>@<commit>=<bundle>."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -29,6 +30,11 @@ def take_tree(source, to):
             path = Path(folder) / f
             if not path.is_symlink() and path.is_file() and not (here / f).exists():
                 shutil.copy(path, here / f, follow_symlinks=False)
+
+
+def digest(path):
+    """Of a file; of an archive, its name says what is in it."""
+    return path.name if path.is_dir() else hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def count(folder):
@@ -59,7 +65,7 @@ class Run:
                 shutil.copytree(grown, out / step["outputs"][0]["name"], dirs_exist_ok=True, symlinks=True)
         command = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", self.rootfs[step["image"]], "/",
                    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/in", "--bind", out, "/out"]
-        if grown is None:
+        if grown is None or item is None:
             inputs = {**inputs, "job.json": self.write(d / "job.json", self.params)}
         if item is not None:
             inputs = {**inputs, "item.json": self.write(d / "item.json", item)}
@@ -131,8 +137,9 @@ class Run:
                     made = step["outputs"][0]["name"]
                     needs = item["needs"] if item else []
                     below = [self.files[f"{step['name']}-{n}.{made}"].name for n in needs]
-                    key = json.dumps([step["image"], step["command"], item and item["key"], below], sort_keys=True)
-                    grown = self.cache / __import__("hashlib").sha256(key.encode()).hexdigest()
+                    about = item["key"] if item else [self.params, {n: digest(f) for n, f in inputs.items()}]
+                    key = json.dumps([step["image"], step["command"], about, below], sort_keys=True)
+                    grown = self.cache / hashlib.sha256(key.encode()).hexdigest()
                     if grown.exists() and item and item["wants"] and all((grown / w).is_file() for w in item["wants"]):
                         self.files[f"{name}.{made}"] = grown
                         continue

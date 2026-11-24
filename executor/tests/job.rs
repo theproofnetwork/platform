@@ -759,3 +759,129 @@ fn passes_access_at_the_worker_and_nowhere_else() {
     assert!(heads[0].contains("cf-access-client-id: id1") && heads[0].contains("cf-access-client-secret: secret1"));
     assert!(heads[1].starts_with("get") && !heads[1].contains("access"));
 }
+
+/// Ends as it is told, once it is told to save.
+struct Saver(Fake, End);
+
+impl Sandbox for Saver {
+    fn run(&self, run: &Run, stop: &dyn Fn() -> bool) -> Option<End> {
+        self.0.run(run, stop)
+    }
+    fn run_saving(&self, run: &Run, stop: &dyn Fn() -> bool, save: &dyn Fn() -> bool) -> Option<End> {
+        self.0.run(run, &|| stop() || save())?; // Fake has an end, so this only writes.
+        let started = Instant::now();
+        while !save() {
+            if stop() || started.elapsed() > Duration::from_secs(10) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Some(self.1.clone())
+    }
+}
+
+fn saver(end: End) -> Saver {
+    let fake = Fake {
+        write: Some(("export/new", "new")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    Saver(fake, end)
+}
+
+fn poor(affordable_ms: u64, uploads: usize) -> impl Fn(&str) -> (u16, String) {
+    move |p| {
+        if p.ends_with("/heartbeat") {
+            return (200, format!(r#"{{"paidForMs":2000,"affordableMs":{affordable_ms}}}"#));
+        }
+        normal_for(uploads)(p)
+    }
+}
+
+const BEAT: Duration = Duration::from_millis(100);
+
+#[test]
+fn keeps_what_a_step_saves_when_the_quota_is_nearly_used_up() {
+    let (url, calls) = worker(poor(60_000, 2));
+    run_with(&url, &saver(End::Exited { code: 75 }), 60_000, growing, BEAT).unwrap();
+    let report = reported(&calls);
+    assert_eq!(report["end"], serde_json::json!({ "kind": "limit", "limit": "quota" }));
+    assert_eq!(report["outputs"][0]["has"], serde_json::json!(["new"]));
+    assert_eq!(called(&calls, "/put"), 2);
+}
+
+#[test]
+fn a_step_that_was_told_to_save_and_fails_is_out_of_quota_and_saved_nothing() {
+    for code in [1, 143] {
+        let (url, calls) = worker(poor(60_000, 1));
+        run_with(&url, &saver(End::Exited { code }), 60_000, growing, BEAT).unwrap();
+        let report = reported(&calls);
+        assert_eq!(report["end"], serde_json::json!({ "kind": "limit", "limit": "quota" }));
+        assert_eq!(report["outputs"], serde_json::json!([]));
+    }
+}
+
+#[test]
+fn a_step_that_ends_well_though_it_was_told_to_save_did() {
+    let (url, calls) = worker(poor(60_000, 2));
+    run_with(&url, &saver(End::Exited { code: 0 }), 60_000, growing, BEAT).unwrap();
+    assert_eq!(
+        reported(&calls)["end"],
+        serde_json::json!({ "kind": "exited", "code": 0 })
+    );
+}
+
+#[test]
+fn tells_no_step_to_save_that_has_no_archive_or_enough_quota() {
+    for (affordable, change) in [(60_000, false), (3_000_000, true)] {
+        let sandbox = saver(End::Exited { code: 75 });
+        let only = |l: &mut Lease| if change { growing(l) } else { l.steps.truncate(1) };
+        // Ended here by losing the lease.
+        let lost = Instant::now();
+        let (url, calls) = worker(move |p| {
+            if p.ends_with("/heartbeat") && lost.elapsed() > Duration::from_secs(2) {
+                return (409, String::new());
+            }
+            poor(affordable, 2)(p)
+        });
+        run_with(&url, &sandbox, 60_000, only, BEAT).unwrap();
+        assert_eq!(called(&calls, "/report"), 0);
+    }
+}
+
+#[test]
+fn a_step_with_an_archive_and_no_item_reads_the_job_and_the_next_one_its_archive() {
+    let (url, _) = worker(normal_for(3));
+    let sandbox = Fake {
+        write: Some(("export/new", "new")),
+        ..fake(Some(End::Exited { code: 0 }))
+    };
+    let two = |l: &mut Lease| {
+        growing(l);
+        l.steps[0].item = None;
+        let mut next = l.steps[0].clone();
+        next.name = "next".into();
+        next.outputs.clear();
+        next.inputs = vec![executor::contract::StepInput {
+            from: "build.export".into(),
+            r#as: "build.export".into(),
+        }];
+        l.steps.push(next);
+    };
+    run(&url, &sandbox, 60_000, two).unwrap();
+    assert_eq!(*sandbox.ran.lock().unwrap(), ["build", "next"]);
+    let saw = sandbox.saw.lock().unwrap();
+    assert!(saw.contains(&("build.export".into(), "new".into())), "{saw:?}");
+    drop(saw);
+    // Not when it is only half of it.
+    let half = Fake {
+        write: Some(("export/new", "new")),
+        ..fake(Some(End::Exited { code: 75 }))
+    };
+    let (url, _) = worker(normal_for(2));
+    run(&url, &half, 60_000, two).unwrap();
+    assert_eq!(*half.ran.lock().unwrap(), ["build"]);
+    assert_eq!(
+        half.saw.lock().unwrap().iter().filter(|(n, _)| n == "job.json").count(),
+        1
+    );
+}

@@ -1,4 +1,4 @@
-import { upstream, type Step, type StepReport } from './index';
+import { AGAIN, upstream, type Step, type StepReport } from './index';
 import type { Plan, PlannedStep } from './expand';
 
 export type Verdict = { verdict: 'passed' | 'rejected' | 'couldnt_finish'; reason: string; message: string };
@@ -49,7 +49,10 @@ export function rejection(entry: Plan, reports: StepReport[]): Verdict | null {
     if (step.check && r && endedWell(r) && r.verdict?.status === 'reject') {
       return { verdict: 'rejected', reason: r.verdict.reason, message: r.verdict.message };
     }
-    if (step.rejectOnFailure && r?.end.kind === 'exited' && r.end.code >= 1 && r.end.code <= 125) {
+    const failed = r?.end.kind === 'exited' && r.end.code >= 1 && r.end.code <= 125;
+    // To go on later isn't to fail.
+    const again = r?.end.kind === 'exited' && r.end.code === AGAIN && step.outputs.some((o) => o.grows);
+    if (step.rejectOnFailure && failed && !again) {
       return { verdict: 'rejected', reason: step.rejectOnFailure, message: `Step "${step.name}" failed.` };
     }
   }

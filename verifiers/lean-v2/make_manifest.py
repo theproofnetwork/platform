@@ -33,8 +33,11 @@ def compiled(side):
              [out("items", 1, json=True), out("packages", 1, json=True)], untrusted=True),
         step("deps", ["/opt/px/dep.py"], [], [out("archive", 20000, grows=True)],
              forEach={"list": "plan.items", "max": 100, "sources": "src"}, untrusted=True),
-        step("build", ["/opt/px/root.py", side], [f"job.{side}", "ask.targets", "plan.packages", "deps.archive"],
-             [out("export", 2000)], untrusted=True, **fails),
+        step("compile", ["/opt/px/compile.py", side], [f"job.{side}", "plan.packages", "deps.archive"],
+             [out("archive", 10000, grows=True)], group="build", untrusted=True, **fails),
+        step("build", ["/opt/px/export.py", side],
+             [f"job.{side}", "ask.targets", "plan.packages", "deps.archive", "compile.archive"],
+             [out("export", 2000)], untrusted=True),
     ]
 
 

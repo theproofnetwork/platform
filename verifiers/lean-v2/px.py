@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -147,9 +148,86 @@ def run(command, **kw):
     return subprocess.run(command, env=lake_env(), stderr=subprocess.STDOUT if "stdout" not in kw else None, **kw).returncode
 
 
+def source(side, to):
+    """The package of a side, beside what is already in the directory. An archive has no links."""
+    unpack(IN / f"job.{side}", job()[side]["commit"], TMP / "source")
+    to.mkdir(exist_ok=True)
+    subprocess.run(["cp", "-rPn", f"{TMP}/source/.", str(to)], check=True)
+
+
+def deps():
+    """The option that tells Lake where the dependencies are."""
+    packages = json.loads((IN / "plan.packages").read_text())
+    overrides([({**p, "inherited": False}, IN / f"deps-{i}.archive" / p["subDir"]) for i, p in enumerate(packages)], TMP / "overrides.json")
+    return f"--packages={TMP}/overrides.json"
+
+
 def again():
     """Keep what is there, and go on in another run."""
     sys.exit(75)
+
+
+class Saving:
+    """Whether the platform said to stop, as the quota is nearly used up. What runs at that moment is killed."""
+    asked, child = False, None
+
+
+def _save(*_):
+    Saving.asked = True
+    if Saving.child:
+        try:
+            os.killpg(Saving.child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def clean(package):
+    """Lake's own, of this workspace only."""
+    subprocess.run(["rm", "-rf", str(package / ".lake" / "config")], check=True)
+
+
+def build(command, package, can_save=True):
+    """Lake, in a package whose directory is an archive. When it is told to stop, it saves what is there instead."""
+    if not can_save:
+        return run(command, cwd=package)
+    signal.signal(signal.SIGTERM, _save)
+    code = None
+    if not Saving.asked:
+        print("+", " ".join(command)[:500], flush=True)
+        with subprocess.Popen(command, env=lake_env(), stderr=subprocess.STDOUT, start_new_session=True, cwd=package) as p:
+            Saving.child = p
+            if Saving.asked:
+                _save()
+            code = p.wait()
+            Saving.child = None
+    if Saving.asked:
+        if code != 0:
+            drop_unfinished(package)
+        clean(package)
+        print("told to save what is there", flush=True)
+        again()
+    return code
+
+
+def drop_unfinished(package):
+    """What may have been killed while it was written. Lake writes a module's trace last, and files of an archive stay for good."""
+    for kind in ("lib", "ir"):
+        for path in (package / ".lake" / "build" / kind).rglob("*"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            stem = path.name.split(".")[0]
+            relative = path.parent.relative_to(package / ".lake" / "build" / kind)
+            relative = relative.relative_to("lean") if kind == "lib" and relative.parts[:1] == ("lean",) else relative
+            if not finished(package / ".lake" / "build" / "lib" / "lean" / relative / f"{stem}.trace"):
+                path.unlink()
+
+
+def finished(trace):
+    try:
+        json.loads(trace.read_text())
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def fault(message):

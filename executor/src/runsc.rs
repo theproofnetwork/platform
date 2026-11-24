@@ -124,7 +124,7 @@ impl Runsc {
         })
     }
 
-    fn try_run(&self, run: &Run, stop: &dyn Fn() -> bool) -> Result<Option<End>> {
+    fn try_run(&self, run: &Run, stop: &dyn Fn() -> bool, save: &dyn Fn() -> bool) -> Result<Option<End>> {
         let id = format!("pxstep-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let bundle = self.work.join(&id);
         fs::create_dir_all(&bundle)?;
@@ -181,6 +181,8 @@ impl Runsc {
         let mut next_look = Instant::now();
         let mut ended: Option<End> = None;
         let mut stopped = false;
+        let mut asked = false;
+        let mut next_ask = Instant::now();
         let status = loop {
             if let Some(status) = child.try_wait()? {
                 break status;
@@ -196,6 +198,11 @@ impl Runsc {
                     ended = Some(End::Limit { limit: Limit::Disk });
                 }
                 next_look = Instant::now() + Duration::from_millis(100) + started.elapsed() * 10;
+            }
+            if !asked && Instant::now() >= next_ask && save() {
+                // Tried again while the sandbox is still starting.
+                asked = self.terminate(&id);
+                next_ask = Instant::now() + Duration::from_secs(1);
             }
             if stopped || ended.is_some() {
                 self.kill(&id, &mut child);
@@ -218,6 +225,16 @@ impl Runsc {
             None if files::usage(&run.out, limit) > limit => End::Limit { limit: Limit::Disk },
             None => interpret(&facts, started, status.code(), status.signal()),
         }))
+    }
+
+    /// Lets a step know that it should end.
+    fn terminate(&self, id: &str) -> bool {
+        let mut c = self.command(false);
+        c.args(["kill", id, "TERM"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        c.status().is_ok_and(|s| s.success())
     }
 
     /// Ends everything of a step: the scope holds gVisor and all it started.
@@ -311,7 +328,11 @@ fn collect_log(child: &mut Child, path: &Path, max: u64) -> Result<Vec<thread::J
 
 impl Sandbox for Runsc {
     fn run(&self, run: &Run, stop: &dyn Fn() -> bool) -> Option<End> {
-        self.try_run(run, stop).unwrap_or_else(|e| {
+        self.run_saving(run, stop, &|| false)
+    }
+
+    fn run_saving(&self, run: &Run, stop: &dyn Fn() -> bool, save: &dyn Fn() -> bool) -> Option<End> {
+        self.try_run(run, stop, save).unwrap_or_else(|e| {
             Some(End::SandboxError {
                 message: format!("{e:#}").chars().take(500).collect(),
             })

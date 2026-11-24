@@ -133,6 +133,8 @@ pub enum Limit {
     Pids,
     Output,
     Time,
+    /// Asked to save what it had, as the account's quota was nearly used up.
+    Quota,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
