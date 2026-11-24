@@ -7,7 +7,7 @@ import type { Db, Executor } from '../ledger';
 import { snapshotKey } from '../snapshots/key';
 import { evidenceKey } from './evidence';
 import { reportsOf, startRun } from './queue';
-import { requireQuota } from './quota';
+import { requireQuota, reserveSlice } from './quota';
 
 /**
  * A verifier with the entry point `check_challenge` looks at a challenge once,
@@ -60,7 +60,10 @@ export async function requireChecked(
       resources: {},
     },
   };
-  await database.transaction((tx) => startRun(tx, run, now));
+  await database.transaction(async (tx) => {
+    await reserveSlice(tx, accountId, manifest, CHECK_CHALLENGE, now);
+    await startRun(tx, run, now);
+  });
   throw beingChecked();
 }
 

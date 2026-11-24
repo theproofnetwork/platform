@@ -31,10 +31,16 @@ export function refusedImage(image: string): string | null {
 }
 
 /** Asks for copies of images. A failed one is tried again. */
-export async function wantImages(tx: Executor, names: string[], now: Date = new Date()): Promise<void> {
+export async function wantImages(
+  tx: Executor,
+  names: string[],
+  now: Date = new Date(),
+  onlyNew = false,
+): Promise<void> {
   for (const name of names) {
     const digest = digestOf(name);
     await tx.insert(images).values({ digest, name, createdAt: now }).onConflictDoNothing();
+    if (onlyNew) continue;
     await tx
       .update(images)
       .set({ name, status: 'queued', failures: 0, error: null })
@@ -66,7 +72,7 @@ export async function copiesOf(database: Executor, names: string[]) {
 }
 
 export function imageKey(digest: string, sha256: string): string {
-  return `images/${digest}/${sha256}.tar.zst`;
+  return `images/${digest}/${sha256}.tar`;
 }
 
 export async function leaseImage(database: Db, now: Date = new Date()) {

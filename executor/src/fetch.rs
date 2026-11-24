@@ -206,7 +206,7 @@ impl Fetcher<'_> {
                 lease.keep_file.clone().unwrap_or_default(),
             ],
             inputs,
-            out: out.clone(),
+            out: held.path.clone(),
             log: dir.join(format!("log-{}", step.name)),
             max_log_bytes: 20_000,
             limits: Limits {

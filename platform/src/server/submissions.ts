@@ -1,9 +1,9 @@
-import { and, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
-import { SubmissionLocator } from '@/lib/locators';
+import { canonical, SubmissionLocator } from '@/lib/locators';
 import { ApiError } from './api/errors';
 import { requireQuota } from './compute/quota';
 import { runSubmission } from './compute/submission';
@@ -12,6 +12,7 @@ import * as events from './events';
 import type { Db } from './ledger';
 import { snapshot } from './snapshots';
 import { InvalidJobError, jobOf, parseJob } from './verification/job';
+import { afterVerdict } from './verification/outcome';
 
 /**
  * Submit a proof: a submission locator for a market's (challenge, verifier)
@@ -44,7 +45,7 @@ export async function createSubmission(
       parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
     );
   }
-  const { git } = parsed.data;
+  const git = canonical(parsed.data.git);
   const [pair] = await database
     .select({ challenge: challenges, verifier: verifiers })
     .from(challenges)
@@ -65,15 +66,23 @@ export async function createSubmission(
           eq(submissions.repoUrl, git.repoUrl),
           eq(submissions.commit, git.commit),
           eq(submissions.params, params),
-          ne(submissions.status, 'couldnt_finish'),
+          // A verdict is everybody's. What isn't decided yet is only its own account's: another
+          // account's run may end because that account can't pay for it.
+          or(
+            inArray(submissions.status, ['passed', 'rejected']),
+            and(eq(submissions.accountId, input.accountId), ne(submissions.status, 'couldnt_finish')),
+          ),
         ),
-      );
+      )
+      .orderBy(asc(submissions.createdAt))
+      .limit(1);
     return row;
   };
 
   // Reuse comes first: a stored verdict is an answer even once the market is closed.
   const existing = await live();
-  if (existing) return { submission: existing, created: false };
+  if (existing && existing.status !== 'snapshotting') return { submission: existing, created: false };
+  if (existing) return { submission: await finishSnapshot(existing, database), created: false };
   if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
   if (now.getTime() >= market.dueAt.getTime()) {
     throw new EngineError('market_closed', `market ${market.id} is past its due date`);
@@ -84,38 +93,111 @@ export async function createSubmission(
 
   if (pair.verifier.manifest) await requireQuota(input.accountId, pair.verifier.manifest, database);
 
-  const taken = await snapshot(git, undefined, input.accountId);
-  const row = { ...taken.snapshot, params };
+  // Stored before the copy, which takes a while: the due date may pass meanwhile, and the market must wait.
+  let submission: Submission;
   try {
-    if (!pair.verifier.manifest) parseJob(jobOf(row, pair.challenge, pair.verifier));
-  } catch (err) {
-    if (err instanceof InvalidJobError) throw new ApiError(422, 'invalid_job', err.message);
-    throw err;
-  }
-  try {
-    const submission = await database.transaction(async (tx) => {
-      const [made] = await tx
-        .insert(submissions)
-        .values({
-          challengeId: market.challengeId,
-          verifierId: market.verifierId,
-          accountId: input.accountId,
-          repoUrl: git.repoUrl,
-          commit: git.commit,
-          sha256: taken.snapshot.sha256,
-          bundleSha256: taken.snapshot.bundleSha256,
-          params,
-          createdAt: now,
-        })
-        .returning();
-      if (pair.verifier.manifest) await runSubmission(tx, made, pair.challenge, pair.verifier.manifest);
-      return made;
-    });
-    events.log('submission.created', { accountId: input.accountId, marketId: market.id });
-    return { submission, created: true };
+    [submission] = await database
+      .insert(submissions)
+      .values({
+        challengeId: market.challengeId,
+        verifierId: market.verifierId,
+        accountId: input.accountId,
+        repoUrl: git.repoUrl,
+        commit: git.commit,
+        sha256: '',
+        params,
+        status: 'snapshotting',
+        createdAt: now,
+      })
+      .returning();
   } catch (err) {
     const raced = isUniqueViolation(err) ? await live() : undefined;
     if (raced) return { submission: raced, created: false };
     throw err;
   }
+  try {
+    submission = await finishSnapshot(submission, database);
+  } catch (err) {
+    // Refused: it was never a submission.
+    await database
+      .delete(submissions)
+      .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')));
+    throw err;
+  }
+  events.log('submission.created', { accountId: input.accountId, marketId: market.id });
+  return { submission, created: true };
+}
+
+/**
+ * Copies a submission's repository and starts its run. While the copy isn't
+ * done, the submission is returned as it is, and `finishSnapshots` goes on.
+ */
+async function finishSnapshot(submission: Submission, database: Db, waitMs?: number): Promise<Submission> {
+  const ref = { repoUrl: submission.repoUrl, commit: submission.commit };
+  let taken;
+  try {
+    taken = await snapshot(ref, undefined, submission.accountId, waitMs);
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'snapshots_busy') return submission;
+    throw err;
+  }
+  const { sha256, bundleSha256 } = taken.snapshot;
+  return database.transaction(async (tx) => {
+    const [pair] = await tx
+      .select({ challenge: challenges, verifier: verifiers })
+      .from(challenges)
+      .innerJoin(verifiers, eq(verifiers.id, submission.verifierId))
+      .where(eq(challenges.id, submission.challengeId));
+    const { challenge, verifier } = pair;
+    if (!verifier.manifest) {
+      try {
+        parseJob(jobOf({ ...submission, sha256, bundleSha256 }, challenge, verifier));
+      } catch (err) {
+        if (err instanceof InvalidJobError) throw new ApiError(422, 'invalid_job', err.message);
+        throw err;
+      }
+    }
+    const [row] = await tx
+      .update(submissions)
+      .set({ sha256, bundleSha256, status: 'queued' })
+      .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
+      .returning();
+    // Someone else was faster.
+    if (!row) return (await tx.select().from(submissions).where(eq(submissions.id, submission.id)))[0];
+    if (verifier.manifest) await runSubmission(tx, row, challenge, verifier.manifest);
+    return row;
+  });
+}
+
+/** A copy that takes longer than this never comes. */
+const GIVE_UP_MS = 30 * 60_000;
+
+/** Goes on with submissions whose repositories are being copied. Every minute. Returns how many it ended or started. */
+export async function finishSnapshots(database: Db = getDb(), now: Date = new Date()): Promise<number> {
+  const waiting = await database
+    .select()
+    .from(submissions)
+    .where(eq(submissions.status, 'snapshotting'))
+    .orderBy(asc(submissions.createdAt))
+    .limit(20);
+  let count = 0;
+  for (const submission of waiting) {
+    let reason: string | null = null;
+    try {
+      if ((await finishSnapshot(submission, database, 0)).status !== 'snapshotting') count++;
+      else if (now.getTime() - submission.createdAt.getTime() > GIVE_UP_MS) reason = 'snapshot_failed';
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      reason = err.code;
+    }
+    if (!reason) continue;
+    const [row] = await database
+      .update(submissions)
+      .set({ status: 'couldnt_finish', reason, message: 'The submission could not be started.', decidedAt: now })
+      .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
+      .returning();
+    if (row) await afterVerdict(row, database);
+    count++;
+  }
+  return count;
 }

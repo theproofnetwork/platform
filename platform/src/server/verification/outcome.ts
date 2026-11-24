@@ -81,7 +81,7 @@ export async function settleDue(
     const [pending] = await database
       .select({ n: sql<number>`count(*)::int` })
       .from(submissions)
-      .where(and(counted, inArray(submissions.status, ['queued', 'verifying', 'stalled'])));
+      .where(and(counted, inArray(submissions.status, ['snapshotting', 'queued', 'verifying', 'stalled'])));
     if (pending.n > 0) continue;
     if (await resolve(market.id, 'no', null, database)) resolved.push(market.id);
   }

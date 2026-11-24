@@ -20,10 +20,10 @@ const MESSAGES = {
 export function queueSnapshotter(
   options: { waitMs?: number; everyMs?: number; db?: () => Db; sleep?: (ms: number) => Promise<void> } = {},
 ): Snapshotter {
-  const { waitMs = 90_000, everyMs = 3_000, db = getDb } = options;
+  const { waitMs: standard = 90_000, everyMs = 3_000, db = getDb } = options;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   return {
-    async take(ref, keepFile, accountId) {
+    async take(ref, keepFile, accountId, waitMs = standard) {
       for (let waited = 0; ; waited += everyMs) {
         const asked = await askForFetch(db(), ref, keepFile ?? '', accountId ?? null);
         if (asked.state === 'too_many') {

@@ -4,7 +4,7 @@ import { and, count, eq, gt, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
-import { ChallengeLocator, type VerifierLocator } from '@/lib/locators';
+import { canonical, ChallengeLocator, type VerifierLocator } from '@/lib/locators';
 import { checkValues, parametersOf, valueOf } from '@/lib/contract/parameters';
 import { slugify } from '@/lib/slug';
 import { modulePath } from '@/lib/statement';
@@ -67,7 +67,7 @@ export async function createChallenge(
       parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
     );
   }
-  const { git } = parsed.data;
+  const git = parsed.data.git && canonical(parsed.data.git);
   const [verifier] = await database.select().from(verifiers).where(eq(verifiers.id, input.verifierId));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
   const { source, fields } = parametersOf(verifier).challenge;
@@ -130,6 +130,10 @@ export async function createChallenge(
   }
 }
 
+/** A manifest is stored with each run. */
+const MAX_MANIFEST = 200_000;
+const MAX_IMAGES = 20;
+
 export interface CreateVerifierInput {
   name: string;
   description?: string | null;
@@ -143,10 +147,12 @@ export interface CreateVerifierInput {
 export async function createVerifier(input: CreateVerifierInput, database: Db = getDb()): Promise<Verifier> {
   const { git, folder, image } = input.locator;
   if (input.manifest) {
-    const refused = imagesOf(input.manifest).map(refusedImage).find(Boolean);
+    const images = imagesOf(input.manifest);
+    const refused = images.map(refusedImage).find(Boolean);
     if (refused) throw new ApiError(400, 'validation_error', refused);
-    // Idempotent, so a registration that fails below costs a copy at most.
-    await wantImages(database, imagesOf(input.manifest));
+    if (images.length > MAX_IMAGES || JSON.stringify(input.manifest).length > MAX_MANIFEST) {
+      throw new ApiError(400, 'validation_error', `at most ${MAX_IMAGES} images and ${MAX_MANIFEST} characters`);
+    }
   }
   try {
     const verifier = await withFreeSlug(input.slug ?? slugify(input.name, 'verifier'), !!input.slug, async (slug) => {
@@ -167,6 +173,7 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
         .returning();
       return row;
     });
+    if (input.manifest) await wantImages(database, imagesOf(input.manifest));
     events.log('verifier.created', { accountId: input.createdBy });
     return verifier;
   } catch (err) {
@@ -195,6 +202,8 @@ export async function requireReady(verifier: Verifier, database: Db = getDb()): 
   const { state, reason } = await verifierState(verifier, database);
   if (state === 'ready') return;
   if (state === 'preparing') {
+    // For those from before there were copies.
+    if (verifier.manifest) await wantImages(database, imagesOf(verifier.manifest), new Date(), true);
     throw new ApiError(503, 'verifier_not_ready', 'the verifier is being prepared; try again in a few minutes');
   }
   throw new ApiError(422, 'verifier_unusable', `this verifier takes no new markets: ${reason}`);

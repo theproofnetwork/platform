@@ -386,6 +386,8 @@ export const submissionStatus = pgEnum('submission_status', [
   'passed',
   'rejected',
   'couldnt_finish',
+  /** Its repository is being copied. It counts as submitted from the start. */
+  'snapshotting',
   /** Can't go on without operators (retries used up, the runner refused); they were alarmed. Not a verdict. */
   'stalled',
 ]);
@@ -450,9 +452,9 @@ export const submissions = pgTable(
       .on(t.createdAt, t.id)
       .where(sql`status in ('queued', 'verifying')`),
     index('submissions_account_id_idx').on(t.accountId),
-    // One live submission per locator and pair; a `couldnt_finish` one may be retried.
+    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. a `couldnt_finish` one may be retried.
     uniqueIndex('submissions_locator_key')
-      .on(t.challengeId, t.verifierId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
+      .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
       .where(sql`status <> 'couldnt_finish'`),
   ],
 );

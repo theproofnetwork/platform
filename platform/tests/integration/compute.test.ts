@@ -627,6 +627,30 @@ describe('groups', () => {
     await expectBooksBalance();
   });
 
+  it('doesn’t refund more failures because they come at once, nor more than so much of one', async () => {
+    const account = randomUUID();
+    await fund(account, 1_000_000n);
+    const many = [];
+    for (let i = 0; i < 12; i++) many.push(await add(account));
+    for (const [i] of many.entries()) await lease(db, `n${i % 9}`, { now: T0 });
+    const ended = await Promise.all(many.map((j) => failed(db, j.id, 1, { now: at(1000) })));
+    expect(ended).toEqual(many.map(() => true));
+    // All but the free ones paid for a second.
+    const paid = 1_000_000n - (await balance(account));
+    expect(paid).toBe(BigInt(12 - FREE_FAILURES_PER_DAY) * priceOf(1000, PRICE));
+
+    const long = randomUUID();
+    await fund(long, 1_000_000n);
+    const j = await add(long);
+    await lease(db, 'n', { now: T0 });
+    for (let m = 1; m <= 90; m++) await heartbeat(db, j.id, 1, { now: at(m * 60_000) });
+    await failed(db, j.id, 1, { now: at(90 * 60_000) });
+    // The rest of it, less what refilled meanwhile; each slice is rounded up.
+    const rest = priceOf(70 * 60_000, PRICE) - (1_000_000n - (await balance(long)));
+    expect(rest > -200n && rest < 2_200n).toBe(true);
+    await expectBooksBalance();
+  });
+
   it('gives a node only what fits it, and doesn’t wait for what doesn’t', async () => {
     await db
       .insert(nodes)

@@ -135,6 +135,9 @@ describe('orders and quotes', () => {
     expect((await order('a')).status).toBe(201);
     expect((await order('a')).body.replayed).toBe(true);
     expect((await order('b')).status).toBe(201);
+    const another = { ...body, sharesMicro: '2000000', idempotencyKey: 'a' };
+    const mixed = await api('POST', `/markets/${id}/orders`, { token, body: another });
+    expect([mixed.status, mixed.body.error.code]).toEqual([422, 'idempotency_conflict']);
     expect((await order('x'.repeat(201))).status).toBe(400);
     const withNul = { ...body, idempotencyKey: 'a\u0000' };
     expect((await api('POST', `/markets/${id}/orders`, { token, body: withNul })).status).toBe(400);

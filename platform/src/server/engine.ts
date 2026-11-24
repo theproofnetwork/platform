@@ -270,6 +270,12 @@ export async function quote(marketId: string, outcomeId: string, sharesMicro: bi
   return priceTrade(board, outcomeIndex(board, outcomeId, marketId), sharesMicro, marketId);
 }
 
+/** A key names one order: another order with it is a mistake, not a retry. */
+function sameOrder(fill: Fill, marketId: string, outcomeId: string, sharesMicro: bigint): Fill {
+  if (fill.marketId === marketId && fill.outcomeId === outcomeId && fill.sharesMicro === sharesMicro) return fill;
+  throw new EngineError('idempotency_conflict', 'this key was used for another order');
+}
+
 /** Trading stops at the due date; the market resolves once its submissions are verified. */
 function requireTradable(market: typeof markets.$inferSelect, now: Date): void {
   if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
@@ -310,7 +316,7 @@ export async function trade(
     // Two retries raced past the in-transaction check: the loser returns the winner's fill.
     if (idempotencyKey && isUniqueViolation(err)) {
       const replay = await findFillByIdempotencyKey(database, accountId, idempotencyKey);
-      if (replay) return replay;
+      if (replay) return sameOrder(replay, marketId, outcomeId, sharesMicro);
     }
     throw err;
   }
@@ -334,7 +340,7 @@ async function runTrade(
 
     if (idempotencyKey) {
       const replay = await findFillByIdempotencyKey(tx, accountId, idempotencyKey);
-      if (replay) return replay;
+      if (replay) return sameOrder(replay, marketId, outcomeId, sharesMicro);
     }
     requireTradable(market, new Date());
 
