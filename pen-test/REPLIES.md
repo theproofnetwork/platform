@@ -316,7 +316,7 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | RE2-2 registries on the node | **Fixed** |
 | RE-1, example lease | **Fixed:** the example has `images` |
 | `AGAIN` without a limit | **Fixed:** 100 times (no test) |
-| PF-04 blocked verifiers | **Open, a product decision:** what happens to markets on a blocked verifier |
+| PF-04 blocked verifiers | **Follow-up #16:** admins will be able to pause and void any market |
 | BQ-03, PF-07 | **Fixed** |
 | RL-1 service token in OpenTofu | **No:** it was never in the state; a plan after the change showed nothing to destroy, and it was applied |
 | RL-2, BQ-04, BR-3, BR-4, RP-05, RP-06 | **Accepted** for now: hand-managed access; a poisoned run is logged; `/out` has a hard wall; nodes are trusted with their uploads |

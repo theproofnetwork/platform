@@ -58,7 +58,7 @@ Our part is the runner and the Lean verifier; the platform team builds the web a
   - A submission is stored (`snapshotting`) before its repository is copied. Only `passed` and `rejected` are shared between accounts.
   - Verdicts reach the web app at once through a service binding (`Verdicts`). Compute nodes wait 5 minutes idle, fetch nodes 3.
   - Dev's verification Worker is behind Cloudflare Access (the app was made through the API and isn't in OpenTofu).
-  - Open: full Mathlib on AWS (`scripts/seed-archives.ts`, #14), markets of a blocked verifier (PF-04), comment height (frontend), production.
+  - Open: full Mathlib on AWS (`scripts/seed-archives.ts`, #14), pausing and voiding markets (#16), comment height (frontend), production.
 - **F-003 AWS adapter** (`runner/src/adapters/aws.rs`, `aws_sdk.rs`, `ssh.rs`): works live in `eu-north-1`.
   - The live test is `SMOKE_SMALL=1 cargo run --example aws_smoke`: boot, firewall phases, SSH, image pull, `prepare` and teardown, about 80 s, 1 cent, nothing left over.
   - The account is on AWS's free plan, so the machine is `m7i-flex.large` for now (`RUNNER_AWS_INSTANCE=free-plan`; `standard` is F-003's 4 vCPU, 16 GB machine). `/v1/limits` reports the machine in use.

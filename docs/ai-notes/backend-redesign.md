@@ -130,9 +130,9 @@ In code: the Workers with their bindings and cron (`platform/cloudflare.config.t
 | Resource groups with a minimum and a default | done; the user's choice isn't in the API yet |
 | Parallel steps | groups run in parallel; within a group one after another |
 | Evidence outputs | done (`evidence`), hashes in the evidence record |
-| Parameters per market (axioms) | open: needs a product decision |
+| Parameters per market (axioms) | dropped; a challenge has its verifier's own fields, axioms stay fixed |
 | Image mirroring, unpacking in a sandbox | done: fetch nodes copy images into R2, every node unpacks in gVisor |
-| A killed step saves what it finished | open; a build that runs out of quota starts again |
+| A killed step saves what it finished | partly: a dependency build saves every 20 minutes (`AGAIN`), and a later run continues from there. Work since the last save and the submission's own build are lost, and a run out of quota ends instead of waiting |
 
 **A challenge is checked before its first market:** `POST /markets` answers 503 `challenge_being_checked` until the verifier's `check_challenge` has passed, then 422 `challenge_invalid` or the market. The creator pays. The challenge's export is fixed from then on; it is an input of every submission's run.
 
@@ -140,5 +140,4 @@ In code: the Workers with their bindings and cron (`platform/cloudflare.config.t
 
 ## Open questions
 - Who pays for shared dependency builds. Today: whoever triggers one, in full. Yannick's idea: give it back as others use it, to the same balance, never more than it cost.
-- Axioms and other parameters per market.
 - Where mirrored images live.
