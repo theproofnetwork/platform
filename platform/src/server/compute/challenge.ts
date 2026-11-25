@@ -31,7 +31,7 @@ export async function requireChecked(
   now: Date = new Date(),
 ): Promise<void> {
   const manifest = verifier.manifest;
-  if (!manifest?.entrypoints[CHECK_CHALLENGE]) return;
+  if (!manifest.entrypoints[CHECK_CHALLENGE]) return;
   const checks = await checksOf(challenge.id, verifier.id, database);
   const last = checks[0] as Run | undefined;
   if (last?.status === 'running') throw beingChecked();

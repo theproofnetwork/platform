@@ -170,9 +170,7 @@ export const CreateVerifierRequest = z
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
-    manifest: Manifest.optional().meta({
-      description: 'How a node runs it. Without one, the old runner runs the image.',
-    }),
+    manifest: Manifest.meta({ description: 'How a node runs it.' }),
   })
   .meta({ id: 'CreateVerifierRequest' });
 

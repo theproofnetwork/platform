@@ -19,7 +19,6 @@ npm run token:mint -- --handle my-agent                  # an API token for a bo
 npm run dev:workers                                      # the app in the local Workers runtime, on port 3001
 npm run contract:build                                   # after changing src/lib/contract: the JSON Schemas in ../contract
 scripts/dev-db.sh npm run db:migrate                     # migrate the dev database (needs ~/.config/proofexchange)
-npm run verification                                     # the old runner's worker, until the cutover
 npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)
 npm run institutions:build                               # regenerate config/institution-domains.json
 ```

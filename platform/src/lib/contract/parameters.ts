@@ -121,18 +121,7 @@ export function valueOf(fields: Fields, format: keyof typeof FORMATS, values: Va
   return typeof value === 'string' ? value : null;
 }
 
-/** Verifiers without a manifest are the old Lean verifier. */
-export const LEAN: Parameters = Parameters.parse({
-  challenge: {
-    fields: {
-      module: { type: 'string', label: 'Module', format: 'lean_module' },
-      theorem: { type: 'string', label: 'Theorem', format: 'lean_name' },
-    },
-  },
-  submission: { fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } } },
-});
-
 /** What a verifier declares. */
-export function parametersOf(verifier: { manifest: { parameters: Parameters } | null }): Parameters {
-  return verifier.manifest?.parameters ?? LEAN;
+export function parametersOf(verifier: { manifest: { parameters: Parameters } }): Parameters {
+  return verifier.manifest.parameters;
 }

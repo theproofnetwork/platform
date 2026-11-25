@@ -10,7 +10,6 @@ npm-debug.log*
 # env files: never commit a filled one; the *.example files are checked in
 .env*
 !.env.example
-!.env.production.example
 
 *.tsbuildinfo
 next-env.d.ts

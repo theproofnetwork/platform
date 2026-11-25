@@ -1,6 +1,0 @@
-{
-  "$comment": "The Mathlib release this verifier contains prebuilt (F-004 \"Prebuilt Mathlib\"). It is the release tagged for the Lean version in toolchain.lock (Mathlib tags v4.34.0-rc2 -> 85e3a25e; its lean-toolchain is leanprover/lean4:v4.34.0-rc2, which verifier/build-mathlib.sh checks). The commit is fetched by id and verified, and every dependency comes from Mathlib's own lake-manifest.json at that commit, so this file fixes all of it. Challenges and submissions that use Mathlib must pin exactly these revisions (reason mathlib_mismatch otherwise).",
-  "version": "v4.34.0-rc2",
-  "url": "https://github.com/leanprover-community/mathlib4",
-  "commit": "85e3a25e006c35636f0e53b0e9296caca2685bc0"
-}

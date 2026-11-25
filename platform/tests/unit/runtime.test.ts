@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { generateValidator } from '../../scripts/validators';
 import { background, onWorkers, scoped } from '@/server/runtime';
 
 describe('scoped', () => {
@@ -53,17 +51,5 @@ describe('background', () => {
     await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(2));
     expect(ran).toHaveBeenCalledTimes(1);
     error.mockRestore();
-  });
-});
-
-describe('job.validate.js', () => {
-  it('is generated from the current job schema', () => {
-    expect(readFileSync('src/server/verification/job.validate.js', 'utf8')).toBe(generateValidator());
-  });
-
-  it('generates no code at runtime, which Workers forbids', () => {
-    expect(readFileSync('src/server/verification/job.validate.js', 'utf8')).not.toMatch(
-      /new Function|\beval\(|require\(/,
-    );
   });
 });
