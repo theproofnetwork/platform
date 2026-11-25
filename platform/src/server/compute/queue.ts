@@ -38,7 +38,7 @@ import { charge, lockWallet, priceOf, refilled, refund } from './wallet';
  * What ran is final (run once). Only failures on our side are repeated, and
  * only the job they happened in.
  *
- * Locks are taken in one order, so nothing deadlocks: run, job, wallet.
+ * Locks are taken in one order, so nothing deadlocks: run, its open jobs, wallet, results and archives.
  */
 
 /** A lease is paid this far ahead. Nodes renew every minute, so one missed heartbeat is harmless. */
@@ -204,6 +204,7 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
       for (const { id, runId } of waiting) {
         // Skips runs another node is leasing from right now.
         const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update', { skipLocked: true });
+        if (run) await lockOpenJobs(tx, run.id);
         const [job] = run
           ? await tx
               .select()
@@ -240,6 +241,8 @@ async function archiveFree(tx: Tx, job: Job): Promise<boolean> {
  */
 async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Promise<Leased | 'next'> {
   const earlier = await reportsOf(tx, run.id);
+  // Also when nothing is charged: ending the run may give something back.
+  await lockWallet(tx, job.accountId, now);
   const key = groupKey(run, planOf(run, earlier), job.group, earlier);
   const made = key ? await resultsOf(tx, key, now) : null;
   if (key && made) {
@@ -594,7 +597,18 @@ async function lockRunOf(tx: Tx, jobId: string): Promise<Run | null> {
   const [found] = await tx.select({ runId: jobs.runId }).from(jobs).where(eq(jobs.id, jobId));
   if (!found) return null;
   const [run] = await tx.select().from(runs).where(eq(runs.id, found.runId)).for('update');
+  await lockOpenJobs(tx, run.id);
   return run;
+}
+
+/** All of a run's open jobs, before any wallet: ending one may end the run and with it the others. */
+async function lockOpenJobs(tx: Tx, runId: string): Promise<void> {
+  await tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.runId, runId), inArray(jobs.status, ['queued', 'leased'])))
+    .orderBy(asc(jobs.id))
+    .for('update');
 }
 
 /** The job, locked, if this lease still holds it. */
@@ -667,12 +681,12 @@ async function retry(tx: Tx, run: Run, job: Job, now: Date): Promise<void> {
 
 /** Ends a run and whatever of it still waits or runs. */
 async function finish(tx: Tx, run: Run, result: RunResultRow, now: Date): Promise<void> {
+  await cancelRest(tx, run, now);
   if (result.outcome === 'ran' && result.verdict !== 'passed') {
     // If something in them was wrong, the next try shouldn't get it again.
     const from = (await reportsOf(tx, run.id)).flatMap((r) => r.from ?? []);
     await tx.delete(results).where(inArray(results.runId, [...new Set([run.id, ...from])]));
   }
-  await cancelRest(tx, run, now);
   await tx.update(runs).set({ status: 'done', result, endedAt: now }).where(eq(runs.id, run.id));
   await tx.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });
 }
