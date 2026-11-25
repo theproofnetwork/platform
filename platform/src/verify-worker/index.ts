@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from '@/db/schema';
@@ -37,6 +38,12 @@ interface Env {
   /** For nodes, when Cloudflare Access is in front of this Worker. */
   ACCESS_CLIENT_ID?: string;
   ACCESS_CLIENT_SECRET?: string;
+  /**
+   * An Uptime Kuma push URL, called after every scheduled run that reached the
+   * database: a heartbeat, so a Worker whose cron stopped or can't reach
+   * Postgres raises an alarm (it can't raise one itself). Off when unset.
+   */
+  HEARTBEAT_URL?: string;
   /** Machines at once. */
   MAX_COMPUTE_NODES?: string;
   MAX_FETCH_NODES?: string;
@@ -147,6 +154,17 @@ async function withDb<T>(env: Env, ctx: Context, work: (db: Db) => Promise<T>): 
   }
 }
 
+function heartbeat(env: Env, ctx: Context): void {
+  if (!env.HEARTBEAT_URL) return;
+  const beat = fetch(env.HEARTBEAT_URL, { signal: AbortSignal.timeout(10_000) }).then(
+    (res) => {
+      if (!res.ok) console.error(`heartbeat answered ${res.status}`);
+    },
+    (err) => console.error('heartbeat failed', err),
+  );
+  ctx.waitUntil(beat);
+}
+
 const worker = {
   async fetch(req: Request, env: Env, ctx: Context): Promise<Response> {
     // Tokens made with a guessable secret could be forged.
@@ -169,6 +187,9 @@ const worker = {
   /** Every minute: end leases that ran out, then see to the machines. */
   scheduled(_event: unknown, env: Env, ctx: Context): Promise<void> {
     return withDb(env, ctx, async (db) => {
+      // Not isolated: with Postgres unreachable the steps below fail one by one
+      // and are only logged; this throws instead, so no heartbeat goes out.
+      await db.execute(sql`select 1`);
       await isolated('expire', () => expire(db));
       await isolated('expire fetches', () => expireFetches(db));
       await isolated('expire images', () => expireImages(db));
@@ -180,7 +201,7 @@ const worker = {
         if (!res.ok && res.status !== 404) throw new Error(`deleting an archive answered ${res.status}`);
       };
       await isolated('clean archives', () => cleanArchives(db, remove));
-    });
+    }).then(() => heartbeat(env, ctx));
   },
 };
 

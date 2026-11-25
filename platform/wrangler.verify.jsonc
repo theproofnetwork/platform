@@ -1,6 +1,8 @@
 {
   // The verification Worker, dev. Its secrets: LEASE_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
-  // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the scaler's user, infra/aws), ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET (the nodes' service token).
+  // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the scaler's user, infra/aws), ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET (the nodes' service token),
+  // HEARTBEAT_URL (optional: the Uptime Kuma push URL of the monitor "proofexchange verification heartbeat (dev)"
+  // on ben-docker-1; a secret because whoever has it can report the Worker alive).
   "name": "proofexchange-verify-dev",
   "account_id": "2471e795cf2fe83986f684c4b94e6939",
   "main": "src/verify-worker/index.ts",
