@@ -287,7 +287,7 @@ it('a copy that isn’t what it should be is made again', async () => {
   expect(await imagesState(db, manifest)).toEqual({ state: 'ready' });
 });
 
-// His "a copy that isn’t what it should be is made again" calls `copyAgain` directly; this one goes through the
+// "a copy that isn’t what it should be is made again" calls `copyAgain` directly; this one goes through the
 // nodes' routes: a compute node reports each bad copy, and a fetch node makes it again.
 it('E8-1: an image whose copy was bad three times is taken from its registry from then on', async () => {
   await wantImages(db, [image('a'), image('b')], now);

@@ -188,7 +188,7 @@ describe('the queue as a snapshotter', () => {
     expect((await ask({}, '', account)).state).toBe('waiting');
   });
 
-  // His "says so when a day is used up, and the day ends however often one asks" asks again at the same time;
+  // "says so when a day is used up, and the day ends however often one asks" asks again at the same time;
   // this one asks again late in the day, which is when the old `created_at: now` moved the day.
   it('RP8-1: count a failed fetch’s busy time on its own day, also when it is asked for again', async () => {
     const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -322,7 +322,7 @@ describe('the order of fetches', () => {
     expect((await leaseFetch(db, now))?.repoUrl).toBe(repo('x').repoUrl);
   });
 
-  // His "has a run’s fetch wait a few minutes at most" has three waiting and a run fetch already old; this one
+  // "has a run’s fetch wait a few minutes at most" has three waiting and a run fetch already old; this one
   // has 25 waiting from five accounts and a node that keeps leasing, and checks when the run fetch comes.
   it('RP8-3: serves a run’s fetch once it is five minutes old, also behind many that somebody waits for', async () => {
     const start = now.getTime();

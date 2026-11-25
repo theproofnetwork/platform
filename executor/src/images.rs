@@ -221,7 +221,8 @@ impl Images<'_> {
         };
         let end = self.sandbox.run(&run, stop).context("out of time")?;
         let log = fs::read_to_string(&run.log).unwrap_or_default();
-        if let End::Exited { code: 1..=125 } = end {
+        // tar also ends so when it can't write, as on a full disk. That isn't the archive's fault.
+        if matches!(end, End::Exited { code: 1..=125 }) && UNREADABLE.iter().any(|said| log.contains(said)) {
             return Err(NoArchive(format!("unpacking ended with {end:?}: {log}")).into());
         }
         ensure!(end == (End::Exited { code: 0 }), "unpacking ended with {end:?}: {log}");
@@ -429,6 +430,15 @@ const UNPACK: &[&str] = &[
     "--exclude=dev/*",
     "--delay-directory-restore",
     "-C",
+];
+
+/// What tar says of an archive it can't read.
+const UNREADABLE: &[&str] = &[
+    "This does not look like a tar archive",
+    "Skipping to next header",
+    "Unexpected EOF in archive",
+    "Malformed extended header",
+    " where numeric ",
 ];
 
 enum Exported {

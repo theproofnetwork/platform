@@ -50,7 +50,7 @@ const twoGroups = manifestOf([
   }),
   stepOf('judge', 'h', ['build.export', 'job.challenge'], { check: true }),
 ]);
-const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'SK' };
+const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'the-secret-key' };
 let now: Date;
 let deps: Deps;
 let token: string;
@@ -126,7 +126,7 @@ describe('leasing', () => {
     expect(lease.resources).toEqual(FOUR);
     expect(at(lease.inputs['job.challenge']).url).toContain(`/b/snapshots/${'c'.repeat(64)}.bundle?`);
     expect(lease.params).toMatchObject({ submission: { params: { module: 'Solution' } } });
-    expect(JSON.stringify(lease)).not.toContain('SK');
+    expect(JSON.stringify(lease)).not.toContain('the-secret-key');
     expect((await db.select().from(nodes))[0].lastSeenAt).not.toBeNull();
   });
 
@@ -503,7 +503,7 @@ describe('a submission whose copy takes long', () => {
     expect(await settleDue(null, db)).toEqual([]);
   });
 
-  // His test "refuses a submission of an account whose day of fetching is used up, and ends one that waits"
+  // The test "refuses a submission of an account whose day of fetching is used up, and ends one that waits"
   // checks the submission; this one checks that its market resolves at its due date, not a day later.
   it('RP8-1: whose account has used up its own day of copies doesn’t hold the market past its due date', async () => {
     setSnapshotter(queueSnapshotter({ waitMs: 0, db: () => db }));
@@ -613,7 +613,7 @@ describe('quota', () => {
     expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0].status).toBe('queued');
   });
 
-  // His "has a submission that was copied meanwhile wait for room" and "doesn’t have it wait forever" cover a place
+  // "has a submission that was copied meanwhile wait for room" and "doesn’t have it wait forever" cover a place
   // that something else took. This one checks that the place taken when it is stored holds while the copy waits.
   it('E8-3: a submission whose copy waits keeps its place among its account’s ten runs', async () => {
     setSnapshotter({
@@ -633,7 +633,7 @@ describe('quota', () => {
     expect(alarms.raised).toEqual([]);
   });
 
-  // His "starts what is copied however many of other accounts wait" has others whose copy isn’t there; here the
+  // "starts what is copied however many of other accounts wait" has others whose copy isn’t there; here the
   // others’ copies are there too, but their accounts have no room, and there are more of them than one call takes.
   it('E11A-1: starts what is copied however many copied ones of accounts without room wait', async () => {
     setSnapshotter(fakeSnapshotter());
