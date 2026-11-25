@@ -43,6 +43,12 @@ async function handle(kind: string, run: Run | null, database: Db, alarms: Alarm
   if (kind === 'spend.half') {
     await alarms.raise({ kind: 'half_of_cap_spent', message: 'Half of this month’s cloud budget is spent.' });
   }
+  if (kind === 'image.bad') {
+    await alarms.raise({
+      kind: 'bad_image_copy',
+      message: 'A copy of an image was not the image. A fetch node may be lying.',
+    });
+  }
   if (!run) return;
   const id = submissionOf(run.subject);
   if (!id) return;

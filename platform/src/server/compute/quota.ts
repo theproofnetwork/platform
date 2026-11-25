@@ -9,12 +9,13 @@ import { available, lockWallet, priceOf } from './wallet';
 /** Runs an account may have waiting or running. */
 export const OPEN_RUNS = 10;
 
-async function requireRoom(accountId: string, database: Executor): Promise<void> {
+/** Refuses a run beyond the limit. `soon`: those that are about to start. */
+export async function requireRoom(accountId: string, database: Executor, soon = 0): Promise<void> {
   const [open] = await database
     .select({ n: count() })
     .from(runs)
     .where(and(eq(runs.accountId, accountId), eq(runs.status, 'running')));
-  if (open.n >= OPEN_RUNS) {
+  if (open.n + soon >= OPEN_RUNS) {
     throw new ApiError(429, 'too_many_runs', `at most ${OPEN_RUNS} of your submissions can wait or run at once`);
   }
 }

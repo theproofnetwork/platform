@@ -4,8 +4,8 @@ import { and, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { archives, fetches, jobs, results, runs, staleObjects, steps, wallets } from '@/db/verify-schema';
 import { FetchLease, Lease, Manifest, type StepReport } from '@/lib/contract';
-import { archiveObject, cleanArchives } from '@/server/compute/archive';
-import { expire, settleFetches, startRun } from '@/server/compute/queue';
+import { archiveKey, archiveObject, cleanArchives } from '@/server/compute/archive';
+import { expire, planOf, settleFetches, startRun } from '@/server/compute/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
 import { closePool, db, resetDatabase } from './helpers';
 
@@ -332,6 +332,16 @@ describe('an archive', () => {
     expect(await result(run.id)).toBeNull();
   });
 
+  it('may store only so much half way', async () => {
+    const run = await upToArchives([{ source: 0, wants: ['m', 'n', 'o'] }]);
+    const half = { kind: 'exited', code: 75 } as const;
+    await tell((await lease())!, { end: half, outputs: [out('lib', '7', { has: ['m'], bytes: 900 })] });
+    expect((await db.select().from(jobs).where(eq(jobs.group, 'c-0')))[0].halfBytes).toBe(900n);
+    await db.update(jobs).set({ halfBytes: 60_000_000_000n }).where(eq(jobs.group, 'c-0'));
+    await tell((await lease())!, { end: half, outputs: [out('lib', '8', { has: ['m', 'n'], bytes: 900 })] });
+    expect(await result(run.id)).toMatchObject({ verdict: 'couldnt_finish' });
+  });
+
   it('lets others go first each time it stops half way', async () => {
     await upToArchives([{ source: 0, wants: ['m', 'n'] }], [{ source: 1 }]);
     const half = (await lease())!;
@@ -532,6 +542,17 @@ describe('an archive without a fan-out', () => {
     expect(await keyOf((await start({ a: 1 }, { tree: sha('4'), sha256: sha('9') })).id)).toBe(one);
     expect(await keyOf((await start({ a: 2 }, { tree: sha('4') })).id)).not.toBe(one);
     expect(await keyOf((await start({ a: 1 }, { tree: sha('5') })).id)).not.toBe(one);
+  });
+
+  it('belongs to the size of the disk, if that isn’t the standard', async () => {
+    const run = await start({ a: 1 }, {});
+    const large = {
+      ...run,
+      payload: { ...run.payload, resources: { ...run.payload.resources, a: { ...small, diskMb: 17 } } },
+    };
+    const key = (r: typeof run) => archiveKey(r, planOf(r, []), planOf(r, []).steps[0], []);
+    expect(key(run)).toBe(await keyOf(run.id));
+    expect(key(large)).not.toBe(key(run));
   });
 
   it('is kept when its step stops half way, and that doesn’t reject', async () => {

@@ -1,11 +1,12 @@
-import { and, asc, count, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
+import { fetches, runs } from '@/db/verify-schema';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
 import { canonical, SubmissionLocator } from '@/lib/locators';
 import { ApiError } from './api/errors';
-import { requireQuota } from './compute/quota';
+import { OPEN_RUNS, requireQuota, requireRoom } from './compute/quota';
 import { runSubmission } from './compute/submission';
 import { wakeMachines } from './compute/wake';
 import { EngineError } from './errors';
@@ -108,10 +109,12 @@ export async function createSubmission(
       if (open.n >= SNAPSHOTTING) {
         throw new ApiError(
           429,
-          'snapshots_busy',
+          'too_many_snapshots',
           'you have too many repositories being copied; wait for one to finish',
         );
       }
+      // Its run needs a place once the copy is there, so it takes one now.
+      if (pair.verifier.manifest) await requireRoom(accountId, tx, open.n);
       const [row] = await tx
         .insert(submissions)
         .values({
@@ -204,45 +207,67 @@ export async function finishSnapshots(
   now: Date = new Date(),
   alarms?: Alarms,
 ): Promise<number> {
-  const waiting = await database
+  const waiting = eq(submissions.status, 'snapshotting');
+  // A fetch that ended, whatever it is: nothing is left to wait for.
+  const copied = sql`exists (select 1 from ${fetches} f where f.repo_url = ${submissions.repoUrl} and f.commit = ${submissions.commit} and f.keep_file = '' and f.status in ('done', 'failed'))`;
+  const room = sql`(select count(*) from ${runs} r where r.account_id = ${submissions.accountId} and r.status = 'running') < ${OPEN_RUNS}`;
+  // Each account's oldest first, so nobody's many hold up others.
+  const turn = sql`row_number() over (partition by ${submissions.accountId} order by ${submissions.createdAt})`;
+  const ready = await database
     .select()
     .from(submissions)
-    .where(eq(submissions.status, 'snapshotting'))
-    // Each account's oldest first, so nobody's many hold up others.
-    .orderBy(
-      sql`row_number() over (partition by ${submissions.accountId} order by ${submissions.createdAt})`,
-      asc(submissions.createdAt),
-    )
+    .where(and(waiting, copied, room))
+    .orderBy(turn, asc(submissions.createdAt))
+    .limit(50);
+  // Of the others, some at a time: those that can't go on must not hold up the rest.
+  const rest = await database
+    .select()
+    .from(submissions)
+    .where(and(waiting, sql`not ${copied}`))
+    .orderBy(sql`random()`)
     .limit(20);
   let done = 0;
-  for (const submission of waiting) {
-    let reason: string | null = null;
+  for (const submission of [...ready, ...rest]) {
     try {
       if ((await finishSnapshot(submission, database, 0)).status !== 'snapshotting') done++;
-      else if (now.getTime() - submission.createdAt.getTime() > GIVE_UP_MS) {
-        const [row] = await database
-          .update(submissions)
-          .set({ status: 'stalled', stalledReason: 'retries_exhausted' })
-          .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
-          .returning();
-        const message = 'its repository was not copied within a day';
-        if (row) await alarms?.raise({ kind: 'retries_exhausted', submissionId: row.id, message });
-        done++;
-      }
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       // It was made in time. It starts when others of its account are over.
       if (err.code === 'too_many_runs') continue;
-      reason = err.code;
+      if (await endUnstarted(submission, err.code, now, database)) done++;
     }
-    if (!reason) continue;
+  }
+  const overdue = await database
+    .select({ submission: submissions, copied: sql<boolean>`${copied}` })
+    .from(submissions)
+    .where(and(waiting, lt(submissions.createdAt, new Date(now.getTime() - GIVE_UP_MS))))
+    .orderBy(asc(submissions.createdAt))
+    .limit(20);
+  for (const { submission, copied: there } of overdue) {
+    // Its account has had no room for it all day.
+    if (there) {
+      if (await endUnstarted(submission, 'too_many_runs', now, database)) done++;
+      continue;
+    }
     const [row] = await database
       .update(submissions)
-      .set({ status: 'couldnt_finish', reason, message: 'The submission could not be started.', decidedAt: now })
-      .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
+      .set({ status: 'stalled', stalledReason: 'retries_exhausted' })
+      .where(and(eq(submissions.id, submission.id), waiting))
       .returning();
-    if (row) await afterVerdict(row, database);
+    if (!row) continue;
+    const message = 'its repository was not copied within a day';
+    await alarms?.raise({ kind: 'retries_exhausted', submissionId: row.id, message });
     done++;
   }
   return done;
+}
+
+async function endUnstarted(submission: Submission, reason: string, now: Date, database: Db): Promise<boolean> {
+  const [row] = await database
+    .update(submissions)
+    .set({ status: 'couldnt_finish', reason, message: 'The submission could not be started.', decidedAt: now })
+    .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
+    .returning();
+  if (row) await afterVerdict(row, database);
+  return row !== undefined;
 }

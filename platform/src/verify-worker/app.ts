@@ -26,6 +26,7 @@ import {
   failed,
   affordableMs,
   heartbeat,
+  MAX_RUN_ARCHIVE_BYTES,
   lease,
   planOf,
   report,
@@ -72,8 +73,6 @@ export interface Deps {
   send?: typeof fetch;
 }
 
-/** More than any honest run needs, even with all of Mathlib. */
-const MAX_RUN_ARCHIVE_BYTES = 60_000_000_000;
 const MAX_BODY_BYTES = 4_000_000;
 /** Long enough for any input, short enough to be useless later. */
 const URL_SECONDS = 900;

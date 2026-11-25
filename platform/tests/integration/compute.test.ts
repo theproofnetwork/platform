@@ -755,6 +755,24 @@ describe('groups', () => {
     }
   });
 
+  it('leases something else instead of waiting for a run that is busy', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    const first = (await lease(db, 'n0', { now: at(2000) }))!;
+    const { run: other } = await begin();
+    const holder = await getPool().connect();
+    try {
+      await holder.query('begin');
+      await holder.query('select id from verify.jobs where id = $1 for update', [first.id]);
+      const next = await lease(db, 'n1', { now: at(2000) });
+      expect(next?.runId).toBe(other.id);
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+    }
+    expect((await lease(db, 'n2', { now: at(2000) }))?.runId).toBe(run.id);
+  });
+
   it('never deadlocks when groups end, beat and expire at the same time', async () => {
     for (let round = 0; round < 5; round++) {
       const { run } = await begin();

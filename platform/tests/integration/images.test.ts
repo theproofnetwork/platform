@@ -2,9 +2,9 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { verifiers } from '@/db/schema';
-import { images } from '@/db/verify-schema';
+import { images, outbox } from '@/db/verify-schema';
 import { ImageLease, Lease, Manifest } from '@/lib/contract';
-import { expireImages, imagesState, refusedImage, wantImages } from '@/server/compute/images';
+import { copyAgain, expireImages, imagesState, refusedImage, wantImages } from '@/server/compute/images';
 import { startRun } from '@/server/compute/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
 import { api, personWithToken } from './api-client';
@@ -272,6 +272,17 @@ it('a copy that isn’t what it should be is made again', async () => {
   expect((await status()).status).toBe('done');
   await tell({ digest: sha('a'), sha256: bad });
   expect(await status()).toMatchObject({ status: 'queued', sha256: null });
+  expect(await db.select().from(outbox)).toMatchObject([{ kind: 'image.bad' }]);
   // Until it is there, nodes take the image from its registry.
   expect(Object.keys(Lease.parse(await (await post('/v1/lease', compute)).json()).images)).toEqual([sha('b')]);
+  // After a few, for good.
+  for (let i = 0; i < 2; i++) {
+    await db
+      .update(images)
+      .set({ status: 'done', sha256: bad })
+      .where(eq(images.digest, sha('a')));
+    await db.transaction((tx) => copyAgain(tx, sha('a'), bad, now));
+  }
+  expect(await status()).toMatchObject({ status: 'done', sha256: null, bad: 3 });
+  expect(await imagesState(db, manifest)).toEqual({ state: 'ready' });
 });

@@ -40,6 +40,7 @@ export const API_ERROR_CODES = [
   'snapshot_failed',
   'snapshots_unavailable',
   'snapshots_busy',
+  'too_many_snapshots',
   'challenge_being_checked',
   'verifier_not_ready',
   'verifier_unusable',

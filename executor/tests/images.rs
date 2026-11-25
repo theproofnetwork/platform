@@ -288,6 +288,31 @@ fn copies_an_image_and_trusts_only_its_digest() {
     assert_eq!(fs::read_to_string(root.join("bin/sh")).unwrap(), "shell");
     fs::remove_dir_all(&root).unwrap();
 
+    // What this node gets wrong says nothing about the copy.
+    for broken in ["exit 1", "echo no space left on device >&2; exit 1"] {
+        let failed = s.images(broken).rootfs(&image, Some((&copy, &api)), GO).unwrap_err();
+        assert!(failed.downcast_ref::<BadCopy>().is_none(), "{failed:#}");
+    }
+    let small = executor::images::Images {
+        max_bytes: 10,
+        ..s.images(&only_local)
+    };
+    let failed = small.rootfs(&image, Some((&copy, &api)), GO).unwrap_err();
+    assert!(failed.downcast_ref::<BadCopy>().is_none(), "{failed:#}");
+
+    // Garbage under the hash that was reported.
+    let good = std::mem::replace(&mut *kept.lock().unwrap(), b"garbage".repeat(1000));
+    let garbage = Copy {
+        url: copy.url.clone(),
+        sha256: sha256_hex(&b"garbage".repeat(1000)),
+    };
+    let bad = s
+        .images(&only_local)
+        .rootfs(&image, Some((&garbage, &api)), GO)
+        .unwrap_err();
+    assert!(bad.downcast_ref::<BadCopy>().is_some(), "{bad:#}");
+    *kept.lock().unwrap() = good;
+
     // A copy of another image, though its hash is the one that was reported.
     let (wrong, stored) = copy_of(&other);
     let bad = s

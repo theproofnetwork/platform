@@ -44,6 +44,18 @@ impl std::fmt::Display for BadCopy {
 
 impl std::error::Error for BadCopy {}
 
+/// Not something tar can read.
+#[derive(Debug)]
+struct NoArchive(String);
+
+impl std::fmt::Display for NoArchive {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoArchive {}
+
 /// The digest of `name@sha256:…`. Tags are refused.
 pub fn digest_of(image: &str) -> Result<&str> {
     let Some((name, digest)) = image.split_once("@sha256:") else {
@@ -99,9 +111,14 @@ impl Images<'_> {
                 let packed = work.join("copy.tar");
                 api.download(&copy.url, &copy.sha256, &packed, stop)?;
                 let exported = self.export_copy(image, &packed, tools, work, &tar, stop);
-                if !stop() && !matches!(exported, Ok(Exported::Done)) {
-                    // The download was what the copy's hash says, so the copy itself is bad.
-                    let why = exported.err().map_or(String::new(), |e| format!("{e:#}"));
+                // The download was what the copy's hash says. So if it isn't an archive, or not of this
+                // image, the copy itself is bad. Any other error is this node's.
+                let why = match &exported {
+                    Ok(Exported::NotFound | Exported::Mismatch) => Some("it isn't this image".into()),
+                    Err(e) => e.downcast_ref::<NoArchive>().map(|n| n.0.clone()),
+                    Ok(_) => None,
+                };
+                if let Some(why) = why.filter(|_| !stop()) {
                     return Err(BadCopy {
                         digest: digest_of(image)?.into(),
                         sha256: copy.sha256.clone(),
@@ -204,6 +221,9 @@ impl Images<'_> {
         };
         let end = self.sandbox.run(&run, stop).context("out of time")?;
         let log = fs::read_to_string(&run.log).unwrap_or_default();
+        if let End::Exited { code: 1..=125 } = end {
+            return Err(NoArchive(format!("unpacking ended with {end:?}: {log}")).into());
+        }
         ensure!(end == (End::Exited { code: 0 }), "unpacking ended with {end:?}: {log}");
         fs::set_permissions(out.join("root"), Permissions::from_mode(0o755))?;
         fs::rename(out.join("root"), root)?;
@@ -258,6 +278,12 @@ impl Images<'_> {
         }
         let said = fs::read_to_string(&errors).unwrap_or_default();
         eprintln!("crane: {}", said.chars().take(500).collect::<String>());
+        if ["checksum", "does not match", "mismatch"]
+            .iter()
+            .any(|m| said.contains(m))
+        {
+            return Ok(Exported::Mismatch);
+        }
         let gone = ["MANIFEST_UNKNOWN", "NAME_UNKNOWN", "DENIED", "UNAUTHORIZED", "404"];
         ensure!(
             gone.iter().any(|g| said.contains(g)),
@@ -382,6 +408,7 @@ impl Images<'_> {
                 *left -= fs::metadata(file)?.len();
                 Got::Done
             }
+            Exported::Mismatch => bail!("a blob isn't what its digest says"),
             Exported::NotFound => Got::Not(ImageReport::refused("image_not_found")),
             Exported::TooLarge => Got::Not(ImageReport::refused("image_too_large")),
         })
@@ -407,6 +434,8 @@ const UNPACK: &[&str] = &[
 enum Exported {
     Done,
     NotFound,
+    /// Not what its digest says.
+    Mismatch,
     TooLarge,
 }
 

@@ -1,5 +1,5 @@
 import { and, asc, count, eq, gt, inArray, lte } from 'drizzle-orm';
-import { images } from '@/db/verify-schema';
+import { images, outbox } from '@/db/verify-schema';
 import type { ImageReport, Manifest } from '@/lib/contract';
 import type { Db, Executor } from '../ledger';
 
@@ -150,13 +150,23 @@ export async function expireImages(database: Db, now: Date = new Date()): Promis
   });
 }
 
-/** A node found that a copy isn't what the image's digest says. It is made again. That isn't a failure of the image. */
-export async function copyAgain(tx: Executor, digest: string, sha256: string): Promise<void> {
+/** So many bad copies of an image, and nodes take it from its registry. */
+const MAX_BAD = 3;
+
+/**
+ * A node found that a copy isn't what the image's digest says. It is made
+ * again, a few times. That isn't a failure of the image, and operators are told.
+ */
+export async function copyAgain(tx: Executor, digest: string, sha256: string, now: Date): Promise<void> {
   const bad = and(eq(images.digest, digest), eq(images.sha256, sha256), eq(images.status, 'done'));
   const [row] = await tx.select().from(images).where(bad).for('update');
   if (!row) return;
+  await tx.insert(outbox).values({ kind: 'image.bad', createdAt: now });
   console.error(JSON.stringify({ level: 'error', msg: 'a copy of an image is bad', image: row.name, sha256 }));
-  await tx.update(images).set({ status: 'queued', sha256: null }).where(eq(images.digest, digest));
+  await tx
+    .update(images)
+    .set({ status: row.bad + 1 < MAX_BAD ? 'queued' : 'done', sha256: null, bad: row.bad + 1 })
+    .where(eq(images.digest, digest));
 }
 
 function again(failures: number, now: Date) {
