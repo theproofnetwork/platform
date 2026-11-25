@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, inArray, isNotNull, like, ne, or } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { challengeLinks, challenges, commentLinks, comments, markets, orders } from '@/db/schema';
-import { linkedPages } from '@/lib/market-links';
+import { linkedPages, type LinkedPages } from '@/lib/market-links';
 import { UUID } from '@/lib/paths';
 import type { Db, Executor } from './ledger';
 import { siteOrigin } from './site';
@@ -20,17 +20,22 @@ import { siteOrigin } from './site';
  * author's account through the foreign key, and inserting its links would then
  * lock the linked markets after it: a trade by the author on a linked market
  * would deadlock with that. So {@link lockLinkedMarkets} runs first, before the
- * transaction touches any account.
+ * transaction touches any account. The text is parsed before the transaction
+ * (`linkedPages`), so no lock waits on that.
  */
 
 /**
- * The existing markets `text` links to, by slug or by id as their pages are,
- * or through a link to a comment or a trade on one, except those on `ownChallengeId`,
- * locked `FOR KEY SHARE` in id order: what the links' foreign keys take
- * anyway, taken before any account row.
+ * The existing markets a text links to (`pages`, from `linkedPages`), by slug or
+ * by id as their pages are, or through a link to a comment or a trade on one,
+ * except those on `ownChallengeId`, locked `FOR KEY SHARE` in id order: what the
+ * links' foreign keys take anyway, taken before any account row.
  */
-export async function lockLinkedMarkets(text: string, ownChallengeId: string | null, tx: Executor): Promise<string[]> {
-  const { markets: refs, comments: commentIds, trades: tradeIds } = linkedPages(text, siteOrigin());
+export async function lockLinkedMarkets(
+  pages: LinkedPages,
+  ownChallengeId: string | null,
+  tx: Executor,
+): Promise<string[]> {
+  const { markets: refs, comments: commentIds, trades: tradeIds } = pages;
   if (refs.length + commentIds.length + tradeIds.length === 0) return [];
   const ids = refs.filter((ref) => UUID.test(ref));
   const named = or(
@@ -104,7 +109,7 @@ export async function recordExistingLinks(database: Db = getDb()): Promise<numbe
       .limit(BATCH);
     for (const c of page) {
       const found = await database.transaction(async (tx) => {
-        const ids = await lockLinkedMarkets(c.description ?? '', c.id, tx);
+        const ids = await lockLinkedMarkets(linkedPages(c.description ?? '', origin), c.id, tx);
         await insertChallengeLinks(c.id, ids, tx);
         return ids.length;
       });
@@ -125,7 +130,7 @@ export async function recordExistingLinks(database: Db = getDb()): Promise<numbe
       .limit(BATCH);
     for (const c of page) {
       const found = await database.transaction(async (tx) => {
-        const ids = await lockLinkedMarkets(c.body, c.challengeId, tx);
+        const ids = await lockLinkedMarkets(linkedPages(c.body, origin), c.challengeId, tx);
         await insertCommentLinks(c.id, ids, tx);
         return ids.length;
       });

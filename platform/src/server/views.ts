@@ -1,4 +1,20 @@
-import { and, asc, desc, eq, exists, gt, inArray, lt, lte, not, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  getTableColumns,
+  gt,
+  inArray,
+  lt,
+  lte,
+  not,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   accounts,
@@ -32,8 +48,8 @@ import {
   type MarketSort,
   type SearchNode,
 } from '@/lib/query';
-import { activitySum } from './activity';
 import type { Db } from './ledger';
+import { recentParticipantsJoin } from './participants';
 import { siteUrl } from './site';
 import { jobOf } from './verification/job';
 
@@ -86,16 +102,28 @@ function snapshotOf(r: { commit: string; sha256: string; bundleSha256: string | 
   return r.bundleSha256 ? { commit: r.commit, sha256: r.sha256, bundleSha256: r.bundleSha256 } : null;
 }
 
-export function presentChallenge(c: Challenge) {
+/**
+ * How much of its challenge's text a market comes with (issue #24's review):
+ * one market everything (`all`); a list the description but not the Lean
+ * statement (`description`); a summary, for lists that show only titles and
+ * prices, neither (`none`). A challenge's text never changes, so a page that has
+ * it polls summaries.
+ */
+export type ChallengeTexts = 'all' | 'description' | 'none';
+
+/** A challenge as markets load it: never its Lean source (up to 512 kB) or search vector. */
+type ChallengeFields = Omit<Challenge, 'source' | 'searchVector'>;
+
+export function presentChallenge(c: ChallengeFields, texts: ChallengeTexts = 'all') {
   return {
     id: c.id,
     slug: c.slug,
     title: c.title,
-    description: c.description,
+    ...(texts !== 'none' && { description: c.description }),
     locator: { git: { repoUrl: c.repoUrl, commit: c.commit }, module: c.module, theorem: c.theorem },
     snapshot: snapshotOf(c),
     sourceUrl: sourceUrl(c, c.module),
-    statement: c.statement,
+    ...(texts === 'all' && { statement: c.statement }),
     createdAt: c.createdAt,
   };
 }
@@ -162,10 +190,11 @@ export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'r
 
 function presentMarket(
   m: Market,
-  c: Challenge,
+  c: ChallengeFields,
   v: Verifier,
   rows: Outcome[],
   solution: { submissionId: string; handle: string } | null,
+  texts: ChallengeTexts,
 ) {
   const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
   const ps = prices(
@@ -178,7 +207,7 @@ function presentMarket(
     slug: m.slug,
     url: siteUrl(marketPath(m.slug)),
     status: marketPhase(m),
-    challenge: presentChallenge(c),
+    challenge: presentChallenge(c, texts),
     verifier: presentVerifier(v),
     dueAt: m.dueAt,
     b: m.b,
@@ -201,9 +230,9 @@ function presentMarket(
 
 export type MarketView = ReturnType<typeof presentMarket>;
 
-type MarketRow = { market: Market; challenge: Challenge; verifier: Verifier };
+type MarketRow = { market: Market; challenge: ChallengeFields; verifier: Verifier };
 
-async function hydrate(rows: MarketRow[], database: Db): Promise<MarketView[]> {
+async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): Promise<MarketView[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.market.id);
   const outcomeRows = await database.select().from(outcomes).where(inArray(outcomes.marketId, ids));
@@ -224,21 +253,35 @@ async function hydrate(rows: MarketRow[], database: Db): Promise<MarketView[]> {
       r.verifier,
       outcomeRows.filter((o) => o.marketId === r.market.id),
       sid ? { submissionId: sid, handle: solverBy.get(sid) ?? '' } : null,
+      texts,
     );
   });
 }
 
-function marketQuery(database: Db) {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the two left out
+const { source, searchVector, ...challengeFields } = getTableColumns(challenges);
+
+/** Markets with their challenge and verifier; texts not shown are not read (`null`, then left out). */
+function marketQuery(database: Db, texts: ChallengeTexts) {
+  const challenge = {
+    ...challengeFields,
+    description: texts === 'none' ? sql<string | null>`null` : challenges.description,
+    statement: texts === 'all' ? challenges.statement : sql<string | null>`null`,
+  };
   return database
-    .select({ market: markets, challenge: challenges, verifier: verifiers })
+    .select({ market: markets, challenge, verifier: verifiers })
     .from(markets)
     .innerJoin(challenges, eq(challenges.id, markets.challengeId))
     .innerJoin(verifiers, eq(verifiers.id, markets.verifierId));
 }
 
-export async function findMarket(ref: string, database: Db = getDb()): Promise<MarketView | null> {
-  const rows = await marketQuery(database).where(byRef(markets.id, markets.slug, ref));
-  const [view] = await hydrate(rows, database);
+export async function findMarket(
+  ref: string,
+  database: Db = getDb(),
+  texts: ChallengeTexts = 'all',
+): Promise<MarketView | null> {
+  const rows = await marketQuery(database, texts).where(byRef(markets.id, markets.slug, ref));
+  const [view] = await hydrate(rows, database, texts);
   return view ?? null;
 }
 
@@ -375,6 +418,8 @@ export interface MarketListFilter {
    * their due date and being verified, then resolved ones.
    */
   grouped?: boolean;
+  /** Without the challenges' descriptions (`ChallengeTexts`); a list never has their statements. */
+  summary?: boolean;
   cursor?: string;
   limit: number;
 }
@@ -423,8 +468,8 @@ function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undef
 interface SortKey {
   value: (m: SQL) => SQL;
   direction: 'asc' | 'desc';
-  /** Set when the value reads the market's challenge, which then has to be joined. */
-  reads?: 'challenge';
+  /** Set when the value reads the market's challenge, or its recent participants, which then have to be joined. */
+  reads?: 'challenge' | 'participants';
   /** In a grouped list, how a question combines its due dates' values; without, the row's own counts. */
   perQuestion?: 'max' | 'sum';
 }
@@ -433,10 +478,11 @@ interface SortKey {
  * The keys of a ranked sort (`MARKET_SORTS`), or null for newest first, which
  * pages by keyset. Relevance is `ts_rank` over the weighted search vector
  * against the search's words OR-ed, so a title match outranks a description
- * match. In a grouped list (one row per question) the activity sorts rank a
- * question by its most active due date and `volume` by its due dates' total,
- * counting the due dates that match the filter; `ending` goes by the due date
- * the row shows, the next one.
+ * match. Participants are the accounts that traded or commented in the last
+ * week (`server/participants.ts`). In a grouped list (one row per question)
+ * `participants` and `active` rank a question by its due date that matches the
+ * filter and has the most, or the latest; `ending` goes by the due date the row
+ * shows, the next one.
  */
 function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
   const column = (name: string) => (m: SQL) => sql`${m}.${sql.identifier(name)}`;
@@ -451,11 +497,12 @@ function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
         { value: () => sql`ts_rank(${challenges.searchVector}, ${query})`, direction: 'desc', reads: 'challenge' },
       ];
     }
-    case 'trending':
+    case 'participants':
       return [
         {
-          value: (m) => activitySum(column('trading_activity')(m), column('discussion_activity')(m)),
+          value: () => sql`coalesce(recent_participants.n, 0)`,
           direction: 'desc',
+          reads: 'participants',
           perQuestion: 'max',
         },
       ];
@@ -472,12 +519,6 @@ function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
           perQuestion: 'max',
         },
       ];
-    case 'recent_volume':
-      return [{ value: column('volume_activity'), direction: 'desc', perQuestion: 'max' }];
-    case 'volume':
-      return [{ value: column('volume_micro'), direction: 'desc', perQuestion: 'sum' }];
-    case 'discussion':
-      return [{ value: column('discussion_activity'), direction: 'desc', perQuestion: 'max' }];
     case 'new':
       return null;
   }
@@ -504,30 +545,47 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
   const terms = rankTerms(parsed?.node ?? null);
   const keys = sortKeys(q.sort ?? (terms.length > 0 ? 'relevance' : 'new'), terms);
   if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored };
+  const texts = q.summary ? 'none' : 'description';
 
   if (!keys) {
-    const rows = await marketQuery(database)
+    const rows = await marketQuery(database, texts)
       .where(and(marketWhere(q), before(markets, q.cursor)))
       .orderBy(desc(markets.createdAt), desc(markets.id))
       .limit(q.limit + 1);
     const more = rows.length > q.limit;
-    const items = await hydrate(rows.slice(0, q.limit), database);
+    const items = await hydrate(rows.slice(0, q.limit), database, texts);
     const last = items[items.length - 1];
     return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null, ignored };
   }
 
   const offset = decodeOffset(q.cursor);
-  const rows = await marketQuery(database)
-    .where(marketWhere(q))
-    .orderBy(
-      ...keys.map((k) => ordered(k.value(sql`${markets}`), k.direction)),
-      desc(markets.createdAt),
-      desc(markets.id),
-    )
-    .limit(q.limit + 1)
-    .offset(offset);
-  const items = await hydrate(rows.slice(0, q.limit), database);
-  return { items, nextCursor: rows.length > q.limit ? encodeOffset(offset + q.limit) : null, ignored };
+  const result = await database.execute<{ id: string }>(sql`
+    select ${markets.id} as id from ${marketsFrom(q, keys)}
+    where ${marketWhere(q) ?? sql`true`}
+    order by ${sql.join(
+      [
+        ...keys.map((k) => ordered(k.value(sql`${markets}`), k.direction)),
+        sql`${markets.createdAt} desc`,
+        sql`${markets.id} desc`,
+      ],
+      sql`, `,
+    )}
+    limit ${q.limit + 1} offset ${offset}`);
+  const ids = result.rows.map((r) => r.id);
+  const items = await marketsInOrder(ids.slice(0, q.limit), texts, database);
+  return { items, nextCursor: ids.length > q.limit ? encodeOffset(offset + q.limit) : null, ignored };
+}
+
+/** The markets with these ids, in this order. */
+async function marketsInOrder(ids: string[], texts: ChallengeTexts, database: Db): Promise<MarketView[]> {
+  if (ids.length === 0) return [];
+  const rows = await marketQuery(database, texts).where(inArray(markets.id, ids));
+  const byId = new Map(rows.map((r) => [r.market.id, r]));
+  return hydrate(
+    ids.flatMap((id) => byId.get(id) ?? []),
+    database,
+    texts,
+  );
 }
 
 /**
@@ -576,12 +634,7 @@ async function groupedPage(
     )}
     limit ${q.limit + 1} offset ${offset}`);
   const ids = result.rows.map((r) => r.id).slice(0, q.limit);
-  const rows = ids.length > 0 ? await marketQuery(database).where(inArray(markets.id, ids)) : [];
-  const byId = new Map(rows.map((r) => [r.market.id, r]));
-  const items = await hydrate(
-    ids.flatMap((id) => byId.get(id) ?? []),
-    database,
-  );
+  const items = await marketsInOrder(ids, q.summary ? 'none' : 'description', database);
   const more = result.rows.length > q.limit;
   const last = items[items.length - 1];
   const nextCursor =
@@ -591,16 +644,19 @@ async function groupedPage(
 
 /**
  * `markets`, joined to its challenge and verifier only when something reads
- * them: the search (`q`: its words and its fields) or the relevance sort. A
- * join the planner can't drop costs a fifth of a long list's time.
+ * them (the search, `q`: its words and its fields; or the relevance sort), and
+ * to its recent participants only for that sort. A join the planner can't drop
+ * costs a fifth of a long list's time.
  */
 function marketsFrom(q: { q?: string }, keys: SortKey[] | null = null): SQL {
-  const joined = q.q !== undefined || (keys?.some((k) => k.reads === 'challenge') ?? false);
-  return joined
-    ? sql`${markets}
+  const reads = (what: SortKey['reads']) => keys?.some((k) => k.reads === what) ?? false;
+  const from =
+    q.q !== undefined || reads('challenge')
+      ? sql`${markets}
         inner join ${challenges} on ${challenges.id} = ${markets.challengeId}
         inner join ${verifiers} on ${verifiers.id} = ${markets.verifierId}`
-    : sql`${markets}`;
+      : sql`${markets}`;
+  return reads('participants') ? sql`${from} ${recentParticipantsJoin(markets.id)}` : from;
 }
 
 /** How many markets match a list's filter (grouped: how many questions), for a section's heading. */

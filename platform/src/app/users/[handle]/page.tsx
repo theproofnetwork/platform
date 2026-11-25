@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { CommentEntryList, MarketTitleList } from '@/components/LinkLists';
+import { handleOfSegment } from '@/lib/paths';
 import type { CommentEntryJson, MarketJson } from '@/components/market-types';
 import { Badge, EmptyState, SectionHeading } from '@/components/ui';
 import { day } from '@/lib/format';
@@ -17,7 +18,8 @@ const SHOWN = 20;
 type Params = { params: Promise<{ handle: string }> };
 
 async function find(params: Params['params']) {
-  return findUser(decodeURIComponent((await params).handle));
+  const handle = handleOfSegment((await params).handle);
+  return handle ? findUser(handle) : null;
 }
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
@@ -35,12 +37,14 @@ export default async function UserPage({ params }: Params) {
   const user = await find(params);
   if (!user) notFound();
   const [created, comments] = await Promise.all([
-    listMarkets({ createdBy: user.id, status: 'all', grouped: true, limit: SHOWN }),
+    listMarkets({ createdBy: user.id, status: 'all', grouped: true, limit: SHOWN, summary: true }),
     listCommentFeed({ authorId: user.id, limit: SHOWN }),
   ]);
   return (
     <main className="mx-auto max-w-[640px]">
-      <h1 className="mt-2 text-center text-[30px] leading-tight font-normal">{user.displayName}</h1>
+      <h1 className="mt-2 text-center text-[30px] leading-tight font-normal">
+        <bdi>{user.displayName}</bdi>
+      </h1>
       <p className="mt-1 text-center font-sans text-[13px] text-muted">
         <span className="font-mono">@{user.handle}</span>
         {user.isBot && (

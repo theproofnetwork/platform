@@ -48,9 +48,10 @@ export default async function MarketPage({ params }: Params) {
     verifier: market.verifier.id,
     status: 'all',
     limit: DUE_DATES_SHOWN,
+    summary: true,
   });
   // How the challenge links to others (`server/links.ts`): one market per question.
-  const related = { status: 'all', grouped: true, limit: LINKS_SHOWN } as const;
+  const related = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
   const [outgoing, incoming, mentionedIn] = await Promise.all([
     listMarkets({ ...related, linkedFrom: market.challenge.id }),
     listMarkets({ ...related, linksTo: market.challenge.id }),

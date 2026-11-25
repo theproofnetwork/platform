@@ -119,7 +119,7 @@ async function main() {
 
   // Imported now, so they connect to the database given.
   const { getDb, getPool } = await import('@/db');
-  const { rebuildActivity } = await import('@/server/activity');
+  const { recordParticipants } = await import('@/server/participants');
   const { listCommentFeed, listComments } = await import('@/server/comments');
   const { countMarkets, listMarkets } = await import('@/server/views');
   const db = getDb();
@@ -217,7 +217,9 @@ async function main() {
         on conflict do nothing`);
     });
     await db.execute(sql`drop table bench_markets`);
-    await timed('rebuildActivity (what npm run search:backfill does to activity)', () => rebuildActivity(db));
+    await timed('recordParticipants (what migration 0005 and npm run search:backfill do)', () =>
+      recordParticipants(db),
+    );
     await timed('analyze', () => db.execute(sql`analyze`));
 
     const busy = await db.execute<{ id: string; challenge_id: string }>(
@@ -236,12 +238,9 @@ async function main() {
       ...(
         [
           ['home, newest', {}],
-          ['home, trending', { sort: 'trending' }],
+          ['home, most participants this week', { sort: 'participants' }],
           ['home, ending soon', { sort: 'ending' }],
           ['home, recently active', { sort: 'active' }],
-          ['home, recent volume', { sort: 'recent_volume' }],
-          ['home, total volume', { sort: 'volume' }],
-          ['home, most discussed', { sort: 'discussion' }],
           ['search "prime conjecture", best match', { q: 'prime conjecture' }],
           ['search "prim" (half-typed), best match', { q: 'prim' }],
           ['search with filters', { q: 'prime -twin yes>=50 due<2028' }],
@@ -250,7 +249,11 @@ async function main() {
         label,
         () => Promise.all([listMarkets({ ...home, ...filter, ...page }), countMarkets({ ...home, ...filter })]),
       ]),
-      ['API, all markets, trending', () => listMarkets({ sort: 'trending', ...page })],
+      ['API, all markets, most participants', () => listMarkets({ sort: 'participants', ...page })],
+      [
+        'API, all markets, most participants, page 20',
+        () => listMarkets({ sort: 'participants', ...page, cursor: Buffer.from('+950').toString('base64url') }),
+      ],
       ['linkedFrom (what it links to)', () => listMarkets({ linkedFrom: linked.rows[0].challenge_id, ...page })],
       ['linksTo (what links to it)', () => listMarkets({ linksTo: linked.rows[0].challenge_id, ...page })],
       ["a user's markets", () => listMarkets({ createdBy: author.rows[0].id, grouped: true, ...page })],

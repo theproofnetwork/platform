@@ -11,13 +11,15 @@ import {
   challenges,
 } from '@/db/schema';
 import { MAX_COMMENT_LENGTH, type CommentSort } from '@/lib/comment-limits';
+import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
+import { linkedPages } from '@/lib/market-links';
 import { mentionedNames } from '@/lib/mentions';
 import { commentPath, marketPath, userPath } from '@/lib/paths';
 import { coarseStakeMicro } from '@/lib/stake';
-import { withActivity } from './activity';
 import { ApiError } from './api/errors';
 import { insertCommentLinks, lockLinkedMarkets } from './links';
-import { siteUrl } from './site';
+import { participate, takenPartAt } from './participants';
+import { siteOrigin, siteUrl } from './site';
 
 /**
  * Market discussion, ported from acceptodds without its pseudonyms or its
@@ -95,6 +97,9 @@ export async function postComment(
   if (body.length === 0 || body.length > MAX_COMMENT_LENGTH) {
     throw new ApiError(400, 'validation_error', `a comment is 1–${MAX_COMMENT_LENGTH} characters`);
   }
+  const tree = parseStorable(body);
+  if (!tree) throw new ApiError(400, 'validation_error', `a comment nests at most ${MAX_MARKDOWN_DEPTH} levels deep`);
+  const pages = linkedPages(tree, siteOrigin());
   const parentId = input.parentId ?? null;
   if (parentId) {
     const [parent] = await database
@@ -114,7 +119,7 @@ export async function postComment(
       .where(eq(markets.id, input.marketId))
       .for('no key update');
     if (!market) throw new ApiError(404, 'not_found', `no market ${input.marketId}`);
-    const linked = await lockLinkedMarkets(body, market.challengeId, tx);
+    const linked = await lockLinkedMarkets(pages, market.challengeId, tx);
     const [row] = await tx
       .insert(comments)
       .values({ marketId: input.marketId, accountId: input.accountId, parentId, body })
@@ -124,13 +129,11 @@ export async function postComment(
       await tx.insert(commentMentions).values(recipients.map((accountId) => ({ commentId: row.id, accountId })));
     }
     await insertCommentLinks(row.id, linked, tx);
+    await participate(input.marketId, input.accountId, takenPartAt.comment(row.id), tx);
     // By the comment's own time, the database's, as a trade's is: never the app server's clock.
     await tx
       .update(markets)
-      .set({
-        discussionActivity: withActivity(markets.discussionActivity, row.createdAt),
-        lastCommentAt: sql`(select ${comments.createdAt} from ${comments} where ${comments.id} = ${row.id})`,
-      })
+      .set({ lastCommentAt: sql`(select ${comments.createdAt} from ${comments} where ${comments.id} = ${row.id})` })
       .where(eq(markets.id, input.marketId));
     return row;
   });

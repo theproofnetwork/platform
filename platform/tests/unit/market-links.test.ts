@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { linkedPages, MAX_LINKS_PER_TEXT } from '@/lib/market-links';
-import { MARKET_SLUG, pageOfPath, UUID } from '@/lib/paths';
+import { handleOfSegment, MARKET_SLUG, pageOfPath, UUID } from '@/lib/paths';
 
 const ORIGIN = 'https://qedmarket.com';
 const slugs = (text: string) => linkedPages(text, ORIGIN).markets;
@@ -87,6 +87,44 @@ describe('I18-AC5: which links in a text count', () => {
     expect(found.comments).toEqual([COMMENT]);
   });
 
+  it('takes a link’s target, never its text or an image’s alt text', () => {
+    expect(slugs('[https://qedmarket.com/markets/collatz](https://evil.example/phish)')).toEqual([]);
+    expect(slugs('![https://qedmarket.com/markets/a](https://media.giphy.com/media/x/giphy.gif)')).toEqual([]);
+    expect(slugs('[look here](https://qedmarket.com/markets/target)')).toEqual(['target']);
+  });
+
+  it('counts an image the page shows as a link, and links by reference', () => {
+    expect(slugs('![a diagram](https://qedmarket.com/markets/drawn)')).toEqual(['drawn']);
+    expect(slugs('See [the lemma][l] and ![it][l].\n\n[l]: https://qedmarket.com/markets/lemma')).toEqual(['lemma']);
+    expect(slugs('[unused]: https://qedmarket.com/markets/unused')).toEqual([]);
+  });
+
+  it('ignores indented code and math, which are written out, not followed', () => {
+    expect(
+      slugs('Example:\n\n    https://qedmarket.com/markets/indented\n\nand $https://qedmarket.com/markets/math$'),
+    ).toEqual([]);
+  });
+
+  it('needs the site’s scheme, host and port; ids count in either case', () => {
+    expect(
+      slugs('http://qedmarket.com/markets/a https://qedmarket.com:8443/markets/b https://QEDMARKET.com/markets/c'),
+    ).toEqual(['c']);
+    const upper = linkedPages(
+      `https://qedmarket.com/comments/${COMMENT.toUpperCase()} https://qedmarket.com/markets/${TRADE.toUpperCase()}`,
+      ORIGIN,
+    );
+    expect(upper).toEqual({ markets: [TRADE], comments: [COMMENT], trades: [] });
+  });
+
+  it('takes time linear in the text, even with a long run of punctuation after a URL', () => {
+    // A description's worth (20,000 characters). GFM's tokenizer took seconds on this, and the
+    // regex before it about one; parsing it now takes a few milliseconds.
+    const text = `https://qedmarket.com/markets/a${'.,;:!?'.repeat(3_400)}x`;
+    const started = performance.now();
+    expect(slugs(text)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(300);
+  });
+
   it('counts nothing without an origin', () => {
     expect(linkedPages('https://qedmarket.com/markets/a', null)).toEqual({ markets: [], comments: [], trades: [] });
   });
@@ -118,12 +156,25 @@ describe('I18-AC5: which links in a text count', () => {
   });
 });
 
+describe('handleOfSegment', () => {
+  it('reads a handle from a user page’s path segment, encoded or not, and nothing else', () => {
+    expect(handleOfSegment('emmy')).toBe('emmy');
+    expect(handleOfSegment('%65mmy')).toBe('emmy');
+    expect(handleOfSegment('trader-0f3a')).toBe('trader-0f3a');
+    for (const bad of ['%00', 'a%00b', '%', '%25', 'Emmy', 'market:collatz-2030', '', 'a'.repeat(101)]) {
+      expect(handleOfSegment(bad), bad).toBeNull();
+    }
+  });
+});
+
 describe('pageOfPath', () => {
   it('reads a market’s page or trades page, or a comment’s page, nothing else', () => {
     expect(pageOfPath('/markets/collatz-2030')).toEqual({ kind: 'market', ref: 'collatz-2030' });
     expect(pageOfPath('/markets/collatz-2030/trades/')).toEqual({ kind: 'market', ref: 'collatz-2030' });
     expect(pageOfPath(`/comments/${COMMENT}`)).toEqual({ kind: 'comment', id: COMMENT });
     expect(pageOfPath(`/trades/${COMMENT}/`)).toEqual({ kind: 'trade', id: COMMENT });
+    expect(pageOfPath(`/comments/${COMMENT.toUpperCase()}`)).toEqual({ kind: 'comment', id: COMMENT });
+    expect(pageOfPath(`/markets/${COMMENT.toUpperCase()}`)).toEqual({ kind: 'market', ref: COMMENT });
     expect(pageOfPath('/markets/collatz-2030/submissions')).toBeNull();
     expect(pageOfPath('/markets/%61')).toBeNull();
     expect(pageOfPath(`/markets/${'a'.repeat(61)}`)).toBeNull();

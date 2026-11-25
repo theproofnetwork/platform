@@ -25,13 +25,21 @@ import 'dotenv/config';
 import { createHash, randomBytes } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
-import { accounts, markets, outcomes, type Account, type Challenge, type Verifier } from '@/db/schema';
+import {
+  accounts,
+  marketParticipants,
+  markets,
+  outcomes,
+  type Account,
+  type Challenge,
+  type Verifier,
+} from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { marketPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
 import { createAccount } from '@/server/accounts';
-import { rebuildActivity } from '@/server/activity';
+import { recordParticipants } from '@/server/participants';
 import { siteUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
 import { postComment } from '@/server/comments';
@@ -575,7 +583,8 @@ end Challenges.CollatzReduction
  * each other's links), and comments that point at related markets.
  */
 async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Account[]) {
-  // Links count as absolute URLs on the site's origin (`lib/market-links.ts`), as comments show them.
+  // Links count as absolute URLs on the site's origin (`lib/market-links.ts`); written as Markdown links, they
+  // count on any host, `localhost` too (a bare URL counts only on a host with a dot, as GFM links it).
   const link = (slug: string) => siteUrl(marketPath(slug));
   const on = (slug: string) => all.find((m) => m.challengeSlug === slug && !m.due && m.closedDaysAgo === undefined)!;
   const make = async (seed: (typeof LINKED)[keyof typeof LINKED], description: string) => {
@@ -773,8 +782,9 @@ async function main() {
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
   await expireMarkets(expired);
-  // Trades and comments were moved into the past above: count their recent activity again.
-  await rebuildActivity(db);
+  // Trades and comments were moved into the past above: record who took part when, again.
+  await db.delete(marketParticipants);
+  await recordParticipants(db);
 
   const [resolved] = await db
     .select({ n: sql<number>`count(*)::int`, no: sql<number>`count(*) filter (where ${outcomes.label} = 'no')::int` })

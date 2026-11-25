@@ -176,7 +176,7 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/markets/{id}',
       tags: ['markets'],
       summary: 'A market',
-      request: { params: idParam },
+      request: { params: idParam, query: S.MarketQuery },
       ok: { status: 200, schema: S.Market, description: 'The market, with its problem and prices.' },
       errors: { 404: 'not_found' },
     }),

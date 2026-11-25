@@ -80,7 +80,8 @@ function usePoll(fn: () => void, ms: number) {
  */
 export function MarketLive({ initial }: { initial: Initial }) {
   const id = initial.market.id;
-  const siblingsUrl = `/api/v1/markets?challenge=${initial.market.challenge.id}&verifier=${initial.market.verifier.id}&status=all&limit=50`;
+  // Summaries: a challenge's text never changes, so the page polls only what does.
+  const siblingsUrl = `/api/v1/markets?challenge=${initial.market.challenge.id}&verifier=${initial.market.verifier.id}&status=all&limit=50&view=summary`;
   const [market, setMarket] = useState(initial.market);
   const [fills, setFills] = useState(initial.fills);
   const [siblings, setSiblings] = useState(initial.siblings);
@@ -95,11 +96,11 @@ export function MarketLive({ initial }: { initial: Initial }) {
   const refresh = useCallback(async () => {
     try {
       const [m, f, s] = await Promise.all([
-        json<MarketJson>(`/api/v1/markets/${id}`),
+        json<MarketJson>(`/api/v1/markets/${id}?view=summary`),
         allFills(id),
         json<{ items: MarketJson[] }>(siblingsUrl),
       ]);
-      setMarket(m);
+      setMarket((old) => ({ ...m, challenge: old.challenge }));
       setFills(f);
       setSiblings(s.items);
       if (s.items.length > 1) {

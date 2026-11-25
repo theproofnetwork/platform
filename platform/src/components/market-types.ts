@@ -13,7 +13,8 @@ export interface MarketJson {
   url: string;
   /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
   status: 'open' | 'closed' | 'resolved';
-  challenge: { id: string; slug: string; title: string; description: string | null; sourceUrl: string | null };
+  /** `description` is left out of summaries (`view=summary`). */
+  challenge: { id: string; slug: string; title: string; description?: string | null; sourceUrl: string | null };
   verifier: { id: string; slug: string; name: string };
   dueAt: string;
   b: number;

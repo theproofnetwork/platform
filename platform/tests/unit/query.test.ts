@@ -152,6 +152,11 @@ describe('dateRange', () => {
       expect(dateRange(bad)).toBeNull();
     }
   });
+  it('refuses years Postgres would not read back: before 1000, or whose end is in year 10000', () => {
+    for (const bad of ['9999', '9999-12', '9999-12-31', '0099', '0000']) expect(dateRange(bad)).toBeNull();
+    expect(dateRange('9998-12-31')?.to).toBe('9999-01-01T00:00:00.000Z');
+    expect(dateRange('1000')?.from).toBe('1000-01-01T00:00:00.000Z');
+  });
 });
 
 describe('the term cap', () => {
