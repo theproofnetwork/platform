@@ -76,6 +76,7 @@ export default function PrivacyPage() {
           <li>
             <b>Analytics.</b> We count page views and how fast pages load with Umami, run on our own server. It sets no
             cookies and stores no IP address. Page addresses are stripped of anything personal before they are sent.
+            When something breaks in your browser, Umami also receives the error message, cleaned the same way.
           </li>
           <li>
             <b>Cloudflare</b> sits in front of the site, protects it from abuse and so sees every visitor&apos;s network
