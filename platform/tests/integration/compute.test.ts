@@ -773,6 +773,32 @@ describe('groups', () => {
     expect((await lease(db, 'n2', { now: at(2000) }))?.runId).toBe(run.id);
   });
 
+  // His "leases something else instead of waiting for a run that is busy" has another run to lease; here the busy
+  // run is the only one, and the lease must still answer at once (null) rather than wait.
+  it('RP10-1: leases without waiting for a heartbeat on another job of the same run', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    const beats = (await lease(db, 'n0', { now: at(2000) }))!;
+    const other = await getPool().connect();
+    try {
+      // A heartbeat, half way: it has its job, and waits for the wallet.
+      await other.query('begin');
+      await other.query('select id from verify.jobs where id = $1 for update', [beats.id]);
+      const leasing = lease(db, 'n1', { now: at(2000) });
+      // A lease takes milliseconds. Leasing the run's next job, or skipping the run, are both fine.
+      const answer = await Promise.race([
+        leasing.then(() => 'answered'),
+        new Promise((resolve) => setTimeout(() => resolve('still waiting after 1 s'), 1000)),
+      ]);
+      await other.query('rollback');
+      expect(answer).toBe('answered');
+      // His design: it passes over the busy run.
+      expect(await leasing).toBeNull();
+    } finally {
+      other.release();
+    }
+  });
+
   it('never deadlocks when groups end, beat and expire at the same time', async () => {
     for (let round = 0; round < 5; round++) {
       const { run } = await begin();
