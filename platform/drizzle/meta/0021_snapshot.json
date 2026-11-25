@@ -1,5 +1,5 @@
 {
-  "id": "31d4e848-38c3-4b84-b4b1-9ebf69105f9a",
+  "id": "1936a8e2-e2ff-4aa0-bd8e-3eb8c8cb08c3",
   "prevId": "825c24a2-e3bb-4103-8b11-8c74d3830849",
   "version": "7",
   "dialect": "postgresql",
@@ -3192,6 +3192,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "failed_on": {
+          "name": "failed_on",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
         },
         "retry_at": {
           "name": "retry_at",

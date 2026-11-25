@@ -218,6 +218,18 @@ describe('a leased job', () => {
     expect((await db.select().from(runs))[0].result).toMatchObject({ outcome: 'ran', verdict: 'rejected' });
   });
 
+  it('refuses a report with text that can’t be stored', async () => {
+    await submit();
+    const lease = await leased();
+    const made = report('accept');
+    for (const value of [{ x: 'a\0b' }, { 'a\0b': 1 }, ['\ud800']]) {
+      const outputs = [{ name: 'o', sha256: sha, bytes: 1, value }];
+      const steps = made.steps.map((s) => ({ ...s, outputs }));
+      const res = await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: 1, report: { steps } });
+      expect(res.status).toBe(400);
+    }
+  });
+
   it('is run again when the report makes no sense, and free only the first time', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await submit();

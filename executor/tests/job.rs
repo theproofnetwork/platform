@@ -352,6 +352,30 @@ fn tells_what_it_made_after_an_outage_that_outlasts_the_paid_time() {
 }
 
 #[test]
+fn tells_of_steps_whose_report_is_refused_that_their_output_is_no_good() {
+    for action in ["/report", "/uploads"] {
+        let tries = Arc::new(Mutex::new(0));
+        let (url, calls) = worker(move |p| {
+            if p.ends_with(action) {
+                let mut n = tries.lock().unwrap();
+                *n += 1;
+                return (if *n == 1 { 400 } else { 200 }, "{}".into());
+            }
+            normal(p)
+        });
+        run(&url, &fake(Some(End::Exited { code: 0 })), 60_000, |_| {}).unwrap();
+        assert_eq!(called(&calls, "/failed"), 0);
+        let calls = calls.lock().unwrap();
+        let (_, body) = calls.iter().rfind(|(p, _)| p.ends_with("/report")).unwrap();
+        let body = body.replace([' ', '\n'], "");
+        assert!(
+            body.contains(r#""limit":"output""#) && body.contains(r#""outputs":[]"#),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn talks_https_only_unless_told_otherwise() {
     assert!(Api::new("http://x.test", "t", false).is_err());
     assert!(Api::new("https://x.test", "t", false).is_ok());

@@ -388,19 +388,36 @@ describe('our failures', () => {
     expect((await lease(db, 'n', { now: at(7 * RETRY_MS + OTHER_NODE_MS) }))?.leaseNo).toBe(4);
   });
 
-  it('gives a node that fails job after job none for a while, and tells operators once', async () => {
-    for (let i = 0; i < SICK_FAILURES + 1; i++) await add(randomUUID());
-    for (let i = 0; i < SICK_FAILURES; i++) {
-      const j = (await lease(db, 'n', { now: at(i) }))!;
-      await failed(db, j.id, 1, { now: at(i) });
+  it('gives a node that fails what others don’t none for a while, and tells operators each time', async () => {
+    let from = 0;
+    for (const bench of [1, 2]) {
+      for (let i = 0; i < SICK_FAILURES; i++) {
+        const { id } = await add(randomUUID());
+        expect((await lease(db, 'n', { now: at(from) }))?.id).toBe(id);
+        await failed(db, id, 1, { now: at(from) });
+        from += RETRY_MS;
+        await lease(db, `n${i}`, { now: at(from) });
+        await complete(db, id, 2, { ok: true }, { now: at(from) });
+      }
+      const { id } = await add(randomUUID());
+      expect(await lease(db, 'n', { now: at(from) })).toBeNull();
+      expect((await lease(db, 'n1', { now: at(from) }))?.id).toBe(id);
+      await complete(db, id, 1, { ok: true }, { now: at(from) });
+      expect((await events()).filter((e) => e === 'node.failing')).toHaveLength(bench);
+      from += SICK_MS;
     }
-    expect(await lease(db, 'n', { now: at(1000) })).toBeNull();
-    expect(await events()).toEqual(['node.failing']);
-    expect((await lease(db, 'n1', { now: at(1000) }))?.leaseNo).toBe(1);
-    const again = (await lease(db, 'n', { now: at(SICK_MS + SICK_FAILURES) }))!;
-    await complete(db, again.id, again.leaseNo, { ok: true }, { now: at(SICK_MS + SICK_FAILURES) });
-    const [node] = await db.select().from(nodes).where(eq(nodes.id, 'n'));
-    expect(node.failures).toBe(0);
+  });
+
+  it('counts nothing against nodes for a job that fails everywhere', async () => {
+    const { id } = await add(randomUUID());
+    for (let n = 1; n <= MAX_RETRIES + 1; n++) {
+      const now = at(n * OTHER_NODE_MS * 2);
+      await lease(db, `n${n % 2}`, { now });
+      await failed(db, id, n, { now });
+    }
+    expect((await job(id)).status).toBe('stalled');
+    expect((await db.select().from(nodes)).every((n) => n.failures === 0)).toBe(true);
+    expect(await events()).toEqual(['run.stalled']);
   });
 
   it('says at once that the month’s budget is used up, and ends what has waited for a day', async () => {

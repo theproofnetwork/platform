@@ -1,5 +1,5 @@
 //! One job: its inputs, its steps, its report.
-use crate::api::{Api, Beat, ToUpload};
+use crate::api::{Api, Beat, Refused, ToUpload};
 use crate::cache::Cache;
 use crate::contract::{
     AGAIN, Archive, CheckVerdict, Digest, End, Input, Lease, Limit, MadeOutput, Output, Report, Step, StepReport,
@@ -430,7 +430,8 @@ impl Runner<'_> {
                 path,
             });
         }
-        let report = Report { steps };
+        let mut report = Report { steps };
+        let mut cut = false;
         let mut pause = Duration::from_secs(1).min(self.heartbeat);
         let mut left = REPORT_TRIES;
         let mut give_up = None;
@@ -448,6 +449,15 @@ impl Runner<'_> {
                 return Err(e);
             }
             eprintln!("report: {e:#}");
+            if e.is::<Refused>() && !cut {
+                // What the steps made can't be told: their fault, like too large an output.
+                cut = true;
+                files.clear();
+                for step in &mut report.steps {
+                    *step = unusable(step);
+                }
+                continue;
+            }
             left = left.saturating_sub(1);
             if paid.over() {
                 // Nobody pays any more, and the work is done: kept until the Worker can be reached again.
@@ -462,6 +472,19 @@ impl Runner<'_> {
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_secs(30));
         }
+    }
+}
+
+/// Without anything the step made.
+fn unusable(step: &StepReport) -> StepReport {
+    StepReport {
+        step: step.step.clone(),
+        end: End::Limit { limit: Limit::Output },
+        outputs: Vec::new(),
+        verdict: None,
+        log: None,
+        ms: step.ms,
+        took: step.took.clone(),
     }
 }
 

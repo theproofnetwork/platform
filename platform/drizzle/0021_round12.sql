@@ -1,4 +1,5 @@
 DROP INDEX "submissions_locator_key";--> statement-breakpoint
+ALTER TABLE "verify"."jobs" ADD COLUMN "failed_on" text[] DEFAULT '{}' NOT NULL;--> statement-breakpoint
 ALTER TABLE "verify"."jobs" ADD COLUMN "retry_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "verify"."jobs" ADD COLUMN "expired" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "verify"."nodes" ADD COLUMN "failures" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
