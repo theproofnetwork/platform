@@ -3,7 +3,7 @@ import { jobs, runs, type RunPayload } from '@/db/verify-schema';
 import { VERIFY, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
 import type { Db, Executor, Tx } from '../ledger';
-import { firstSlice, SLICE_MS } from './queue';
+import { budgetEnds, firstSlice, SLICE_MS } from './queue';
 import { available, lockWallet, priceOf } from './wallet';
 
 /** Runs an account may have waiting or running. */
@@ -20,6 +20,13 @@ export async function requireRoom(accountId: string, database: Executor, soon = 
   }
 }
 
+/** Refuses what would only wait, because the platform's budget of the month is used up. */
+export async function requireBudget(accountId: string, database: Executor, now: Date): Promise<void> {
+  if (await budgetEnds(database, accountId, now)) {
+    throw new ApiError(503, 'budget_exhausted', 'this month’s budget for free verification is used up');
+  }
+}
+
 /** Refuses what an account can't pay the first slice of. */
 export async function requireQuota(
   accountId: string,
@@ -29,6 +36,7 @@ export async function requireQuota(
 ): Promise<void> {
   const now = new Date();
   await requireRoom(accountId, database);
+  await requireBudget(accountId, database, now);
   const left = await database.transaction(async (tx) => available(await lockWallet(tx, accountId, now)));
   const payload: RunPayload = { manifest, params: {}, inputs: {}, resources: {} };
   if (left < firstSlice({ entrypoint, payload })) {
@@ -50,6 +58,7 @@ export async function reserveSlice(
   const left = available(await lockWallet(tx, accountId, now));
   // Under the lock, so that many at once count each other.
   await requireRoom(accountId, tx);
+  await requireBudget(accountId, tx, now);
   const waiting = await tx
     .select({ price: jobs.pricePerHourMicro })
     .from(jobs)

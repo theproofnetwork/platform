@@ -336,6 +336,22 @@ fn tries_a_report_again() {
 }
 
 #[test]
+fn tells_what_it_made_after_an_outage_that_outlasts_the_paid_time() {
+    let started = Instant::now();
+    let (url, calls) = worker(move |p| {
+        let back = started.elapsed() > Duration::from_millis(1200);
+        if back || p == "/input" {
+            normal(p)
+        } else {
+            (503, String::new())
+        }
+    });
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    run_beating(&url, &sandbox, 500, |l| l.keep.clear(), Duration::from_millis(400)).unwrap();
+    assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (1, 0));
+}
+
+#[test]
 fn talks_https_only_unless_told_otherwise() {
     assert!(Api::new("http://x.test", "t", false).is_err());
     assert!(Api::new("https://x.test", "t", false).is_ok());

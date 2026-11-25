@@ -50,7 +50,12 @@ const twoGroups = manifestOf([
   }),
   stepOf('judge', 'h', ['build.export', 'job.challenge'], { check: true }),
 ]);
-const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'the-secret-key' };
+const store = {
+  endpoint: 'https://acct.r2.example',
+  bucket: 'b',
+  accessKeyId: 'AK',
+  secretAccessKey: 'the-secret-key',
+};
 let now: Date;
 let deps: Deps;
 let token: string;
@@ -178,6 +183,10 @@ describe('a leased job', () => {
     expect((await beat.json()).paidForMs).toBe(120_000);
     now = new Date(now.getTime() + 120_000);
     expect((await post(`/v1/jobs/${lease.jobId}/heartbeat`, lease.token, { leaseNo: 1 })).status).toBe(409);
+    await expire(db, { now });
+    now = new Date(now.getTime() + 3_600_000);
+    await db.update(nodes).set({ expiresAt: new Date(now.getTime() + 86_400_000) });
+    expect((await leased()).leaseNo).toBe(2);
     expect(
       (await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: 1, report: report('accept') })).status,
     ).toBe(409);
@@ -219,7 +228,8 @@ describe('a leased job', () => {
       await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: n, report: { steps: [] } });
       expect((await job()).status).toBe('queued');
       if (n === 1) expect(await balance()).toBe(before);
-      now = new Date(now.getTime() + 1000);
+      now = new Date(now.getTime() + 900_000);
+      await db.update(wallets).set({ freeMicro: before, freeAt: now });
     }
     const lease = await leased();
     now = new Date(now.getTime() + 60_000);
@@ -391,14 +401,18 @@ describe('from submission to outcome', () => {
 
   it('stalls with an alarm after the last retry, and holds the market', async () => {
     await submit();
+    await db.update(nodes).set({ expiresAt: new Date(now.getTime() + 86_400_000) });
     for (let n = 1; n <= MAX_RETRIES + 1; n++) {
       const lease = await leased();
       await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: n });
+      now = new Date(now.getTime() + 3_600_000);
     }
     const fresh = new MemoryAlarms();
     await processOutbox(db, fresh);
     expect((await submission()).status).toBe('stalled');
-    expect(fresh.raised).toHaveLength(1);
+    expect(fresh.raised).toContainEqual(expect.objectContaining({ kind: 'retries_exhausted' }));
+    // It was our fault: the same can be submitted again.
+    expect((await submit()).created).toBe(true);
   });
 
   it('queues one job per submission, and none when the submission fails to be made', async () => {

@@ -34,6 +34,8 @@ const SAVE_BYTES_PER_SECOND: u64 = 30_000_000;
 const LOOK_WITHIN: Duration = Duration::from_secs(3600);
 /// With pauses of 1 to 30 seconds, about three minutes.
 const REPORT_TRIES: u32 = 10;
+/// How long a report is tried after the paid time, in heartbeats: 15 minutes.
+const REPORT_LATE_BEATS: u32 = 15;
 const MAX_JSON_BYTES: u64 = crate::contract::MAX_JSON_BYTES;
 const MAX_VERDICT_BYTES: u64 = 64 * 1024;
 
@@ -387,7 +389,8 @@ impl Runner<'_> {
         out.grow(&output.name, &base)
     }
 
-    /// Uploads logs and kept outputs, and reports, trying a few times while the lease is paid.
+    /// Uploads logs and kept outputs, and reports, trying a few times while the lease is paid, and longer when it
+    /// isn't: then the Worker couldn't be reached.
     fn tell(&self, lease: &Lease, dir: &Path, mut steps: Vec<StepReport>, paid: &Paid) -> Result<()> {
         let mut files = Vec::new();
         for step in &mut steps {
@@ -429,29 +432,36 @@ impl Runner<'_> {
         }
         let report = Report { steps };
         let mut pause = Duration::from_secs(1).min(self.heartbeat);
-        for left in (0..REPORT_TRIES).rev() {
+        let mut left = REPORT_TRIES;
+        let mut give_up = None;
+        let lost = || paid.lost.load(Ordering::Relaxed);
+        loop {
             let told = (|| {
                 if !files.is_empty() {
-                    self.api.upload(lease, &files, &|| paid.over()).context("uploads")?;
+                    let stop = || lost() || give_up.is_some_and(|at| Instant::now() >= at);
+                    self.api.upload(lease, &files, &stop).context("uploads")?;
                 }
                 self.api.report(lease, &report)
             })();
-            match told {
-                Ok(_) => return Ok(()),
-                Err(e) if paid.over() => return Err(e),
-                Err(e) if left == 0 => {
-                    // Trying on would only spend the account's money.
-                    self.api.failed(lease, None)?;
-                    return Err(e);
-                }
-                Err(e) => {
-                    eprintln!("report: {e:#}");
-                    std::thread::sleep(pause);
-                    pause = (pause * 2).min(Duration::from_secs(30));
+            let Err(e) = told else { return Ok(()) };
+            if lost() || give_up.is_some_and(|at| Instant::now() >= at) {
+                return Err(e);
+            }
+            eprintln!("report: {e:#}");
+            left = left.saturating_sub(1);
+            if paid.over() {
+                // Nobody pays any more, and the work is done: kept until the Worker can be reached again.
+                give_up.get_or_insert(Instant::now() + self.heartbeat * REPORT_LATE_BEATS);
+            } else if left == 0 {
+                // Trying on would only spend the account's money.
+                match self.api.failed(lease, None) {
+                    Ok(_) => return Err(e),
+                    Err(e) => eprintln!("failed: {e:#}"),
                 }
             }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_secs(30));
         }
-        Ok(())
     }
 }
 

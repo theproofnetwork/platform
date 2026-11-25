@@ -452,10 +452,10 @@ export const submissions = pgTable(
       .on(t.createdAt, t.id)
       .where(sql`status in ('queued', 'verifying')`),
     index('submissions_account_id_idx').on(t.accountId),
-    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. a `couldnt_finish` one may be retried.
+    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. One without a verdict may be tried again.
     uniqueIndex('submissions_locator_key')
       .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
-      .where(sql`status <> 'couldnt_finish'`),
+      .where(sql`status not in ('couldnt_finish', 'stalled')`),
   ],
 );
 

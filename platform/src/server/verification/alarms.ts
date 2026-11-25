@@ -3,7 +3,7 @@ import { sendMail } from '../mail';
 
 /** Alarms to the operators (F-005-AC4, F-005-AC5): anything verification can't settle on its own. */
 export type AlarmKind =
-  'runs_disagree' | 'retries_exhausted' | 'runner_refused' | 'half_of_cap_spent' | 'bad_image_copy';
+  'runs_disagree' | 'retries_exhausted' | 'runner_refused' | 'half_of_cap_spent' | 'bad_image_copy' | 'node_failing';
 
 export interface Alarm {
   kind: AlarmKind;

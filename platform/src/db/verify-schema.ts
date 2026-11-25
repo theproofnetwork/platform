@@ -40,7 +40,7 @@ export type FetchResult =
         | 'snapshot_failed';
     };
 
-export type RunResultRow = ({ outcome: 'ran' } & Verdict) | { outcome: 'quota_exhausted' };
+export type RunResultRow = ({ outcome: 'ran' } & Verdict) | { outcome: 'quota_exhausted' | 'budget_exhausted' };
 
 /**
  * Everything the verification Worker owns: compute wallets (real money, in
@@ -158,6 +158,10 @@ export const jobs = verify.table(
     /** Rises with every lease; a report with an older number is refused. */
     leaseNo: integer('lease_no').notNull().default(0),
     nodeId: text('node_id'),
+    /** After a failure on our side: when it may be leased again. */
+    retryAt: at('retry_at'),
+    /** Its lease ran out, and nobody has leased it since: its node may still tell how it ended. */
+    expired: boolean('expired').notNull().default(false),
     /** The compute is paid until here, and the lease is valid until here. */
     paidUntil: at('paid_until'),
     /** The wallet couldn't cover the next slice: the job ends at `paidUntil`. */
@@ -274,6 +278,9 @@ export const nodes = verify.table(
     expiresAt: at('expires_at').notNull(),
     revokedAt: at('revoked_at'),
     lastSeenAt: at('last_seen_at'),
+    /** Jobs it failed in a row, and when the last one was. */
+    failures: integer('failures').notNull().default(0),
+    failedAt: at('failed_at'),
     /** Machines the autoscaler started. Others, such as a developer's, have none of these. */
     instanceId: text('instance_id'),
     startedAt: at('started_at'),
