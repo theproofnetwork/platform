@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, lt, notInArray, or, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
@@ -28,7 +28,7 @@ import { afterVerdict } from './verification/outcome';
  * The same locators again return the existing submission instead of a second
  * one: a stored `passed` or `rejected` verdict is reused without a new run, a
  * queued or running one is not run twice. After `couldnt_finish` it queues a
- * new one (F-005-AC2). Only submissions made by a market's due date count
+ * new one (F-005-AC2), and after `stalled`, which was our fault. Only submissions made by a market's due date count
  * for it.
  */
 export async function createSubmission(
@@ -73,7 +73,10 @@ export async function createSubmission(
           // account's run may end because that account can't pay for it.
           or(
             inArray(submissions.status, ['passed', 'rejected']),
-            and(eq(submissions.accountId, input.accountId), ne(submissions.status, 'couldnt_finish')),
+            and(
+              eq(submissions.accountId, input.accountId),
+              notInArray(submissions.status, ['couldnt_finish', 'stalled']),
+            ),
           ),
         ),
       )

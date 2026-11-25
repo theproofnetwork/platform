@@ -6,7 +6,7 @@ import { expireFetches } from '@/server/compute/fetches';
 import { cleanArchives } from '@/server/compute/archive';
 import { expireImages } from '@/server/compute/images';
 import { isolated } from '@/server/compute/isolated';
-import { expire, settleFetches } from '@/server/compute/queue';
+import { endUnaffordable, expire, settleFetches } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
 import { ec2 } from './aws';
@@ -170,6 +170,7 @@ const worker = {
   scheduled(_event: unknown, env: Env, ctx: Context): Promise<void> {
     return withDb(env, ctx, async (db) => {
       await isolated('expire', () => expire(db));
+      await isolated('end unaffordable', () => endUnaffordable(db));
       await isolated('expire fetches', () => expireFetches(db));
       await isolated('expire images', () => expireImages(db));
       await isolated('settle fetches', () => settleFetches(db));

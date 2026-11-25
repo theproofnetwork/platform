@@ -152,6 +152,7 @@ describe('a challenge', () => {
   it('is checked again after a failure on our side, or when the first had no quota left', async () => {
     await expect(ask()).rejects.toMatchObject(checking);
     for (let i = 0; i <= MAX_RETRIES; i++) {
+      if (i > 0) now = new Date(now.getTime() + 3_600_000);
       const { job } = (await lease(db, 'n', { now }))!;
       await failed(db, job.id, job.leaseNo, { now });
     }

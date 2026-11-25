@@ -9,6 +9,8 @@ import {
   PLATFORM_CAP_MICRO,
   recordCloudSpend,
   reserveOf,
+  SICK_FAILURES,
+  SICK_MS,
 } from '@/server/compute/queue';
 import type { Db, Executor } from '@/server/ledger';
 import { isolated } from '@/server/compute/isolated';
@@ -141,6 +143,11 @@ async function waitingForFetch(tx: Executor, now: Date): Promise<{ n: number }[]
   return [{ n: repositories.n + copies.n }];
 }
 
+/** It gets no jobs, so it does no work. */
+function isSick(node: typeof nodes.$inferSelect, now: Date): boolean {
+  return node.failures >= SICK_FAILURES && !!node.failedAt && now.getTime() - node.failedAt.getTime() < SICK_MS;
+}
+
 async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promise<string[]> {
   const { db, provider } = options;
   const made = await db.transaction(async (tx) => {
@@ -180,7 +187,8 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
     const open = mine.filter((n) => !n.endedAt);
     // An old one leases nothing any more, but it still runs, and counts.
     const working = open.filter(
-      (n) => n.cpus === pool.capacity.cpus && now.getTime() - (n.startedAt ?? now).getTime() < MAX_AGE_MS,
+      (n) =>
+        n.cpus === pool.capacity.cpus && !isSick(n, now) && now.getTime() - (n.startedAt ?? now).getTime() < MAX_AGE_MS,
     );
     const wanted = Math.min(work.n - working.length, pool.max - open.length);
     const ids: { id: string; token: string }[] = [];

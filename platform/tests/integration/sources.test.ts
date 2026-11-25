@@ -282,6 +282,7 @@ describe('an archive', () => {
     await lease();
     now = new Date(now.getTime() + 200_000);
     await expire(db, { now });
+    now = new Date(now.getTime() + 3_600_000);
     expect((await lease())?.steps[0].name).toBe('dep-0');
   });
 

@@ -371,3 +371,17 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 |---|---|
 | The tests | Taken, all of them |
 | RE8-2 a full disk blames a good copy | **Fixed:** only what tar says when it can't read an archive counts. Anything else, as a full disk, is the node's |
+
+## Round 12 (2026-11-25, at `67a8f38`)
+
+| Finding | Answer |
+|---|---|
+| 1 a sick node uses up a job's tries | **Fixed:** a failed job waits 30 s, then 1 and 2 min, and doesn't go to the node that failed it for 10 min after that. A node that fails three jobs in a row gets none for 30 min, doesn't count as a machine, and operators are told. Bad copies don't count |
+| 1 a `stalled` submission can't be made again | **Fixed:** it isn't the live one any more. It still holds its market |
+| 2 past the reserve | **Fixed:** refused when submitting and when a challenge is checked (503 `budget_exhausted`). What already waits ends after a day as `couldnt_finish` / `budget_exhausted` |
+| 3 an outage throws away finished work | **Fixed:** a node goes on reporting for 15 min after the paid time. That is taken as long as nobody else has the job, and the failure isn't counted then |
+| 3 what still runs | **Accepted:** it is stopped when its paid time ends, as nothing else limits a node nobody can reach. It is tried again later |
+| E11B-1 two manifests, another default disk | **Accepted** |
+| A paid balance of 1 µ | **Accepted** |
+| A market on a proven challenge | A question of market design |
+| Status, reasons, executor restart | **Accepted** |

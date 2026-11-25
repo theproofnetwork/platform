@@ -30,6 +30,7 @@ import {
   lease,
   planOf,
   report,
+  reportable,
   reportsOf,
   settleFetches,
   type QueueOptions,
@@ -412,7 +413,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     return json({});
   }
 
-  const { run, group } = await heldJob(deps.db, jobId, leaseNo.data, now);
+  const { run, group } = await heldJob(deps.db, jobId, leaseNo.data);
   const reports = await reportsOf(deps.db, run.id);
   const entry = planOf(run, reports);
   const keep = new Set(kept(entry, group));
@@ -452,14 +453,15 @@ function archivedBytes(reports: StoredReport[]): number {
   return reports.reduce((sum, r) => sum + r.outputs.filter((o) => o.has).reduce((n, o) => n + o.bytes, 0), 0);
 }
 
-async function heldJob(db: Db, id: string, leaseNo: number, now: Date): Promise<{ run: Run; group: string }> {
+/** What goes with a report may come as late as one. */
+async function heldJob(db: Db, id: string, leaseNo: number): Promise<{ run: Run; group: string }> {
   const [found] = await db
     .select({ job: jobs, run: runs })
     .from(jobs)
     .innerJoin(runs, eq(runs.id, jobs.runId))
     .where(eq(jobs.id, id));
   const job = found?.job;
-  if (!job || job.status !== 'leased' || job.leaseNo !== leaseNo || !job.paidUntil || job.paidUntil <= now) {
+  if (!job || found.run.status !== 'running' || !reportable(job, leaseNo)) {
     throw new HttpError(409, 'lease_lost');
   }
   return { run: found.run, group: job.group };

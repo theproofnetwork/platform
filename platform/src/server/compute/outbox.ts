@@ -49,6 +49,9 @@ async function handle(kind: string, run: Run | null, database: Db, alarms: Alarm
       message: 'A copy of an image was not the image. A fetch node may be lying.',
     });
   }
+  if (kind === 'node.failing') {
+    await alarms.raise({ kind: 'node_failing', message: 'A node failed several jobs in a row and gets none for now.' });
+  }
   if (!run) return;
   const id = submissionOf(run.subject);
   if (!id) return;
@@ -117,6 +120,10 @@ function outcomeOf({ id, result }: Run): Verdict {
   if (result?.outcome === 'quota_exhausted') {
     const message = 'The verification quota was used up before the run ended.';
     return { verdict: 'couldnt_finish', reason: 'quota_exhausted', message };
+  }
+  if (result?.outcome === 'budget_exhausted') {
+    const message = 'The month’s budget for free verification was used up before the run ended.';
+    return { verdict: 'couldnt_finish', reason: 'budget_exhausted', message };
   }
   throw new Error(`run ${id} ended without a result`);
 }

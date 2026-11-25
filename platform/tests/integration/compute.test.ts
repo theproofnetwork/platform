@@ -5,9 +5,10 @@ import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPool } from '@/db';
 import { applyGrants } from '@/db/grants';
-import { jobs, nodes, outbox, runs, steps, usageEntries, wallets } from '@/db/verify-schema';
+import { cloudSpend, jobs, nodes, outbox, runs, steps, usageEntries, wallets } from '@/db/verify-schema';
 import { Manifest, type Resources, type StepReport } from '@/lib/contract';
 import {
+  endUnaffordable,
   expire,
   failed,
   FREE_FAILURES_PER_DAY,
@@ -15,11 +16,18 @@ import {
   heartbeat,
   lease as leaseJob,
   MAX_RETRIES,
+  OTHER_NODE_MS,
+  PLATFORM_CAP_MICRO,
   pricePerHour,
   recordCloudSpend,
   report,
+  reserveOf,
+  RETRY_MS,
+  SICK_FAILURES,
+  SICK_MS,
   SLICE_MS,
   startRun,
+  UNAFFORDABLE_MS,
   type QueueOptions,
 } from '@/server/compute/queue';
 import { OPEN_RUNS, requireQuota } from '@/server/compute/quota';
@@ -335,9 +343,10 @@ describe('our failures', () => {
     await lease(db, 'old', { now: T0 });
     expect(await expire(db, { now: at(SLICE_MS) })).toBe(1);
     expect(await balance(account)).toBe(FREE_CAP_MICRO);
-    expect((await lease(db, 'new', { now: at(SLICE_MS) }))?.leaseNo).toBe(2);
+    expect(await lease(db, 'new', { now: at(SLICE_MS + RETRY_MS - 1) })).toBeNull();
+    expect((await lease(db, 'new', { now: at(SLICE_MS + RETRY_MS) }))?.leaseNo).toBe(2);
 
-    const late = { now: at(SLICE_MS + 1) };
+    const late = { now: at(SLICE_MS + RETRY_MS + 1) };
     expect(await heartbeat(db, id, 1, late)).toBeNull();
     expect(await complete(db, id, 1, 'forged', late)).toBe(false);
     expect(await failed(db, id, 1, late)).toBe(false);
@@ -345,11 +354,75 @@ describe('our failures', () => {
     expect((await run(id)).result).toMatchObject({ verdict: 'passed' });
   });
 
-  it('refuses a report after the paid time, even before the sweep', async () => {
+  it('takes a report after the paid time, as long as nobody else has the job', async () => {
     const { id } = await add(randomUUID());
     await lease(db, 'n', { now: T0 });
-    expect(await complete(db, id, 1, 'late', { now: at(SLICE_MS) })).toBe(false);
     expect(await heartbeat(db, id, 1, { now: at(SLICE_MS) })).toBeNull();
+    await expire(db, { now: at(SLICE_MS) });
+    expect(await job(id)).toMatchObject({ status: 'queued', failures: 1, expired: true });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(SLICE_MS + 60_000) })).toBe(true);
+    expect(await job(id)).toMatchObject({ status: 'done', failures: 0, expired: false });
+    expect((await run(id)).result).toMatchObject({ outcome: 'ran', verdict: 'passed' });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(SLICE_MS + 60_001) })).toBe(false);
+    await expectBooksBalance();
+  });
+
+  it('takes no late report of a job its node gave up', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(1) })).toBe(false);
+  });
+
+  it('tries a job on another node first, and later on the same', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    expect(await lease(db, 'n', { now: at(RETRY_MS) })).toBeNull();
+    expect((await lease(db, 'n1', { now: at(RETRY_MS) }))?.leaseNo).toBe(2);
+    await failed(db, id, 2, { now: at(RETRY_MS) });
+    expect(await lease(db, 'n1', { now: at(2 * RETRY_MS) })).toBeNull();
+    expect(await lease(db, 'n', { now: at(3 * RETRY_MS - 1) })).toBeNull();
+    expect((await lease(db, 'n', { now: at(3 * RETRY_MS) }))?.leaseNo).toBe(3);
+    await failed(db, id, 3, { now: at(3 * RETRY_MS) });
+    expect((await lease(db, 'n', { now: at(7 * RETRY_MS + OTHER_NODE_MS) }))?.leaseNo).toBe(4);
+  });
+
+  it('gives a node that fails job after job none for a while, and tells operators once', async () => {
+    for (let i = 0; i < SICK_FAILURES + 1; i++) await add(randomUUID());
+    for (let i = 0; i < SICK_FAILURES; i++) {
+      const j = (await lease(db, 'n', { now: at(i) }))!;
+      await failed(db, j.id, 1, { now: at(i) });
+    }
+    expect(await lease(db, 'n', { now: at(1000) })).toBeNull();
+    expect(await events()).toEqual(['node.failing']);
+    expect((await lease(db, 'n1', { now: at(1000) }))?.leaseNo).toBe(1);
+    const again = (await lease(db, 'n', { now: at(SICK_MS + SICK_FAILURES) }))!;
+    await complete(db, again.id, again.leaseNo, { ok: true }, { now: at(SICK_MS + SICK_FAILURES) });
+    const [node] = await db.select().from(nodes).where(eq(nodes.id, 'n'));
+    expect(node.failures).toBe(0);
+  });
+
+  it('says at once that the month’s budget is used up, and ends what has waited for a day', async () => {
+    const [free, paying] = [randomUUID(), randomUUID()];
+    await fund(free, 1_000_000n);
+    await fund(paying, 0n);
+    await topUp(db, paying, 1_000_000n, 'p', T0);
+    const [a, b] = [await add(free), await add(paying)];
+    const month = new Date().toISOString().slice(0, 7);
+    await db
+      .insert(cloudSpend)
+      .values([
+        { month, spentMicro: reserveOf(PLATFORM_CAP_MICRO) },
+        ...(month === '2026-11' ? [] : [{ month: '2026-11', spentMicro: reserveOf(PLATFORM_CAP_MICRO) }]),
+      ]);
+    await expect(requireQuota(free, ONE, db)).rejects.toMatchObject({ status: 503, code: 'budget_exhausted' });
+    await expect(requireQuota(paying, ONE, db)).resolves.toBeUndefined();
+    expect(await endUnaffordable(db, { now: at(UNAFFORDABLE_MS - 1) })).toBe(0);
+    expect(await endUnaffordable(db, { now: at(UNAFFORDABLE_MS) })).toBe(1);
+    expect((await run(a.id)).result).toEqual({ outcome: 'budget_exhausted' });
+    expect((await run(b.id)).status).toBe('running');
+    await expectBooksBalance();
   });
 
   it('keeps its place in the queue', async () => {
@@ -358,7 +431,7 @@ describe('our failures', () => {
     await add(account);
     await lease(db, 'n', { now: T0 });
     await failed(db, first.id, 1, { now: T0 });
-    expect((await lease(db, 'n', { now: T0 }))?.id).toBe(first.id);
+    expect((await lease(db, 'n1', { now: at(RETRY_MS) }))?.id).toBe(first.id);
   });
 
   it('stalls after the last retry, free of charge, with one event', async () => {
@@ -366,8 +439,8 @@ describe('our failures', () => {
     await fund(account, FREE_CAP_MICRO);
     const { id } = await add(account);
     for (let n = 1; n <= MAX_RETRIES + 1; n++) {
-      await lease(db, 'n', { now: T0 });
-      await failed(db, id, n, { now: T0 });
+      await lease(db, `n${n}`, { now: at(n * 600_000) });
+      await failed(db, id, n, { now: at(n * 600_000) });
     }
     expect((await job(id)).status).toBe('stalled');
     expect(await lease(db, 'n', { now: T0 })).toBeNull();
@@ -541,9 +614,10 @@ describe('groups', () => {
     const { run } = await begin();
     await build(run.id);
     for (let n = 1; n <= MAX_RETRIES + 1; n++) {
-      const b = (await lease(db, 'n', { now: at(2000) }))!;
+      const now = at(2000 + n * 600_000);
+      const b = (await lease(db, `n${n}`, { now }))!;
       expect(b.group).toBe('b');
-      await failed(db, b.id, n, { now: at(2000) });
+      await failed(db, b.id, n, { now });
     }
     expect((await getRun(run.id)).status).toBe('stalled');
     expect(await lease(db, 'n', { now: at(3000) })).toBeNull();
@@ -571,8 +645,9 @@ describe('groups', () => {
       [2, []],
       [3, [{ ...built, outputs: [{ name: 'o', sha256: sha, bytes: 11 }] }]],
     ] as [number, StepReport[]][]) {
-      const j = (await lease(db, 'n', { now: T0 }))!;
-      expect(await report(db, j.id, n, reports, { now: T0 })).toBe('again');
+      const now = at(n * 600_000);
+      const j = (await lease(db, `n${n}`, { now }))!;
+      expect(await report(db, j.id, n, reports, { now })).toBe('again');
     }
     expect((await jobsOf(run.id)).a.failures).toBe(3);
   });
