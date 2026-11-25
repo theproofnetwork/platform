@@ -378,7 +378,7 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 |---|---|
 | 1 a sick node uses up a job's tries | **Fixed:** a failed job waits 30 s, then 1 and 2 min, and doesn't go to the node that failed it for 10 min after that. A node that fails three jobs in a row gets none for 30 min (changed below), doesn't count as a machine, and operators are told. Bad copies don't count |
 | 1 a `stalled` submission can't be made again | **Fixed:** it isn't the live one any more. It still holds its market |
-| 2 past the reserve | **Fixed:** refused when submitting and when a challenge is checked (503 `budget_exhausted`). What already waits ends after a day as `couldnt_finish` / `budget_exhausted` |
+| 2 past the reserve | **Fixed:** refused when submitting and when a challenge is checked (503 `budget_exhausted`). What was accepted before: changed below |
 | 3 an outage throws away finished work | **Fixed:** a node goes on reporting for 15 min after the paid time. That is taken as long as nobody else has the job, and the failure isn't counted then |
 | 3 what still runs | **Accepted:** it is stopped when its paid time ends, as nothing else limits a node nobody can reach. It is tried again later |
 | E11B-1 two manifests, another default disk | **Accepted** |
@@ -395,3 +395,19 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | `plain_dir` | **Fixed** in the code: printable characters only. In use with the next Lean image |
 | Benched again by its next failure, no alarm | **Fixed:** failures count from 1 again after 30 min without one, so each bench takes three and has its alarm |
 | One job's failures count against several nodes | **Fixed** by the first |
+
+## Round 13 and the review (2026-11-25, at `97cf542`)
+
+| Finding | Answer |
+|---|---|
+| 1 prod's data | **Fresh.** 0005 to 0020 are one migration, which fails on a database with challenges. Round 12's is the next one, for dev. A dump of both chains is the same |
+| 2 `deploy.yml`, 3 verifiers without a manifest | **Accepted:** both are the old stack, which goes at the cutover |
+| 4 past the reserve | **Fixed:** the reserve only refuses new runs. What was accepted runs; at the full cap it waits for the next month, and its market with it. Nothing ends as `budget_exhausted` any more |
+| 5 a dependency in a `subDir` | **Fixed,** with a test; in use with the next Lean image. A dependency that isn't all there is a fault, and no rejection |
+| 6 a full disk of a node | **Fixed:** `/out` is allocated before the step runs, so a node without room fails the job itself |
+| 7 a storage outage | **Fixed:** inputs are tried for about a minute. When uploads fail for too long the node stops paying on, and goes on telling for 15 min |
+| 8 operations | **Fixed:** a missing setting is logged, and operators hear of work that waits for 15 min without a machine. `ADMIN_EMAILS` is in the list for production |
+| 9 old nodes | **Fixed:** nodes ignore fields they don't know, and a machine with another executor than today's gets no work |
+| A late report keeps the refund | **Fixed:** it is charged again |
+| Every report looks at all runs that wait for fetches | **Fixed:** only at its own |
+| The other small ones | Open |

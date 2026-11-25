@@ -100,6 +100,9 @@ struct Upload {
 
 /// No input is larger.
 const MAX_INPUT_BYTES: u64 = crate::contract::MAX_OUTPUT_BYTES;
+/// Of an input, which the store may not give for a moment: with pauses of 5, 15 and 45 seconds.
+const DOWNLOAD_TRIES: u32 = 4;
+const DOWNLOAD_PAUSE: Duration = Duration::from_secs(5);
 /// Tries of one part of a large upload.
 const PART_TRIES: u32 = 4;
 
@@ -387,12 +390,30 @@ impl Api {
         Ok(())
     }
 
-    /// Downloads an input and checks its hash.
+    /// Downloads an input and checks its hash. Tries again while the store doesn't answer.
     pub fn download(&self, url: &str, sha256: &str, to: &Path, stop: &dyn Fn() -> bool) -> Result<()> {
         let (agent, url, sha256) = (self.agent.clone(), url.to_owned(), sha256.to_owned());
         // Opened here: if it goes on after it was given up, it can't reach the next job's files.
         let file = File::create(to)?;
-        until(stop, move |cancel| download(&agent, &url, &sha256, file, &cancel))
+        let mut pause = DOWNLOAD_PAUSE;
+        for left in (0..DOWNLOAD_TRIES).rev() {
+            let (agent, url, sha256) = (agent.clone(), url.clone(), sha256.clone());
+            let mut again = file.try_clone()?;
+            again.seek(SeekFrom::Start(0))?;
+            again.set_len(0)?;
+            let done = until(stop, move |cancel| download(&agent, &url, &sha256, again, &cancel));
+            let Err(e) = done else { return Ok(()) };
+            if left == 0 || stop() || e.is::<Wrong>() {
+                return Err(e);
+            }
+            eprintln!("download: {e:#}");
+            let next = std::time::Instant::now() + pause;
+            while std::time::Instant::now() < next && !stop() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            pause *= 3;
+        }
+        bail!("not downloaded")
     }
 
     fn on_job(
@@ -462,6 +483,18 @@ impl<R: Read> Read for Cancellable<R> {
     }
 }
 
+/// The store answered, and will again: trying on changes nothing.
+#[derive(Debug)]
+struct Wrong(String);
+
+impl std::fmt::Display for Wrong {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Wrong {}
+
 fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File, cancel: &Cancel) -> Result<()> {
     let mut res = agent
         .get(url)
@@ -470,7 +503,11 @@ fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File, cancel
         .build()
         .call()
         .map_err(|_| anyhow!("downloading an input failed"))?;
-    ensure!(res.status() == 200, "an input answered {}", res.status());
+    let code = res.status().as_u16();
+    if (400..500).contains(&code) && code != 429 {
+        return Err(Wrong(format!("an input answered {code}")).into());
+    }
+    ensure!(code == 200, "an input answered {code}");
     let mut reader = res.body_mut().with_config().limit(MAX_INPUT_BYTES).reader();
     let mut hash = <sha2::Sha256 as sha2::Digest>::new();
     let mut buffer = vec![0; 64 * 1024];
@@ -483,10 +520,9 @@ fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File, cancel
         sha2::Digest::update(&mut hash, &buffer[..n]);
         file.write_all(&buffer[..n])?;
     }
-    ensure!(
-        crate::files::hex(&sha2::Digest::finalize(hash)) == sha256,
-        "an input has the wrong hash"
-    );
+    if crate::files::hex(&sha2::Digest::finalize(hash)) != sha256 {
+        return Err(Wrong("an input has the wrong hash".into()).into());
+    }
     Ok(())
 }
 

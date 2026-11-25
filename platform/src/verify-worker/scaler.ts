@@ -1,14 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, count, eq, gte, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { cloudSpend, fetches, images, jobs, nodes, outbox } from '@/db/verify-schema';
 import type { Resources } from '@/lib/contract';
 import {
   FETCH_CAP_MICRO,
   monthOf,
-  payingOnly,
   PLATFORM_CAP_MICRO,
   recordCloudSpend,
-  reserveOf,
   SICK_FAILURES,
   SICK_MS,
 } from '@/server/compute/queue';
@@ -39,6 +37,8 @@ export interface ScalerOptions {
   pools: PoolConfig[];
   /** The script a machine runs: downloads the executor and starts it with this token. */
   userData: (pool: 'compute' | 'fetch', token: string) => string | Promise<string>;
+  /** The executor in it. */
+  bundle?: string;
   platformCapMicro?: bigint;
   now?: Date;
 }
@@ -77,6 +77,43 @@ async function warnOfSpend(db: Db, cap: bigint, now: Date): Promise<void> {
       .returning();
     if (told) await tx.insert(outbox).values({ kind: 'spend.half', createdAt: now });
   });
+}
+
+/** Work waits this long without a machine asking for any: operators must look. */
+const STUCK_MS = 15 * 60_000;
+/** They are told this often. */
+const REMIND_MS = 6 * 3_600_000;
+
+/** Tells operators that nothing runs what waits, whatever the reason is. */
+export async function warnOfStuck(db: Db, now: Date): Promise<void> {
+  const since = new Date(now.getTime() - STUCK_MS);
+  const idle = async (pool: 'compute' | 'fetch') => {
+    const [seen] = await db
+      .select({ n: count() })
+      .from(nodes)
+      .where(and(eq(nodes.pool, pool), gte(nodes.lastSeenAt, since)));
+    return seen.n === 0;
+  };
+  const [jobsWait] = await db
+    .select({ n: count() })
+    .from(jobs)
+    .where(and(eq(jobs.status, 'queued'), lt(jobs.createdAt, since)));
+  const [running] = await db
+    .select({ n: count() })
+    .from(jobs)
+    .where(and(eq(jobs.status, 'leased'), gte(jobs.paidUntil, now)));
+  const [fetchesWait] = await db
+    .select({ n: count() })
+    .from(fetches)
+    .where(and(leasable(now), lt(fetches.createdAt, since)));
+  const stuck =
+    (jobsWait.n > 0 && running.n === 0 && (await idle('compute'))) || (fetchesWait.n > 0 && (await idle('fetch')));
+  if (!stuck) return;
+  const [told] = await db
+    .select({ n: count() })
+    .from(outbox)
+    .where(and(eq(outbox.kind, 'queue.stuck'), gte(outbox.createdAt, new Date(now.getTime() - REMIND_MS))));
+  if (told.n === 0) await db.insert(outbox).values({ kind: 'queue.stuck', createdAt: now });
 }
 
 /** Starts machines for what waits now, between two looks at everything. */
@@ -170,7 +207,6 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
             .where(
               and(
                 eq(jobs.status, 'queued'),
-                spend && spend.spentMicro >= reserveOf(cap) ? payingOnly() : undefined,
                 sql`(${jobs.resources}->>'cpus')::int <= ${pool.capacity.cpus}`,
                 sql`(${jobs.resources}->>'memoryMb')::int <= ${pool.capacity.memoryMb}`,
                 sql`(${jobs.resources}->>'diskMb')::int <= ${pool.capacity.diskMb}`,
@@ -188,7 +224,10 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
     // An old one leases nothing any more, but it still runs, and counts.
     const working = open.filter(
       (n) =>
-        n.cpus === pool.capacity.cpus && !isSick(n, now) && now.getTime() - (n.startedAt ?? now).getTime() < MAX_AGE_MS,
+        n.cpus === pool.capacity.cpus &&
+        !isSick(n, now) &&
+        n.bundle === (options.bundle ?? null) &&
+        now.getTime() - (n.startedAt ?? now).getTime() < MAX_AGE_MS,
     );
     const wanted = Math.min(work.n - working.length, pool.max - open.length);
     const ids: { id: string; token: string }[] = [];
@@ -203,7 +242,12 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
       );
       await tx
         .update(nodes)
-        .set({ startedAt: now, accountedUntil: now, pricePerHourMicro: pool.pricePerHourMicro })
+        .set({
+          bundle: options.bundle ?? null,
+          startedAt: now,
+          accountedUntil: now,
+          pricePerHourMicro: pool.pricePerHourMicro,
+        })
         .where(eq(nodes.id, id));
       ids.push({ id, token });
     }

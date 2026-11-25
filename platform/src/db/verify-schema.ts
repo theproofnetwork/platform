@@ -40,7 +40,7 @@ export type FetchResult =
         | 'snapshot_failed';
     };
 
-export type RunResultRow = ({ outcome: 'ran' } & Verdict) | { outcome: 'quota_exhausted' | 'budget_exhausted' };
+export type RunResultRow = ({ outcome: 'ran' } & Verdict) | { outcome: 'quota_exhausted' };
 
 /**
  * Everything the verification Worker owns: compute wallets (real money, in
@@ -158,6 +158,10 @@ export const jobs = verify.table(
     /** Rises with every lease; a report with an older number is refused. */
     leaseNo: integer('lease_no').notNull().default(0),
     nodeId: text('node_id'),
+    /** Of `expired`: what was given back, because its node seemed lost. */
+    refundedMicro: micro('refunded_micro')
+      .notNull()
+      .default(sql`0`),
     /** The nodes that failed it. If it ends well on another, it was their fault. */
     failedOn: text('failed_on').array().notNull().default([]),
     /** After a failure on our side: when it may be leased again. */
@@ -283,6 +287,8 @@ export const nodes = verify.table(
     /** Jobs it failed that another node didn't, since it last ended one, and when the last one was. */
     failures: integer('failures').notNull().default(0),
     failedAt: at('failed_at'),
+    /** Which executor it runs. */
+    bundle: text('bundle'),
     /** Machines the autoscaler started. Others, such as a developer's, have none of these. */
     instanceId: text('instance_id'),
     startedAt: at('started_at'),

@@ -421,13 +421,25 @@ fn uploads_what_other_groups_need_before_it_reports() {
 }
 
 #[test]
-fn reports_nothing_when_an_upload_fails() {
-    let (url, calls) = worker(|p| if p == "/put" { (500, String::new()) } else { normal(p) });
+fn stops_paying_when_uploads_fail_and_tells_once_they_work() {
+    let started = Instant::now();
+    let beats = Arc::new(Mutex::new(Vec::new()));
+    let seen = beats.clone();
+    let (url, calls) = worker(move |p| {
+        if p == "/put" && started.elapsed() < Duration::from_millis(3000) {
+            return (500, String::new());
+        }
+        if p.ends_with("/heartbeat") {
+            seen.lock().unwrap().push(started.elapsed());
+            return (200, r#"{"paidForMs":400}"#.into());
+        }
+        normal(p)
+    });
     let sandbox = fake(Some(End::Exited { code: 0 }));
-    let change = |_: &mut Lease| {};
-    // Gives up though it is paid on and on: the account's money is at stake.
-    assert!(run_beating(&url, &sandbox, 60_000, change, Duration::from_millis(1)).is_err());
-    assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (0, 1));
+    run_beating(&url, &sandbox, 400, |_| {}, Duration::from_millis(1)).unwrap();
+    // The account's money isn't spent on the store's fault.
+    assert!(beats.lock().unwrap().iter().all(|at| *at < Duration::from_millis(2500)));
+    assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (1, 0));
 }
 
 #[test]
@@ -812,7 +824,8 @@ fn passes_access_at_the_worker_and_nowhere_else() {
                 .push(String::from_utf8_lossy(&data[..n]).to_lowercase());
             let _ = write!(
                 stream,
-                "HTTP/1.1 204 x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                "HTTP/1.1 {} x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                if data.starts_with(b"GET") { 404 } else { 204 }
             );
         }
     });

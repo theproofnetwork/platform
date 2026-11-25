@@ -20,7 +20,7 @@ export async function requireRoom(accountId: string, database: Executor, soon = 
   }
 }
 
-/** Refuses what would only wait, because the platform's budget of the month is used up. */
+/** Refuses what the platform's budget of the month isn't for any more. What was accepted before runs. */
 export async function requireBudget(accountId: string, database: Executor, now: Date): Promise<void> {
   if (await budgetEnds(database, accountId, now)) {
     throw new ApiError(503, 'budget_exhausted', 'this month’s budget for free verification is used up');
@@ -58,7 +58,6 @@ export async function reserveSlice(
   const left = available(await lockWallet(tx, accountId, now));
   // Under the lock, so that many at once count each other.
   await requireRoom(accountId, tx);
-  await requireBudget(accountId, tx, now);
   const waiting = await tx
     .select({ price: jobs.pricePerHourMicro })
     .from(jobs)

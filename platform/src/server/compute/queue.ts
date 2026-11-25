@@ -52,8 +52,6 @@ export const OTHER_NODE_MS = 10 * 60_000;
 /** A node that failed this many jobs that ended well on others gets none for a while. */
 export const SICK_FAILURES = 3;
 export const SICK_MS = 30 * 60_000;
-/** What can't be paid from the platform's budget ends after this long. */
-export const UNAFFORDABLE_MS = 86_400_000;
 /** Jobs of an account per day whose first failure is refunded in full. */
 export const FREE_FAILURES_PER_DAY = 5;
 /** And how much of it. A build that saves its progress loses no more. */
@@ -67,17 +65,12 @@ export const PLATFORM_CAP_MICRO = 80_000_000n;
 /** Fetching is free, so it has its own part of it. */
 export const FETCH_CAP_MICRO = 15_000_000n;
 
-/** Beyond this part of the cap, free usage stops, so that paid work goes on. */
+/** Beyond this part of the cap nothing new of the free quota is accepted, so that paid work goes on. What was accepted runs. */
 export function reserveOf(cap: bigint): bigint {
   return (cap * 4n) / 5n;
 }
 
-/** Jobs of accounts that can pay beyond their free quota. */
-export function payingOnly() {
-  return sql`exists (select 1 from ${wallets} w where w.account_id = ${jobs.accountId} and w.paid_micro + w.credit_limit_micro > 0)`;
-}
-
-/** Whether the platform's budget runs nothing more of an account this month. */
+/** Whether the platform's budget accepts nothing more of an account this month. */
 export async function budgetEnds(tx: Executor, accountId: string, now: Date): Promise<boolean> {
   const [spend] = await tx
     .select()
@@ -222,7 +215,6 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
             sql`(${jobs.resources}->>'cpus')::int <= ${nodes.cpus}`,
             sql`(${jobs.resources}->>'memoryMb')::int <= ${nodes.memoryMb}`,
             sql`(${jobs.resources}->>'diskMb')::int <= ${nodes.diskMb}`,
-            spend && spend.spentMicro >= reserveOf(cap) ? payingOnly() : undefined,
             // One job at a time adds to an archive; the next one then has less to do.
             sql`not exists (select 1 from ${jobs} other where other.archive_key = ${jobs.archiveKey} and other.status = 'leased')`,
           ),
@@ -437,9 +429,11 @@ export async function report(
     // It wasn't lost after all.
     const ended = { endedAt: now, paidUntil: null, retryAt: null, expired: false };
     if (job.expired) {
+      // Then it isn't free either, as far as there is money.
+      await charge(tx, job.accountId, job.refundedMicro, job.id, now);
       await tx
         .update(jobs)
-        .set({ failures: job.failures - 1 })
+        .set({ failures: job.failures - 1, refundedMicro: 0n })
         .where(eq(jobs.id, job.id));
     }
     await giveBack(tx, job, unusedWorth(job, now), now);
@@ -537,13 +531,20 @@ async function advance(tx: Tx, run: Run, all: StepReport[], now: Date): Promise<
   }
 }
 
-/** Goes on with the runs whose repositories are all there. Safe to repeat. Returns how many. */
-export async function settleFetches(database: Db, now: Date = new Date()): Promise<number> {
+/** Goes on with the runs, or the run of one job, whose repositories are all there. Safe to repeat. Returns how many. */
+export async function settleFetches(database: Db, now: Date = new Date(), jobId?: string): Promise<number> {
   const waiting = await database
     .select({ runId: steps.runId, name: steps.name })
     .from(steps)
     .innerJoin(runs, eq(runs.id, steps.runId))
-    .where(and(isNull(steps.jobId), isNull(steps.report), eq(runs.status, 'running')));
+    .where(
+      and(
+        isNull(steps.jobId),
+        isNull(steps.report),
+        eq(runs.status, 'running'),
+        jobId ? sql`${runs.id} = (select j.run_id from ${jobs} j where j.id = ${jobId})` : undefined,
+      ),
+    );
   let went = 0;
   for (const { runId, name } of waiting) {
     const done = await isolated(`run ${runId}`, () =>
@@ -623,35 +624,6 @@ export async function expire(database: Db, options: QueueOptions = {}): Promise<
         } else {
           await ourFailure(tx, run, job, now, 'expired');
         }
-        return true;
-      }),
-    );
-    if (done) ended++;
-  }
-  return ended;
-}
-
-/** Ends runs the platform's budget has had nothing left for all day. Their submissions can be made again. */
-export async function endUnaffordable(database: Db, options: QueueOptions = {}): Promise<number> {
-  const now = options.now ?? new Date();
-  const waiting = await database
-    .selectDistinct({ runId: jobs.runId, accountId: jobs.accountId })
-    .from(jobs)
-    .where(and(eq(jobs.status, 'queued'), lte(jobs.createdAt, new Date(now.getTime() - UNAFFORDABLE_MS))));
-  let ended = 0;
-  for (const { runId, accountId } of waiting) {
-    if (!(await budgetEnds(database, accountId, now))) continue;
-    const done = await isolated(`run ${runId}`, () =>
-      database.transaction(async (tx) => {
-        const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update');
-        await lockOpenJobs(tx, runId);
-        const open = await tx
-          .select({ status: jobs.status })
-          .from(jobs)
-          .where(and(eq(jobs.runId, runId), inArray(jobs.status, ['queued', 'leased'])));
-        // What runs goes on to its end.
-        if (run?.status !== 'running' || open.length === 0 || open.some((j) => j.status === 'leased')) return false;
-        await finish(tx, run, { outcome: 'budget_exhausted' }, now);
         return true;
       }),
     );
@@ -757,13 +729,15 @@ function unusedWorth(job: Job, now: Date): bigint {
   return (BigInt(ms) * job.pricePerHourMicro) / 3_600_000n;
 }
 
-async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<void> {
+/** Returns what was given back. */
+async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<bigint> {
   const charged = { free: job.chargedFreeMicro, paid: job.chargedPaidMicro };
   const back = await refund(tx, job.accountId, amount, charged, job.id, now);
   await tx
     .update(jobs)
     .set({ chargedFreeMicro: charged.free - back.free, chargedPaidMicro: charged.paid - back.paid })
     .where(eq(jobs.id, job.id));
+  return back.free + back.paid;
 }
 
 /** The node failed the job, or a copy it was given was bad, or its lease ran out. */
@@ -784,8 +758,9 @@ async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure): 
   const free = job.failures === 0 && recent.n < FREE_FAILURES_PER_DAY;
   const most = priceOf(FREE_FAILURE_MS, job.pricePerHourMicro) + unusedWorth(job, now);
   const all = chargedSum(job);
-  await giveBack(tx, job, free ? (all < most ? all : most) : unusedWorth(job, now), now);
-  await retry(tx, run, job, now, how);
+  const back = await giveBack(tx, job, free ? (all < most ? all : most) : unusedWorth(job, now), now);
+  // Of a lost node nothing was left unused: what came back was for what ran.
+  await retry(tx, run, job, now, how, how === 'expired' ? back : 0n);
 }
 
 /**
@@ -805,7 +780,7 @@ async function countFailure(tx: Tx, nodeId: string, now: Date): Promise<void> {
   if (node?.failures === SICK_FAILURES) await tx.insert(outbox).values({ kind: 'node.failing', createdAt: now });
 }
 
-async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure): Promise<void> {
+async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure, refundedMicro: bigint): Promise<void> {
   const failures = job.failures + 1;
   const stalled = failures > MAX_RETRIES;
   const failedOn = how === 'node' && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
@@ -820,6 +795,7 @@ async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure): Promi
       exhausted: false,
       expired: how === 'expired',
       failedOn,
+      refundedMicro,
       retryAt,
     })
     .where(eq(jobs.id, job.id));

@@ -11,7 +11,7 @@ pub const AGAIN: u8 = 75;
 pub const MAX_IMAGE_BYTES: u64 = 10_000_000_000;
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Lease {
     pub job_id: String,
     pub lease_no: u64,
@@ -30,14 +30,13 @@ pub struct Lease {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Copy {
     pub url: String,
     pub sha256: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(untagged)]
 pub enum Input {
     /// `tree`: a packed directory.
     Stored {
@@ -51,7 +50,6 @@ pub enum Input {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StepInput {
     pub from: String,
     /// Below `/in`.
@@ -59,7 +57,6 @@ pub struct StepInput {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Archive {
     pub url: String,
     pub sha256: String,
@@ -69,7 +66,7 @@ pub struct Archive {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Step {
     pub name: String,
     /// All steps of a lease are of one group.
@@ -94,7 +91,7 @@ pub struct Step {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Output {
     pub name: String,
     pub max_bytes: u64,
@@ -110,7 +107,7 @@ pub struct Output {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Limits {
     pub pids: u64,
     pub seconds: Option<u64>,
@@ -118,7 +115,7 @@ pub struct Limits {
 
 /// What a group runs on. Each step may use all of it.
 #[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Resources {
     pub cpus: u32,
     pub memory_mb: u64,

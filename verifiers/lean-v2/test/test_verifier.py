@@ -55,7 +55,7 @@ class Verifier(unittest.TestCase):
     def lean(self, name, files, requires=(), lakefile=None, manifest=True):
         """A Lean package; requires: the results of `dependency`."""
         toml = "".join(f'[[require]]\nname = "{r["name"]}"\ngit = "{r["url"]}"\nrev = "main"\n' + r.get("toml", "") for r in requires)
-        entries = [{"type": "git", "url": r["url"], "rev": r["commit"], "name": r["name"], "subDir": None, "scope": r.get("scope", ""),
+        entries = [{"type": "git", "url": r["url"], "rev": r["commit"], "name": r["name"], "subDir": r.get("subDir"), "scope": r.get("scope", ""),
                     "inherited": r.get("inherited", False), "inputRev": "main", "configFile": r.get("config", "lakefile"),
                     "manifestFile": "lake-manifest.json"} for r in requires]
         base = {"lakefile.toml": TOML.format(n=name, lib=name, requires=toml)} if lakefile is None else {"lakefile.lean": lakefile}
@@ -95,6 +95,14 @@ class Verifier(unittest.TestCase):
 
     def test_accepts_a_proof(self):
         self.expect(("passed", "ok"), self.sub(PROOF))
+
+    def test_accepts_a_proof_with_a_dependency_below_its_repository(self):
+        commit, bundle = self.package({"a/sub/lakefile.toml": TOML.format(n="Below", lib="Below", requires=""),
+                                       "a/sub/Below.lean": "theorem below : 1 + 1 = 2 := rfl\n"})
+        url = "https://github.com/x/below"
+        self.sources[(url, commit)] = bundle
+        need = {"name": "Below", "url": url, "commit": commit, "subDir": "a/sub", "toml": 'subDir = "a/sub"\n'}
+        self.expect(("passed", "ok"), self.sub("import Below\ntheorem target : 1 + 1 = 2 := below\n", requires=[need]))
 
     def test_rejects_a_proof_that_does_not_compile(self):
         self.expect(("rejected", "build_failed"), self.sub("theorem target : 1 + 1 = 2 := by omg\n"))

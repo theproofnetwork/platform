@@ -31,7 +31,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 - **Wallet** (`compute/wallet.ts`): real money, never play money. $1.00 free per account, refilled over 30 days; top-ups; pay as you go with a credit limit. A job runs until it ends or the wallet is empty: `quota_exhausted`, the time used stays charged.
 - **Failures of ours** are refunded the first time, at most 20 minutes of a job and 5 jobs a day, as a submission can make its own sandbox fail. A failed job is tried three more times, after 30 s, 1 and 2 min, and on another node first; then its run is `stalled`. A node that fails three jobs which then end well on another gets none for 30 min. A node that couldn't reach the Worker may report up to 15 min late, while nobody else has the job.
 - **Per account:** 10 open runs, 5 submissions being copied, 100 new repositories a day (500 for its runs), 20 minutes of fetching (60). The queue serves whoever has the least running; fetching goes to challenges and submissions first, and to runs' fetches after five minutes, then to whoever kept nodes busy least. A submission takes its run's place when it is stored, and is refused when its account's day of fetching is used up.
-- **Platform:** $80 a month, of it $15 for fetching; free use stops at 80% (submitting answers 503 `budget_exhausted`; what waits ends after a day), operators hear at 50%.
+- **Platform:** $80 a month, of it $15 for fetching; at 80% nothing new is accepted of the free quota (503 `budget_exhausted`), and what was accepted runs; operators hear at 50%.
 
 ## Reuse
 - **Archives** (`grows` outputs, `compute/archive.ts`): kept between runs, only ever get more files. The key is a hash of everything the step can read, so nothing that differs can share one. One job at a time adds. A whole one is served without a node.
@@ -75,6 +75,8 @@ Each Worker names the other, so a new pair is deployed twice. Nodes already runn
 **Cloudflare:** [infra/cloudflare](../../infra/cloudflare/README.md), with the tokens that expire. **Postgres:** [infra/postgres](../../infra/postgres/README.md). **AWS:** `infra/aws`.
 
 **What a run did:** `verify.jobs` and `verify.steps` (how long each step ran, and what else the node spent time on: `ms`, `took`). Logs are in R2 under `evidence/<job>/<lease>/<step>.log`.
+
+**Before production** (fresh data): Access in front of the verification Worker, `ADMIN_EMAILS` on the web Worker (without it alarms are only logged), the scaler's settings, and a verifier with a manifest.
 
 ## Measured (dev, `m7i-flex.large`)
 - `import Mathlib`, archives loaded: challenge check on a fresh machine 8 min 20 s; a submission on the same machine 2 min 20 s; a submission whose `build` landed on a fresh one 9 min 20 s (#23).

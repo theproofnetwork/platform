@@ -461,13 +461,11 @@ impl Runner<'_> {
             left = left.saturating_sub(1);
             if paid.over() {
                 // Nobody pays any more, and the work is done: kept until the Worker can be reached again.
-                give_up.get_or_insert(Instant::now() + self.heartbeat * REPORT_LATE_BEATS);
+                give_up
+                    .get_or_insert(Instant::now() + (self.heartbeat * REPORT_LATE_BEATS).max(Duration::from_secs(3)));
             } else if left == 0 {
-                // Trying on would only spend the account's money.
-                match self.api.failed(lease, None) {
-                    Ok(_) => return Err(e),
-                    Err(e) => eprintln!("failed: {e:#}"),
-                }
+                // Trying on would only spend the account's money: from here it isn't paid on.
+                paid.done.store(true, Ordering::Relaxed);
             }
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_secs(30));

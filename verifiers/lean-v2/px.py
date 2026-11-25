@@ -11,6 +11,8 @@ IN, OUT, TMP = Path("/in"), Path("/out"), Path("/tmp")
 COMMIT = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
 MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 URL = re.compile(r"^https://[a-z0-9.-]+(:443)?/[A-Za-z0-9._~%/-]+$")
+# As in the contract: below an archive.
+SUBDIR = re.compile(r"^[A-Za-z0-9_.@+-]+(/[A-Za-z0-9_.@+-]+)*$")
 PACKAGE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_][A-Za-z0-9_.«»-]*$")
 TOOLCHAIN = "v4.34.0-rc2"
 
