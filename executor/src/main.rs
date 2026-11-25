@@ -85,6 +85,7 @@ fn main() -> Result<()> {
 
     let started = Instant::now();
     let mut last_job = Instant::now();
+    let mut failures = 0;
     loop {
         if max_age.is_some_and(|d| started.elapsed() >= d) || idle_exit.is_some_and(|d| last_job.elapsed() >= d) {
             return Ok(());
@@ -117,8 +118,14 @@ fn main() -> Result<()> {
         match api.lease() {
             Ok(Some(lease)) => {
                 println!("job {} lease {}", lease.job_id, lease.lease_no);
-                if let Err(e) = runner.run(&lease, asked) {
-                    eprintln!("job {}: {e:#}", lease.job_id);
+                match runner.run(&lease, asked) {
+                    Ok(()) => failures = 0,
+                    Err(e) => {
+                        eprintln!("job {}: {e:#}", lease.job_id);
+                        // A node that can't work mustn't use up the tries of every job.
+                        std::thread::sleep(Duration::from_secs(5 << failures));
+                        failures = 6.min(failures + 1);
+                    }
                 }
                 last_job = Instant::now();
                 continue;

@@ -391,7 +391,7 @@ const StepReport = z.strictObject({
 export type StepReport = z.infer<typeof StepReport>;
 
 /** Postgres can't store it as JSON otherwise. */
-function storable(value: unknown): boolean {
+export function storable(value: unknown): boolean {
   if (typeof value === 'string') return !value.includes('\0') && value.isWellFormed();
   if (Array.isArray(value)) return value.every(storable);
   if (value === null || typeof value !== 'object') return true;
@@ -453,7 +453,11 @@ export type Upload = z.infer<typeof Upload>;
 /** That all parts of a large upload are there, in order. */
 export const Uploaded = z.strictObject({
   file: Upload,
-  uploadId: z.string().min(1).max(2000),
+  uploadId: z
+    .string()
+    .min(1)
+    .max(2000)
+    .refine((s) => s.isWellFormed()),
   etags: z
     .array(z.string().regex(/^[A-Za-z0-9._-]{1,200}$/))
     .min(1)

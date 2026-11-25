@@ -411,3 +411,19 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | A late report keeps the refund | **Fixed:** it is charged again |
 | Every report looks at all runs that wait for fetches | **Fixed:** only at its own |
 | The other small ones | Open |
+
+## Round 14 (2026-11-25, at `dd58585`)
+
+| Finding | Answer |
+|---|---|
+| 1 a full `/out` benches a node | **Fixed:** what the steps of a job make and read together fits its `diskMb`, or the step ends with the limit `disk`. The node keeps room for that three times (`/out`, what is taken, packed), and its disk is larger. A failure counts only when the group really ends well elsewhere |
+| 2 a node that can't work | **Fixed:** whatever fails before the steps is told with `/failed`; after a failure the node waits 5 s to about 5 min before the next job. A lease that ran out counts against its node too, by the same rule as a failure |
+| 3 every 400 and 413 is the steps' fault | **Fixed:** only `too_large`, `unstorable` and `too_many_archives`, in the Worker's words. Any other fails the job on that node. Uploads go 64 at a time; `sandbox_error` and `quota` stay |
+| 4 a half counts an earlier failure again | **Fixed:** counted once |
+| 5 a machine all month for little | **Fixed:** a job costs at least a minute |
+| 6 a longer storage outage | **Accepted:** a job has three retries after that minute, each later than the one before. After those the run stalls and operators hear of it |
+| 7 `0006` again | **Not in use:** dev is at the old `0020`. In `backend-redesign.md` |
+| Deadlock of two reports | **Fixed:** nodes are locked in one order |
+| `keptFile`, `uploadId` | **Fixed.** A kept file that can't be stored counts as not there |
+| Old fetch nodes, the outbox, migration messages, a `null` manifest, the API's texts, unused alarms, the README | **Fixed** |
+| The others | Open |

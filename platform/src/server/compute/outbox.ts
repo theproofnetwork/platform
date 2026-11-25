@@ -20,7 +20,7 @@ export async function processOutbox(database: Db, alarms: Alarms, limit = 100): 
     .from(outbox)
     .leftJoin(runs, eq(runs.id, outbox.runId))
     .where(isNull(outbox.processedAt))
-    .orderBy(asc(outbox.id))
+    .orderBy(asc(outbox.tries), asc(outbox.id))
     .limit(limit);
   let handled = 0;
   for (const { event, run } of open) {
@@ -29,7 +29,11 @@ export async function processOutbox(database: Db, alarms: Alarms, limit = 100): 
       await database.update(outbox).set({ processedAt: new Date() }).where(eq(outbox.id, event.id));
       handled++;
     } catch (err) {
-      // One bad event never holds up the others; it is tried again next time.
+      // One bad event never holds up the others; it is tried again next time, after them.
+      await database
+        .update(outbox)
+        .set({ tries: event.tries + 1 })
+        .where(eq(outbox.id, event.id));
       console.error(
         JSON.stringify({ level: 'error', msg: 'outbox event failed', id: String(event.id), error: String(err) }),
       );

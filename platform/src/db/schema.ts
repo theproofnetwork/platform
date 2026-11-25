@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  check,
   bigint,
   bigserial,
   boolean,
@@ -191,6 +192,7 @@ export const verifiers = pgTable(
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
+    check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
     uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),
   ],
 );

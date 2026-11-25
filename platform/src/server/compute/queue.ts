@@ -56,6 +56,8 @@ export const SICK_MS = 30 * 60_000;
 export const FREE_FAILURES_PER_DAY = 5;
 /** And how much of it. A build that saves its progress loses no more. */
 export const FREE_FAILURE_MS = 20 * 60_000;
+/** A job costs at least this long: a machine waits for the next one. */
+export const MIN_PAID_MS = 60_000;
 /** More than any honest run stores in archives, even with all of Mathlib. */
 export const MAX_RUN_ARCHIVE_BYTES = 60_000_000_000;
 /** How often a job may stop half way and go on. */
@@ -424,10 +426,8 @@ export async function report(
       await ourFailure(tx, run, job, now, 'node');
       return 'again';
     }
-    for (const id of job.failedOn) if (id !== job.nodeId) await countFailure(tx, id, now);
-    if (job.nodeId) await tx.update(nodes).set({ failures: 0, failedAt: null }).where(eq(nodes.id, job.nodeId));
     // It wasn't lost after all.
-    const ended = { endedAt: now, paidUntil: null, retryAt: null, expired: false };
+    const ended = { endedAt: now, paidUntil: null, retryAt: null, expired: false, failedOn: [] };
     if (job.expired) {
       // Then it isn't free either, as far as there is money.
       await charge(tx, job.accountId, job.refundedMicro, job.id, now);
@@ -436,12 +436,16 @@ export async function report(
         .set({ failures: job.failures - 1, refundedMicro: 0n })
         .where(eq(jobs.id, job.id));
     }
-    await giveBack(tx, job, unusedWorth(job, now), now);
+    const least = priceOf(MIN_PAID_MS, job.pricePerHourMicro);
+    const spare = chargedSum(job) - least;
+    const unused = unusedWorth(job, now);
+    await giveBack(tx, job, spare < unused ? spare : unused, now);
     const partOf = (r: StepReport | undefined) => r?.outputs.find((o) => o.has);
     const stopped = reports.find((r) => r.end.kind === 'limit' && r.end.limit === 'quota');
     if (stopped) {
       const part = partOf(stopped);
       if (part && job.archiveKey) await growArchive(tx, job.archiveKey, job.archiveFrom, part, now, false);
+      await countFailures(tx, job, false, now);
       await tx
         .update(jobs)
         .set({ status: 'done', ...ended })
@@ -459,6 +463,7 @@ export async function report(
       halfBytes <= MAX_RUN_ARCHIVE_BYTES
     ) {
       await growArchive(tx, job.archiveKey, job.archiveFrom, half, now, false);
+      await countFailures(tx, job, true, now);
       await tx
         .update(jobs)
         .set({
@@ -469,6 +474,7 @@ export async function report(
           paidUntil: null,
           retryAt: null,
           expired: false,
+          failedOn: [],
           exhausted: false,
           chargedFreeMicro: 0n,
           chargedPaidMicro: 0n,
@@ -495,6 +501,7 @@ export async function report(
         .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
     }
     const ran = entry.steps.filter((s) => s.group === job.group).length === reports.length && reports.every(ranWell);
+    await countFailures(tx, job, ran, now);
     const key = ran ? groupKey(run, entry, job.group, earlier) : null;
     if (key) await keepResults(tx, key, run.id, reports, now);
     await advance(tx, run, [...earlier, ...reports], now);
@@ -764,9 +771,18 @@ async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure): 
 }
 
 /**
- * Another node could do what this one couldn't. Only that counts: what fails
- * everywhere may be the job's doing, and nobody must be able to take nodes away.
+ * This node did the job. If it ended well, it could do what those before couldn't. Only that counts:
+ * what fails everywhere may be the job's doing, and nobody must be able to take nodes away.
  */
+async function countFailures(tx: Tx, job: Job, well: boolean, now: Date): Promise<void> {
+  const failedHere = well ? job.failedOn : [];
+  // In one order, as two reports may be about the same nodes.
+  for (const id of [...new Set([...failedHere, ...(job.nodeId ? [job.nodeId] : [])])].sort()) {
+    if (id === job.nodeId) await tx.update(nodes).set({ failures: 0, failedAt: null }).where(eq(nodes.id, id));
+    else await countFailure(tx, id, now);
+  }
+}
+
 async function countFailure(tx: Tx, nodeId: string, now: Date): Promise<void> {
   const old = new Date(now.getTime() - SICK_MS).toISOString();
   const [node] = await tx
@@ -783,7 +799,7 @@ async function countFailure(tx: Tx, nodeId: string, now: Date): Promise<void> {
 async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure, refundedMicro: bigint): Promise<void> {
   const failures = job.failures + 1;
   const stalled = failures > MAX_RETRIES;
-  const failedOn = how === 'node' && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
+  const failedOn = how !== 'at_once' && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
   // A copy that was bad isn't used again: any node can go on at once.
   const retryAt = how === 'at_once' ? null : new Date(now.getTime() + RETRY_MS * 2 ** (failures - 1));
   await tx

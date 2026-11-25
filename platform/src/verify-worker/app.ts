@@ -8,6 +8,7 @@ import {
   MAX_IMAGE_BYTES,
   Report,
   Sha256,
+  storable,
   Upload,
   Uploaded,
   type FetchLease,
@@ -117,8 +118,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
   const { id: nodeId, bundle } = await nodeOf(req, deps.db, 'compute', now);
-  // Another executor than today's may not understand the lease. It ends when it has been idle.
-  if (bundle && deps.bundle && bundle !== deps.bundle) return new Response(null, { status: 204 });
+  if (outdated(bundle, deps)) return new Response(null, { status: 204 });
   const leased = await lease(deps.db, nodeId, { ...deps.queue, now });
   if (!leased) return new Response(null, { status: 204 });
   const { job, run, reports } = leased;
@@ -247,9 +247,15 @@ async function nodeOf(
   return node;
 }
 
+/** Another executor than today's may not understand the lease. It ends when it has been idle. */
+function outdated(bundle: string | null, deps: Deps): boolean {
+  return !!bundle && !!deps.bundle && bundle !== deps.bundle;
+}
+
 async function takeFetch(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
-  await nodeOf(req, deps.db, 'fetch', now);
+  const { bundle } = await nodeOf(req, deps.db, 'fetch', now);
+  if (outdated(bundle, deps)) return new Response(null, { status: 204 });
   const row = await leaseFetch(deps.db, now);
   if (!row) return new Response(null, { status: 204 });
   const body: FetchLease = {
@@ -285,6 +291,8 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
     const parsed = FetchReport.safeParse(body?.report);
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
     result = parsed.data;
+    // The repository's doing: there is no such file that could be read.
+    if (result.kind === 'fetched' && !storable(result.keptFile)) result = { ...result, keptFile: null };
     if (result.kind === 'fetched') await requireStored(deps, snapshotKey(result.bundleSha256), result.bytes, now);
   }
   if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
@@ -297,7 +305,8 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
 
 async function takeImage(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
-  await nodeOf(req, deps.db, 'fetch', now);
+  const { bundle } = await nodeOf(req, deps.db, 'fetch', now);
+  if (outdated(bundle, deps)) return new Response(null, { status: 204 });
   const row = await leaseImage(deps.db, now);
   if (!row) return new Response(null, { status: 204 });
   const body: ImageLease = {
@@ -413,7 +422,11 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   }
   if (action === 'report') {
     const parsed = Report.safeParse((body as { report?: unknown }).report);
-    if (!parsed.success) throw new HttpError(400, 'invalid_body');
+    if (!parsed.success) {
+      // Only this is what the steps made; anything else is the node's.
+      const sound = Report.safeParse(wellFormed((body as { report?: unknown }).report)).success;
+      throw new HttpError(400, sound ? 'unstorable' : 'invalid_body');
+    }
     const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     // Nobody is woken: this node asks for the next jobs at once, which are often short. If they aren't, the next minute's look adds a machine.
@@ -455,6 +468,14 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   const uploads = [];
   for (const file of parsed.data.files) uploads.push(await place(deps, keyOf(file), file, now));
   return json({ uploads });
+}
+
+/** The same without the text that can't be stored. */
+function wellFormed(value: unknown): unknown {
+  if (typeof value === 'string') return value.replaceAll('\0', '').toWellFormed();
+  if (Array.isArray(value)) return value.map(wellFormed);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [wellFormed(k), wellFormed(v)]));
 }
 
 /** The archives a run has made or used so far. */

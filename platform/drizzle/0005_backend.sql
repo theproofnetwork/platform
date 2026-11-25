@@ -1,4 +1,9 @@
 -- For a database without challenges: production starts with none. It fails on others, on purpose.
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM "challenges") THEN
+    RAISE EXCEPTION 'this is for a database without challenges';
+  END IF;
+END $$;--> statement-breakpoint
 CREATE SCHEMA "verify";
 --> statement-breakpoint
 CREATE TYPE "verify"."fetch_status" AS ENUM('queued', 'leased', 'done', 'failed');--> statement-breakpoint

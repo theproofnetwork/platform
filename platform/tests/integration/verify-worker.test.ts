@@ -234,8 +234,12 @@ describe('a leased job', () => {
       const outputs = [{ name: 'o', sha256: sha, bytes: 1, value }];
       const steps = made.steps.map((s) => ({ ...s, outputs }));
       const res = await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: 1, report: { steps } });
-      expect(res.status).toBe(400);
+      expect([res.status, (await res.json()).error.code]).toEqual([400, 'unstorable']);
     }
+    // Anything else isn't the steps' fault.
+    const steps = made.steps.map((s) => ({ ...s, took: 'x'.repeat(501) }));
+    const res = await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: 1, report: { steps } });
+    expect([res.status, (await res.json()).error.code]).toEqual([400, 'invalid_body']);
   });
 
   it('is run again when the report makes no sense, and free only the first time', async () => {
@@ -396,7 +400,10 @@ describe('from submission to outcome', () => {
     await processOutbox(db, alarms);
     const rows = await db.select().from(outbox);
     expect(rows.find((o) => o.runId === good.id)?.processedAt).not.toBeNull();
-    expect(rows.find((o) => o.runId === bad.id)?.processedAt).toBeNull();
+    expect(rows.find((o) => o.runId === bad.id)).toMatchObject({ processedAt: null, tries: 1 });
+    await db.insert(outbox).values({ kind: 'spend.half', createdAt: now });
+    // Though it is older.
+    expect(await processOutbox(db, alarms, 1)).toBe(1);
   });
 
   it('ends as out of quota, and can be submitted again', async () => {

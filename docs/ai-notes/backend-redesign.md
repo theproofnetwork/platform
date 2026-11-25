@@ -19,7 +19,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 1. The web app stores the submission (`snapshotting`) and asks for a copy of its repository. From then on it counts as submitted and holds its market. A machine is woken.
 2. A fetch node copies the repository at that commit as a git bundle. The web app is told, and starts a **run**: one use of a verifier's entry point.
 3. A run's steps are grouped. A **job** is what is leased: one group. Groups wait for those they read from, and others run at the same time.
-4. A node leases the job that is due, pays its first two minutes from the account's wallet, and renews every minute. It stops at the end of the paid time even when it can't reach us.
+4. A node leases the job that is due, pays its first two minutes from the account's wallet, and renews every minute. A job costs at least one. It stops at the end of the paid time even when it can't reach us.
 5. It reports how each step ended, with hashes. It never sends a verdict: `lib/contract/verdict.ts` is the only place that decides one. A check that rejects ends the run early.
 6. The verdict and an outbox row commit together, the web app is told at once, and cron is the fallback.
 
@@ -60,12 +60,14 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 **Deploy dev** (`deploy-dev.yml` does the same from GitHub; token in the secret `CLOUDFLARE_DEV_TOKEN`), in `platform/`:
 ```sh
-scripts/dev-db.sh npm run db:migrate              # through pg-dev.proofexchange.org, behind Access
+scripts/dev-db.sh npm run db:migrate              # through pg-dev.qedmarket.com, behind Access
 ../executor/bundle.sh node.tgz                    # what nodes run. Wait for CI first: only it tests as root
 npx tsx --env-file=.env scripts/publish-node-bundle.ts node.tgz   # its name goes to NODE_BUNDLE in wrangler.verify.jsonc
 npx vinext-cloudflare deploy                      # with .env moved away
 rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
 ```
+`0006` was edited while only tests had run it: a database must be at the old `0020` (dev is), or new.
+
 Each Worker names the other, so a new pair is deployed twice. Nodes already running keep their version until they end.
 
 **Release the Lean verifier:** a tag `lean-v2-*` publishes its images; `make_manifest.py` with their digests prints the manifest; `POST /api/v1/verifiers` as an admin. The digest is part of the archives' keys, so a release starts without any.
