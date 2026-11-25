@@ -26,7 +26,7 @@ jobs:
       run:
         working-directory: platform
     env:
-      CLOUDFLARE_ACCOUNT_ID: 2471e795cf2fe83986f684c4b94e6939
+      CLOUDFLARE_ACCOUNT_ID: a5919e89cd62948d92e662cacb7f7efa
       CI: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
