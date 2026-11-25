@@ -218,6 +218,15 @@ describe('a leased job', () => {
     expect((await db.select().from(runs))[0].result).toMatchObject({ outcome: 'ran', verdict: 'rejected' });
   });
 
+  it('gives nothing to a machine with another executor than today’s', async () => {
+    await submit();
+    await db.update(nodes).set({ bundle: 'old' });
+    deps.bundle = 'new';
+    expect((await post('/v1/lease', token)).status).toBe(204);
+    await db.update(nodes).set({ bundle: 'new' });
+    expect((await post('/v1/lease', token)).status).toBe(200);
+  });
+
   it('refuses a report with text that can’t be stored', async () => {
     await submit();
     const lease = await leased();

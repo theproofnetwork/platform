@@ -8,7 +8,6 @@ import { applyGrants } from '@/db/grants';
 import { cloudSpend, jobs, nodes, outbox, runs, steps, usageEntries, wallets } from '@/db/verify-schema';
 import { Manifest, type Resources, type StepReport } from '@/lib/contract';
 import {
-  endUnaffordable,
   expire,
   failed,
   FREE_FAILURES_PER_DAY,
@@ -27,7 +26,6 @@ import {
   SICK_MS,
   SLICE_MS,
   startRun,
-  UNAFFORDABLE_MS,
   type QueueOptions,
 } from '@/server/compute/queue';
 import { OPEN_RUNS, requireQuota } from '@/server/compute/quota';
@@ -364,6 +362,11 @@ describe('our failures', () => {
     expect(await job(id)).toMatchObject({ status: 'done', failures: 0, expired: false });
     expect((await run(id)).result).toMatchObject({ outcome: 'ran', verdict: 'passed' });
     expect(await complete(db, id, 1, { ok: true }, { now: at(SLICE_MS + 60_001) })).toBe(false);
+    // It ran after all, so it isn't free.
+    const { rows } = await db.execute(
+      sql`select -sum(free_micro + paid_micro) as used from verify.usage_entries where job_id = ${id}`,
+    );
+    expect(BigInt(rows[0].used as string)).toBe(SLICE);
     await expectBooksBalance();
   });
 
@@ -420,7 +423,7 @@ describe('our failures', () => {
     expect(await events()).toEqual(['run.stalled']);
   });
 
-  it('says at once that the month’s budget is used up, and ends what has waited for a day', async () => {
+  it('refuses new runs of the free quota once the month’s reserve is reached, and runs what was accepted', async () => {
     const [free, paying] = [randomUUID(), randomUUID()];
     await fund(free, 1_000_000n);
     await fund(paying, 0n);
@@ -435,10 +438,8 @@ describe('our failures', () => {
       ]);
     await expect(requireQuota(free, ONE, db)).rejects.toMatchObject({ status: 503, code: 'budget_exhausted' });
     await expect(requireQuota(paying, ONE, db)).resolves.toBeUndefined();
-    expect(await endUnaffordable(db, { now: at(UNAFFORDABLE_MS - 1) })).toBe(0);
-    expect(await endUnaffordable(db, { now: at(UNAFFORDABLE_MS) })).toBe(1);
-    expect((await run(a.id)).result).toEqual({ outcome: 'budget_exhausted' });
-    expect((await run(b.id)).status).toBe('running');
+    const got = [await lease(db, 'n', { now: T0 }), await lease(db, 'n1', { now: T0 })];
+    expect(got.map((j) => j?.runId).sort()).toEqual([a.runId, b.runId].sort());
     await expectBooksBalance();
   });
 
@@ -677,17 +678,6 @@ describe('groups', () => {
     for (let i = 0; i < 5; i++)
       order.push((await lease(db, `n${i}`, { now: T0 }))!.accountId === many ? 'many' : 'one');
     expect(order).toEqual(['many', 'one', 'many', 'many', 'many']);
-  });
-
-  it('keeps the last part of the platform’s cap for accounts that pay', async () => {
-    const [free, paying] = [randomUUID(), randomUUID()];
-    await add(free);
-    await fund(paying, 0n, 1_000_000n);
-    const paid = await add(paying);
-    await recordCloudSpend(db, 85n, T0);
-    expect((await lease(db, 'n', { now: T0, platformCapMicro: 100n }))?.id).toBe(paid.id);
-    expect(await lease(db, 'n', { now: T0, platformCapMicro: 100n })).toBeNull();
-    expect(await lease(db, 'n', { now: T0, platformCapMicro: 200n })).not.toBeNull();
   });
 
   it('lets an account have so many open runs', async () => {

@@ -64,6 +64,8 @@ export interface Deps {
   /** Signs lease tokens. */
   secret: string;
   store: StoreCredentials;
+  /** The executor that machines run today. */
+  bundle?: string;
   queue?: Pick<QueueOptions, 'platformCapMicro'>;
   now?: () => Date;
   /** Something ended that the web app acts on. */
@@ -114,7 +116,9 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
 async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
-  const nodeId = await nodeOf(req, deps.db, 'compute', now);
+  const { id: nodeId, bundle } = await nodeOf(req, deps.db, 'compute', now);
+  // Another executor than today's may not understand the lease. It ends when it has been idle.
+  if (bundle && deps.bundle && bundle !== deps.bundle) return new Response(null, { status: 204 });
   const leased = await lease(deps.db, nodeId, { ...deps.queue, now });
   if (!leased) return new Response(null, { status: 204 });
   const { job, run, reports } = leased;
@@ -221,7 +225,12 @@ function outputKey(
 }
 
 /** The node a token belongs to, if it may do this. */
-async function nodeOf(req: Request, db: Db, pool: 'compute' | 'fetch', now: Date): Promise<string> {
+async function nodeOf(
+  req: Request,
+  db: Db,
+  pool: 'compute' | 'fetch',
+  now: Date,
+): Promise<{ id: string; bundle: string | null }> {
   const [node] = await db
     .update(nodes)
     .set({ lastSeenAt: now })
@@ -233,9 +242,9 @@ async function nodeOf(req: Request, db: Db, pool: 'compute' | 'fetch', now: Date
         isNull(nodes.revokedAt),
       ),
     )
-    .returning({ id: nodes.id });
+    .returning({ id: nodes.id, bundle: nodes.bundle });
   if (!node) throw new HttpError(401, 'unauthorized');
-  return node.id;
+  return node;
 }
 
 async function takeFetch(req: Request, deps: Deps): Promise<Response> {
@@ -408,7 +417,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     // Nobody is woken: this node asks for the next jobs at once, which are often short. If they aren't, the next minute's look adds a machine.
-    await settleFetches(deps.db, now);
+    await settleFetches(deps.db, now, jobId);
     await tellOfNews(deps);
     return json({});
   }
