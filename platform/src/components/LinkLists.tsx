@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { CommentEntryJson, MarketJson } from '@/components/market-types';
+import { gist } from '@/lib/markdown-tree';
 import { RuledList } from '@/components/ui';
 import { ago } from '@/lib/format';
 import { commentPath, marketPath } from '@/lib/paths';
@@ -44,10 +45,4 @@ export function CommentEntryList({ comments }: { comments: CommentEntryJson[] })
       ))}
     </RuledList>
   );
-}
-
-/** A comment's first line as plain text, its Markdown links reduced to their text. */
-export function gist(body: string): string {
-  const line = body.split('\n').find((l) => l.trim() !== '') ?? '';
-  return line.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').trim();
 }

@@ -1,15 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import fc from 'fast-check';
-import { eq, inArray, sql } from 'drizzle-orm';
-import { accounts, challengeLinks, challenges, commentLinks, comments, markets } from '@/db/schema';
+import { eq, sql } from 'drizzle-orm';
+import { accounts, challengeLinks, challenges, commentLinks, comments, marketParticipants, markets } from '@/db/schema';
 import { getPool } from '@/db';
-import { rebuildActivity, withActivity } from '@/server/activity';
 import { challengeStatement, fillStatements } from '@/server/challenge-source';
 import { createChallenge } from '@/server/challenges';
 import { postComment } from '@/server/comments';
 import { recordExistingLinks } from '@/server/links';
+import { recordParticipants } from '@/server/participants';
 import { countMarkets } from '@/server/views';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { api, personWithToken } from './api-client';
@@ -161,6 +160,34 @@ describe('statements in search', () => {
     );
     expect((await get(`/markets/${missing.slug}`)).challenge.statement).toBeNull();
   });
+
+  it('I18-AC15: a list carries no statements, a summary neither descriptions nor statements', async () => {
+    const alice = await personWithToken('alice');
+    setSnapshotter(fakeSnapshotter({ 'Challenges/Twin.lean': TWIN }));
+    const m = await open(alice.token, {
+      description: 'Twin primes, described at length.',
+      module: 'Challenges.Twin',
+      theorem: 'Challenges.Twin.main',
+    });
+    const keys = (market: Body) => Object.keys(market.challenge);
+
+    const one = await get(`/markets/${m.id}`);
+    expect(one.challenge.description).toBe('Twin primes, described at length.');
+    expect(one.challenge.statement).toContain('theorem main');
+    const [listed] = (await get(`/markets?challenge=${m.challenge.id}`)).items;
+    expect(listed.challenge.description).toBe('Twin primes, described at length.');
+    expect(keys(listed)).not.toContain('statement');
+
+    for (const summary of [
+      await get(`/markets/${m.id}?view=summary`),
+      ...(await get(`/markets?challenge=${m.challenge.id}&view=summary`)).items,
+      ...(await get(`/markets?challenge=${m.challenge.id}&view=summary&grouped=true`)).items,
+    ]) {
+      expect(keys(summary)).not.toContain('description');
+      expect(keys(summary)).not.toContain('statement');
+      expect(summary.challenge.title).toBe(m.challenge.title);
+    }
+  });
 });
 
 describe('ranking', () => {
@@ -181,88 +208,65 @@ describe('ranking', () => {
     expect(titlesOf(await get('/markets?sort=relevance'))).toEqual(['Ternary problem', 'Goldbach conjecture']);
   });
 
-  /** 20 trades (or comments) a month ago, as the engine would have recorded them then. */
-  async function pastActivity(marketId: string, column: 'tradingActivity' | 'discussionActivity', n: number) {
-    for (let i = 0; i < n; i++) {
-      const at = new Date(Date.now() - 30 * DAY + i * 60_000);
-      await db
-        .update(markets)
-        .set({ [column]: withActivity(markets[column], at) })
-        .where(eq(markets.id, marketId));
-    }
+  /** Moves every participant of `marketId` back, as if they last took part `days` ago. */
+  async function tookPartDaysAgo(marketId: string, days: number) {
+    await db
+      .update(marketParticipants)
+      .set({ lastActiveAt: new Date(Date.now() - days * DAY) })
+      .where(eq(marketParticipants.marketId, marketId));
   }
 
-  it('I18-AC4: 10 trades or comments today outrank 20 a month ago, with no background job', async () => {
+  it('I18-AC4: participants ranks by the accounts that traded or commented this week, each once', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
-    const busyLastMonth = await open(alice.token, { title: 'Busy last month' });
-    const busyToday = await open(alice.token, { title: 'Busy today' });
+    const carol = await personWithToken('carol');
+    const washed = await open(alice.token, { title: 'Washed' });
+    const shared = await open(alice.token, { title: 'Shared' });
+    const lastMonth = await open(alice.token, { title: 'Busy last month' });
     await open(alice.token, { title: 'Quiet' });
 
-    await pastActivity(busyLastMonth.id, 'tradingActivity', 20);
-    await pastActivity(busyLastMonth.id, 'discussionActivity', 20);
-    for (let i = 0; i < 10; i++) {
-      const fill = await api('POST', `/markets/${busyToday.id}/orders`, {
-        token: bob.token,
-        body: { outcome: i % 2 ? 'no' : 'yes', sharesMicro: '1000000', maxCostMicro: '10000000' },
-      });
-      expect(fill.status).toBe(201);
-      await comment(bob.token, busyToday.id, `Comment ${i}`);
+    // One account, 20 trades back and forth and 20 comments: one participant.
+    for (let i = 0; i < 20; i++) {
+      await buy(bob.token, washed.id, i % 2 ? 'no' : 'yes');
+      await comment(bob.token, washed.id, `Again ${i}.`);
     }
+    // Two accounts, a trade and a comment: two.
+    await buy(alice.token, shared.id);
+    await comment(carol.token, shared.id, 'Worth a look.');
+    // Three accounts, but a month ago: none this week.
+    for (const p of [alice, bob, carol]) await buy(p.token, lastMonth.id);
+    await tookPartDaysAgo(lastMonth.id, 30);
 
-    expect(titlesOf(await get('/markets?sort=trending'))).toEqual(['Busy today', 'Busy last month', 'Quiet']);
-    expect(titlesOf(await get('/markets?sort=discussion'))).toEqual(['Busy today', 'Busy last month', 'Quiet']);
+    expect(titlesOf(await get('/markets?sort=participants'))).toEqual(['Shared', 'Washed', 'Quiet', 'Busy last month']);
+    // A week is 7 days: 8 days ago no longer counts, 6 days ago still does.
+    await tookPartDaysAgo(shared.id, 8);
+    expect(titlesOf(await get('/markets?sort=participants'))[0]).toBe('Washed');
+    await tookPartDaysAgo(shared.id, 6);
+    expect(titlesOf(await get('/markets?sort=participants'))[0]).toBe('Shared');
   });
 
-  it('keeps the numbers trade by trade exactly as a rebuild from the stored trades and comments would', async () => {
+  it('records who took part trade by trade and comment by comment, as recordParticipants does from them', async () => {
     const alice = await personWithToken('alice');
-    const market = await open(alice.token, { title: 'Traded' });
-    for (let i = 0; i < 5; i++) {
-      await api('POST', `/markets/${market.id}/orders`, {
-        token: alice.token,
-        body: { outcome: 'yes', sharesMicro: '1000000', maxCostMicro: '10000000' },
-      });
-      await comment(alice.token, market.id, `Comment ${i}`);
-    }
-    const read = async () => (await db.select().from(markets).where(eq(markets.id, market.id)))[0];
-    const kept = await read();
-    await rebuildActivity(db);
-    const rebuilt = await read();
-    expect(kept.tradingActivity).not.toBeNull();
-    // The rebuild reads the database's microseconds, the engine its millisecond `Date`.
-    expect(Math.abs(kept.tradingActivity! - rebuilt.tradingActivity!)).toBeLessThan(1e-6);
-    expect(Math.abs(kept.discussionActivity! - rebuilt.discussionActivity!)).toBeLessThan(1e-6);
-    expect(Math.abs(kept.volumeActivity! - rebuilt.volumeActivity!)).toBeLessThan(1e-6);
-    // The comment's own time, from the database's clock, exactly.
-    expect(kept.lastCommentAt).toEqual(rebuilt.lastCommentAt);
-  });
+    const bob = await personWithToken('bob');
+    const one = await open(alice.token, { title: 'One' });
+    const two = await open(alice.token, { title: 'Two' });
+    await buy(alice.token, one.id);
+    await comment(bob.token, one.id, 'First.');
+    await buy(bob.token, two.id);
+    await buy(bob.token, two.id, 'no');
+    const rows = () =>
+      db.select().from(marketParticipants).orderBy(marketParticipants.marketId, marketParticipants.accountId);
+    const kept = await rows();
+    expect(kept).toHaveLength(3);
 
-  it('rebuilds a batch of markets at a time, to the same numbers as all at once', async () => {
-    const alice = await personWithToken('alice');
-    const traded = [];
-    for (const title of ['One', 'Two', 'Three']) {
-      const market = await open(alice.token, { title });
-      await buy(alice.token, market.id);
-      await comment(alice.token, market.id, `On ${title}.`);
-      traded.push(market.id);
-    }
-    await open(alice.token, { title: 'Quiet' });
-    const numbers = async () =>
-      (await db.select().from(markets).orderBy(markets.id)).map((m) => [
-        m.tradingActivity,
-        m.discussionActivity,
-        m.volumeActivity,
-        m.lastCommentAt?.getTime() ?? null,
-      ]);
-    await rebuildActivity(db);
-    const whole = await numbers();
-    // From nothing, one market per batch: four batches, each its own transaction.
-    await db
-      .update(markets)
-      .set({ tradingActivity: null, discussionActivity: null, volumeActivity: null, lastCommentAt: null });
-    await rebuildActivity(db, 1);
-    expect(await numbers()).toEqual(whole);
-    expect(whole.filter(([trading]) => trading !== null)).toHaveLength(traded.length);
+    await db.delete(marketParticipants);
+    expect(await recordParticipants(db)).toBe(3);
+    expect(await rows()).toEqual(kept);
+    // Safe to run again, and it never moves a time back.
+    await tookPartDaysAgo(one.id, -1);
+    const later = await rows();
+    await recordParticipants(db);
+    expect(await rows()).toEqual(later);
   });
 
   it('I18-AC12: ending puts the closest to being decided first, active the latest trade or comment', async () => {
@@ -300,45 +304,6 @@ describe('ranking', () => {
     ]);
   });
 
-  it('I18-AC12: recent volume counts credits traded lately, total volume all of them, a question all its due dates', async () => {
-    const alice = await personWithToken('alice');
-    const lastMonth = await open(alice.token, { title: 'Big last month' });
-    const today = await open(alice.token, { title: 'Smaller today' });
-    // 1,000 credits traded 30 days ago, recorded as the engine would have then.
-    const thousand = 1_000_000_000n;
-    await db
-      .update(markets)
-      .set({
-        volumeMicro: thousand,
-        volumeActivity: withActivity(markets.volumeActivity, new Date(Date.now() - 30 * DAY), Number(thousand)),
-      })
-      .where(eq(markets.id, lastMonth.id));
-    // More today than what is left of 1,000 after four half-lives and a bit, about 51.
-    const fill = await api('POST', `/markets/${today.id}/orders`, {
-      token: alice.token,
-      body: { outcome: 'yes', sharesMicro: '150000000', maxCostMicro: '300000000' },
-    });
-    expect(fill.status, JSON.stringify(fill.body)).toBe(201);
-    expect(BigInt(fill.body.costMicro)).toBeGreaterThan(60_000_000n);
-
-    expect(titlesOf(await get('/markets?sort=recent_volume'))).toEqual(['Smaller today', 'Big last month']);
-    expect(titlesOf(await get('/markets?sort=volume'))).toEqual(['Big last month', 'Smaller today']);
-
-    // Grouped, a question's volume is all of its due dates': 2 × 600 beats 1,000.
-    const split = await open(alice.token, { title: 'Split' });
-    const splitLater = await open(alice.token, { challenge: split.challenge.slug, dueInDays: 90 });
-    await db
-      .update(markets)
-      .set({ volumeMicro: 600_000_000n })
-      .where(inArray(markets.id, [split.id, splitLater.id]));
-    expect(titlesOf(await get('/markets?sort=volume&grouped=true'))).toEqual([
-      'Split',
-      'Big last month',
-      'Smaller today',
-    ]);
-    expect(titlesOf(await get('/markets?sort=volume'))[0]).toBe('Big last month');
-  });
-
   it('lists one row per question when searching, counts questions, and pages grouped lists without repeats', async () => {
     const alice = await personWithToken('alice');
     const twin = await open(alice.token, { title: 'Twin primes' });
@@ -355,7 +320,7 @@ describe('ranking', () => {
     expect(await countMarkets({ q: 'twin' })).toBe(3);
     expect(await countMarkets({ grouped: true })).toBe(3);
 
-    for (const sort of ['new', 'trending', 'relevance']) {
+    for (const sort of ['new', 'participants', 'relevance']) {
       const seen: string[] = [];
       let cursor: string | null = null;
       do {
@@ -391,86 +356,45 @@ describe('ranking', () => {
     expect(titlesOf(grouped)).toEqual(['Pending proof', 'Open question']);
   });
 
-  it('counted past activity in migration 0005 exactly as rebuildActivity does', async () => {
+  it('migration 0005 records who took part so far, and the latest comments, as the app keeps them', async () => {
     const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
     const market = await open(alice.token, { title: 'Traded' });
-    for (let i = 0; i < 3; i++) {
-      await buy(alice.token, market.id);
-      await comment(alice.token, market.id, `Comment ${i}`);
-    }
-    const read = async () => (await db.select().from(markets).where(eq(markets.id, market.id)))[0];
-    await rebuildActivity(db);
-    const rebuilt = await read();
+    await buy(alice.token, market.id);
+    await comment(bob.token, market.id, 'Hello.');
+    await comment(alice.token, market.id, 'Hello back.');
+    const read = async () => ({
+      participants: await db.select().from(marketParticipants).orderBy(marketParticipants.accountId),
+      lastCommentAt: (await db.select().from(markets).where(eq(markets.id, market.id)))[0].lastCommentAt,
+    });
+    const kept = await read();
+    expect(kept.participants).toHaveLength(2);
 
     const migration = readFileSync(join(process.cwd(), 'drizzle/0005_search_links.sql'), 'utf8');
-    const backfills = migration.split('--> statement-breakpoint').filter((st) => st.includes('UPDATE "markets" m SET'));
-    expect(backfills).toHaveLength(4);
-    await db
-      .update(markets)
-      .set({ tradingActivity: null, discussionActivity: null, volumeActivity: null, lastCommentAt: null });
+    const backfills = migration
+      .split('--> statement-breakpoint')
+      .filter((st) => st.includes('INSERT INTO "market_participants"') || st.includes('UPDATE "markets" m SET'));
+    expect(backfills).toHaveLength(2);
+    await db.delete(marketParticipants);
+    await db.update(markets).set({ lastCommentAt: null });
     for (const backfill of backfills) await db.execute(sql.raw(backfill));
-    const migrated = await read();
-    expect(Math.abs(migrated.tradingActivity! - rebuilt.tradingActivity!)).toBeLessThan(1e-9);
-    expect(Math.abs(migrated.discussionActivity! - rebuilt.discussionActivity!)).toBeLessThan(1e-9);
-    expect(Math.abs(migrated.volumeActivity! - rebuilt.volumeActivity!)).toBeLessThan(1e-9);
-    expect(migrated.lastCommentAt).toEqual(rebuilt.lastCommentAt);
+    expect(await read()).toEqual(kept);
   });
 
-  it('orders by recent activity for any history, and events decades apart neither overflow nor underflow', async () => {
+  it('pages a ranked sort by offset without repeats, and ranks a grouped question by its busiest due date', async () => {
     const alice = await personWithToken('alice');
-    const a = await open(alice.token, { title: 'A' });
-    const b = await open(alice.token, { title: 'B' });
-    const now = Date.now();
-    const decayed = (hoursAgo: number[]) => hoursAgo.reduce((sum, h) => sum + 2 ** (-h / (7 * 24)), 0);
-    const record = async (marketId: string, hoursAgo: number[]) => {
-      await db.update(markets).set({ tradingActivity: null }).where(eq(markets.id, marketId));
-      for (const h of hoursAgo) {
-        await db
-          .update(markets)
-          .set({ tradingActivity: withActivity(markets.tradingActivity, new Date(now - h * 3_600_000)) })
-          .where(eq(markets.id, marketId));
-      }
-    };
-    const hours = fc.array(fc.integer({ min: 0, max: 200 * 24 }), { minLength: 1, maxLength: 6 });
-    await fc.assert(
-      fc.asyncProperty(hours, hours, async (ha, hb) => {
-        const [da, db_] = [decayed(ha), decayed(hb)];
-        fc.pre(Math.abs(da - db_) > 1e-9 * Math.max(da, db_));
-        await record(a.id, ha);
-        await record(b.id, hb);
-        expect(titlesOf(await get('/markets?sort=trending'))).toEqual(da > db_ ? ['A', 'B'] : ['B', 'A']);
-      }),
-      { numRuns: 15 },
-    );
-
-    for (const [first, second] of [
-      [new Date(0), new Date(now)],
-      [new Date(now), new Date(0)],
-    ]) {
-      await record(a.id, []);
-      for (const at of [first, second]) {
-        await db
-          .update(markets)
-          .set({ tradingActivity: withActivity(markets.tradingActivity, at) })
-          .where(eq(markets.id, a.id));
-      }
-      const [row] = await db.select().from(markets).where(eq(markets.id, a.id));
-      expect(Number.isFinite(row.tradingActivity)).toBe(true);
-    }
-  });
-
-  it('pages a ranked sort by offset without repeats, and ranks a grouped question by its most active due date', async () => {
-    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
     const first = await open(alice.token, { title: 'Grouped' });
     const later = await open(alice.token, { challenge: first.challenge.slug, dueInDays: 90 });
     await open(alice.token, { title: 'Other' });
     await open(alice.token, { title: 'Third' });
-    await pastActivity(later.id, 'tradingActivity', 3);
+    await buy(alice.token, later.id);
+    await buy(bob.token, later.id);
 
     const seen: string[] = [];
     let cursor: string | null = null;
     do {
-      const page: Body = await get(`/markets?sort=trending&limit=1${cursor ? `&cursor=${cursor}` : ''}`);
+      const page: Body = await get(`/markets?sort=participants&limit=1${cursor ? `&cursor=${cursor}` : ''}`);
       seen.push(...slugsOf(page));
       cursor = page.nextCursor;
     } while (cursor);
@@ -479,7 +403,7 @@ describe('ranking', () => {
     expect(seen[0]).toBe(later.slug);
 
     // Grouped, the question shows its next due date but ranks by the busier later one.
-    const grouped = await get('/markets?sort=trending&grouped=true');
+    const grouped = await get('/markets?sort=participants&grouped=true');
     expect(slugsOf(grouped)[0]).toBe(first.slug);
   });
 });
@@ -530,10 +454,45 @@ describe('links', () => {
         `${ORIGIN}/markets/${l2.slug}`,
         '```',
         `Nor another site's: https://example.org/markets/${l2.slug}`,
+        `Nor a link whose text is a platform URL: [${ORIGIN}/markets/${l2.slug}](https://example.org/phish),`,
+        `an image's alt text: ![${ORIGIN}/markets/${l2.slug}](https://media.giphy.com/media/x/giphy.gif),`,
+        `or indented code:`,
+        '',
+        `    ${ORIGIN}/markets/${l2.slug}`,
       ].join('\n'),
     );
     const fromComment = await db.select().from(commentLinks).where(eq(commentLinks.commentId, posted.id));
     expect(fromComment.map((l) => l.marketId).sort()).toEqual([l1.id, elsewhere.id].sort());
+  });
+
+  it('I18-AC5: a comment or a description nested too deeply to show is refused, and nothing is stored', async () => {
+    const alice = await personWithToken('alice');
+    const m = await open(alice.token, { title: 'Shallow' });
+    const deep = `${'> '.repeat(40)}https://test.local/markets/${m.slug}`;
+    const refused = await api('POST', `/markets/${m.id}/comments`, { token: alice.token, body: { body: deep } });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toMatch(/nests at most \d+ levels deep/);
+    const challengesBefore = (await db.select().from(challenges)).length;
+    const res = await api('POST', '/markets', {
+      token: alice.token,
+      body: {
+        newChallenge: {
+          title: 'Deep',
+          description: deep,
+          locator: {
+            git: { repoUrl: 'https://github.com/example/challenges', commit: 'd'.repeat(40) },
+            module: 'Challenges.Deep',
+            theorem: 'Challenges.Deep.main',
+          },
+        },
+        verifier: 'lean',
+        dueAt: inDays(30),
+      },
+    });
+    expect(res.status).toBe(400);
+    expect((await db.select().from(challenges)).length).toBe(challengesBefore);
+    expect(await db.select().from(comments)).toHaveLength(0);
+    expect(await db.select().from(commentLinks)).toHaveLength(0);
   });
 
   it('I18-AC6: linkedFrom lists what a challenge builds on, linksTo what builds on it', async () => {
@@ -672,7 +631,7 @@ describe('trade permalinks', () => {
 });
 
 describe('the backfill after migration 0005 (npm run search:backfill)', () => {
-  it('fills statements, records links in older texts and counts activity again, and can run again', async () => {
+  it('fills statements, records links in older texts and who took part, and can run again', async () => {
     const alice = await personWithToken('alice');
     setSnapshotter(fakeSnapshotter({ 'Challenges/Twin.lean': TWIN }));
     const kept = await open(alice.token, { title: 'Kept', module: 'Challenges.Twin', theorem: 'Challenges.Twin.main' });
@@ -680,7 +639,7 @@ describe('the backfill after migration 0005 (npm run search:backfill)', () => {
     const target = await open(alice.token, { title: 'Target' });
     const older = await open(alice.token, { title: 'Older' });
     await buy(alice.token, target.id);
-    // As before the migration: no statement, links never recorded, no activity counted.
+    // As before the migration: no statement, links never recorded, no participants.
     await db.update(challenges).set({ statement: null }).where(eq(challenges.id, kept.challenge.id));
     await db
       .update(challenges)
@@ -689,22 +648,37 @@ describe('the backfill after migration 0005 (npm run search:backfill)', () => {
     await db
       .insert(comments)
       .values({ marketId: kept.id, accountId: alice.account.id, body: `See ${ORIGIN}/markets/${target.slug}` });
-    await db.update(markets).set({ tradingActivity: null, discussionActivity: null });
+    await db.delete(marketParticipants);
 
     expect(await fillStatements({ db, fetch: notFound })).toBe(1);
     expect(await recordExistingLinks(db)).toBe(2);
-    await rebuildActivity(db);
+    expect(await recordParticipants(db)).toBe(2);
 
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual(['Kept']);
     expect(titlesOf(await get(`/markets?linksTo=${target.slug}`))).toEqual(['Older']);
     expect((await get(`/comments?linksTo=${target.slug}`)).items.map((c: Body) => c.market.title)).toEqual(['Kept']);
     // Counted again: Target's trade, and Kept's comment; Older has neither.
-    expect(titlesOf(await get('/markets?sort=recent_volume'))[0]).toBe('Target');
-    expect(titlesOf(await get('/markets?sort=trending')).at(-1)).toBe('Older');
+    expect(titlesOf(await get('/markets?sort=participants')).at(-1)).toBe('Older');
 
     expect(await recordExistingLinks(db)).toBe(2);
     expect(await db.select().from(challengeLinks)).toHaveLength(1);
     expect(await db.select().from(commentLinks)).toHaveLength(1);
+  });
+
+  it('fills statements a batch at a time, past the challenges it can’t fill', async () => {
+    const alice = await personWithToken('alice');
+    setSnapshotter(fakeSnapshotter({ 'Challenges/Twin.lean': TWIN }));
+    for (const title of ['One', 'Two', 'Three']) {
+      await open(alice.token, { title, module: 'Challenges.Twin', theorem: 'Challenges.Twin.main' });
+    }
+    setSnapshotter(fakeSnapshotter());
+    await open(alice.token, { title: 'No file kept' });
+    await db.update(challenges).set({ statement: null });
+
+    expect(await fillStatements({ db, fetch: notFound, batch: 1 })).toBe(3);
+    expect((await db.select().from(challenges)).filter((c) => c.statement === null).map((c) => c.title)).toEqual([
+      'No file kept',
+    ]);
   });
 });
 
@@ -795,8 +769,10 @@ describe('permalinks and profiles', () => {
     expect((await api('GET', '/comments/00000000-0000-4000-8000-000000000000')).status).toBe(404);
 
     const profile = await get('/users/alice');
-    expect(Object.keys(profile).sort()).toEqual(['createdAt', 'displayName', 'handle', 'isBot', 'url']);
+    expect(Object.keys(profile).sort()).toEqual(['displayName', 'handle', 'isBot', 'joinedOn', 'url']);
     expect(profile).toMatchObject({ handle: 'alice', displayName: 'alice', isBot: false });
+    // The day it joined, not the moment.
+    expect(profile.joinedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     const [maker] = await db
       .select({ handle: accounts.handle })
       .from(accounts)
@@ -804,6 +780,33 @@ describe('permalinks and profiles', () => {
       .limit(1);
     expect((await api('GET', `/users/${encodeURIComponent(maker.handle)}`)).status).toBe(404);
     expect((await api('GET', '/users/nobody')).status).toBe(404);
+  });
+
+  it('stores a name without the bidirectional controls that would make it show as another', async () => {
+    const alice = await personWithToken('alice');
+    const market = await open(alice.token, { title: 'Named' });
+    const renamed = await api('PATCH', '/me', { token: alice.token, body: { displayName: '\u202Enimda\u202C Alice' } });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect((await get('/users/alice')).displayName).toBe('nimda Alice');
+    const empty = await api('PATCH', '/me', { token: alice.token, body: { displayName: '\u202E\u202C' } });
+    expect(empty.status).toBe(400);
+    expect((await get(`/markets/${market.id}`)).id).toBe(market.id);
+  });
+
+  it('I18-AC8: an account has a profile only once it has done something in public', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const market = await open(alice.token, { title: 'Opened by alice' });
+    await buy(bob.token, market.id);
+    // Bob has only traded, which is anonymous: no profile, and no way to tell he signed up.
+    for (const path of ['/users/bob', '/markets?creator=bob', '/comments?author=bob']) {
+      expect((await api('GET', path)).status, path).toBe(404);
+    }
+    // Opening a market shows the handle anyway, and so does a comment.
+    expect((await get('/users/alice')).handle).toBe('alice');
+    await comment(bob.token, market.id, 'Now I am public.');
+    expect((await get('/users/bob')).handle).toBe('bob');
+    expect((await get('/comments?author=bob')).items).toHaveLength(1);
   });
 
   it('I18-AC9: every market, comment and user carries an absolute url on the site', async () => {
@@ -830,7 +833,7 @@ describe('permalinks and profiles', () => {
       market: { url: marketUrl },
       author: { url: `${ORIGIN}/users/alice` },
     });
-    expect((await get('/users/bob')).url).toBe(`${ORIGIN}/users/bob`);
+    expect((await get('/users/alice')).url).toBe(`${ORIGIN}/users/alice`);
   });
 });
 
@@ -857,5 +860,35 @@ describe('typed parameters', () => {
     expect(page.ignored).toHaveLength(1);
     expect(page.ignored[0]).toContain('yes>=abc');
     expect((await get('/markets?q=twin')).ignored).toEqual([]);
+  });
+
+  it('I18-AC11: a year Postgres can’t read back is ignored like any unreadable filter, in every sort', async () => {
+    const alice = await personWithToken('alice');
+    await open(alice.token, { title: 'Twin primes' });
+    for (const sort of ['new', 'participants', 'ending', 'active', 'relevance']) {
+      const page = await get(`/markets?sort=${sort}&q=${encodeURIComponent('due>9999 due<0099')}`);
+      expect(titlesOf(page)).toEqual(['Twin primes']);
+      expect(page.ignored).toHaveLength(2);
+    }
+  });
+
+  it('I18-AC11: text Postgres can’t hold (U+0000) is refused with a 400, in a path, a query or a body', async () => {
+    const alice = await personWithToken('alice');
+    const m = await open(alice.token, { title: 'Twin primes' });
+    for (const path of [
+      '/users/a%00b',
+      '/markets?creator=a%00b',
+      '/markets?linksTo=a%00b',
+      '/markets?linkedFrom=a%00b',
+      '/markets?q=twin%00',
+      '/comments?author=a%00b',
+      '/comments?linksTo=a%00b',
+    ]) {
+      const res = await api('GET', path);
+      expect(res.status, path).toBe(400);
+    }
+    const posted = await api('POST', `/markets/${m.id}/comments`, { token: alice.token, body: { body: 'a\u0000b' } });
+    expect(posted.status).toBe(400);
+    expect(posted.body.error.message).toContain('U+0000');
   });
 });

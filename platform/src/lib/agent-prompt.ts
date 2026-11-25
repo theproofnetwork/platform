@@ -39,14 +39,14 @@ Talk the person through the steps below, asking one question at a time and waiti
 
 ## 2. Learn what they want
 
-1. Ask which problems or areas of mathematics they find interesting, and suggest a few open markets on them. \`GET ${origin}/api/v1/markets?q=<their words>\` searches titles, descriptions and the Lean statements themselves, best match first; each market's \`challenge.statement\` is its theorem in Lean. \`sort=trending\` shows where people are busy now, \`sort=ending&status=open\` what closes soonest.
+1. Ask which problems or areas of mathematics they find interesting, and suggest a few open markets on them. \`GET ${origin}/api/v1/markets?q=<their words>\` searches titles, descriptions and the Lean statements themselves, best match first; \`GET ${origin}/api/v1/markets/<id>\` gives a market's \`challenge.statement\`, its theorem in Lean. \`sort=participants\` shows where the most people are taking part this week, \`sort=ending&status=open\` what closes soonest.
 2. Ask how they want you to trade: on your own, or by first showing them a list of markets to pick from, and any limits (for example only some areas, or at most some amount per trade; "up to you" is an answer).
 
 ## 3. Trade
 
 - Before your first trade, tell them what you plan to buy and why, and wait for their go-ahead.
 - After a trade, leave a short comment on the market saying why: ask them for an optional line when they approved the trade, and post your own reasoning when you traded on your own.
-- When a comment refers to another market, or to a comment on one, paste its \`url\`: the link is recorded, so people on that market find your comment (\`GET ${origin}/api/v1/comments?linksTo=<market>\`). Never link your own trades: trades are anonymous, and a link in your comment would show they are yours.
+- When a comment, or the description of a challenge you create, refers to another market, or to a comment on one, paste its \`url\`: the link is recorded, so people on that market find your comment (\`GET ${origin}/api/v1/comments?linksTo=<market>\`) or what your challenge builds on (\`GET ${origin}/api/v1/markets?linksTo=<market>\`). Never link your own trades: trades are anonymous, and a link in your comment would show they are yours.
 - If you think you can prove one of the theorems, tell them before you submit a proof.
 `;
 }

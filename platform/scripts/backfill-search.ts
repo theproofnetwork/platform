@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import { getDb, getPool } from '@/db';
-import { rebuildActivity } from '@/server/activity';
 import { fillStatements } from '@/server/challenge-source';
 import { recordExistingLinks } from '@/server/links';
+import { recordParticipants } from '@/server/participants';
 
 /**
  * Brings what search and links need (issue #18, `docs/ai-notes/search.md`) up
@@ -11,8 +11,8 @@ import { recordExistingLinks } from '@/server/links';
  *
  *   - the statements of older challenges, so search finds them by their Lean statement;
  *   - the links in older descriptions and comments;
- *   - every market's activity numbers again, which also counts the trades and
- *     comments the old app took between the migration and its restart.
+ *   - who took part in each market, which also counts the trades and comments
+ *     the old app took between the migration and its restart.
  *
  * Safe to run again.
  *
@@ -24,9 +24,9 @@ async function main() {
     const db = getDb();
     const statements = await fillStatements({ db });
     const linking = await recordExistingLinks(db);
-    await rebuildActivity(db);
+    const participants = await recordParticipants(db);
     console.log(
-      `search:backfill: statements filled: ${statements}; descriptions and comments linking markets: ${linking}; activity recomputed`,
+      `search:backfill: statements filled: ${statements}; descriptions and comments linking markets: ${linking}; participants recorded: ${participants}`,
     );
   } finally {
     await getPool().end();

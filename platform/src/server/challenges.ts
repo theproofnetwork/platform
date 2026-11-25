@@ -4,12 +4,15 @@ import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { ChallengeLocator, type VerifierLocator } from '@/lib/locators';
+import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
+import { linkedPages } from '@/lib/market-links';
 import { slugify } from '@/lib/slug';
 import { fullStatement, modulePath } from '@/lib/statement';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db } from './ledger';
 import { insertChallengeLinks, lockLinkedMarkets } from './links';
+import { siteOrigin } from './site';
 import { snapshot } from './snapshots';
 
 /**
@@ -67,6 +70,11 @@ export async function createChallenge(
     );
   }
   const { git, module, theorem } = parsed.data;
+  const tree = parseStorable(input.description ?? '');
+  if (!tree) {
+    throw new ApiError(400, 'validation_error', `a description nests at most ${MAX_MARKDOWN_DEPTH} levels deep`);
+  }
+  const pages = linkedPages(tree, siteOrigin());
   const existing = async () => {
     const [row] = await database
       .select()
@@ -90,7 +98,7 @@ export async function createChallenge(
       database.transaction(async (tx) => {
         // The linked markets before the creator's account, which the insert's foreign key
         // locks: market rows before account rows, as the engine takes them (`server/links.ts`).
-        const linked = await lockLinkedMarkets(input.description ?? '', null, tx);
+        const linked = await lockLinkedMarkets(pages, null, tx);
         const [row] = await tx
           .insert(challenges)
           .values({

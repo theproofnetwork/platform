@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { gist } from '@/components/LinkLists';
+import { gist } from '@/lib/markdown-tree';
 import { Markdown } from '@/components/Markdown';
 import { Badge, Button } from '@/components/ui';
 import { day } from '@/lib/format';
@@ -53,7 +53,7 @@ export default async function CommentPage({ params }: Params) {
       <article className="border-y border-rule py-3">
         <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
           <Link href={userPath(c.author.handle)} className="hover:underline">
-            <span className="font-semibold text-ink">{c.author.displayName}</span>{' '}
+            <bdi className="font-semibold text-ink">{c.author.displayName}</bdi>{' '}
             <span className="font-mono text-xs">@{c.author.handle}</span>
           </Link>
           {c.author.isBot && <Badge>bot</Badge>}

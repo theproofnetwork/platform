@@ -41,8 +41,9 @@ function ref(params: Record<string, string | string[]>, name = 'id'): string {
   return parseParam(params[name], S.Ref, name);
 }
 
-async function marketOr404(id: string) {
-  const market = await views.findMarket(id);
+/** The market, with as much of its challenge's text as the response shows (`views.ChallengeTexts`): none to act on it. */
+async function marketOr404(id: string, texts: views.ChallengeTexts = 'none') {
+  const market = await views.findMarket(id, undefined, texts);
   if (!market) throw new ApiError(404, 'not_found', `no market ${id}`);
   return market;
 }
@@ -116,7 +117,7 @@ export const postVerifier = route(async (req) => {
 
 export const listMarkets = route(async (req) => {
   const principal = await authenticate(req);
-  const { following, held, q, creator, linksTo, linkedFrom, ...rest } = parseQuery(req, S.MarketListQuery);
+  const { following, held, q, creator, linksTo, linkedFrom, view, ...rest } = parseQuery(req, S.MarketListQuery);
   const me = principal?.account.id;
   if ((following !== undefined || held !== undefined) && !me) {
     throw new ApiError(401, 'unauthorized', '`following` and `held` need authentication', undefined, {
@@ -133,6 +134,7 @@ export const listMarkets = route(async (req) => {
     createdBy: creator === undefined ? undefined : (await userOr404(creator)).id,
     linksTo: linksTo === undefined ? undefined : await challengeOfMarket(linksTo),
     linkedFrom: linkedFrom === undefined ? undefined : await challengeOfMarket(linkedFrom),
+    summary: view === 'summary',
   });
   return respond(S.MarketList, page, { principal });
 });
@@ -160,7 +162,8 @@ export const deleteFollow = route(async (req, params) => {
 
 export const getMarket = route(async (req, params) => {
   const principal = await authenticate(req);
-  return respond(S.Market, await marketOr404(ref(params)), { principal });
+  const { view } = parseQuery(req, S.MarketQuery);
+  return respond(S.Market, await marketOr404(ref(params), view === 'summary' ? 'none' : 'all'), { principal });
 });
 
 export const postMarket = route(async (req) => {
@@ -183,7 +186,7 @@ export const postMarket = route(async (req) => {
     creatorId: principal.account.id,
     slug: body.slug,
   });
-  return respond(S.Market, await marketOr404(created.marketId), { status: 201, principal });
+  return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
 });
 
 export const postQuote = route(async (req, params) => {

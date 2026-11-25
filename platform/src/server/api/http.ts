@@ -96,6 +96,24 @@ export function respond<S extends z.ZodType>(
   });
 }
 
+/**
+ * Refuses a NUL character anywhere in a request's input: Postgres can't hold
+ * one in text, so it would fail the first query that used it, as a 500.
+ */
+function refuseNul(value: unknown, where: string): void {
+  const stack = [value];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (typeof v === 'string') {
+      if (v.includes('\0')) throw new ApiError(400, 'validation_error', `${where} contains the character U+0000`);
+    } else if (Array.isArray(v)) {
+      stack.push(...v);
+    } else if (v !== null && typeof v === 'object') {
+      for (const [key, inner] of Object.entries(v)) stack.push(key, inner);
+    }
+  }
+}
+
 export async function parseBody<S extends z.ZodType>(req: Request, schema: S): Promise<z.output<S>> {
   let json: unknown;
   try {
@@ -103,6 +121,7 @@ export async function parseBody<S extends z.ZodType>(req: Request, schema: S): P
   } catch {
     throw new ApiError(400, 'validation_error', 'request body must be JSON');
   }
+  refuseNul(json, 'the request body');
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     throw new ApiError(400, 'validation_error', 'invalid request body', zodDetails(parsed.error));
@@ -112,6 +131,7 @@ export async function parseBody<S extends z.ZodType>(req: Request, schema: S): P
 
 export function parseQuery<S extends z.ZodType>(req: Request, schema: S): z.output<S> {
   const params = Object.fromEntries(new URL(req.url).searchParams);
+  refuseNul(params, 'the query');
   const parsed = schema.safeParse(params);
   if (!parsed.success) {
     throw new ApiError(400, 'validation_error', 'invalid query', zodDetails(parsed.error));
@@ -120,6 +140,7 @@ export function parseQuery<S extends z.ZodType>(req: Request, schema: S): z.outp
 }
 
 export function parseParam<S extends z.ZodType>(value: unknown, schema: S, name: string): z.output<S> {
+  refuseNul(value, `path parameter "${name}"`);
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
     throw new ApiError(400, 'validation_error', `invalid path parameter "${name}"`, zodDetails(parsed.error));

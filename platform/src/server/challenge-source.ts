@@ -1,4 +1,4 @@
-import { eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { challenges, type Challenge } from '@/db/schema';
 import { blobUrl, excerptDeclaration, fullStatement, rawSourceUrl, type Statement } from '@/lib/statement';
@@ -54,15 +54,25 @@ export async function challengeStatement(
  * have one now; the rest have no file to read, or a file that doesn't declare
  * the theorem.
  */
-export async function fillStatements(options: { db?: Db; fetch?: typeof fetch } = {}): Promise<number> {
+export async function fillStatements(options: { db?: Db; fetch?: typeof fetch; batch?: number } = {}): Promise<number> {
   const database = options.db ?? getDb();
-  const missing = await database.select().from(challenges).where(isNull(challenges.statement));
+  const batch = options.batch ?? 100;
   let filled = 0;
-  for (const challenge of missing) {
-    const statement = await challengeStatement(challenge, { db: database, fetch: options.fetch });
-    if (statement?.found) filled += 1;
+  // A batch at a time, by id: a challenge's source can be half a megabyte.
+  for (let after: string | null = null; ;) {
+    const missing = await database
+      .select()
+      .from(challenges)
+      .where(and(isNull(challenges.statement), after ? gt(challenges.id, after) : undefined))
+      .orderBy(asc(challenges.id))
+      .limit(batch);
+    for (const challenge of missing) {
+      const statement = await challengeStatement(challenge, { db: database, fetch: options.fetch });
+      if (statement?.found) filled += 1;
+    }
+    if (missing.length < batch) return filled;
+    after = missing[missing.length - 1].id;
   }
-  return filled;
 }
 
 async function fetchSource(url: string, fetcher: typeof fetch): Promise<string | null> {

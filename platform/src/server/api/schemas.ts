@@ -106,16 +106,18 @@ export const Challenge = z
     id: Id,
     slug: z.string(),
     title: z.string(),
-    description: z.string().nullable().meta({ description: 'Markdown with TeX math. Never decides anything.' }),
+    description: z.string().nullable().optional().meta({
+      description: 'Markdown with TeX math. Never decides anything. Left out of summaries (`view=summary`).',
+    }),
     locator: ChallengeLocator,
     snapshot: SnapshotOrNull,
     sourceUrl: z
       .string()
       .nullable()
       .meta({ description: 'A link to the module’s source on GitHub, at the pinned commit.' }),
-    statement: z.string().nullable().meta({
+    statement: z.string().nullable().optional().meta({
       description:
-        'The theorem’s declaration with its doc comment, as Lean source, from the module at the pinned commit; searched by `GET /markets?q=`. `null` when the file isn’t available or doesn’t declare the theorem. For reading only: the verifier checks the real statement.',
+        'The theorem’s declaration with its doc comment, as Lean source, from the module at the pinned commit; searched by `GET /markets?q=`. `null` when the file isn’t available or doesn’t declare the theorem. Only with one market or challenge (`GET /markets/{id}`), never in a list or a summary. For reading only: the verifier checks the real statement.',
     }),
     createdAt: Timestamp,
   })
@@ -220,7 +222,7 @@ export const MarketListQuery = PageQuery.extend({
   }),
   sort: z.enum(MARKET_SORTS).optional().meta({
     description:
-      'The order. `relevance`: how well the challenge matches the words of `q`, title first. `new`: newest first. `trending`: the most trades and comments lately. `ending`: closest to being decided, unresolved first and the earliest due date first. `active`: the latest trade or comment first. `recent_volume`: the most credits traded lately. `volume`: the most credits traded ever. `discussion`: the most comments lately. "Lately": each trade, comment or credit counts half as much every 7 days. With `grouped`, a question ranks by its most active due date, and by all of them for `volume`. Default: `relevance` when `q` has words, else `new`.',
+      'The order. `relevance`: how well the challenge matches the words of `q`, title first. `new`: newest first. `participants`: the most accounts that traded or commented in the last 7 days, each account once. `ending`: closest to being decided, unresolved first and the earliest due date first. `active`: the latest trade or comment first. With `grouped`, a question ranks by its due date with the most participants or the latest activity. Default: `relevance` when `q` has words, else `new`.',
   }),
   creator: Handle.optional().meta({ description: 'Only markets this account created, by handle.' }),
   linksTo: Ref.optional().meta({
@@ -242,6 +244,17 @@ export const MarketListQuery = PageQuery.extend({
   grouped: QueryFlag.meta({
     description:
       'One market per question (challenge and verifier), the one with the next deadline: of the markets matching the other filters, open ones first, then the earliest due date. The rest are listed by `challenge` and `verifier`.',
+  }),
+  view: z.enum(['full', 'summary']).optional().meta({
+    description:
+      '`summary`: without the challenges’ descriptions, for lists that show only titles and prices. A list never carries Lean statements; `GET /markets/{id}` has them.',
+  }),
+});
+
+export const MarketQuery = z.object({
+  view: z.enum(['full', 'summary']).optional().meta({
+    description:
+      '`summary`: without the challenge’s description and statement, which never change: for polling prices.',
   }),
 });
 
@@ -538,7 +551,7 @@ export const User = z
     handle: z.string(),
     displayName: z.string(),
     isBot: z.boolean(),
-    createdAt: Timestamp.meta({ description: 'When the account was made.' }),
+    joinedOn: z.string().meta({ description: 'The day the account was made (UTC), as `YYYY-MM-DD`.' }),
     url: PageUrl,
   })
   .meta({

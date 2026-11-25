@@ -1,5 +1,5 @@
 {
-  "id": "4973ac12-8735-4c1c-acd9-f322e6fcf482",
+  "id": "763a0c8d-6f9d-4d4e-9405-57085319e05f",
   "prevId": "3eec9585-a31d-4a5a-920e-5dfff8e99f9b",
   "version": "7",
   "dialect": "postgresql",
@@ -1099,6 +1099,94 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.market_participants": {
+      "name": "market_participants",
+      "schema": "",
+      "columns": {
+        "market_id": {
+          "name": "market_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_active_at": {
+          "name": "last_active_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "market_participants_recent_idx": {
+          "name": "market_participants_recent_idx",
+          "columns": [
+            {
+              "expression": "last_active_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "market_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "market_participants_market_id_markets_id_fk": {
+          "name": "market_participants_market_id_markets_id_fk",
+          "tableFrom": "market_participants",
+          "tableTo": "markets",
+          "columnsFrom": [
+            "market_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "market_participants_account_id_accounts_id_fk": {
+          "name": "market_participants_account_id_accounts_id_fk",
+          "tableFrom": "market_participants",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "market_participants_market_id_account_id_pk": {
+          "name": "market_participants_market_id_account_id_pk",
+          "columns": [
+            "market_id",
+            "account_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.markets": {
       "name": "markets",
       "schema": "",
@@ -1206,24 +1294,6 @@
         },
         "headline": {
           "name": "headline",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "trading_activity": {
-          "name": "trading_activity",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "discussion_activity": {
-          "name": "discussion_activity",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "volume_activity": {
-          "name": "volume_activity",
           "type": "double precision",
           "primaryKey": false,
           "notNull": false

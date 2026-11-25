@@ -40,12 +40,9 @@ type Status = (typeof STATUSES)[number];
 const SORT_LABELS: Record<MarketSort, string> = {
   relevance: 'Best match',
   new: 'Newest',
-  trending: 'Trending',
+  participants: 'Most participants this week',
   ending: 'Ending soon',
   active: 'Recently active',
-  recent_volume: 'Recent volume',
-  volume: 'Total volume',
-  discussion: 'Most discussed',
 };
 
 /** Markets per page in the main list, and in each section pinned above it. */
@@ -61,7 +58,10 @@ function one(v: string | string[] | undefined): string | undefined {
 
 /** A page of a list, and how many match in all. */
 async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, cursor: string | undefined, limit: number) {
-  const [page, total] = await Promise.all([listMarkets({ ...filter, cursor, limit }), countMarkets(filter)]);
+  const [page, total] = await Promise.all([
+    listMarkets({ ...filter, summary: true, cursor, limit }),
+    countMarkets(filter),
+  ]);
   return { ...page, total, paged: cursor !== undefined };
 }
 
@@ -281,7 +281,7 @@ export default async function Home({
 
 /** The open market with the most volume among the newest, in its wire form, for the tutorial's illustrations. */
 async function tutorialExample(): Promise<MarketJson | undefined> {
-  const { items } = await listMarkets({ status: 'open', limit: 50 });
+  const { items } = await listMarkets({ status: 'open', limit: 50, summary: true });
   const traded = items.filter((m) => m.orderCount > 0);
   if (traded.length === 0) return undefined;
   const busiest = traded.reduce((a, b) => (b.volumeMicro > a.volumeMicro ? b : a));

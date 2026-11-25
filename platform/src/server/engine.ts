@@ -6,9 +6,9 @@ import * as schema from '@/db/schema';
 import { accounts, challenges, markets, orders, outcomes, positions, verifiers } from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
-import { withActivity } from './activity';
 import { EngineError } from './errors';
 import * as events from './events';
+import { participate, takenPartAt } from './participants';
 import { credit, type Db, type Executor } from './ledger';
 
 /**
@@ -386,11 +386,9 @@ async function runTrade(
         orderCount: sql`${markets.orderCount} + 1`,
         lastTradeAt: order.createdAt,
         headline: headline(after, board.b),
-        // Sorting caches (`activity.ts`): a float is fine here, it is never money.
-        tradingActivity: withActivity(markets.tradingActivity, order.createdAt),
-        volumeActivity: withActivity(markets.volumeActivity, order.createdAt, Number(tradedMicro)),
       })
       .where(eq(markets.id, marketId));
+    await participate(marketId, accountId, takenPartAt.order(order.id), tx);
 
     const balanceAfterMicro = await credit(tx, accountId, -priced.costMicro, 'trade', { orderId: order.id, marketId });
     await credit(tx, market.makerAccountId, priced.costMicro, 'trade', { orderId: order.id, marketId });

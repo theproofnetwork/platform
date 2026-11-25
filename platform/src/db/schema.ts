@@ -235,15 +235,6 @@ export const markets = pgTable(
     lastTradeAt: timestamp('last_trade_at', { withTimezone: true, mode: 'date' }),
     /** The YES price after the latest fill, for sorting. A probability, not money. */
     headline: doublePrecision('headline'),
-    /**
-     * Recent trades, comments and volume, for sorting by activity
-     * (`server/activity.ts`): the natural log of a forward-decayed count of
-     * trades or comments, or of the credits traded. Written in the fill's or the
-     * comment's own transaction; null before the first. Navigation only.
-     */
-    tradingActivity: doublePrecision('trading_activity'),
-    discussionActivity: doublePrecision('discussion_activity'),
-    volumeActivity: doublePrecision('volume_activity'),
     /** The latest comment's time, beside `last_trade_at`, for "recently active". */
     lastCommentAt: timestamp('last_comment_at', { withTimezone: true, mode: 'date' }),
     createdAt: createdAt(),
@@ -547,6 +538,30 @@ export const challengeLinks = pgTable(
       .references(() => markets.id, { onDelete: 'cascade' }),
   },
   (t) => [primaryKey({ columns: [t.challengeId, t.marketId] }), index('challenge_links_market_id_idx').on(t.marketId)],
+);
+
+/**
+ * Who took part in a market, and when last: an account that traded on it or
+ * commented on it (`server/participants.ts`), for sorting by recent
+ * participants. Written in the trade's or the comment's own transaction.
+ * Navigation only.
+ */
+export const marketParticipants = pgTable(
+  'market_participants',
+  {
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    lastActiveAt: timestamp('last_active_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.marketId, t.accountId] }),
+    // The recent days' rows, with their market: the sort reads only these.
+    index('market_participants_recent_idx').on(t.lastActiveAt, t.marketId),
+  ],
 );
 
 /** The markets a comment links to, as `challenge_links`; written in the comment's own transaction. */

@@ -10,6 +10,7 @@ import { Badge, Button, CopyButton, Fine, Note, SectionHeading, Select } from '@
 import { COMMENT_PAGE, COMMENT_SORTS, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { ago, shares } from '@/lib/format';
 import { commentPath, userPath } from '@/lib/paths';
+import { refetchPages } from '@/lib/refetch-pages';
 
 /** The wire form of `S.Comment` (`server/api/schemas.ts`). */
 export interface CommentJson {
@@ -72,12 +73,19 @@ export function Comments({
   /** Bumped by the page after a fill: the viewer's stake changed. */
   version: number;
 }) {
-  // The order the pages on screen are in. The ref is what a response checks against when it
-  // lands: one fetched for another order (a poll, "load more", an earlier choice) is dropped.
+  // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
+  // a response checks against when it lands: one fetched for another order (a poll, "load
+  // more", an earlier choice) is dropped.
   const [sort, setSort] = useState<CommentSort>('new');
   const shown = useRef<CommentSort>('new');
   const choice = useRef(0);
+  const [sorting, setSorting] = useState(false);
+  const [sortError, setSortError] = useState<string | null>(null);
   const [pages, setPages] = useState<CommentListJson[]>([initial]);
+  const loaded = useRef(1);
+  useEffect(() => {
+    loaded.current = pages.length;
+  }, [pages.length]);
   const [loadingMore, setLoadingMore] = useState(false);
   const pageUrl = useCallback(
     (order: CommentSort, cursor?: string) =>
@@ -87,29 +95,40 @@ export function Comments({
     [marketId],
   );
 
-  // Another order starts again from its first page, and is shown only once it has loaded.
+  // Another order starts again from its first page. The menu shows the choice at once; the
+  // comments change once it has loaded, and if it can't, the menu goes back and says why.
   const sortBy = useCallback(
     async (next: CommentSort) => {
       const asked = ++choice.current;
-      const res = await fetch(pageUrl(next), { credentials: 'same-origin' }).catch(() => null);
-      if (!res?.ok) return;
-      const first: CommentListJson = await res.json();
-      if (asked !== choice.current) return;
-      shown.current = next;
       setSort(next);
+      setSorting(true);
+      setSortError(null);
+      const res = await fetch(pageUrl(next), { credentials: 'same-origin' }).catch(() => null);
+      const first: CommentListJson | null = res?.ok ? await res.json().catch(() => null) : null;
+      if (asked !== choice.current) return;
+      setSorting(false);
+      if (!first) {
+        setSort(shown.current);
+        setSortError(res ? await errorText(res, 'Could not sort the discussion.') : 'Could not reach the server.');
+        return;
+      }
+      shown.current = next;
       setPages([first]);
     },
     [pageUrl],
   );
 
-  // Refetch the first page; later pages stay as loaded.
+  // Refetch every loaded page in a row from the first (`refetchPages`), so nothing that moved
+  // between pages drops out of sight; a page loaded meanwhile by "load more" stays at the end.
   const refresh = useCallback(async () => {
     const order = shown.current;
-    const res = await fetch(pageUrl(order), { credentials: 'same-origin' }).catch(() => null);
-    if (!res?.ok) return;
-    const first: CommentListJson = await res.json();
-    if (order !== shown.current) return;
-    setPages((ps) => [first, ...ps.slice(1)]);
+    const count = loaded.current;
+    const fresh = await refetchPages<CommentListJson>(async (cursor) => {
+      const res = await fetch(pageUrl(order, cursor), { credentials: 'same-origin' }).catch(() => null);
+      return res?.ok ? res.json().catch(() => null) : null;
+    }, count);
+    if (!fresh || order !== shown.current) return;
+    setPages((ps) => [...fresh, ...ps.slice(count)]);
   }, [pageUrl]);
 
   // A new comment shows at the top of the newest first; in another order it could land out of sight.
@@ -187,7 +206,7 @@ export function Comments({
         {first.total > 1 && (
           <label className="flex items-baseline gap-1.5 font-sans text-[13px] text-muted">
             Sort
-            <Select value={sort} onChange={(e) => void sortBy(e.target.value as CommentSort)}>
+            <Select value={sort} aria-busy={sorting} onChange={(e) => void sortBy(e.target.value as CommentSort)}>
               {COMMENT_SORTS.map((s) => (
                 <option key={s} value={s}>
                   {SORT_LABELS[s]}
@@ -197,6 +216,7 @@ export function Comments({
           </label>
         )}
       </div>
+      {sortError && <Note ok={false}>{sortError}</Note>}
 
       {viewer.signedIn ? (
         <CommentForm marketId={marketId} you={you} handles={handles} onPosted={afterPosting} />
@@ -214,12 +234,14 @@ export function Comments({
 
       {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}
 
-      {threads.map((t) => (
-        // One rule under the whole thread, so its replies read as part of it.
-        <div key={t.id} className="border-b border-dotted border-rule-strong">
-          <Thread c={t} tree={tree} />
-        </div>
-      ))}
+      <div aria-busy={sorting} className={sorting ? 'opacity-60 transition-opacity' : undefined}>
+        {threads.map((t) => (
+          // One rule under the whole thread, so its replies read as part of it.
+          <div key={t.id} className="border-b border-dotted border-rule-strong">
+            <Thread c={t} tree={tree} />
+          </div>
+        ))}
+      </div>
 
       {last.nextCursor && (
         <Button variant="link" className="mt-3 font-sans text-sm" disabled={loadingMore} onClick={loadMore}>
@@ -402,7 +424,7 @@ function CommentItem({ c, you, onReply }: { c: CommentJson; you: string | null; 
     <div className="py-2.5">
       <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
         <Link href={userPath(c.author.handle)} className="hover:underline">
-          <span className="font-semibold text-ink">{c.author.displayName}</span>{' '}
+          <bdi className="font-semibold text-ink">{c.author.displayName}</bdi>{' '}
           <span className="font-mono text-xs">@{c.author.handle}</span>
         </Link>
         {c.author.isYou && <span>(you)</span>}
