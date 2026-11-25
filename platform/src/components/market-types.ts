@@ -9,6 +9,8 @@ export type OutcomeLabel = 'yes' | 'no';
 export interface MarketJson {
   id: string;
   slug: string;
+  /** Its page, absolute. */
+  url: string;
   /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
   status: 'open' | 'closed' | 'resolved';
   challenge: { id: string; slug: string; title: string; description: string | null; sourceUrl: string | null };
@@ -24,6 +26,17 @@ export interface MarketJson {
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
   createdAt: string;
+}
+
+/** A comment with the market it is on: `S.CommentEntry` (`GET /comments`, `GET /comments/{id}`). */
+export interface CommentEntryJson {
+  id: string;
+  url: string;
+  parentId: string | null;
+  body: string;
+  createdAt: string;
+  market: { id: string; slug: string; title: string; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; url: string };
 }
 
 export interface QuoteJson {

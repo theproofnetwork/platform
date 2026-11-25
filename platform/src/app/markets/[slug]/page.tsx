@@ -1,12 +1,12 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
-import type { FillJson, MarketJson, PositionJson } from '@/components/market-types';
+import type { CommentEntryJson, FillJson, MarketJson, PositionJson } from '@/components/market-types';
 import { toWire } from '@/server/api/http';
 import { COMMENT_PAGE } from '@/lib/comment-limits';
 import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
-import { listComments } from '@/server/comments';
+import { listCommentFeed, listComments } from '@/server/comments';
 import { day } from '@/lib/format';
 import { accountPositions, findChallenge, findMarket, isFollowing, listMarkets, marketOrders } from '@/server/views';
 import type { CommentListJson } from './Comments';
@@ -16,6 +16,8 @@ export const dynamic = 'force-dynamic';
 
 /** At most this many due dates of one question are listed; the newest markets win. */
 const DUE_DATES_SHOWN = 50;
+/** At most this many of each kind of link; the rest are in the API. */
+const LINKS_SHOWN = 20;
 
 type Params = { params: Promise<{ slug: string }> };
 
@@ -47,6 +49,13 @@ export default async function MarketPage({ params }: Params) {
     status: 'all',
     limit: DUE_DATES_SHOWN,
   });
+  // How the challenge links to others (`server/links.ts`): one market per question.
+  const related = { status: 'all', grouped: true, limit: LINKS_SHOWN } as const;
+  const [outgoing, incoming, mentionedIn] = await Promise.all([
+    listMarkets({ ...related, linkedFrom: market.challenge.id }),
+    listMarkets({ ...related, linksTo: market.challenge.id }),
+    listCommentFeed({ linksTo: market.challenge.id, limit: LINKS_SHOWN }),
+  ]);
   // Their trades, for one chart with a line per due date.
   const siblingFills: Record<string, FillJson[]> = {};
   if (siblings.length > 1)
@@ -59,6 +68,11 @@ export default async function MarketPage({ params }: Params) {
     siblingFills,
     comments: toWire(comments) as CommentListJson,
     statement,
+    links: {
+      outgoing: toWire(outgoing.items) as MarketJson[],
+      incoming: toWire(incoming.items) as MarketJson[],
+      mentionedIn: toWire(mentionedIn.items) as CommentEntryJson[],
+    },
     viewer: {
       signedIn: account !== null,
       handle: account?.handle ?? null,

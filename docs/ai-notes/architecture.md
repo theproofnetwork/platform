@@ -72,6 +72,19 @@ Tobias asked for the newest versions of what acceptodds uses. The rule:
 
 The home page's search is Postgres full-text search, as in acceptodds: a generated, GIN-indexed `tsvector` on `challenges` queried with `websearch_to_tsquery` plus a prefix match on the last word. No search service to run, and it is plenty at our size. Results are newest first; a relevance sort can come later.
 
+### Search and links (issue #18, 2026-11-24)
+
+Phase 1 of issue #18, asked for directly. The design, its acceptance criteria and what is left for later are in [search.md](search.md). The choices, each still inside the stack above:
+
+- **Still Postgres full-text search, no search service.** The theorem's declaration joins the vector (`challenges.statement`), and `sort=relevance` ranks by `ts_rank` with the existing weights. Enough at the issue's target size; search by meaning (pgvector) waits for a model choice and an evaluation set.
+- **Recent activity by forward decay,** one number per market for trades and one for comments, written in the trade's or comment's own transaction: sorting needs no background job and no recomputation, unlike a "trades in the last N days" count. Stored as a logarithm so it can't overflow.
+- **Offset pagination for the ranked sorts,** keyset for newest first: a ranked order changes as trades arrive, so a keyset over it would skip or repeat rows anyway.
+- **Links as two tables with foreign keys** (`challenge_links`, `comment_links`), recorded once when the text is written, since descriptions and comments are immutable; no polymorphic table, no link types (vision.md: no central judge of how statements relate). Only absolute URLs on the site count, because comments render relative links without an href (`lib/markdown.ts`), a security decision kept as it is.
+- **Comment pages (`/comments/<id>`) as permalinks** rather than anchors on the market page, whose discussion loads a page at a time.
+- **Market sorts** (relevance, newest, trending, ending soon, recently active, recent and total volume, most discussed) in a native `<select>` (`ui/Select`): it posts with the home page's plain GET form, so it works without JavaScript, and phones show their own picker, as `Dialog` is native for its own reason. Comments sort newest, oldest or by most replies.
+- **The grouped home list is one window pass** (`views.groupedPage`): numbering each question's due dates and its sort values together, then reading only the page's rows. Measured at 100,000 markets (`npm run bench:search`): 49–61 ms, from 500–1,100 ms with the earlier IN-subquery.
+- **The engine's lock order holds for comments and challenges too:** market rows before account rows. A comment locks its own market (counting itself in its activity) and the markets it links to before its inserts lock any account through their foreign keys.
+
 ## Code layout (2026-11-21)
 **Ownership (Tobias, 2026-11-21):** our part is the runner and the Lean verifier; the platform team builds everything else. The two parts share no code.
 

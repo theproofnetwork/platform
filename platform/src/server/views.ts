@@ -2,6 +2,7 @@ import { and, asc, desc, eq, exists, gt, inArray, lt, lte, not, or, sql, type An
 import { getDb } from '@/db';
 import {
   accounts,
+  challengeLinks,
   challenges,
   follows,
   markets,
@@ -20,8 +21,20 @@ import {
 import { sourceUrl, type Verdict } from '@/lib/locators';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat } from '@/lib/money';
-import { containsPattern, parseSearch, prefixOf, websearchOf, type SearchNode } from '@/lib/query';
+import { marketPath, tradePath } from '@/lib/paths';
+import { prefixTsquery } from '@/lib/search';
+import {
+  containsPattern,
+  parseSearch,
+  prefixOf,
+  rankTerms,
+  websearchOf,
+  type MarketSort,
+  type SearchNode,
+} from '@/lib/query';
+import { activitySum } from './activity';
 import type { Db } from './ledger';
+import { siteUrl } from './site';
 import { jobOf } from './verification/job';
 
 /**
@@ -82,6 +95,7 @@ export function presentChallenge(c: Challenge) {
     locator: { git: { repoUrl: c.repoUrl, commit: c.commit }, module: c.module, theorem: c.theorem },
     snapshot: snapshotOf(c),
     sourceUrl: sourceUrl(c, c.module),
+    statement: c.statement,
     createdAt: c.createdAt,
   };
 }
@@ -162,6 +176,7 @@ function presentMarket(
   return {
     id: m.id,
     slug: m.slug,
+    url: siteUrl(marketPath(m.slug)),
     status: marketPhase(m),
     challenge: presentChallenge(c),
     verifier: presentVerifier(v),
@@ -339,6 +354,14 @@ export interface MarketListFilter {
   status?: MarketStatusFilter;
   challenge?: string;
   verifier?: string;
+  /** Only markets this account created. */
+  createdBy?: string;
+  /** Only markets whose challenge's description links to a market on this challenge: what builds on it. */
+  linksTo?: string;
+  /** Only markets on a challenge this challenge's description links to: what it builds on. */
+  linkedFrom?: string;
+  /** Without one: `relevance` when `q` has words, else `new`. */
+  sort?: MarketSort;
   /** A query in the search syntax (`lib/query.ts`), already normalized (`normalizeSearch`). */
   q?: string;
   /** Only markets this account follows, or holds shares in; or neither of those. */
@@ -353,27 +376,6 @@ export interface MarketListFilter {
   grouped?: boolean;
   cursor?: string;
   limit: number;
-}
-
-/**
- * The markets that stand for their question in a grouped list. The window
- * runs after the filter's WHERE, so a question is listed by its first match,
- * and pagination and counts see one row per question.
- */
-function firstDueWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL {
-  const open = sql`case when ${markets.status} <> 'resolved' and ${markets.dueAt} > now() then 0 else 1 end`;
-  return sql`${markets.id} in (
-    select ranked.id from (
-      select ${markets.id} as id, row_number() over (
-        partition by ${markets.challengeId}, ${markets.verifierId}
-        order by ${open}, ${markets.dueAt}, ${markets.id}
-      ) as rk
-      from ${markets}
-      inner join ${challenges} on ${challenges.id} = ${markets.challengeId}
-      inner join ${verifiers} on ${verifiers.id} = ${markets.verifierId}
-      where ${marketWhere({ ...q, grouped: false }) ?? sql`true`}
-    ) ranked where ranked.rk = 1
-  )`;
 }
 
 /** How many due dates (markets, in any phase) each market's question has, keyed by market id. */
@@ -393,43 +395,226 @@ export async function dueDateCounts(items: MarketView[], database: Db = getDb())
   return new Map(items.map((m) => [m.id, n.get(`${m.challenge.id}|${m.verifier.id}`) ?? 1]));
 }
 
+/** Whether a link recorded from `from`'s description (`server/links.ts`) points at a market on `to`. Both are challenge ids or columns. */
+const describedLink = (from: SQL | string, to: SQL | string) =>
+  exists(
+    sql`(select 1 from ${challengeLinks} l join ${markets} t on t.id = l.market_id
+         where l.challenge_id = ${from} and t.challenge_id = ${to})`,
+  );
+
 function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undefined {
   return and(
     phaseWhere(q.status),
     q.challenge ? eq(markets.challengeId, q.challenge) : undefined,
     q.verifier ? eq(markets.verifierId, q.verifier) : undefined,
+    q.createdBy ? eq(markets.createdBy, q.createdBy) : undefined,
+    q.linksTo ? describedLink(sql`${markets.challengeId}`, q.linksTo) : undefined,
+    q.linkedFrom ? describedLink(q.linkedFrom, sql`${markets.challengeId}`) : undefined,
     searchWhere(q.q),
     q.followedBy ? followedBy(q.followedBy) : undefined,
     q.heldBy ? heldBy(q.heldBy) : undefined,
     q.exceptFollowedBy ? not(followedBy(q.exceptFollowedBy)) : undefined,
     q.exceptHeldBy ? not(heldBy(q.exceptHeldBy)) : undefined,
-    q.grouped ? firstDueWhere(q) : undefined,
   );
 }
 
-export async function listMarkets(q: MarketListFilter, database: Db = getDb()): Promise<Page<MarketView>> {
-  const rows = await marketQuery(database)
-    .where(and(marketWhere(q), before(markets, q.cursor)))
-    .orderBy(desc(markets.createdAt), desc(markets.id))
-    .limit(q.limit + 1);
-  const more = rows.length > q.limit;
-  const items = await hydrate(rows.slice(0, q.limit), database);
-  const last = items[items.length - 1];
-  return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
+/** One key a market list is sorted by: a value of a market row (`m`), and its direction. */
+interface SortKey {
+  value: (m: SQL) => SQL;
+  direction: 'asc' | 'desc';
+  /** Set when the value reads the market's challenge, which then has to be joined. */
+  reads?: 'challenge';
+  /** In a grouped list, how a question combines its due dates' values; without, the row's own counts. */
+  perQuestion?: 'max' | 'sum';
 }
 
-/** How many markets match a list's filter, for a section's heading. */
+/**
+ * The keys of a ranked sort (`MARKET_SORTS`), or null for newest first, which
+ * pages by keyset. Relevance is `ts_rank` over the weighted search vector
+ * against the search's words OR-ed, so a title match outranks a description
+ * match. In a grouped list (one row per question) the activity sorts rank a
+ * question by its most active due date and `volume` by its due dates' total,
+ * counting the due dates that match the filter; `ending` goes by the due date
+ * the row shows, the next one.
+ */
+function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
+  const column = (name: string) => (m: SQL) => sql`${m}.${sql.identifier(name)}`;
+  switch (sort) {
+    case 'relevance': {
+      if (terms.length === 0) return null;
+      // As the search itself (`tsquery` above), a half-typed last word matches as a prefix.
+      const prefix = prefixTsquery(terms[terms.length - 1]);
+      const words = sql`websearch_to_tsquery('english', ${terms.join(' or ')})`;
+      const query = prefix ? sql`(${words} || to_tsquery('english', ${prefix}))` : words;
+      return [
+        { value: () => sql`ts_rank(${challenges.searchVector}, ${query})`, direction: 'desc', reads: 'challenge' },
+      ];
+    }
+    case 'trending':
+      return [
+        {
+          value: (m) => activitySum(column('trading_activity')(m), column('discussion_activity')(m)),
+          direction: 'desc',
+          perQuestion: 'max',
+        },
+      ];
+    case 'ending':
+      return [
+        { value: (m) => sql`(${column('status')(m)} = 'resolved')`, direction: 'asc' },
+        { value: column('due_at'), direction: 'asc' },
+      ];
+    case 'active':
+      return [
+        {
+          value: (m) => sql`greatest(${column('last_trade_at')(m)}, ${column('last_comment_at')(m)})`,
+          direction: 'desc',
+          perQuestion: 'max',
+        },
+      ];
+    case 'recent_volume':
+      return [{ value: column('volume_activity'), direction: 'desc', perQuestion: 'max' }];
+    case 'volume':
+      return [{ value: column('volume_micro'), direction: 'desc', perQuestion: 'sum' }];
+    case 'discussion':
+      return [{ value: column('discussion_activity'), direction: 'desc', perQuestion: 'max' }];
+    case 'new':
+      return null;
+  }
+}
+
+const ordered = (value: SQL, direction: 'asc' | 'desc') => sql`${value} ${sql.raw(direction)} nulls last`;
+
+// A ranked list's order changes as trades and comments arrive, so a keyset
+// cursor over it would skip or repeat rows just as an offset does: it pages by offset.
+const encodeOffset = (n: number) => Buffer.from(`+${n}`).toString('base64url');
+function decodeOffset(cursor: string | undefined): number {
+  const m = cursor ? /^\+(\d{1,9})$/.exec(Buffer.from(cursor, 'base64url').toString()) : null;
+  return m ? Number(m[1]) : 0;
+}
+
+export interface MarketPage extends Page<MarketView> {
+  /** The parts of `q` that couldn't be read and were left out, one line each. */
+  ignored: string[];
+}
+
+export async function listMarkets(q: MarketListFilter, database: Db = getDb()): Promise<MarketPage> {
+  const parsed = q.q ? parseSearch(q.q) : null;
+  const ignored = parsed?.errors ?? [];
+  const terms = rankTerms(parsed?.node ?? null);
+  const keys = sortKeys(q.sort ?? (terms.length > 0 ? 'relevance' : 'new'), terms);
+  if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored };
+
+  if (!keys) {
+    const rows = await marketQuery(database)
+      .where(and(marketWhere(q), before(markets, q.cursor)))
+      .orderBy(desc(markets.createdAt), desc(markets.id))
+      .limit(q.limit + 1);
+    const more = rows.length > q.limit;
+    const items = await hydrate(rows.slice(0, q.limit), database);
+    const last = items[items.length - 1];
+    return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null, ignored };
+  }
+
+  const offset = decodeOffset(q.cursor);
+  const rows = await marketQuery(database)
+    .where(marketWhere(q))
+    .orderBy(
+      ...keys.map((k) => ordered(k.value(sql`${markets}`), k.direction)),
+      desc(markets.createdAt),
+      desc(markets.id),
+    )
+    .limit(q.limit + 1)
+    .offset(offset);
+  const items = await hydrate(rows.slice(0, q.limit), database);
+  return { items, nextCursor: rows.length > q.limit ? encodeOffset(offset + q.limit) : null, ignored };
+}
+
+/**
+ * A grouped list: one market per question (a challenge and verifier), the one
+ * with the next deadline of those matching the filter, open ones first. One
+ * pass over the matching markets numbers each question's due dates and works
+ * out its sort keys as window aggregates; only the page's ids leave it, and
+ * their rows are read after. The window runs after the filter's WHERE, so a
+ * question is listed by its first match, and pages see one row per question.
+ */
+async function groupedPage(
+  q: MarketListFilter,
+  keys: SortKey[] | null,
+  database: Db,
+): Promise<{ items: MarketView[]; nextCursor: string | null }> {
+  const open = sql`case when ${markets.status} <> 'resolved' and ${markets.dueAt} > now() then 0 else 1 end`;
+  // One window for the numbering and the aggregates, so it takes one pass: the frame covers the
+  // whole question for the aggregates, and row_number ignores it.
+  const question = sql`(partition by ${markets.challengeId}, ${markets.verifierId}
+    order by ${open}, ${markets.dueAt}, ${markets.id} rows between unbounded preceding and unbounded following)`;
+  const keyColumns = (keys ?? []).map((k, i) => {
+    const value = k.value(sql`${markets}`);
+    const perQuestion = k.perQuestion ? sql`${sql.raw(k.perQuestion)}(${value}) over ${question}` : value;
+    return sql`, ${perQuestion} as ${sql.identifier(`k${i}`)}`;
+  });
+  const cursor = keys ? null : decodeCursor(q.cursor);
+  const offset = keys ? decodeOffset(q.cursor) : 0;
+  const result = await database.execute<{ id: string }>(sql`
+    select ranked.id from (
+      select ${markets.id} as id, ${markets.createdAt} as created_at,
+        row_number() over ${question} as rk
+        ${sql.join(keyColumns, sql``)}
+      from ${marketsFrom(q, keys)}
+      where ${marketWhere(q) ?? sql`true`}
+    ) ranked
+    where ranked.rk = 1
+      ${cursor ? sql`and (ranked.created_at < ${cursor.createdAt} or (ranked.created_at = ${cursor.createdAt} and ranked.id < ${cursor.id}))` : sql``}
+    order by ${sql.join(
+      [
+        ...(keys ?? []).map((k, i) => ordered(sql`ranked.${sql.identifier(`k${i}`)}`, k.direction)),
+        sql`ranked.created_at desc`,
+        sql`ranked.id desc`,
+      ],
+      sql`, `,
+    )}
+    limit ${q.limit + 1} offset ${offset}`);
+  const ids = result.rows.map((r) => r.id).slice(0, q.limit);
+  const rows = ids.length > 0 ? await marketQuery(database).where(inArray(markets.id, ids)) : [];
+  const byId = new Map(rows.map((r) => [r.market.id, r]));
+  const items = await hydrate(
+    ids.flatMap((id) => byId.get(id) ?? []),
+    database,
+  );
+  const more = result.rows.length > q.limit;
+  const last = items[items.length - 1];
+  const nextCursor =
+    !more || !last ? null : keys ? encodeOffset(offset + q.limit) : encodeCursor(last.createdAt, last.id);
+  return { items, nextCursor };
+}
+
+/**
+ * `markets`, joined to its challenge and verifier only when something reads
+ * them: the search (`q`: its words and its fields) or the relevance sort. A
+ * join the planner can't drop costs a fifth of a long list's time.
+ */
+function marketsFrom(q: { q?: string }, keys: SortKey[] | null = null): SQL {
+  const joined = q.q !== undefined || (keys?.some((k) => k.reads === 'challenge') ?? false);
+  return joined
+    ? sql`${markets}
+        inner join ${challenges} on ${challenges.id} = ${markets.challengeId}
+        inner join ${verifiers} on ${verifiers.id} = ${markets.verifierId}`
+    : sql`${markets}`;
+}
+
+/** How many markets match a list's filter (grouped: how many questions), for a section's heading. */
 export async function countMarkets(
   q: Omit<MarketListFilter, 'cursor' | 'limit'>,
   database: Db = getDb(),
 ): Promise<number> {
-  const [row] = await database
-    .select({ n: sql<number>`count(*)::int` })
-    .from(markets)
-    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
-    .innerJoin(verifiers, eq(verifiers.id, markets.verifierId))
-    .where(marketWhere(q));
-  return row?.n ?? 0;
+  const where = marketWhere(q) ?? sql`true`;
+  // Grouped, by `group by`, which hashes: `count(distinct …)` always sorts.
+  const result = await database.execute<{ n: number }>(
+    q.grouped
+      ? sql`select count(*)::int as n from (select 1 from ${marketsFrom(q)} where ${where}
+              group by ${markets.challengeId}, ${markets.verifierId}) questions`
+      : sql`select count(*)::int as n from ${marketsFrom(q)} where ${where}`,
+  );
+  return result.rows[0]?.n ?? 0;
 }
 
 /** Whether `accountId` follows the market. */
@@ -468,6 +653,7 @@ export async function marketOrders(
   const more = rows.length > q.limit;
   const items = rows.slice(0, q.limit).map(({ order, label }) => ({
     id: order.id,
+    url: siteUrl(tradePath(order.id)),
     outcome: label,
     sharesMicro: order.sharesMicro,
     costMicro: order.costMicro,
@@ -478,6 +664,36 @@ export async function marketOrders(
   const last = rows[q.limit - 1]?.order;
   return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
 }
+
+/**
+ * One trade, as its page (`/trades/<id>`) and `GET /trades/{id}` show it: the
+ * fill and the market it is on, never who made it, since the tape is anonymous.
+ */
+export async function findTrade(id: string, database: Db = getDb()) {
+  if (!UUID.test(id)) return null;
+  const [row] = await database
+    .select({ order: orders, label: outcomes.label, slug: markets.slug, title: challenges.title })
+    .from(orders)
+    .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+    .innerJoin(markets, eq(markets.id, orders.marketId))
+    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .where(eq(orders.id, id));
+  if (!row) return null;
+  const { order } = row;
+  return {
+    id: order.id,
+    url: siteUrl(tradePath(order.id)),
+    market: { id: order.marketId, slug: row.slug, title: row.title, url: siteUrl(marketPath(row.slug)) },
+    outcome: row.label as 'yes' | 'no',
+    sharesMicro: order.sharesMicro,
+    costMicro: order.costMicro,
+    priceBefore: order.priceBefore,
+    priceAfter: order.priceAfter,
+    createdAt: order.createdAt,
+  };
+}
+
+export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
 
 // ---------------------------------------------------------------------------
 // the authenticated account
@@ -543,6 +759,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
     q.limit,
     ({ order, label, slug }) => ({
       id: order.id,
+      url: siteUrl(tradePath(order.id)),
       marketId: order.marketId,
       marketSlug: slug,
       outcome: label,

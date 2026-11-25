@@ -22,6 +22,8 @@
     "schemas:sync": "tsx scripts/sync-runner-schemas.ts",
     "db:seed": "tsx scripts/seed.ts",
     "users:prune": "tsx scripts/prune-unconfirmed-users.ts",
+    "search:backfill": "tsx scripts/backfill-search.ts",
+    "bench:search": "tsx scripts/bench-search.ts",
     "institutions:build": "NODE_OPTIONS=--max-old-space-size=4096 tsx scripts/build-institution-domains.ts"
   },
   "dependencies": {

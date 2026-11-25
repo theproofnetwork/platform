@@ -16,6 +16,7 @@ export { cn } from './cn';
 export { CodeBlock } from './CodeBlock';
 export { CodeInput } from './CodeInput';
 export { ConfirmDialog } from './ConfirmDialog';
+export { CopyButton } from './CopyButton';
 export { CopyField } from './CopyField';
 export { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from './Dialog';
 export { Field, Input, Textarea } from './Input';
@@ -25,5 +26,6 @@ export { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover
 export { RuledList } from './RuledList';
 export { SearchInput } from './SearchInput';
 export { SegmentedControl } from './SegmentedControl';
+export { Select } from './Select';
 export { Table, TableBody, TableCaption, Td, Th } from './Table';
 export { BoxHeading, Caption, EmptyState, Fine, SectionHeading } from './Text';

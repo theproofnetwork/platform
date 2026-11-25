@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import { COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import { MARKET_SORTS } from '@/lib/query';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ChallengeLocator, Job, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { RunResult } from '@/lib/runner';
@@ -57,6 +58,9 @@ export const Cursor = z
   .nullable()
   .meta({ description: 'Opaque. Pass as `cursor` for the next page; `null` on the last page.' });
 export const Ref = z.string().min(1).max(200).meta({ description: 'An id (UUID) or a slug.' });
+export const Handle = z.string().min(1).max(100).meta({ description: 'An account’s handle, as shown after @.' });
+/** An absolute link to an object's page on the site (issue #18). */
+export const PageUrl = z.string().meta({ description: 'Its page on the site, absolute.' });
 
 export const PageQuery = z.object({
   cursor: z.string().max(512).optional().meta({ description: 'From a previous page’s `nextCursor`.' }),
@@ -109,6 +113,10 @@ export const Challenge = z
       .string()
       .nullable()
       .meta({ description: 'A link to the module’s source on GitHub, at the pinned commit.' }),
+    statement: z.string().nullable().meta({
+      description:
+        'The theorem’s declaration with its doc comment, as Lean source, from the module at the pinned commit; searched by `GET /markets?q=`. `null` when the file isn’t available or doesn’t declare the theorem. For reading only: the verifier checks the real statement.',
+    }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Challenge' });
@@ -162,6 +170,7 @@ export const Market = z
   .object({
     id: Id,
     slug: z.string(),
+    url: PageUrl,
     status: MarketStatus,
     challenge: Challenge,
     verifier: Verifier,
@@ -184,7 +193,15 @@ export const Market = z
   })
   .meta({ id: 'Market' });
 
-export const MarketList = z.object({ items: z.array(Market), nextCursor: Cursor }).meta({ id: 'MarketList' });
+export const MarketList = z
+  .object({
+    items: z.array(Market),
+    nextCursor: Cursor,
+    ignored: z.array(z.string()).meta({
+      description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
+    }),
+  })
+  .meta({ id: 'MarketList' });
 
 /** A query-string boolean: `true`/`1` or `false`/`0`. */
 const QueryFlag = z
@@ -199,7 +216,20 @@ export const MarketListQuery = PageQuery.extend({
     .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
   q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
     description:
-      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names and description (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (credits), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is ignored.',
+      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (credits), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is left out and listed in `ignored`.',
+  }),
+  sort: z.enum(MARKET_SORTS).optional().meta({
+    description:
+      'The order. `relevance`: how well the challenge matches the words of `q`, title first. `new`: newest first. `trending`: the most trades and comments lately. `ending`: closest to being decided, unresolved first and the earliest due date first. `active`: the latest trade or comment first. `recent_volume`: the most credits traded lately. `volume`: the most credits traded ever. `discussion`: the most comments lately. "Lately": each trade, comment or credit counts half as much every 7 days. With `grouped`, a question ranks by its most active due date, and by all of them for `volume`. Default: `relevance` when `q` has words, else `new`.',
+  }),
+  creator: Handle.optional().meta({ description: 'Only markets this account created, by handle.' }),
+  linksTo: Ref.optional().meta({
+    description:
+      'Only markets whose challenge’s description links to this market (by id or slug), or to another due date of its challenge: what builds on it.',
+  }),
+  linkedFrom: Ref.optional().meta({
+    description:
+      'Only markets on the challenges this market’s challenge description links to (by id or slug): what it builds on.',
   }),
   following: QueryFlag.meta({
     description: 'Only markets you follow (`true`), or only ones you do not (`false`). Needs authentication.',
@@ -268,6 +298,7 @@ export const OrderRequest = TradeRequest.extend({
 
 export const Fill = Quote.extend({
   orderId: Id,
+  url: PageUrl.meta({ description: 'The trade’s page, absolute.' }),
   balanceAfterMicro: Micro,
   positionAfterMicro: Micro,
   createdAt: Timestamp,
@@ -279,6 +310,7 @@ export const Tape = z
     items: z.array(
       z.object({
         id: Id,
+        url: PageUrl,
         outcome: OutcomeLabel,
         sharesMicro: Micro,
         costMicro: Micro,
@@ -290,6 +322,20 @@ export const Tape = z
     nextCursor: Cursor,
   })
   .meta({ id: 'Tape' });
+
+export const Trade = z
+  .object({
+    id: Id,
+    url: PageUrl,
+    market: z.object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl }),
+    outcome: OutcomeLabel,
+    sharesMicro: Micro.meta({ description: 'Signed: negative for a sell.' }),
+    costMicro: Micro.meta({ description: 'Signed: negative for a sell, which paid out.' }),
+    priceBefore: Price,
+    priceAfter: Price,
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'Trade', description: 'One fill. Anonymous, as the whole tape is: never who made it.' });
 
 export const TapeQuery = z.object({
   after: z.string().max(512).optional().meta({ description: 'A previous page’s `nextCursor`.' }),
@@ -367,6 +413,7 @@ export const CommentAuthor = z
   .object({
     handle: z.string(),
     displayName: z.string(),
+    url: PageUrl,
     isBot: z.boolean(),
     isYou: z.boolean().meta({ description: 'True when the caller wrote it.' }),
     stake: z.array(z.object({ outcome: OutcomeLabel, sharesMicro: Micro })).meta({
@@ -379,6 +426,7 @@ export const CommentAuthor = z
 export const Comment = z
   .object({
     id: Id,
+    url: PageUrl,
     parentId: Id.nullable().meta({ description: 'The comment this answers; `null` on a top-level comment.' }),
     body: z.string().meta({ description: 'Markdown (GFM) with TeX math in `$…$` and `$$…$$`, as written.' }),
     createdAt: Timestamp,
@@ -404,6 +452,10 @@ export const CommentList = z
 
 export const CommentListQuery = PageQuery.extend({
   limit: z.coerce.number().int().min(1).max(100).default(20),
+  sort: z.enum(COMMENT_SORTS).default('new').meta({
+    description:
+      'The top-level comments’ order: `new` (newest first), `old` (oldest first) or `replies` (the most direct replies first). Replies under a comment are always oldest first.',
+  }),
 });
 
 export const CommentRepliesQuery = z.object({
@@ -431,22 +483,69 @@ export const CommentRequest = z
   })
   .meta({ id: 'CommentRequest' });
 
+const EntryMarket = z.object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl });
+const EntryAuthor = z.object({ handle: z.string(), displayName: z.string(), isBot: z.boolean(), url: PageUrl });
+
 export const Mention = z
   .object({
     commentId: Id,
+    url: PageUrl,
     parentId: Id.nullable(),
     body: z.string(),
     createdAt: Timestamp,
-    market: z.object({ id: Id, slug: z.string(), title: z.string() }),
-    author: z.object({ handle: z.string(), displayName: z.string(), isBot: z.boolean() }),
+    market: EntryMarket,
+    author: EntryAuthor,
   })
   .meta({ id: 'Mention' });
+
+export const CommentEntry = z
+  .object({
+    id: Id,
+    url: PageUrl,
+    parentId: Id.nullable().meta({ description: 'The comment this answers; `null` on a top-level comment.' }),
+    body: z.string().meta({ description: 'Markdown (GFM) with TeX math in `$…$` and `$$…$$`, as written.' }),
+    createdAt: Timestamp,
+    market: EntryMarket.meta({ description: 'The market it is on.' }),
+    author: EntryAuthor,
+  })
+  .meta({ id: 'CommentEntry' });
+
+export const CommentFeed = z
+  .object({ items: z.array(CommentEntry).meta({ description: 'Newest first.' }), nextCursor: Cursor })
+  .meta({ id: 'CommentFeed' });
+
+export const CommentFeedQuery = PageQuery.extend({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  author: Handle.optional().meta({ description: 'Only comments this account wrote, by handle.' }),
+  linksTo: Ref.optional().meta({
+    description:
+      'Only comments that link to this market (by id or slug), or to another due date of its challenge, from a market on another challenge.',
+  }),
+});
 
 export const MentionList = z.object({ items: z.array(Mention), nextCursor: Cursor }).meta({ id: 'MentionList' });
 
 export const MentionsQuery = PageQuery.extend({
   since: Timestamp.optional().meta({ description: 'Only mentions in comments posted after this time.' }),
 });
+
+// ---------------------------------------------------------------------------
+// users
+// ---------------------------------------------------------------------------
+
+export const User = z
+  .object({
+    handle: z.string(),
+    displayName: z.string(),
+    isBot: z.boolean(),
+    createdAt: Timestamp.meta({ description: 'When the account was made.' }),
+    url: PageUrl,
+  })
+  .meta({
+    id: 'User',
+    description:
+      'A public profile. Never a balance, positions, trades or institution. Their markets: `GET /markets?creator=`; their comments: `GET /comments?author=`.',
+  });
 
 // ---------------------------------------------------------------------------
 // me
@@ -503,6 +602,7 @@ export const Orders = z
     items: z.array(
       z.object({
         id: Id,
+        url: PageUrl,
         marketId: Id,
         marketSlug: z.string(),
         outcome: OutcomeLabel,

@@ -6,6 +6,7 @@ import {
   MAX_SEARCH_TERMS,
   parseSearch,
   prefixOf,
+  rankTerms,
   websearchOf,
   type SearchNode,
 } from '@/lib/query';
@@ -199,5 +200,22 @@ describe('reading the tree', () => {
 
   it('containsPattern escapes LIKE metacharacters', () => {
     expect(containsPattern('50%_off\\')).toBe('%50\\%\\_off\\\\%');
+  });
+});
+
+describe('rankTerms', () => {
+  const terms = (q: string) => rankTerms(parseSearch(q).node);
+
+  it('collects the words and phrases looked for, across AND and OR', () => {
+    expect(terms('twin "prime gaps" status:open')).toEqual(['twin', '"prime gaps"']);
+    expect(terms('(collatz OR goldbach) yes>=50')).toEqual(['collatz', 'goldbach']);
+  });
+
+  it('leaves out negated words and groups, and is empty without words', () => {
+    expect(terms('conjecture -twin')).toEqual(['conjecture']);
+    expect(terms('conjecture -(twin OR prime)')).toEqual(['conjecture']);
+    expect(terms('status:open yes>=50')).toEqual([]);
+    expect(terms('-twin')).toEqual([]);
+    expect(rankTerms(null)).toEqual([]);
   });
 });

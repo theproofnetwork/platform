@@ -5,10 +5,11 @@ import { isUniqueViolation } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { ChallengeLocator, type VerifierLocator } from '@/lib/locators';
 import { slugify } from '@/lib/slug';
-import { modulePath } from '@/lib/statement';
+import { fullStatement, modulePath } from '@/lib/statement';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db } from './ledger';
+import { insertChallengeLinks, lockLinkedMarkets } from './links';
 import { snapshot } from './snapshots';
 
 /**
@@ -48,7 +49,9 @@ export interface CreateChallengeInput {
  * A new one is snapshotted first (F-005, "Snapshots"), so a repository that
  * can't be copied is refused now, with a reason, instead of making a market no
  * run can judge. The module's file is kept from the snapshot to show the
- * statement on the market page.
+ * statement on the market page, and the theorem's declaration from it is
+ * searchable (`statement`). The markets its description links to are
+ * recorded with it (`server/links.ts`).
  */
 export async function createChallenge(
   input: CreateChallengeInput,
@@ -83,11 +86,12 @@ export async function createChallenge(
 
   const taken = await snapshot(git, modulePath(module));
   try {
-    const challenge = await withFreeSlug(
-      input.slug ?? slugify(input.title, 'challenge'),
-      !!input.slug,
-      async (slug) => {
-        const [row] = await database
+    const challenge = await withFreeSlug(input.slug ?? slugify(input.title, 'challenge'), !!input.slug, (slug) =>
+      database.transaction(async (tx) => {
+        // The linked markets before the creator's account, which the insert's foreign key
+        // locks: market rows before account rows, as the engine takes them (`server/links.ts`).
+        const linked = await lockLinkedMarkets(input.description ?? '', null, tx);
+        const [row] = await tx
           .insert(challenges)
           .values({
             slug,
@@ -100,11 +104,13 @@ export async function createChallenge(
             module,
             theorem,
             source: taken.keptFile,
+            statement: taken.keptFile === null ? null : fullStatement(taken.keptFile, theorem),
             createdBy: input.createdBy,
           })
           .returning();
+        await insertChallengeLinks(row.id, linked, tx);
         return row;
-      },
+      }),
     );
     events.log('challenge.created', { accountId: input.createdBy });
     return { challenge, created: true };

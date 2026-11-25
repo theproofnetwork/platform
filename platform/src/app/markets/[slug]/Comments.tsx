@@ -1,17 +1,20 @@
 'use client';
 
+import Link from 'next/link';
 import { SignInLink } from '@/components/SignInLink';
 import { useCallback, useEffect, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
 import { OUTCOME } from '@/components/outcome';
-import { Badge, Button, Fine, Note, SectionHeading } from '@/components/ui';
-import { COMMENT_PAGE, REPLY_PAGE } from '@/lib/comment-limits';
+import { Badge, Button, CopyButton, Fine, Note, SectionHeading, Select } from '@/components/ui';
+import { COMMENT_PAGE, COMMENT_SORTS, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { ago, shares } from '@/lib/format';
+import { commentPath, userPath } from '@/lib/paths';
 
 /** The wire form of `S.Comment` (`server/api/schemas.ts`). */
 export interface CommentJson {
   id: string;
+  url: string;
   parentId: string | null;
   body: string;
   createdAt: string;
@@ -20,6 +23,7 @@ export interface CommentJson {
   author: {
     handle: string;
     displayName: string;
+    url: string;
     isBot: boolean;
     isYou: boolean;
     stake: { outcome: 'yes' | 'no'; sharesMicro: string }[];
@@ -35,6 +39,9 @@ export interface CommentListJson {
 }
 
 const POLL_MS = 30_000;
+
+/** The discussion's orders (`COMMENT_SORTS`), as its menu names them. */
+const SORT_LABELS: Record<CommentSort, string> = { new: 'Newest', old: 'Oldest', replies: 'Most replies' };
 
 async function errorText(res: Response, fallback: string): Promise<string> {
   const e = await res.json().catch(() => null);
@@ -65,9 +72,19 @@ export function Comments({
   /** Bumped by the page after a fill: the viewer's stake changed. */
   version: number;
 }) {
-  const base = `/api/v1/markets/${marketId}/comments?limit=${COMMENT_PAGE}`;
+  const [sort, setSort] = useState<CommentSort>('new');
+  const base = `/api/v1/markets/${marketId}/comments?limit=${COMMENT_PAGE}&sort=${sort}`;
   const [pages, setPages] = useState<CommentListJson[]>([initial]);
   const [loadingMore, setLoadingMore] = useState(false);
+
+  // Another order starts again from its first page.
+  async function sortBy(next: CommentSort) {
+    setSort(next);
+    const res = await fetch(`/api/v1/markets/${marketId}/comments?limit=${COMMENT_PAGE}&sort=${next}`, {
+      credentials: 'same-origin',
+    }).catch(() => null);
+    if (res?.ok) setPages([await res.json()]);
+  }
 
   // Refetch the first page; later pages stay as loaded.
   const refresh = useCallback(async () => {
@@ -144,8 +161,22 @@ export function Comments({
   };
 
   return (
-    <section className="mt-12">
-      <SectionHeading className="mb-2">Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
+    <section id="discussion" className="mt-12">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+        <SectionHeading>Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
+        {first.total > 1 && (
+          <label className="flex items-baseline gap-1.5 font-sans text-[13px] text-muted">
+            Sort
+            <Select value={sort} onChange={(e) => void sortBy(e.target.value as CommentSort)}>
+              {COMMENT_SORTS.map((s) => (
+                <option key={s} value={s}>
+                  {SORT_LABELS[s]}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
+      </div>
 
       {viewer.signedIn ? (
         <CommentForm marketId={marketId} you={you} handles={handles} onPosted={() => void refresh()} />
@@ -318,7 +349,8 @@ function CommentForm({
       />
       <div className="flex flex-wrap items-start justify-between gap-x-3">
         <Fine as="span">
-          Shown as @{you}, with your position in this market. @handle mentions someone and emails them. {MARKDOWN_HINT}
+          Shown as @{you}, with your position in this market. @handle mentions someone and emails them. A link to
+          another market or comment lists this comment there. {MARKDOWN_HINT}
         </Fine>
         <span className="flex gap-1">
           {onCancel && (
@@ -349,8 +381,10 @@ function CommentItem({ c, you, onReply }: { c: CommentJson; you: string | null; 
   return (
     <div className="py-2.5">
       <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
-        <span className="font-semibold text-ink">{c.author.displayName}</span>
-        <span className="font-mono text-xs">@{c.author.handle}</span>
+        <Link href={userPath(c.author.handle)} className="hover:underline">
+          <span className="font-semibold text-ink">{c.author.displayName}</span>{' '}
+          <span className="font-mono text-xs">@{c.author.handle}</span>
+        </Link>
         {c.author.isYou && <span>(you)</span>}
         {c.author.isBot && <Badge>bot</Badge>}
         <span>
@@ -369,18 +403,35 @@ function CommentItem({ c, you, onReply }: { c: CommentJson; you: string | null; 
             </>
           )}
         </span>
-        <span suppressHydrationWarning>{ago(c.createdAt)} ago</span>
+        <Link
+          href={commentPath(c.id)}
+          title="A link to this comment"
+          className="hover:underline"
+          suppressHydrationWarning
+        >
+          {ago(c.createdAt)} ago
+        </Link>
       </div>
       <Markdown className="mt-1" mentions={new Set(c.mentions)} you={you}>
         {c.body}
       </Markdown>
-      {onReply && (
-        <div className="mt-1 font-sans text-xs text-muted">
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-3 font-sans text-xs text-muted">
+        {onReply && (
           <Button variant="quiet" className="underline" onClick={onReply}>
             reply
           </Button>
-        </div>
-      )}
+        )}
+        {/* Its page, to share or to paste into another discussion, where it counts as a link to this market. */}
+        <CopyButton
+          variant="quiet"
+          className="underline"
+          value={c.url}
+          label="copy link"
+          copiedLabel="link copied"
+          failedText="Could not copy: the comment’s time links to its page."
+          title="Copy a link to this comment"
+        />
+      </div>
     </div>
   );
 }

@@ -147,9 +147,10 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'List markets',
       description:
-        'Newest first. Filter by `status`, search with `q`, and, authenticated, narrow to markets you follow (`following`) or hold shares in (`held`).',
+        'Newest first, or by relevance to the words of `q`, or by recent trading or discussion (`sort`). Filter by `status`, search with `q`, follow links between challenges (`linksTo`, `linkedFrom`), list an account’s markets (`creator`), and, authenticated, narrow to markets you follow (`following`) or hold shares in (`held`).',
       request: { query: S.MarketListQuery },
       ok: { status: 200, schema: S.MarketList, description: 'A page of markets.' },
+      errors: { 404: 'not_found: no such market (`linksTo`, `linkedFrom`) or user (`creator`).' },
     }),
   );
   r.registerPath(
@@ -338,6 +339,31 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/comments',
+      tags: ['comments'],
+      summary: 'Comments across markets',
+      description:
+        'Newest first, keyset-paginated: every comment, an account’s (`author`), or those on other challenges that link to a market (`linksTo`). A link is an absolute URL of a market’s page on this site (its `url`), outside code; a relative link doesn’t count, and comments don’t show one as a link. It is recorded when the comment is posted.',
+      request: { query: S.CommentFeedQuery },
+      ok: { status: 200, schema: S.CommentFeed, description: 'A page of comments.' },
+      errors: { 404: 'not_found: no such user (`author`) or market (`linksTo`).' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/comments/{id}',
+      tags: ['comments'],
+      summary: 'One comment',
+      description: 'The comment with the market it is on. Its `url` is its page.',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: S.CommentEntry, description: 'The comment.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/comments/{id}/replies',
       tags: ['comments'],
       summary: 'A comment’s replies',
@@ -369,6 +395,34 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'trade',
       request: body(S.UpdateMeRequest),
       ok: { status: 200, schema: S.Me, description: 'The account, updated.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/trades/{id}',
+      tags: ['trading'],
+      summary: 'One trade',
+      description:
+        'A fill with the market it is on. Anonymous, as the tape is: never who made it. Its `url` is its page; a link to it in a comment counts as a link to its market.',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: S.Trade, description: 'The trade.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
+  // -- users ------------------------------------------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/users/{handle}',
+      tags: ['users'],
+      summary: 'A public profile',
+      description:
+        'Handle, name, whether it is a bot, and when it joined. Nothing private. Their markets: `GET /markets?creator=`; their comments: `GET /comments?author=`.',
+      request: { params: z.object({ handle: S.Handle }) },
+      ok: { status: 200, schema: S.User, description: 'The profile.' },
+      errors: { 404: 'not_found' },
     }),
   );
   r.registerPath(
@@ -551,6 +605,8 @@ export function openApiDocument() {
       { name: 'markets', description: 'Markets on problems, and funding them.' },
       { name: 'trading', description: 'Quotes and orders.' },
       { name: 'submissions', description: 'Proofs, checked by the market’s verifier in the runner.' },
+      { name: 'comments', description: 'Discussion on markets, and the links in it to other markets.' },
+      { name: 'users', description: 'Public profiles.' },
       { name: 'me', description: 'The authenticated account.' },
       { name: 'sign-up', description: 'Making an account, for a person or by their agent.' },
       { name: 'meta', description: 'About the server itself.' },
