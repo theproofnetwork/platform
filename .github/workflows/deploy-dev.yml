@@ -1,8 +1,8 @@
 # Deploys the two dev Workers (platform/) by hand: Actions → Deploy dev → Run workflow.
 #
 # Repository secret:
-#   CLOUDFLARE_DEV_TOKEN  an account token with "Individual Workers Editor" on
-#                         proofexchange-web-dev and proofexchange-verify-dev only
+#   CLOUDFLARE_DEV_TOKEN  an account token of proofmarket with "Workers Scripts Write" and
+#                         "Account Settings Read" (tokens can't be limited to single Workers)
 # Migrations are not run here: platform/scripts/dev-db.sh npm run db:migrate.
 name: Deploy dev
 
