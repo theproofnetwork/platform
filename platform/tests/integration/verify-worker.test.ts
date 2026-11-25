@@ -503,6 +503,26 @@ describe('a submission whose copy takes long', () => {
     expect(await settleDue(null, db)).toEqual([]);
   });
 
+  // His test "refuses a submission of an account whose day of fetching is used up, and ends one that waits"
+  // checks the submission; this one checks that its market resolves at its due date, not a day later.
+  it('RP8-1: whose account has used up its own day of copies doesn’t hold the market past its due date', async () => {
+    setSnapshotter(queueSnapshotter({ waitMs: 0, db: () => db }));
+    const due = new Date(Date.now() + 60_000);
+    await db.update(markets).set({ dueAt: due });
+    // Just before the due date. Its copy waits in the queue.
+    const { submission: waits } = await submit();
+    // Then the prover keeps fetch nodes busy for its whole day (20 minutes), with other repositories.
+    await db.insert(fetchUsage).values({ accountId: proverId, forRun: false, ms: 21 * 60_000, at: new Date() });
+    await expect(submit(2), 'refused at once').rejects.toMatchObject({ status: 429, code: 'too_many_snapshots' });
+    const after = new Date(due.getTime() + 60_000);
+    await finishSnapshots(db, after, new MemoryAlarms());
+    expect((await db.select().from(submissions).where(eq(submissions.id, waits.id)))[0]).toMatchObject({
+      status: 'couldnt_finish',
+      reason: 'too_many_snapshots',
+    });
+    expect(await settleDue(null, db, after), 'markets resolved a minute after the due date').toEqual([marketId]);
+  });
+
   it('can be one of a few of its account, also when many come at once', async () => {
     setSnapshotter(busy);
     const made = await Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8].map(submit));
@@ -591,6 +611,54 @@ describe('quota', () => {
     await db.update(fetches).set({ status: 'done', result }).where(eq(fetches.commit, mine.commit));
     expect(await finishSnapshots(db)).toBe(1);
     expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0].status).toBe('queued');
+  });
+
+  // His "has a submission that was copied meanwhile wait for room" and "doesn’t have it wait forever" cover a place
+  // that something else took. This one checks that the place taken when it is stored holds while the copy waits.
+  it('E8-3: a submission whose copy waits keeps its place among its account’s ten runs', async () => {
+    setSnapshotter({
+      take: async () => {
+        throw new SnapshotError('snapshots_busy', 'wait');
+      },
+    });
+    const { submission: waiting } = await submit(99);
+    setSnapshotter(fakeSnapshotter());
+    for (let i = 1; i <= 9; i++) await submit(i);
+    await expect(submit(10), 'its place is taken').rejects.toMatchObject({ status: 429, code: 'too_many_runs' });
+    // The copy is there now: it starts at once, without waiting for one of the nine to end.
+    const alarms = new MemoryAlarms();
+    expect(await finishSnapshots(db, new Date(), alarms)).toBe(1);
+    const [row] = await db.select().from(submissions).where(eq(submissions.id, waiting.id));
+    expect(row.status).toBe('queued');
+    expect(alarms.raised).toEqual([]);
+  });
+
+  // His "starts what is copied however many of other accounts wait" has others whose copy isn’t there; here the
+  // others’ copies are there too, but their accounts have no room, and there are more of them than one call takes.
+  it('E11A-1: starts what is copied however many copied ones of accounts without room wait', async () => {
+    setSnapshotter(fakeSnapshotter());
+    await submit(1);
+    const [one] = await db.select().from(runs).limit(1);
+    setSnapshotter(queueSnapshotter({ waitMs: 0, db: () => db }));
+    const full: (typeof runs.$inferInsert)[] = [];
+    for (let i = 0; i < 60; i++) {
+      const { id: accountId } = await makeTrader(`full${i}`);
+      const locator = {
+        git: { repoUrl: 'https://github.com/example/other', commit: String(i).padStart(40, '1') },
+        params: { module: 'S' },
+      };
+      await createSubmission({ marketId, accountId, locator, now: new Date(Date.now() - 60_000) });
+      // Then ten runs of its own take all its room.
+      for (let r = 0; r < 10; r++)
+        full.push({ ...one, id: randomUUID(), accountId, status: 'running', subject: `challenge:${i}:${r}` });
+    }
+    await db.insert(runs).values(full);
+    const { submission: mine } = await submit(2);
+    const result = { sha256: sha, bundleSha256: 'b'.repeat(64), bytes: 5, keptFile: null };
+    await db.update(fetches).set({ status: 'done', result });
+    expect(await finishSnapshots(db)).toBe(1);
+    expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0].status).toBe('queued');
+    expect(await db.select().from(submissions).where(eq(submissions.status, 'snapshotting'))).toHaveLength(60);
   });
 
   it('is promised once: what waits already counts', async () => {
