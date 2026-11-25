@@ -286,3 +286,53 @@ it('a copy that isn’t what it should be is made again', async () => {
   expect(await status()).toMatchObject({ status: 'done', sha256: null, bad: 3 });
   expect(await imagesState(db, manifest)).toEqual({ state: 'ready' });
 });
+
+// "a copy that isn’t what it should be is made again" calls `copyAgain` directly; this one goes through the
+// nodes' routes: a compute node reports each bad copy, and a fetch node makes it again.
+it('E8-1: an image whose copy was bad three times is taken from its registry from then on', async () => {
+  await wantImages(db, [image('a'), image('b')], now);
+  await copyAll();
+  const run = {
+    accountId: crypto.randomUUID(),
+    entrypoint: 'verify',
+    payload: { manifest, params: {}, inputs: {}, resources: {} },
+  };
+  await startRun(db, { ...run, subject: 'x' }, now);
+  const compute = await registerNode(db, 'c', new Date(now.getTime() + 1e8), {
+    cpus: 2,
+    memoryMb: 7000,
+    diskMb: 20_000,
+  });
+  const copyOfA = async () =>
+    (
+      await db
+        .select()
+        .from(images)
+        .where(eq(images.digest, sha('a')))
+    )[0].sha256;
+  const leaseJob = async () => Lease.parse(await (await post('/v1/lease', compute)).json());
+  for (const next of ['c', 'd', 'e']) {
+    const l = await leaseJob();
+    const badCopy = { digest: sha('a'), sha256: (await copyOfA())! };
+    await post(`/v1/jobs/${l.jobId}/failed`, l.token, { leaseNo: l.leaseNo, badCopy });
+    // A fetch node makes it again, and it is as bad as before.
+    if (next !== 'e') expect(await tell(await lease(), copied(next))).toBe(200);
+  }
+  expect((await post('/v1/images', token)).status, 'a fourth copy is asked for').toBe(204);
+  // Done, without a copy, and operators were told of each bad one.
+  expect(
+    (
+      await db
+        .select()
+        .from(images)
+        .where(eq(images.digest, sha('a')))
+    )[0],
+  ).toMatchObject({
+    status: 'done',
+    sha256: null,
+    bad: 3,
+  });
+  expect((await db.select().from(outbox)).filter((o) => o.kind === 'image.bad')).toHaveLength(3);
+  expect(await imagesState(db, manifest)).toEqual({ state: 'ready' });
+  expect(Object.keys((await leaseJob()).images)).toEqual([sha('b')]);
+});

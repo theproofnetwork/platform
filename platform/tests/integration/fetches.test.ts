@@ -188,6 +188,30 @@ describe('the queue as a snapshotter', () => {
     expect((await ask({}, '', account)).state).toBe('waiting');
   });
 
+  // "says so when a day is used up, and the day ends however often one asks" asks again at the same time;
+  // this one asks again late in the day, which is when the old `created_at: now` moved the day.
+  it('RP8-1: count a failed fetch’s busy time on its own day, also when it is asked for again', async () => {
+    const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const failed = { ...ref, repoUrl: 'https://github.com/x/slow' };
+    // The account kept nodes busy for its whole day on a repository that failed.
+    await db.insert(fetches).values({
+      ...failed,
+      accountId: account,
+      keepFile: '',
+      status: 'failed',
+      result: { error: 'snapshot_failed' },
+      createdAt: now,
+      endedAt: now,
+    });
+    await db.insert(fetchUsage).values({ accountId: account, forRun: false, ms: 20 * 60_000, at: now });
+    now = new Date(now.getTime() + 23 * 3_600_000);
+    expect((await askForFetch(db, failed, '', account, now)).state, 'its day is still used up').toBe('too_many');
+    // The day those 20 minutes were spent is over.
+    now = new Date(now.getTime() + 2 * 3_600_000);
+    expect((await ask({ repoUrl: 'https://github.com/x/new' }, '', account)).state, '25 hours later').toBe('waiting');
+    expect((await leaseFetch(db, now))?.repoUrl, 'the one asked for again is served too').toBe(failed.repoUrl);
+  });
+
   it('may keep nodes busy for so long per account and day', async () => {
     const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     for (let i = 0; i < 5; i++) {
@@ -296,6 +320,33 @@ describe('the order of fetches', () => {
     now = new Date(now.getTime() + 25 * 3_600_000);
     expect(await ask(repo('x'), '', a)).toEqual({ state: 'waiting' });
     expect((await leaseFetch(db, now))?.repoUrl).toBe(repo('x').repoUrl);
+  });
+
+  // "has a run’s fetch wait a few minutes at most" has three waiting and a run fetch already old; this one
+  // has 25 waiting from five accounts and a node that keeps leasing, and checks when the run fetch comes.
+  it('RP8-3: serves a run’s fetch once it is five minutes old, also behind many that somebody waits for', async () => {
+    const start = now.getTime();
+    await forRun('run', a);
+    for (let n = 0; n < 25; n++) {
+      const account = `00000000-0000-4000-8000-0000000001${String(n % 5).padStart(2, '0')}`;
+      await ask(repo(`asked-${n}`), '', account);
+    }
+    const served: { repo: string; minutes: number }[] = [];
+    for (let n = 0; n < 10 && !served.some((s) => s.repo === 'run'); n++) {
+      const l = await leased();
+      served.push({ repo: l.repoUrl.split('/').at(-1)!, minutes: (now.getTime() - start) / 60_000 });
+      now = new Date(now.getTime() + 120_000);
+      await report(l, fetched);
+    }
+    // Leases at 0, 2, 4, 6, … minutes: the first one at five minutes or later is the run's.
+    expect(
+      served.find((s) => s.minutes >= 5),
+      'what the node leased first',
+    ).toEqual({ repo: 'run', minutes: 6 });
+    expect(
+      served.filter((s) => s.repo === 'run'),
+      'not before five minutes',
+    ).toEqual([{ repo: 'run', minutes: 6 }]);
   });
 
   it('counts a lost node’s time too', async () => {
