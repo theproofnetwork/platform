@@ -6,6 +6,7 @@ import * as schema from '@/db/schema';
 import { accounts, challenges, markets, orders, outcomes, positions, verifiers } from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
+import { withActivity } from './activity';
 import { EngineError } from './errors';
 import * as events from './events';
 import { credit, type Db, type Executor } from './ledger';
@@ -377,13 +378,17 @@ async function runTrade(
 
     const after = board.q.slice();
     after[index] += microToFloat(sharesMicro);
+    const tradedMicro = priced.costMicro < 0n ? -priced.costMicro : priced.costMicro;
     await tx
       .update(markets)
       .set({
-        volumeMicro: sql`${markets.volumeMicro} + ${priced.costMicro < 0n ? -priced.costMicro : priced.costMicro}`,
+        volumeMicro: sql`${markets.volumeMicro} + ${tradedMicro}`,
         orderCount: sql`${markets.orderCount} + 1`,
         lastTradeAt: order.createdAt,
         headline: headline(after, board.b),
+        // Sorting caches (`activity.ts`): a float is fine here, it is never money.
+        tradingActivity: withActivity(markets.tradingActivity, order.createdAt),
+        volumeActivity: withActivity(markets.volumeActivity, order.createdAt, Number(tradedMicro)),
       })
       .where(eq(markets.id, marketId));
 

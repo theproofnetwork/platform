@@ -78,6 +78,31 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
   { field: 'trades', aliases: ['fills'], example: 'trades>=5', means: 'number of fills' },
 ];
 
+/**
+ * A market list's orders (issue #18, `docs/ai-notes/search.md`), most useful
+ * first:
+ *
+ * - `relevance`: how well the challenge matches the search's words ({@link rankTerms});
+ * - `new`: newest first;
+ * - `trending`: the most trades and comments lately (`server/activity.ts`);
+ * - `ending`: the closest to being decided: unresolved first, the earliest due date first;
+ * - `active`: the latest trade or comment first;
+ * - `recent_volume`: the most credits traded lately;
+ * - `volume`: the most credits traded ever;
+ * - `discussion`: the most comments lately.
+ */
+export const MARKET_SORTS = [
+  'relevance',
+  'new',
+  'trending',
+  'ending',
+  'active',
+  'recent_volume',
+  'volume',
+  'discussion',
+] as const;
+export type MarketSort = (typeof MARKET_SORTS)[number];
+
 export const STATUS_VALUES = ['open', 'closed', 'resolved'] as const;
 export type StatusValue = (typeof STATUS_VALUES)[number];
 
@@ -437,6 +462,24 @@ export function websearchOf(node: { include: string[]; exclude: string[] }): str
  */
 export function prefixOf(node: { include: string[]; exclude: string[] }): string | null {
   return node.exclude.length === 0 ? prefixTsquery(node.include.join(' ')) : null;
+}
+
+/**
+ * The words and phrases a search looks for, to rank its results by relevance:
+ * the `include` fragments of its text nodes, except under a negation. Empty
+ * when it has none (only filters or exclusions), which means no relevance.
+ */
+export function rankTerms(node: SearchNode | null): string[] {
+  if (!node) return [];
+  switch (node.kind) {
+    case 'and':
+    case 'or':
+      return node.items.flatMap(rankTerms);
+    case 'text':
+      return node.include;
+    default:
+      return [];
+  }
 }
 
 /** `%value%` for ILIKE, with `\`, `%` and `_` escaped (backslash is ILIKE's default escape). */

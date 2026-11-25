@@ -4,7 +4,15 @@ import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
 import { setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
-import { getComment, listComments, listMentions, listReplies, postComment } from '../comments';
+import {
+  getComment,
+  getCommentEntry,
+  listCommentFeed,
+  listComments,
+  listMentions,
+  listReplies,
+  postComment,
+} from '../comments';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
@@ -12,6 +20,9 @@ import { createChallenge, createVerifier } from '../challenges';
 import { createSubmission } from '../submissions';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
+import { findUser, presentUser } from '../users';
+import { siteUrl } from '../site';
+import { tradePath } from '@/lib/paths';
 import { runningVersion } from '../version';
 import * as views from '../views';
 import { ApiError } from './errors';
@@ -34,6 +45,17 @@ async function marketOr404(id: string) {
   const market = await views.findMarket(id);
   if (!market) throw new ApiError(404, 'not_found', `no market ${id}`);
   return market;
+}
+
+/** A market named in a filter, by id or slug, as its challenge: links are followed per challenge. */
+async function challengeOfMarket(ref: string): Promise<string> {
+  return (await marketOr404(ref)).challenge.id;
+}
+
+async function userOr404(handle: string) {
+  const user = await findUser(handle);
+  if (!user) throw new ApiError(404, 'not_found', `no user ${handle}`);
+  return user;
 }
 
 function outcomeId(market: views.MarketView, label: 'yes' | 'no'): string {
@@ -94,7 +116,7 @@ export const postVerifier = route(async (req) => {
 
 export const listMarkets = route(async (req) => {
   const principal = await authenticate(req);
-  const { following, held, q, ...rest } = parseQuery(req, S.MarketListQuery);
+  const { following, held, q, creator, linksTo, linkedFrom, ...rest } = parseQuery(req, S.MarketListQuery);
   const me = principal?.account.id;
   if ((following !== undefined || held !== undefined) && !me) {
     throw new ApiError(401, 'unauthorized', '`following` and `held` need authentication', undefined, {
@@ -108,6 +130,9 @@ export const listMarkets = route(async (req) => {
     exceptFollowedBy: following === false ? me : undefined,
     heldBy: held === true ? me : undefined,
     exceptHeldBy: held === false ? me : undefined,
+    createdBy: creator === undefined ? undefined : (await userOr404(creator)).id,
+    linksTo: linksTo === undefined ? undefined : await challengeOfMarket(linksTo),
+    linkedFrom: linkedFrom === undefined ? undefined : await challengeOfMarket(linkedFrom),
   });
   return respond(S.MarketList, page, { principal });
 });
@@ -190,7 +215,19 @@ export const postOrder = route(async (req, params) => {
     undefined,
     principal.method === 'token' ? 'api' : 'web',
   );
-  return respond(S.Fill, { ...fill, outcome: fill.outcomeLabel }, { status: fill.replayed ? 200 : 201, principal });
+  return respond(
+    S.Fill,
+    { ...fill, outcome: fill.outcomeLabel, url: siteUrl(tradePath(fill.orderId)) },
+    { status: fill.replayed ? 200 : 201, principal },
+  );
+});
+
+/** One trade, anonymous as the tape is: what its page shows. */
+export const getTrade = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const trade = await views.findTrade(parseParam(params.id, S.Id, 'id'));
+  if (!trade) throw new ApiError(404, 'not_found', 'no such trade');
+  return respond(S.Trade, trade, { principal });
 });
 
 // -- submissions --------------------------------------------------------------
@@ -282,6 +319,35 @@ export const postMarketComment = route(async (req, params) => {
   void mailMentions(created.id).catch((err) => console.error('[mentions] mail failed', err));
   const view = await getComment(created.id, principal.account.id);
   return respond(S.Comment, view, { status: 201, principal });
+});
+
+/** Comments across every market, newest first: all, an account's (`author`), or those linking to a market (`linksTo`). */
+export const getCommentFeed = route(async (req) => {
+  const principal = await authenticate(req);
+  const { author, linksTo, ...page } = parseQuery(req, S.CommentFeedQuery);
+  const feed = await listCommentFeed({
+    ...page,
+    authorId: author === undefined ? undefined : (await userOr404(author)).id,
+    linksTo: linksTo === undefined ? undefined : await challengeOfMarket(linksTo),
+  });
+  return respond(S.CommentFeed, feed, { principal });
+});
+
+/** One comment with the market it is on: what a comment's page shows. */
+export const getCommentById = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const entry = await getCommentEntry(parseParam(params.id, S.Id, 'id'));
+  if (!entry) throw new ApiError(404, 'not_found', 'no such comment');
+  return respond(S.CommentEntry, entry, { principal });
+});
+
+// -- users ----------------------------------------------------------------------
+
+/** A public profile. */
+export const getUser = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const user = await userOr404(parseParam(params.handle, S.Handle, 'handle'));
+  return respond(S.User, presentUser(user), { principal });
 });
 
 // -- me -----------------------------------------------------------------------

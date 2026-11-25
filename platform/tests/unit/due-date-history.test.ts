@@ -7,6 +7,7 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
   return {
     id,
     slug: id,
+    url: `http://test.local/markets/${id}`,
     status: 'open',
     challenge: { id: 'c', slug: 'c', title: 'C', description: null, sourceUrl: null },
     verifier: { id: 'v', slug: 'lean', name: 'Lean' },

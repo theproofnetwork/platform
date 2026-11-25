@@ -13,6 +13,7 @@ import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
 import { Comments, type CommentListJson } from './Comments';
 import { DueDates } from './DueDates';
+import { Links, type LinksJson } from './Links';
 import { Positions } from './Positions';
 import { Statement } from './Statement';
 import { TapeTable } from './TapeTable';
@@ -30,6 +31,8 @@ export interface Initial {
   comments: CommentListJson;
   /** The theorem's Lean source at the pinned commit, when it could be fetched. */
   statement: StatementJson | null;
+  /** How the challenge links to others, and where else it is discussed. */
+  links: LinksJson;
   viewer: {
     signedIn: boolean;
     handle: string | null;
@@ -263,6 +266,8 @@ export function MarketLive({ initial }: { initial: Initial }) {
           )}
         </div>
       </div>
+
+      <Links links={initial.links} />
 
       <Comments
         marketId={id}

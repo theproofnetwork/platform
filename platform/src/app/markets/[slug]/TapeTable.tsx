@@ -1,14 +1,17 @@
 'use client';
 
+import Link from 'next/link';
 import type { FillJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { EmptyState, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
 import { ago, clock, day, pct, shares } from '@/lib/format';
+import { tradePath } from '@/lib/paths';
 
 /**
  * Ported from acceptodds. The market's last fills as a booktabs table, newest
  * first. A sell is a fill with negative shares; it is shown as a sell of their size.
  * `absolute` shows each fill's UTC date and time instead of how long ago it was.
+ * The time links to the fill's own page (`/trades/<id>`), its permalink.
  */
 export function TapeTable({
   fills,
@@ -48,7 +51,9 @@ export function TapeTable({
           return (
             <tr key={o.id}>
               <Td className="text-subtle" suppressHydrationWarning>
-                {absolute ? `${day(o.createdAt)} ${clock(o.createdAt)}` : ago(o.createdAt)}
+                <Link href={tradePath(o.id)} className="hover:underline" title="This trade’s own page">
+                  {absolute ? `${day(o.createdAt)} ${clock(o.createdAt)}` : ago(o.createdAt)}
+                </Link>
               </Td>
               <Td className={sell ? 'text-down' : 'text-up'}>{sell ? 'sell' : 'buy'}</Td>
               <Td numeric>{shares(sell ? o.sharesMicro.slice(1) : o.sharesMicro, 2)}</Td>

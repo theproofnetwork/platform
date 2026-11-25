@@ -6,9 +6,9 @@ export function SearchSyntax() {
   return (
     <>
       <p>
-        Words search challenge titles, Lean names and descriptions; the last one may be half-typed.{' '}
-        <code>&quot;a phrase&quot;</code> matches in order, <code>-word</code> excludes. Terms are ANDed; use{' '}
-        <code>OR</code> and <code>( )</code> to group, and <code>-</code> before a filter or group to negate it.
+        Words search challenge titles, Lean names, descriptions and Lean statements, best match first; the last one may
+        be half-typed. <code>&quot;a phrase&quot;</code> matches in order, <code>-word</code> excludes. Terms are ANDed;
+        use <code>OR</code> and <code>( )</code> to group, and <code>-</code> before a filter or group to negate it.
       </p>
       <Table className="text-xs">
         <thead>
