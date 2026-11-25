@@ -345,3 +345,52 @@ fn says_why_an_image_is_refused_and_when_it_is_our_fault() {
     let elsewhere = lease(&IMAGE.replace("ghcr.io", "127.0.0.1:5000"));
     assert!(s.images("exit 1").copy(&api, &elsewhere, s.dir.path(), GO).is_err());
 }
+
+/// A fault of the node while it unpacks: what the sandbox ends with, and what tar said.
+struct Broken(Option<End>, &'static str);
+
+impl Sandbox for Broken {
+    fn run(&self, run: &Run, _: &dyn Fn() -> bool) -> Option<End> {
+        fs::write(&run.log, self.1).unwrap();
+        self.0.clone()
+    }
+}
+
+/// What `rootfs` says of a good-looking copy (its hash is right) when the node fails with `sandbox`.
+fn unpacked_on(sandbox: &Broken) -> anyhow::Error {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(digest_of(TOOLS).unwrap())).unwrap();
+    let (url, kept) = store();
+    *kept.lock().unwrap() = b"a copy that nothing ever read".to_vec();
+    let copy = Copy {
+        url: format!("{url}/get"),
+        sha256: sha256_hex(&kept.lock().unwrap()),
+    };
+    let api = Api::new(&url, "t", true).unwrap();
+    let images = Images {
+        dir: dir.path().into(),
+        crane: "/bin/false".into(),
+        max_bytes: 20 << 20,
+        sandbox,
+    };
+    images.rootfs(IMAGE, Some((&copy, &api)), GO).unwrap_err()
+}
+
+// `copies_an_image_and_trusts_only_its_digest` covers crane failing and a too small `max_bytes`; these two
+// cover the unpacking sandbox: it can't start, or the node's disk is full while tar writes.
+#[test]
+fn re8_2_a_copy_is_not_blamed_when_the_node_cant_start_a_sandbox() {
+    let err = unpacked_on(&Broken(None, ""));
+    assert!(err.downcast_ref::<BadCopy>().is_none(), "{err:#}");
+}
+
+/// GNU tar exits 2 both for an archive it can't read and for one it can't write out (ENOSPC on `/out`,
+/// which is a bind mount of the node's own disk). Only the first is the copy's fault.
+#[test]
+fn re8_2_a_copy_is_not_blamed_when_the_node_s_disk_is_full() {
+    // What GNU tar 1.35 says when it fills a 1 MB tmpfs with a good 3 MB archive (it exits 2).
+    let said = "tar: root/bin/sh: Wrote only 5632 of 10240 bytes\n\
+                tar: Exiting with failure status due to previous errors\n";
+    let err = unpacked_on(&Broken(Some(End::Exited { code: 2 }), said));
+    assert!(err.downcast_ref::<BadCopy>().is_none(), "{err:#}");
+}
