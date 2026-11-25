@@ -364,3 +364,10 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | RE8-1 `no_room` | **Accepted:** the contract prevents it |
 | `pxstep-*`, BP-07 | **Accepted:** one executor on a machine; Access in front |
 | Actions pinned by tag | **Open until the cutover:** `deploy.yml` and `runner.yml` go then |
+
+## Regression tests (2026-11-25, at `9b3fb4f`)
+
+| Finding | Answer |
+|---|---|
+| The tests | Taken, all of them |
+| RE8-2 a full disk blames a good copy | **Fixed:** only what tar says when it can't read an archive counts. Anything else, as a full disk, is the node's |

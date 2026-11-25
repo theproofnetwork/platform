@@ -773,7 +773,7 @@ describe('groups', () => {
     expect((await lease(db, 'n2', { now: at(2000) }))?.runId).toBe(run.id);
   });
 
-  // His "leases something else instead of waiting for a run that is busy" has another run to lease; here the busy
+  // "leases something else instead of waiting for a run that is busy" has another run to lease; here the busy
   // run is the only one, and the lease must still answer at once (null) rather than wait.
   it('RP10-1: leases without waiting for a heartbeat on another job of the same run', async () => {
     const { run } = await begin();
@@ -792,7 +792,7 @@ describe('groups', () => {
       ]);
       await other.query('rollback');
       expect(answer).toBe('answered');
-      // His design: it passes over the busy run.
+      // It passes over the busy run.
       expect(await leasing).toBeNull();
     } finally {
       other.release();

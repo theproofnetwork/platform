@@ -376,7 +376,7 @@ fn unpacked_on(sandbox: &Broken) -> anyhow::Error {
     images.rootfs(IMAGE, Some((&copy, &api)), GO).unwrap_err()
 }
 
-// His `copies_an_image_and_trusts_only_its_digest` covers crane failing and a too small `max_bytes`; these two
+// `copies_an_image_and_trusts_only_its_digest` covers crane failing and a too small `max_bytes`; these two
 // cover the unpacking sandbox: it can't start, or the node's disk is full while tar writes.
 #[test]
 fn re8_2_a_copy_is_not_blamed_when_the_node_cant_start_a_sandbox() {
