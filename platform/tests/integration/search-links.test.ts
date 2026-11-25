@@ -217,32 +217,40 @@ describe('ranking', () => {
   }
 
   it('I18-AC4: participants ranks by the accounts that traded or commented this week, each once', async () => {
-    const alice = await personWithToken('alice');
-    const bob = await personWithToken('bob');
-    const carol = await personWithToken('carol');
-    const washed = await open(alice.token, { title: 'Washed' });
-    const shared = await open(alice.token, { title: 'Shared' });
+    const [alice, bob, carol, dave] = await Promise.all(
+      ['alice', 'bob', 'carol', 'dave'].map((h) => personWithToken(h)),
+    );
+    // Oldest first, so that a tie (newest first) would put them out of the order expected below.
+    const traded = await open(alice.token, { title: 'Traded by three' });
+    const discussed = await open(alice.token, { title: 'Discussed by two' });
+    const washed = await open(alice.token, { title: 'Washed by one' });
     const lastMonth = await open(alice.token, { title: 'Busy last month' });
     await open(alice.token, { title: 'Quiet' });
 
+    for (const p of [alice, carol, dave]) await buy(p.token, traded.id);
+    await comment(alice.token, discussed.id, 'One view.');
+    await comment(carol.token, discussed.id, 'Another.');
     // One account, 20 trades back and forth and 20 comments: one participant.
     for (let i = 0; i < 20; i++) {
       await buy(bob.token, washed.id, i % 2 ? 'no' : 'yes');
       await comment(bob.token, washed.id, `Again ${i}.`);
     }
-    // Two accounts, a trade and a comment: two.
-    await buy(alice.token, shared.id);
-    await comment(carol.token, shared.id, 'Worth a look.');
-    // Three accounts, but a month ago: none this week.
-    for (const p of [alice, bob, carol]) await buy(p.token, lastMonth.id);
+    // Four accounts, but a month ago: none this week.
+    for (const p of [alice, bob, carol, dave]) await buy(p.token, lastMonth.id);
     await tookPartDaysAgo(lastMonth.id, 30);
 
-    expect(titlesOf(await get('/markets?sort=participants'))).toEqual(['Shared', 'Washed', 'Quiet', 'Busy last month']);
+    expect(titlesOf(await get('/markets?sort=participants'))).toEqual([
+      'Traded by three',
+      'Discussed by two',
+      'Washed by one',
+      'Quiet',
+      'Busy last month',
+    ]);
     // A week is 7 days: 8 days ago no longer counts, 6 days ago still does.
-    await tookPartDaysAgo(shared.id, 8);
-    expect(titlesOf(await get('/markets?sort=participants'))[0]).toBe('Washed');
-    await tookPartDaysAgo(shared.id, 6);
-    expect(titlesOf(await get('/markets?sort=participants'))[0]).toBe('Shared');
+    await tookPartDaysAgo(traded.id, 8);
+    expect(titlesOf(await get('/markets?sort=participants'))[0]).toBe('Discussed by two');
+    await tookPartDaysAgo(traded.id, 6);
+    expect(titlesOf(await get('/markets?sort=participants'))[0]).toBe('Traded by three');
   });
 
   it('records who took part trade by trade and comment by comment, as recordParticipants does from them', async () => {
