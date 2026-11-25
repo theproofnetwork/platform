@@ -14,7 +14,7 @@ import { asc, eq } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import { challenges, markets, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { Manifest } from '@/lib/contract';
-import { LEAN } from '@/lib/contract/parameters';
+import { LEAN } from './stand-in';
 import { createAccount } from '@/server/accounts';
 import { ApiError } from '@/server/api/errors';
 import { requireChecked } from '@/server/compute/challenge';

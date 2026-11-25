@@ -54,7 +54,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 - **Hyperdrive** through Tunnel and Workers VPC, with `verify_full`, without query caching. A pool per request: Workers cancels a request that uses another's connection.
 - **CloudFormation for AWS,** once, by the account's owner; OpenTofu for Cloudflare. The Workers deploy themselves.
 - **A manifest without expressions:** all logic is in the verifier's containers.
-- **Replaced at the cutover:** the runner service with SQLite and its HTTP API, one VM per run, the two-run rule, S3 with Object Lock, Postgres in compose, Traefik.
+- **Replaced:** the runner service with SQLite and its HTTP API, one VM per run, the two-run rule, S3 with Object Lock, Postgres in compose, Traefik.
 
 ## Running it
 

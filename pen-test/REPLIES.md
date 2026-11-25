@@ -401,7 +401,7 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | Finding | Answer |
 |---|---|
 | 1 prod's data | **Fresh.** 0005 to 0020 are one migration, which fails on a database with challenges. Round 12's is the next one, for dev. A dump of both chains is the same |
-| 2 `deploy.yml`, 3 verifiers without a manifest | **Accepted:** both are the old stack, which goes at the cutover |
+| 2 `deploy.yml`, 3 verifiers without a manifest | **Fixed:** the old stack is gone from this branch: the runner, its workflows, the platform's Dockerfile and compose file, the old verification service. Every verifier has a manifest |
 | 4 past the reserve | **Fixed:** the reserve only refuses new runs. What was accepted runs; at the full cap it waits for the next month, and its market with it. Nothing ends as `budget_exhausted` any more |
 | 5 a dependency in a `subDir` | **Fixed,** with a test; in use with the next Lean image. A dependency that isn't all there is a fault, and no rejection |
 | 6 a full disk of a node | **Fixed:** `/out` is allocated before the step runs, so a node without room fails the job itself |

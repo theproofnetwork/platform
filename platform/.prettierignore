@@ -5,4 +5,3 @@ package-lock.json
 next-env.d.ts
 public/
 config/institution-domains.json
-src/server/verification/job.validate.js

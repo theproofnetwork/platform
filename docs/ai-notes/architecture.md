@@ -1,5 +1,7 @@
 # Architecture
 
+> **History.** The old stack (`runner/`, `verifiers/lean`, `docker-compose.prod.yml`) was removed on 2026-11-25. What runs now: [backend-redesign.md](backend-redesign.md).
+
 Maintained by the AI. Record the tech stack and each significant technical choice, with the reason.
 
 ## Principle: acceptodds plus Lean verification (2026-11-21)

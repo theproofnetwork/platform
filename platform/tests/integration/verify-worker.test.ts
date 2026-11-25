@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { fetches, fetchUsage, jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
 import { Lease, Manifest, type StepReport } from '@/lib/contract';
-import { LEAN } from '@/lib/contract/parameters';
+import { LEAN } from '../../scripts/stand-in';
 import { processOutbox } from '@/server/compute/outbox';
 import { expire, MAX_RETRIES } from '@/server/compute/queue';
 import { setWaker } from '@/server/compute/wake';
@@ -15,7 +15,6 @@ import { createSubmission, finishSnapshots } from '@/server/submissions';
 import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
 import { settleDue } from '@/server/verification/outcome';
 import { MemoryAlarms } from '@/server/verification/alarms';
-import { Verification } from '@/server/verification/service';
 import { findEvidence } from '@/server/views';
 import { handle, leaseToken, registerNode, type Deps } from '@/verify-worker/app';
 import { presign } from '@/verify-worker/presign';
@@ -440,14 +439,6 @@ describe('from submission to outcome', () => {
     await submit();
     expect((await submit()).created).toBe(false);
     expect(await db.select().from(jobs)).toHaveLength(1);
-  });
-
-  it('is left alone by the old verification worker', async () => {
-    await submit();
-    const runner = { limits: vi.fn(), startRun: vi.fn(), getRun: vi.fn() };
-    const old = new Verification({ db, runner, budget: {} as never, alarms });
-    expect(await old.dispatch()).toBe(0);
-    expect(runner.limits).not.toHaveBeenCalled();
   });
 });
 

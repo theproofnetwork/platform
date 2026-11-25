@@ -2,7 +2,9 @@ import { sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import { accounts, challenges, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
+import { images } from '@/db/verify-schema';
 import { createMarket } from '@/server/engine';
+import { standIn, STAND_IN_IMAGE } from '../../scripts/stand-in';
 
 export const db = getDb();
 
@@ -12,7 +14,7 @@ export async function resetDatabase(): Promise<void> {
   await db.execute(sql`
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.runs, verify.usage_entries, verify.wallets, verify.cloud_spend, verify.nodes, verify.run_fetches, verify.fetches, verify.fetch_usage, verify.archives, verify.images, verify.stale_objects,
-      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, verification_budget, submissions,
+      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
       agent_codes, apikey, session, account, verification, "user"
     restart identity cascade
@@ -65,8 +67,13 @@ export async function makeVerifier(slug = 'lean') {
       sha256: hex('3', 64),
       folder: `verifiers/${slug}`,
       image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${hex('d', 64)}`,
+      manifest: standIn,
     })
     .returning();
+  await db
+    .insert(images)
+    .values({ digest: hex('d', 64), name: STAND_IN_IMAGE, status: 'done', createdAt: new Date() })
+    .onConflictDoNothing();
   return row;
 }
 

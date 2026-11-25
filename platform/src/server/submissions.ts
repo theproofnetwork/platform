@@ -14,16 +14,14 @@ import * as events from './events';
 import type { Db } from './ledger';
 import { snapshot } from './snapshots';
 import type { Alarms } from './verification/alarms';
-import { InvalidJobError, jobOf, parseJob } from './verification/job';
 import { afterVerdict } from './verification/outcome';
 
 /**
  * Submit a proof: a submission locator for a market's (challenge, verifier)
  * pair (F-005, "Submitting"). The repository is snapshotted now (`snapshots/`),
  * so a run never depends on it still existing (F-005-AC9), and a repository
- * that can't be copied is refused now, with a reason. The runner's job for it
- * must match the runner's published job schema, or nothing is queued
- * (F-005-AC8). Then it waits in verification's queue (`verification/service.ts`).
+ * that can't be copied is refused now, with a reason. Then its run waits in the
+ * compute queue (`compute/queue.ts`).
  *
  * The same locators again return the existing submission instead of a second
  * one: a stored `passed` or `rejected` verdict is reused without a new run, a
@@ -97,7 +95,7 @@ export async function createSubmission(
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
 
-  if (pair.verifier.manifest) await requireQuota(input.accountId, pair.verifier.manifest, database);
+  await requireQuota(input.accountId, pair.verifier.manifest, database);
   const { accountId } = input;
 
   // Stored before the copy, which takes a while: the due date may pass meanwhile, and the market must wait.
@@ -117,7 +115,7 @@ export async function createSubmission(
         );
       }
       // Its run needs a place once the copy is there, so it takes one now.
-      if (pair.verifier.manifest) await requireRoom(accountId, tx, open.n);
+      await requireRoom(accountId, tx, open.n);
       const [row] = await tx
         .insert(submissions)
         .values({
@@ -173,14 +171,6 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
       .innerJoin(verifiers, eq(verifiers.id, submission.verifierId))
       .where(eq(challenges.id, submission.challengeId));
     const { challenge, verifier } = pair;
-    if (!verifier.manifest) {
-      try {
-        parseJob(jobOf({ ...submission, sha256, bundleSha256 }, challenge, verifier));
-      } catch (err) {
-        if (err instanceof InvalidJobError) throw new ApiError(422, 'invalid_job', err.message);
-        throw err;
-      }
-    }
     const [row] = await tx
       .update(submissions)
       .set({ sha256, bundleSha256, status: 'queued' })
@@ -188,7 +178,7 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
       .returning();
     // Someone else was faster.
     if (!row) return (await tx.select().from(submissions).where(eq(submissions.id, submission.id)))[0];
-    if (verifier.manifest) await runSubmission(tx, row, challenge, verifier.manifest);
+    await runSubmission(tx, row, challenge, verifier.manifest);
     return row;
   });
   wakeMachines();

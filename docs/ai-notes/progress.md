@@ -42,7 +42,7 @@ Our part is the runner and the Lean verifier; the platform team builds the web a
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.
   - **Done:** web Worker, verification Worker, executor with gVisor, autoscaled AWS machines, wallet and quota, fair use, verifier manifests, the Lean verifier in steps (36 tests), copies of images, reuse of results and builds, a guide and a local tool for authors, OpenTofu for dev. Over 600 TypeScript tests; the executor's run as root in CI.
   - **Checked on dev:** the fake verifier, Batteries, all of Mathlib with loaded archives, running out of quota and going on, machines that start for what waits.
-  - **Pen-tests:** answered in `pen-test/REPLIES.md`, up to round 7.
+  - **Pen-tests:** answered in `pen-test/REPLIES.md`, up to round 13. **The old stack is removed** (2026-11-25): F-003's notes below are history.
   - **Open:** production, the frontend for the new challenge format, comment height, a repeatable build of Mathlib (#14), follow-ups #13, #15 to #17, #19 to #23.
 - **F-003 AWS adapter** (`runner/src/adapters/aws.rs`, `aws_sdk.rs`, `ssh.rs`): works live in `eu-north-1`.
   - The live test is `SMOKE_SMALL=1 cargo run --example aws_smoke`: boot, firewall phases, SSH, image pull, `prepare` and teardown, about 80 s, 1 cent, nothing left over.

@@ -8,7 +8,7 @@ let startedAt: Date | undefined;
  * What is running, for `GET /version`: the package version, the git commit
  * and when the process started. The commit is `GIT_COMMIT`, stamped into the
  * image at build time (the Docker build has no `.git`; the deploy exports
- * `GIT_COMMIT`, see docker-compose.prod.yml), else, outside production, read from
+ * `GIT_COMMIT`), else, outside production, read from
  * the checkout, else null (as is the image's `unknown`, a build without it).
  */
 export function runningVersion(): { version: string; commit: string | null; startedAt: Date } {

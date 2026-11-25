@@ -5,8 +5,7 @@ import type { Verdict } from '@/lib/contract/verdict';
 import type { RunResult } from '@/lib/runner';
 import type { Db } from '../ledger';
 import type { Alarms } from '../verification/alarms';
-import { afterVerdict } from '../verification/outcome';
-import { evidenceUrl } from '../verification/service';
+import { afterVerdict, evidenceUrl } from '../verification/outcome';
 import { findSubmission, submissionOf } from './submission';
 
 /**

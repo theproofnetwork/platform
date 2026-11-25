@@ -1,5 +1,5 @@
 {
-  "id": "df075be4-4967-482e-930e-05ce74f70bbc",
+  "id": "f0b7a4ba-c56f-4732-b86c-039f4004a028",
   "prevId": "4eaf5549-2b72-42fe-875b-38027c32b731",
   "version": "7",
   "dialect": "postgresql",
@@ -1686,32 +1686,6 @@
           "notNull": true,
           "default": "clock_timestamp()"
         },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "infra_failures": {
-          "name": "infra_failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "current_run": {
-          "name": "current_run",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "first_run": {
-          "name": "first_run",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "stalled_reason": {
           "name": "stalled_reason",
           "type": "text",
@@ -1884,37 +1858,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.verification_budget": {
-      "name": "verification_budget",
-      "schema": "",
-      "columns": {
-        "month": {
-          "name": "month",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "used_cents": {
-          "name": "used_cents",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "verification_budget_used_cents": {
-          "name": "verification_budget_used_cents",
-          "value": "\"verification_budget\".\"used_cents\" >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.verification_evidence": {
       "name": "verification_evidence",
       "schema": "",
@@ -2041,7 +1984,7 @@
           "name": "manifest",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created_by": {
           "name": "created_by",
