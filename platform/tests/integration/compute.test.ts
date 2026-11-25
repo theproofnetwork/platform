@@ -625,8 +625,8 @@ describe('groups', () => {
     expect(await report(db, c.id, 1, [accepted('right')], { now: at(2500) })).toBe('lost');
     expect(await lease(db, 'n', { now: at(3000) })).toBeNull();
     expect(await events()).toEqual(['run.done']);
-    // The two that ended cost a minute each, however short they were.
-    const used = 2n * priceOf(MIN_PAID_MS, PRICE);
+    // A run costs a minute, however short its jobs were; the minute isn't paid again for each.
+    const used = priceOf(MIN_PAID_MS, PRICE);
     expect(await balance(account)).toBeGreaterThanOrEqual(FREE_CAP_MICRO - used);
     expect(await balance(account)).toBeLessThan(FREE_CAP_MICRO - used + 200n);
     await expectBooksBalance();
