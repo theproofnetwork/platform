@@ -726,6 +726,35 @@ describe('groups', () => {
     expect((await getRun(run.id)).result).toMatchObject({ verdict: 'couldnt_finish', reason: 'too_many_items' });
   });
 
+  it('locks the other jobs of a run before the wallet', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    const held = [];
+    for (const n of ['n0', 'n1', 'n2']) held.push((await lease(db, n, { now: at(2000) }))!);
+    const [ends, beats] = held;
+    const other = await getPool().connect();
+    try {
+      // A heartbeat, half way: it has its job, and wants the wallet next.
+      await other.query('begin');
+      await other.query('select id from verify.jobs where id = $1 for update', [beats.id]);
+      const name: Record<string, string> = { b: 'left', c: 'right', d: 'last' };
+      const told = report(db, ends.id, 1, [accepted(name[ends.group], 'reject')], { now: at(3000) });
+      await vi.waitFor(async () => {
+        // Not on that connection: a transaction sees this as it was at first.
+        const { rows } = await getPool().query(
+          `select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`,
+        );
+        expect(rows.length).toBeGreaterThan(0);
+      }, 10_000);
+      await other.query(`set local lock_timeout = '2s'`);
+      await other.query('select account_id from verify.wallets where account_id = $1 for update', [run.accountId]);
+      await other.query('commit');
+      expect(await told).toBe('done');
+    } finally {
+      other.release();
+    }
+  });
+
   it('never deadlocks when groups end, beat and expire at the same time', async () => {
     for (let round = 0; round < 5; round++) {
       const { run } = await begin();
