@@ -290,7 +290,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         404: 'not_found',
         409: 'market_not_open or market_closed (past its due date).',
-        422: 'invalid_job: the job doesn’t match the runner’s published job schema; nothing was queued.',
+        422: 'invalid_job: the job doesn’t match what the verifier takes; nothing was queued.',
       },
     }),
   );
@@ -312,8 +312,7 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/submissions/{id}/evidence',
       tags: ['submissions'],
       summary: 'A verdict’s evidence',
-      description:
-        'Permanent: the job, the verdict, and the runner’s result of every run (logs, hashes, tool versions, machine, cost, and the script that repeats the check locally).',
+      description: 'Permanent: the job, the verdict, and the result of the run (logs, hashes, machine, cost).',
       request: { params: idParam },
       ok: { status: 200, schema: S.Evidence, description: 'The evidence.' },
       errors: { 404: 'not_found: no such submission, or no verdict yet.' },
@@ -563,7 +562,7 @@ export function openApiDocument() {
     tags: [
       { name: 'markets', description: 'Markets on problems, and funding them.' },
       { name: 'trading', description: 'Quotes and orders.' },
-      { name: 'submissions', description: 'Proofs, checked by the market’s verifier in the runner.' },
+      { name: 'submissions', description: 'Proofs, checked by the market’s verifier.' },
       { name: 'me', description: 'The authenticated account.' },
       { name: 'sign-up', description: 'Making an account, for a person or by their agent.' },
       { name: 'meta', description: 'About the server itself.' },

@@ -261,6 +261,8 @@ export const outbox = verify.table(
     runId: uuid('run_id').references(() => runs.id),
     createdAt: at('created_at').notNull(),
     processedAt: at('processed_at'),
+    /** That failed. Those with fewer go first. */
+    tries: integer('tries').notNull().default(0),
   },
   (t) => [
     index('outbox_open_idx')

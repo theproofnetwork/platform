@@ -2068,7 +2068,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "verifiers_manifest_object": {
+          "name": "verifiers_manifest_object",
+          "value": "jsonb_typeof(\"verifiers\".\"manifest\") = 'object'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.account": {
@@ -3486,6 +3491,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "tries": {
+          "name": "tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {

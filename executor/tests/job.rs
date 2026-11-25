@@ -306,7 +306,7 @@ fn refuses_an_input_with_another_hash() {
         }
     });
     let sandbox = fake(Some(End::Exited { code: 0 }));
-    run(&url, &sandbox, 60_000, |_| {}).unwrap();
+    assert!(run(&url, &sandbox, 60_000, |_| {}).is_err());
     assert!(sandbox.ran.lock().unwrap().is_empty());
     assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
 }
@@ -315,7 +315,7 @@ fn refuses_an_input_with_another_hash() {
 fn runs_nothing_of_a_lease_it_does_not_trust() {
     let (url, calls) = worker(normal);
     let sandbox = fake(Some(End::Exited { code: 0 }));
-    run(&url, &sandbox, 60_000, |l| l.steps[1].name = "../x".into()).unwrap();
+    assert!(run(&url, &sandbox, 60_000, |l| l.steps[1].name = "../x".into()).is_err());
     assert!(sandbox.ran.lock().unwrap().is_empty());
     assert_eq!(called(&calls, "/failed"), 1);
 }
@@ -353,13 +353,15 @@ fn tells_what_it_made_after_an_outage_that_outlasts_the_paid_time() {
 
 #[test]
 fn tells_of_steps_whose_report_is_refused_that_their_output_is_no_good() {
-    for action in ["/report", "/uploads"] {
+    for (action, code) in [("/report", "unstorable"), ("/uploads", "too_many_archives")] {
         let tries = Arc::new(Mutex::new(0));
         let (url, calls) = worker(move |p| {
             if p.ends_with(action) {
                 let mut n = tries.lock().unwrap();
                 *n += 1;
-                return (if *n == 1 { 400 } else { 200 }, "{}".into());
+                if *n == 1 {
+                    return (400, format!(r#"{{"error":{{"code":"{code}"}}}}"#));
+                }
             }
             normal(p)
         });
@@ -373,6 +375,47 @@ fn tells_of_steps_whose_report_is_refused_that_their_output_is_no_good() {
             "{body}"
         );
     }
+}
+
+#[test]
+fn gives_up_a_job_when_the_worker_takes_its_report_for_no_fault_of_the_steps() {
+    for (status, body) in [(400, r#"{"error":{"code":"invalid_body"}}"#), (413, "<html>")] {
+        let (url, calls) = worker(move |p| {
+            if p.ends_with("/report") {
+                (status, body.into())
+            } else {
+                normal(p)
+            }
+        });
+        assert!(run(&url, &fake(Some(End::Exited { code: 0 })), 60_000, |_| {}).is_err());
+        assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (1, 1));
+    }
+}
+
+#[test]
+fn tells_when_it_can_not_even_begin() {
+    let (url, calls) = worker(normal);
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("job"), "in the way").unwrap();
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    assert!(run_in(dir.path(), &url, &sandbox, 60_000, |_| {}, Duration::from_millis(400)).is_err());
+    assert_eq!(called(&calls, "/failed"), 1);
+}
+
+#[test]
+fn what_steps_make_fits_the_disk_they_pay_for() {
+    let (url, calls) = worker(normal);
+    let mut sandbox = fake(Some(End::Exited { code: 0 }));
+    sandbox.write = Some(("export", "abc"));
+    run(&url, &sandbox, 60_000, |l| l.resources.disk_mb = 0).unwrap();
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(p, b)| p.ends_with("/report") && b.contains("\"disk\"")),
+        "{calls:?}"
+    );
 }
 
 #[test]
@@ -660,14 +703,14 @@ fn refuses_an_archive_that_is_too_large_or_not_the_one() {
             normal(p)
         }
     });
-    run(&url, &sandbox, 60_000, |l| {
+    let wrong = run(&url, &sandbox, 60_000, |l| {
         growing(l);
         l.steps[0].archive = Some(Archive {
             url: format!("{url}/archive"),
             ..archive.clone()
         });
-    })
-    .unwrap();
+    });
+    assert!(wrong.is_err());
     assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
 }
 
@@ -747,7 +790,7 @@ impl Sandbox for Panics {
 #[test]
 fn a_panic_is_a_fault_and_not_the_end_of_the_node() {
     let (url, calls) = worker(normal);
-    run_with(&url, &Panics, 60_000, |_| {}, Duration::from_millis(100)).unwrap();
+    assert!(run_with(&url, &Panics, 60_000, |_| {}, Duration::from_millis(100)).is_err());
     assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
 }
 

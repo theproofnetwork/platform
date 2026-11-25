@@ -76,7 +76,7 @@ function scaler(env: Env, db: Db): ScalerOptions | null {
     imageId: AWS_IMAGE_ID,
     environment: ENVIRONMENT,
     // Room for all of Mathlib beside the images.
-    diskGb: 60,
+    diskGb: 80,
   });
   const userData = (pool: 'compute' | 'fetch', token: string) =>
     bootScript(

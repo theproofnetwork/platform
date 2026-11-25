@@ -30,7 +30,7 @@ findings, or a rejection by the Lean kernel or eink0rn. nanoda can't reject: it 
 
 ## Tests
 
-    docker build -f lean-v2/Dockerfile --target build -t lean-build ..   # and check; then unpack both
+    docker build -f Dockerfile --target build -t lean-build ..   # and check; then unpack both
     BUILD_ROOTFS=… CHECK_ROOTFS=… python3 test/test_verifier.py
 
 ## Not yet

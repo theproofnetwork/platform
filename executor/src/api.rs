@@ -49,12 +49,37 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-fn not_refused(code: u16) -> Result<()> {
-    if matches!(code, 400 | 413) {
+/// The Worker won't take it, and what the steps made isn't why: this node's failure.
+#[derive(Debug)]
+pub struct NotTaken(String);
+
+impl std::fmt::Display for NotTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "not taken: {}", self.0)
+    }
+}
+
+impl std::error::Error for NotTaken {}
+
+/// What steps can cause, by the Worker's own words: a proxy in front of it may answer the same codes.
+const THE_STEPS_FAULT: [&str; 3] = ["too_large", "unstorable", "too_many_archives"];
+
+fn not_refused(res: &mut ureq::http::Response<ureq::Body>) -> Result<()> {
+    let status = res.status().as_u16();
+    if !matches!(status, 400 | 413) {
+        return Ok(());
+    }
+    let body = res.body_mut().read_json::<serde_json::Value>().unwrap_or_default();
+    let code = body["error"]["code"].as_str().unwrap_or_default();
+    if THE_STEPS_FAULT.contains(&code) {
         return Err(Refused.into());
     }
-    Ok(())
+    let code: String = code.chars().filter(|c| c.is_ascii_graphic()).take(50).collect();
+    Err(NotTaken(format!("{status} {code}")).into())
 }
+
+/// The Worker takes this many at once.
+const UPLOADS_AT_ONCE: usize = 64;
 
 /// The answer to a heartbeat.
 pub enum Beat {
@@ -163,12 +188,9 @@ impl Api {
 
     /// False when the lease isn't ours any more.
     pub fn report(&self, lease: &Lease, report: &Report) -> Result<bool> {
-        let code = self
-            .on_job(lease, "report", serde_json::json!({ "report": report }))?
-            .status()
-            .as_u16();
-        not_refused(code)?;
-        ended(code)
+        let mut res = self.on_job(lease, "report", serde_json::json!({ "report": report }))?;
+        not_refused(&mut res)?;
+        ended(res.status().as_u16())
     }
 
     /// `bad_copy`: why, if it was a copy of an image.
@@ -186,6 +208,12 @@ impl Api {
 
     /// Uploads files that must be there before the report.
     pub fn upload(&self, lease: &Lease, files: &[ToUpload], stop: &dyn Fn() -> bool) -> Result<()> {
+        files
+            .chunks(UPLOADS_AT_ONCE)
+            .try_for_each(|some| self.upload_some(lease, some, stop))
+    }
+
+    fn upload_some(&self, lease: &Lease, files: &[ToUpload], stop: &dyn Fn() -> bool) -> Result<()> {
         let list: Vec<_> = files
             .iter()
             .map(|f| {
@@ -194,7 +222,7 @@ impl Api {
             })
             .collect();
         let mut res = self.on_job(lease, "uploads", serde_json::json!({ "files": &list }))?;
-        not_refused(res.status().as_u16())?;
+        not_refused(&mut res)?;
         ensure!(res.status() == 200, "uploads answered {}", res.status());
         let uploads = res.body_mut().read_json::<Uploads>()?.uploads;
         ensure!(uploads.len() == files.len(), "not the uploads asked for");

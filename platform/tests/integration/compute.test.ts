@@ -15,6 +15,7 @@ import {
   heartbeat,
   lease as leaseJob,
   MAX_RETRIES,
+  MIN_PAID_MS,
   OTHER_NODE_MS,
   PLATFORM_CAP_MICRO,
   pricePerHour,
@@ -93,6 +94,7 @@ const run = async (jobId: string) =>
   )[0];
 const job = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0];
 const wallet = async (id: string) => (await db.select().from(wallets).where(eq(wallets.accountId, id)))[0];
+const failuresOf = async (id: string) => (await db.select().from(nodes).where(eq(nodes.id, id)))[0].failures;
 const events = async () => (await db.select().from(outbox).orderBy(outbox.id)).map((o) => o.kind);
 
 async function balance(accountId: string): Promise<bigint> {
@@ -411,6 +413,27 @@ describe('our failures', () => {
     }
   });
 
+  it('counts a lost lease too, once the job ends well elsewhere', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await expire(db, { now: at(SLICE_MS) });
+    const now = at(SLICE_MS + RETRY_MS);
+    await lease(db, 'n1', { now });
+    await complete(db, id, 2, { ok: true }, { now });
+    expect(await failuresOf('n')).toBe(1);
+    expect((await job(id)).failedOn).toEqual([]);
+  });
+
+  it('counts nothing when the job doesn’t end well elsewhere either', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    await lease(db, 'n1', { now: at(RETRY_MS) });
+    const died: StepReport = { step: 'judge', end: { kind: 'limit', limit: 'disk' }, outputs: [] };
+    expect(await report(db, id, 2, [died], { now: at(RETRY_MS) })).toBe('done');
+    expect(await failuresOf('n')).toBe(0);
+  });
+
   it('counts nothing against nodes for a job that fails everywhere', async () => {
     const { id } = await add(randomUUID());
     for (let n = 1; n <= MAX_RETRIES + 1; n++) {
@@ -602,7 +625,10 @@ describe('groups', () => {
     expect(await report(db, c.id, 1, [accepted('right')], { now: at(2500) })).toBe('lost');
     expect(await lease(db, 'n', { now: at(3000) })).toBeNull();
     expect(await events()).toEqual(['run.done']);
-    expect(await balance(account)).toBeGreaterThan(FREE_CAP_MICRO - 200n);
+    // The two that ended cost a minute each, however short they were.
+    const used = 2n * priceOf(MIN_PAID_MS, PRICE);
+    expect(await balance(account)).toBeGreaterThanOrEqual(FREE_CAP_MICRO - used);
+    expect(await balance(account)).toBeLessThan(FREE_CAP_MICRO - used + 200n);
     await expectBooksBalance();
   });
 
