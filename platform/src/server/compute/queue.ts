@@ -56,7 +56,7 @@ export const SICK_MS = 30 * 60_000;
 export const FREE_FAILURES_PER_DAY = 5;
 /** And how much of it. A build that saves its progress loses no more. */
 export const FREE_FAILURE_MS = 20 * 60_000;
-/** A job costs at least this long: a machine waits for the next one. */
+/** A run costs at least this long: a machine waits for the next one, so runs of seconds mustn't keep one up for little. */
 export const MIN_PAID_MS = 60_000;
 /** More than any honest run stores in archives, even with all of Mathlib. */
 export const MAX_RUN_ARCHIVE_BYTES = 60_000_000_000;
@@ -436,8 +436,12 @@ export async function report(
         .set({ failures: job.failures - 1, refundedMicro: 0n })
         .where(eq(jobs.id, job.id));
     }
-    const least = priceOf(MIN_PAID_MS, job.pricePerHourMicro);
-    const spare = chargedSum(job) - least;
+    const [others] = await tx
+      .select({ micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)` })
+      .from(jobs)
+      .where(and(eq(jobs.runId, run.id), sql`${jobs.id} <> ${job.id}`));
+    const least = priceOf(MIN_PAID_MS, job.pricePerHourMicro) - BigInt(others.micro);
+    const spare = chargedSum(job) - (least > 0n ? least : 0n);
     const unused = unusedWorth(job, now);
     await giveBack(tx, job, spare < unused ? spare : unused, now);
     const partOf = (r: StepReport | undefined) => r?.outputs.find((o) => o.has);

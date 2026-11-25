@@ -420,7 +420,7 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | 2 a node that can't work | **Fixed:** whatever fails before the steps is told with `/failed`; after a failure the node waits 5 s to about 5 min before the next job. A lease that ran out counts against its node too, by the same rule as a failure |
 | 3 every 400 and 413 is the steps' fault | **Fixed:** only `too_large`, `unstorable` and `too_many_archives`, in the Worker's words. Any other fails the job on that node. Uploads go 64 at a time; `sandbox_error` and `quota` stay |
 | 4 a half counts an earlier failure again | **Fixed:** counted once |
-| 5 a machine all month for little | **Fixed:** a job costs at least a minute |
+| 5 a machine all month for little | **Fixed:** a run costs at least a minute (once, not for each of its jobs) |
 | 6 a longer storage outage | **Accepted:** a job has three retries after that minute, each later than the one before. After those the run stalls and operators hear of it |
 | 7 `0006` again | **Not in use:** dev is at the old `0020`. In `backend-redesign.md` |
 | Deadlock of two reports | **Fixed:** nodes are locked in one order |

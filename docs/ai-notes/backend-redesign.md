@@ -19,7 +19,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 1. The web app stores the submission (`snapshotting`) and asks for a copy of its repository. From then on it counts as submitted and holds its market. A machine is woken.
 2. A fetch node copies the repository at that commit as a git bundle. The web app is told, and starts a **run**: one use of a verifier's entry point.
 3. A run's steps are grouped. A **job** is what is leased: one group. Groups wait for those they read from, and others run at the same time.
-4. A node leases the job that is due, pays its first two minutes from the account's wallet, and renews every minute. A job costs at least one. It stops at the end of the paid time even when it can't reach us.
+4. A node leases the job that is due, pays its first two minutes from the account's wallet, and renews every minute. A run costs at least one minute, whatever its jobs took. It stops at the end of the paid time even when it can't reach us.
 5. It reports how each step ended, with hashes. It never sends a verdict: `lib/contract/verdict.ts` is the only place that decides one. A check that rejects ends the run early.
 6. The verdict and an outbox row commit together, the web app is told at once, and cron is the fallback.
 
