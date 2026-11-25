@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { connection } from 'next/server';
 import { Analytics } from '@/components/Analytics';
 import { ConfirmBanner } from '@/components/ConfirmBanner';
+import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { viewerFromHeaders } from '@/server/auth';
 import { headers } from 'next/headers';
@@ -38,7 +39,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       <body>
         <ConfirmBanner signedIn={signedIn} />
         <Navbar />
-        <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">{children}</div>
+        <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{children}</div>
+        <Footer />
         {tracker && <Analytics {...tracker} />}
       </body>
     </html>
