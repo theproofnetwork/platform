@@ -1,3 +1,6 @@
+-- The search vector's rewrite and the activity backfills run over whole tables: past the pool's
+-- 15 s statement limit (`db/index.ts`) at scale. Drizzle runs migrations in one transaction.
+SET LOCAL statement_timeout = 0;--> statement-breakpoint
 CREATE TABLE "challenge_links" (
 	"challenge_id" uuid NOT NULL,
 	"market_id" uuid NOT NULL,

@@ -106,14 +106,13 @@ export async function postComment(
   const mentioned = await resolveMentions(mentionedNames(body), database);
   return database.transaction(async (tx) => {
     // Market rows before account rows, as the engine takes them (`engine.ts`, "Lock order"):
-    // this market's, by counting the comment in its activity, then those the comment links to,
-    // and only then the author's and the mentioned accounts', through the inserts' foreign keys.
-    const now = new Date();
+    // this market's, then those the comment links to, and only then the author's and the
+    // mentioned accounts', through the inserts' foreign keys.
     const [market] = await tx
-      .update(markets)
-      .set({ discussionActivity: withActivity(markets.discussionActivity, now), lastCommentAt: now })
+      .select({ challengeId: markets.challengeId })
+      .from(markets)
       .where(eq(markets.id, input.marketId))
-      .returning({ challengeId: markets.challengeId });
+      .for('no key update');
     if (!market) throw new ApiError(404, 'not_found', `no market ${input.marketId}`);
     const linked = await lockLinkedMarkets(body, market.challengeId, tx);
     const [row] = await tx
@@ -125,6 +124,14 @@ export async function postComment(
       await tx.insert(commentMentions).values(recipients.map((accountId) => ({ commentId: row.id, accountId })));
     }
     await insertCommentLinks(row.id, linked, tx);
+    // By the comment's own time, the database's, as a trade's is: never the app server's clock.
+    await tx
+      .update(markets)
+      .set({
+        discussionActivity: withActivity(markets.discussionActivity, row.createdAt),
+        lastCommentAt: sql`(select ${comments.createdAt} from ${comments} where ${comments.id} = ${row.id})`,
+      })
+      .where(eq(markets.id, input.marketId));
     return row;
   });
 }

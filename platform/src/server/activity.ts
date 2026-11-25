@@ -1,6 +1,6 @@
-import { sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { asc, gt, inArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { markets } from '@/db/schema';
-import type { Executor } from './ledger';
+import type { Db } from './ledger';
 
 /**
  * A market's recent activity, for the market sorts `trending`, `recent_volume`
@@ -48,36 +48,62 @@ export function activitySum(a: SQL, b: SQL): SQL {
     else greatest(${a}, ${b}) + ln(1 + exp(-least(abs(${a} - ${b}), 700))) end)`;
 }
 
+/** How many markets one transaction of {@link rebuildActivity} recomputes. */
+export const REBUILD_BATCH = 500;
+
 /**
  * Every market's activity again, from all of `orders` and `comments`: what
  * {@link withActivity} added up one event at a time, and each market's latest
  * comment. For the backfill, the seed (which moves its history into the past),
  * and a changed half-life.
+ *
+ * A batch of markets at a time, each in a short transaction that locks only
+ * its own rows: the app keeps trading and commenting while it runs, and a
+ * trade waits at most for one batch, well within the pool's statement limit.
  */
-export async function rebuildActivity(database: Executor): Promise<void> {
+export async function rebuildActivity(database: Db, batch = REBUILD_BATCH): Promise<void> {
   const decay = sql`(extract(epoch from created_at)::float8 * 1000 - ${ACTIVITY_LANDMARK_MS}::float8) * ${RATE_PER_MS}::float8`;
-  const rebuild = (column: string, events: string, weight: SQL = sql`0`) => sql`
+  // Drizzle spreads a JS array into one parameter per element: a list, not an array.
+  const inList = (ids: string[]) =>
+    sql.join(
+      ids.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    );
+  const rebuild = (ids: string[], column: string, events: string, weight: SQL = sql`0`) => sql`
     update ${markets} m set ${sql.identifier(column)} = a.score
     from (
       select market_id, mx + ln(sum(exp(greatest(x - mx, -700)))) as score
       from (select market_id, x, max(x) over (partition by market_id) as mx
-            from (select market_id, ${weight} + ${decay} as x from ${sql.identifier(events)}) e) w
+            from (select market_id, ${weight} + ${decay} as x from ${sql.identifier(events)}
+                  where market_id in (${inList(ids)})) e) w
       group by market_id, mx
     ) a
     where a.market_id = m.id`;
-  await database.transaction(async (tx) => {
-    // A maintenance job, not a request: at millions of trades a statement runs past the pool's
-    // 15 s limit (`db/index.ts`), so this transaction lifts it.
-    await tx.execute(sql`set local statement_timeout = 0`);
-    await tx
-      .update(markets)
-      .set({ tradingActivity: null, discussionActivity: null, volumeActivity: null, lastCommentAt: null });
-    await tx.execute(rebuild('trading_activity', 'orders'));
-    await tx.execute(rebuild('discussion_activity', 'comments'));
-    await tx.execute(rebuild('volume_activity', 'orders', sql`ln(greatest(abs(cost_micro), 1)::float8)`));
-    await tx.execute(sql`
-      update ${markets} m set last_comment_at = c.latest
-      from (select market_id, max(created_at) as latest from comments group by market_id) c
-      where c.market_id = m.id`);
-  });
+  let after: string | null = null;
+  for (;;) {
+    const page: { id: string }[] = await database
+      .select({ id: markets.id })
+      .from(markets)
+      .where(after === null ? undefined : gt(markets.id, after))
+      .orderBy(asc(markets.id))
+      .limit(batch);
+    if (page.length === 0) return;
+    const ids = page.map((m) => m.id);
+    await database.transaction(async (tx) => {
+      await tx
+        .update(markets)
+        .set({ tradingActivity: null, discussionActivity: null, volumeActivity: null, lastCommentAt: null })
+        .where(inArray(markets.id, ids));
+      await tx.execute(rebuild(ids, 'trading_activity', 'orders'));
+      await tx.execute(rebuild(ids, 'discussion_activity', 'comments'));
+      await tx.execute(rebuild(ids, 'volume_activity', 'orders', sql`ln(greatest(abs(cost_micro), 1)::float8)`));
+      await tx.execute(sql`
+        update ${markets} m set last_comment_at = c.latest
+        from (select market_id, max(created_at) as latest from comments
+              where market_id in (${inList(ids)}) group by market_id) c
+        where c.market_id = m.id`);
+    });
+    if (page.length < batch) return;
+    after = ids[ids.length - 1];
+  }
 }

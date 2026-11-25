@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { SignInLink } from '@/components/SignInLink';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
 import { OUTCOME } from '@/components/outcome';
@@ -72,27 +72,48 @@ export function Comments({
   /** Bumped by the page after a fill: the viewer's stake changed. */
   version: number;
 }) {
+  // The order the pages on screen are in. The ref is what a response checks against when it
+  // lands: one fetched for another order (a poll, "load more", an earlier choice) is dropped.
   const [sort, setSort] = useState<CommentSort>('new');
-  const base = `/api/v1/markets/${marketId}/comments?limit=${COMMENT_PAGE}&sort=${sort}`;
+  const shown = useRef<CommentSort>('new');
+  const choice = useRef(0);
   const [pages, setPages] = useState<CommentListJson[]>([initial]);
   const [loadingMore, setLoadingMore] = useState(false);
+  const pageUrl = useCallback(
+    (order: CommentSort, cursor?: string) =>
+      `/api/v1/markets/${marketId}/comments?limit=${COMMENT_PAGE}&sort=${order}${
+        cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
+      }`,
+    [marketId],
+  );
 
-  // Another order starts again from its first page.
-  async function sortBy(next: CommentSort) {
-    setSort(next);
-    const res = await fetch(`/api/v1/markets/${marketId}/comments?limit=${COMMENT_PAGE}&sort=${next}`, {
-      credentials: 'same-origin',
-    }).catch(() => null);
-    if (res?.ok) setPages([await res.json()]);
-  }
+  // Another order starts again from its first page, and is shown only once it has loaded.
+  const sortBy = useCallback(
+    async (next: CommentSort) => {
+      const asked = ++choice.current;
+      const res = await fetch(pageUrl(next), { credentials: 'same-origin' }).catch(() => null);
+      if (!res?.ok) return;
+      const first: CommentListJson = await res.json();
+      if (asked !== choice.current) return;
+      shown.current = next;
+      setSort(next);
+      setPages([first]);
+    },
+    [pageUrl],
+  );
 
   // Refetch the first page; later pages stay as loaded.
   const refresh = useCallback(async () => {
-    const res = await fetch(base, { credentials: 'same-origin' }).catch(() => null);
+    const order = shown.current;
+    const res = await fetch(pageUrl(order), { credentials: 'same-origin' }).catch(() => null);
     if (!res?.ok) return;
     const first: CommentListJson = await res.json();
+    if (order !== shown.current) return;
     setPages((ps) => [first, ...ps.slice(1)]);
-  }, [base]);
+  }, [pageUrl]);
+
+  // A new comment shows at the top of the newest first; in another order it could land out of sight.
+  const afterPosting = useCallback(() => void (shown.current === 'new' ? refresh() : sortBy('new')), [refresh, sortBy]);
 
   useEffect(() => {
     const t = setInterval(() => document.visibilityState === 'visible' && void refresh(), POLL_MS);
@@ -107,14 +128,13 @@ export function Comments({
   async function loadMore() {
     const cursor = pages[pages.length - 1]?.nextCursor;
     if (!cursor) return;
+    const order = shown.current;
     setLoadingMore(true);
-    const res = await fetch(`${base}&cursor=${encodeURIComponent(cursor)}`, { credentials: 'same-origin' }).catch(
-      () => null,
-    );
+    const res = await fetch(pageUrl(order, cursor), { credentials: 'same-origin' }).catch(() => null);
     setLoadingMore(false);
     if (res?.ok) {
       const next: CommentListJson = await res.json();
-      setPages((ps) => [...ps, next]);
+      if (order === shown.current) setPages((ps) => [...ps, next]);
     }
   }
 
@@ -179,7 +199,7 @@ export function Comments({
       </div>
 
       {viewer.signedIn ? (
-        <CommentForm marketId={marketId} you={you} handles={handles} onPosted={() => void refresh()} />
+        <CommentForm marketId={marketId} you={you} handles={handles} onPosted={afterPosting} />
       ) : (
         <div className="mt-3 mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border border-rule px-4 py-3">
           <div>

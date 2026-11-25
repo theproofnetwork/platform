@@ -371,7 +371,8 @@ export interface MarketListFilter {
   exceptHeldBy?: string;
   /**
    * One market per question (a challenge and verifier): of those matching the
-   * rest of the filter, the next deadline, open markets first.
+   * rest of the filter, the next deadline: open markets first, then those past
+   * their due date and being verified, then resolved ones.
    */
   grouped?: boolean;
   cursor?: string;
@@ -542,11 +543,12 @@ async function groupedPage(
   keys: SortKey[] | null,
   database: Db,
 ): Promise<{ items: MarketView[]; nextCursor: string | null }> {
-  const open = sql`case when ${markets.status} <> 'resolved' and ${markets.dueAt} > now() then 0 else 1 end`;
+  // Open first, then past due and still being verified, then resolved; the earliest due date within each.
+  const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
   // One window for the numbering and the aggregates, so it takes one pass: the frame covers the
   // whole question for the aggregates, and row_number ignores it.
   const question = sql`(partition by ${markets.challengeId}, ${markets.verifierId}
-    order by ${open}, ${markets.dueAt}, ${markets.id} rows between unbounded preceding and unbounded following)`;
+    order by ${tier}, ${markets.dueAt}, ${markets.id} rows between unbounded preceding and unbounded following)`;
   const keyColumns = (keys ?? []).map((k, i) => {
     const value = k.value(sql`${markets}`);
     const perQuestion = k.perQuestion ? sql`${sql.raw(k.perQuestion)}(${value}) over ${question}` : value;

@@ -50,8 +50,14 @@ export function TapeTable({
           const sell = o.sharesMicro.startsWith('-');
           return (
             <tr key={o.id}>
-              <Td className="text-subtle" suppressHydrationWarning>
-                <Link href={tradePath(o.id)} className="hover:underline" title="This trade’s own page">
+              <Td className="text-subtle">
+                {/* "12s" on the server is "14s" in the browser: the text is the link's, so the link says so. */}
+                <Link
+                  href={tradePath(o.id)}
+                  className="hover:underline"
+                  title="This trade’s own page"
+                  suppressHydrationWarning
+                >
                   {absolute ? `${day(o.createdAt)} ${clock(o.createdAt)}` : ago(o.createdAt)}
                 </Link>
               </Td>

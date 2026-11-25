@@ -10,6 +10,7 @@ import { challengeStatement, fillStatements } from '@/server/challenge-source';
 import { createChallenge } from '@/server/challenges';
 import { postComment } from '@/server/comments';
 import { recordExistingLinks } from '@/server/links';
+import { countMarkets } from '@/server/views';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeVerifier, resetDatabase } from './helpers';
@@ -232,8 +233,36 @@ describe('ranking', () => {
     expect(Math.abs(kept.tradingActivity! - rebuilt.tradingActivity!)).toBeLessThan(1e-6);
     expect(Math.abs(kept.discussionActivity! - rebuilt.discussionActivity!)).toBeLessThan(1e-6);
     expect(Math.abs(kept.volumeActivity! - rebuilt.volumeActivity!)).toBeLessThan(1e-6);
-    // The comment's own time comes a moment after the one its transaction started with.
-    expect(Math.abs(kept.lastCommentAt!.getTime() - rebuilt.lastCommentAt!.getTime())).toBeLessThan(1000);
+    // The comment's own time, from the database's clock, exactly.
+    expect(kept.lastCommentAt).toEqual(rebuilt.lastCommentAt);
+  });
+
+  it('rebuilds a batch of markets at a time, to the same numbers as all at once', async () => {
+    const alice = await personWithToken('alice');
+    const traded = [];
+    for (const title of ['One', 'Two', 'Three']) {
+      const market = await open(alice.token, { title });
+      await buy(alice.token, market.id);
+      await comment(alice.token, market.id, `On ${title}.`);
+      traded.push(market.id);
+    }
+    await open(alice.token, { title: 'Quiet' });
+    const numbers = async () =>
+      (await db.select().from(markets).orderBy(markets.id)).map((m) => [
+        m.tradingActivity,
+        m.discussionActivity,
+        m.volumeActivity,
+        m.lastCommentAt?.getTime() ?? null,
+      ]);
+    await rebuildActivity(db);
+    const whole = await numbers();
+    // From nothing, one market per batch: four batches, each its own transaction.
+    await db
+      .update(markets)
+      .set({ tradingActivity: null, discussionActivity: null, volumeActivity: null, lastCommentAt: null });
+    await rebuildActivity(db, 1);
+    expect(await numbers()).toEqual(whole);
+    expect(whole.filter(([trading]) => trading !== null)).toHaveLength(traded.length);
   });
 
   it('I18-AC12: ending puts the closest to being decided first, active the latest trade or comment', async () => {
@@ -308,6 +337,58 @@ describe('ranking', () => {
       'Smaller today',
     ]);
     expect(titlesOf(await get('/markets?sort=volume'))[0]).toBe('Big last month');
+  });
+
+  it('lists one row per question when searching, counts questions, and pages grouped lists without repeats', async () => {
+    const alice = await personWithToken('alice');
+    const twin = await open(alice.token, { title: 'Twin primes' });
+    await open(alice.token, { challenge: twin.challenge.slug, dueInDays: 90 });
+    await open(alice.token, { title: 'Twin towers of numbers' });
+    await open(alice.token, { title: 'Goldbach' });
+
+    // The search reads the challenge, so the list joins it; one row per question either way.
+    expect(titlesOf(await get('/markets?q=twin&grouped=true')).sort()).toEqual([
+      'Twin primes',
+      'Twin towers of numbers',
+    ]);
+    expect(await countMarkets({ q: 'twin', grouped: true })).toBe(2);
+    expect(await countMarkets({ q: 'twin' })).toBe(3);
+    expect(await countMarkets({ grouped: true })).toBe(3);
+
+    for (const sort of ['new', 'trending', 'relevance']) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Body = await get(
+          `/markets?q=twin&grouped=true&sort=${sort}&limit=1${cursor ? `&cursor=${cursor}` : ''}`,
+        );
+        seen.push(...titlesOf(page));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(seen.sort(), sort).toEqual(['Twin primes', 'Twin towers of numbers']);
+    }
+  });
+
+  it('shows a question with nothing open by the due date being verified, not a resolved one', async () => {
+    const alice = await personWithToken('alice');
+    const verifying = await open(alice.token, { title: 'Pending proof', dueInDays: 60 });
+    const resolved = await open(alice.token, { challenge: verifying.challenge.slug, dueInDays: 30 });
+    await open(alice.token, { title: 'Open question' });
+    // The earlier due date resolved NO; the later one is past due, its proof still being verified.
+    // Both are past: by due date alone, the resolved one would come first.
+    await db
+      .update(markets)
+      .set({ status: 'resolved', dueAt: new Date(Date.now() - 10 * DAY) })
+      .where(eq(markets.id, resolved.id));
+    await db
+      .update(markets)
+      .set({ dueAt: new Date(Date.now() - DAY) })
+      .where(eq(markets.id, verifying.id));
+
+    const grouped = await get('/markets?grouped=true&sort=ending&status=all');
+    expect(slugsOf(grouped)[0]).toBe(verifying.slug);
+    expect(grouped.items[0].status).toBe('closed');
+    expect(titlesOf(grouped)).toEqual(['Pending proof', 'Open question']);
   });
 
   it('counted past activity in migration 0005 exactly as rebuildActivity does', async () => {
@@ -532,6 +613,15 @@ describe('comment sorts', () => {
     expect(await order('old')).toEqual(['A', 'B', 'C']);
     expect(await order('replies')).toEqual(['A', 'C', 'B']);
     expect((await api('GET', `/markets/${market.id}/comments?sort=best`)).status).toBe(400);
+    // A cursor belongs to its order: a newest-first one means nothing to "most replies", and back.
+    const byDate = await get(`/markets/${market.id}/comments?limit=1&sort=new`);
+    const byReplies = await get(`/markets/${market.id}/comments?limit=1&sort=replies`);
+    expect((await api('GET', `/markets/${market.id}/comments?sort=replies&cursor=${byDate.nextCursor}`)).status).toBe(
+      400,
+    );
+    expect((await api('GET', `/markets/${market.id}/comments?sort=new&cursor=${byReplies.nextCursor}`)).status).toBe(
+      400,
+    );
   });
 });
 

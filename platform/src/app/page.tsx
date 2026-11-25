@@ -183,7 +183,15 @@ export default async function Home({
         {/* Part of the search form: changing it searches again, keeping the words and the status. */}
         <label className="flex items-baseline gap-1.5">
           Sort
-          <Select name="sort" form="search" defaultValue={sort ?? ''} submitOnChange>
+          {/* Keyed by the sort: Next keeps a page's client state when only the query changes. */}
+          <Select
+            key={sort ?? ''}
+            name="sort"
+            form="search"
+            defaultValue={sort ?? ''}
+            autoComplete="off"
+            submitOnChange
+          >
             <option value="">{SORT_LABELS[defaultSort]}</option>
             {sorts.map((s) => (
               <option key={s} value={s}>
