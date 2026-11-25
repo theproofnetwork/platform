@@ -30,7 +30,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 ## Money and fair use
 - **Wallet** (`compute/wallet.ts`): real money, never play money. $1.00 free per account, refilled over 30 days; top-ups; pay as you go with a credit limit. A job runs until it ends or the wallet is empty: `quota_exhausted`, the time used stays charged.
 - **Failures of ours** are refunded the first time, at most 20 minutes of a job and 5 jobs a day, as a submission can make its own sandbox fail.
-- **Per account:** 10 open runs, 5 submissions being copied, 100 new repositories a day (500 for its runs), 20 minutes of fetching (60). The queue serves whoever has the least running; fetching goes to challenges and submissions first, then to whoever kept nodes busy least.
+- **Per account:** 10 open runs, 5 submissions being copied, 100 new repositories a day (500 for its runs), 20 minutes of fetching (60). The queue serves whoever has the least running; fetching goes to challenges and submissions first, and to runs' fetches after five minutes, then to whoever kept nodes busy least. A submission takes its run's place when it is stored, and is refused when its account's day of fetching is used up.
 - **Platform:** $80 a month, of it $15 for fetching; free use stops at 80%, operators hear at 50%.
 
 ## Reuse

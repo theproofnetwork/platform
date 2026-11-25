@@ -176,6 +176,10 @@ export const jobs = verify.table(
     archiveKey: text('archive_key'),
     /** The archive it was leased with. */
     archiveFrom: text('archive_from'),
+    /** What it stored each time it stopped half way. */
+    halfBytes: bigint('half_bytes', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
   },
   (t) => [
     uniqueIndex('jobs_group_key').on(t.runId, t.group),
@@ -301,8 +305,8 @@ export const fetches = verify.table(
     /** A file to return the content of, or ''. */
     keepFile: text('keep_file').notNull(),
     status: fetchStatus('status').notNull().default('queued'),
-    /** How long nodes were busy with it. */
-    busyMs: integer('busy_ms').notNull().default(0),
+    /** Somebody waits for it, though it counts for a run. */
+    wanted: boolean('wanted').notNull().default(false),
     /** How often it was tried again after it had failed. */
     retries: integer('retries').notNull().default(0),
     failures: integer('failures').notNull().default(0),
@@ -318,6 +322,19 @@ export const fetches = verify.table(
   ],
 );
 
+/** How long nodes were busy with what an account asked for. Each time on its own, so a day is the last 24 hours. */
+export const fetchUsage = verify.table(
+  'fetch_usage',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    accountId: uuid('account_id').notNull(),
+    forRun: boolean('for_run').notNull(),
+    ms: integer('ms').notNull(),
+    at: at('at').notNull(),
+  },
+  (t) => [index('fetch_usage_account_idx').on(t.accountId, t.at)],
+);
+
 /** Copies of verifiers' images (`compute/images.ts`). */
 export const images = verify.table(
   'images',
@@ -327,9 +344,11 @@ export const images = verify.table(
     name: text('name').notNull(),
     status: fetchStatus('status').notNull().default('queued'),
     failures: integer('failures').notNull().default(0),
+    /** Copies that weren't what the digest says. */
+    bad: integer('bad').notNull().default(0),
     leaseNo: integer('lease_no').notNull().default(0),
     leasedUntil: at('leased_until'),
-    /** Of the copy. */
+    /** Of the copy. Null though it is done: nodes take the image from its registry. */
     sha256: text('sha256'),
     bytes: bigint('bytes', { mode: 'bigint' }),
     error: text('error'),

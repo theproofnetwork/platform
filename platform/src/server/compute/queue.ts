@@ -49,6 +49,8 @@ export const MAX_RETRIES = 3;
 export const FREE_FAILURES_PER_DAY = 5;
 /** And how much of it. A build that saves its progress loses no more. */
 export const FREE_FAILURE_MS = 20 * 60_000;
+/** More than any honest run stores in archives, even with all of Mathlib. */
+export const MAX_RUN_ARCHIVE_BYTES = 60_000_000_000;
 /** How often a job may stop half way and go on. */
 const MAX_HALVES = 40;
 /** The platform's cap on real cloud spending per month. */
@@ -204,14 +206,15 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
       for (const { id, runId } of waiting) {
         // Skips runs another node is leasing from right now.
         const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update', { skipLocked: true });
-        if (run) await lockOpenJobs(tx, run.id);
-        const [job] = run
-          ? await tx
-              .select()
-              .from(jobs)
-              .where(and(eq(jobs.id, id), eq(jobs.status, 'queued')))
-              .for('update')
-          : [];
+        // A node that is busy with one of them mustn't make this one wait.
+        const [job] =
+          run && (await tryLockOpenJobs(tx, run.id))
+            ? await tx
+                .select()
+                .from(jobs)
+                .where(and(eq(jobs.id, id), eq(jobs.status, 'queued')))
+                .for('update')
+            : [];
         if (run && job && (await archiveFree(tx, job))) return take(tx, run, job, nodeId, now);
       }
       return null;
@@ -408,12 +411,20 @@ export async function report(
       return 'done';
     }
     const half = partOf(reports.find((r) => r.end.kind === 'exited' && r.end.code === AGAIN));
-    if (half && job.archiveKey && half.sha256 !== job.archiveFrom && job.leaseNo <= MAX_HALVES) {
+    const halfBytes = job.halfBytes + BigInt(half?.bytes ?? 0);
+    if (
+      half &&
+      job.archiveKey &&
+      half.sha256 !== job.archiveFrom &&
+      job.leaseNo <= MAX_HALVES &&
+      halfBytes <= MAX_RUN_ARCHIVE_BYTES
+    ) {
       await growArchive(tx, job.archiveKey, job.archiveFrom, half, now, false);
       await tx
         .update(jobs)
         .set({
           status: 'queued',
+          halfBytes,
           // Behind what waits by now.
           seq: sql`nextval(pg_get_serial_sequence('verify.jobs', 'seq'))`,
           paidUntil: null,
@@ -528,7 +539,7 @@ export async function failed(
     // Only of an image it was given.
     const own = planOf(run, []).steps.filter((s) => baseGroup(s.group) === baseGroup(job.group));
     if (badCopy && own.some((s) => digestOf(s.image) === badCopy.digest)) {
-      await copyAgain(tx, badCopy.digest, badCopy.sha256);
+      await copyAgain(tx, badCopy.digest, badCopy.sha256, now);
     }
     await ourFailure(tx, run, job, now);
     return true;
@@ -599,6 +610,19 @@ async function lockRunOf(tx: Tx, jobId: string): Promise<Run | null> {
   const [run] = await tx.select().from(runs).where(eq(runs.id, found.runId)).for('update');
   await lockOpenJobs(tx, run.id);
   return run;
+}
+
+/** The same, if none of them is locked right now. */
+async function tryLockOpenJobs(tx: Tx, runId: string): Promise<boolean> {
+  const open = and(eq(jobs.runId, runId), inArray(jobs.status, ['queued', 'leased']));
+  const [all] = await tx.select({ n: count() }).from(jobs).where(open);
+  const locked = await tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(open)
+    .orderBy(asc(jobs.id))
+    .for('update', { skipLocked: true });
+  return locked.length === all.n;
 }
 
 /** All of a run's open jobs, before any wallet: ending one may end the run and with it the others. */

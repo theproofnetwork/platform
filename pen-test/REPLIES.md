@@ -345,3 +345,22 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | Access app without an import block | **No:** it was imported and applied, and the block removed after that. The plan shows no changes |
 | The nodes' token expires | Noted in `infra/cloudflare/README.md` |
 | Access for prod | Noted there too |
+
+## Backend redesign, rounds 8 to 11 (2026-11-25, at `c44709d`)
+
+| Finding | Answer |
+|---|---|
+| E8-3 `snapshotting` forever | **Fixed:** a submission takes its run's place when it is stored, so ten is ten. Where something else took the place, it ends after a day as `couldnt_finish` / `too_many_runs` |
+| RP8-1 a used-up day | **Fixed:** such a submission is refused at once (429 `too_many_snapshots`), and one that waits ends as `couldnt_finish`. Busy time is a row per fetch (`fetch_usage`), so a day is the last 24 hours and asking again moves nothing |
+| RP8-2 taking a fetch over | **Fixed:** only when its account's day is used up and the other's isn't. Somebody who waits for what a run needs makes it urgent (`wanted`); it stays the run's |
+| E11A-1 20 rows per minute | **Fixed:** all whose copy is there and whose account has room; of the others, some at random |
+| RP10-1 a lease that waits | **Fixed:** it passes over a run that is busy, so nothing is paid meanwhile |
+| RP8-3 a run's fetch | **Fixed:** as urgent as others after five minutes. Its account's busy time still orders it |
+| RP11-1 halves | **Fixed:** at most 60 GB of them for a job |
+| E8-1 bad copies | **Fixed:** operators are told of each, and after three the image comes from its registry |
+| RE8-2 what is a bad copy | **Fixed:** only what tar can't read, or what crane says isn't this image. Any other error is the node's |
+| E11B-1 size of the disk | **Fixed:** part of an archive's key when it isn't the group's standard |
+| W-1 jobs that need no node | **Accepted:** what comes after them needs a machine |
+| RE8-1 `no_room` | **Accepted:** the contract prevents it |
+| `pxstep-*`, BP-07 | **Accepted:** one executor on a machine; Access in front |
+| Actions pinned by tag | **Open until the cutover:** `deploy.yml` and `runner.yml` go then |

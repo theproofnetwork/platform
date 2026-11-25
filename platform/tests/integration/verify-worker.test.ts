@@ -1,9 +1,9 @@
 /** The verification Worker's routes, and from a submission to a resolved market, against a real Postgres. */
 import { createHash, randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, ne } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
-import { jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
+import { fetches, fetchUsage, jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
 import { Lease, Manifest, type StepReport } from '@/lib/contract';
 import { LEAN } from '@/lib/contract/parameters';
 import { processOutbox } from '@/server/compute/outbox';
@@ -512,6 +512,8 @@ describe('a submission whose copy takes long', () => {
 });
 
 describe('quota', () => {
+  afterEach(() => setSnapshotter(fakeSnapshotter()));
+
   it('lets an account have ten open runs, also when many come at once', async () => {
     await Promise.allSettled([1, 2, 3, 4, 5].map(submit));
     await Promise.allSettled([6, 7, 8, 9].map(submit));
@@ -522,19 +524,73 @@ describe('quota', () => {
     );
   });
 
-  it('has a submission that was copied meanwhile wait for room', async () => {
-    setSnapshotter({
-      take: async () => {
-        throw new SnapshotError('snapshots_busy', 'wait');
-      },
-    });
-    await submit(99);
+  /** A submission whose copy is there, of an account with ten runs. */
+  async function withoutRoom() {
+    setSnapshotter(queueSnapshotter({ waitMs: 0, db: () => db }));
+    const { submission: mine } = await submit(99);
     setSnapshotter(fakeSnapshotter());
-    for (let i = 1; i <= 10; i++) await submit(i);
+    for (let i = 1; i <= 9; i++) await submit(i);
+    // Its place is taken already.
+    await expect(submit(10)).rejects.toMatchObject({ code: 'too_many_runs' });
+    // A check of a challenge may take another one.
+    const [one] = await db.select().from(runs).limit(1);
+    await db.insert(runs).values({ ...one, id: randomUUID(), subject: 'challenge:x' });
+    setSnapshotter(queueSnapshotter({ waitMs: 0, db: () => db }));
+    const result = { sha256: sha, bundleSha256: 'b'.repeat(64), bytes: 5, keptFile: null };
+    await db.update(fetches).set({ status: 'done', result });
+    return mine;
+  }
+
+  it('has a submission that was copied meanwhile wait for room', async () => {
+    const mine = await withoutRoom();
     expect(await finishSnapshots(db)).toBe(0);
     await db.update(runs).set({ status: 'done' });
     await db.update(jobs).set({ status: 'done' });
     expect(await finishSnapshots(db)).toBe(1);
+    expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0].status).toBe('queued');
+  });
+
+  it('doesn’t have it wait forever', async () => {
+    const mine = await withoutRoom();
+    await db.update(submissions).set({ status: 'rejected' }).where(ne(submissions.id, mine.id));
+    await db.update(markets).set({ dueAt: new Date(Date.now() - 1) });
+    expect(await settleDue(null, db)).toEqual([]);
+    expect(await finishSnapshots(db, new Date(Date.now() + 25 * 3_600_000))).toBe(1);
+    expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0]).toMatchObject({
+      status: 'couldnt_finish',
+      reason: 'too_many_runs',
+    });
+    expect((await db.select().from(markets))[0].status).toBe('resolved');
+  });
+
+  it('refuses a submission of an account whose day of fetching is used up, and ends one that waits', async () => {
+    setSnapshotter(queueSnapshotter({ waitMs: 0, db: () => db }));
+    const { submission: waits } = await submit(1);
+    await db.insert(fetchUsage).values({ accountId: proverId, forRun: false, ms: 21 * 60_000, at: new Date() });
+    await expect(submit(2)).rejects.toMatchObject({ status: 429, code: 'too_many_snapshots' });
+    expect(await db.select().from(submissions)).toHaveLength(1);
+    expect(await finishSnapshots(db)).toBe(1);
+    expect((await db.select().from(submissions).where(eq(submissions.id, waits.id)))[0]).toMatchObject({
+      status: 'couldnt_finish',
+      reason: 'too_many_snapshots',
+    });
+  });
+
+  it('starts what is copied however many of other accounts wait', async () => {
+    setSnapshotter(queueSnapshotter({ waitMs: 0, db: () => db }));
+    const { submission: mine } = await submit(1);
+    for (let i = 0; i < 25; i++) {
+      const { id: accountId } = await makeTrader(`other${i}`);
+      const locator = {
+        git: { repoUrl: 'https://github.com/example/other', commit: String(i).padStart(40, '1') },
+        params: { module: 'S' },
+      };
+      await createSubmission({ marketId, accountId, locator, now: new Date(Date.now() - 60_000) });
+    }
+    const result = { sha256: sha, bundleSha256: 'b'.repeat(64), bytes: 5, keptFile: null };
+    await db.update(fetches).set({ status: 'done', result }).where(eq(fetches.commit, mine.commit));
+    expect(await finishSnapshots(db)).toBe(1);
+    expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0].status).toBe('queued');
   });
 
   it('is promised once: what waits already counts', async () => {

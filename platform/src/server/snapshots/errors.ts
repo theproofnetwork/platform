@@ -9,7 +9,7 @@ export type SnapshotErrorCode =
 export class SnapshotError extends Error {
   override readonly name = 'SnapshotError';
   constructor(
-    readonly code: SnapshotErrorCode | 'snapshots_unavailable' | 'snapshots_busy',
+    readonly code: SnapshotErrorCode | 'snapshots_unavailable' | 'snapshots_busy' | 'too_many_snapshots',
     message: string,
   ) {
     super(message);

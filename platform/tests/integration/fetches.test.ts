@@ -1,9 +1,9 @@
 /** Fetch nodes: copying repositories into the snapshot store, against a real Postgres. */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetches, nodes } from '@/db/verify-schema';
+import { fetches, fetchUsage, nodes } from '@/db/verify-schema';
 import { FetchLease } from '@/lib/contract';
-import { askForFetch, expireFetches, FETCH_LEASE_MS } from '@/server/compute/fetches';
+import { askForFetch, expireFetches, FETCH_LEASE_MS, leaseFetch } from '@/server/compute/fetches';
 import { queueSnapshotter } from '@/server/snapshots/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
 import { closePool, db, resetDatabase } from './helpers';
@@ -216,16 +216,7 @@ describe('the order of fetches', () => {
   const forRun = (n: string, account: string) => askForFetch(db, { ...ref, ...repo(n) }, '', account, now, true);
   const next = async () => (await leased()).repoUrl.split('/').at(-1);
   const busy = (account: string, minutes: number, run = true) =>
-    db.insert(fetches).values({
-      accountId: account,
-      forRun: run,
-      repoUrl: 'https://github.com/example/done',
-      commit: ref.commit,
-      keepFile: `${account}${run}`,
-      status: 'done',
-      busyMs: minutes * 60_000,
-      createdAt: now,
-    });
+    db.insert(fetchUsage).values({ accountId: account, forRun: run, ms: minutes * 60_000, at: now });
 
   it('has what somebody waits for first, and then who kept nodes busy the least', async () => {
     await busy(a, 10);
@@ -265,10 +256,53 @@ describe('the order of fetches', () => {
     });
   });
 
+  it('leaves a fetch whose it is while that account’s day isn’t used up', async () => {
+    await busy(a, 21, false);
+    await busy(a, 61);
+    await forRun('x', b);
+    await ask(repo('x'), '', a);
+    expect((await db.select().from(fetches))[0]).toMatchObject({ accountId: b, forRun: true, wanted: false });
+    expect(await next()).toBe('x');
+  });
+
+  it('has what a run needs go first once somebody waits for it, and still counts it for the run', async () => {
+    await forRun('x', a);
+    await ask(repo('y'), '', b);
+    await ask(repo('x'), '', b);
+    expect((await db.select().from(fetches)).find((f) => f.repoUrl.endsWith('/x'))).toMatchObject({
+      accountId: a,
+      forRun: true,
+      wanted: true,
+    });
+    expect(await next()).toBe('x');
+  });
+
+  it('has a run’s fetch wait a few minutes at most', async () => {
+    await forRun('old', a);
+    now = new Date(now.getTime() + 6 * 60_000);
+    for (const n of ['1', '2', '3']) await ask(repo(n), '', b);
+    expect(await next()).toBe('old');
+  });
+
+  it('says so when a day is used up, and the day ends however often one asks', async () => {
+    await ask(repo('x'), '', a);
+    await busy(a, 21, false);
+    expect(await ask(repo('y'), '', a)).toEqual({ state: 'too_many' });
+    expect(await ask(repo('x'), '', a)).toEqual({ state: 'too_many' });
+    await db
+      .update(fetches)
+      .set({ status: 'failed', result: { error: 'snapshot_failed' }, endedAt: new Date(now.getTime() - 120_000) });
+    expect(await ask(repo('x'), '', a)).toEqual({ state: 'too_many' });
+    now = new Date(now.getTime() + 25 * 3_600_000);
+    expect(await ask(repo('x'), '', a)).toEqual({ state: 'waiting' });
+    expect((await leaseFetch(db, now))?.repoUrl).toBe(repo('x').repoUrl);
+  });
+
   it('counts a lost node’s time too', async () => {
     await forRun('a1', a);
     await leased();
     await expireFetches(db, new Date(now.getTime() + FETCH_LEASE_MS + 1));
-    expect((await db.select().from(fetches))[0]).toMatchObject({ status: 'queued', busyMs: FETCH_LEASE_MS });
+    expect((await db.select().from(fetches))[0].status).toBe('queued');
+    expect(await db.select().from(fetchUsage)).toMatchObject([{ accountId: a, forRun: true, ms: FETCH_LEASE_MS }]);
   });
 });

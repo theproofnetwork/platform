@@ -29,8 +29,8 @@ export function queueSnapshotter(
         const asked = await askForFetch(db(), ref, keepFile ?? '', accountId ?? null);
         if (asked.state === 'too_many') {
           throw new SnapshotError(
-            'snapshots_busy',
-            'you have too many repositories being copied; wait for one to finish',
+            'too_many_snapshots',
+            'you have too many repositories being copied; wait for one to finish, or until tomorrow',
           );
         }
         if (asked.state === 'ended') {

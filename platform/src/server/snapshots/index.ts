@@ -107,7 +107,8 @@ export async function snapshot(
     return await getSnapshotter().take(ref, keepFile, accountId, waitMs);
   } catch (err) {
     if (!(err instanceof SnapshotError)) throw err;
-    const status = err.code === 'snapshots_unavailable' || err.code === 'snapshots_busy' ? 503 : 422;
+    const unavailable = err.code === 'snapshots_unavailable' || err.code === 'snapshots_busy';
+    const status = unavailable ? 503 : err.code === 'too_many_snapshots' ? 429 : 422;
     throw new ApiError(status, err.code, err.message);
   }
 }

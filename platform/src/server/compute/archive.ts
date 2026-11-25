@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { and, asc, eq, gt, lt, lte, or, sql } from 'drizzle-orm';
 import { archives, jobs, results, staleObjects, type Run, type StoredReport } from '@/db/verify-schema';
 import type { StepReport } from '@/lib/contract';
-import type { Plan, PlannedStep } from '@/lib/contract/expand';
+import { baseGroup, type Plan, type PlannedStep } from '@/lib/contract/expand';
 import type { Db, Executor, Tx } from '../ledger';
 import { isolated } from './isolated';
 
@@ -31,8 +31,12 @@ export function archiveKey(run: Run, plan: Plan, step: PlannedStep, reports: Ste
   const { pids, seconds = null } = step.limits;
   const parts = [1, step.image, step.command, output.name, output.maxBytes, pids, seconds];
   // Without an item, a step reads what the run is about instead.
+  // Only what isn't the standard, as that is in no older key: a smaller disk may not hold what a larger one made.
+  const group = baseGroup(step.group);
+  const disk = run.payload.resources[group]?.diskMb;
+  const own = disk !== undefined && disk !== run.payload.manifest.groups[group]?.default.diskMb ? [{ disk }] : [];
   const about = step.item ? [sorted(step.item.key ?? null)] : [null, { params: sorted(run.payload.params) }];
-  return hash([...parts, ...about, inputs]);
+  return hash([...parts, ...own, ...about, inputs]);
 }
 
 /** Whether an archive can be of use to other runs than those of one challenge or submission. */

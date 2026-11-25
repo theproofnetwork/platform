@@ -3,7 +3,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { fetches, runFetches, type Run } from '@/db/verify-schema';
 import { Sources, type Fetch, type StepReport } from '@/lib/contract';
 import type { Executor, Tx } from '../ledger';
-import { runsFetchTooMuch, runsKeptBusy, wantFetch } from './fetches';
+import { runsFetchTooMuch, takeOver, usedUp, wantFetch } from './fetches';
 
 /**
  * The repositories a step of a run asks for. Networkless steps make the list,
@@ -54,7 +54,7 @@ export async function settled(
   const asked = listed(fetch, reports);
   if (!asked.list) return failed(asked.problem, asked.message);
   const rows = await tx
-    .select({ result: fetches.result, status: fetches.status })
+    .select({ id: fetches.id, result: fetches.result, status: fetches.status })
     .from(runFetches)
     .innerJoin(fetches, eq(fetches.id, runFetches.fetchId))
     .where(and(eq(runFetches.runId, run.id), eq(runFetches.step, name)))
@@ -72,8 +72,12 @@ export async function settled(
     if (status !== 'done' || !result || 'error' in result) waiting = true;
     else lock.push({ ...asked.list[i], sha256: result.sha256, bundleSha256: result.bundleSha256, bytes: result.bytes });
   }
-  if (waiting && rows.some((r) => r.status === 'queued') && (await runsKeptBusy(tx, run.accountId, now))) {
-    return failed('too_many_fetches', 'Copying what your runs asked for has taken too long today.');
+  const queued = waiting ? rows.filter((r) => r.status === 'queued') : [];
+  if (queued.length > 0) {
+    if (await usedUp(tx, run.accountId, true, now))
+      return failed('too_many_fetches', 'Copying what your runs asked for has taken too long today.');
+    // Somebody else asked first, and has used up their day since.
+    for (const { id } of queued) await takeOver(tx, id, run.accountId, true, now);
   }
   if (waiting) return null;
   const ok = { kind: 'exited', code: 0 } as const;
