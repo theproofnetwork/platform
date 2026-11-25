@@ -85,7 +85,7 @@ def plain_dir(path):
     """A path below a package, or ''."""
     path = path or ""
     parts = [p for p in path.split("/") if p not in ("", ".")]
-    if not isinstance(path, str) or path.startswith("/") or ".." in parts or len(path) > 200:
+    if not isinstance(path, str) or path.startswith("/") or ".." in parts or len(path) > 200 or not path.isprintable():
         raise Bad("not a directory of the package: " + repr(path)[:200])
     return "/".join(parts)
 

@@ -49,7 +49,7 @@ export const MAX_RETRIES = 3;
 export const RETRY_MS = 30_000;
 /** And for this long, not on the node that failed it. */
 export const OTHER_NODE_MS = 10 * 60_000;
-/** A node that failed this many jobs in a row gets none for a while. */
+/** A node that failed this many jobs that ended well on others gets none for a while. */
 export const SICK_FAILURES = 3;
 export const SICK_MS = 30 * 60_000;
 /** What can't be paid from the platform's budget ends after this long. */
@@ -429,10 +429,10 @@ export async function report(
     const why = problem(entry, job.group, earlier, reports);
     if (why) {
       console.error(JSON.stringify({ level: 'error', msg: 'unusable reports', job: jobId, why }));
-      await ourFailure(tx, run, job, now);
-      await countFailure(tx, job.nodeId, now);
+      await ourFailure(tx, run, job, now, 'node');
       return 'again';
     }
+    for (const id of job.failedOn) if (id !== job.nodeId) await countFailure(tx, id, now);
     if (job.nodeId) await tx.update(nodes).set({ failures: 0, failedAt: null }).where(eq(nodes.id, job.nodeId));
     // It wasn't lost after all.
     const ended = { endedAt: now, paidUntil: null, retryAt: null, expired: false };
@@ -593,8 +593,7 @@ export async function failed(
       await ourFailure(tx, run, job, now, 'at_once');
       return true;
     }
-    await countFailure(tx, job.nodeId, now);
-    await ourFailure(tx, run, job, now);
+    await ourFailure(tx, run, job, now, 'node');
     return true;
   });
 }
@@ -767,14 +766,14 @@ async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<vo
     .where(eq(jobs.id, job.id));
 }
 
-/** A job is tried again after a while, or at once; or its lease ran out. */
-type Failure = 'retry' | 'at_once' | 'expired';
+/** The node failed the job, or a copy it was given was bad, or its lease ran out. */
+type Failure = 'node' | 'at_once' | 'expired';
 
 /**
  * A submission can make its own sandbox, or even its node, fail. So only the
  * first time is free, and only for a few jobs of an account per day.
  */
-async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure = 'retry'): Promise<void> {
+async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure): Promise<void> {
   // One failure of an account at a time, or many at once would each count none of the others.
   await lockWallet(tx, job.accountId, now);
   const since = new Date(now.getTime() - 86_400_000);
@@ -789,12 +788,18 @@ async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure = 
   await retry(tx, run, job, now, how);
 }
 
-/** Of failures that may be the node's. */
-async function countFailure(tx: Tx, nodeId: string | null, now: Date): Promise<void> {
-  if (!nodeId) return;
+/**
+ * Another node could do what this one couldn't. Only that counts: what fails
+ * everywhere may be the job's doing, and nobody must be able to take nodes away.
+ */
+async function countFailure(tx: Tx, nodeId: string, now: Date): Promise<void> {
+  const old = new Date(now.getTime() - SICK_MS).toISOString();
   const [node] = await tx
     .update(nodes)
-    .set({ failures: sql`${nodes.failures} + 1`, failedAt: now })
+    .set({
+      failures: sql`case when ${nodes.failedAt} > ${old}::timestamptz then ${nodes.failures} + 1 else 1 end`,
+      failedAt: now,
+    })
     .where(eq(nodes.id, nodeId))
     .returning();
   if (node?.failures === SICK_FAILURES) await tx.insert(outbox).values({ kind: 'node.failing', createdAt: now });
@@ -803,6 +808,7 @@ async function countFailure(tx: Tx, nodeId: string | null, now: Date): Promise<v
 async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure): Promise<void> {
   const failures = job.failures + 1;
   const stalled = failures > MAX_RETRIES;
+  const failedOn = how === 'node' && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
   // A copy that was bad isn't used again: any node can go on at once.
   const retryAt = how === 'at_once' ? null : new Date(now.getTime() + RETRY_MS * 2 ** (failures - 1));
   await tx
@@ -813,6 +819,7 @@ async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure): Promi
       paidUntil: null,
       exhausted: false,
       expired: how === 'expired',
+      failedOn,
       retryAt,
     })
     .where(eq(jobs.id, job.id));

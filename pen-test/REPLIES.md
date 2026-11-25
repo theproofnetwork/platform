@@ -376,7 +376,7 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 
 | Finding | Answer |
 |---|---|
-| 1 a sick node uses up a job's tries | **Fixed:** a failed job waits 30 s, then 1 and 2 min, and doesn't go to the node that failed it for 10 min after that. A node that fails three jobs in a row gets none for 30 min, doesn't count as a machine, and operators are told. Bad copies don't count |
+| 1 a sick node uses up a job's tries | **Fixed:** a failed job waits 30 s, then 1 and 2 min, and doesn't go to the node that failed it for 10 min after that. A node that fails three jobs in a row gets none for 30 min (changed below), doesn't count as a machine, and operators are told. Bad copies don't count |
 | 1 a `stalled` submission can't be made again | **Fixed:** it isn't the live one any more. It still holds its market |
 | 2 past the reserve | **Fixed:** refused when submitting and when a challenge is checked (503 `budget_exhausted`). What already waits ends after a day as `couldnt_finish` / `budget_exhausted` |
 | 3 an outage throws away finished work | **Fixed:** a node goes on reporting for 15 min after the paid time. That is taken as long as nobody else has the job, and the failure isn't counted then |
@@ -385,3 +385,13 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | A paid balance of 1 µ | **Accepted** |
 | A market on a proven challenge | A question of market design |
 | Status, reasons, executor restart | **Accepted** |
+
+## Round 12, node counting (2026-11-25, at `97cf542`)
+
+| Finding | Answer |
+|---|---|
+| A submitter can bench every node | **Fixed:** a failure counts against a node only when the same job then ends well on another. What fails everywhere counts against none |
+| NUL in a report, 413, refused uploads | **Fixed:** the Worker answers 400 to text Postgres can't store. A node whose report or uploads are refused tells of its steps that their output is no good (`couldnt_finish` / `output_limit`), instead of failing the job |
+| `plain_dir` | **Fixed** in the code: printable characters only. In use with the next Lean image |
+| Benched again by its next failure, no alarm | **Fixed:** failures count from 1 again after 30 min without one, so each bench takes three and has its alarm |
+| One job's failures count against several nodes | **Fixed** by the first |

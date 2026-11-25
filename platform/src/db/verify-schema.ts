@@ -158,6 +158,8 @@ export const jobs = verify.table(
     /** Rises with every lease; a report with an older number is refused. */
     leaseNo: integer('lease_no').notNull().default(0),
     nodeId: text('node_id'),
+    /** The nodes that failed it. If it ends well on another, it was their fault. */
+    failedOn: text('failed_on').array().notNull().default([]),
     /** After a failure on our side: when it may be leased again. */
     retryAt: at('retry_at'),
     /** Its lease ran out, and nobody has leased it since: its node may still tell how it ended. */
@@ -278,7 +280,7 @@ export const nodes = verify.table(
     expiresAt: at('expires_at').notNull(),
     revokedAt: at('revoked_at'),
     lastSeenAt: at('last_seen_at'),
-    /** Jobs it failed in a row, and when the last one was. */
+    /** Jobs it failed that another node didn't, since it last ended one, and when the last one was. */
     failures: integer('failures').notNull().default(0),
     failedAt: at('failed_at'),
     /** Machines the autoscaler started. Others, such as a developer's, have none of these. */

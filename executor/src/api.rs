@@ -37,6 +37,25 @@ fn kind_of(e: &ureq::Error) -> &'static str {
     }
 }
 
+/// The Worker won't take what a step made, however often it is told.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("refused")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+fn not_refused(code: u16) -> Result<()> {
+    if matches!(code, 400 | 413) {
+        return Err(Refused.into());
+    }
+    Ok(())
+}
+
 /// The answer to a heartbeat.
 pub enum Beat {
     /// And how long the account could go on paying, as things are.
@@ -141,7 +160,12 @@ impl Api {
 
     /// False when the lease isn't ours any more.
     pub fn report(&self, lease: &Lease, report: &Report) -> Result<bool> {
-        self.end(lease, "report", serde_json::json!({ "report": report }))
+        let code = self
+            .on_job(lease, "report", serde_json::json!({ "report": report }))?
+            .status()
+            .as_u16();
+        not_refused(code)?;
+        ended(code)
     }
 
     /// `bad_copy`: why, if it was a copy of an image.
@@ -167,6 +191,7 @@ impl Api {
             })
             .collect();
         let mut res = self.on_job(lease, "uploads", serde_json::json!({ "files": &list }))?;
+        not_refused(res.status().as_u16())?;
         ensure!(res.status() == 200, "uploads answered {}", res.status());
         let uploads = res.body_mut().read_json::<Uploads>()?.uploads;
         ensure!(uploads.len() == files.len(), "not the uploads asked for");
