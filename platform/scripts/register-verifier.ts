@@ -3,11 +3,9 @@
  * admin's POST /api/v1/verifiers, for hosts where the API is behind the
  * site-wide password (which blocks Bearer tokens).
  *
- *   npm run verifier:register -- --by <admin handle> scripts/verifiers/lean.json
+ *   npm run verifier:register -- --by <admin handle> verifier.json
  *
- * The file is a CreateVerifierRequest. In production, on the host:
- *   docker compose -f docker-compose.prod.yml --env-file .env.production --profile tools \
- *     run --rm tools npm run verifier:register -- --by <handle> scripts/verifiers/lean.json
+ * The file is a CreateVerifierRequest, with the manifest.
  */
 import 'dotenv/config';
 import { readFileSync } from 'node:fs';

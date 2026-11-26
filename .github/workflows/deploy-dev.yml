@@ -1,0 +1,44 @@
+# Deploys the two dev Workers (platform/) by hand: Actions → Deploy dev → Run workflow.
+#
+# Repository secret:
+#   CLOUDFLARE_DEV_TOKEN  an account token of proofmarket with "Workers Scripts Write" and
+#                         "Account Settings Read" (tokens can't be limited to single Workers)
+# Migrations are not run here: platform/scripts/dev-db.sh npm run db:migrate.
+name: Deploy dev
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    # The token must not reach whatever a branch installs.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-redesign'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: platform
+    env:
+      CLOUDFLARE_ACCOUNT_ID: a5919e89cd62948d92e662cacb7f7efa
+      CI: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: platform/.node-version
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      # The token only where it is needed, so a dependency's install script never sees it.
+      - run: npx vinext-cloudflare deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}
+      - run: rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}

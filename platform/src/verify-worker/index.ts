@@ -1,0 +1,193 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import * as schema from '@/db/schema';
+import { expireFetches } from '@/server/compute/fetches';
+import { cleanArchives } from '@/server/compute/archive';
+import { expireImages } from '@/server/compute/images';
+import { isolated } from '@/server/compute/isolated';
+import { expire, settleFetches } from '@/server/compute/queue';
+import type { Db } from '@/server/ledger';
+import { handle } from './app';
+import { ec2 } from './aws';
+import { presign, type StoreCredentials } from './presign';
+import { bootScript, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
+
+/** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
+interface Env {
+  DB: { connectionString: string };
+  LEASE_SECRET: string;
+  R2_ENDPOINT: string;
+  R2_BUCKET: string;
+  R2_ACCESS_KEY_ID: string;
+  R2_SECRET_ACCESS_KEY: string;
+  /** Without these, no machine is ever started. */
+  AWS_ACCESS_KEY_ID?: string;
+  AWS_SECRET_ACCESS_KEY?: string;
+  AWS_REGION?: string;
+  AWS_SUBNET_ID?: string;
+  AWS_SECURITY_GROUP_ID?: string;
+  AWS_IMAGE_ID?: string;
+  ENVIRONMENT?: string;
+  WORKER_URL?: string;
+  /** "<key>@<sha256>" of the executor's archive in the bucket. */
+  NODE_BUNDLE?: string;
+  /** The web Worker's entry point for what ended (`src/worker.ts`). */
+  WEB?: { arrived(): Promise<void> };
+  /** For nodes, when Cloudflare Access is in front of this Worker. */
+  ACCESS_CLIENT_ID?: string;
+  ACCESS_CLIENT_SECRET?: string;
+  /** Machines at once. */
+  MAX_COMPUTE_NODES?: string;
+  MAX_FETCH_NODES?: string;
+}
+
+/** A machine without work ends after this long. */
+const IDLE_SECONDS = { fetch: 180, compute: 300 };
+
+/** The machine of both pools, as long as the AWS account is on the free plan: 2 CPUs, 8 GB. */
+const MACHINE = {
+  type: 'm7i-flex.large',
+  capacity: { cpus: 2, memoryMb: 7_000, diskMb: 20_000 },
+  // With its disk and address.
+  pricePerHourMicro: 115_000n,
+};
+
+/** Never many, whatever is configured. */
+function machines(value: string | undefined, standard: number): number {
+  const n = Number(value ?? standard);
+  return Number.isInteger(n) && n >= 0 ? Math.min(n, 10) : standard;
+}
+
+/** The scaler's settings, or null where there are no machines to start. */
+function scaler(env: Env, db: Db): ScalerOptions | null {
+  const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_SUBNET_ID, AWS_SECURITY_GROUP_ID } = env;
+  const { AWS_IMAGE_ID, ENVIRONMENT, WORKER_URL, NODE_BUNDLE } = env;
+  if (!AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY || !AWS_REGION || !AWS_SUBNET_ID || !AWS_SECURITY_GROUP_ID)
+    return null;
+  if (!AWS_IMAGE_ID || !ENVIRONMENT || !WORKER_URL || !NODE_BUNDLE) return null;
+  const [key, bundleSha256] = NODE_BUNDLE.split('@');
+  const provider = ec2({
+    region: AWS_REGION,
+    accessKeyId: AWS_ACCESS_KEY_ID,
+    secretAccessKey: AWS_SECRET_ACCESS_KEY,
+    subnetId: AWS_SUBNET_ID,
+    securityGroupId: AWS_SECURITY_GROUP_ID,
+    imageId: AWS_IMAGE_ID,
+    environment: ENVIRONMENT,
+    // Room for all of Mathlib beside the images.
+    diskGb: 80,
+  });
+  const userData = (pool: 'compute' | 'fetch', token: string) =>
+    bootScript(
+      {
+        workerUrl: WORKER_URL,
+        bundleUrl: presign(storeOf(env), 'GET', key, 3600),
+        bundleSha256,
+        idleSeconds: IDLE_SECONDS[pool],
+        ...(env.ACCESS_CLIENT_ID && env.ACCESS_CLIENT_SECRET
+          ? { access: { id: env.ACCESS_CLIENT_ID, secret: env.ACCESS_CLIENT_SECRET } }
+          : {}),
+      },
+      pool,
+      token,
+    );
+  return {
+    db,
+    provider,
+    pools: [
+      { pool: 'compute', max: machines(env.MAX_COMPUTE_NODES, 2), ...MACHINE },
+      { pool: 'fetch', max: machines(env.MAX_FETCH_NODES, 1), ...MACHINE },
+    ],
+    userData,
+    bundle: bundleSha256,
+  };
+}
+
+async function scaleNodes(env: Env, db: Db): Promise<void> {
+  const options = scaler(env, db);
+  if (!options) {
+    console.error(JSON.stringify({ level: 'error', msg: 'a setting is missing, so no machine is started' }));
+    return;
+  }
+  const done = await scale(options);
+  if (done.started.length + done.removed.length > 0)
+    console.info(JSON.stringify({ level: 'info', msg: 'nodes', ...done }));
+}
+
+async function wakeNodes(env: Env, db: Db): Promise<void> {
+  const options = scaler(env, db);
+  const started = options ? await wake(options) : [];
+  if (started.length > 0) console.info(JSON.stringify({ level: 'info', msg: 'woken', started }));
+}
+
+/** For the web Worker only: named entry points have no address. Something waits for a machine. */
+export class Machines extends WorkerEntrypoint<Env> {
+  async wake(): Promise<void> {
+    await withDb(this.env, this.ctx, (db) => isolated('wake', () => wakeNodes(this.env, db)));
+  }
+}
+
+function storeOf(env: Env): StoreCredentials {
+  return {
+    endpoint: env.R2_ENDPOINT,
+    bucket: env.R2_BUCKET,
+    accessKeyId: env.R2_ACCESS_KEY_ID,
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+  };
+}
+
+interface Context {
+  waitUntil(work: Promise<unknown>): void;
+}
+
+/** A pool per request: Workers forbids sharing connections between requests. */
+async function withDb<T>(env: Env, ctx: Context, work: (db: Db) => Promise<T>): Promise<T> {
+  const pool = new Pool({ connectionString: env.DB.connectionString, max: 2, statement_timeout: 15_000 });
+  try {
+    return await work(drizzle(pool, { schema }));
+  } finally {
+    ctx.waitUntil(pool.end());
+  }
+}
+
+const worker = {
+  async fetch(req: Request, env: Env, ctx: Context): Promise<Response> {
+    // Tokens made with a guessable secret could be forged.
+    if (!env.LEASE_SECRET || env.LEASE_SECRET.length < 32) return new Response('not configured', { status: 500 });
+    return withDb(env, ctx, (db) =>
+      handle(req, {
+        db,
+        secret: env.LEASE_SECRET,
+        store: storeOf(env),
+        bundle: env.NODE_BUNDLE?.split('@')[1],
+        arrived: () => {
+          // Best effort: the web Worker looks every minute anyway.
+          if (env.WEB) ctx.waitUntil(env.WEB.arrived().catch((e) => console.error('the web app was not told', e)));
+        },
+        // On a connection of its own: this request's ends with it.
+        queued: () => ctx.waitUntil(withDb(env, ctx, (own) => isolated('wake', () => wakeNodes(env, own)))),
+      }),
+    );
+  },
+
+  /** Every minute: end leases that ran out, then see to the machines. */
+  scheduled(_event: unknown, env: Env, ctx: Context): Promise<void> {
+    return withDb(env, ctx, async (db) => {
+      await isolated('expire', () => expire(db));
+      await isolated('expire fetches', () => expireFetches(db));
+      await isolated('expire images', () => expireImages(db));
+      await isolated('settle fetches', () => settleFetches(db));
+      await isolated('scale', () => scaleNodes(env, db));
+      await isolated('stuck', () => warnOfStuck(db, new Date()));
+      const remove = async (object: string) => {
+        if (!object.startsWith('cache/')) throw new Error('not an archive');
+        const res = await fetch(presign(storeOf(env), 'DELETE', object, 300), { method: 'DELETE' });
+        if (!res.ok && res.status !== 404) throw new Error(`deleting an archive answered ${res.status}`);
+      };
+      await isolated('clean archives', () => cleanArchives(db, remove));
+    });
+  },
+};
+
+export default worker;

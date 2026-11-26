@@ -5,10 +5,11 @@ import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-code
 import { setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
 import { getComment, listComments, listMentions, listReplies, postComment } from '../comments';
+import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
-import { createChallenge, createVerifier } from '../challenges';
+import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
 import { createSubmission } from '../submissions';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
@@ -20,6 +21,7 @@ import { openApiDocument } from './openapi';
 import * as S from './schemas';
 import { normalizeSearch } from '@/lib/search';
 import { follow, unfollow } from '../follows';
+import { background } from '../runtime';
 
 /**
  * Every `/api/v1` handler. Route files under `app/api/v1` only bind these to
@@ -50,27 +52,6 @@ export const getOpenApi = route(async () => Response.json(openApiDocument()));
 
 // -- challenges and verifiers -------------------------------------------------
 
-export const listChallenges = route(async (req) => {
-  const principal = await authenticate(req);
-  const q = parseQuery(req, S.PageQuery);
-  return respond(S.ChallengeList, await views.listChallenges(q), { principal });
-});
-
-export const getChallenge = route(async (req, params) => {
-  const principal = await authenticate(req);
-  const challenge = await views.findChallenge(ref(params));
-  if (!challenge) throw new ApiError(404, 'not_found', 'no such challenge');
-  return respond(S.Challenge, views.presentChallenge(challenge), { principal });
-});
-
-/** 201 for a new challenge, 200 with the existing one when the locator is already registered. */
-export const postChallenge = route(async (req) => {
-  const principal = await requireAuth(req, 'trade');
-  const body = await parseBody(req, S.CreateChallengeRequest);
-  const { challenge, created } = await createChallenge({ ...body, createdBy: principal.account.id });
-  return respond(S.Challenge, views.presentChallenge(challenge), { status: created ? 201 : 200, principal });
-});
-
 export const listVerifiers = route(async (req) => {
   const principal = await authenticate(req);
   return respond(S.VerifierList, await views.listVerifiers(), { principal });
@@ -80,14 +61,26 @@ export const getVerifier = route(async (req, params) => {
   const principal = await authenticate(req);
   const verifier = await views.findVerifier(ref(params));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
-  return respond(S.Verifier, views.presentVerifier(verifier), { principal });
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { principal });
 });
 
 export const postVerifier = route(async (req) => {
-  const principal = await requireAuth(req, 'admin');
+  const principal = await requireAuth(req, 'trade');
+  const isAdmin = principal.scopes.includes('admin');
+  await requireAuthor(principal.account.id, isAdmin);
   const body = await parseBody(req, S.CreateVerifierRequest);
   const verifier = await createVerifier({ ...body, createdBy: principal.account.id });
-  return respond(S.Verifier, views.presentVerifier(verifier), { status: 201, principal });
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { status: 201, principal });
+});
+
+/** Blocks a verifier for new markets, or allows it again. */
+export const putVerifierBlock = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.BlockVerifierRequest);
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  const blocked = await blockVerifier(verifier.id, body.reason);
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(blocked), { principal });
 });
 
 // -- markets ------------------------------------------------------------------
@@ -141,19 +134,24 @@ export const getMarket = route(async (req, params) => {
 export const postMarket = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.CreateMarketRequest);
-  const verifier = await views.findVerifier(body.verifier);
-  if (!verifier) throw new ApiError(404, 'not_found', `no verifier ${body.verifier}`);
-  let challengeId: string;
+  let challenge = body.challenge ? await views.findChallenge(body.challenge) : null;
+  if (body.challenge && !challenge) throw new ApiError(404, 'not_found', `no challenge ${body.challenge}`);
+  const wanted = body.verifier ?? challenge?.verifierId;
+  const verifier = wanted ? await views.findVerifier(wanted) : null;
+  if (!verifier)
+    throw new ApiError(404, 'not_found', wanted ? `no verifier ${wanted}` : 'a new challenge needs a verifier');
+  await requireReady(verifier);
   if (body.newChallenge) {
-    challengeId = (await createChallenge({ ...body.newChallenge, createdBy: principal.account.id })).challenge.id;
-  } else {
-    const challenge = await views.findChallenge(body.challenge!);
-    if (!challenge) throw new ApiError(404, 'not_found', `no challenge ${body.challenge}`);
-    challengeId = challenge.id;
+    const input = { ...body.newChallenge, verifierId: verifier.id, createdBy: principal.account.id };
+    challenge = (await createChallenge(input)).challenge;
   }
+  if (!challenge) throw new ApiError(400, 'validation_error', 'no challenge');
+  if (challenge.verifierId !== verifier.id) {
+    throw new ApiError(400, 'validation_error', 'the challenge is for another verifier');
+  }
+  await requireChecked(challenge, verifier, principal.account.id, getDb());
   const created = await engine.createMarket({
-    challengeId,
-    verifierId: verifier.id,
+    challengeId: challenge.id,
     dueAt: new Date(body.dueAt),
     creatorId: principal.account.id,
     slug: body.slug,
@@ -180,13 +178,16 @@ export const postOrder = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.OrderRequest);
+  const header = S.IdempotencyKey.optional().safeParse(req.headers.get('idempotency-key') ?? undefined);
+  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key is not one');
+  const idempotencyKey = body.idempotencyKey ?? header.data ?? null;
   const fill = await engine.trade(
     principal.account.id,
     market.id,
     outcomeId(market, body.outcome),
     body.sharesMicro,
     body.maxCostMicro,
-    body.idempotencyKey ?? null,
+    idempotencyKey,
     undefined,
     principal.method === 'token' ? 'api' : 'web',
   );
@@ -207,25 +208,6 @@ export const postSubmission = route(async (req, params) => {
   });
   const view = await views.findSubmission(submission.id);
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
-});
-
-/** The submissions that count for a market: its pair's, made by its due date. */
-export const listMarketSubmissions = route(async (req, params) => {
-  const principal = await authenticate(req);
-  const market = await marketOr404(ref(params));
-  const q = parseQuery(req, S.SubmissionListQuery);
-  const page = await views.listSubmissions({
-    ...q,
-    challengeId: market.challenge.id,
-    verifierId: market.verifier.id,
-  });
-  return respond(S.SubmissionList, page, { principal });
-});
-
-export const listSubmissions = route(async (req) => {
-  const principal = await authenticate(req);
-  const q = parseQuery(req, S.SubmissionListQuery);
-  return respond(S.SubmissionList, await views.listSubmissions(q), { principal });
 });
 
 export const getSubmission = route(async (req, params) => {
@@ -279,7 +261,7 @@ export const postMarketComment = route(async (req, params) => {
     parentId: body.parentId ?? null,
   });
   events.log('comment.posted', { accountId: principal.account.id, marketId: market.id });
-  void mailMentions(created.id).catch((err) => console.error('[mentions] mail failed', err));
+  background('mentions mail', () => mailMentions(created.id));
   const view = await getComment(created.id, principal.account.id);
   return respond(S.Comment, view, { status: 201, principal });
 });

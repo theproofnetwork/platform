@@ -1,0 +1,29 @@
+{
+  // The verification Worker, dev. Its secrets: LEASE_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
+  // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the scaler's user, infra/aws), ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET (the nodes' service token).
+  "name": "proofexchange-verify-dev",
+  "account_id": "a5919e89cd62948d92e662cacb7f7efa",
+  "main": "src/verify-worker/index.ts",
+  "compatibility_date": "2026-11-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  // proofexchange-dev-verify: the role `verify` on pg-dev, through the tunnel pg-dev.
+  "hyperdrive": [{ "binding": "DB", "id": "2e785d65176446dc8fba51fae6bf5054" }],
+  // Tells the web app of verdicts at once.
+  "services": [{ "binding": "WEB", "service": "proofexchange-web-dev", "entrypoint": "Verdicts" }],
+  "triggers": { "crons": ["* * * * *"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "R2_ENDPOINT": "https://a5919e89cd62948d92e662cacb7f7efa.r2.cloudflarestorage.com",
+    "R2_BUCKET": "proofexchange-dev",
+    "WORKER_URL": "https://proofexchange-verify-dev.proofmarket.workers.dev",
+    "ENVIRONMENT": "dev",
+    // executor/bundle.sh, then scripts/publish-node-bundle.ts.
+    "NODE_BUNDLE": "nodes/8794b86cfc1fa76cbbf50f1397bd6b1274475a83ce74c0673afcbcfe3dde93f0.tgz@8794b86cfc1fa76cbbf50f1397bd6b1274475a83ce74c0673afcbcfe3dde93f0",
+    "AWS_REGION": "eu-north-1",
+    "AWS_SUBNET_ID": "subnet-053b92bd7b66f1932",
+    "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",
+    // Ubuntu 24.04.
+    "AWS_IMAGE_ID": "ami-08e03b36885006906"
+  }
+}

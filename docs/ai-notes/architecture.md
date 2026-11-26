@@ -1,5 +1,7 @@
 # Architecture
 
+> **History.** The old stack (`runner/`, `verifiers/lean`, `docker-compose.prod.yml`) was removed on 2026-11-25. What runs now: [backend-redesign.md](backend-redesign.md).
+
 Maintained by the AI. Record the tech stack and each significant technical choice, with the reason.
 
 ## Principle: acceptodds plus Lean verification (2026-11-21)
@@ -412,3 +414,12 @@ Each step comes with its acceptance tests, named after the criteria in F-003.
 - **The app on the acceptodds stack** (after Benedict's OK). The verification service then talks to it through the API.
 - **The Google Cloud and Hetzner adapters,** when the AWS credits run out.
 - **Tiers** (larger machines).
+
+## Backend redesign (issues #8 and #10, branch `backend-redesign`)
+Design, reasons and decisions are in [backend-redesign.md](backend-redesign.md). In short: Cloudflare Workers with vinext and Hyperdrive to our own Postgres; a verification Worker with its own database role; Rust executors with gVisor on machines that exist only while there is work; a prepaid compute wallet per account. It replaces the runner service, its SQLite database and the two-run rule at the cutover. Choices of the Lean part:
+- **One manifest, no expressions.** Steps, groups, fetches and fan-outs are data; all logic is in the verifier's containers.
+- **Archives by a key over everything a step can read,** computed by the platform, instead of a key a verifier names: no verifier or submission can reach another's archive.
+- **Optimistic pointers plus one builder at a time,** so a lost node costs time and never an archive.
+- **Lake's own API (a small compiled program) lists packages and modules,** since `lake query` shows no package edges and no options.
+- **Python for the steps' scripts:** they parse JSON and untrusted manifests, which shell does badly. Standard library only.
+- **Snapshots on Workers are taken by fetch nodes, without history,** and differ from the older notes above: users name github.com repositories only, and dependencies may come from any public host (issue #10), by name, never an address.

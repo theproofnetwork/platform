@@ -120,7 +120,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['verifiers'],
       summary: 'A verifier',
       request: { params: idParam },
-      ok: { status: 200, schema: S.Verifier, description: 'The verifier, by id or slug.' },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, by id or slug.' },
       errors: { 404: 'not_found' },
     }),
   );
@@ -131,11 +131,24 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['verifiers'],
       summary: 'Register a verifier',
       description:
-        'Admins only: a verifier is code the platform runs on every submission, so it registers only images it built itself (F-004). The image must be pinned by digest.',
-      scope: 'admin',
+        'A verifier is code the platform runs on every submission, in sandboxes. Admins only for now. Images must be pinned by digest and on a public registry; the platform copies them, and markets can be made once the verifier is `ready`.',
+      scope: 'trade',
       request: body(S.CreateVerifierRequest),
-      ok: { status: 201, schema: S.Verifier, description: 'The verifier.' },
-      errors: { 409: 'locator_conflict or slug_taken.' },
+      ok: { status: 201, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 403: 'forbidden', 409: 'locator_conflict or slug_taken.', 429: 'rate_limited' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/verifiers/{id}/block',
+      tags: ['verifiers'],
+      summary: 'Block a verifier',
+      description: 'Admins only. A blocked verifier takes no new markets; markets it has go on.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.BlockVerifierRequest) },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found' },
     }),
   );
 
@@ -277,7 +290,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         404: 'not_found',
         409: 'market_not_open or market_closed (past its due date).',
-        422: 'invalid_job: the job doesn’t match the runner’s published job schema; nothing was queued.',
+        422: 'invalid_job: the job doesn’t match what the verifier takes; nothing was queued.',
       },
     }),
   );
@@ -299,8 +312,7 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/submissions/{id}/evidence',
       tags: ['submissions'],
       summary: 'A verdict’s evidence',
-      description:
-        'Permanent: the job, the verdict, and the runner’s result of every run (logs, hashes, tool versions, machine, cost, and the script that repeats the check locally).',
+      description: 'Permanent: the job, the verdict, and the result of the run (logs, hashes, machine, cost).',
       request: { params: idParam },
       ok: { status: 200, schema: S.Evidence, description: 'The evidence.' },
       errors: { 404: 'not_found: no such submission, or no verdict yet.' },
@@ -550,7 +562,7 @@ export function openApiDocument() {
     tags: [
       { name: 'markets', description: 'Markets on problems, and funding them.' },
       { name: 'trading', description: 'Quotes and orders.' },
-      { name: 'submissions', description: 'Proofs, checked by the market’s verifier in the runner.' },
+      { name: 'submissions', description: 'Proofs, checked by the market’s verifier.' },
       { name: 'me', description: 'The authenticated account.' },
       { name: 'sign-up', description: 'Making an account, for a person or by their agent.' },
       { name: 'meta', description: 'About the server itself.' },

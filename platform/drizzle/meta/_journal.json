@@ -36,6 +36,20 @@
       "when": 1795439017357,
       "tag": "0004_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795602321629,
+      "tag": "0005_backend",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795630159619,
+      "tag": "0006_cleanup",
+      "breakpoints": true
     }
   ]
 }

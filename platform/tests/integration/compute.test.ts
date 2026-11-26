@@ -1,0 +1,1007 @@
+/** The compute wallet, queue and outbox (`server/compute`), against a real Postgres. */
+import { randomUUID } from 'node:crypto';
+import { eq, sql } from 'drizzle-orm';
+import fc from 'fast-check';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPool } from '@/db';
+import { applyGrants } from '@/db/grants';
+import { cloudSpend, jobs, nodes, outbox, runs, steps, usageEntries, wallets } from '@/db/verify-schema';
+import { Manifest, type Resources, type StepReport } from '@/lib/contract';
+import {
+  expire,
+  failed,
+  FREE_FAILURES_PER_DAY,
+  firstSlice,
+  heartbeat,
+  lease as leaseJob,
+  MAX_RETRIES,
+  MIN_PAID_MS,
+  OTHER_NODE_MS,
+  PLATFORM_CAP_MICRO,
+  pricePerHour,
+  recordCloudSpend,
+  report,
+  reserveOf,
+  RETRY_MS,
+  SICK_FAILURES,
+  SICK_MS,
+  SLICE_MS,
+  startRun,
+  type QueueOptions,
+} from '@/server/compute/queue';
+import { OPEN_RUNS, requireQuota } from '@/server/compute/quota';
+import { charge, FREE_CAP_MICRO, FREE_PERIOD_MS, priceOf, refilled, topUp } from '@/server/compute/wallet';
+import { closePool, db, resetDatabase } from './helpers';
+
+const T0 = new Date(Date.UTC(2026, 10, 23, 12));
+const at = (ms: number) => new Date(T0.getTime() + ms);
+/** 2 minutes cost 8,000 micro-dollars. */
+const PRICE = 240_000n;
+const SLICE = 8_000n;
+
+const sha = 'a'.repeat(64);
+const FOUR: Resources = { cpus: 4, memoryMb: 16_384, diskMb: 1000 };
+const step = (name: string, group: string, inputs: string[], more: object = {}) => ({
+  name,
+  group,
+  image: `x/y@sha256:${sha}`,
+  command: ['x'],
+  inputs,
+  limits: { pids: 10 },
+  ...more,
+});
+const makeManifest = (verifySteps: unknown[], groups: Record<string, Resources>) =>
+  Manifest.parse({
+    version: 1,
+    name: 'm',
+    groups: Object.fromEntries(
+      Object.entries(groups).map(([k, r]) => [k, { min: { cpus: 1, memoryMb: 64, diskMb: 1 }, default: r }]),
+    ),
+    entrypoints: { verify: { inputs: ['submission'], steps: verifySteps } },
+  });
+const ONE = makeManifest([step('judge', 'g', ['job.submission'], { check: true })], { g: FOUR });
+const accepted = (name: string, status: 'accept' | 'reject' | 'decline' = 'accept'): StepReport => ({
+  step: name,
+  end: { kind: 'exited', code: 0 },
+  outputs: [],
+  verdict: { status, reason: 'r', message: '' },
+});
+const payloadOf = (manifest: Manifest) => ({ manifest, params: {}, inputs: {}, resources: {} });
+const start = (
+  tx: Parameters<typeof startRun>[0],
+  accountId: string,
+  subject: string,
+  now: Date,
+  manifest = ONE,
+  resources?: Record<string, Resources>,
+) => startRun(tx, { accountId, subject, entrypoint: 'verify', payload: payloadOf(manifest), resources }, now);
+
+/** Starts a run of one step and returns its only job. */
+async function add(accountId: string, subject: string = randomUUID(), now = T0) {
+  const run = await start(db, accountId, subject, now);
+  return (await db.select().from(jobs).where(eq(jobs.runId, run.id)))[0];
+}
+const lease = async (database: typeof db, node: string, options: QueueOptions) =>
+  (await leaseJob(database, node, options))?.job ?? null;
+const complete = async (database: typeof db, id: string, no: number, _result: unknown, options: QueueOptions) =>
+  (await report(database, id, no, [accepted('judge')], options)) === 'done';
+const run = async (jobId: string) =>
+  (
+    await db
+      .select()
+      .from(runs)
+      .where(eq(runs.id, (await job(jobId)).runId))
+  )[0];
+const job = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0];
+const wallet = async (id: string) => (await db.select().from(wallets).where(eq(wallets.accountId, id)))[0];
+const failuresOf = async (id: string) => (await db.select().from(nodes).where(eq(nodes.id, id)))[0].failures;
+const events = async () => (await db.select().from(outbox).orderBy(outbox.id)).map((o) => o.kind);
+
+async function balance(accountId: string): Promise<bigint> {
+  const w = await wallet(accountId);
+  return w.freeMicro + w.paidMicro;
+}
+
+/** A wallet with exactly this much, and nothing refilled at T0. */
+async function fund(accountId: string, free: bigint, credit = 0n): Promise<void> {
+  await db.insert(wallets).values({ accountId, freeMicro: free, freeAt: T0, creditLimitMicro: credit });
+  await db.insert(usageEntries).values({ accountId, kind: 'refill', freeMicro: free, paidMicro: 0n, createdAt: T0 });
+}
+
+/** Every wallet is the sum of its entries. */
+async function expectBooksBalance(): Promise<void> {
+  const { rows } = await db.execute(sql`
+    select w.account_id from verify.wallets w
+    left join verify.usage_entries e on e.account_id = w.account_id
+    group by w.account_id, w.free_micro, w.paid_micro
+    having w.free_micro <> coalesce(sum(e.free_micro), 0) or w.paid_micro <> coalesce(sum(e.paid_micro), 0)`);
+  expect(rows).toEqual([]);
+}
+
+beforeEach(async () => {
+  await resetDatabase();
+  await addNodes();
+});
+
+async function addNodes() {
+  const ids = ['n', 'old', 'new', ...Array.from({ length: 9 }, (_, i) => `n${i}`)];
+  const far = new Date(Date.UTC(2100, 0));
+  await db.insert(nodes).values(ids.map((id) => ({ id, tokenSha256: id, expiresAt: far, ...FOUR })));
+}
+afterAll(closePool);
+
+describe('prices and refills', () => {
+  it('rounds a price up', () => {
+    expect(priceOf(SLICE_MS, PRICE)).toBe(SLICE);
+    expect(priceOf(1, PRICE)).toBe(1n);
+    expect(priceOf(0, PRICE)).toBe(0n);
+  });
+
+  it('refills an empty wallet over 30 days, and never beyond the cap', () => {
+    expect(refilled(0n, T0, at(FREE_PERIOD_MS / 2)).free).toBe(FREE_CAP_MICRO / 2n);
+    expect(refilled(0n, T0, at(FREE_PERIOD_MS)).free).toBe(FREE_CAP_MICRO);
+    expect(refilled(0n, T0, at(10 * FREE_PERIOD_MS)).free).toBe(FREE_CAP_MICRO);
+  });
+
+  it('adds nothing when the clock goes backwards', () => {
+    expect(refilled(5n, T0, at(-1000))).toEqual({ free: 5n, freeAt: T0 });
+  });
+
+  it('gives no more by looking often than by looking once, and loses at most a fraction', () => {
+    fc.assert(
+      fc.property(fc.array(fc.integer({ min: 0, max: 10_000_000 }), { minLength: 1, maxLength: 60 }), (steps) => {
+        let state = { free: 0n, freeAt: T0 };
+        let t = 0;
+        for (const step of steps) state = refilled(state.free, state.freeAt, at((t += step)));
+        const once = refilled(0n, T0, at(t)).free;
+        expect(state.free <= once).toBe(true);
+        expect(once - state.free <= 1n).toBe(true);
+      }),
+    );
+  });
+});
+
+describe('wallets', () => {
+  it('opens with the full free balance and books it', async () => {
+    const id = randomUUID();
+    await db.transaction((tx) => charge(tx, id, 0n, randomUUID(), T0));
+    expect(await balance(id)).toBe(FREE_CAP_MICRO);
+    await expectBooksBalance();
+  });
+
+  it('spends free before paid, and refuses what it cannot cover without changing anything', async () => {
+    const id = randomUUID();
+    await fund(id, 100n);
+    await topUp(db, id, 50n, 'pay-1', T0);
+    const split = await db.transaction((tx) => charge(tx, id, 120n, randomUUID(), T0));
+    expect(split).toEqual({ free: 100n, paid: 20n });
+    expect(await db.transaction((tx) => charge(tx, id, 31n, randomUUID(), T0))).toBeNull();
+    expect(await balance(id)).toBe(30n);
+    await expectBooksBalance();
+  });
+
+  it('books a payment once, also when it arrives many times at once', async () => {
+    const id = randomUUID();
+    const booked = await Promise.all(Array.from({ length: 8 }, () => topUp(db, id, 500n, 'pay-x', T0)));
+    expect(booked.filter(Boolean)).toHaveLength(1);
+    expect((await wallet(id)).paidMicro).toBe(500n);
+    await expectBooksBalance();
+  });
+
+  it('pays as you go down to the credit limit and not a unit further', async () => {
+    const id = randomUUID();
+    await fund(id, 0n, 100n);
+    expect(await db.transaction((tx) => charge(tx, id, 100n, randomUUID(), T0))).toEqual({ free: 0n, paid: 100n });
+    expect((await wallet(id)).paidMicro).toBe(-100n);
+    expect(await db.transaction((tx) => charge(tx, id, 1n, randomUUID(), T0))).toBeNull();
+  });
+
+  it('refuses a negative top-up or charge', async () => {
+    await expect(topUp(db, randomUUID(), -1n, 'n')).rejects.toThrow('positive');
+    await expect(db.transaction((tx) => charge(tx, randomUUID(), -1n, randomUUID(), T0))).rejects.toThrow('negative');
+  });
+});
+
+describe('leasing', () => {
+  it('hands jobs out in order, each once, to many nodes at once', async () => {
+    const account = randomUUID();
+    const made = [];
+    for (let i = 0; i < 6; i++) made.push((await add(account)).id);
+    const got = await Promise.all(Array.from({ length: 9 }, (_, i) => lease(db, `n${i}`, { now: T0 })));
+    expect(
+      got
+        .filter(Boolean)
+        .map((j) => j!.id)
+        .sort(),
+    ).toEqual([...made].sort());
+    const next = await add(account);
+    const last = await add(account);
+    expect((await lease(db, 'n', { now: T0 }))?.id).toBe(next.id);
+    expect((await lease(db, 'n', { now: T0 }))?.id).toBe(last.id);
+    await expectBooksBalance();
+  });
+
+  it('queues a subject once', async () => {
+    const account = randomUUID();
+    const a = await add(account, 'submission:1');
+    expect((await add(account, 'submission:1')).id).toBe(a.id);
+  });
+
+  it('charges one slice to start, not the whole job', async () => {
+    const account = randomUUID();
+    await fund(account, SLICE);
+    const { id } = await add(account);
+    expect((await lease(db, 'n', { now: T0 }))?.paidUntil).toEqual(at(SLICE_MS));
+    expect(await balance(account)).toBe(0n);
+    expect((await job(id)).leaseNo).toBe(1);
+  });
+
+  it('ends a job nobody can pay for, and goes on to the next', async () => {
+    const poor = randomUUID();
+    await fund(poor, SLICE - 1n);
+    const skipped = await add(poor);
+    const next = await add(randomUUID());
+    expect((await lease(db, 'n', { now: T0 }))?.id).toBe(next.id);
+    expect((await run(skipped.id)).result).toEqual({ outcome: 'quota_exhausted' });
+    expect(await events()).toEqual(['run.done']);
+    expect(await balance(poor)).toBe(SLICE - 1n);
+  });
+
+  it('starts nothing at the platform cap, keeps jobs queued, and goes on next month', async () => {
+    const { id } = await add(randomUUID());
+    await recordCloudSpend(db, 60n, T0);
+    await recordCloudSpend(db, 40n, T0);
+    expect(await lease(db, 'n', { now: T0, platformCapMicro: 100n })).toBeNull();
+    expect((await job(id)).status).toBe('queued');
+    expect((await lease(db, 'n', { now: new Date(Date.UTC(2026, 11, 1)), platformCapMicro: 100n }))?.id).toBe(id);
+  });
+
+  it('lets a running job go on at the platform cap', async () => {
+    await add(randomUUID());
+    const j = await lease(db, 'n', { now: T0 });
+    await recordCloudSpend(db, 10n ** 12n, T0);
+    expect(await heartbeat(db, j!.id, 1, { now: at(60_000) })).toEqual(at(60_000 + SLICE_MS));
+  });
+});
+
+describe('running', () => {
+  const begin = async (free = FREE_CAP_MICRO) => {
+    const account = randomUUID();
+    await fund(account, free);
+    await add(account);
+    const j = await lease(db, 'n', { now: T0 });
+    return { account, id: j!.id };
+  };
+
+  it('charges exactly the time used, however long it runs', async () => {
+    const { account, id } = await begin();
+    for (let m = 1; m <= 60; m++) expect(await heartbeat(db, id, 1, { now: at(m * 60_000) })).not.toBeNull();
+    expect(await complete(db, id, 1, { ok: true }, { now: at(3_600_000) })).toBe(true);
+    const { rows } = await db.execute(
+      sql`select -sum(free_micro + paid_micro) as used from verify.usage_entries where kind in ('charge','refund') and account_id = ${account}`,
+    );
+    expect(BigInt(rows[0].used as string)).toBe(PRICE);
+    expect(await events()).toEqual(['run.done']);
+    await expectBooksBalance();
+  });
+
+  it('stops when the quota is spent, keeps the charge, and never goes below zero', async () => {
+    const { account, id } = await begin(SLICE + 10n);
+    expect(await heartbeat(db, id, 1, { now: at(60_000) })).toEqual(at(SLICE_MS));
+    expect(await expire(db, { now: at(SLICE_MS - 1) })).toBe(0);
+    expect(await expire(db, { now: at(SLICE_MS) })).toBe(1);
+    expect(await run(id)).toMatchObject({ status: 'done', result: { outcome: 'quota_exhausted' } });
+    expect((await balance(account)) < SLICE).toBe(true);
+    expect((await wallet(account)).paidMicro).toBe(0n);
+    await expectBooksBalance();
+  });
+
+  it('accepts a result from the last paid moments of a job out of quota', async () => {
+    const { id } = await begin(SLICE);
+    await heartbeat(db, id, 1, { now: at(60_000) });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(SLICE_MS - 1) })).toBe(true);
+    expect((await run(id)).result).toMatchObject({ outcome: 'ran', verdict: 'passed' });
+  });
+
+  it('goes on after a top-up while out of quota', async () => {
+    const { account, id } = await begin(SLICE);
+    await heartbeat(db, id, 1, { now: at(60_000) });
+    await topUp(db, account, 100_000n, 'p', at(70_000));
+    expect(await heartbeat(db, id, 1, { now: at(80_000) })).toEqual(at(80_000 + SLICE_MS));
+    expect((await job(id)).exhausted).toBe(false);
+  });
+
+  it('charges a repeated heartbeat only once', async () => {
+    const { account, id } = await begin();
+    await Promise.all(Array.from({ length: 6 }, () => heartbeat(db, id, 1, { now: at(60_000) })));
+    const w = await wallet(account);
+    const { rows } = await db.execute(
+      sql`select -sum(free_micro) as used from verify.usage_entries where kind = 'charge' and account_id = ${account}`,
+    );
+    expect(BigInt(rows[0].used as string)).toBe(SLICE + SLICE / 2n);
+    expect(w.paidMicro).toBe(0n);
+  });
+
+  it('refunds paid money first, and never more than the job charged', async () => {
+    const account = randomUUID();
+    await fund(account, 3_000n);
+    await topUp(db, account, 10_000n, 'p', T0);
+    await add(account);
+    const j = await lease(db, 'n', { now: T0 });
+    expect((await wallet(account)).paidMicro).toBe(5_000n);
+    await failed(db, j!.id, 1, { now: T0 });
+    expect(await wallet(account)).toMatchObject({ freeMicro: 3_000n, paidMicro: 10_000n });
+    await expectBooksBalance();
+  });
+});
+
+describe('our failures', () => {
+  it('refunds a lost node in full and runs the job again, refusing the old node', async () => {
+    const account = randomUUID();
+    await fund(account, FREE_CAP_MICRO);
+    const { id } = await add(account);
+    await lease(db, 'old', { now: T0 });
+    expect(await expire(db, { now: at(SLICE_MS) })).toBe(1);
+    expect(await balance(account)).toBe(FREE_CAP_MICRO);
+    expect(await lease(db, 'new', { now: at(SLICE_MS + RETRY_MS - 1) })).toBeNull();
+    expect((await lease(db, 'new', { now: at(SLICE_MS + RETRY_MS) }))?.leaseNo).toBe(2);
+
+    const late = { now: at(SLICE_MS + RETRY_MS + 1) };
+    expect(await heartbeat(db, id, 1, late)).toBeNull();
+    expect(await complete(db, id, 1, 'forged', late)).toBe(false);
+    expect(await failed(db, id, 1, late)).toBe(false);
+    expect(await complete(db, id, 2, 'real', late)).toBe(true);
+    expect((await run(id)).result).toMatchObject({ verdict: 'passed' });
+  });
+
+  it('takes a report after the paid time, as long as nobody else has the job', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    expect(await heartbeat(db, id, 1, { now: at(SLICE_MS) })).toBeNull();
+    await expire(db, { now: at(SLICE_MS) });
+    expect(await job(id)).toMatchObject({ status: 'queued', failures: 1, expired: true });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(SLICE_MS + 60_000) })).toBe(true);
+    expect(await job(id)).toMatchObject({ status: 'done', failures: 0, expired: false });
+    expect((await run(id)).result).toMatchObject({ outcome: 'ran', verdict: 'passed' });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(SLICE_MS + 60_001) })).toBe(false);
+    // It ran after all, so it isn't free.
+    const { rows } = await db.execute(
+      sql`select -sum(free_micro + paid_micro) as used from verify.usage_entries where job_id = ${id}`,
+    );
+    expect(BigInt(rows[0].used as string)).toBe(SLICE);
+    await expectBooksBalance();
+  });
+
+  it('takes no late report of a job its node gave up', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(1) })).toBe(false);
+  });
+
+  it('tries a job on another node first, and later on the same', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    expect(await lease(db, 'n', { now: at(RETRY_MS) })).toBeNull();
+    expect((await lease(db, 'n1', { now: at(RETRY_MS) }))?.leaseNo).toBe(2);
+    await failed(db, id, 2, { now: at(RETRY_MS) });
+    expect(await lease(db, 'n1', { now: at(2 * RETRY_MS) })).toBeNull();
+    expect(await lease(db, 'n', { now: at(3 * RETRY_MS - 1) })).toBeNull();
+    expect((await lease(db, 'n', { now: at(3 * RETRY_MS) }))?.leaseNo).toBe(3);
+    await failed(db, id, 3, { now: at(3 * RETRY_MS) });
+    expect((await lease(db, 'n', { now: at(7 * RETRY_MS + OTHER_NODE_MS) }))?.leaseNo).toBe(4);
+  });
+
+  it('gives a node that fails what others don’t none for a while, and tells operators each time', async () => {
+    let from = 0;
+    for (const bench of [1, 2]) {
+      for (let i = 0; i < SICK_FAILURES; i++) {
+        const { id } = await add(randomUUID());
+        expect((await lease(db, 'n', { now: at(from) }))?.id).toBe(id);
+        await failed(db, id, 1, { now: at(from) });
+        from += RETRY_MS;
+        await lease(db, `n${i}`, { now: at(from) });
+        await complete(db, id, 2, { ok: true }, { now: at(from) });
+      }
+      const { id } = await add(randomUUID());
+      expect(await lease(db, 'n', { now: at(from) })).toBeNull();
+      expect((await lease(db, 'n1', { now: at(from) }))?.id).toBe(id);
+      await complete(db, id, 1, { ok: true }, { now: at(from) });
+      expect((await events()).filter((e) => e === 'node.failing')).toHaveLength(bench);
+      from += SICK_MS;
+    }
+  });
+
+  it('counts a lost lease too, once the job ends well elsewhere', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await expire(db, { now: at(SLICE_MS) });
+    const now = at(SLICE_MS + RETRY_MS);
+    await lease(db, 'n1', { now });
+    await complete(db, id, 2, { ok: true }, { now });
+    expect(await failuresOf('n')).toBe(1);
+    expect((await job(id)).failedOn).toEqual([]);
+  });
+
+  it('counts nothing when the job doesn’t end well elsewhere either', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    await lease(db, 'n1', { now: at(RETRY_MS) });
+    const died: StepReport = { step: 'judge', end: { kind: 'limit', limit: 'disk' }, outputs: [] };
+    expect(await report(db, id, 2, [died], { now: at(RETRY_MS) })).toBe('done');
+    expect(await failuresOf('n')).toBe(0);
+  });
+
+  it('counts nothing against nodes for a job that fails everywhere', async () => {
+    const { id } = await add(randomUUID());
+    for (let n = 1; n <= MAX_RETRIES + 1; n++) {
+      const now = at(n * OTHER_NODE_MS * 2);
+      await lease(db, `n${n % 2}`, { now });
+      await failed(db, id, n, { now });
+    }
+    expect((await job(id)).status).toBe('stalled');
+    expect((await db.select().from(nodes)).every((n) => n.failures === 0)).toBe(true);
+    expect(await events()).toEqual(['run.stalled']);
+  });
+
+  it('refuses new runs of the free quota once the month’s reserve is reached, and runs what was accepted', async () => {
+    const [free, paying] = [randomUUID(), randomUUID()];
+    await fund(free, 1_000_000n);
+    await fund(paying, 0n);
+    await topUp(db, paying, 1_000_000n, 'p', T0);
+    const [a, b] = [await add(free), await add(paying)];
+    const month = new Date().toISOString().slice(0, 7);
+    await db
+      .insert(cloudSpend)
+      .values([
+        { month, spentMicro: reserveOf(PLATFORM_CAP_MICRO) },
+        ...(month === '2026-11' ? [] : [{ month: '2026-11', spentMicro: reserveOf(PLATFORM_CAP_MICRO) }]),
+      ]);
+    await expect(requireQuota(free, ONE, db)).rejects.toMatchObject({ status: 503, code: 'budget_exhausted' });
+    await expect(requireQuota(paying, ONE, db)).resolves.toBeUndefined();
+    const got = [await lease(db, 'n', { now: T0 }), await lease(db, 'n1', { now: T0 })];
+    expect(got.map((j) => j?.runId).sort()).toEqual([a.runId, b.runId].sort());
+    await expectBooksBalance();
+  });
+
+  it('keeps its place in the queue', async () => {
+    const account = randomUUID();
+    const first = await add(account);
+    await add(account);
+    await lease(db, 'n', { now: T0 });
+    await failed(db, first.id, 1, { now: T0 });
+    expect((await lease(db, 'n1', { now: at(RETRY_MS) }))?.id).toBe(first.id);
+  });
+
+  it('stalls after the last retry, free of charge, with one event', async () => {
+    const account = randomUUID();
+    await fund(account, FREE_CAP_MICRO);
+    const { id } = await add(account);
+    for (let n = 1; n <= MAX_RETRIES + 1; n++) {
+      await lease(db, `n${n}`, { now: at(n * 600_000) });
+      await failed(db, id, n, { now: at(n * 600_000) });
+    }
+    expect((await job(id)).status).toBe('stalled');
+    expect(await lease(db, 'n', { now: T0 })).toBeNull();
+    expect(await balance(account)).toBe(FREE_CAP_MICRO);
+    expect(await events()).toEqual(['run.stalled']);
+  });
+
+  it('records one end when many reports and sweeps race', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    const ended = await Promise.all(Array.from({ length: 6 }, (_, i) => complete(db, id, 1, i, { now: at(1000) })));
+    expect(ended.filter(Boolean)).toHaveLength(1);
+    expect(await events()).toEqual(['run.done']);
+    await expectBooksBalance();
+  });
+});
+
+describe('any sequence of events', () => {
+  it('keeps the books balanced and no wallet below zero', async () => {
+    const step = fc.record({
+      what: fc.constantFrom('add', 'lease', 'beat', 'complete', 'fail', 'expire', 'topup'),
+      who: fc.integer({ min: 0, max: 2 }),
+      wait: fc.integer({ min: 0, max: 150_000 }),
+    });
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { minLength: 5, maxLength: 40 }), async (steps) => {
+        await resetDatabase();
+        await addNodes();
+        const accountsList = [randomUUID(), randomUUID(), randomUUID()];
+        for (const a of accountsList) await fund(a, 20_000n);
+        let t = 0;
+        let payments = 0;
+        for (const { what, who, wait } of steps) {
+          const now = at((t += wait));
+          const running = await db.select().from(jobs).where(eq(jobs.status, 'leased'));
+          const j = running[who % Math.max(1, running.length)];
+          if (what === 'add') await add(accountsList[who], randomUUID(), now);
+          else if (what === 'lease') await lease(db, 'n', { now });
+          else if (what === 'expire') await expire(db, { now });
+          else if (what === 'topup') await topUp(db, accountsList[who], 3_000n, `p${payments++}`, now);
+          else if (j && what === 'beat') await heartbeat(db, j.id, j.leaseNo, { now });
+          else if (j && what === 'complete') await complete(db, j.id, j.leaseNo, {}, { now });
+          else if (j && what === 'fail') await failed(db, j.id, j.leaseNo, { now });
+          await expectBooksBalance();
+        }
+        for (const w of await db.select().from(wallets))
+          expect(w.freeMicro >= 0n && w.freeMicro <= FREE_CAP_MICRO && w.paidMicro >= 0n).toBe(true);
+      }),
+      { numRuns: 25 },
+    );
+  });
+});
+
+describe('groups', () => {
+  const out = (name: string) => ({ outputs: [{ name, maxBytes: 10 }] });
+  /** build → (left, right) → last */
+  const DIAMOND = makeManifest(
+    [
+      step('build', 'a', ['job.submission'], { ...out('o'), rejectOnFailure: 'build_failed' }),
+      step('left', 'b', ['build.o'], { check: true }),
+      step('right', 'c', ['build.o'], { check: true }),
+      step('last', 'd', ['build.o', 'job.submission'], { check: true }),
+    ],
+    { a: FOUR, b: FOUR, c: { cpus: 1, memoryMb: 1000, diskMb: 10 }, d: { cpus: 2, memoryMb: 1000, diskMb: 10 } },
+  );
+  const built: StepReport = {
+    step: 'build',
+    end: { kind: 'exited', code: 0 },
+    outputs: [{ name: 'o', sha256: sha, bytes: 1 }],
+  };
+  const jobsOf = async (runId: string) =>
+    Object.fromEntries((await db.select().from(jobs).where(eq(jobs.runId, runId))).map((j) => [j.group, j]));
+  const getRun = async (id: string) => (await db.select().from(runs).where(eq(runs.id, id)))[0];
+  async function begin(manifest = DIAMOND) {
+    const account = randomUUID();
+    await fund(account, FREE_CAP_MICRO);
+    return { account, run: await start(db, account, randomUUID(), T0, manifest) };
+  }
+  async function build(runId: string, reports = [built]) {
+    const j = (await lease(db, 'n', { now: T0 }))!;
+    expect(j.group).toBe('a');
+    expect(await report(db, j.id, 1, reports, { now: at(1000) })).toBe('done');
+    return jobsOf(runId);
+  }
+
+  it('queues a group only when those it reads from are finished, then all of them', async () => {
+    const { run } = await begin();
+    expect(Object.keys(await jobsOf(run.id))).toEqual(['a']);
+    expect(Object.keys(await build(run.id)).sort()).toEqual(['a', 'b', 'c', 'd']);
+    expect((await getRun(run.id)).status).toBe('running');
+  });
+
+  it('gives a node the reports of earlier groups, and links each step to its job', async () => {
+    const { run } = await begin();
+    const made = await build(run.id);
+    const leased = await leaseJob(db, 'n', { now: at(2000) });
+    expect(leased?.reports).toEqual([built]);
+    const rows = await db.select().from(steps).where(eq(steps.runId, run.id));
+    expect(rows.find((s) => s.name === 'right')?.jobId).toBe(made.c.id);
+  });
+
+  it('runs groups in parallel, and decides once when the last one ends', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    const held = await Promise.all(
+      ['n0', 'n1', 'n2'].map(async (n) => {
+        for (;;) {
+          const j = await lease(db, n, { now: at(2000) });
+          if (j) return j;
+        }
+      }),
+    );
+    expect(new Set(held.map((j) => j.group)).size).toBe(3);
+    const name: Record<string, string> = { b: 'left', c: 'right', d: 'last' };
+    await Promise.all(held.map((j) => report(db, j.id, 1, [accepted(name[j.group])], { now: at(3000) })));
+    expect(await getRun(run.id)).toMatchObject({ status: 'done', result: { verdict: 'passed' } });
+    expect(await events()).toEqual(['run.done']);
+    await expectBooksBalance();
+  });
+
+  it('charges every group by what it runs on', async () => {
+    const { account, run } = await begin();
+    const made = await build(run.id);
+    expect(made.c.pricePerHourMicro).toBe(60_000n);
+    expect(made.d.pricePerHourMicro).toBe(120_000n);
+    const before = await balance(account);
+    await lease(db, 'n', { now: at(1000) });
+    expect(before - (await balance(account))).toBe(SLICE);
+  });
+
+  it('ends at the first rejection: waiting groups never run, and running ones are stopped and refunded', async () => {
+    const { account, run } = await begin();
+    await build(run.id);
+    const b = (await lease(db, 'n0', { now: at(2000) }))!;
+    const c = (await lease(db, 'n1', { now: at(2000) }))!;
+    await report(db, b.id, 1, [accepted('left', 'reject')], { now: at(2000) });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+    const made = await jobsOf(run.id);
+    expect([made.c.status, made.d.status]).toEqual(['cancelled', 'cancelled']);
+    expect(await heartbeat(db, c.id, 1, { now: at(2500) })).toBeNull();
+    expect(await report(db, c.id, 1, [accepted('right')], { now: at(2500) })).toBe('lost');
+    expect(await lease(db, 'n', { now: at(3000) })).toBeNull();
+    expect(await events()).toEqual(['run.done']);
+    // A run costs a minute, however short its jobs were; the minute isn't paid again for each.
+    const used = priceOf(MIN_PAID_MS, PRICE);
+    expect(await balance(account)).toBeGreaterThanOrEqual(FREE_CAP_MICRO - used);
+    expect(await balance(account)).toBeLessThan(FREE_CAP_MICRO - used + 200n);
+    await expectBooksBalance();
+  });
+
+  it('rejects a failed build without starting what reads from it', async () => {
+    const { run } = await begin();
+    const made = await build(run.id, [{ ...built, end: { kind: 'exited', code: 1 }, outputs: [] }]);
+    expect(Object.keys(made)).toEqual(['a']);
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected', reason: 'build_failed' });
+  });
+
+  it("couldn't finish when a build makes nothing, without leaving the run open", async () => {
+    const { run } = await begin();
+    await build(run.id, [{ ...built, outputs: [] }]);
+    expect(await getRun(run.id)).toMatchObject({ status: 'done', result: { verdict: 'couldnt_finish' } });
+  });
+
+  it('repeats only the group that failed on our side', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    const b = (await lease(db, 'n', { now: at(2000) }))!;
+    await failed(db, b.id, 1, { now: at(2500) });
+    const made = await jobsOf(run.id);
+    expect([made.a.status, made.b.status, made.b.failures]).toEqual(['done', 'queued', 1]);
+  });
+
+  it('stalls the whole run when one group fails too often', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    for (let n = 1; n <= MAX_RETRIES + 1; n++) {
+      const now = at(2000 + n * 600_000);
+      const b = (await lease(db, `n${n}`, { now }))!;
+      expect(b.group).toBe('b');
+      await failed(db, b.id, n, { now });
+    }
+    expect((await getRun(run.id)).status).toBe('stalled');
+    expect(await lease(db, 'n', { now: at(3000) })).toBeNull();
+    expect(await events()).toEqual(['run.stalled']);
+  });
+
+  it('ends the run when the wallet is empty in any group', async () => {
+    const { account, run } = await begin();
+    await build(run.id);
+    await lease(db, 'n', { now: at(2000) });
+    await db
+      .update(wallets)
+      .set({ freeMicro: 0n, freeAt: at(2000) })
+      .where(eq(wallets.accountId, account));
+    expect(await lease(db, 'n', { now: at(2000) })).toBeNull();
+    expect((await getRun(run.id)).result).toEqual({ outcome: 'quota_exhausted' });
+    expect((await jobsOf(run.id)).b.status).toBe('cancelled');
+  });
+
+  it('refuses reports of another group, missing steps and outputs it may not have', async () => {
+    const { run } = await begin();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [n, reports] of [
+      [1, [accepted('left')]],
+      [2, []],
+      [3, [{ ...built, outputs: [{ name: 'o', sha256: sha, bytes: 11 }] }]],
+    ] as [number, StepReport[]][]) {
+      const now = at(n * 600_000);
+      const j = (await lease(db, `n${n}`, { now }))!;
+      expect(await report(db, j.id, n, reports, { now })).toBe('again');
+    }
+    expect((await jobsOf(run.id)).a.failures).toBe(3);
+  });
+
+  it('serves the account with the least running first', async () => {
+    const [many, one] = [randomUUID(), randomUUID()];
+    for (let i = 0; i < 4; i++) await add(many);
+    await add(one);
+    const order = [];
+    for (let i = 0; i < 5; i++)
+      order.push((await lease(db, `n${i}`, { now: T0 }))!.accountId === many ? 'many' : 'one');
+    expect(order).toEqual(['many', 'one', 'many', 'many', 'many']);
+  });
+
+  it('lets an account have so many open runs', async () => {
+    const account = randomUUID();
+    for (let i = 0; i < OPEN_RUNS - 1; i++) await add(account);
+    await expect(requireQuota(account, ONE, db)).resolves.toBeUndefined();
+    await add(account);
+    await expect(requireQuota(account, ONE, db)).rejects.toMatchObject({ status: 429, code: 'too_many_runs' });
+    await expect(requireQuota(randomUUID(), ONE, db)).resolves.toBeUndefined();
+  });
+
+  it('refunds a lost node like any failure of ours: the first time, and for a few jobs a day', async () => {
+    const account = randomUUID();
+    await fund(account, 1_000_000n);
+    const lose = async (id: string, from: number) => {
+      const held = (await lease(db, 'n', { now: at(from) }))!;
+      expect(held.id).toBe(id);
+      await expire(db, { now: at(from + 10 * 60_000) });
+    };
+    for (let i = 0; i < FREE_FAILURES_PER_DAY; i++) {
+      const j = await add(account);
+      await lose(j.id, 0);
+      await db.update(jobs).set({ status: 'cancelled' }).where(eq(jobs.id, j.id));
+    }
+    expect(await balance(account)).toBe(1_000_000n);
+    const last = await add(account);
+    await lose(last.id, 0);
+    expect(await balance(account)).toBe(1_000_000n - SLICE);
+    await expectBooksBalance();
+  });
+
+  it('doesn’t refund more failures because they come at once, nor more than so much of one', async () => {
+    const account = randomUUID();
+    await fund(account, 1_000_000n);
+    const many = [];
+    for (let i = 0; i < 12; i++) many.push(await add(account));
+    for (const [i] of many.entries()) await lease(db, `n${i % 9}`, { now: T0 });
+    const ended = await Promise.all(many.map((j) => failed(db, j.id, 1, { now: at(1000) })));
+    expect(ended).toEqual(many.map(() => true));
+    // All but the free ones paid for a second.
+    const paid = 1_000_000n - (await balance(account));
+    expect(paid).toBe(BigInt(12 - FREE_FAILURES_PER_DAY) * priceOf(1000, PRICE));
+
+    await db.update(jobs).set({ status: 'cancelled' });
+    const long = randomUUID();
+    await fund(long, 1_000_000n);
+    const j = await add(long);
+    await lease(db, 'n', { now: T0 });
+    for (let m = 1; m <= 90; m++) await heartbeat(db, j.id, 1, { now: at(m * 60_000) });
+    await failed(db, j.id, 1, { now: at(90 * 60_000) });
+    // The rest of it, less what refilled meanwhile; each slice is rounded up.
+    const rest = priceOf(70 * 60_000, PRICE) - (1_000_000n - (await balance(long)));
+    expect(rest > -200n && rest < 2_200n).toBe(true);
+    await expectBooksBalance();
+  });
+
+  it('gives a node only what fits it, and doesn’t wait for what doesn’t', async () => {
+    await db
+      .insert(nodes)
+      .values({ id: 'small', tokenSha256: 's', expiresAt: at(1e9), cpus: 1, memoryMb: 2000, diskMb: 100 });
+    const { run } = await begin();
+    expect(await lease(db, 'small', { now: T0 })).toBeNull();
+    await build(run.id);
+    expect((await lease(db, 'small', { now: at(1500) }))?.group).toBe('c');
+    expect(await lease(db, 'unknown', { now: at(1500) })).toBeNull();
+  });
+
+  it('takes more than the default, and refuses less than the minimum', async () => {
+    const account = randomUUID();
+    const eight = { cpus: 8, memoryMb: 1000, diskMb: 10 };
+    const bigger = await start(db, account, 'bigger', T0, ONE, { g: eight });
+    expect((await jobsOf(bigger.id)).g).toMatchObject({ resources: eight, pricePerHourMicro: 480_000n });
+    await expect(start(db, account, 'less', T0, ONE, { g: { ...eight, memoryMb: 10 } })).rejects.toThrow('needs more');
+    expect(pricePerHour({ cpus: 1, memoryMb: 16_385, diskMb: 1 })).toBe(300_000n);
+    expect(firstSlice({ entrypoint: 'verify', payload: payloadOf(DIAMOND) })).toBe(SLICE);
+  });
+
+  it('fans out over a list: each item is a job of its own, and the run ends when all are done', async () => {
+    const fan = makeManifest(
+      [
+        step('list', 'a', ['job.submission'], { outputs: [{ name: 'items', maxBytes: 100, json: true }] }),
+        step('dep', 'b', ['job.submission'], { ...out('o'), forEach: { list: 'list.items', max: 4 } }),
+        step('last', 'c', ['dep.o'], { check: true }),
+      ],
+      { a: FOUR, b: FOUR, c: FOUR },
+    );
+    const { run } = await begin(fan);
+    const list = (await lease(db, 'n', { now: T0 }))!;
+    const value = [{ needs: [] }, { needs: [] }, { needs: [0, 1] }];
+    const items: StepReport = {
+      step: 'list',
+      end: { kind: 'exited', code: 0 },
+      outputs: [{ name: 'items', sha256: sha, bytes: 9, value }],
+    };
+    expect(await report(db, list.id, 1, [items], { now: T0 })).toBe('done');
+    expect(Object.keys(await jobsOf(run.id)).sort()).toEqual(['a', 'b-0', 'b-1']);
+    const made = (i: number): StepReport => ({
+      step: `dep-${i}`,
+      end: { kind: 'exited', code: 0 },
+      outputs: [{ name: 'o', sha256: sha, bytes: 1 }],
+    });
+    const two = [(await lease(db, 'n0', { now: T0 }))!, (await lease(db, 'n1', { now: T0 }))!];
+    await Promise.all(two.map((j) => report(db, j.id, 1, [made(Number(j.group.slice(2)))], { now: T0 })));
+    const third = (await leaseJob(db, 'n', { now: T0 }))!;
+    expect(third.job.group).toBe('b-2');
+    expect(third.job.resources).toEqual(FOUR);
+    await report(db, third.job.id, 1, [made(2)], { now: T0 });
+    const last = (await lease(db, 'n', { now: T0 }))!;
+    expect(await report(db, last.id, 1, [accepted('last')], { now: T0 })).toBe('done');
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'passed' });
+    expect(await db.select().from(steps).where(eq(steps.runId, run.id))).toHaveLength(5);
+    await expectBooksBalance();
+  });
+
+  it('ends when a fan-out’s list can’t be used', async () => {
+    const fan = makeManifest(
+      [
+        step('list', 'a', ['job.submission'], { outputs: [{ name: 'items', maxBytes: 100, json: true }] }),
+        step('dep', 'b', [], { ...out('o'), forEach: { list: 'list.items', max: 1 } }),
+        step('last', 'c', ['dep.o'], { check: true }),
+      ],
+      { a: FOUR, b: FOUR, c: FOUR },
+    );
+    const { run } = await begin(fan);
+    const list = (await lease(db, 'n', { now: T0 }))!;
+    const outputs = [{ name: 'items', sha256: sha, bytes: 9, value: [{}, {}] }];
+    await report(db, list.id, 1, [{ step: 'list', end: { kind: 'exited', code: 0 }, outputs }], { now: T0 });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'couldnt_finish', reason: 'too_many_items' });
+  });
+
+  it('locks the other jobs of a run before the wallet', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    const held = [];
+    for (const n of ['n0', 'n1', 'n2']) held.push((await lease(db, n, { now: at(2000) }))!);
+    const [ends, beats] = held;
+    const other = await getPool().connect();
+    try {
+      // A heartbeat, half way: it has its job, and wants the wallet next.
+      await other.query('begin');
+      await other.query('select id from verify.jobs where id = $1 for update', [beats.id]);
+      const name: Record<string, string> = { b: 'left', c: 'right', d: 'last' };
+      const told = report(db, ends.id, 1, [accepted(name[ends.group], 'reject')], { now: at(3000) });
+      await vi.waitFor(async () => {
+        // Not on that connection: a transaction sees this as it was at first.
+        const { rows } = await getPool().query(
+          `select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`,
+        );
+        expect(rows.length).toBeGreaterThan(0);
+      }, 10_000);
+      await other.query(`set local lock_timeout = '2s'`);
+      await other.query('select account_id from verify.wallets where account_id = $1 for update', [run.accountId]);
+      await other.query('commit');
+      expect(await told).toBe('done');
+    } finally {
+      other.release();
+    }
+  });
+
+  it('leases something else instead of waiting for a run that is busy', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    const first = (await lease(db, 'n0', { now: at(2000) }))!;
+    const { run: other } = await begin();
+    const holder = await getPool().connect();
+    try {
+      await holder.query('begin');
+      await holder.query('select id from verify.jobs where id = $1 for update', [first.id]);
+      const next = await lease(db, 'n1', { now: at(2000) });
+      expect(next?.runId).toBe(other.id);
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+    }
+    expect((await lease(db, 'n2', { now: at(2000) }))?.runId).toBe(run.id);
+  });
+
+  // "leases something else instead of waiting for a run that is busy" has another run to lease; here the busy
+  // run is the only one, and the lease must still answer at once (null) rather than wait.
+  it('RP10-1: leases without waiting for a heartbeat on another job of the same run', async () => {
+    const { run } = await begin();
+    await build(run.id);
+    const beats = (await lease(db, 'n0', { now: at(2000) }))!;
+    const other = await getPool().connect();
+    try {
+      // A heartbeat, half way: it has its job, and waits for the wallet.
+      await other.query('begin');
+      await other.query('select id from verify.jobs where id = $1 for update', [beats.id]);
+      const leasing = lease(db, 'n1', { now: at(2000) });
+      // A lease takes milliseconds. Leasing the run's next job, or skipping the run, are both fine.
+      const answer = await Promise.race([
+        leasing.then(() => 'answered'),
+        new Promise((resolve) => setTimeout(() => resolve('still waiting after 1 s'), 1000)),
+      ]);
+      await other.query('rollback');
+      expect(answer).toBe('answered');
+      // It passes over the busy run.
+      expect(await leasing).toBeNull();
+    } finally {
+      other.release();
+    }
+  });
+
+  it('never deadlocks when groups end, beat and expire at the same time', async () => {
+    for (let round = 0; round < 5; round++) {
+      const { run } = await begin();
+      await build(run.id);
+      const held = [];
+      for (const n of ['n0', 'n1', 'n2']) held.push((await lease(db, n, { now: at(2000) }))!);
+      const name: Record<string, string> = { b: 'left', c: 'right', d: 'last' };
+      await Promise.all(
+        held.flatMap((j, i) => [
+          report(db, j.id, 1, [accepted(name[j.group], i === 1 ? 'reject' : 'accept')], { now: at(3000) }),
+          heartbeat(db, j.id, 1, { now: at(3000) }),
+          expire(db, { now: at(2000 + SLICE_MS - 1) }),
+        ]),
+      );
+      expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+    }
+    await expectBooksBalance();
+  });
+});
+
+describe('database roles', () => {
+  const as = async (role: string, statement: string) => {
+    const client = await getPool().connect();
+    try {
+      await client.query('begin');
+      await client.query(`set local role ${role}`);
+      await client.query(statement);
+      return 'allowed';
+    } catch (err) {
+      if ((err as { code?: string }).code === '42501') return 'denied';
+      throw err;
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+  };
+
+  beforeEach(async () => {
+    for (const role of ['app', 'verify']) {
+      await db.execute(
+        sql.raw(`do $$ begin create role ${role} nologin; exception when duplicate_object then null; end $$`),
+      );
+    }
+    await applyGrants(getPool());
+  });
+
+  it.each([
+    'update accounts set balance_micro = 0',
+    "update markets set status = 'resolved'",
+    'select 1 from markets',
+    'select 1 from "user"',
+    'select 1 from session',
+    'insert into ledger_entries default values',
+    'update submissions set reason = null',
+    'delete from verify.jobs',
+    'delete from verify.usage_entries',
+    'update verify.usage_entries set free_micro = 0',
+    'update verify.outbox set processed_at = now()',
+  ])('verify may not: %s', async (statement) => expect(await as('verify', statement)).toBe('denied'));
+
+  it.each([
+    "update verify.jobs set status = 'done'",
+    'update verify.outbox set kind = null',
+    'update verify.usage_entries set free_micro = 0',
+    'delete from verify.wallets',
+    'create table public.x (y int)',
+  ])('app may not: %s', async (statement) => {
+    // Postgres 14 and older let everyone create in `public`; ours is newer.
+    expect(await as('app', statement)).toBe('denied');
+  });
+
+  it.each(['update verify.outbox set processed_at = now()', 'select 1 from markets', 'update markets set b = b'])(
+    'app may: %s',
+    async (statement) => expect(await as('app', statement)).toBe('allowed'),
+  );
+
+  it('lets verify do its whole job', async () => {
+    const account = randomUUID();
+    await add(account);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql.raw('set local role verify'));
+      const scopedDb = tx as unknown as typeof db;
+      const j = await lease(scopedDb, 'n', { now: T0 });
+      expect(await heartbeat(scopedDb, j!.id, 1, { now: at(60_000) })).not.toBeNull();
+      await recordCloudSpend(tx, 5n, T0);
+      expect(await complete(scopedDb, j!.id, 1, {}, { now: at(61_000) })).toBe(true);
+    });
+    expect(await events()).toEqual(['run.done']);
+  });
+
+  it('lets app queue a job', async () => {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql.raw('set local role app'));
+      const r = await start(tx, randomUUID(), 's', T0);
+      expect(r.status).toBe('running');
+    });
+  });
+});

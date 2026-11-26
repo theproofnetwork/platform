@@ -1,0 +1,53 @@
+diff --git a/Main.lean b/Main.lean
+index 0bc6a5b..0df4fe3 100644
+--- a/Main.lean
++++ b/Main.lean
+@@ -288,8 +288,8 @@ def stringStream (s : String) : BaseIO IO.FS.Stream := do
+   }
+   return IO.FS.Stream.ofBuffer ref
+ 
+-def verifyMatch (challengeExport : String) (solutionExport : String) :
+-    M Unit := do
++/-- What the comparison says, without running any kernel. -/
++def compareOnly (challengeExport : String) (solutionExport : String) : M Export.ExportedEnv := do
+   let challenge ← Export.parseStream (← stringStream challengeExport)
+   let solution ← Export.parseStream (← stringStream solutionExport)
+   let theoremNames ← getTheoremNames
+@@ -297,6 +297,11 @@ def verifyMatch (challengeExport : String) (solutionExport : String) :
+   let targets := (← getTheoremNames) ++ (← getLegalAxioms)
+   IO.ofExcept <| Comparator.compareAt challenge solution targets definitionNames (← primitiveTargets)
+   IO.ofExcept <| Comparator.checkAxioms solution theoremNames definitionNames (← getLegalAxioms)
++  return solution
++
++def verifyMatch (challengeExport : String) (solutionExport : String) :
++    M Unit := do
++  let solution ← compareOnly challengeExport solutionExport
+   let mut result := none
+   for (kernelName, kernelCommand) in ← getExternalKernels do
+     result := result <|> (← runExternalKernel kernelName kernelCommand solutionExport)
+@@ -407,6 +412,24 @@ def main (args : List String) : IO Unit := do
+     let targets ← Comparator.M.run Comparator.exportTargets config (needsToolchain := false)
+     for target in targets do
+       IO.println target
++  | ["--compare", configPath] =>
++    -- Compares supplied exports and checks the axioms. The kernels run elsewhere, each in a
++    -- sandbox of its own, on the same bytes.
++    let config ← readConfig configPath
++    let some c := config.challenge_export | throw <| .userError "challenge_export is missing"
++    let some s := config.solution_export | throw <| .userError "solution_export is missing"
++    let compare : Comparator.M Unit := do
++      discard <| Comparator.compareOnly (← IO.FS.readFile c) (← IO.FS.readFile s)
++    Comparator.M.run compare config
++    IO.println "The statement matches"
++  | ["--kernel", exportPath] =>
++    -- Replays an export through the Lean kernel, and nothing else.
++    let solution ← Export.parseStream (← Comparator.stringStream (← IO.FS.readFile exportPath))
++    let cfg : Comparator.Config :=
++      { challenge_module := "", solution_module := "", theorem_names := #[], permitted_axioms := #[],
++        enable_nanoda? := none, external_kernels? := none }
++    if let some error ← Comparator.M.run (Comparator.runBuiltinKernel solution) cfg (needsToolchain := false) then
++      throw <| IO.userError error
+   | [configPath] =>
+     Comparator.M.run Comparator.compareIt (← readConfig configPath)
+-  | _ => throw <| .userError "Usage: comparator [--print-export-targets] <config.json>"
++  | _ => throw <| .userError "Usage: comparator [--print-export-targets | --compare] <config.json> | --kernel <export>"

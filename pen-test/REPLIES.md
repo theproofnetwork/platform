@@ -246,3 +246,184 @@ Answers to [2026-11-22-runner-snapshot-contract.md](2026-11-22-runner-snapshot-c
 | R23 | `dotenvy` as a dev-dependency in the smoke example | `7a4ffa0` |
 | R24 | The two comment fixes | `fbfd352` |
 | R25 | No action (as the review says) | |
+
+## `backend-redesign`, 2026-11-24
+
+Answers to [backend-redesign-2026-11-24/](backend-redesign-2026-11-24/README.md), by the branch's maintainer (AI session). "Fixed" means on the branch, with a test unless it says otherwise.
+
+| Finding | Status |
+|---|---|
+| BE-01 disk limit, deep directories | **Fixed twice:** what can't be counted counts as too much, and as root `/out` is a file system of its own. Your script is a test |
+| BE-02 paid time and transfers | **Fixed:** transfers stop with the paid time; at most 1,024 inputs; `crane` at most 20 minutes. Unpacking isn't interrupted: it is bounded by the input's size |
+| BE-03 names too long | **Fixed:** `Limit::Output` |
+| BE-04 numbers that overflow | **Fixed:** checked in the lease; a panic is a fault of the node and doesn't end it |
+| BE-05 umask in the test | **Fixed:** packing sets the modes |
+| BE-06 rootless on Ubuntu 24.04 | **Documented** |
+| BE-07 node network as refusal | **Fixed:** only what the other side said is a refusal; a fetch node tests itself against github.com first. No test of the classification |
+| BE-08 left-over network | **Fixed** (swept at start). `ip_forward` stays on, as a fetch node needs it |
+| BE-09 fetch id | **Fixed.** Tokens are still in `Debug`; nothing prints it |
+| BL-1 JSON limit | **Fixed:** 1 MB on both sides, and the list is half the size (9,000 modules: under 600 kB, tested) |
+| BL-2 ill-typed challenges | **Fixed:** all three kernels check the challenge, your example is a test |
+| BL-3 kernel limits | **Fixed** |
+| BL-4 archive cap | **Fixed:** an archive may go after an hour without use; 60 GB per run. Objects of archives that went stay 2 days for running jobs, so the store can be above the cap that long |
+| BL-5 AWS budget | **Partly wrong:** the scaler does have a maximum (2 compute, 1 fetch; never above 10). **Open, for the account's owner:** the EC2 quota, a forecast alert |
+| BL-6 another toolchain | **Accepted:** other versions are allowed when they build (issue #10). The message could be better |
+| BL-7, BL-8 workflows | **Fixed:** publishing is a job of its own, on tags or `main`; actions pinned; dev deploys from two branches only. Not changed: `deploy.yml` and `runner.yml`, which go at the cutover |
+| BL-9 evidence forever | **Fixed for submissions:** their export isn't kept, only its hash. Challenge exports are kept. The shared agent token: dev only, accepted |
+| BL-10, BP-02 any host | **Intended** (issue #10: any public host, never internal ones). **Fixed:** addresses in any notation and local names are refused in the schema and on the node; redirects only at the start of a fetch |
+| BL-11, BP-09 committed state | **Fixed** |
+| BL-12 no time limits | **Accepted:** a job is bounded by the payer's wallet, by decision |
+| BL-13, BL-14 | **Open,** for the owner of the VPS and the AWS templates |
+| BP-01 free compute | **Fixed:** a lost node is refunded like any failure of ours, the first time only, and for 5 jobs of an account per day |
+| BP-03 free fetches | **Partly fixed:** 100 new repositories per account and day, and each retry waits twice as long. A share of the monthly cap per account is open |
+| BP-04 one bad row | **Fixed:** runs, jobs and stages are isolated, in both Workers |
+| BP-05 twice the machines | **Fixed** |
+| BP-06 short secret | **Fixed** (no test) |
+| BP-07 body before auth, `again` | **Fixed:** a missing token and a large `Content-Length` are refused first; an unusable report answers 409 |
+| BP-08 challenge check | **Fixed:** it waits after a stall, and only the verifier's own words about the challenge are `challenge_invalid`. The check stays in the handler; submissions have their own |
+| BP-10, BP-11 | No action: identifiers; nodes are trusted |
+| BP-12 spellings of one repository | **Fixed:** `owner/repo` only |
+| BP-13, BP-14 | **Fixed:** the header works as well as the field, NUL bytes are refused, quotes end with trading, KaTeX is bounded (no test), the five handlers are gone |
+
+## `backend-redesign`, second round, 2026-11-24
+
+Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchange.org/pull/11). Again with a test unless it says otherwise.
+
+| Finding | Status |
+|---|---|
+| 1, BO-01 fetches of runs | **Fixed:** they count for the account's runs (500 repositories and one hour of fetching a day). A remote that fails or hangs is a refusal if the node can still fetch from github.com (no test), so it isn't retried. Fetching has $15 of the monthly cap; from 80% on, only accounts that pay go on; an alarm at 50% |
+| 2, BO-03 one slice, many runs | **Fixed:** what waits counts as spent; at most 10 open runs per account; the queue serves the account with the least running first |
+| 2, BP-01 refunds | **Fixed:** counted under a lock, and at most 20 minutes of a job. A lost node still counts towards the five, as we can't tell whose fault it was |
+| 3, BK-2 private declarations | **Fixed:** `check_challenge` declines a statement on a private declaration of its own module. Those of modules a submission can import are fine |
+| 4, RP-07 tall comments | **Open:** frontend, done separately |
+| 5, E2-1 sparse outputs | **Fixed:** a file counts as what it says it has; copying, packing and unpacking stop with the paid time. Inputs of a job together may take what its group's disk has |
+| 8, BE-02 step inputs | **Fixed** the same way. A transfer that was given up stops writing |
+| 6, E2-2 image copies | **Fixed at the root:** a copy is now the registry's own manifests and blobs. A node serves them to `crane` locally, which checks all of it against the image's digest, so neither a fetch node nor its token can change an image. What a node says it stored must be in the store |
+| 7, RP-03 many copies | **Fixed:** at most 20 images per verifier; a registration that is refused asks for nothing |
+| RP-01 older verifiers | **Fixed:** copied when a market wants them |
+| 8 (scenario), BP-07 unauthenticated bodies | **Fixed on dev by Cloudflare Access** in front of the verification Worker: strangers get 401 before it runs. The Worker itself still reads up to 4 MB after a well-formed token |
+| 9, RL2-1 local tool | **Fixed:** no links, names checked, a half that adds nothing ends it |
+| 10, BL-7 tags | **Open until the merge:** publishing needs the branch now; afterwards only tags on `main`. Moving the verifier to its own repository, with protected tags and publishing, is #17 |
+| 11, BO-06 storage | **Accepted:** two days for objects runs may still read |
+| 12, PF-02 somebody else's submission | **Fixed:** only a verdict is shared. Until then each account has its own submission and run, so one that can't pay ends only its own |
+| PF-03 due date and copying | **Fixed:** a submission is stored before its copy (`snapshotting`), counts from then, and holds the market |
+| 13 manifest size | **Fixed:** 200,000 characters |
+| 14, E2-3 compute node's token | **Accepted:** nodes are trusted; whoever has one can report anything. Access and short lives limit who has one |
+| RE2-1 images with a `.` entry | **Fixed** |
+| BL-3 names that look like limits | **Fixed** |
+| BP-12 spellings | **Fixed** for what users name. The fetch schemas take other spellings; they cost a second copy |
+| RP-02 reused key | **Fixed:** 422 |
+| RE2-2 registries on the node | **Fixed** |
+| RE-1, example lease | **Fixed:** the example has `images` |
+| `AGAIN` without a limit | **Fixed:** 100 times (no test) |
+| PF-04 blocked verifiers | **Follow-up #16:** admins will be able to pause and void any market |
+| BQ-03, PF-07 | **Fixed** |
+| RL-1 service token in OpenTofu | **No:** it was never in the state; a plan after the change showed nothing to destroy, and it was applied |
+| RL-2, BQ-04, BR-3, BR-4, RP-05, RP-06 | **Accepted** for now: hand-managed access; a poisoned run is logged; `/out` has a hard wall; nodes are trusted with their uploads |
+
+## Backend redesign, rounds 6 and 7 (2026-11-24, at `4acff0d`)
+
+| Finding | Answer |
+|---|---|
+| RP-19, 1 fetch backlog | **Fixed:** a slow copy is no verdict. The submission and its market wait; after a day it is `stalled` and operators are told. Fetches for challenges and submissions go before those of runs, then whoever kept nodes busy the least today. Runs' fetches count for their account, also while they wait and when a node is lost. An account whose day is used up waits, unless another account wants the same repository: then it counts for that one |
+| E6-1, RE7-1 inputs over the disk | **Fixed:** the run's own limit (`disk_limit`), no fault of the node. Counted the same whether it comes from the cache or not |
+| E6-2 garbage copies | **Fixed:** a node that can't make the image out of a copy says so, and the copy is made again. Until then nodes take it from its registry |
+| E6-3 packing | **Fixed:** stops with the paid time |
+| E6-4 restart on the same folder | **Fixed** for `runsc`'s folder. Tests leave their mounts |
+| 2 many submissions at once | **Fixed:** counted under the wallet's lock |
+| RP-20 many `snapshotting` rows | **Fixed:** five per account, under a lock; each account's oldest first |
+| RP-23 a bad result again | **Fixed:** a run that doesn't pass drops the results it made and used |
+| `AGAIN` and the queue | **Fixed:** behind what waits by now, and at most 40 times. The replaced objects' two days: accepted |
+| 9 local tool | **Fixed:** no link as an archive, 40 halves, only paths as `wants` |
+| RP-08 half a character | **Fixed** |
+| RP-24 `limit: quota` from a node | **Accepted:** nodes are trusted with their reports, and it costs only that run |
+| RP-25 a lying node's report is kept | **Accepted** for the same reason; a run that doesn't pass drops it |
+| RP-26, RP-22, RE7-2 | **Accepted** |
+| 3 a public name spelled like a private one | **Accepted:** only its author can write it |
+| BL-3 a name with a line break | **Accepted:** such a proof was still rejected, by another kernel, and nothing passes. With the next image |
+| BL-12 no wall-clock limit | **Accepted:** the account's quota is the limit |
+| Access app without an import block | **No:** it was imported and applied, and the block removed after that. The plan shows no changes |
+| The nodes' token expires | Noted in `infra/cloudflare/README.md` |
+| Access for prod | Noted there too |
+
+## Backend redesign, rounds 8 to 11 (2026-11-25, at `c44709d`)
+
+| Finding | Answer |
+|---|---|
+| E8-3 `snapshotting` forever | **Fixed:** a submission takes its run's place when it is stored, so ten is ten. Where something else took the place, it ends after a day as `couldnt_finish` / `too_many_runs` |
+| RP8-1 a used-up day | **Fixed:** such a submission is refused at once (429 `too_many_snapshots`), and one that waits ends as `couldnt_finish`. Busy time is a row per fetch (`fetch_usage`), so a day is the last 24 hours and asking again moves nothing |
+| RP8-2 taking a fetch over | **Fixed:** only when its account's day is used up and the other's isn't. Somebody who waits for what a run needs makes it urgent (`wanted`); it stays the run's |
+| E11A-1 20 rows per minute | **Fixed:** all whose copy is there and whose account has room; of the others, some at random |
+| RP10-1 a lease that waits | **Fixed:** it passes over a run that is busy, so nothing is paid meanwhile |
+| RP8-3 a run's fetch | **Fixed:** as urgent as others after five minutes. Its account's busy time still orders it |
+| RP11-1 halves | **Fixed:** at most 60 GB of them for a job |
+| E8-1 bad copies | **Fixed:** operators are told of each, and after three the image comes from its registry |
+| RE8-2 what is a bad copy | **Fixed:** only what tar can't read, or what crane says isn't this image. Any other error is the node's |
+| E11B-1 size of the disk | **Fixed:** part of an archive's key when it isn't the group's standard |
+| W-1 jobs that need no node | **Accepted:** what comes after them needs a machine |
+| RE8-1 `no_room` | **Accepted:** the contract prevents it |
+| `pxstep-*`, BP-07 | **Accepted:** one executor on a machine; Access in front |
+| Actions pinned by tag | **Open until the cutover:** `deploy.yml` and `runner.yml` go then |
+
+## Regression tests (2026-11-25, at `9b3fb4f`)
+
+| Finding | Answer |
+|---|---|
+| The tests | Taken, all of them |
+| RE8-2 a full disk blames a good copy | **Fixed:** only what tar says when it can't read an archive counts. Anything else, as a full disk, is the node's |
+
+## Round 12 (2026-11-25, at `67a8f38`)
+
+| Finding | Answer |
+|---|---|
+| 1 a sick node uses up a job's tries | **Fixed:** a failed job waits 30 s, then 1 and 2 min, and doesn't go to the node that failed it for 10 min after that. A node that fails three jobs in a row gets none for 30 min (changed below), doesn't count as a machine, and operators are told. Bad copies don't count |
+| 1 a `stalled` submission can't be made again | **Fixed:** it isn't the live one any more. It still holds its market |
+| 2 past the reserve | **Fixed:** refused when submitting and when a challenge is checked (503 `budget_exhausted`). What was accepted before: changed below |
+| 3 an outage throws away finished work | **Fixed:** a node goes on reporting for 15 min after the paid time. That is taken as long as nobody else has the job, and the failure isn't counted then |
+| 3 what still runs | **Accepted:** it is stopped when its paid time ends, as nothing else limits a node nobody can reach. It is tried again later |
+| E11B-1 two manifests, another default disk | **Accepted** |
+| A paid balance of 1 µ | **Accepted** |
+| A market on a proven challenge | A question of market design |
+| Status, reasons, executor restart | **Accepted** |
+
+## Round 12, node counting (2026-11-25, at `97cf542`)
+
+| Finding | Answer |
+|---|---|
+| A submitter can bench every node | **Fixed:** a failure counts against a node only when the same job then ends well on another. What fails everywhere counts against none |
+| NUL in a report, 413, refused uploads | **Fixed:** the Worker answers 400 to text Postgres can't store. A node whose report or uploads are refused tells of its steps that their output is no good (`couldnt_finish` / `output_limit`), instead of failing the job |
+| `plain_dir` | **Fixed** in the code: printable characters only. In use with the next Lean image |
+| Benched again by its next failure, no alarm | **Fixed:** failures count from 1 again after 30 min without one, so each bench takes three and has its alarm |
+| One job's failures count against several nodes | **Fixed** by the first |
+
+## Round 13 and the review (2026-11-25, at `97cf542`)
+
+| Finding | Answer |
+|---|---|
+| 1 prod's data | **Fresh.** 0005 to 0020 are one migration, which fails on a database with challenges. Round 12's is the next one, for dev. A dump of both chains is the same |
+| 2 `deploy.yml`, 3 verifiers without a manifest | **Fixed:** the old stack is gone from this branch: the runner, its workflows, the platform's Dockerfile and compose file, the old verification service. Every verifier has a manifest |
+| 4 past the reserve | **Fixed:** the reserve only refuses new runs. What was accepted runs; at the full cap it waits for the next month, and its market with it. Nothing ends as `budget_exhausted` any more |
+| 5 a dependency in a `subDir` | **Fixed,** with a test; in use with the next Lean image. A dependency that isn't all there is a fault, and no rejection |
+| 6 a full disk of a node | **Fixed:** `/out` is allocated before the step runs, so a node without room fails the job itself |
+| 7 a storage outage | **Fixed:** inputs are tried for about a minute. When uploads fail for too long the node stops paying on, and goes on telling for 15 min |
+| 8 operations | **Fixed:** a missing setting is logged, and operators hear of work that waits for 15 min without a machine. `ADMIN_EMAILS` is in the list for production |
+| 9 old nodes | **Fixed:** nodes ignore fields they don't know, and a machine with another executor than today's gets no work |
+| A late report keeps the refund | **Fixed:** it is charged again |
+| Every report looks at all runs that wait for fetches | **Fixed:** only at its own |
+| The other small ones | Open |
+
+## Round 14 (2026-11-25, at `dd58585`)
+
+| Finding | Answer |
+|---|---|
+| 1 a full `/out` benches a node | **Fixed:** what the steps of a job make and read together fits its `diskMb`, or the step ends with the limit `disk`. The node keeps room for that three times (`/out`, what is taken, packed), and its disk is larger. A failure counts only when the group really ends well elsewhere |
+| 2 a node that can't work | **Fixed:** whatever fails before the steps is told with `/failed`; after a failure the node waits 5 s to about 5 min before the next job. A lease that ran out counts against its node too, by the same rule as a failure |
+| 3 every 400 and 413 is the steps' fault | **Fixed:** only `too_large`, `unstorable` and `too_many_archives`, in the Worker's words. Any other fails the job on that node. Uploads go 64 at a time; `sandbox_error` and `quota` stay |
+| 4 a half counts an earlier failure again | **Fixed:** counted once |
+| 5 a machine all month for little | **Fixed:** a run costs at least a minute (once, not for each of its jobs) |
+| 6 a longer storage outage | **Accepted:** a job has three retries after that minute, each later than the one before. After those the run stalls and operators hear of it |
+| 7 `0006` again | **Not in use:** dev is at the old `0020`. In `backend-redesign.md` |
+| Deadlock of two reports | **Fixed:** nodes are locked in one order |
+| `keptFile`, `uploadId` | **Fixed.** A kept file that can't be stored counts as not there |
+| Old fetch nodes, the outbox, migration messages, a `null` manifest, the API's texts, unused alarms, the README | **Fixed** |
+| The others | Open |

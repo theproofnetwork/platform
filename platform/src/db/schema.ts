@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm';
 import {
+  check,
   bigint,
   bigserial,
-  check,
   boolean,
   customType,
   doublePrecision,
@@ -18,7 +18,9 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { CurrentRun, RunResult } from '@/lib/runner';
+import type { Manifest } from '@/lib/contract';
+import type { Values } from '@/lib/contract/parameters';
+import type { RunResult } from '@/lib/runner';
 import { user } from './auth-schema';
 
 /**
@@ -106,9 +108,10 @@ const gitCommit = () => ({
 });
 
 /**
- * A challenge: a challenge locator (git commit, Lean module, theorem name)
- * plus a human title and description. The locator is what decides; the title
- * and description never do. Immutable once created, and unique by locator.
+ * A challenge: a question a verifier can judge answers to. What decides is the
+ * verifier, the values of the fields it declares (`lib/contract/parameters.ts`)
+ * and, if it wants one, a repository at a commit. The title and description
+ * never do. Immutable once created, and unique by what decides.
  */
 export const challenges = pgTable(
   'challenges',
@@ -118,17 +121,24 @@ export const challenges = pgTable(
     title: text('title').notNull(),
     /** Markdown with TeX math. Never decides anything. */
     description: text('description'),
-    ...gitCommit(),
+    /** Another verifier is another question, so a challenge is tied to one. */
+    verifierId: uuid('verifier_id')
+      .notNull()
+      .references((): AnyPgColumn => verifiers.id),
+    /** The values of the verifier's fields. */
+    params: jsonb('params').$type<Values>().notNull(),
+    /** Null for a verifier whose challenges have no repository. */
+    repoUrl: text('repo_url'),
+    commit: text('commit'),
+    sha256: text('sha256'),
     /**
      * The snapshot of the repository at the commit (`server/snapshots/`): `sha256` above is
      * its tree digest, this the sha256 of the bundle, its name in the snapshot store. Null
      * for challenges from before snapshots; those can't be run.
      */
     bundleSha256: text('bundle_sha256'),
-    module: text('module').notNull(),
-    theorem: text('theorem').notNull(),
     /**
-     * The module's Lean file at the commit, fetched from GitHub the first time
+     * The file it names at the commit, fetched from GitHub the first time
      * the market page shows it (`server/challenge-source.ts`). Display only,
      * never decides anything; null until fetched or when it can't be.
      */
@@ -137,16 +147,21 @@ export const challenges = pgTable(
     createdAt: createdAt(),
     /**
      * What the home page's search matches: the title, then the slug and the
-     * Lean names, then the description. Lean names are split on `.` and `_`, so
+     * values, then the description. values are split on `.` and `_`, so
      * `Nat.twin_prime` is found by "twin prime".
      */
     searchVector: tsvector('search_vector').generatedAlwaysAs(
-      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || coalesce(theorem, '') || ' ' || coalesce(module, ''), '-._', '   ')), 'B') || setweight(to_tsvector('english', coalesce(description, '')), 'C')`,
+      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || params::text, '-._":{}[]', '          ')), 'B') || setweight(to_tsvector('english', coalesce(description, '')), 'C')`,
     ),
   },
   (t) => [
     uniqueIndex('challenges_slug_key').on(t.slug),
-    uniqueIndex('challenges_locator_key').on(t.repoUrl, t.commit, t.module, t.theorem),
+    uniqueIndex('challenges_locator_key').on(
+      t.verifierId,
+      sql`coalesce(${t.repoUrl}, '')`,
+      sql`coalesce(${t.commit}, '')`,
+      sql`md5(${t.params}::text)`,
+    ),
     index('challenges_created_idx').on(t.createdAt, t.id),
     index('challenges_search_idx').using('gin', t.searchVector),
   ],
@@ -154,8 +169,7 @@ export const challenges = pgTable(
 
 /**
  * A verifier: a verifier locator (git commit, the folder in that repository,
- * and the container image built from it, pinned by digest). The runner runs the image (F-003). Registered by
- * admins only: the platform builds verifier images itself (F-004).
+ * and the container image built from it, pinned by digest), and the manifest that says how nodes run it.
  */
 export const verifiers = pgTable(
   'verifiers',
@@ -169,11 +183,16 @@ export const verifiers = pgTable(
     folder: text('folder').notNull(),
     /** `<name>@sha256:<digest>`, never a tag. */
     image: text('image').notNull(),
+    /** How a node runs it (`lib/contract`). */
+    manifest: jsonb('manifest').$type<Manifest>().notNull(),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
+    /** No new markets on it. Those there are go on: people bet on them. */
+    blockedReason: text('blocked_reason'),
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
+    check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
     uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),
   ],
 );
@@ -367,23 +386,21 @@ export const submissionStatus = pgEnum('submission_status', [
   'passed',
   'rejected',
   'couldnt_finish',
+  /** Its repository is being copied. It counts as submitted from the start. */
+  'snapshotting',
   /** Can't go on without operators (retries used up, the runner refused); they were alarmed. Not a verdict. */
   'stalled',
 ]);
 
 /**
- * A submission: a submission locator (git commit, Lean module) claimed to
- * prove a challenge under a verifier. It belongs to the (challenge, verifier)
- * pair, not to one market: a pass resolves YES every market on the pair whose
+ * A submission: a repository at a commit, with the values of the verifier's
+ * fields, claimed to solve a challenge. It belongs to the challenge (and its
+ * verifier), not to one market: a pass resolves YES every market on it whose
  * due date it was made by. Public from the start; the locator points at a
  * public repository anyway.
  *
- * Verification (F-005, `server/verification/`) sends `queued` rows to the
- * runner in order of `created_at`; `verifying` means a run is at the runner.
- * A first pass goes back to `queued` for its confirming second run, as does a
- * retry after `infrastructure_error`. `passed` and `rejected` are final and
- * reused for the same locators; after `couldnt_finish` the same locator may be
- * submitted again.
+ * `passed` and `rejected` are final and reused for the same locators; after
+ * `couldnt_finish` or `stalled` the same locator may be submitted again.
  */
 export const submissions = pgTable(
   'submissions',
@@ -401,7 +418,8 @@ export const submissions = pgTable(
     ...gitCommit(),
     /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
     bundleSha256: text('bundle_sha256'),
-    module: text('module').notNull(),
+    /** The values of the verifier's fields for a submission. */
+    params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),
     /** A stable reason code from the verifier or runner, such as `disallowed_axiom`. */
     reason: text('reason'),
@@ -412,15 +430,7 @@ export const submissions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
-    /** Runs sent to the runner so far: first, second and retries. Numbers the idempotency keys. */
-    attempts: integer('attempts').notNull().default(0),
-    /** `infrastructure_error`s so far; past 3 the submission stalls (F-005-AC4). */
-    infraFailures: integer('infra_failures').notNull().default(0),
-    /** The run at the runner, stored before it is sent, so a restart sends the same key (F-005-AC7). */
-    currentRun: jsonb('current_run').$type<CurrentRun>(),
-    /** The first run's result once it passed, waiting for the confirming second run (F-005-AC5). */
-    firstRun: jsonb('first_run').$type<RunResult>(),
-    /** Why it stalled: `retries_exhausted` or `runner_refused`. */
+    /** Why it stalled: `retries_exhausted`. */
     stalledReason: text('stalled_reason'),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }),
   },
@@ -430,10 +440,10 @@ export const submissions = pgTable(
       .on(t.createdAt, t.id)
       .where(sql`status in ('queued', 'verifying')`),
     index('submissions_account_id_idx').on(t.accountId),
-    // One live submission per locator and pair; a `couldnt_finish` one may be retried.
+    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. One without a verdict may be tried again.
     uniqueIndex('submissions_locator_key')
-      .on(t.challengeId, t.verifierId, t.repoUrl, t.commit, t.module)
-      .where(sql`status <> 'couldnt_finish'`),
+      .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
+      .where(sql`status not in ('couldnt_finish', 'stalled')`),
   ],
 );
 
@@ -524,22 +534,6 @@ export const verificationEvidence = pgTable('verification_evidence', {
   runs: jsonb('runs').$type<RunResult[]>().notNull(),
   decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }).notNull(),
 });
-
-/**
- * What runs cost per budget month (F-005-AC3), in cents: reserved plus spent.
- * One row per UTC month, changed only by single conditional updates, so the
- * limit holds across restarts and concurrent workers. Real money for machines,
- * not play money: no link to the ledger (AGENTS.md invariant 5).
- */
-export const verificationBudget = pgTable(
-  'verification_budget',
-  {
-    /** `YYYY-MM`, UTC. */
-    month: text('month').primaryKey(),
-    usedCents: bigint('used_cents', { mode: 'number' }).notNull().default(0),
-  },
-  (t) => [check('verification_budget_used_cents', sql`${t.usedCents} >= 0`)],
-);
 
 /** Per-credential token buckets for the API rate limit. Bookkeeping, no foreign keys. */
 export const rateLimitBuckets = pgTable('rate_limit_buckets', {

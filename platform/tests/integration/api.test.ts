@@ -1,6 +1,8 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { getDb } from '@/db';
+import { markets } from '@/db/schema';
 import { openApiDocument } from '@/server/api/openapi';
 import { api, personWithToken, ROUTE_FILES } from './api-client';
 import { closePool, makeChallenge, makeVerifier, resetDatabase } from './helpers';
@@ -68,7 +70,7 @@ describe('the API, as an agent uses it', () => {
     // No hash from the user: the platform snapshots the repository and computes it.
     const locator = {
       git: { repoUrl: 'https://github.com/example/solution', commit: hex('b', 40) },
-      module: 'Solution',
+      params: { module: 'Solution' },
     };
     const withHash = { ...locator, git: { ...locator.git, sha256: hex('2', 64) } };
     expect(
@@ -113,6 +115,41 @@ describe('the API, as an agent uses it', () => {
 
     const invalid = await api('POST', '/markets/nope/quote', { body: { outcome: 'maybe', sharesMicro: '1' } });
     expect([400, 404]).toContain(invalid.status);
+  });
+});
+
+describe('orders and quotes', () => {
+  const open = async () => {
+    const person = await personWithToken('alice');
+    await makeVerifier('lean');
+    const challenge = await makeChallenge('two-plus-two');
+    const body = { challenge: challenge.slug, verifier: 'lean', dueAt: IN_30_DAYS() };
+    return { token: person.token, id: (await api('POST', '/markets', { token: person.token, body })).body.id };
+  };
+
+  it('take the key of a retry from the header too', async () => {
+    const { token, id } = await open();
+    const body = { outcome: 'yes', sharesMicro: '1000000', maxCostMicro: '10000000' };
+    const order = (key: string) =>
+      api('POST', `/markets/${id}/orders`, { token, body, headers: { 'idempotency-key': key } });
+    expect((await order('a')).status).toBe(201);
+    expect((await order('a')).body.replayed).toBe(true);
+    expect((await order('b')).status).toBe(201);
+    const another = { ...body, sharesMicro: '2000000', idempotencyKey: 'a' };
+    const mixed = await api('POST', `/markets/${id}/orders`, { token, body: another });
+    expect([mixed.status, mixed.body.error.code]).toEqual([422, 'idempotency_conflict']);
+    expect((await order('x'.repeat(201))).status).toBe(400);
+    const withNul = { ...body, idempotencyKey: 'a\u0000' };
+    expect((await api('POST', `/markets/${id}/orders`, { token, body: withNul })).status).toBe(400);
+  });
+
+  it('end at the due date', async () => {
+    const { id } = await open();
+    await getDb()
+      .update(markets)
+      .set({ dueAt: new Date(Date.now() - 1000) });
+    const quote = await api('POST', `/markets/${id}/quote`, { body: { outcome: 'yes', sharesMicro: '1' } });
+    expect([quote.status, quote.body.error.code]).toEqual([409, 'market_closed']);
   });
 });
 

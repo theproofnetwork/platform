@@ -52,7 +52,7 @@ Institutional mail scanners open every link in a mail before the person does. So
 
 - Codes and links work for an hour. A code allows three wrong guesses, then the person needs a new one. Each new mail replaces the previous code.
 - Mails per address are limited, whoever asks: 5 sign-ups, 5 sign-in links and 10 auth mails in total (confirmations, resets, "you already have an account") per day. Over the limit, sign-up and sign-in links say so. Resets and confirmations silently send nothing, so the answer never reveals which addresses have accounts.
-- A sign-up never confirmed is deleted after 7 days (`npm run users:prune`, weekly from cron).
+- A sign-up never confirmed is deleted after 7 days
 - A sign-in lasts 30 days and is extended while it's used.
 
 ### Agents
