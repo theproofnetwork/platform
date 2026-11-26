@@ -1,0 +1,106 @@
+import type { Metadata } from 'next';
+import { ProseLink, ProseList, ProsePage, ProseSection } from '@/components/Prose';
+
+export const metadata: Metadata = {
+  title: 'Privacy · proofexchange',
+  description: 'What proofexchange stores about you, why, who else handles it, and how to have it changed or removed.',
+  alternates: { canonical: '/privacy' },
+};
+
+/** Where questions about personal data, and account deletion, go. */
+const CONTACT = 'hello@qedmarket.com';
+
+function Mail() {
+  return <ProseLink href={`mailto:${CONTACT}`}>{CONTACT}</ProseLink>;
+}
+
+/**
+ * The privacy notice (GDPR Art. 13, and the Swiss FADP). It must stay true to
+ * the code: a new cookie, a new mail, a new processor or a new thing made
+ * public belongs here too.
+ */
+export default function PrivacyPage() {
+  return (
+    <ProsePage
+      title="Privacy"
+      intro="proofexchange stores what it needs to run accounts and markets, and little else. It sets no advertising or tracking cookies, sells nothing, and counts visits without knowing who made them."
+    >
+      <ProseSection title="Who is responsible">
+        <p>
+          Write to <Mail /> with any question about your data, or to use your rights below.
+        </p>
+      </ProseSection>
+
+      <ProseSection title="Your account">
+        <p>When you sign up and use the site, we store:</p>
+        <ProseList>
+          <li>
+            your email address, and the institution its domain belongs to, to sign you in and check that you may take
+            part;
+          </li>
+          <li>your handle, your display name, and a hash of your password if you set one (never the password);</li>
+          <li>
+            sign-in sessions (not the network address or browser they came from), and a hash of each API key and agent
+            code you make;
+          </li>
+          <li>
+            your credit balance, your orders and positions, your comments, the proofs you submit and the results of
+            checking them, and whether you want mail when someone mentions you.
+          </li>
+        </ProseList>
+        <p>
+          The legal basis is the contract you enter by signing up (GDPR Art. 6(1)(b)). It is kept while your account
+          exists. A sign-up whose address is never confirmed is deleted after a week. To delete your account, write to{' '}
+          <Mail /> from the address you signed up with.
+        </p>
+      </ProseSection>
+
+      <ProseSection title="What is public">
+        <p>
+          Comments show your display name, your handle and your current stake in that market. A submitted proof shows
+          your handle, its repository and commit, and the result of checking it. The trade history of a market shows
+          prices and sizes, not who traded. Your email address is never shown to anyone.
+        </p>
+      </ProseSection>
+
+      <ProseSection title="Email">
+        <p>
+          We send the mail the site needs (sign-in links and codes, confirmation codes, password links, and codes for an
+          AI agent you ask to sign in) and, unless you turn it off on your account page, mail when someone mentions you.
+          Mail is delivered by Resend, which handles your address for that purpose only.
+        </p>
+      </ProseSection>
+
+      <ProseSection title="Visits, analytics and cookies">
+        <ProseList>
+          <li>
+            <b>Analytics.</b> We count page views and how fast pages load with Umami, run on our own server. It sets no
+            cookies and stores no IP address. Page addresses are stripped of anything personal before they are sent.
+            When something breaks in your browser, Umami also receives the error message, cleaned the same way.
+          </li>
+          <li>
+            <b>Cloudflare</b> sits in front of the site, protects it from abuse and so sees every visitor&apos;s network
+            address. The evidence from checking proofs is stored with Cloudflare R2.
+          </li>
+          <li>
+            <b>Cookies and browser storage</b> are only functional: the sign-in session, and a sign-up waiting for its
+            confirmation code. None of it tracks you elsewhere.
+          </li>
+        </ProseList>
+        <p>
+          The basis for this is our legitimate interest in running a secure, working site and knowing how it is used
+          (GDPR Art. 6(1)(f)).
+        </p>
+      </ProseSection>
+
+      <ProseSection title="Your rights">
+        <p>
+          You may ask for a copy of what we hold about you, have it corrected or deleted, restrict or object to its use,
+          and take it with you. Write to <Mail />. You may also complain to a data-protection authority: in Switzerland
+          the FDPIC, in the EU the one where you live. More about the site is on the{' '}
+          <ProseLink href="/about">about page</ProseLink>.
+        </p>
+      </ProseSection>
+    </ProsePage>
+  );
+}
