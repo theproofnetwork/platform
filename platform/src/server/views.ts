@@ -1009,6 +1009,66 @@ export async function accountPositions(accountId: string, database: Db = getDb()
   });
 }
 
+/** A holding as a "My positions" row shows it: the market, named by its label as comments do, the outcome and how many shares. */
+export interface HeldShares {
+  marketId: string;
+  marketSlug: string;
+  /** The market's shorthand among its problem's markets: "by 26 Nov 2027". */
+  market: string;
+  outcome: 'yes' | 'no';
+  sharesMicro: bigint;
+}
+
+/**
+ * What an account holds on each of `problemIds`, by problem, in the markets
+ * that `status` lets through (as the list's filter does): the next deadline
+ * first, as a grouped list picks its row's market (open, then past due, then
+ * resolved), and each market's outcomes in order; problems with nothing held
+ * are left out. For "My positions" on the home page, one row per problem
+ * (issues #48, LU-11).
+ */
+export async function heldShares(
+  accountId: string,
+  problemIds: string[],
+  status: MarketStatusFilter = 'all',
+  database: Db = getDb(),
+): Promise<Map<string, HeldShares[]>> {
+  const out = new Map<string, HeldShares[]>();
+  if (problemIds.length === 0) return out;
+  const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
+  const rows = await database
+    .select({
+      problemId: markets.problemId,
+      market: { id: markets.id, slug: markets.slug, kind: markets.kind, dueAt: markets.dueAt },
+      label: outcomes.label,
+      sharesMicro: positions.sharesMicro,
+    })
+    .from(positions)
+    .innerJoin(outcomes, eq(outcomes.id, positions.outcomeId))
+    .innerJoin(markets, eq(markets.id, outcomes.marketId))
+    .where(
+      and(
+        eq(positions.accountId, accountId),
+        inArray(markets.problemId, problemIds),
+        gt(positions.sharesMicro, 0n),
+        phaseWhere(status),
+      ),
+    )
+    .orderBy(tier, asc(markets.dueAt), asc(markets.id), asc(outcomes.ordinal));
+  for (const r of rows) {
+    const list = out.get(r.problemId) ?? [];
+    list.push({
+      marketId: r.market.id,
+      marketSlug: r.market.slug,
+      market: marketLabel(r.market.kind, r.market),
+      outcome: r.label as HeldShares['outcome'],
+      sharesMicro: r.sharesMicro,
+    });
+    out.set(r.problemId, list);
+  }
+  return out;
+}
+
 export async function accountOrders(accountId: string, q: { cursor?: string; limit: number }, database: Db = getDb()) {
   const rows = await database
     .select({

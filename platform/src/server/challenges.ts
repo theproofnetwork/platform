@@ -2,7 +2,7 @@ import type { Manifest } from '@/lib/contract';
 import { randomBytes } from 'node:crypto';
 import { and, count, eq, gt, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { isUniqueViolation } from '@/db/errors';
+import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { canonical, ChallengeLocator, type VerifierLocator } from '@/lib/locators';
 import { checkValues, parametersOf, valueOf } from '@/lib/contract/parameters';
@@ -37,7 +37,8 @@ export async function withFreeSlug<T>(
       return await insert(slug);
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
-      if ((err as { constraint?: string }).constraint?.endsWith('_locator_key')) throw err;
+      // The row's own key, not the slug: the caller handles a lost race.
+      if (pgConstraint(err)?.endsWith('_locator_key')) throw err;
       if (explicit) throw new ApiError(409, 'slug_taken', `the slug "${wanted}" is taken`);
     }
   }

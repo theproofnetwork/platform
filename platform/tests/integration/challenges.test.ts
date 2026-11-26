@@ -77,6 +77,17 @@ describe('a challenge', () => {
     expect(await db.select().from(challenges)).toHaveLength(5);
   });
 
+  // Issue #27: the loser of a race got 409 slug_taken instead of the challenge.
+  it('I27: created twice at once is one challenge, returned to both', async () => {
+    const one = await verifier('one', 'required');
+    for (let round = 0; round < 3; round += 1) {
+      const both = await Promise.all([create(one, { score: round }), create(one, { score: round })]);
+      expect(both[0].challenge.id).toBe(both[1].challenge.id);
+      expect(both.map((b) => b.created).sort()).toEqual([false, true]);
+    }
+    expect(await db.select().from(challenges)).toHaveLength(3);
+  });
+
   it('has the values its verifier wants, and a repository only if it wants one', async () => {
     const [required, none] = [await verifier('required', 'required'), await verifier('none', 'none')];
     for (const [id, params, repo] of [

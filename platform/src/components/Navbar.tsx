@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { headers } from 'next/headers';
-import { formatMicro } from '@/lib/money';
+import { balance } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
 import { Logo } from './Logo';
 import { Button } from './ui';
@@ -29,7 +29,8 @@ export async function Navbar() {
           {viewer ? (
             <Link href="/account" className="text-ink hover:underline" title="Your account">
               <span className="hidden sm:inline">@{viewer.account.handle} · </span>
-              <span className="font-mono text-sm">{formatMicro(viewer.account.balanceMicro, 0)} credits</span>
+              {/* To the cent, as on /account. */}
+              <span className="font-mono text-sm whitespace-nowrap">{balance(viewer.account.balanceMicro)}</span>
             </Link>
           ) : (
             <Button asChild variant="outline" size="sm" className="shrink-0 px-2.5 font-serif text-[15px]">

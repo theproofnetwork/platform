@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { agentKeyName, CODE_LENGTH, formatAgentCode, normalizeAgentCode } from '@/server/agent-codes';
 import { formatLinkId, networkKey, normalizeLinkCode, normalizeLinkId, sameNetwork } from '@/server/agent-links';
-import { agentPrompt } from '@/lib/agent-prompt';
+import { agentGuide, agentPrompt } from '@/lib/agent-prompt';
 
 describe('agent codes', () => {
   it('read a code however it is typed: dashes, spaces, case, and O, I, L for 0, 1, 1', () => {
@@ -75,13 +75,20 @@ describe('agent key names', () => {
     expect(agentKeyName('Claude Code')).toBe('Claude Code');
     expect(agentKeyName('  Claude\n\tCode \u202e ')).toBe('Claude Code');
     expect(agentKeyName('x'.repeat(40))).toBe('x'.repeat(32));
-    // Code points, not UTF-16 units: an emoji is not cut in half.
-    expect([...agentKeyName('🤖'.repeat(40))]).toHaveLength(32);
+    // I48: at most 32 UTF-16 units, as Better Auth counts, and an emoji is never cut in half.
+    expect(agentKeyName('🤖'.repeat(40))).toBe('🤖'.repeat(16));
+    expect(agentKeyName(`${'x'.repeat(31)}🤖`)).toBe('x'.repeat(31));
   });
 
   it('fall back to ai-agent when the agent says nothing', () => {
     expect(agentKeyName(undefined)).toBe('ai-agent');
     expect(agentKeyName('')).toBe('ai-agent');
     expect(agentKeyName(' \u200b ')).toBe('ai-agent');
+  });
+});
+
+describe('the agent guide', () => {
+  it('I48: tells agents to send every order with an idempotency key', () => {
+    expect(agentGuide('https://example.org')).toMatch(/every order .* new `idempotencyKey`/);
   });
 });

@@ -46,7 +46,7 @@ function op(
           403: `forbidden: the credential lacks the "${scope}" scope.`,
         }
       : { 401: 'unauthorized: a token was sent and it is invalid. (No token at all is fine.)' }),
-    429: 'rate_limited: this credential’s bucket is empty. See Retry-After.',
+    429: 'rate_limited: this account’s bucket is empty (its browser and all its tokens share one). See Retry-After.',
     ...errors,
   };
   for (const [status, description] of Object.entries(all)) {
@@ -79,7 +79,7 @@ export function buildRegistry(): OpenAPIRegistry {
     type: 'http',
     scheme: 'bearer',
     description:
-      'An API token, `px_live_…`, minted by a signed-in person at POST /me/tokens. Scopes: `read` (the me endpoints), `trade` (everything that writes or spends credits). Every request with a token counts against its rate-limit bucket.',
+      'An API token, `px_live_…`, minted by a signed-in person at POST /me/tokens. Scopes: `read` (the me endpoints), `trade` (everything that writes or spends money). Every request with a token counts against its rate-limit bucket.',
   });
 
   // -- meta -------------------------------------------------------------------
@@ -296,10 +296,14 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Quote a hypothetical trade',
       description:
-        'Prices the whole size, slippage included. Writes nothing. Advisory: an order is re-priced under the market lock, so pass the quoted cost as `maxCostMicro`.',
+        'Prices the whole size, slippage included. Writes nothing. Advisory: an order is re-priced under the market lock, so pass the quoted cost as `maxCostMicro`. With credentials, a sell of more shares than you hold is refused, as the order would be.',
       request: { params: idParam, ...body(S.TradeRequest) },
       ok: { status: 200, schema: S.Quote, description: 'The quote.' },
-      errors: { 404: 'not_found' },
+      errors: {
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
+        404: 'not_found',
+        409: 'market_not_open, market_closed or insufficient_shares.',
+      },
     }),
   );
   r.registerPath(
@@ -313,6 +317,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
         404: 'not_found',
         409: 'market_not_open, slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
@@ -320,6 +325,19 @@ export function buildRegistry(): OpenAPIRegistry {
   );
 
   // -- submissions ------------------------------------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/markets/{id}/submissions',
+      tags: ['submissions'],
+      summary: 'A market’s submissions',
+      description:
+        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them.',
+      request: { params: idParam, query: S.SubmissionListQuery },
+      ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
   r.registerPath(
     op({
       method: 'post',
@@ -635,7 +653,7 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Sign up',
       description:
         'Mails a confirmation link and a 6-digit code to an address at an approved institution (without a `+tag`). ' +
-        'Confirming makes the account, with its starting credits, and signs in. ' +
+        'Confirming makes the account, with its starting money, and signs in. ' +
         'The answer is the same whether or not the address has an account: one that has gets a sign-in link and code instead.',
       request: body(S.OnboardingRequest),
       ok: { status: 202, schema: S.SignUpStarted, description: 'The mail is on its way.' },
@@ -745,7 +763,7 @@ export function openApiDocument() {
       version: '1.0.0',
       description:
         'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
-        'Amounts are credits in integer micro-units (1 credit = 1,000,000) sent as decimal strings. ' +
+        'Amounts are in `\\$`, the play currency, as integer micro-units (`1 \\$` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API.',
     },

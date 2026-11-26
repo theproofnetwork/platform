@@ -15,7 +15,8 @@ export default defineConfig({
     assets: {
       htmlHandling: 'none',
       notFoundHandling: 'none',
-      runWorkerFirst: ['/*', '!/_next/static/*', '!/*/_next/static/*'],
+      // Browsers ask for /favicon.ico on every page: served as a file, it costs no Worker CPU (issue #48).
+      runWorkerFirst: ['/*', '!/_next/static/*', '!/*/_next/static/*', '!/favicon.ico'],
     },
     // Every minute: verdicts and due markets. Daily: unconfirmed sign-ups (`src/worker.ts`).
     triggers: [triggers.scheduled({ schedule: '* * * * *' }), triggers.scheduled({ schedule: '17 3 * * *' })],

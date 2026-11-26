@@ -52,4 +52,18 @@ describe('parseUnits', () => {
     const { parseUnits } = await import('@/lib/money');
     for (const bad of ['', '.', '-1', '1e3', '0.0000001', 'abc', '1.2.3']) expect(parseUnits(bad)).toBeNull();
   });
+
+  it('I48: reads a comma only as a thousands separator, and says what is wrong', async () => {
+    const { parseAmount, parseUnits } = await import('@/lib/money');
+    expect(parseUnits('1,000')).toBe(1_000_000_000n);
+    expect(parseUnits('12,500.5')).toBe(12_500_500_000n);
+    expect(parseUnits('1,000,000')).toBe(1_000_000_000_000n);
+    for (const comma of ['1,5', '1,50', '1.000,50', '1,0000', ',5', '10,00.5']) {
+      expect(parseUnits(comma)).toBeNull();
+      expect(parseAmount(comma)).toEqual({ problem: 'Use a dot for decimals, e.g. 1.5.' });
+    }
+    expect(parseAmount('')).toEqual({ problem: 'Enter an amount.' });
+    expect(parseAmount('abc')).toEqual({ problem: 'Enter a number, e.g. 25 or 2.5.' });
+    expect(parseAmount('0.0000001')).toEqual({ problem: 'At most 6 decimals.' });
+  });
 });

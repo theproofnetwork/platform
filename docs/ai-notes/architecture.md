@@ -32,6 +32,7 @@ Maintained by the AI. Record the tech stack and each significant technical choic
 | Validation and API description | Zod, one schema per boundary. OpenAPI 3.1 is generated from it, served at `/api/v1/openapi.json`, with docs at `/docs` (Scalar).                           |
 | Agents                         | `/llms.txt`, `/agent/start`, `/agent/updates`, idempotency keys, stable error codes                                                                        |
 | UI                             | Tailwind v4. A shared kit in `platform/src/components/ui/` built on Radix (`radix-ui`), so every control has the same look and correct keyboard, focus and screen-reader behaviour (2026-11-21). Exception (2026-11-23): `Dialog` and `ConfirmDialog` are the native `<dialog>` with `showModal()`, because Radix's dialog locks scrolling with `overflow: hidden` on `body`, which shifts the layout; the browser now gives the focus trap, Escape and focus return, and `overscroll-behavior` in `globals.css` keeps the page still. |
+| Icons                          | Lucide (`lucide-react`, ISC) from 2026-11-26: one simple, consistent stroke set, imported per icon so only those used are bundled. It replaced text glyphs (☆/★, which look different in every font) and hand-drawn SVGs. acceptodds draws its own inline SVGs (`components/icons.tsx`); a standard set saves drawing each new one. |
 | Live prices                    | SWR polling                                                                                                                                                |
 | Jobs and backups               | An `ops` sidecar: cron calls the app's job routes and runs a nightly `pg_dump`, kept 14 days                                                               |
 | Tests                          | Vitest + fast-check (property-based), plus integration tests against a real Postgres                                                                       |
@@ -446,3 +447,12 @@ Tags are a `text[]` column on `problems` with a GIN index, not a tags table: a t
 already joins, and `tags @> array[…]` filters by the index. A table would be needed if tags got descriptions,
 moderation, or renames; moving the array into one then is a plain migration. Only a problem's creator or an admin may
 set them, so the list of tags can't be flooded by anyone with an account.
+
+## Security headers in the web Worker (issue #40, 2026-11-26)
+
+`src/worker.ts` sets the Content-Security-Policy and the other security headers (`server/security-headers.ts`) on every
+response, because `next.config.ts`'s `headers()` never reached pages on Workers. Each request gets a fresh nonce; the
+Worker also puts the policy on the *request*, from which vinext reads the nonce for its own scripts, as Next does from
+middleware. No `'strict-dynamic'`: the analytics script is added from code, so its origin is listed instead. Styles
+allow `'unsafe-inline'` (React `style` attributes, KaTeX). `/docs` keeps its own policy and loads Scalar with an
+`integrity` hash. Tested against the Workers build (`npm run test:workers`), not `next dev`, which never runs the Worker.

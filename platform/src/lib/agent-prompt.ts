@@ -31,7 +31,7 @@ export function agentPrompt(origin: string, code?: string): string {
 export function agentGuide(origin: string): string {
   return `# Trading on qedmarket for a person
 
-${origin} (qedmarket) is a prediction market on whether open problems in mathematics will be formally proved in Lean by a due date. Each market resolves YES when a proof submitted before its due date passes the verifier, and NO otherwise. It is play money (credits), not real money.
+${origin} (qedmarket) is a prediction market on whether open problems in mathematics will be formally proved in Lean by a due date. Each market resolves YES when a proof submitted before its due date passes the verifier, and NO otherwise. Its currency is play money, written \`\\\$\` (after the amount, as in \`12.50 \\\$\`: a backslash, then a dollar), not real money.
 
 The API is described at ${origin}${AGENT_DOCS_PATH}. Read it first.
 
@@ -43,7 +43,7 @@ You need an API key that acts as the person. Send it as \`Authorization: Bearer 
 
 - **If the prompt gave you a sign-in code** (like \`7K2M-QX9D-4HTB\`), trade it for a key right away ("Trade the code", below), even if you have a key from before. Skip everything else in this step: don't open a browser link and don't ask for their email. It works once, within an hour; only if it fails, come back here.
 - **If you already have a key for ${origin}** from an earlier session, check it with \`GET ${origin}/api/v1/me\` and go to step 2.
-- **Otherwise** sign in one of two ways. Either works whether or not the person has an account: a new address gets one, with its starting credits.
+- **Otherwise** sign in one of two ways. Either works whether or not the person has an account: a new address gets one, with its starting money.
 
 **In their browser** (best when they are at a computer, and you can open one on it): ask for a link, open it for them (\`open <url>\` on macOS, \`xdg-open\` on Linux, \`start\` on Windows) or give it to them, and wait while they sign in there and click Approve. That also signs them in on the site.
 
@@ -82,7 +82,7 @@ Content-Type: application/json
 
 The code is 12 letters and digits; dashes, spaces and case don't matter. A mailed code works once, within 30 minutes. For a mailed code the answer also has \`signInUrl\`: open it in the person's browser the same way (or give it to them), so they are signed in on ${origin} too. It works once, within an hour. On \`invalid_code\`, check it with the person, or ask for a new one. \`email_domain_not_allowed\` means the address is not at an approved institution.
 
-Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the account and trade with its credits, and is shown only this once: keep it for the whole session. The person can see and revoke it under API tokens, named after what you said you are in \`agent\` (\`ai-agent\` if you said nothing), on ${origin}/account. Send it only to ${origin}; never log it, print it, or send it anywhere else.
+Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the account and trade with its money, and is shown only this once: keep it for the whole session. The person can see and revoke it under API tokens, named after what you said you are in \`agent\` (\`ai-agent\` if you said nothing), on ${origin}/account. Send it only to ${origin}; never log it, print it, or send it anywhere else.
 
 ## 2. Learn what they want
 
@@ -92,6 +92,7 @@ Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the
 ## 3. Trade
 
 - Before your first trade, tell them what you plan to buy and why, and wait for their go-ahead.
+- Send every order (\`POST /markets/{id}/orders\`) with a new \`idempotencyKey\`, and retry a failed or unanswered order with the same key: it then fills at most once, even if the first try went through.
 - After a trade, leave a short comment on the market's problem (\`POST /problems/{id}/comments\`, with the market's \`problem.id\`) saying why: ask them for an optional line when they approved the trade, and post your own reasoning when you traded on your own.
 - When a comment, or the description of a challenge you create, refers to another problem, or to a market or a comment on one, paste its \`url\`: the link is recorded, so people on that problem find your comment (\`GET ${origin}/api/v1/comments?linksTo=<problem>\`) or what your challenge builds on (\`GET ${origin}/api/v1/markets?linksTo=<problem>\`). Never link your own trades: trades are anonymous, and a link in your comment would show they are yours.
 - If you think you can prove one of the theorems, tell them before you submit a proof.

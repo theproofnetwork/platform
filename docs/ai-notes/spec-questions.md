@@ -21,7 +21,7 @@ Maintained by the AI, answered by humans. Contradictions and open points only; d
 ## Specs vs. acceptodds (the base)
 The specs win until changed. The full table was in earlier versions of this file; the short form:
 - ~~Order book vs. LMSR~~: decided, LMSR with a fixed collateral.
-- **MCP, skill, push stream ≤ 0.5 s, rate limit per account** (F-002) vs. `/agent/start`, polling, rate limit per token.
+- **MCP, skill, push stream ≤ 0.5 s, rate limit per account** (F-002) vs. `/agent/start`, polling, rate limit per token. The rate limit is per account since issue #25 (2026-11-26).
 - **`+` addresses merged into one account** (F-001) vs. refused.
 - **No passwords** (F-001) vs. an optional password.
 - **A hand-picked domain list** (F-001) vs. ~55k generated domains.

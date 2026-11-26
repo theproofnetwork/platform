@@ -1,14 +1,18 @@
 'use client';
 
 import { SignInLink } from '@/components/SignInLink';
-import { useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
 import type { MarketJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { Button, Fine, KeyValue, Note, Panel, SegmentedControl, Select } from '@/components/ui';
-import { day, payoutReturn, pct, qed, UNIT } from '@/lib/format';
-import { formatMicro, MICRO_PER_UNIT, parseUnits } from '@/lib/money';
+import { CURRENCY, day, money, payoutReturn, pct, withCurrency } from '@/lib/format';
+import { formatMicro, MICRO_PER_UNIT, parseAmount } from '@/lib/money';
+import { userPath } from '@/lib/paths';
+import { stakeInput, stakeProblem } from '@/lib/stake';
+import { submissionSummary, type SubmissionStatus } from '@/lib/submission-summary';
 
 /** The stake the box opens with, unless the balance is smaller (`defaultStake`). */
 const DEFAULT_STAKE_MICRO = 100n * MICRO_PER_UNIT;
@@ -94,21 +98,67 @@ function MarketOption({ market }: { market: MarketJson }) {
   );
 }
 
+interface SubmissionJson {
+  id: string;
+  status: SubmissionStatus;
+  sourceUrl: string | null;
+}
+
+/** The submissions that decide a market (`GET /markets/{id}/submissions`); `null` while loading or on failure. */
+function useSubmissions(marketId: string): SubmissionJson[] | null {
+  const [items, setItems] = useState<SubmissionJson[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/v1/markets/${marketId}/submissions?limit=200`, { credentials: 'omit' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((page: { items: SubmissionJson[] } | null) => live && setItems(page?.items ?? null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [marketId]);
+  return items;
+}
+
 /** Where a market that no longer trades stands. */
 function Verdict({ market }: { market: MarketJson }) {
+  const submissions = useSubmissions(market.id);
   if (market.status === 'resolved') {
+    const proof = market.solution && submissions?.find((s) => s.id === market.solution!.submissionId);
     return (
       <div>
         <b className={market.resolvedOutcome ? OUTCOME[market.resolvedOutcome].text : ''}>
           {market.resolvedOutcome?.toUpperCase()}
         </b>
         {market.resolvedAt && <span className="text-muted"> on {day(market.resolvedAt)}</span>}
-        {market.solution ? <>, proved by @{market.solution.handle}.</> : ', no passing submission by the due date.'}
+        {market.solution ? (
+          <>
+            , proved by{' '}
+            <Link href={userPath(market.solution.handle)} className="underline">
+              @{market.solution.handle}
+            </Link>
+            {/* The proof itself: its file at the submitted commit, else the submission's record (issue #48, LD-05). */}
+            {' ('}
+            <a href={proof?.sourceUrl ?? `/api/v1/submissions/${market.solution.submissionId}`} className="underline">
+              the proof
+            </a>
+            {', '}
+            <a href={`/api/v1/submissions/${market.solution.submissionId}/evidence`} className="underline">
+              evidence
+            </a>
+            ).
+          </>
+        ) : (
+          ', no passing submission by the due date.'
+        )}
       </div>
     );
   }
   return (
-    <div className="text-muted">Past its due date: trading has stopped, submissions are still being verified.</div>
+    <div className="text-muted">
+      Past its due date: trading has stopped.{' '}
+      {submissions ? submissionSummary(submissions.map((s) => s.status)) : 'Submissions are being verified.'}
+    </div>
   );
 }
 
@@ -139,7 +189,9 @@ function StakeForm({
   const outcome = market.outcomes[idx];
   const look = OUTCOME[outcome.label];
   const label = outcome.label.toUpperCase();
-  const budget = parseUnits(stake);
+  const parsed = parseAmount(stake);
+  const problem = disabled ? null : stakeProblem(stake);
+  const budget = problem === null && 'micro' in parsed ? parsed.micro : null;
   const { send, busy, note } = useOrder(market.id, onFilled);
   // The shares the stake buys on the board as last polled, rounded down. The
   // quote then prices them on the live board, and that quote bounds the order.
@@ -164,29 +216,29 @@ function StakeForm({
           selectedClassName: OUTCOME[o.label].selected,
         }))}
       />
-      {/* "stake 100 credits": the number is an input sized to what is typed, marked by a dashed underline. */}
+      {/* "stake 100 \$": the number is an input sized to what is typed, marked by a dashed underline. */}
       <div className="mx-auto my-4 w-fit">
         <label className="flex cursor-text items-baseline justify-center gap-2 text-2xl font-semibold text-muted">
           stake
-          <input
-            inputMode="decimal"
-            value={stake}
-            onChange={(e) => setStake(e.target.value)}
-            disabled={disabled}
-            placeholder="0"
-            aria-label={`stake in ${UNIT}`}
-            style={{ width: `${Math.max(stake.length, 1) + 1}ch` }}
-            className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-center font-mono text-4xl text-ink outline-none placeholder:text-faint hover:border-solid hover:border-ink focus:border-solid focus:border-ink disabled:border-dashed disabled:border-rule-strong disabled:opacity-50"
-          />
-          <span className="font-mono">{UNIT}</span>
+          {/* "100 \$" reads as one amount: the symbol follows the number. */}
+          <span className="flex items-baseline gap-2">
+            <input
+              inputMode="decimal"
+              value={stake}
+              onChange={(e) => setStake(stakeInput(e.target.value))}
+              disabled={disabled}
+              placeholder="0"
+              aria-label={`stake in ${CURRENCY}`}
+              // At least a little wider than one digit, so an empty field still shows its line.
+              style={{ width: `${Math.max(stake.length + 0.5, 1.75)}ch` }}
+              className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-center font-mono text-4xl text-ink outline-none placeholder:text-faint hover:border-solid hover:border-ink focus:border-solid focus:border-ink disabled:border-dashed disabled:border-rule-strong disabled:opacity-50"
+            />
+            <span className="font-mono text-4xl text-ink">{CURRENCY}</span>
+          </span>
         </label>
         {cashMicro !== null && (
           <div className={`mt-3 text-center text-sm font-bold ${short ? 'text-down' : 'text-faint'}`}>
-            out of{' '}
-            <span className="font-mono">
-              {qed(cashMicro)} {UNIT}
-            </span>{' '}
-            balance
+            out of <span className="font-mono">{money(cashMicro)}</span> balance
           </div>
         )}
       </div>
@@ -195,7 +247,7 @@ function StakeForm({
         <>
           <KeyValue label={`Payout if ${label}`}>
             <b>
-              {qed(BigInt(current.sharesMicro))} {UNIT}
+              {money(BigInt(current.sharesMicro))}
               {payoutRet && <span className="ml-1.5 font-normal text-muted">({payoutRet})</span>}
             </b>
           </KeyValue>
@@ -206,9 +258,11 @@ function StakeForm({
           </KeyValue>
         </>
       )}
+      {/* Said only once the viewer has typed: the stake they opened with is never wrong. */}
+      {problem !== null && typed !== null && <Note ok={false}>{problem}</Note>}
       {short && (
         <Note ok={false}>
-          Not enough credits: this costs {qed(cost!)} and you have {qed(cashMicro!)} {UNIT}.
+          Not enough money: this costs {money(cost!)} and you have {money(cashMicro!)}.
         </Note>
       )}
 
@@ -225,12 +279,22 @@ function StakeForm({
           {busy
             ? '…'
             : disabled
-              ? `Stake ${stake} ${UNIT} on ${label}`
-              : `Stake ${cost !== null ? qed(cost) : ''} ${UNIT} on ${label} @ ${market.label}`}
+              ? `Stake ${withCurrency(stake)} on ${label}`
+              : `Stake ${cost !== null ? money(cost) : CURRENCY} on ${label} @ ${market.label}`}
         </Button>
       )}
       {cost !== null && signedIn && <Fine as="div">Refused if the price moves against you before it fills.</Fine>}
-      {note && <Note ok={note.ok}>{note.text}</Note>}
+      {note && (
+        <Note ok={note.ok}>
+          {note.text}
+          {note.code === 'unauthorized' && (
+            <>
+              {' '}
+              <SignInLink className="underline">Sign in again</SignInLink>
+            </>
+          )}
+        </Note>
+      )}
     </>
   );
 }

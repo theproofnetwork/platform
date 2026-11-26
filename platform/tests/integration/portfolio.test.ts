@@ -71,3 +71,68 @@ describe('the portfolio, as /me/positions and /me/orders report it', () => {
     }
   });
 });
+
+describe('My positions on the home page', () => {
+  it('I48: shows how many shares of each outcome are held', async () => {
+    const { heldShares } = await import('@/server/views');
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    await makeVerifier('lean');
+    const challenge = await makeChallenge('two-plus-two');
+    const created = await api('POST', '/markets', {
+      token: alice.token,
+      body: { challenge: challenge.slug, verifier: 'lean', dueAt: IN_30_DAYS() },
+    });
+    const id = created.body.id;
+    const problemId = created.body.problem.id;
+    await trade(bob.token, id, 'no', '3000000');
+    await trade(bob.token, id, 'yes', '20000000');
+    await trade(bob.token, id, 'yes', '-20000000');
+    await trade(bob.token, id, 'yes', '5000000');
+
+    const held = await heldShares(bob.account.id, [problemId]);
+    expect(held.get(problemId)?.map((h) => [h.outcome, h.sharesMicro])).toEqual([
+      ['yes', 5_000_000n],
+      ['no', 3_000_000n],
+    ]);
+    expect((await heldShares(alice.account.id, [problemId])).has(problemId)).toBe(false);
+    expect((await heldShares(bob.account.id, [])).size).toBe(0);
+  });
+
+  it('I59: one row per problem, naming each market held on it by its label', async () => {
+    const { countMarkets, heldShares, listMarkets } = await import('@/server/views');
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    await makeVerifier('lean');
+    const challenge = await makeChallenge('two-plus-two');
+    const open = (days: number) =>
+      api('POST', '/markets', {
+        token: alice.token,
+        body: {
+          challenge: challenge.slug,
+          verifier: 'lean',
+          dueAt: new Date(Date.now() + days * 86_400_000).toISOString(),
+        },
+      });
+    const later = (await open(60)).body;
+    const sooner = (await open(30)).body;
+    expect(later.problem.id).toBe(sooner.problem.id);
+    await trade(bob.token, later.id, 'yes', '10000000');
+    await trade(bob.token, sooner.id, 'no', '4000000');
+
+    const filter = { status: 'open' as const, heldBy: bob.account.id, grouped: true };
+    const { items } = await listMarkets({ ...filter, limit: 10 });
+    expect(items.map((m) => m.id)).toEqual([sooner.id]);
+    expect(await countMarkets(filter)).toBe(1);
+
+    const held = (await heldShares(bob.account.id, [sooner.problem.id], 'open')).get(sooner.problem.id);
+    // The next deadline first, each named as comments name it.
+    expect(held).toEqual([
+      { marketId: sooner.id, marketSlug: sooner.slug, market: sooner.label, outcome: 'no', sharesMicro: 4_000_000n },
+      { marketId: later.id, marketSlug: later.slug, market: later.label, outcome: 'yes', sharesMicro: 10_000_000n },
+    ]);
+    expect(sooner.label).toMatch(/^by \d+ \w+ \d{4}$/);
+    // The status filter applies to the holdings too.
+    expect((await heldShares(bob.account.id, [sooner.problem.id], 'resolved')).size).toBe(0);
+  });
+});

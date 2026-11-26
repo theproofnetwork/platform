@@ -8,6 +8,7 @@ import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { finishSnapshots } from '@/server/submissions';
 import { OperatorAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
+import { contentSecurityPolicy, newNonce, withPolicyOnRequest, withSecurityHeaders } from '@/server/security-headers';
 import { siteGate, withCookie } from '@/server/site-gate';
 
 /** The web app Worker: the pages and API, and what runs on a schedule. */
@@ -45,8 +46,14 @@ const worker = {
     const gate = await siteGate(req, SITE_PASSWORD, SITE_USER);
     if ('refuse' in gate) return gate.refuse;
     connectDatabase();
-    const res = await (handler.fetch as unknown as Fetch)(gate.pass, bindings, ctx);
-    return withCookie(res, gate.setCookie);
+    // Vite's dev server injects inline scripts of its own; the policy is for builds (issue #40).
+    if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
+      return withCookie(await (handler.fetch as unknown as Fetch)(gate.pass, bindings, ctx), gate.setCookie);
+    }
+    const { UMAMI_URL } = bindings as { UMAMI_URL?: string };
+    const csp = contentSecurityPolicy(newNonce(), { analyticsUrl: UMAMI_URL });
+    const res = await (handler.fetch as unknown as Fetch)(withPolicyOnRequest(gate.pass, csp), bindings, ctx);
+    return withSecurityHeaders(withCookie(res, gate.setCookie), csp);
   },
   async scheduled(event: { cron: string }): Promise<void> {
     connectDatabase();

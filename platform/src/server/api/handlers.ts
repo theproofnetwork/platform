@@ -188,7 +188,14 @@ export const postQuote = route(async (req, params) => {
   const principal = await authenticate(req);
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.TradeRequest);
-  const q = await engine.quote(market.id, outcomeId(market, body.outcome), body.sharesMicro);
+  // Signed in, a sell of shares not held is refused, as the order would be (issue #48).
+  const q = await engine.quote(
+    market.id,
+    outcomeId(market, body.outcome),
+    body.sharesMicro,
+    undefined,
+    principal?.account.id ?? null,
+  );
   return respond(S.Quote, { ...q, outcome: q.outcomeLabel }, { principal });
 });
 
@@ -203,8 +210,14 @@ export const postOrder = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.OrderRequest);
-  const header = S.IdempotencyKey.optional().safeParse(req.headers.get('idempotency-key') ?? undefined);
-  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key is not one');
+  // A header that is there but empty, or that names another key than the body, is a client's mistake:
+  // guessing which key was meant could trade twice (issue #48).
+  const raw = req.headers.get('idempotency-key');
+  const header = S.IdempotencyKey.optional().safeParse(raw ?? undefined);
+  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key header is empty or invalid');
+  if (body.idempotencyKey !== undefined && header.data !== undefined && body.idempotencyKey !== header.data) {
+    throw new ApiError(400, 'validation_error', 'idempotencyKey and the Idempotency-Key header differ');
+  }
   const idempotencyKey = body.idempotencyKey ?? header.data ?? null;
   const fill = await engine.trade(
     principal.account.id,
@@ -296,6 +309,18 @@ export const postSubmission = route(async (req, params) => {
   });
   const view = await views.findSubmission(submission.id);
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
+});
+
+/**
+ * Everything submitted against a market's challenge and verifier, newest first: what decides the market,
+ * also after it closes (issue #48, LD-03).
+ */
+export const listMarketSubmissions = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.SubmissionListQuery);
+  const page = await views.listSubmissions({ ...q, challengeId: market.challenge.id, verifierId: market.verifier.id });
+  return respond(S.SubmissionList, page, { principal });
 });
 
 export const getSubmission = route(async (req, params) => {

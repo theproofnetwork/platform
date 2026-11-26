@@ -2,7 +2,7 @@ import { getPool } from '@/db';
 import type { Pool } from 'pg';
 
 /**
- * Per-credential rate limiting: a token bucket, as one row in Postgres,
+ * Per-account rate limiting (F-002-AC6): a token bucket, as one row in Postgres,
  * updated in the request it limits. Cheaper than a
  * Redis at this scale, and the row lock makes it correct under concurrency.
  *
@@ -31,7 +31,7 @@ export interface RateLimitResult {
 }
 
 /**
- * A credential's bucket. One with the `admin` scope gets its own, larger one
+ * A bucket's size. A credential with the `admin` scope uses its own, larger one
  * (`API_ADMIN_RATE_LIMIT_*`): only an operator can mint one, so the per-bot limit that keeps
  * trading fair has nothing to protect there.
  */

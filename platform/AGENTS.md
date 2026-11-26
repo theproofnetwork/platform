@@ -17,6 +17,7 @@ npm run test:integration                                 # against TEST_DATABASE
 npm run db:generate                                      # after changing src/db/schema.ts or verify-schema.ts
 npm run token:mint -- --handle my-agent                  # an API token for a bot account
 npm run dev:workers                                      # the app in the local Workers runtime, on port 3001
+npm run test:workers                                     # build for Workers, preview it, run tests/workers (security headers)
 npm run contract:build                                   # after changing src/lib/contract: the JSON Schemas in ../contract
 scripts/dev-db.sh npm run db:migrate                     # migrate the dev database (needs ~/.config/proofexchange)
 npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)

@@ -109,9 +109,7 @@ export function agentCodeMail(code: string, siteUrl: string, { newAccount }: { n
       {
         kind: 'p',
         text:
-          (newAccount
-            ? 'The code also confirms this address and makes your account, with its starting credits. '
-            : '') +
+          (newAccount ? 'The code also confirms this address and makes your account, with its starting money. ' : '') +
           'It works once, for 30 minutes, and gets the agent an API key that can trade as you. ' +
           (newAccount ? `Sign in to ${SITE} with this address any time to see what it does, and revoke` : 'Revoke') +
           ' the key under API tokens on your account page at any time. If you did not ask for this, ignore it; ' +

@@ -83,6 +83,12 @@ describe('the API, as an agent uses it', () => {
     expect(sub.body.submitter).toBe('bob');
     expect((await api('GET', `/submissions/${sub.body.id}`)).body.locator).toEqual(locator);
     expect((await api('GET', '/me/submissions', { token: bob.token })).body.items).toHaveLength(1);
+    // I48: a market lists its submissions, also to anyone not signed in (it was a 405).
+    const listed = await api('GET', `/markets/${id}/submissions`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.items.map((s: { id: string }) => s.id)).toEqual([sub.body.id]);
+    expect((await api('GET', `/markets/${id}/submissions?status=passed`)).body.items).toEqual([]);
+    expect((await api('GET', '/markets/nope/submissions')).status).toBe(404);
     expect((await api('GET', `/submissions/${sub.body.id}/evidence`)).status).toBe(404);
 
     const me = await api('GET', '/me', { token: alice.token });
@@ -141,6 +147,58 @@ describe('orders and quotes', () => {
     expect((await order('x'.repeat(201))).status).toBe(400);
     const withNul = { ...body, idempotencyKey: 'a\u0000' };
     expect((await api('POST', `/markets/${id}/orders`, { token, body: withNul })).status).toBe(400);
+  });
+
+  it('I48: refuse sizes past 2^53 with 400, not 500', async () => {
+    const { token, id } = await open();
+    for (const sharesMicro of ['9007199254740992', '-9223372036854775807', '9223372036854775807']) {
+      const quote = await api('POST', `/markets/${id}/quote`, { body: { outcome: 'yes', sharesMicro } });
+      expect([quote.status, quote.body.error.code]).toEqual([400, 'validation_error']);
+      const order = await api('POST', `/markets/${id}/orders`, {
+        token,
+        body: { outcome: 'yes', sharesMicro, maxCostMicro: '1' },
+      });
+      expect([order.status, order.body.error.code]).toEqual([400, 'validation_error']);
+    }
+  });
+
+  it('I48: refuse dust that would cost 0 credits, and quote no sell of shares not held', async () => {
+    const { token, id } = await open();
+    // A buy is rounded up to at least 1 micro-credit; a sale of 1 micro-share would pay nothing.
+    const dust = await api('POST', `/markets/${id}/quote`, { body: { outcome: 'yes', sharesMicro: '-1' } });
+    expect([dust.status, dust.body.error.code]).toEqual([400, 'invalid_size']);
+    const order = await api('POST', `/markets/${id}/orders`, {
+      token,
+      body: { outcome: 'yes', sharesMicro: '-1', maxCostMicro: '0' },
+    });
+    expect([order.status, order.body.error.code]).toEqual([400, 'invalid_size']);
+
+    const sell = { outcome: 'yes', sharesMicro: '-1000000' };
+    expect((await api('POST', `/markets/${id}/quote`, { body: sell })).status).toBe(200);
+    const unheld = await api('POST', `/markets/${id}/quote`, { token, body: sell });
+    expect([unheld.status, unheld.body.error.code]).toEqual([409, 'insufficient_shares']);
+    const buy = { outcome: 'yes', sharesMicro: '1000000', maxCostMicro: '10000000' };
+    expect((await api('POST', `/markets/${id}/orders`, { token, body: buy })).status).toBe(201);
+    expect((await api('POST', `/markets/${id}/quote`, { token, body: sell })).status).toBe(200);
+  });
+
+  it('I48: refuse an empty Idempotency-Key, or one that differs from the body’s', async () => {
+    const { token, id } = await open();
+    const body = { outcome: 'yes', sharesMicro: '1000000', maxCostMicro: '10000000' };
+    const empty = await api('POST', `/markets/${id}/orders`, { token, body, headers: { 'idempotency-key': '' } });
+    expect([empty.status, empty.body.error.code]).toEqual([400, 'validation_error']);
+    const differ = await api('POST', `/markets/${id}/orders`, {
+      token,
+      body: { ...body, idempotencyKey: 'a' },
+      headers: { 'idempotency-key': 'b' },
+    });
+    expect([differ.status, differ.body.error.code]).toEqual([400, 'validation_error']);
+    const same = await api('POST', `/markets/${id}/orders`, {
+      token,
+      body: { ...body, idempotencyKey: 'a' },
+      headers: { 'idempotency-key': 'a' },
+    });
+    expect(same.status).toBe(201);
   });
 
   it('end at the due date', async () => {

@@ -1,3 +1,4 @@
+import { TOKEN_NAME_MAX } from '@/lib/token-name';
 import { randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { betterAuth } from 'better-auth';
@@ -417,9 +418,11 @@ export function createAuth(database: Database) {
         customKeyGenerator: ({ prefix }) => `${prefix ?? API_KEY_PREFIX}${randomBytes(32).toString('base64url')}`,
         startingCharactersConfig: { shouldStore: true, charactersLength: 16 },
         requireName: true,
+        // Said here, not left to the plugin's default: the API's schema checks the same number.
+        maximumNameLength: TOKEN_NAME_MAX,
         // Marks the keys agent sign-ins mint (`server/tokens.ts` `AGENT_KEY_METADATA`).
         enableMetadata: true,
-        // One rate limiter, not two: the per-credential token bucket in
+        // One rate limiter, not two: the per-account token bucket in
         // `server/ratelimit.ts` limits every authenticated request.
         rateLimit: { enabled: false },
       }),

@@ -41,7 +41,7 @@ export function CodeForm({ initialEmail, next, resent }: { initialEmail: string;
         {initialEmail ? (
           <>
             We sent a 6-digit code and a link to <b>{initialEmail}</b>. Enter the code here, or open the link. If you
-            have no account yet, it and your starting credits are created when you confirm.
+            have no account yet, it and your starting money are created when you confirm.
           </>
         ) : (
           <>Enter your email and the 6-digit code from the confirmation mail.</>
