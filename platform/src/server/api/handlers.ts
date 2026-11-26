@@ -13,6 +13,7 @@ import {
   listComments,
   listMentions,
   listReplies,
+  commentThread,
   postComment,
   react,
 } from '../comments';
@@ -397,6 +398,14 @@ export const getCommentById = route(async (req, params) => {
   const entry = await getCommentEntry(parseParam(params.id, S.Id, 'id'));
   if (!entry) throw new ApiError(404, 'not_found', 'no such comment');
   return respond(S.CommentEntry, entry, { principal });
+});
+
+/** A comment's thread: the comments it answers, the comment and a preview of its replies (issue #37). */
+export const getCommentThread = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const thread = await commentThread(parseParam(params.id, S.Id, 'id'), principal?.account.id ?? null);
+  if (!thread) throw new ApiError(404, 'not_found', 'no such comment');
+  return respond(S.CommentThread, thread, { principal });
 });
 
 /** React to a comment, replacing your reaction to it; a `trade`-scope action, like commenting. */

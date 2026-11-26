@@ -22,7 +22,7 @@ import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
 import { Links, type LinksJson } from './Links';
-import { Comments, type CommentListJson } from './Comments';
+import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
 import { Statement } from './Statement';
 import { TapeTable } from './TapeTable';
 import { TradeBox } from './TradeBox';
@@ -37,6 +37,8 @@ export interface Initial {
   selected: string | null;
   /** The discussion's first page. */
   comments: CommentListJson;
+  /** The comment a link opened the page on (`?comment=`), with its thread; issue #37. */
+  linked: CommentThreadJson | null;
   /** How the problem links to others, and where else it is discussed. */
   links: LinksJson;
   viewer: {
@@ -304,6 +306,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       <Comments
         problemId={problemId}
         initial={initial.comments}
+        linked={initial.linked}
         viewer={{ signedIn: viewer.signedIn, handle: viewer.handle }}
         version={version}
       />

@@ -36,7 +36,7 @@ import {
 } from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
-import { problemPath } from '@/lib/paths';
+import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
 import { createAccount } from '@/server/accounts';
 import { recordParticipants } from '@/server/participants';
@@ -565,6 +565,24 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
   return count;
 }
 
+/**
+ * A discussion longer than its first page on the first open problem (issue
+ * #37): its oldest new thread, a reply three levels deep, ends up on page 2,
+ * and the last comment links to that reply, so following the link shows the
+ * "Linked comment" block.
+ */
+async function seedLongDiscussion(open: SeededMarket[], traders: Account[]) {
+  const problemId = open[0].problemId;
+  const say = (body: string, parentId?: string) =>
+    postComment({ problemId, accountId: pick(traders).id, body, parentId }, db);
+  let parent = (await say('Where does the usual heuristic for this one break down?')).id;
+  for (const body of ['It assumes independence of the steps.', 'Which fails for small n.', 'Only up to a constant.'])
+    parent = (await say(body, parent)).id;
+  for (let i = 0; i < 22; i++) await say(pick(COMMENTS));
+  await say(`An older point, still the crux: [this reply](${pageUrl(commentPath(parent))}).`);
+  return 4 + 22 + 1;
+}
+
 /** The challenges `seedLinks` adds: a lemma split off Collatz and a challenge reducing Collatz to it. */
 const LINKED = {
   noCycles: {
@@ -798,6 +816,8 @@ async function main() {
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);
   const tagged = await seedTags(all);
+  // Last of the random steps, so the ones before draw the same numbers as before it was added.
+  const long = await seedLongDiscussion(open, traders);
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
@@ -815,7 +835,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

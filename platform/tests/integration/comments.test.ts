@@ -143,6 +143,47 @@ describe('replies', () => {
   });
 });
 
+describe('a linked comment', () => {
+  it('I37: its thread has the comments it answers, root first, and a preview of its replies', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const market = await openMarket(alice.token);
+    const root = await post(alice.token, market.problemId, 'root');
+    const middle = await post(bob.token, market.problemId, 'middle', root.id);
+    const linked = await post(alice.token, market.problemId, 'linked', middle.id);
+    const answer = await post(bob.token, market.problemId, 'answer', linked.id);
+    await post(alice.token, market.problemId, 'deeper', answer.id);
+    await post(bob.token, market.problemId, 'sibling', root.id);
+
+    const res = await api('GET', `/comments/${linked.id}/thread`, { token: bob.token });
+    expect(res.status).toBe(200);
+    expect(res.body.problemId).toBe(market.problemId);
+    expect(res.body.ancestors.map((c: { body: string }) => c.body)).toEqual(['root', 'middle']);
+    expect(res.body.comment).toMatchObject({ id: linked.id, url: `http://test.local/comments/${linked.id}` });
+    // As the discussion shows it: with reactions and the author's stake, and who is viewing.
+    expect(res.body.comment.author).toMatchObject({ handle: 'alice', isYou: false, stake: [] });
+    expect(res.body.replies.map((c: { body: string }) => c.body)).toEqual(['answer', 'deeper']);
+
+    const top = await api('GET', `/comments/${root.id}/thread`);
+    expect(top.body.ancestors).toEqual([]);
+    expect(top.body.replies.map((c: { body: string }) => c.body)).toEqual(['middle', 'linked', 'sibling']);
+
+    expect((await api('GET', `/comments/${market.problemId}/thread`)).status).toBe(404);
+    expect((await api('GET', '/comments/not-an-id/thread')).status).toBe(400);
+  });
+
+  it('I37: its API url and recorded links are unchanged', async () => {
+    const alice = await personWithToken('alice');
+    const one = await openMarket(alice.token, 'one');
+    const two = await openMarket(alice.token, 'two');
+    const c = await post(alice.token, one.problemId, 'on one');
+    expect(c.url).toBe(`http://test.local/comments/${c.id}`);
+    await post(alice.token, two.problemId, `see [this](${c.url})`);
+    const linking = await api('GET', `/comments?linksTo=${one.problemId}`);
+    expect(linking.body.items.map((x: { body: string }) => x.body)).toEqual([`see [this](${c.url})`]);
+  });
+});
+
 describe('people only', () => {
   it('leave out bots’ comments and their threads, and count what is left', async () => {
     const alice = await personWithToken('alice');

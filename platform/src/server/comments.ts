@@ -449,6 +449,52 @@ export async function getComment(
   return view;
 }
 
+/**
+ * A comment's thread, for a link that opens it on its problem's page (issue
+ * #37): the comments it answers up to the top-level one (`ancestors`, oldest
+ * first), the comment, and a preview of the replies under it
+ * ({@link REPLIES_DEPTH} levels, as `listReplies` gives). Null if there is no
+ * such comment.
+ */
+export async function commentThread(
+  commentId: string,
+  viewerAccountId: string | null,
+  database: Database = getDb(),
+): Promise<{ problemId: string; ancestors: CommentView[]; comment: CommentView; replies: CommentView[] } | null> {
+  const [row] = await database
+    .select(commentColumns)
+    .from(comments)
+    .innerJoin(accounts, eq(accounts.id, comments.accountId))
+    .where(eq(comments.id, commentId));
+  if (!row) return null;
+  // Up the parents; a reply is never older than what it answers, so oldest first is root first.
+  const up = sql`
+    with recursive up (id, parent_id) as (
+      select c.id, c.parent_id from comments c where c.id = ${row.parentId}::uuid
+      union all
+      select c.id, c.parent_id from comments c join up on c.id = up.parent_id
+    )
+    select id from up`;
+  const [ancestors, below] = await Promise.all([
+    row.parentId
+      ? database
+          .select(commentColumns)
+          .from(comments)
+          .innerJoin(accounts, eq(accounts.id, comments.accountId))
+          .where(sql`${comments.id} in (${up})`)
+          .orderBy(asc(comments.createdAt), asc(comments.id))
+      : Promise.resolve([] as CommentRow[]),
+    previewTree([row.id], REPLIES_DEPTH, {}, database),
+  ]);
+  const views = await decorate(row.problemId, [...ancestors, row, ...below], viewerAccountId, database);
+  return {
+    problemId: row.problemId,
+    ancestors: views.slice(0, ancestors.length),
+    comment: views[ancestors.length],
+    replies: views.slice(ancestors.length + 1),
+  };
+}
+
 /** Authors' stakes and resolved mentions for a set of comments on one problem. */
 async function decorate(
   problemId: string,
