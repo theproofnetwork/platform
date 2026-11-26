@@ -419,7 +419,7 @@ export function createAuth(database: Database) {
         requireName: true,
         // Marks the keys agent sign-ins mint (`server/tokens.ts` `AGENT_KEY_METADATA`).
         enableMetadata: true,
-        // One rate limiter, not two: the per-credential token bucket in
+        // One rate limiter, not two: the per-account token bucket in
         // `server/ratelimit.ts` limits every authenticated request.
         rateLimit: { enabled: false },
       }),
