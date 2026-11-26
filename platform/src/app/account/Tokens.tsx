@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Checkbox, ConfirmDialog, CopyField, Input, Note, RuledList } from '@/components/ui';
+import { TOKEN_NAME_MAX } from '@/lib/token-name';
 
 /** The `Token` schema of `/api/v1/me/tokens`. */
 interface TokenRecord {
@@ -96,7 +97,7 @@ export function Tokens() {
           placeholder="Token name, e.g. my-prover-agent"
           aria-label="Token name"
           required
-          maxLength={100}
+          maxLength={TOKEN_NAME_MAX}
           className="w-auto min-w-0 flex-1 text-sm"
         />
         <Checkbox checked={trade} onCheckedChange={setTrade} className="text-muted">

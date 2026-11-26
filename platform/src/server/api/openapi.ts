@@ -327,6 +327,19 @@ export function buildRegistry(): OpenAPIRegistry {
   // -- submissions ------------------------------------------------------------
   r.registerPath(
     op({
+      method: 'get',
+      path: '/markets/{id}/submissions',
+      tags: ['submissions'],
+      summary: 'A market’s submissions',
+      description:
+        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them.',
+      request: { params: idParam, query: S.SubmissionListQuery },
+      ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
       method: 'post',
       path: '/markets/{id}/submissions',
       tags: ['submissions'],
