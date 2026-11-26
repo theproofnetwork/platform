@@ -21,9 +21,10 @@ const fill = {
 describe('the trades table', () => {
   it('I48: shows what each fill cost, and fits a 390 px phone', () => {
     const html = renderToStaticMarkup(createElement(TapeTable, { fills: [fill], n: 1, absolute: true }));
-    expect(html).toContain('Credits');
-    // A sell pays: shown as the credits it paid.
-    expect(html).toContain('>1.25<');
+    expect(html).toContain('<th class="');
+    expect(html).toMatch(/>\$<\/th>/);
+    // A sell pays: shown as what it paid.
+    expect(html).toContain('>$1.25<');
     // On phones the outcome joins the side, the price before is hidden, the date sits over the time.
     expect(html).toMatch(/<th[^>]*max-sm:hidden[^>]*>Outcome/);
     expect(html).toContain('<span class="sm:hidden text-');

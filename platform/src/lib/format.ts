@@ -8,14 +8,19 @@
 
 const MICRO = 1_000_000n;
 
-/** The unit amounts are shown in, after the amount: "1,000.00 credits". */
-export const UNIT = 'credits';
+/**
+ * The play currency's symbol, before the amount as in "$12.50" (issue #55). It
+ * is play money with no cash value. Never put it in text that goes through the
+ * Markdown renderer: there `$` starts math (KaTeX); only people's own comments
+ * and descriptions are rendered that way.
+ */
+export const CURRENCY = '$';
 
 function group(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** "1184200000" -> "1,184.20" (credits). Rounds toward zero at the last shown place. */
+/** "1184200000" -> "1,184.20", the bare number. Rounds toward zero at the last shown place. */
 export function qed(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
   const neg = v < 0n;
@@ -26,11 +31,23 @@ export function qed(micro: string | bigint, decimals = 2): string {
 }
 
 /**
- * A balance as the navbar and `/account` show it: to the cent, "797.54 credits".
+ * A balance as the navbar and `/account` show it: to the cent, "$797.54".
  * The navbar once floored it to "797", which next to the account page looked like a loss (issue #48).
  */
 export function balance(micro: string | bigint): string {
-  return `${qed(micro)} ${UNIT}`;
+  return money(micro);
+}
+
+/** An amount in the currency: "$1,184.20", "−$3.00" (issue #55). */
+export function money(micro: string | bigint, decimals = 2): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return `${v < 0n ? '−' : ''}${CURRENCY}${qed(v < 0n ? -v : v, decimals)}`;
+}
+
+/** A P&L in the currency: "+$12.30", "−$3.00", "$0.00". */
+export function signedMoney(micro: string | bigint, decimals = 2): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return `${v > 0n ? '+' : ''}${money(v, decimals)}`;
 }
 
 /** A P&L: "+12.30", "−3.00", "0.00". */

@@ -8,7 +8,7 @@ import { sharesForStake, useQuote } from '@/components/quote';
 import type { MarketJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { Button, Fine, KeyValue, Note, Panel, SegmentedControl, Select } from '@/components/ui';
-import { day, payoutReturn, pct, qed, UNIT } from '@/lib/format';
+import { CURRENCY, day, money, payoutReturn, pct } from '@/lib/format';
 import { formatMicro, MICRO_PER_UNIT, parseAmount } from '@/lib/money';
 import { userPath } from '@/lib/paths';
 import { stakeProblem } from '@/lib/stake';
@@ -216,29 +216,28 @@ function StakeForm({
           selectedClassName: OUTCOME[o.label].selected,
         }))}
       />
-      {/* "stake 100 credits": the number is an input sized to what is typed, marked by a dashed underline. */}
+      {/* "stake $100": the number is an input sized to what is typed, marked by a dashed underline. */}
       <div className="mx-auto my-4 w-fit">
         <label className="flex cursor-text items-baseline justify-center gap-2 text-2xl font-semibold text-muted">
           stake
-          <input
-            inputMode="decimal"
-            value={stake}
-            onChange={(e) => setStake(e.target.value)}
-            disabled={disabled}
-            placeholder="0"
-            aria-label={`stake in ${UNIT}`}
-            style={{ width: `${Math.max(stake.length, 1) + 1}ch` }}
-            className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-center font-mono text-4xl text-ink outline-none placeholder:text-faint hover:border-solid hover:border-ink focus:border-solid focus:border-ink disabled:border-dashed disabled:border-rule-strong disabled:opacity-50"
-          />
-          <span className="font-mono">{UNIT}</span>
+          {/* "$100" reads as one amount: the symbol sits against the number. */}
+          <span className="flex items-baseline">
+            <span className="font-mono text-4xl text-ink">{CURRENCY}</span>
+            <input
+              inputMode="decimal"
+              value={stake}
+              onChange={(e) => setStake(e.target.value)}
+              disabled={disabled}
+              placeholder="0"
+              aria-label="stake in $"
+              style={{ width: `${Math.max(stake.length, 1) + 0.5}ch` }}
+              className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-left font-mono text-4xl text-ink outline-none placeholder:text-faint hover:border-solid hover:border-ink focus:border-solid focus:border-ink disabled:border-dashed disabled:border-rule-strong disabled:opacity-50"
+            />
+          </span>
         </label>
         {cashMicro !== null && (
           <div className={`mt-3 text-center text-sm font-bold ${short ? 'text-down' : 'text-faint'}`}>
-            out of{' '}
-            <span className="font-mono">
-              {qed(cashMicro)} {UNIT}
-            </span>{' '}
-            balance
+            out of <span className="font-mono">{money(cashMicro)}</span> balance
           </div>
         )}
       </div>
@@ -247,7 +246,7 @@ function StakeForm({
         <>
           <KeyValue label={`Payout if ${label}`}>
             <b>
-              {qed(BigInt(current.sharesMicro))} {UNIT}
+              {money(BigInt(current.sharesMicro))}
               {payoutRet && <span className="ml-1.5 font-normal text-muted">({payoutRet})</span>}
             </b>
           </KeyValue>
@@ -262,7 +261,7 @@ function StakeForm({
       {problem !== null && typed !== null && <Note ok={false}>{problem}</Note>}
       {short && (
         <Note ok={false}>
-          Not enough credits: this costs {qed(cost!)} and you have {qed(cashMicro!)} {UNIT}.
+          Not enough money: this costs {money(cost!)} and you have {money(cashMicro!)}.
         </Note>
       )}
 
@@ -279,8 +278,8 @@ function StakeForm({
           {busy
             ? '…'
             : disabled
-              ? `Stake ${stake} ${UNIT} on ${label}`
-              : `Stake ${cost !== null ? qed(cost) : ''} ${UNIT} on ${label} @ ${market.label}`}
+              ? `Stake ${CURRENCY}${stake} on ${label}`
+              : `Stake ${cost !== null ? money(cost) : CURRENCY} on ${label} @ ${market.label}`}
         </Button>
       )}
       {cost !== null && signedIn && <Fine as="div">Refused if the price moves against you before it fills.</Fine>}

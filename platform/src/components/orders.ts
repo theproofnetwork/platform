@@ -2,14 +2,14 @@
 
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { qed, UNIT, shares } from '@/lib/format';
+import { money, shares } from '@/lib/format';
 import type { OutcomeLabel } from './market-types';
 import { track } from '@/lib/track';
 
 /** What the order endpoint's error codes mean, to a person. */
 export const MESSAGES: Record<string, string> = {
   slippage_exceeded: 'The price moved before your order arrived. Check the new quote and try again.',
-  insufficient_balance: 'Not enough credits for this order.',
+  insufficient_balance: 'Not enough money for this order.',
   insufficient_shares: 'You can only sell shares you hold.',
   market_not_open: 'This market is not open.',
   unauthorized: 'You are signed out: your session has ended.',
@@ -76,8 +76,8 @@ export function useOrder(marketId: string, onFilled: () => void) {
         result = {
           ok: true,
           text: sell
-            ? `Sold ${shares(sharesMicro.slice(1), 2)} ${label} for ${qed(-c)} ${UNIT}.`
-            : `Staked ${qed(c)} ${UNIT} on ${label}: pays ${qed(BigInt(sharesMicro))} ${UNIT} if it resolves ${label}.`,
+            ? `Sold ${shares(sharesMicro.slice(1), 2)} ${label} for ${money(-c)}.`
+            : `Staked ${money(c)} on ${label}: pays ${money(BigInt(sharesMicro))} if it resolves ${label}.`,
         };
         idempotencyKey.current = null;
         onFilled();

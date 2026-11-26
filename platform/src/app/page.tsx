@@ -20,9 +20,8 @@ import {
   SectionHeading,
   SortSelect,
 } from '@/components/ui';
-import { day, shares } from '@/lib/format';
+import { day, money, shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
-import { formatMicro } from '@/lib/money';
 import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
@@ -420,8 +419,7 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
               {m.label} of {siblings} markets ·{' '}
             </span>
           )}
-          {m.verifier.name} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
-          {formatMicro(m.volumeMicro, 0)} credits
+          {m.verifier.name} · collateral {money(m.collateralMicro, 0)} · volume {money(m.volumeMicro, 0)}
           <span className="sm:hidden"> · {statusText(m)}</span>
         </div>
         {held && held.length > 0 && (

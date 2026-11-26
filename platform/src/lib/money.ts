@@ -12,7 +12,7 @@
  * created or destroyed.
  */
 
-/** 1 credit = 1,000,000 micro-units. */
+/** $1 = 1,000,000 micro-units. */
 export const MICRO_PER_UNIT = 1_000_000n;
 
 /** Same constant, as a `number`, for the float side of the boundary. */
