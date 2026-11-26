@@ -508,9 +508,14 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
   const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
   return (
     // A faint highlight on hover, carried 8px past each side by a shadow so the text doesn't move.
-    <li className="flex items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
+    // The whole row opens the problem: the title's link covers it (`after:inset-0`), and the
+    // links inside it (a holding's market, the tags) sit above that.
+    <li className="relative flex items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
       <div className="min-w-0 flex-1">
-        <Link href={problemPath(m.problem.slug, m.slug)} className="block truncate hover:underline">
+        <Link
+          href={problemPath(m.problem.slug, m.slug)}
+          className="block truncate after:absolute after:inset-0 hover:underline"
+        >
           {m.problem.title}
         </Link>
         {/* On a phone, the due date moves under the title. */}
@@ -524,7 +529,10 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
               <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
                 <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
                 <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
-                <Link href={problemPath(m.problem.slug, h.marketSlug)} className="text-muted hover:underline">
+                <Link
+                  href={problemPath(m.problem.slug, h.marketSlug)}
+                  className="relative z-10 text-muted hover:underline"
+                >
                   @ {h.market}
                 </Link>
               </li>
@@ -532,7 +540,7 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
           </ul>
         )}
         {m.problem.tags.length > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1 font-sans text-xs">
+          <div className="relative z-10 mt-1 flex w-fit flex-wrap gap-1 font-sans text-xs">
             {m.problem.tags.map((t) => (
               <TagLink key={t} tag={t} />
             ))}
