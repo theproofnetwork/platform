@@ -13,7 +13,7 @@ const HTML = `<!doctype html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>API · proofexchange</title>
+    <title>API · qedmarket</title>
   </head>
   <body>
     <script id="api-reference" data-url="/api/v1/openapi.json"></script>

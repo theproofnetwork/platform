@@ -21,7 +21,7 @@ async function find(params: Params['params']) {
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const c = await find(params);
-  return c ? { title: `@${c.author.handle} on ${c.problem.title} · proofexchange` } : {};
+  return c ? { title: `@${c.author.handle} on ${c.problem.title} · qedmarket` } : {};
 }
 
 /**

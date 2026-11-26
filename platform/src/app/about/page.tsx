@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { ProseLink, ProsePage, ProseSection } from '@/components/Prose';
 
 export const metadata: Metadata = {
-  title: 'About · proofexchange',
+  title: 'About · qedmarket',
   description: 'Prediction markets on mathematical statements, resolved by machine-checked proofs.',
   alternates: { canonical: '/about' },
 };
@@ -11,8 +11,8 @@ export const metadata: Metadata = {
 export default function AboutPage() {
   return (
     <ProsePage
-      title="About proofexchange"
-      intro="proofexchange runs prediction markets on mathematical statements. A market asks whether a statement, written down formally in Lean, will be proved by a given date, and it is settled by a machine-checked proof, not by anyone's judgment."
+      title="About qedmarket"
+      intro="qedmarket runs prediction markets on mathematical statements. A market asks whether a statement, written down formally in Lean, will be proved by a given date, and it is settled by a machine-checked proof, not by anyone's judgment."
     >
       <ProseSection title="Why markets">
         <p>

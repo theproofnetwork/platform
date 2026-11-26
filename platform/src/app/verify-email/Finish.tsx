@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { track } from '@/lib/track';
 import { useState } from 'react';
 import { OnboardingCard } from '@/components/OnboardingCard';
 import { Button, Input, Note } from '@/components/ui';
@@ -47,6 +48,7 @@ export function Finish({
       return setError('Could not save your name.');
     }
     setNameSet(true);
+    track('finish_step', { target: 'name' });
     if (!needsPassword) return leave();
     setBusy(false);
   }
@@ -61,7 +63,10 @@ export function Finish({
       body: JSON.stringify({ password }),
     }).catch(() => null);
     const code = res?.ok ? null : (await res?.json().catch(() => null))?.error?.code;
-    if (res?.ok || code === 'password_already_set') return leave();
+    if (res?.ok || code === 'password_already_set') {
+      track('finish_step', { target: 'password' });
+      return leave();
+    }
     setBusy(false);
     setError(code === 'validation_error' ? 'At least 12 characters.' : 'Could not save your password.');
   }
@@ -111,7 +116,16 @@ export function Finish({
               className="mb-2"
             />
             <Button disabled={busy || !password}>{busy ? '…' : 'Finish'}</Button>
-            <Button type="button" variant="link" className="mt-3 text-sm" disabled={busy} onClick={leave}>
+            <Button
+              type="button"
+              variant="link"
+              className="mt-3 text-sm"
+              disabled={busy}
+              onClick={() => {
+                track('finish_left', { target: 'password' });
+                leave();
+              }}
+            >
               Skip for now
             </Button>
           </>

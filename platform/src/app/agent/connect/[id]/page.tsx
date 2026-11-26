@@ -12,7 +12,7 @@ import { Approve } from './Approve';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = { title: 'Connect your AI agent · proofexchange', robots: { index: false } };
+export const metadata: Metadata = { title: 'Connect your AI agent · qedmarket', robots: { index: false } };
 
 /**
  * `/agent/connect/<id>`: where a person signs their AI agent in from their

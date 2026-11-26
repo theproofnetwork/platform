@@ -1,6 +1,7 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
+import { track } from '@/lib/track';
 import { useState } from 'react';
 import { authHref } from '@/lib/return-to';
 import { cn, Popover, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui';
@@ -52,7 +53,10 @@ export function Reactions({
       body: off ? undefined : JSON.stringify({ emoji }),
     }).catch(() => null);
     setBusy(false);
-    if (res?.ok) setLocal({ base: polled, reactions: (await res.json()) as ReactionsJson });
+    if (res?.ok) {
+      track('reaction_toggled', { target: emoji, on: !off });
+      setLocal({ base: polled, reactions: (await res.json()) as ReactionsJson });
+    }
   }
 
   return (

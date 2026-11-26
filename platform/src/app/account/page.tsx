@@ -8,7 +8,7 @@ import { MentionMail } from './MentionMail';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
 
-export const metadata: Metadata = { title: 'Account · proofexchange' };
+export const metadata: Metadata = { title: 'Account · qedmarket' };
 
 export default async function AccountPage() {
   const viewer = await viewerFromHeaders(await headers());

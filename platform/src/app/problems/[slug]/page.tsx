@@ -33,7 +33,7 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const problem = await findProblem(decodeURIComponent((await params).slug));
-  return problem ? { title: `${(await presentProblem(problem)).question} · proofexchange` } : {};
+  return problem ? { title: `${(await presentProblem(problem)).question} · qedmarket` } : {};
 }
 
 /**
