@@ -404,6 +404,9 @@ describe('from submission to outcome', () => {
     await db.insert(outbox).values({ kind: 'spend.half', createdAt: now });
     // Though it is older.
     expect(await processOutbox(db, alarms, 1)).toBe(1);
+    // Operators hear of it once.
+    for (let i = 0; i < 12; i++) await processOutbox(db, alarms);
+    expect(alarms.raised.filter((a) => a.kind === 'outbox_stuck')).toHaveLength(1);
   });
 
   it('ends as out of quota, and can be submitted again', async () => {
