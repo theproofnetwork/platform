@@ -523,7 +523,7 @@ function MarketRow({
     // A faint highlight on hover, carried 8px past each side by a shadow so the text doesn't move.
     // The whole row opens the problem: the title's link covers it (`after:inset-0`), and the
     // links inside it (a holding's market, the tags) sit above that.
-    <li className="relative flex items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
+    <li className="relative flex min-h-16 items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
       <div className="min-w-0 flex-1">
         <Link
           href={problemPath(m.problem.slug, m.slug)}
@@ -578,13 +578,12 @@ function MarketRow({
             )
           )}
         </div>
-        {/* Hidden while nothing (that shows as more than \$0) has traded, but keeping its line, so rows keep one height. */}
-        <div
-          aria-hidden={traded ? undefined : true}
-          className={`pb-0.5 font-sans text-[11px] whitespace-nowrap text-muted ${traded ? '' : 'invisible'}`}
-        >
-          volume {money(m.volumeMicro, 0)}
-        </div>
+        {/* Left out while nothing (that shows as more than \$0) has traded. */}
+        {traded && (
+          <div className="pb-0.5 font-sans text-[11px] whitespace-nowrap text-muted">
+            volume {money(m.volumeMicro, 0)}
+          </div>
+        )}
       </div>
     </li>
   );
