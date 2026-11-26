@@ -998,6 +998,7 @@ export async function accountPositions(accountId: string, database: Db = getDb()
       problemSlug,
       problemTitle,
       marketStatus: marketPhase(market),
+      dueAt: market.dueAt,
       outcome: outcome.label,
       sharesMicro: position.sharesMicro,
       costBasisMicro: costBasis(fills.filter((f) => f.outcomeId === outcome.id)).basisMicro,
@@ -1007,6 +1008,139 @@ export async function accountPositions(accountId: string, database: Db = getDb()
         marketPhase(market) === 'open' ? -costToMicro(costToTrade(q, outcome.ordinal, -shares, market.b)) : null,
     };
   });
+}
+
+type PublicProblem = { id: string; slug: string; title: string; url: string };
+
+/** A group of a profile's positions: one problem, and the holdings in its markets, the soonest due first. */
+export interface ProfilePositionGroup<T> {
+  problem: PublicProblem;
+  positions: T[];
+}
+
+/** A position in a market still trading or waiting for its verdict, on a profile. */
+export interface ProfileOpenPosition {
+  marketId: string;
+  marketSlug: string;
+  marketLabel: string;
+  url: string;
+  marketStatus: 'open' | 'closed';
+  dueAt: Date;
+  outcome: string;
+  sharesMicro: bigint;
+  price: number;
+  markMicro: bigint;
+}
+
+/** What an account held in a resolved market when it resolved, and whether it won. */
+export interface ProfileResolvedPosition {
+  marketId: string;
+  marketSlug: string;
+  marketLabel: string;
+  url: string;
+  dueAt: Date;
+  resolvedAt: Date;
+  outcome: string;
+  sharesMicro: bigint;
+  result: 'won' | 'lost';
+  /** 1 per winning share; 0 when lost. */
+  payoutMicro: bigint;
+}
+
+function groupByProblem<T>(rows: { problem: PublicProblem; position: T }[]): ProfilePositionGroup<T>[] {
+  const groups = new Map<string, ProfilePositionGroup<T>>();
+  for (const { problem, position } of rows) {
+    const group = groups.get(problem.id) ?? { problem, positions: [] };
+    group.positions.push(position);
+    groups.set(problem.id, group);
+  }
+  return [...groups.values()];
+}
+
+const publicProblem = (id: string, slug: string, title: string): PublicProblem => ({
+  id,
+  slug,
+  title,
+  url: pageUrl(problemPath(slug)),
+});
+
+/**
+ * Someone's positions, for their public profile (issue #47): exact shares in
+ * every market, grouped by problem, people and agents alike. `open` holds
+ * markets still trading or waiting for a verdict, the problem with the
+ * soonest due market first; `resolved` what they held in each resolved market
+ * when it resolved (the engine zeroes positions then, so it is summed from
+ * their orders) and whether it won, the latest resolved first. No cost basis,
+ * sale value or balance: those stay the account's own (`/me/positions`).
+ */
+export async function profilePositions(
+  accountId: string,
+  database: Db = getDb(),
+): Promise<{
+  open: ProfilePositionGroup<ProfileOpenPosition>[];
+  resolved: ProfilePositionGroup<ProfileResolvedPosition>[];
+}> {
+  const held = (await accountPositions(accountId, database))
+    .filter((p) => p.marketStatus !== 'resolved')
+    .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.marketId.localeCompare(b.marketId));
+  const open = groupByProblem(
+    held.map((p) => ({
+      problem: publicProblem(p.problemId, p.problemSlug, p.problemTitle),
+      position: {
+        marketId: p.marketId,
+        marketSlug: p.marketSlug,
+        marketLabel: p.marketLabel,
+        url: pageUrl(marketPath(p.problemSlug, p.marketSlug)),
+        marketStatus: p.marketStatus as 'open' | 'closed',
+        dueAt: p.dueAt,
+        outcome: p.outcome,
+        sharesMicro: p.sharesMicro,
+        price: p.price,
+        markMicro: p.markMicro,
+      },
+    })),
+  );
+
+  const shares = sql<string>`sum(${orders.sharesMicro})`;
+  const rows = await database
+    .select({
+      market: markets,
+      outcomeId: outcomes.id,
+      outcome: outcomes.label,
+      problemSlug: problems.slug,
+      problemTitle: problems.title,
+      shares,
+    })
+    .from(orders)
+    .innerJoin(markets, eq(markets.id, orders.marketId))
+    .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .where(and(eq(orders.accountId, accountId), eq(markets.status, 'resolved')))
+    .groupBy(markets.id, outcomes.id, problems.id)
+    .having(sql`${shares} > 0`)
+    .orderBy(desc(markets.resolvedAt), asc(markets.dueAt), asc(markets.id), asc(outcomes.label));
+  const resolved = groupByProblem(
+    rows.map((r) => {
+      const won = r.outcomeId === r.market.resolvedOutcomeId;
+      const sharesMicro = BigInt(r.shares);
+      return {
+        problem: publicProblem(r.market.problemId, r.problemSlug, r.problemTitle),
+        position: {
+          marketId: r.market.id,
+          marketSlug: r.market.slug,
+          marketLabel: marketLabel(r.market.kind, r.market),
+          url: pageUrl(marketPath(r.problemSlug, r.market.slug)),
+          dueAt: r.market.dueAt,
+          resolvedAt: r.market.resolvedAt ?? r.market.dueAt,
+          outcome: r.outcome,
+          sharesMicro,
+          result: won ? ('won' as const) : ('lost' as const),
+          payoutMicro: won ? sharesMicro : 0n,
+        },
+      };
+    }),
+  );
+  return { open, resolved };
 }
 
 /** A holding as a "My positions" row shows it: the market, named by its label as comments do, the outcome and how many shares. */

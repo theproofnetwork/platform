@@ -447,6 +447,13 @@ export const getProfileComments = route(async (req, params) => {
   return respond(S.AccountCommentList, await listAccountComments(profile.id, q), { principal });
 });
 
+/** Someone's exact positions, grouped by problem, open and resolved (issue #47). */
+export const getProfilePositions = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'));
+  return respond(S.ProfilePositions, await views.profilePositions(profile.id), { principal });
+});
+
 // -- me -----------------------------------------------------------------------
 
 function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
