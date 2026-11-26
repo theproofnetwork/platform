@@ -20,3 +20,17 @@ export function pgErrorCode(err: unknown): string | undefined {
 export function isUniqueViolation(err: unknown): boolean {
   return pgErrorCode(err) === '23505';
 }
+
+/**
+ * The name of the constraint a Postgres error names, read through Drizzle's
+ * wrapping like `pgErrorCode`: the wrapper itself has no `constraint`, so
+ * reading it there never matched (issue #27).
+ */
+export function pgConstraint(err: unknown): string | undefined {
+  for (let e: unknown = err, depth = 0; e && typeof e === 'object' && depth < 5; depth += 1) {
+    const constraint = (e as { constraint?: unknown }).constraint;
+    if (typeof constraint === 'string') return constraint;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return undefined;
+}

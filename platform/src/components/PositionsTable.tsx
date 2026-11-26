@@ -7,7 +7,7 @@ import { useOrder, type OrderResult } from './orders';
 import { OUTCOME } from './outcome';
 import { SellDialog } from './SellDialog';
 import { Badge, Fine, Note, Table, TableBody, TableCaption, Td, Th } from './ui';
-import { pct, qed, signedPctOf, signedQed, UNIT } from '@/lib/format';
+import { CURRENCY, money, pct, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath } from '@/lib/paths';
 
 /** The payout as a multiple of the stake, "(7.9×)"; nothing without a cost basis. */
@@ -16,14 +16,17 @@ function payoutMultiple(p: PositionJson): string | null {
   return basis > 0 ? `(${(Number(p.sharesMicro) / basis).toFixed(1)}×)` : null;
 }
 
+/** Why a position has no value (issue #48): it can't be sold any more. */
+const NO_SALE_VALUE = 'Not for sale: the market has stopped trading. It pays out when it resolves.';
+
 const pnlClass = (v: bigint | null) => (v === null || v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
 
 /**
  * Ported from acceptodds' `PositionsTable`. The viewer's positions, one row
  * per outcome held: what it cost (`Staked`), the average price paid
- * (`Bought @`), the payout if that outcome wins (one credit a share), and how
+ * (`Bought @`), the payout if that outcome wins (one unit of the currency a share), and how
  * it stands now: what selling it all would pay against what it cost, in
- * percent or in credits (the header toggles). That is the real sale quote,
+ * percent or in the currency (the header toggles). That is the real sale quote,
  * never the mark (AGENTS.md invariant 6), so right after a buy it is honestly
  * a little negative. A position in an open market can be sold in part or in
  * full (`SellDialog`).
@@ -67,10 +70,10 @@ export function PositionsTable({
                 <button
                   type="button"
                   className="cursor-pointer font-semibold hover:text-accent"
-                  title={`Show in ${absolute ? 'percent' : UNIT}`}
+                  title={`Show in ${absolute ? 'percent' : CURRENCY}`}
                   onClick={() => setAbsolute((a) => !a)}
                 >
-                  Value ({absolute ? UNIT : '%'})
+                  Value ({absolute ? CURRENCY : '%'})
                 </button>
                 <sup>b</sup>
               </Th>
@@ -93,7 +96,13 @@ export function PositionsTable({
       </div>
       <Fine>
         <sup>a</sup> Average price paid per share. <sup>b</sup> Profit or loss if sold now, against what it cost. Click
-        the heading to switch between percent and {UNIT}.
+        the heading to switch between percent and {CURRENCY}.
+        {positions.some((p) => p.saleValueMicro === null) && (
+          <>
+            {' '}
+            <sup>c</sup> {NO_SALE_VALUE}
+          </>
+        )}
       </Fine>
       {note && <Note ok={note.ok}>{note.text}</Note>}
     </>
@@ -146,23 +155,32 @@ function Row({
         )}
       </Td>
       <Td numeric className="pl-6">
-        {qed(basis)}
+        {money(basis)}
       </Td>
       <Td numeric className="pl-6">
         {basis > 0n ? pct(Number(basis) / Number(p.sharesMicro), true) : '—'}
       </Td>
       <Td numeric className="pl-6">
-        {qed(p.sharesMicro)}
+        {money(p.sharesMicro)}
         {payoutMultiple(p) && <span className="ml-1 font-sans text-[11px] text-muted">{payoutMultiple(p)}</span>}
       </Td>
       <Td
         numeric
         className={`pl-6 ${pnlClass(change)}`}
-        title={p.saleValueMicro === null ? undefined : `Selling it all now pays ${qed(p.saleValueMicro)} ${UNIT}`}
+        title={p.saleValueMicro === null ? NO_SALE_VALUE : `Selling it all now pays ${money(p.saleValueMicro)}`}
       >
-        {change === null ? '—' : absolute ? signedQed(change) : signedPctOf(change, basis)}
+        {change === null ? (
+          <>
+            —<sup>c</sup>
+          </>
+        ) : absolute ? (
+          signedMoney(change)
+        ) : (
+          signedPctOf(change, basis)
+        )}
       </Td>
-      <Td numeric className="pl-4 font-sans">
+      {/* Pinned to the right edge: on a phone the table scrolls, and "Sell" was out of sight (issue #48). */}
+      <Td numeric className="sticky right-0 bg-bg pl-4 font-sans">
         {p.marketStatus === 'open' && (
           <SellDialog
             position={p}

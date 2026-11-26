@@ -1,3 +1,4 @@
+import { CURRENCY } from '@/lib/format';
 import type { Metadata } from 'next';
 import { ProseLink, ProsePage, ProseSection } from '@/components/Prose';
 
@@ -25,9 +26,10 @@ export default function AboutPage() {
       <ProseSection title="How it works">
         <p>
           Each market is for one formal statement and has a due date. An automated market maker always quotes a price,
-          so you can buy or sell YES and NO at any time, with credits. Anyone may submit a proof: a git repository and a
-          commit. The platform checks it with a Lean verifier in a machine that is thrown away afterwards, and keeps the
-          evidence. A proof submitted by the due date that checks settles the market YES. If none does, it settles NO.
+          so you can buy or sell YES and NO at any time, with play money ({CURRENCY}). Anyone may submit a proof: a git
+          repository and a commit. The platform checks it with a Lean verifier in a machine that is thrown away
+          afterwards, and keeps the evidence. A proof submitted by the due date that checks settles the market YES. If
+          none does, it settles NO.
         </p>
       </ProseSection>
 

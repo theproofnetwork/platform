@@ -101,7 +101,7 @@ describe('trade', () => {
     await expect(trade(trader.id, market.marketId, market.yes, 10_000_000n, MAX, null, db)).rejects.toMatchObject({
       code: 'insufficient_balance',
     });
-    await expect(trade(trader.id, market.marketId, market.no, -1n, MAX, null, db)).rejects.toMatchObject({
+    await expect(trade(trader.id, market.marketId, market.no, -1_000_000n, MAX, null, db)).rejects.toMatchObject({
       code: 'insufficient_shares',
     });
   });

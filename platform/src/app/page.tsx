@@ -1,18 +1,22 @@
+import { Funnel } from 'lucide-react';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
 import type { OutcomeLabel } from '@/components/market-types';
 import { DueIn } from '@/components/DueIn';
 import { GettingStarted } from '@/components/GettingStarted';
+import { HoldingPnl } from '@/components/HoldingPnl';
 import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
 import {
+  BoxHeading,
   Button,
   Collapsible,
   EmptyState,
   Note,
   Popover,
+  PopoverClose,
   PopoverContent,
   PopoverTrigger,
   RuledList,
@@ -20,9 +24,8 @@ import {
   SectionHeading,
   SortSelect,
 } from '@/components/ui';
-import { day } from '@/lib/format';
+import { day, money, shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
-import { formatMicro } from '@/lib/money';
 import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
@@ -31,10 +34,13 @@ import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import {
+  accountPositions,
   countMarkets,
+  heldShares,
   listMarkets,
   listTags,
   problemMarketCounts,
+  type HeldShares,
   type MarketListFilter,
   type MarketView,
 } from '@/server/views';
@@ -82,7 +88,7 @@ async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, curso
  * tags, and, for a signed-in viewer who is not searching, the markets they
  * hold shares in and then the problems they follow, pinned above the rest.
  * A problem is listed in one section only: held beats followed beats all.
- * "My positions" lists each market held; the others one row per problem.
+ * Every section has one row per problem; "My positions" names each market held on it.
  */
 export default async function Home({
   searchParams,
@@ -111,7 +117,8 @@ export default async function Home({
   const pins = me !== undefined && !q;
 
   const [held, followed, all, tags] = await Promise.all([
-    pins ? section({ status, heldBy: me }, one(sp.hcursor), SECTION_PAGE) : null,
+    // One row per problem, like the other lists; the row lists every market held on it.
+    pins ? section({ status, heldBy: me, grouped: true }, one(sp.hcursor), SECTION_PAGE) : null,
     // Grouped, `exceptHeldBy` leaves out every problem with a market in "My positions".
     pins ? section({ status, followedBy: me, exceptHeldBy: me, grouped: true }, one(sp.fcursor), SECTION_PAGE) : null,
     // One row per problem: its next deadline, with how many markets it has.
@@ -130,6 +137,21 @@ export default async function Home({
     listTags({ limit: TAGS_MORE }),
   ]);
   const marketCounts = await problemMarketCounts([...all.items, ...(followed?.items ?? [])]);
+  const holdings =
+    held && me
+      ? await heldShares(
+          me,
+          held.items.map((m) => m.problem.id),
+          status,
+        )
+      : undefined;
+  // Each holding's P/L, as the portfolio works it out (`positionChange`), by market and outcome:
+  // only while the market trades, what selling it all would pay against what it cost.
+  const pnl = new Map<string, { change: bigint; basis: bigint }>();
+  if (holdings && holdings.size > 0 && me)
+    for (const p of await accountPositions(me))
+      if (p.saleValueMicro !== null)
+        pnl.set(`${p.marketId}:${p.outcome}`, { change: p.saleValueMicro - p.costBasisMicro, basis: p.costBasisMicro });
   // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
   // then onboarding an AI agent, until they have one.
   const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
@@ -182,11 +204,21 @@ export default async function Home({
           Search
         </Button>
         <SearchHelp />
+        {/* On a phone the sort and status fold into this one menu, with the search syntax. */}
+        <Filters
+          sorts={[undefined, ...sorts].map((s) => ({
+            label: SORT_LABELS[s ?? defaultSort],
+            href: href({ sort: s }),
+            current: s === sort,
+          }))}
+          statuses={STATUSES.map((s) => ({ label: s, href: href({ status: s }), current: s === status }))}
+          active={status !== 'open' || sort !== undefined}
+        />
       </form>
 
       {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
 
-      <div className="mt-2 mb-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 font-sans text-[13px] text-muted">
+      <div className="mt-2 mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
         {q && (
           <span>
             {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
@@ -196,10 +228,33 @@ export default async function Home({
             </Button>
           </span>
         )}
+        {/* The most used tags on the left; the status, then the sort, on the right. */}
+        {tags.length > 0 && (
+          <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
+            <span className="mr-0.5">Tags:</span>
+            {tags.slice(0, TAGS_SHOWN).map((t) => (
+              <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
+            ))}
+            {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
+          </nav>
+        )}
         <span className="flex-1" />
+        <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1 narrow:hidden">
+          {STATUSES.map((s) => (
+            <Link
+              key={s}
+              href={href({ status: s })}
+              aria-current={s === status ? 'true' : undefined}
+              className={s === status ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
+            >
+              {s}
+            </Link>
+          ))}
+        </nav>
         {/* Part of the search form: changing it searches again, keeping the words and the status. */}
         {/* Keyed by the sort: Next keeps a page's client state when only the query changes. */}
         <SortSelect
+          className="narrow:hidden"
           key={sort ?? ''}
           name="sort"
           form="search"
@@ -214,29 +269,7 @@ export default async function Home({
             </option>
           ))}
         </SortSelect>
-        <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1">
-          {STATUSES.map((s) => (
-            <Link
-              key={s}
-              href={href({ status: s })}
-              aria-current={s === status ? 'true' : undefined}
-              className={s === status ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
-            >
-              {s}
-            </Link>
-          ))}
-        </nav>
       </div>
-
-      {tags.length > 0 && (
-        <nav aria-label="Tags" className="mb-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 font-sans text-xs">
-          <span className="mr-0.5 text-muted">Tags:</span>
-          {tags.slice(0, TAGS_SHOWN).map((t) => (
-            <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
-          ))}
-          {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
-        </nav>
-      )}
 
       {all.total + pinnedCount === 0 && (
         <EmptyState>
@@ -265,7 +298,7 @@ export default async function Home({
             </>
           }
         >
-          <MarketList items={held.items} />
+          <MarketList items={held.items} holdings={holdings} pnl={pnl} />
           <More paged={held.paged} next={held.nextCursor} href={pageHref('hcursor', '#positions')} />
         </Collapsible>
       )}
@@ -317,12 +350,79 @@ function SearchHelp() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" title="Search syntax" aria-label="Search syntax">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          title="Search syntax"
+          aria-label="Search syntax"
+          className="narrow:hidden"
+        >
           ?
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="text-xs leading-normal text-muted">
         <SearchSyntax />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A choice in the {@link Filters} menu: a plain link, so it works without JavaScript. */
+type FilterChoice = { label: string; href: string; current: boolean };
+
+/**
+ * On a narrow screen, the sort, the status filter and the search syntax in one
+ * menu behind a funnel beside Search (after acceptodds'), in place of the row
+ * under the search bar. A dot on the funnel marks a sort or status other than
+ * the default.
+ */
+function Filters({ sorts, statuses, active }: { sorts: FilterChoice[]; statuses: FilterChoice[]; active: boolean }) {
+  const choices = (items: FilterChoice[]) => (
+    <div className="flex flex-wrap gap-x-4 gap-y-2">
+      {items.map((c) => (
+        <PopoverClose key={c.href} asChild>
+          <Link
+            href={c.href}
+            aria-current={c.current ? 'true' : undefined}
+            className={c.current ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
+          >
+            {c.label}
+          </Link>
+        </PopoverClose>
+      ))}
+    </div>
+  );
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          title="Filters and search syntax"
+          aria-label={active ? 'Filters and search syntax (filtered)' : 'Filters and search syntax'}
+          className="relative hidden narrow:flex narrow:items-center"
+        >
+          <Funnel aria-hidden="true" strokeWidth={1.5} className="size-5" />
+          {active && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-accent" />}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto font-sans text-[13px]">
+        <div>
+          <BoxHeading>Sort</BoxHeading>
+          {choices(sorts)}
+        </div>
+        <div>
+          <BoxHeading>Status</BoxHeading>
+          {choices(statuses)}
+        </div>
+        <details className="border-t border-rule pt-2.5">
+          <summary className="cursor-pointer text-ink">Search syntax</summary>
+          <div className="mt-2 text-xs leading-normal text-muted">
+            <SearchSyntax />
+          </div>
+        </details>
       </PopoverContent>
     </Popover>
   );
@@ -372,11 +472,29 @@ function More({ paged, next, href }: { paged: boolean; next: string | null; href
   );
 }
 
-function MarketList({ items, marketCounts }: { items: MarketView[]; marketCounts?: Map<string, number> }) {
+function MarketList({
+  items,
+  marketCounts,
+  holdings,
+  pnl,
+}: {
+  items: MarketView[];
+  marketCounts?: Map<string, number>;
+  /** The viewer's shares on each problem, for "My positions". */
+  holdings?: Map<string, HeldShares[]>;
+  /** Their P/L, by `marketId:outcome`. */
+  pnl?: Map<string, { change: bigint; basis: bigint }>;
+}) {
   return (
     <RuledList className="border-t-0">
       {items.map((m) => (
-        <MarketRow key={m.id} m={m} siblings={marketCounts?.get(m.id) ?? 1} />
+        <MarketRow
+          key={m.id}
+          m={m}
+          siblings={marketCounts?.get(m.id) ?? 1}
+          held={holdings?.get(m.problem.id)}
+          pnl={pnl}
+        />
       ))}
     </RuledList>
   );
@@ -385,49 +503,114 @@ function MarketList({ items, marketCounts }: { items: MarketView[]; marketCounts
 /**
  * A market, under its problem's title, linking to the problem's page with it
  * picked. `siblings` above 1 says its problem has that many markets, and the
- * row names which one it shows.
+ * due date says "(+n more)".
  */
-function MarketRow({ m, siblings }: { m: MarketView; siblings: number }) {
+function MarketRow({
+  m,
+  siblings,
+  held,
+  pnl,
+}: {
+  m: MarketView;
+  siblings: number;
+  held?: HeldShares[];
+  pnl?: Map<string, { change: bigint; basis: bigint }>;
+}) {
   const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
   const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
+  const traded = /[1-9]/.test(money(m.volumeMicro, 0));
   return (
-    <li className="flex items-center justify-between gap-4 py-3">
+    // A faint highlight on hover, carried 8px past each side by a shadow so the text doesn't move.
+    // The whole row opens the problem: the title's link covers it (`after:inset-0`), and the
+    // links inside it (a holding's market, the tags) sit above that.
+    <li className="relative flex min-h-16 items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
       <div className="min-w-0 flex-1">
-        <Link href={problemPath(m.problem.slug, m.slug)} className="block truncate hover:underline">
+        <Link
+          href={problemPath(m.problem.slug, m.slug)}
+          className="block truncate after:absolute after:inset-0 hover:underline"
+        >
           {m.problem.title}
         </Link>
-        <div className="font-sans text-xs text-muted">
-          {siblings > 1 && (
-            <span className="text-ink">
-              {m.label} of {siblings} markets ·{' '}
-            </span>
-          )}
-          {m.verifier.name} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
-          {formatMicro(m.volumeMicro, 0)} credits
-          <span className="sm:hidden"> · {statusText(m)}</span>
+        {/* On a phone, the due date moves under the title. */}
+        <div className="font-sans text-xs whitespace-nowrap text-muted sm:hidden">
+          <Due m={m} siblings={siblings} />
         </div>
+        {held && held.length > 0 && (
+          // One line per holding, the next deadline first.
+          <ul aria-label="Your positions" className="my-1.5 space-y-1 pl-3 font-sans text-xs">
+            {held.map((h) => (
+              <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
+                <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
+                <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
+                <Link
+                  href={problemPath(m.problem.slug, h.marketSlug)}
+                  className="relative z-10 text-muted hover:underline"
+                >
+                  @ {h.market}
+                </Link>
+                <Pnl of={pnl?.get(`${h.marketId}:${h.outcome}`)} />
+              </li>
+            ))}
+          </ul>
+        )}
         {m.problem.tags.length > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1 font-sans text-xs">
+          <div className="relative z-10 mt-1 flex w-fit flex-wrap gap-1 font-sans text-xs">
             {m.problem.tags.map((t) => (
               <TagLink key={t} tag={t} />
             ))}
           </div>
         )}
       </div>
-      <div className="shrink-0 text-right font-sans text-[13px] text-muted max-sm:hidden">{statusText(m)}</div>
-      {resolved ? (
-        <div className={`w-20 shrink-0 text-right font-mono text-lg ${OUTCOME[resolved].text}`}>
-          {resolved.toUpperCase()} ✓
+      <div className="shrink-0 text-right font-sans text-[13px] whitespace-nowrap text-muted max-sm:hidden">
+        <Due m={m} siblings={siblings} />
+      </div>
+      {/* The odds (or the outcome), centred like the rest; the volume at the foot of the row, level with the tags. */}
+      <div className="flex w-24 shrink-0 flex-col self-stretch text-right">
+        <div className="flex flex-1 items-center justify-end">
+          {resolved ? (
+            <span className={`font-mono text-lg ${OUTCOME[resolved].text}`}>{resolved.toUpperCase()} ✓</span>
+          ) : (
+            yes && (
+              <span className="font-mono text-lg">
+                {Math.round(yes.price * 100)}%
+                <span className="ml-1 font-sans text-xs text-muted">{yes.label.toUpperCase()}</span>
+              </span>
+            )
+          )}
         </div>
-      ) : (
-        yes && (
-          <div className="w-20 shrink-0 text-right font-mono text-lg">
-            {Math.round(yes.price * 100)}%
-            <span className="ml-1 font-sans text-xs text-muted">{yes.label.toUpperCase()}</span>
+        {/* Left out while nothing (that shows as more than \$0) has traded. */}
+        {traded && (
+          <div className="pb-0.5 font-sans text-[11px] whitespace-nowrap text-muted">
+            volume {money(m.volumeMicro, 0)}
           </div>
-        )
-      )}
+        )}
+      </div>
     </li>
+  );
+}
+
+/** A holding's P/L beside it, green or red; a click shows it in the currency (`HoldingPnl`). */
+function Pnl({ of }: { of?: { change: bigint; basis: bigint } }) {
+  if (!of) return null;
+  return (
+    <>
+      {' '}
+      <HoldingPnl changeMicro={of.change.toString()} basisMicro={of.basis.toString()} />
+    </>
+  );
+}
+
+/**
+ * The row's due date (or how it ended), and "(+2 more)" when its problem has
+ * other markets: the row shows the one with the next deadline, and the problem's
+ * page has the rest.
+ */
+function Due({ m, siblings }: { m: MarketView; siblings: number }) {
+  return (
+    <>
+      {statusText(m)}
+      {siblings > 1 && <span className="ml-1 text-faint">(+{siblings - 1} more)</span>}
+    </>
   );
 }
 

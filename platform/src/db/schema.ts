@@ -716,7 +716,7 @@ export const verificationEvidence = pgTable('verification_evidence', {
   decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }).notNull(),
 });
 
-/** Per-credential token buckets for the API rate limit. Bookkeeping, no foreign keys. */
+/** Per-account token buckets for the API rate limit (F-002-AC6). Bookkeeping, no foreign keys. */
 export const rateLimitBuckets = pgTable('rate_limit_buckets', {
   key: text('key').primaryKey(),
   tokens: doublePrecision('tokens').notNull(),

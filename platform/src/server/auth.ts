@@ -52,13 +52,20 @@ function bearer(req: Request): string | null | undefined {
   return match ? match[1] : null;
 }
 
-async function limit(key: string, scopes: readonly TokenScope[]): Promise<RateLimitResult> {
-  const rateLimit = await consume(key, rateLimitConfig(scopes.includes('admin')));
+/**
+ * One bucket per account, shared by its browser session and all its tokens
+ * (F-002-AC6), so adding keys never multiplies the limit. A credential with the
+ * `admin` scope draws from the account's larger admin bucket instead: the two
+ * sizes can't share one row.
+ */
+async function limit(accountId: string, scopes: readonly TokenScope[]): Promise<RateLimitResult> {
+  const admin = scopes.includes('admin');
+  const rateLimit = await consume(`${admin ? 'account-admin' : 'account'}:${accountId}`, rateLimitConfig(admin));
   if (!rateLimit.allowed) {
     throw new ApiError(
       429,
       'rate_limited',
-      'too many requests for this credential',
+      'too many requests for this account',
       { retryAfterSeconds: rateLimit.retryAfterSeconds },
       rateLimitHeaders(rateLimit),
     );
@@ -103,7 +110,7 @@ async function authenticateToken(token: string | null): Promise<Principal> {
   const [account] = await getDb().select().from(accounts).where(eq(accounts.userId, verified.userId));
   if (!account) throw new ApiError(401, 'unauthorized', 'token has no account');
 
-  const rateLimit = await limit(`apikey:${verified.id}`, verified.scopes);
+  const rateLimit = await limit(account.id, verified.scopes);
   return { account, method: 'token', scopes: verified.scopes, credentialId: verified.id, rateLimit };
 }
 
@@ -124,7 +131,7 @@ async function authenticateSession(req: Request): Promise<Principal | null> {
   const scopes: readonly TokenScope[] = isAdminEmail(session.user.email)
     ? [...SESSION_SCOPES, 'admin']
     : SESSION_SCOPES;
-  const rateLimit = await limit(`user:${session.user.id}`, scopes);
+  const rateLimit = await limit(account.id, scopes);
   return { account, method: 'session', scopes, credentialId: session.session.id, rateLimit };
 }
 

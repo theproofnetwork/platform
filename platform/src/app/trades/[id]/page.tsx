@@ -3,8 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { OUTCOME } from '@/components/outcome';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
-import { clock, day, pct, shares } from '@/lib/format';
-import { formatMicro } from '@/lib/money';
+import { clock, day, money, pct, shares } from '@/lib/format';
 import { findTrade } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
@@ -49,7 +48,7 @@ export default async function TradePage({ params }: Params) {
             <span className={OUTCOME[trade.outcome].text}>{trade.outcome.toUpperCase()}</span>
           </span>
         </KeyValue>
-        <KeyValue label={sell ? 'Paid out' : 'Cost'}>{formatMicro(abs(trade.costMicro))} credits</KeyValue>
+        <KeyValue label={sell ? 'Paid out' : 'Cost'}>{money(abs(trade.costMicro))}</KeyValue>
         <KeyValue label={`${trade.outcome.toUpperCase()} price`}>
           <span>
             <span className="text-muted">{pct(trade.priceBefore, true)} →</span> {pct(trade.priceAfter, true)}

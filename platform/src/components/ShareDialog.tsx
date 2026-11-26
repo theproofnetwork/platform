@@ -1,5 +1,6 @@
 'use client';
 
+import { Share } from 'lucide-react';
 import { Button, CopyField, Dialog, DialogContent, DialogTitle, DialogTrigger } from './ui';
 import { track } from '@/lib/track';
 
@@ -49,19 +50,6 @@ export function shareHref(service: ShareService, text: string, url: string): str
   }
 }
 
-/** The share glyph: a box with an arrow leaving it. */
-function ShareIcon() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      className="mr-1 inline-block size-3.5 -translate-y-px fill-none stroke-current stroke-[1.5]"
-    >
-      <path d="M8 10V1.5M4.75 4.5 8 1.25l3.25 3.25M5 7H3v7.5h10V7h-2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 /**
  * Share a page: a button that opens a dialog with X, LinkedIn, Bluesky and
  * WhatsApp, each in its own colours and mark, then the link to copy. Each
@@ -74,7 +62,7 @@ export function ShareDialog({ url, text, title = 'Share' }: { url: string; text:
     <Dialog onOpenChange={(open) => open && track('share_opened')}>
       <DialogTrigger asChild>
         <Button variant="quiet">
-          <ShareIcon />
+          <Share aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-3.5 -translate-y-px" />
           share
         </Button>
       </DialogTrigger>

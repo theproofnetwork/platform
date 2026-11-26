@@ -18,7 +18,7 @@ import {
   SegmentedControl,
 } from './ui';
 import { soldBasis } from '@/lib/cost-basis';
-import { multiple, pct, qed, shares, signedQed, UNIT } from '@/lib/format';
+import { money, multiple, pct, qed, shares, signedMoney, signedQed } from '@/lib/format';
 import { parseUnits } from '@/lib/money';
 import { track } from '@/lib/track';
 
@@ -128,12 +128,12 @@ export function SellDialog({
               <span className="font-mono">{shares(size, 2)}</span>
             </KeyValue>
             <KeyValue label="You receive">
-              <b>{proceeds !== null ? `${qed(proceeds)} ${UNIT}` : '…'}</b>
+              <b>{proceeds !== null ? money(proceeds) : '…'}</b>
             </KeyValue>
             {gain !== null && proceeds !== null && cost !== null && (
               <KeyValue label="Profit">
                 <span className={`font-mono ${gain < 0n ? 'text-down' : gain > 0n ? 'text-up' : ''}`}>
-                  {signedQed(gain)} {UNIT} ({multiple(proceeds, cost)})
+                  {signedMoney(gain)} ({multiple(proceeds, cost)})
                 </span>
               </KeyValue>
             )}
@@ -150,11 +150,7 @@ export function SellDialog({
         <Button disabled={!quote || size === null || busy} onClick={() => void sell()}>
           {busy ? '…' : size !== null ? `Sell ${shares(size, 2)} ${label}` : 'Sell'}
         </Button>
-        {proceeds !== null && (
-          <Fine as="div">
-            Refused if the proceeds fall below {qed(proceeds)} {UNIT}.
-          </Fine>
-        )}
+        {proceeds !== null && <Fine as="div">Refused if the proceeds fall below {money(proceeds)}.</Fine>}
         {error && <Note ok={false}>{error}</Note>}
       </DialogContent>
     </Dialog>

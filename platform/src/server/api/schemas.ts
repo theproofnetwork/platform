@@ -9,6 +9,7 @@ import { MARKET_KINDS } from '@/lib/market-kinds';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
+import { TOKEN_NAME_MAX } from '@/lib/token-name';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -19,7 +20,7 @@ import { API_ERROR_CODES } from './errors';
  * here does not exist in the API.
  *
  * Conventions, as in acceptodds:
- * - Amounts and share quantities are integer **micro-units** (1 credit =
+ * - Amounts and share quantities are integer **micro-units** (`\$1` =
  *   1,000,000), named `…Micro`, serialised as decimal strings so no client
  *   parses them into a float. Requests accept a string or a JSON integer.
  * - Prices are probabilities in [0, 1], as JSON numbers.
@@ -30,7 +31,7 @@ import { API_ERROR_CODES } from './errors';
 // primitives
 // ---------------------------------------------------------------------------
 
-const MICRO_DESCRIPTION = 'Integer micro-units (1 credit = 1,000,000), as a decimal string.';
+const MICRO_DESCRIPTION = 'Integer micro-units of `\\$` (`1 \\$` = 1,000,000), as a decimal string.';
 
 /** Output: a bigint, sent as a decimal string (`http.respond` converts it). */
 export const Micro = z
@@ -267,7 +268,7 @@ export const MarketListQuery = PageQuery.extend({
     .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
   q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
     description:
-      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (credits), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is left out and listed in `ignored`.',
+      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `\\$`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is left out and listed in `ignored`.',
   }),
   sort: z.enum(MARKET_SORTS).optional().meta({
     description:
@@ -396,10 +397,20 @@ export const CreateMarketRequest = z
   })
   .meta({ id: 'CreateMarketRequest' });
 
+/**
+ * A trade's size: the market maker prices it as a JS number, so it must be a
+ * safe integer (|n| < 2^53, about 9 billion shares). Larger ones were a 500
+ * (issue #48, LM-03).
+ */
+const TradeSize = MicroInput.refine(
+  (n) => n <= BigInt(Number.MAX_SAFE_INTEGER) && n >= -BigInt(Number.MAX_SAFE_INTEGER),
+  { message: 'at most 9007199254740991 micro-shares' },
+);
+
 export const TradeRequest = z
   .object({
     outcome: OutcomeLabel,
-    sharesMicro: MicroInput.meta({ description: 'Signed: positive buys, negative sells.' }),
+    sharesMicro: TradeSize.meta({ description: 'Signed: positive buys, negative sells. At most 2^53 − 1.' }),
   })
   .meta({ id: 'QuoteRequest' });
 
@@ -836,7 +847,7 @@ export const TokenList = z.object({ items: z.array(TokenRecord) }).meta({ id: 'T
 
 export const MintTokenRequest = z
   .object({
-    name: z.string().trim().min(1).max(100),
+    name: z.string().trim().min(1).max(TOKEN_NAME_MAX),
     scopes: z
       .array(z.enum(['read', 'trade']))
       .min(1)

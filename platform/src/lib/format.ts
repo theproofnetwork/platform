@@ -8,14 +8,30 @@
 
 const MICRO = 1_000_000n;
 
-/** The unit amounts are shown in, after the amount: "1,000.00 credits". */
-export const UNIT = 'credits';
+/**
+ * The play currency's symbol: a backslash and a dollar, `\$`, LaTeX's escaped
+ * dollar, before the amount as in "\$12.50" (issue #55). Play money with no cash
+ * value. The backslash is part of the symbol and must stay visible: in Markdown
+ * (and so in KaTeX) `\$` is an escape that shows as a bare `$`, so the symbol
+ * never goes through the renderer; only people's own comments and descriptions
+ * are rendered that way. In Markdown meant to be read rendered, write it in a
+ * code span (`` `\$` ``), where a backslash is literal.
+ */
+export const CURRENCY = '\\$';
+
+/** Between an amount and the symbol after it: a no-break space, so "12.50 \\$" never wraps apart. */
+export const CURRENCY_GAP = '\u00a0';
+
+/** A number followed by the symbol: "12.50 \\$". */
+export function withCurrency(amount: string): string {
+  return `${amount}${CURRENCY_GAP}${CURRENCY}`;
+}
 
 function group(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** "1184200000" -> "1,184.20" (credits). Rounds toward zero at the last shown place. */
+/** "1184200000" -> "1,184.20", the bare number. Rounds toward zero at the last shown place. */
 export function qed(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
   const neg = v < 0n;
@@ -23,6 +39,26 @@ export function qed(micro: string | bigint, decimals = 2): string {
   const whole = group((abs / MICRO).toString());
   const frac = (abs % MICRO).toString().padStart(6, '0').slice(0, decimals);
   return `${neg ? '−' : ''}${whole}${decimals > 0 ? '.' + frac : ''}`;
+}
+
+/**
+ * A balance as the navbar and `/account` show it: to the cent, "797.54 \\$".
+ * The navbar once floored it to "797", which next to the account page looked like a loss (issue #48).
+ */
+export function balance(micro: string | bigint): string {
+  return money(micro);
+}
+
+/** An amount in the currency, the symbol after it: "1,184.20 \\$", "−3.00 \\$" (issue #55). */
+export function money(micro: string | bigint, decimals = 2): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return withCurrency(qed(v, decimals));
+}
+
+/** A P&L in the currency: "+12.30 \\$", "−3.00 \\$", "0.00 \\$". */
+export function signedMoney(micro: string | bigint, decimals = 2): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return `${v > 0n ? '+' : ''}${money(v, decimals)}`;
 }
 
 /** A P&L: "+12.30", "−3.00", "0.00". */
@@ -63,16 +99,13 @@ export function pct(p: number, precise = false): string {
 }
 
 /**
- * What a payout returns on its cost, for display: a multiple ("×3.20") when
- * it at least doubles the money, else the gain as a percentage ("+35%",
- * "−2%"). A float, for display only; `null` for a zero cost.
+ * What a payout returns on its cost, for display, always as a multiple
+ * ("×3.20", "×1.81"), so the trade box never mixes a multiple and a percentage
+ * (issue #48). A float, for display only; `null` for a zero cost.
  */
 export function payoutReturn(payoutMicro: bigint, costMicro: bigint): string | null {
   if (costMicro <= 0n) return null;
-  const ratio = Number(payoutMicro) / Number(costMicro);
-  if (ratio >= 2) return `×${ratio.toFixed(2)}`;
-  const gain = Math.round((ratio - 1) * 100);
-  return `${gain < 0 ? '−' : '+'}${Math.abs(gain)}%`;
+  return `×${(Number(payoutMicro) / Number(costMicro)).toFixed(2)}`;
 }
 
 /** What a sale returns on what the shares cost, as a multiple: "×1.24", "×0.87". Display only; `null` for a zero cost. */
