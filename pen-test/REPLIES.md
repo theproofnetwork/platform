@@ -371,3 +371,71 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 |---|---|
 | The tests | Taken, all of them |
 | RE8-2 a full disk blames a good copy | **Fixed:** only what tar says when it can't read an archive counts. Anything else, as a full disk, is the node's |
+
+## Round 12 (2026-11-25, at `67a8f38`)
+
+| Finding | Answer |
+|---|---|
+| 1 a sick node uses up a job's tries | **Fixed:** a failed job waits 30 s, then 1 and 2 min, and doesn't go to the node that failed it for 10 min after that. A node that fails three jobs in a row gets none for 30 min (changed below), doesn't count as a machine, and operators are told. Bad copies don't count |
+| 1 a `stalled` submission can't be made again | **Fixed:** it isn't the live one any more. It still holds its market |
+| 2 past the reserve | **Fixed:** refused when submitting and when a challenge is checked (503 `budget_exhausted`). What was accepted before: changed below |
+| 3 an outage throws away finished work | **Fixed:** a node goes on reporting for 15 min after the paid time. That is taken as long as nobody else has the job, and the failure isn't counted then |
+| 3 what still runs | **Accepted:** it is stopped when its paid time ends, as nothing else limits a node nobody can reach. It is tried again later |
+| E11B-1 two manifests, another default disk | **Accepted** |
+| A paid balance of 1 µ | **Accepted** |
+| A market on a proven challenge | A question of market design |
+| Status, reasons, executor restart | **Accepted** |
+
+## Round 12, node counting (2026-11-25, at `97cf542`)
+
+| Finding | Answer |
+|---|---|
+| A submitter can bench every node | **Fixed:** a failure counts against a node only when the same job then ends well on another. What fails everywhere counts against none |
+| NUL in a report, 413, refused uploads | **Fixed:** the Worker answers 400 to text Postgres can't store. A node whose report or uploads are refused tells of its steps that their output is no good (`couldnt_finish` / `output_limit`), instead of failing the job |
+| `plain_dir` | **Fixed** in the code: printable characters only. In use with the next Lean image |
+| Benched again by its next failure, no alarm | **Fixed:** failures count from 1 again after 30 min without one, so each bench takes three and has its alarm |
+| One job's failures count against several nodes | **Fixed** by the first |
+
+## Round 13 and the review (2026-11-25, at `97cf542`)
+
+| Finding | Answer |
+|---|---|
+| 1 prod's data | **Fresh.** 0005 to 0020 are one migration, which fails on a database with challenges. Round 12's is the next one, for dev. A dump of both chains is the same |
+| 2 `deploy.yml`, 3 verifiers without a manifest | **Fixed:** the old stack is gone from this branch: the runner, its workflows, the platform's Dockerfile and compose file, the old verification service. Every verifier has a manifest |
+| 4 past the reserve | **Fixed:** the reserve only refuses new runs. What was accepted runs; at the full cap it waits for the next month, and its market with it. Nothing ends as `budget_exhausted` any more |
+| 5 a dependency in a `subDir` | **Fixed,** with a test; in use with the next Lean image. A dependency that isn't all there is a fault, and no rejection |
+| 6 a full disk of a node | **Fixed:** `/out` is allocated before the step runs, so a node without room fails the job itself |
+| 7 a storage outage | **Fixed:** inputs are tried for about a minute. When uploads fail for too long the node stops paying on, and goes on telling for 15 min |
+| 8 operations | **Fixed:** a missing setting is logged, and operators hear of work that waits for 15 min without a machine. `ADMIN_EMAILS` is in the list for production |
+| 9 old nodes | **Fixed:** nodes ignore fields they don't know, and a machine with another executor than today's gets no work |
+| A late report keeps the refund | **Fixed:** it is charged again |
+| Every report looks at all runs that wait for fetches | **Fixed:** only at its own |
+| The other small ones | Open |
+
+## Round 14 (2026-11-25, at `dd58585`)
+
+| Finding | Answer |
+|---|---|
+| 1 a full `/out` benches a node | **Fixed:** what the steps of a job make and read together fits its `diskMb`, or the step ends with the limit `disk`. The node keeps room for that three times (`/out`, what is taken, packed), and its disk is larger. A failure counts only when the group really ends well elsewhere |
+| 2 a node that can't work | **Fixed:** whatever fails before the steps is told with `/failed`; after a failure the node waits 5 s to about 5 min before the next job. A lease that ran out counts against its node too, by the same rule as a failure |
+| 3 every 400 and 413 is the steps' fault | **Fixed:** only `too_large`, `unstorable` and `too_many_archives`, in the Worker's words. Any other fails the job on that node. Uploads go 64 at a time; `sandbox_error` and `quota` stay |
+| 4 a half counts an earlier failure again | **Fixed:** counted once |
+| 5 a machine all month for little | **Fixed:** a run costs at least a minute (once, not for each of its jobs) |
+| 6 a longer storage outage | **Accepted:** a job has three retries after that minute, each later than the one before. After those the run stalls and operators hear of it |
+| 7 `0006` again | **Not in use:** dev is at the old `0020`. In `backend-redesign.md` |
+| Deadlock of two reports | **Fixed:** nodes are locked in one order |
+| `keptFile`, `uploadId` | **Fixed.** A kept file that can't be stored counts as not there |
+| Old fetch nodes, the outbox, migration messages, a `null` manifest, the API's texts, unused alarms, the README | **Fixed** |
+| The others | Open |
+
+## Round 15 and the security review (2026-11-26, at `7e8e644` and `62490dc`)
+
+| Finding | Answer |
+|---|---|
+| A node with a fuller disk than the reserve | **Fixed:** `make_room` fails when it can't free the room, so the node fails the job before its steps. Unpacked images of other verifiers may be evicted too, least recently used first. The reserve is 4 × `diskMb` plus 64 MB and the logs |
+| The run's minute after a rejection | **Fixed:** what is given back never takes a run below its minute, also when its other jobs are cancelled |
+| A late unusable report counted twice | **Fixed:** not counted again |
+| An outbox event that always fails | **Fixed:** one alarm at its 10th try |
+| `/failed` with a `null` body | **Fixed** |
+| Local databases at `dd58585` | A line in `backend-redesign.md` |
+| The others | Accepted as they are, as you suggested |

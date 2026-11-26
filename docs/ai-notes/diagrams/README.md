@@ -1,5 +1,7 @@
 # Diagrams
 
+> **History.** The old stack (`runner/`, `verifiers/lean`, `docker-compose.prod.yml`) was removed on 2026-11-25. What runs now: [backend-redesign.md](../backend-redesign.md).
+
 Maintained by the AI. Visualizations of how the platform is put together. Updated 2026-11-21: **they show the stack before the backend redesign** ([backend-redesign.md](../backend-redesign.md)), and change at the cutover.
 
 | File | Answers |

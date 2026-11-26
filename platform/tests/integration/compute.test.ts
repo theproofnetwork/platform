@@ -5,7 +5,7 @@ import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPool } from '@/db';
 import { applyGrants } from '@/db/grants';
-import { jobs, nodes, outbox, runs, steps, usageEntries, wallets } from '@/db/verify-schema';
+import { cloudSpend, jobs, nodes, outbox, runs, steps, usageEntries, wallets } from '@/db/verify-schema';
 import { Manifest, type Resources, type StepReport } from '@/lib/contract';
 import {
   expire,
@@ -15,9 +15,16 @@ import {
   heartbeat,
   lease as leaseJob,
   MAX_RETRIES,
+  MIN_PAID_MS,
+  OTHER_NODE_MS,
+  PLATFORM_CAP_MICRO,
   pricePerHour,
   recordCloudSpend,
   report,
+  reserveOf,
+  RETRY_MS,
+  SICK_FAILURES,
+  SICK_MS,
   SLICE_MS,
   startRun,
   type QueueOptions,
@@ -87,6 +94,7 @@ const run = async (jobId: string) =>
   )[0];
 const job = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0];
 const wallet = async (id: string) => (await db.select().from(wallets).where(eq(wallets.accountId, id)))[0];
+const failuresOf = async (id: string) => (await db.select().from(nodes).where(eq(nodes.id, id)))[0].failures;
 const events = async () => (await db.select().from(outbox).orderBy(outbox.id)).map((o) => o.kind);
 
 async function balance(accountId: string): Promise<bigint> {
@@ -335,9 +343,10 @@ describe('our failures', () => {
     await lease(db, 'old', { now: T0 });
     expect(await expire(db, { now: at(SLICE_MS) })).toBe(1);
     expect(await balance(account)).toBe(FREE_CAP_MICRO);
-    expect((await lease(db, 'new', { now: at(SLICE_MS) }))?.leaseNo).toBe(2);
+    expect(await lease(db, 'new', { now: at(SLICE_MS + RETRY_MS - 1) })).toBeNull();
+    expect((await lease(db, 'new', { now: at(SLICE_MS + RETRY_MS) }))?.leaseNo).toBe(2);
 
-    const late = { now: at(SLICE_MS + 1) };
+    const late = { now: at(SLICE_MS + RETRY_MS + 1) };
     expect(await heartbeat(db, id, 1, late)).toBeNull();
     expect(await complete(db, id, 1, 'forged', late)).toBe(false);
     expect(await failed(db, id, 1, late)).toBe(false);
@@ -345,11 +354,125 @@ describe('our failures', () => {
     expect((await run(id)).result).toMatchObject({ verdict: 'passed' });
   });
 
-  it('refuses a report after the paid time, even before the sweep', async () => {
+  it('takes a report after the paid time, as long as nobody else has the job', async () => {
     const { id } = await add(randomUUID());
     await lease(db, 'n', { now: T0 });
-    expect(await complete(db, id, 1, 'late', { now: at(SLICE_MS) })).toBe(false);
     expect(await heartbeat(db, id, 1, { now: at(SLICE_MS) })).toBeNull();
+    await expire(db, { now: at(SLICE_MS) });
+    expect(await job(id)).toMatchObject({ status: 'queued', failures: 1, expired: true });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(SLICE_MS + 60_000) })).toBe(true);
+    expect(await job(id)).toMatchObject({ status: 'done', failures: 0, expired: false });
+    expect((await run(id)).result).toMatchObject({ outcome: 'ran', verdict: 'passed' });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(SLICE_MS + 60_001) })).toBe(false);
+    // It ran after all, so it isn't free.
+    const { rows } = await db.execute(
+      sql`select -sum(free_micro + paid_micro) as used from verify.usage_entries where job_id = ${id}`,
+    );
+    expect(BigInt(rows[0].used as string)).toBe(SLICE);
+    await expectBooksBalance();
+  });
+
+  it('counts a late report that makes no sense once, as the lease that ran out was counted already', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await expire(db, { now: at(SLICE_MS) });
+    expect(await report(db, id, 1, [accepted('nope')], { now: at(SLICE_MS + 1) })).toBe('again');
+    expect(await job(id)).toMatchObject({ status: 'queued', failures: 1 });
+  });
+
+  it('takes no late report of a job its node gave up', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    expect(await complete(db, id, 1, { ok: true }, { now: at(1) })).toBe(false);
+  });
+
+  it('tries a job on another node first, and later on the same', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    expect(await lease(db, 'n', { now: at(RETRY_MS) })).toBeNull();
+    expect((await lease(db, 'n1', { now: at(RETRY_MS) }))?.leaseNo).toBe(2);
+    await failed(db, id, 2, { now: at(RETRY_MS) });
+    expect(await lease(db, 'n1', { now: at(2 * RETRY_MS) })).toBeNull();
+    expect(await lease(db, 'n', { now: at(3 * RETRY_MS - 1) })).toBeNull();
+    expect((await lease(db, 'n', { now: at(3 * RETRY_MS) }))?.leaseNo).toBe(3);
+    await failed(db, id, 3, { now: at(3 * RETRY_MS) });
+    expect((await lease(db, 'n', { now: at(7 * RETRY_MS + OTHER_NODE_MS) }))?.leaseNo).toBe(4);
+  });
+
+  it('gives a node that fails what others don’t none for a while, and tells operators each time', async () => {
+    let from = 0;
+    for (const bench of [1, 2]) {
+      for (let i = 0; i < SICK_FAILURES; i++) {
+        const { id } = await add(randomUUID());
+        expect((await lease(db, 'n', { now: at(from) }))?.id).toBe(id);
+        await failed(db, id, 1, { now: at(from) });
+        from += RETRY_MS;
+        await lease(db, `n${i}`, { now: at(from) });
+        await complete(db, id, 2, { ok: true }, { now: at(from) });
+      }
+      const { id } = await add(randomUUID());
+      expect(await lease(db, 'n', { now: at(from) })).toBeNull();
+      expect((await lease(db, 'n1', { now: at(from) }))?.id).toBe(id);
+      await complete(db, id, 1, { ok: true }, { now: at(from) });
+      expect((await events()).filter((e) => e === 'node.failing')).toHaveLength(bench);
+      from += SICK_MS;
+    }
+  });
+
+  it('counts a lost lease too, once the job ends well elsewhere', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await expire(db, { now: at(SLICE_MS) });
+    const now = at(SLICE_MS + RETRY_MS);
+    await lease(db, 'n1', { now });
+    await complete(db, id, 2, { ok: true }, { now });
+    expect(await failuresOf('n')).toBe(1);
+    expect((await job(id)).failedOn).toEqual([]);
+  });
+
+  it('counts nothing when the job doesn’t end well elsewhere either', async () => {
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await failed(db, id, 1, { now: T0 });
+    await lease(db, 'n1', { now: at(RETRY_MS) });
+    const died: StepReport = { step: 'judge', end: { kind: 'limit', limit: 'disk' }, outputs: [] };
+    expect(await report(db, id, 2, [died], { now: at(RETRY_MS) })).toBe('done');
+    expect(await failuresOf('n')).toBe(0);
+  });
+
+  it('counts nothing against nodes for a job that fails everywhere', async () => {
+    const { id } = await add(randomUUID());
+    for (let n = 1; n <= MAX_RETRIES + 1; n++) {
+      const now = at(n * OTHER_NODE_MS * 2);
+      await lease(db, `n${n % 2}`, { now });
+      await failed(db, id, n, { now });
+    }
+    expect((await job(id)).status).toBe('stalled');
+    expect((await db.select().from(nodes)).every((n) => n.failures === 0)).toBe(true);
+    expect(await events()).toEqual(['run.stalled']);
+  });
+
+  it('refuses new runs of the free quota once the month’s reserve is reached, and runs what was accepted', async () => {
+    const [free, paying] = [randomUUID(), randomUUID()];
+    await fund(free, 1_000_000n);
+    await fund(paying, 0n);
+    await topUp(db, paying, 1_000_000n, 'p', T0);
+    const [a, b] = [await add(free), await add(paying)];
+    const month = new Date().toISOString().slice(0, 7);
+    await db
+      .insert(cloudSpend)
+      .values([
+        { month, spentMicro: reserveOf(PLATFORM_CAP_MICRO) },
+        ...(month === '2026-11' ? [] : [{ month: '2026-11', spentMicro: reserveOf(PLATFORM_CAP_MICRO) }]),
+      ]);
+    await expect(requireQuota(free, ONE, db)).rejects.toMatchObject({ status: 503, code: 'budget_exhausted' });
+    await expect(requireQuota(paying, ONE, db)).resolves.toBeUndefined();
+    const got = [await lease(db, 'n', { now: T0 }), await lease(db, 'n1', { now: T0 })];
+    expect(got.map((j) => j?.runId).sort()).toEqual([a.runId, b.runId].sort());
+    await expectBooksBalance();
   });
 
   it('keeps its place in the queue', async () => {
@@ -358,7 +481,7 @@ describe('our failures', () => {
     await add(account);
     await lease(db, 'n', { now: T0 });
     await failed(db, first.id, 1, { now: T0 });
-    expect((await lease(db, 'n', { now: T0 }))?.id).toBe(first.id);
+    expect((await lease(db, 'n1', { now: at(RETRY_MS) }))?.id).toBe(first.id);
   });
 
   it('stalls after the last retry, free of charge, with one event', async () => {
@@ -366,8 +489,8 @@ describe('our failures', () => {
     await fund(account, FREE_CAP_MICRO);
     const { id } = await add(account);
     for (let n = 1; n <= MAX_RETRIES + 1; n++) {
-      await lease(db, 'n', { now: T0 });
-      await failed(db, id, n, { now: T0 });
+      await lease(db, `n${n}`, { now: at(n * 600_000) });
+      await failed(db, id, n, { now: at(n * 600_000) });
     }
     expect((await job(id)).status).toBe('stalled');
     expect(await lease(db, 'n', { now: T0 })).toBeNull();
@@ -511,7 +634,10 @@ describe('groups', () => {
     expect(await report(db, c.id, 1, [accepted('right')], { now: at(2500) })).toBe('lost');
     expect(await lease(db, 'n', { now: at(3000) })).toBeNull();
     expect(await events()).toEqual(['run.done']);
-    expect(await balance(account)).toBeGreaterThan(FREE_CAP_MICRO - 200n);
+    // A run costs a minute, however short its jobs were; the minute isn't paid again for each.
+    const used = priceOf(MIN_PAID_MS, PRICE);
+    expect(await balance(account)).toBeGreaterThanOrEqual(FREE_CAP_MICRO - used);
+    expect(await balance(account)).toBeLessThan(FREE_CAP_MICRO - used + 200n);
     await expectBooksBalance();
   });
 
@@ -541,9 +667,10 @@ describe('groups', () => {
     const { run } = await begin();
     await build(run.id);
     for (let n = 1; n <= MAX_RETRIES + 1; n++) {
-      const b = (await lease(db, 'n', { now: at(2000) }))!;
+      const now = at(2000 + n * 600_000);
+      const b = (await lease(db, `n${n}`, { now }))!;
       expect(b.group).toBe('b');
-      await failed(db, b.id, n, { now: at(2000) });
+      await failed(db, b.id, n, { now });
     }
     expect((await getRun(run.id)).status).toBe('stalled');
     expect(await lease(db, 'n', { now: at(3000) })).toBeNull();
@@ -563,6 +690,20 @@ describe('groups', () => {
     expect((await jobsOf(run.id)).b.status).toBe('cancelled');
   });
 
+  it('keeps the run’s minute when it ends by a rejection while another job runs', async () => {
+    const twin = makeManifest(
+      [step('left', 'b', ['job.submission'], { check: true }), step('right', 'c', ['job.submission'], { check: true })],
+      { b: FOUR, c: FOUR },
+    );
+    const { account, run } = await begin(twin);
+    const b = (await lease(db, 'n0', { now: T0 }))!;
+    await lease(db, 'n1', { now: T0 });
+    await report(db, b.id, 1, [accepted('left', 'reject')], { now: at(150) });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+    expect(FREE_CAP_MICRO - (await balance(account))).toBe(priceOf(MIN_PAID_MS, PRICE));
+    await expectBooksBalance();
+  });
+
   it('refuses reports of another group, missing steps and outputs it may not have', async () => {
     const { run } = await begin();
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -571,8 +712,9 @@ describe('groups', () => {
       [2, []],
       [3, [{ ...built, outputs: [{ name: 'o', sha256: sha, bytes: 11 }] }]],
     ] as [number, StepReport[]][]) {
-      const j = (await lease(db, 'n', { now: T0 }))!;
-      expect(await report(db, j.id, n, reports, { now: T0 })).toBe('again');
+      const now = at(n * 600_000);
+      const j = (await lease(db, `n${n}`, { now }))!;
+      expect(await report(db, j.id, n, reports, { now })).toBe('again');
     }
     expect((await jobsOf(run.id)).a.failures).toBe(3);
   });
@@ -585,17 +727,6 @@ describe('groups', () => {
     for (let i = 0; i < 5; i++)
       order.push((await lease(db, `n${i}`, { now: T0 }))!.accountId === many ? 'many' : 'one');
     expect(order).toEqual(['many', 'one', 'many', 'many', 'many']);
-  });
-
-  it('keeps the last part of the platform’s cap for accounts that pay', async () => {
-    const [free, paying] = [randomUUID(), randomUUID()];
-    await add(free);
-    await fund(paying, 0n, 1_000_000n);
-    const paid = await add(paying);
-    await recordCloudSpend(db, 85n, T0);
-    expect((await lease(db, 'n', { now: T0, platformCapMicro: 100n }))?.id).toBe(paid.id);
-    expect(await lease(db, 'n', { now: T0, platformCapMicro: 100n })).toBeNull();
-    expect(await lease(db, 'n', { now: T0, platformCapMicro: 200n })).not.toBeNull();
   });
 
   it('lets an account have so many open runs', async () => {

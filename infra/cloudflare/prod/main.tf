@@ -55,24 +55,18 @@ provider "cloudflare" {}
 
 module "environment" {
   source                     = "../environment"
-  account_id                 = "2471e795cf2fe83986f684c4b94e6939"
+  account_id                 = "a5919e89cd62948d92e662cacb7f7efa"
   environment                = "prod"
-  team_name                  = "fragrant-shape-3d50"
-  postgres_ca_certificate_id = "3c76d5a2-69c1-4cb9-a0b1-b6cafc1faeac"
+  team_name                  = "wild-lake-8b02"
+  postgres_ca_certificate_id = "8405a7cf-b1eb-4a57-a00b-d684fc6a0863"
   passwords                  = var.passwords
   # Once on, this can't be undone for what is stored.
   keep_forever = true
   web_host = {
     # Still to be decided: the production domain (spec-questions.md).
-    name         = "proofexchange-web.yannick-funke.workers.dev"
+    name         = "proofexchange-web.proofmarket.workers.dev"
     members_only = true
   }
-}
-
-# Made by hand before there was code; its token runs on the VPS.
-import {
-  to = module.environment.cloudflare_zero_trust_tunnel_cloudflared.postgres
-  id = "2471e795cf2fe83986f684c4b94e6939/ccfca990-41d7-4708-aef9-eadf9bd1cd7d"
 }
 
 output "worker_bindings" { value = module.environment.worker_bindings }

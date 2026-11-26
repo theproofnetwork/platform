@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm';
 import {
+  check,
   bigint,
   bigserial,
-  check,
   boolean,
   customType,
   doublePrecision,
@@ -20,7 +20,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { Manifest } from '@/lib/contract';
 import type { Values } from '@/lib/contract/parameters';
-import type { CurrentRun, RunResult } from '@/lib/runner';
+import type { RunResult } from '@/lib/runner';
 import { user } from './auth-schema';
 
 /**
@@ -169,8 +169,7 @@ export const challenges = pgTable(
 
 /**
  * A verifier: a verifier locator (git commit, the folder in that repository,
- * and the container image built from it, pinned by digest). The runner runs the image (F-003). Registered by
- * admins only: the platform builds verifier images itself (F-004).
+ * and the container image built from it, pinned by digest), and the manifest that says how nodes run it.
  */
 export const verifiers = pgTable(
   'verifiers',
@@ -184,8 +183,8 @@ export const verifiers = pgTable(
     folder: text('folder').notNull(),
     /** `<name>@sha256:<digest>`, never a tag. */
     image: text('image').notNull(),
-    /** How a node runs it (`lib/contract`). Verifiers without one go to the old runner. */
-    manifest: jsonb('manifest').$type<Manifest>(),
+    /** How a node runs it (`lib/contract`). */
+    manifest: jsonb('manifest').$type<Manifest>().notNull(),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /** No new markets on it. Those there are go on: people bet on them. */
@@ -193,6 +192,7 @@ export const verifiers = pgTable(
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
+    check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
     uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),
   ],
 );
@@ -399,12 +399,8 @@ export const submissionStatus = pgEnum('submission_status', [
  * due date it was made by. Public from the start; the locator points at a
  * public repository anyway.
  *
- * Verification (F-005, `server/verification/`) sends `queued` rows to the
- * runner in order of `created_at`; `verifying` means a run is at the runner.
- * A first pass goes back to `queued` for its confirming second run, as does a
- * retry after `infrastructure_error`. `passed` and `rejected` are final and
- * reused for the same locators; after `couldnt_finish` the same locator may be
- * submitted again.
+ * `passed` and `rejected` are final and reused for the same locators; after
+ * `couldnt_finish` or `stalled` the same locator may be submitted again.
  */
 export const submissions = pgTable(
   'submissions',
@@ -434,15 +430,7 @@ export const submissions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
-    /** Runs sent to the runner so far: first, second and retries. Numbers the idempotency keys. */
-    attempts: integer('attempts').notNull().default(0),
-    /** `infrastructure_error`s so far; past 3 the submission stalls (F-005-AC4). */
-    infraFailures: integer('infra_failures').notNull().default(0),
-    /** The run at the runner, stored before it is sent, so a restart sends the same key (F-005-AC7). */
-    currentRun: jsonb('current_run').$type<CurrentRun>(),
-    /** The first run's result once it passed, waiting for the confirming second run (F-005-AC5). */
-    firstRun: jsonb('first_run').$type<RunResult>(),
-    /** Why it stalled: `retries_exhausted` or `runner_refused`. */
+    /** Why it stalled: `retries_exhausted`. */
     stalledReason: text('stalled_reason'),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }),
   },
@@ -452,10 +440,10 @@ export const submissions = pgTable(
       .on(t.createdAt, t.id)
       .where(sql`status in ('queued', 'verifying')`),
     index('submissions_account_id_idx').on(t.accountId),
-    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. a `couldnt_finish` one may be retried.
+    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. One without a verdict may be tried again.
     uniqueIndex('submissions_locator_key')
       .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
-      .where(sql`status <> 'couldnt_finish'`),
+      .where(sql`status not in ('couldnt_finish', 'stalled')`),
   ],
 );
 
@@ -546,22 +534,6 @@ export const verificationEvidence = pgTable('verification_evidence', {
   runs: jsonb('runs').$type<RunResult[]>().notNull(),
   decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }).notNull(),
 });
-
-/**
- * What runs cost per budget month (F-005-AC3), in cents: reserved plus spent.
- * One row per UTC month, changed only by single conditional updates, so the
- * limit holds across restarts and concurrent workers. Real money for machines,
- * not play money: no link to the ledger (AGENTS.md invariant 5).
- */
-export const verificationBudget = pgTable(
-  'verification_budget',
-  {
-    /** `YYYY-MM`, UTC. */
-    month: text('month').primaryKey(),
-    usedCents: bigint('used_cents', { mode: 'number' }).notNull().default(0),
-  },
-  (t) => [check('verification_budget_used_cents', sql`${t.usedCents} >= 0`)],
-);
 
 /** Per-credential token buckets for the API rate limit. Bookkeeping, no foreign keys. */
 export const rateLimitBuckets = pgTable('rate_limit_buckets', {

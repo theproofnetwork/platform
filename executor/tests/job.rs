@@ -306,7 +306,7 @@ fn refuses_an_input_with_another_hash() {
         }
     });
     let sandbox = fake(Some(End::Exited { code: 0 }));
-    run(&url, &sandbox, 60_000, |_| {}).unwrap();
+    assert!(run(&url, &sandbox, 60_000, |_| {}).is_err());
     assert!(sandbox.ran.lock().unwrap().is_empty());
     assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
 }
@@ -315,7 +315,7 @@ fn refuses_an_input_with_another_hash() {
 fn runs_nothing_of_a_lease_it_does_not_trust() {
     let (url, calls) = worker(normal);
     let sandbox = fake(Some(End::Exited { code: 0 }));
-    run(&url, &sandbox, 60_000, |l| l.steps[1].name = "../x".into()).unwrap();
+    assert!(run(&url, &sandbox, 60_000, |l| l.steps[1].name = "../x".into()).is_err());
     assert!(sandbox.ran.lock().unwrap().is_empty());
     assert_eq!(called(&calls, "/failed"), 1);
 }
@@ -333,6 +333,89 @@ fn tries_a_report_again() {
     });
     run(&url, &fake(Some(End::Exited { code: 0 })), 60_000, |_| {}).unwrap();
     assert_eq!(called(&calls, "/report"), 3);
+}
+
+#[test]
+fn tells_what_it_made_after_an_outage_that_outlasts_the_paid_time() {
+    let started = Instant::now();
+    let (url, calls) = worker(move |p| {
+        let back = started.elapsed() > Duration::from_millis(1200);
+        if back || p == "/input" {
+            normal(p)
+        } else {
+            (503, String::new())
+        }
+    });
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    run_beating(&url, &sandbox, 500, |l| l.keep.clear(), Duration::from_millis(400)).unwrap();
+    assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (1, 0));
+}
+
+#[test]
+fn tells_of_steps_whose_report_is_refused_that_their_output_is_no_good() {
+    for (action, code) in [("/report", "unstorable"), ("/uploads", "too_many_archives")] {
+        let tries = Arc::new(Mutex::new(0));
+        let (url, calls) = worker(move |p| {
+            if p.ends_with(action) {
+                let mut n = tries.lock().unwrap();
+                *n += 1;
+                if *n == 1 {
+                    return (400, format!(r#"{{"error":{{"code":"{code}"}}}}"#));
+                }
+            }
+            normal(p)
+        });
+        run(&url, &fake(Some(End::Exited { code: 0 })), 60_000, |_| {}).unwrap();
+        assert_eq!(called(&calls, "/failed"), 0);
+        let calls = calls.lock().unwrap();
+        let (_, body) = calls.iter().rfind(|(p, _)| p.ends_with("/report")).unwrap();
+        let body = body.replace([' ', '\n'], "");
+        assert!(
+            body.contains(r#""limit":"output""#) && body.contains(r#""outputs":[]"#),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn gives_up_a_job_when_the_worker_takes_its_report_for_no_fault_of_the_steps() {
+    for (status, body) in [(400, r#"{"error":{"code":"invalid_body"}}"#), (413, "<html>")] {
+        let (url, calls) = worker(move |p| {
+            if p.ends_with("/report") {
+                (status, body.into())
+            } else {
+                normal(p)
+            }
+        });
+        assert!(run(&url, &fake(Some(End::Exited { code: 0 })), 60_000, |_| {}).is_err());
+        assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (1, 1));
+    }
+}
+
+#[test]
+fn tells_when_it_can_not_even_begin() {
+    let (url, calls) = worker(normal);
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("job"), "in the way").unwrap();
+    let sandbox = fake(Some(End::Exited { code: 0 }));
+    assert!(run_in(dir.path(), &url, &sandbox, 60_000, |_| {}, Duration::from_millis(400)).is_err());
+    assert_eq!(called(&calls, "/failed"), 1);
+}
+
+#[test]
+fn what_steps_make_fits_the_disk_they_pay_for() {
+    let (url, calls) = worker(normal);
+    let mut sandbox = fake(Some(End::Exited { code: 0 }));
+    sandbox.write = Some(("export", "abc"));
+    run(&url, &sandbox, 60_000, |l| l.resources.disk_mb = 0).unwrap();
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(p, b)| p.ends_with("/report") && b.contains("\"disk\"")),
+        "{calls:?}"
+    );
 }
 
 #[test]
@@ -381,13 +464,25 @@ fn uploads_what_other_groups_need_before_it_reports() {
 }
 
 #[test]
-fn reports_nothing_when_an_upload_fails() {
-    let (url, calls) = worker(|p| if p == "/put" { (500, String::new()) } else { normal(p) });
+fn stops_paying_when_uploads_fail_and_tells_once_they_work() {
+    let started = Instant::now();
+    let beats = Arc::new(Mutex::new(Vec::new()));
+    let seen = beats.clone();
+    let (url, calls) = worker(move |p| {
+        if p == "/put" && started.elapsed() < Duration::from_millis(3000) {
+            return (500, String::new());
+        }
+        if p.ends_with("/heartbeat") {
+            seen.lock().unwrap().push(started.elapsed());
+            return (200, r#"{"paidForMs":400}"#.into());
+        }
+        normal(p)
+    });
     let sandbox = fake(Some(End::Exited { code: 0 }));
-    let change = |_: &mut Lease| {};
-    // Gives up though it is paid on and on: the account's money is at stake.
-    assert!(run_beating(&url, &sandbox, 60_000, change, Duration::from_millis(1)).is_err());
-    assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (0, 1));
+    run_beating(&url, &sandbox, 400, |_| {}, Duration::from_millis(1)).unwrap();
+    // The account's money isn't spent on the store's fault.
+    assert!(beats.lock().unwrap().iter().all(|at| *at < Duration::from_millis(2500)));
+    assert_eq!((called(&calls, "/report"), called(&calls, "/failed")), (1, 0));
 }
 
 #[test]
@@ -608,14 +703,14 @@ fn refuses_an_archive_that_is_too_large_or_not_the_one() {
             normal(p)
         }
     });
-    run(&url, &sandbox, 60_000, |l| {
+    let wrong = run(&url, &sandbox, 60_000, |l| {
         growing(l);
         l.steps[0].archive = Some(Archive {
             url: format!("{url}/archive"),
             ..archive.clone()
         });
-    })
-    .unwrap();
+    });
+    assert!(wrong.is_err());
     assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
 }
 
@@ -695,7 +790,7 @@ impl Sandbox for Panics {
 #[test]
 fn a_panic_is_a_fault_and_not_the_end_of_the_node() {
     let (url, calls) = worker(normal);
-    run_with(&url, &Panics, 60_000, |_| {}, Duration::from_millis(100)).unwrap();
+    assert!(run_with(&url, &Panics, 60_000, |_| {}, Duration::from_millis(100)).is_err());
     assert_eq!((called(&calls, "/failed"), called(&calls, "/report")), (1, 0));
 }
 
@@ -772,7 +867,8 @@ fn passes_access_at_the_worker_and_nowhere_else() {
                 .push(String::from_utf8_lossy(&data[..n]).to_lowercase());
             let _ = write!(
                 stream,
-                "HTTP/1.1 204 x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                "HTTP/1.1 {} x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                if data.starts_with(b"GET") { 404 } else { 204 }
             );
         }
     });

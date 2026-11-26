@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { fetches, fetchUsage, jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
 import { Lease, Manifest, type StepReport } from '@/lib/contract';
-import { LEAN } from '@/lib/contract/parameters';
+import { LEAN } from '../../scripts/stand-in';
 import { processOutbox } from '@/server/compute/outbox';
 import { expire, MAX_RETRIES } from '@/server/compute/queue';
 import { setWaker } from '@/server/compute/wake';
@@ -15,7 +15,6 @@ import { createSubmission, finishSnapshots } from '@/server/submissions';
 import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
 import { settleDue } from '@/server/verification/outcome';
 import { MemoryAlarms } from '@/server/verification/alarms';
-import { Verification } from '@/server/verification/service';
 import { findEvidence } from '@/server/views';
 import { handle, leaseToken, registerNode, type Deps } from '@/verify-worker/app';
 import { presign } from '@/verify-worker/presign';
@@ -50,7 +49,12 @@ const twoGroups = manifestOf([
   }),
   stepOf('judge', 'h', ['build.export', 'job.challenge'], { check: true }),
 ]);
-const store = { endpoint: 'https://acct.r2.example', bucket: 'b', accessKeyId: 'AK', secretAccessKey: 'the-secret-key' };
+const store = {
+  endpoint: 'https://acct.r2.example',
+  bucket: 'b',
+  accessKeyId: 'AK',
+  secretAccessKey: 'the-secret-key',
+};
 let now: Date;
 let deps: Deps;
 let token: string;
@@ -178,6 +182,10 @@ describe('a leased job', () => {
     expect((await beat.json()).paidForMs).toBe(120_000);
     now = new Date(now.getTime() + 120_000);
     expect((await post(`/v1/jobs/${lease.jobId}/heartbeat`, lease.token, { leaseNo: 1 })).status).toBe(409);
+    await expire(db, { now });
+    now = new Date(now.getTime() + 3_600_000);
+    await db.update(nodes).set({ expiresAt: new Date(now.getTime() + 86_400_000) });
+    expect((await leased()).leaseNo).toBe(2);
     expect(
       (await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: 1, report: report('accept') })).status,
     ).toBe(409);
@@ -209,6 +217,31 @@ describe('a leased job', () => {
     expect((await db.select().from(runs))[0].result).toMatchObject({ outcome: 'ran', verdict: 'rejected' });
   });
 
+  it('gives nothing to a machine with another executor than today’s', async () => {
+    await submit();
+    await db.update(nodes).set({ bundle: 'old' });
+    deps.bundle = 'new';
+    expect((await post('/v1/lease', token)).status).toBe(204);
+    await db.update(nodes).set({ bundle: 'new' });
+    expect((await post('/v1/lease', token)).status).toBe(200);
+  });
+
+  it('refuses a report with text that can’t be stored', async () => {
+    await submit();
+    const lease = await leased();
+    const made = report('accept');
+    for (const value of [{ x: 'a\0b' }, { 'a\0b': 1 }, ['\ud800']]) {
+      const outputs = [{ name: 'o', sha256: sha, bytes: 1, value }];
+      const steps = made.steps.map((s) => ({ ...s, outputs }));
+      const res = await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: 1, report: { steps } });
+      expect([res.status, (await res.json()).error.code]).toEqual([400, 'unstorable']);
+    }
+    // Anything else isn't the steps' fault.
+    const steps = made.steps.map((s) => ({ ...s, took: 'x'.repeat(501) }));
+    const res = await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: 1, report: { steps } });
+    expect([res.status, (await res.json()).error.code]).toEqual([400, 'invalid_body']);
+  });
+
   it('is run again when the report makes no sense, and free only the first time', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await submit();
@@ -219,7 +252,8 @@ describe('a leased job', () => {
       await post(`/v1/jobs/${lease.jobId}/report`, lease.token, { leaseNo: n, report: { steps: [] } });
       expect((await job()).status).toBe('queued');
       if (n === 1) expect(await balance()).toBe(before);
-      now = new Date(now.getTime() + 1000);
+      now = new Date(now.getTime() + 900_000);
+      await db.update(wallets).set({ freeMicro: before, freeAt: now });
     }
     const lease = await leased();
     now = new Date(now.getTime() + 60_000);
@@ -366,7 +400,13 @@ describe('from submission to outcome', () => {
     await processOutbox(db, alarms);
     const rows = await db.select().from(outbox);
     expect(rows.find((o) => o.runId === good.id)?.processedAt).not.toBeNull();
-    expect(rows.find((o) => o.runId === bad.id)?.processedAt).toBeNull();
+    expect(rows.find((o) => o.runId === bad.id)).toMatchObject({ processedAt: null, tries: 1 });
+    await db.insert(outbox).values({ kind: 'spend.half', createdAt: now });
+    // Though it is older.
+    expect(await processOutbox(db, alarms, 1)).toBe(1);
+    // Operators hear of it once.
+    for (let i = 0; i < 12; i++) await processOutbox(db, alarms);
+    expect(alarms.raised.filter((a) => a.kind === 'outbox_stuck')).toHaveLength(1);
   });
 
   it('ends as out of quota, and can be submitted again', async () => {
@@ -391,28 +431,24 @@ describe('from submission to outcome', () => {
 
   it('stalls with an alarm after the last retry, and holds the market', async () => {
     await submit();
+    await db.update(nodes).set({ expiresAt: new Date(now.getTime() + 86_400_000) });
     for (let n = 1; n <= MAX_RETRIES + 1; n++) {
       const lease = await leased();
       await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: n });
+      now = new Date(now.getTime() + 3_600_000);
     }
     const fresh = new MemoryAlarms();
     await processOutbox(db, fresh);
     expect((await submission()).status).toBe('stalled');
-    expect(fresh.raised).toHaveLength(1);
+    expect(fresh.raised).toContainEqual(expect.objectContaining({ kind: 'retries_exhausted' }));
+    // It was our fault: the same can be submitted again.
+    expect((await submit()).created).toBe(true);
   });
 
   it('queues one job per submission, and none when the submission fails to be made', async () => {
     await submit();
     expect((await submit()).created).toBe(false);
     expect(await db.select().from(jobs)).toHaveLength(1);
-  });
-
-  it('is left alone by the old verification worker', async () => {
-    await submit();
-    const runner = { limits: vi.fn(), startRun: vi.fn(), getRun: vi.fn() };
-    const old = new Verification({ db, runner, budget: {} as never, alarms });
-    expect(await old.dispatch()).toBe(0);
-    expect(runner.limits).not.toHaveBeenCalled();
   });
 });
 

@@ -12,7 +12,7 @@ import type { Db } from '@/server/ledger';
 import { handle } from './app';
 import { ec2 } from './aws';
 import { presign, type StoreCredentials } from './presign';
-import { bootScript, scale, wake, type ScalerOptions } from './scaler';
+import { bootScript, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
 interface Env {
@@ -83,7 +83,7 @@ function scaler(env: Env, db: Db): ScalerOptions | null {
     imageId: AWS_IMAGE_ID,
     environment: ENVIRONMENT,
     // Room for all of Mathlib beside the images.
-    diskGb: 60,
+    diskGb: 80,
   });
   const userData = (pool: 'compute' | 'fetch', token: string) =>
     bootScript(
@@ -107,12 +107,16 @@ function scaler(env: Env, db: Db): ScalerOptions | null {
       { pool: 'fetch', max: machines(env.MAX_FETCH_NODES, 1), ...MACHINE },
     ],
     userData,
+    bundle: bundleSha256,
   };
 }
 
 async function scaleNodes(env: Env, db: Db): Promise<void> {
   const options = scaler(env, db);
-  if (!options) return;
+  if (!options) {
+    console.error(JSON.stringify({ level: 'error', msg: 'a setting is missing, so no machine is started' }));
+    return;
+  }
   const done = await scale(options);
   if (done.started.length + done.removed.length > 0)
     console.info(JSON.stringify({ level: 'info', msg: 'nodes', ...done }));
@@ -174,6 +178,7 @@ const worker = {
         db,
         secret: env.LEASE_SECRET,
         store: storeOf(env),
+        bundle: env.NODE_BUNDLE?.split('@')[1],
         arrived: () => {
           // Best effort: the web Worker looks every minute anyway.
           if (env.WEB) ctx.waitUntil(env.WEB.arrived().catch((e) => console.error('the web app was not told', e)));
@@ -195,6 +200,7 @@ const worker = {
       await isolated('expire images', () => expireImages(db));
       await isolated('settle fetches', () => settleFetches(db));
       await isolated('scale', () => scaleNodes(env, db));
+      await isolated('stuck', () => warnOfStuck(db, new Date()));
       const remove = async (object: string) => {
         if (!object.startsWith('cache/')) throw new Error('not an archive');
         const res = await fetch(presign(storeOf(env), 'DELETE', object, 300), { method: 'DELETE' });

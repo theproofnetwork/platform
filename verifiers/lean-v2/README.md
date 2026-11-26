@@ -1,6 +1,6 @@
 # The Lean verifier
 
-Judges Lean 4 proofs for the new runner (issue #10). It replaces `verifiers/lean` at the cutover, and supports any
+Judges Lean 4 proofs for the new runner (issue #10). `../lean` only has the toolchain it is built from. It supports any
 Mathlib and any dependency that works with its Lean version.
 
 - `make_manifest.py` prints the manifest: entry points, steps, groups, data flow. All logic is in the containers.
@@ -30,7 +30,7 @@ findings, or a rejection by the Lean kernel or eink0rn. nanoda can't reject: it 
 
 ## Tests
 
-    docker build -f lean-v2/Dockerfile --target build -t lean-build ..   # and check; then unpack both
+    docker build -f Dockerfile --target build -t lean-build ..   # and check; then unpack both
     BUILD_ROOTFS=… CHECK_ROOTFS=… python3 test/test_verifier.py
 
 ## Not yet

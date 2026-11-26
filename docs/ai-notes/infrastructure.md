@@ -1,5 +1,7 @@
 # Infrastructure as code: what is missing for a functional setup
 
+> **History.** The old stack (`runner/`, `verifiers/lean`, `docker-compose.prod.yml`) was removed on 2026-11-25. What runs now: [backend-redesign.md](backend-redesign.md).
+
 Maintained by the AI. A gap analysis and proposal (2026-11-21), from reading the repo: nothing here is built or on the [roadmap](../specs/roadmap.md). Diagram: [04-infrastructure.md](diagrams/04-infrastructure.md). It is the foundation for [staging.md](staging.md): the same code should provision persistent staging and disposable copies.
 
 **Written before the backend redesign** ([backend-redesign.md](backend-redesign.md)): it describes the old stack.

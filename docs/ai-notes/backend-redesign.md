@@ -19,7 +19,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 1. The web app stores the submission (`snapshotting`) and asks for a copy of its repository. From then on it counts as submitted and holds its market. A machine is woken.
 2. A fetch node copies the repository at that commit as a git bundle. The web app is told, and starts a **run**: one use of a verifier's entry point.
 3. A run's steps are grouped. A **job** is what is leased: one group. Groups wait for those they read from, and others run at the same time.
-4. A node leases the job that is due, pays its first two minutes from the account's wallet, and renews every minute. It stops at the end of the paid time even when it can't reach us.
+4. A node leases the job that is due, pays its first two minutes from the account's wallet, and renews every minute. A run costs at least one minute, whatever its jobs took. It stops at the end of the paid time even when it can't reach us.
 5. It reports how each step ended, with hashes. It never sends a verdict: `lib/contract/verdict.ts` is the only place that decides one. A check that rejects ends the run early.
 6. The verdict and an outbox row commit together, the web app is told at once, and cron is the fallback.
 
@@ -29,9 +29,9 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 ## Money and fair use
 - **Wallet** (`compute/wallet.ts`): real money, never play money. $1.00 free per account, refilled over 30 days; top-ups; pay as you go with a credit limit. A job runs until it ends or the wallet is empty: `quota_exhausted`, the time used stays charged.
-- **Failures of ours** are refunded the first time, at most 20 minutes of a job and 5 jobs a day, as a submission can make its own sandbox fail.
+- **Failures of ours** are refunded the first time, at most 20 minutes of a job and 5 jobs a day, as a submission can make its own sandbox fail. A failed job is tried three more times, after 30 s, 1 and 2 min, and on another node first; then its run is `stalled`. A node that fails three jobs which then end well on another gets none for 30 min. A node that couldn't reach the Worker may report up to 15 min late, while nobody else has the job.
 - **Per account:** 10 open runs, 5 submissions being copied, 100 new repositories a day (500 for its runs), 20 minutes of fetching (60). The queue serves whoever has the least running; fetching goes to challenges and submissions first, and to runs' fetches after five minutes, then to whoever kept nodes busy least. A submission takes its run's place when it is stored, and is refused when its account's day of fetching is used up.
-- **Platform:** $80 a month, of it $15 for fetching; free use stops at 80%, operators hear at 50%.
+- **Platform:** $80 a month, of it $15 for fetching; at 80% nothing new is accepted of the free quota (503 `budget_exhausted`), and what was accepted runs; operators hear at 50%.
 
 ## Reuse
 - **Archives** (`grows` outputs, `compute/archive.ts`): kept between runs, only ever get more files. The key is a hash of everything the step can read, so nothing that differs can share one. One job at a time adds. A whole one is served without a node.
@@ -51,21 +51,24 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 - **Yannick:** quota instead of a time limit; scale to zero on AWS; a challenge belongs to one verifier, with that verifier's fields, and the repository is optional; submissions are repositories for now; axioms are fixed; submission exports aren't kept (only their hash), challenge exports are kept for good; no trial run when a verifier is registered; pausing and voiding markets is #16; a new deployment starts fresh. Merging doesn't wait for a full Mathlib build, nor for the frontend.
 - **vinext** instead of issue #8's OpenNext, as Cloudflare recommends. Only `server/runtime.ts` and `src/worker.ts` know it. Deploy with `vinext-cloudflare deploy` (gradual), as a plain deploy answers 503 for a moment (vinext #3623).
 - **Two Workers per environment.** Previews (#15) would share the dev pair.
+- **qedmarket.com is the dev web Worker, behind a shared password (Benedict, 2026-11-26).** The old site on ben-docker-1 is gone from the apex. Cloudflare Access no longer guards the web Worker; `SITE_PASSWORD` (HTTP Basic, any user name, then a cookie) does, in `server/site-gate.ts`. API keys pass to `/api/v1/*` without it; `/healthz` is open. The verification Worker stays behind Access.
 - **Hyperdrive** through Tunnel and Workers VPC, with `verify_full`, without query caching. A pool per request: Workers cancels a request that uses another's connection.
 - **CloudFormation for AWS,** once, by the account's owner; OpenTofu for Cloudflare. The Workers deploy themselves.
 - **A manifest without expressions:** all logic is in the verifier's containers.
-- **Replaced at the cutover:** the runner service with SQLite and its HTTP API, one VM per run, the two-run rule, S3 with Object Lock, Postgres in compose, Traefik.
+- **Replaced:** the runner service with SQLite and its HTTP API, one VM per run, the two-run rule, S3 with Object Lock, Postgres in compose, Traefik.
 
 ## Running it
 
 **Deploy dev** (`deploy-dev.yml` does the same from GitHub; token in the secret `CLOUDFLARE_DEV_TOKEN`), in `platform/`:
 ```sh
-scripts/dev-db.sh npm run db:migrate              # through pg-dev.proofexchange.org, behind Access
+scripts/dev-db.sh npm run db:migrate              # through pg-dev.qedmarket.com, behind Access
 ../executor/bundle.sh node.tgz                    # what nodes run. Wait for CI first: only it tests as root
 npx tsx --env-file=.env scripts/publish-node-bundle.ts node.tgz   # its name goes to NODE_BUNDLE in wrangler.verify.jsonc
 npx vinext-cloudflare deploy                      # with .env moved away
 rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
 ```
+`0005` and `0006` were edited while only tests had run them: a database must be at the old `0020` (dev is), or new. One that ran them at `dd58585` lacks `outbox.tries` and a `CHECK`: make it anew.
+
 Each Worker names the other, so a new pair is deployed twice. Nodes already running keep their version until they end.
 
 **Release the Lean verifier:** a tag `lean-v2-*` publishes its images; `make_manifest.py` with their digests prints the manifest; `POST /api/v1/verifiers` as an admin. The digest is part of the archives' keys, so a release starts without any.
@@ -75,6 +78,8 @@ Each Worker names the other, so a new pair is deployed twice. Nodes already runn
 **Cloudflare:** [infra/cloudflare](../../infra/cloudflare/README.md), with the tokens that expire. **Postgres:** [infra/postgres](../../infra/postgres/README.md). **AWS:** `infra/aws`.
 
 **What a run did:** `verify.jobs` and `verify.steps` (how long each step ran, and what else the node spent time on: `ms`, `took`). Logs are in R2 under `evidence/<job>/<lease>/<step>.log`.
+
+**Before production** (fresh data): Access in front of the verification Worker, `ADMIN_EMAILS` on the web Worker (without it alarms are only logged), the scaler's settings, and a verifier with a manifest.
 
 ## Measured (dev, `m7i-flex.large`)
 - `import Mathlib`, archives loaded: challenge check on a fresh machine 8 min 20 s; a submission on the same machine 2 min 20 s; a submission whose `build` landed on a fresh one 9 min 20 s (#23).

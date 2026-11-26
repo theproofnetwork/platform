@@ -4,6 +4,7 @@
 use crate::trees;
 use anyhow::{Context, Result, ensure};
 use std::fs::{self, File, Permissions};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,8 +27,17 @@ impl OutDir {
             });
         }
         let (image, mount) = (path.with_extension("img"), path.with_extension("fs"));
-        // Sparse. Room for the limit, for what is written between two looks, and for the file system itself.
-        File::create(&image)?.set_len((disk_mb + disk_mb / 8 + 64) * 1024 * 1024)?;
+        // Room for the limit, for what is written between two looks, and for the file system itself.
+        // All of it now: if the node has no room, that is its own failure, and not the step's later.
+        let bytes = (disk_mb + disk_mb / 8 + 64) * 1024 * 1024;
+        let file = File::create(&image)?;
+        // SAFETY: the descriptor is open, and the call touches no memory of ours.
+        let full = unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, bytes as libc::off_t) };
+        if full != 0 {
+            drop(file);
+            fs::remove_file(&image)?;
+            anyhow::bail!("no room for /out: {}", std::io::Error::from_raw_os_error(full));
+        }
         fs::create_dir(&mount)?;
         // From here on, dropping it cleans up.
         let out = Self {
@@ -36,7 +46,18 @@ impl OutDir {
         };
         tool(
             Command::new("mkfs.ext4")
-                .args(["-q", "-F", "-m", "0", "-i", "8192", "-O", "^has_journal"])
+                .args([
+                    "-q",
+                    "-F",
+                    "-E",
+                    "nodiscard",
+                    "-m",
+                    "0",
+                    "-i",
+                    "8192",
+                    "-O",
+                    "^has_journal",
+                ])
                 .arg(&image),
         )?;
         tool(

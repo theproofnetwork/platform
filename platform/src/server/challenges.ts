@@ -139,7 +139,7 @@ export interface CreateVerifierInput {
   name: string;
   description?: string | null;
   locator: VerifierLocator;
-  manifest?: Manifest;
+  manifest: Manifest;
   createdBy: string;
   slug?: string;
 }
@@ -147,13 +147,11 @@ export interface CreateVerifierInput {
 /** Register a verifier. Who may, the route checks (`requireAuthor`). */
 export async function createVerifier(input: CreateVerifierInput, database: Db = getDb()): Promise<Verifier> {
   const { git, folder, image } = input.locator;
-  if (input.manifest) {
-    const images = imagesOf(input.manifest);
-    const refused = images.map(refusedImage).find(Boolean);
-    if (refused) throw new ApiError(400, 'validation_error', refused);
-    if (images.length > MAX_IMAGES || JSON.stringify(input.manifest).length > MAX_MANIFEST) {
-      throw new ApiError(400, 'validation_error', `at most ${MAX_IMAGES} images and ${MAX_MANIFEST} characters`);
-    }
+  const images = imagesOf(input.manifest);
+  const refused = images.map(refusedImage).find(Boolean);
+  if (refused) throw new ApiError(400, 'validation_error', refused);
+  if (images.length > MAX_IMAGES || JSON.stringify(input.manifest).length > MAX_MANIFEST) {
+    throw new ApiError(400, 'validation_error', `at most ${MAX_IMAGES} images and ${MAX_MANIFEST} characters`);
   }
   try {
     const verifier = await withFreeSlug(input.slug ?? slugify(input.name, 'verifier'), !!input.slug, async (slug) => {
@@ -168,16 +166,14 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
           sha256: git.sha256,
           folder,
           image,
-          manifest: input.manifest ?? null,
+          manifest: input.manifest,
           createdBy: input.createdBy,
         })
         .returning();
       return row;
     });
-    if (input.manifest) {
-      await wantImages(database, imagesOf(input.manifest));
-      wakeMachines();
-    }
+    await wantImages(database, images);
+    wakeMachines();
     events.log('verifier.created', { accountId: input.createdBy });
     return verifier;
   } catch (err) {
@@ -196,7 +192,6 @@ export async function verifierState(
   database: Db = getDb(),
 ): Promise<{ state: VerifierState; reason: string | null }> {
   if (verifier.blockedReason !== null) return { state: 'blocked', reason: verifier.blockedReason };
-  if (!verifier.manifest) return { state: 'ready', reason: null };
   const copies = await imagesState(database, verifier.manifest);
   return { state: copies.state, reason: copies.state === 'failed' ? copies.error : null };
 }
@@ -207,7 +202,7 @@ export async function requireReady(verifier: Verifier, database: Db = getDb()): 
   if (state === 'ready') return;
   if (state === 'preparing') {
     // For those from before there were copies.
-    if (verifier.manifest) await wantImages(database, imagesOf(verifier.manifest), new Date(), true);
+    await wantImages(database, imagesOf(verifier.manifest), new Date(), true);
     throw new ApiError(503, 'verifier_not_ready', 'the verifier is being prepared; try again in a few minutes');
   }
   throw new ApiError(422, 'verifier_unusable', `this verifier takes no new markets: ${reason}`);

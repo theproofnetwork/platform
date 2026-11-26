@@ -168,7 +168,7 @@ resource "cloudflare_zero_trust_access_application" "web" {
     { type = "public", uri = var.web_host.name },
     { type = "public", uri = "*-${var.web_host.name}" },
   ]
-  policies = [
+  policies = var.agent_token_id == null ? [] : [
     {
       name       = "proofexchange ${var.environment} agent"
       decision   = "non_identity"

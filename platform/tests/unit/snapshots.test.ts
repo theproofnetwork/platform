@@ -53,11 +53,18 @@ function repo(name: string, files: Record<string, string>): { dir: string; url: 
   return { dir, url: `file://${dir}`, commit: git(dir, 'rev-parse', 'HEAD') };
 }
 
-/** The verifier tests' tree digest (verifiers/lean/test/lib.sh), which the verifier's own is tested against. */
+/** The tree digest, written down a second time. */
 function referenceDigest(dir: string, commit: string): string {
   return execFileSync(
     'bash',
-    ['-c', 'source "$1"; tree_digest "$2" "$3"', '_', `${repoRoot}/verifiers/lean/test/lib.sh`, dir, commit],
+    [
+      '-c',
+      'source "$1"; tree_digest "$2" "$3"',
+      '_',
+      `${repoRoot}/platform/tests/unit/fixtures/tree-digest.sh`,
+      dir,
+      commit,
+    ],
     {
       env: gitEnv,
     },

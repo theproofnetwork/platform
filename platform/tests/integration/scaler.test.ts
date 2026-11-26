@@ -9,7 +9,7 @@ import { processOutbox } from '@/server/compute/outbox';
 import { startRun } from '@/server/compute/queue';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { ec2, sign, type Machine, type Provider } from '@/verify-worker/aws';
-import { bootScript, scale, wake, type PoolConfig } from '@/verify-worker/scaler';
+import { bootScript, scale, wake, warnOfStuck, type PoolConfig } from '@/verify-worker/scaler';
 import { closePool, db, resetDatabase } from './helpers';
 
 const T0 = new Date(Date.UTC(2026, 10, 24, 12));
@@ -135,6 +135,29 @@ describe('scaling', () => {
     await addWork();
     await db.insert(cloudSpend).values({ month: '2026-11', spentMicro: 100n });
     expect((await tick(0, { platformCapMicro: 100n })).started).toEqual([]);
+  });
+});
+
+describe('work that waits', () => {
+  const told = async () => (await db.select().from(outbox)).filter((o) => o.kind === 'queue.stuck').length;
+
+  it('is told to operators when no machine asks for it, and not too often', async () => {
+    await addWork();
+    await warnOfStuck(db, at(14));
+    expect(await told()).toBe(0);
+    await warnOfStuck(db, at(16));
+    await warnOfStuck(db, at(17));
+    expect(await told()).toBe(1);
+    await warnOfStuck(db, at(16 + 6 * 60 + 1));
+    expect(await told()).toBe(2);
+  });
+
+  it('is nothing to tell while machines work, however long it waits', async () => {
+    await addWork();
+    await tick(0);
+    await seen(50);
+    await warnOfStuck(db, at(60));
+    expect(await told()).toBe(0);
   });
 });
 

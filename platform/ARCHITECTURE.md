@@ -60,7 +60,7 @@ What is in them is entirely the verifier's business.
 How to write one: [verifiers/README.md](../verifiers/README.md).
 The Lean verifier: [verifiers/lean-v2](../verifiers/lean-v2/README.md).
 
-A verifier without a manifest still goes to the old runner (`src/server/verification`, `../runner`), until the cutover removes it.
+Every verifier has a manifest.
 
 ## Stack
 
@@ -143,7 +143,6 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
 | prod        | planned, the same from `../infra`; not deployed yet                                                  |
 
 How to deploy dev is in [backend-redesign.md](../docs/ai-notes/backend-redesign.md#running-it).
-The `Dockerfile`, `docker-compose.prod.yml`, `scripts/deploy.sh` and the workflow `deploy.yml` are the old stack's, and go at the cutover.
 
 ## Layout
 
@@ -152,7 +151,7 @@ src/
   app/             Next.js routes: pages, /api/v1
   server/          markets (LMSR), ledger, challenges, submissions
     compute/       wallets, queue, archives, fetches, images: what both Workers use
-    verification/  the old runner's client; outcomes of markets
+    verification/  outcomes of markets, alarms
   lib/contract/    what verifiers, nodes and Workers agree on (JSON Schemas: ../contract)
   db/              Drizzle schemas (`schema.ts`, `verify-schema.ts`) and roles
   verify-worker/   the verification Worker
