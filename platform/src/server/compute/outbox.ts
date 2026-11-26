@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { submissions, verificationEvidence } from '@/db/schema';
 import { jobs, outbox, runs, steps, type Run } from '@/db/verify-schema';
 import type { Verdict } from '@/lib/contract/verdict';
@@ -32,12 +32,14 @@ export async function processOutbox(database: Db, alarms: Alarms, limit = 100): 
       await database.update(outbox).set({ processedAt: new Date() }).where(eq(outbox.id, event.id));
       handled++;
     } catch (err) {
-      // One bad event never holds up the others; it is tried again next time, after them.
-      await database
+      // One bad event never holds up the others; it is tried again next time, after them. Counted
+      // in the database: the cron and a verdict can handle the same event at once.
+      const [counted] = await database
         .update(outbox)
-        .set({ tries: event.tries + 1 })
-        .where(eq(outbox.id, event.id));
-      if (event.tries + 1 === STUCK_TRIES) {
+        .set({ tries: sql`${outbox.tries} + 1` })
+        .where(eq(outbox.id, event.id))
+        .returning({ tries: outbox.tries });
+      if (counted?.tries === STUCK_TRIES) {
         const message = `An event (${event.kind}, ${String(event.id)}) failed ${STUCK_TRIES} times and is still tried.`;
         await alarms.raise({ kind: 'outbox_stuck', message }).catch(() => {});
       }

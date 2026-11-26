@@ -746,13 +746,19 @@ async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<bi
   return back.free + back.paid;
 }
 
-/** Gives back up to `amount` of a job, but never so much that its run costs less than its minute. */
+/**
+ * Gives back up to `amount` of a job, but never so much that its run costs less than its minute:
+ * a minute at the run's highest price, whichever of its jobs ends first.
+ */
 async function giveBackAbove(tx: Tx, run: Run, job: Job, amount: bigint, now: Date): Promise<void> {
   const [all] = await tx
-    .select({ micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)` })
+    .select({
+      micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)`,
+      price: sql<string>`coalesce(max(${jobs.pricePerHourMicro}), 0)`,
+    })
     .from(jobs)
     .where(eq(jobs.runId, run.id));
-  const spare = BigInt(all.micro) - priceOf(MIN_PAID_MS, job.pricePerHourMicro);
+  const spare = BigInt(all.micro) - priceOf(MIN_PAID_MS, BigInt(all.price));
   const most = spare < chargedSum(job) ? spare : chargedSum(job);
   if (most > 0n) await giveBack(tx, job, amount < most ? amount : most, now);
 }

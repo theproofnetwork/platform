@@ -114,7 +114,7 @@ impl Runner<'_> {
     }
 
     fn give_up(&self, lease: &Lease, why: anyhow::Error) -> Result<()> {
-        if let Err(e) = self.api.failed(lease, why.downcast_ref()) {
+        if let Err(e) = self.api.failed(lease, &why) {
             eprintln!("telling of it: {e:#}");
         }
         Err(why)
