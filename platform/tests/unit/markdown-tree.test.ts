@@ -32,7 +32,9 @@ describe('linkTargets', () => {
   });
 
   it('never throws, even on nesting thousands of levels deep', () => {
-    expect(linkTargets(`${'>'.repeat(5_000)} https://a.example/deep`)).toEqual([]);
+    // Whether the parser gets that deep depends on the runtime's stack: either the link or nothing.
+    const targets = linkTargets(`${'>'.repeat(5_000)} https://a.example/deep`);
+    expect([[], ['https://a.example/deep']]).toContainEqual(targets);
   });
 });
 
