@@ -8,11 +8,13 @@ import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
 import {
+  BoxHeading,
   Button,
   Collapsible,
   EmptyState,
   Note,
   Popover,
+  PopoverClose,
   PopoverContent,
   PopoverTrigger,
   RuledList,
@@ -190,6 +192,16 @@ export default async function Home({
           Search
         </Button>
         <SearchHelp />
+        {/* On a phone the sort and status fold into this one menu, with the search syntax. */}
+        <Filters
+          sorts={[undefined, ...sorts].map((s) => ({
+            label: SORT_LABELS[s ?? defaultSort],
+            href: href({ sort: s }),
+            current: s === sort,
+          }))}
+          statuses={STATUSES.map((s) => ({ label: s, href: href({ status: s }), current: s === status }))}
+          active={status !== 'open' || sort !== undefined}
+        />
       </form>
 
       {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
@@ -208,6 +220,7 @@ export default async function Home({
         {/* Part of the search form: changing it searches again, keeping the words and the status. */}
         {/* Keyed by the sort: Next keeps a page's client state when only the query changes. */}
         <SortSelect
+          className="narrow:hidden"
           key={sort ?? ''}
           name="sort"
           form="search"
@@ -222,7 +235,7 @@ export default async function Home({
             </option>
           ))}
         </SortSelect>
-        <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1">
+        <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1 narrow:hidden">
           {STATUSES.map((s) => (
             <Link
               key={s}
@@ -325,7 +338,14 @@ function SearchHelp() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" title="Search syntax" aria-label="Search syntax">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          title="Search syntax"
+          aria-label="Search syntax"
+          className="narrow:hidden"
+        >
           ?
         </Button>
       </PopoverTrigger>
@@ -333,6 +353,83 @@ function SearchHelp() {
         <SearchSyntax />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** A choice in the {@link Filters} menu: a plain link, so it works without JavaScript. */
+type FilterChoice = { label: string; href: string; current: boolean };
+
+/**
+ * On a narrow screen, the sort, the status filter and the search syntax in one
+ * menu behind a funnel beside Search (after acceptodds'), in place of the row
+ * under the search bar. A dot on the funnel marks a sort or status other than
+ * the default.
+ */
+function Filters({ sorts, statuses, active }: { sorts: FilterChoice[]; statuses: FilterChoice[]; active: boolean }) {
+  const choices = (items: FilterChoice[]) => (
+    <div className="flex flex-wrap gap-x-4 gap-y-2">
+      {items.map((c) => (
+        <PopoverClose key={c.href} asChild>
+          <Link
+            href={c.href}
+            aria-current={c.current ? 'true' : undefined}
+            className={c.current ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
+          >
+            {c.label}
+          </Link>
+        </PopoverClose>
+      ))}
+    </div>
+  );
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          title="Filters and search syntax"
+          aria-label={active ? 'Filters and search syntax (filtered)' : 'Filters and search syntax'}
+          className="relative hidden narrow:flex narrow:items-center"
+        >
+          <FunnelIcon />
+          {active && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-accent" />}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto font-sans text-[13px]">
+        <div>
+          <BoxHeading>Sort</BoxHeading>
+          {choices(sorts)}
+        </div>
+        <div>
+          <BoxHeading>Status</BoxHeading>
+          {choices(statuses)}
+        </div>
+        <details className="border-t border-rule pt-2.5">
+          <summary className="cursor-pointer text-ink">Search syntax</summary>
+          <div className="mt-2 text-xs leading-normal text-muted">
+            <SearchSyntax />
+          </div>
+        </details>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A funnel, for the filters menu. */
+function FunnelIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="size-5"
+    >
+      <path d="M2 3h12l-4.5 5.5V13l-3 1.5v-6z" />
+    </svg>
   );
 }
 
