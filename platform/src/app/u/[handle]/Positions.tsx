@@ -3,16 +3,16 @@ import Link from 'next/link';
 import { OUTCOME } from '@/components/outcome';
 import { Badge, RuledList, SectionHeading } from '@/components/ui';
 import { money, pct, shares } from '@/lib/format';
-import { marketPath, problemPath } from '@/lib/paths';
+import { marketPath, problemPath, type ProblemRef } from '@/lib/paths';
 import type { ProfileOpenPosition, ProfilePositionGroup, ProfileResolvedPosition } from '@/server/views';
 
 type Holding = Pick<ProfileOpenPosition, 'marketSlug' | 'marketLabel' | 'outcome' | 'sharesMicro'>;
 
 /** "38 NO @ by 26 Nov 2027", as a comment shows a position, linking to its market. */
-function Held({ problemSlug, p }: { problemSlug: string; p: Holding }) {
+function Held({ problem, p }: { problem: ProblemRef; p: Holding }) {
   const outcome = p.outcome === 'yes' ? 'yes' : 'no';
   return (
-    <Link href={marketPath(problemSlug, p.marketSlug)} className="hover:underline">
+    <Link href={marketPath(problem, p.marketSlug)} className="hover:underline">
       <span className="font-mono text-ink">{shares(p.sharesMicro, 2)}</span>{' '}
       <span className={OUTCOME[outcome].text}>{outcome.toUpperCase()}</span>{' '}
       <span className="whitespace-nowrap">@ {p.marketLabel}</span>
@@ -30,7 +30,7 @@ function Group<T extends Holding & { marketId: string }>({
 }) {
   return (
     <li className="py-2.5">
-      <Link href={problemPath(group.problem.slug)} className="hover:underline">
+      <Link href={problemPath(group.problem)} className="hover:underline">
         {group.problem.title}
       </Link>
       <ul className="mt-1 space-y-0.5 pl-3 font-sans text-[13px] text-muted">
@@ -39,7 +39,7 @@ function Group<T extends Holding & { marketId: string }>({
             key={`${p.marketId}:${p.outcome}`}
             className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5"
           >
-            <Held problemSlug={group.problem.slug} p={p} />
+            <Held problem={group.problem} p={p} />
             <span className="flex items-baseline gap-x-3 whitespace-nowrap">{right(p)}</span>
           </li>
         ))}

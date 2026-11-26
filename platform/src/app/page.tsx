@@ -526,7 +526,7 @@ function MarketRow({
     <li className="relative flex min-h-16 items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
       <div className="min-w-0 flex-1">
         <Link
-          href={problemPath(m.problem.slug, m.slug)}
+          href={problemPath(m.problem, m.slug)}
           className="block truncate after:absolute after:inset-0 hover:underline"
         >
           {m.problem.title}
@@ -542,10 +542,7 @@ function MarketRow({
               <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
                 <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
                 <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
-                <Link
-                  href={problemPath(m.problem.slug, h.marketSlug)}
-                  className="relative z-10 text-muted hover:underline"
-                >
+                <Link href={problemPath(m.problem, h.marketSlug)} className="relative z-10 text-muted hover:underline">
                   @ {h.market}
                 </Link>
                 <Pnl of={pnl?.get(`${h.marketId}:${h.outcome}`)} />

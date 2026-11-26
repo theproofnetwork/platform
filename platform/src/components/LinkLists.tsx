@@ -16,7 +16,7 @@ export function MarketTitleList({ markets }: { markets: MarketJson[] }) {
     <RuledList>
       {markets.map((m) => (
         <li key={m.id} className="flex items-baseline justify-between gap-3 py-2">
-          <Link href={problemPath(m.problem.slug)} className="min-w-0 truncate hover:underline">
+          <Link href={problemPath(m.problem)} className="min-w-0 truncate hover:underline">
             {m.problem.title}
           </Link>
           <span className="shrink-0 font-sans text-xs text-muted">

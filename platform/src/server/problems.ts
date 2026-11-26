@@ -1,6 +1,7 @@
 import { desc, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { markets, problems, type Challenge, type Problem } from '@/db/schema';
+import { looksLikeNumber } from '@/lib/problem-numbers';
 import { slugify } from '@/lib/slug';
 import { withFreeSlug } from './challenges';
 import * as events from './events';
@@ -24,7 +25,9 @@ export async function createProblem(
   input: CreateProblemInput & { slugHint?: string },
   database: Db = getDb(),
 ): Promise<Problem> {
-  const wanted = input.slug ?? input.slugHint ?? slugify(input.title, 'problem');
+  const asked = input.slug ?? input.slugHint ?? slugify(input.title, 'problem');
+  // Never one that looks like a number, which `/p/<ref>` would read as one (issue #38).
+  const wanted = looksLikeNumber(asked) ? `${asked}-problem` : asked;
   const problem = await withFreeSlug(wanted, !!input.slug, async (slug) => {
     const [row] = await database
       .insert(problems)

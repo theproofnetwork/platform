@@ -9,7 +9,7 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
     slug: id,
     url: `http://test.local/problems/p?market=${id}`,
     kind: 'solved_by',
-    problem: { id: 'p', slug: 'p', title: 'P', url: 'http://test.local/problems/p', tags: [] },
+    problem: { id: 'p', number: 100, slug: 'p', title: 'P', url: 'http://test.local/problems/100', tags: [] },
     label: 'by 11 Nov 2026',
     question: 'P solved by 11 Nov 2026?',
     status: 'open',

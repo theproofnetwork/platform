@@ -15,5 +15,5 @@ export default async function CommentPage({ params }: { params: Promise<{ id: st
   const id = (await params).id.toLowerCase();
   const c = UUID.test(id) ? await getCommentEntry(id) : null;
   if (!c) notFound();
-  redirect(commentOnProblemPath(c.problem.slug, c.id));
+  redirect(commentOnProblemPath(c.problem, c.id));
 }

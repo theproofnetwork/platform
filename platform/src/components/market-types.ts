@@ -15,7 +15,8 @@ export interface MarketJson {
   url: string;
   kind: MarketKind;
   /** `tags`: its problem's (`lib/tags.ts`). */
-  problem: { id: string; slug: string; title: string; url: string; tags: string[] };
+  /** `number`: its short id, written `P<number>` (issue #38). */
+  problem: { id: string; number: number; slug: string; title: string; url: string; tags: string[] };
   /** The shorthand among its problem's markets: "by 31 Jan 2027". */
   label: string;
   /** The market as a question on its own. */
@@ -54,16 +55,20 @@ export interface CommentEntryJson {
   parentId: string | null;
   body: string;
   createdAt: string;
-  problem: { id: string; slug: string; title: string; url: string };
+  problem: { id: string; number: number; slug: string; title: string; url: string };
   author: { handle: string; displayName: string; isBot: boolean; url: string };
 }
 
 /** The wire form of `S.Problem`: a problem and every market on it, the soonest due first. */
 export interface ProblemJson {
   id: string;
+  /** Its short id, written `P<number>` (issue #38). */
+  number: number;
   slug: string;
-  /** Its page, absolute. */
+  /** Its page, absolute: `/problems/<number>`. */
   url: string;
+  /** The short link to share it by: `/p/<slug>`. */
+  shareUrl: string;
   title: string;
   description: string | null;
   /** Labels to find it by (`lib/tags.ts`). */
@@ -98,6 +103,7 @@ export interface PositionJson {
   marketSlug: string;
   marketLabel: string;
   problemId: string;
+  problemNumber: number;
   problemSlug: string;
   problemTitle: string;
   marketStatus: MarketJson['status'];

@@ -9,6 +9,7 @@ import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified, type Processor } from 'unified';
 import { gifUrl, safeUrl } from './markdown';
+import { splitProblemRefs } from './problem-numbers';
 
 /**
  * GFM as `remark-gfm` adds it, except that bare URLs (`https://…`, `www.…`)
@@ -115,6 +116,33 @@ export function linkTargets(markdown: string | Root): string[] {
     if (kept) targets.push(kept);
   }
   return targets;
+}
+
+/**
+ * The problem numbers `P123` names in `markdown`'s text (issue #38), in order,
+ * each once: what `Markdown.tsx` shows as links to them. Never in code or
+ * maths, nor in a link's text (a link already goes somewhere).
+ */
+export function problemRefs(markdown: string | Root): number[] {
+  let tree: Root;
+  try {
+    tree = typeof markdown === 'string' ? parseMarkdown(markdown) : markdown;
+  } catch {
+    return [];
+  }
+  const found: number[] = [];
+  const stack: Nodes[] = [tree];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.type === 'link' || node.type === 'linkReference') continue;
+    if (node.type === 'text') {
+      for (const part of splitProblemRefs(node.value)) {
+        if (typeof part !== 'string' && !found.includes(part.number)) found.push(part.number);
+      }
+    }
+    if ('children' in node) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
+  }
+  return found;
 }
 
 /** The blocks whose text a preview shows: the first of them is a text's gist. */

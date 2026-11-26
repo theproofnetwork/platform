@@ -38,6 +38,7 @@ const position = (marketStatus: PositionJson['marketStatus'], saleValueMicro: st
   marketSlug: 'm',
   marketLabel: 'by 1 Dec 2026',
   problemId: 'p',
+  problemNumber: 100,
   problemSlug: 'p',
   problemTitle: 'P',
   marketStatus,

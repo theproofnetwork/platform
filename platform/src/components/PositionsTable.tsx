@@ -139,7 +139,7 @@ function Row({
         {showProblem ? (
           <>
             <Link
-              href={marketPath(p.problemSlug, p.marketSlug)}
+              href={marketPath({ number: p.problemNumber, slug: p.problemSlug }, p.marketSlug)}
               className="block truncate font-serif text-[15px] text-ink hover:underline"
               title={p.problemTitle}
             >

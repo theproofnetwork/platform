@@ -29,6 +29,7 @@ import {
   accounts,
   markets,
   problemParticipants,
+  problems,
   outcomes,
   type Account,
   type Challenge,
@@ -623,7 +624,9 @@ end Challenges.CollatzReduction
 async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Account[]) {
   // Links count as absolute URLs on the site's origin (`lib/market-links.ts`); written as Markdown links, they
   // count on any host, `localhost` too (a bare URL counts only on a host with a dot, as GFM links it).
-  const link = (problemId: string) => pageUrl(problemPath(problemId));
+  const problemOf = async (problemId: string) =>
+    (await db.select().from(problems).where(eq(problems.id, problemId)))[0];
+  const link = async (problemId: string) => pageUrl(problemPath(await problemOf(problemId)));
   const on = (slug: string) => all.find((m) => m.challengeSlug === slug && !m.due && m.closedDaysAgo === undefined)!;
   const make = async (seed: (typeof LINKED)[keyof typeof LINKED], description: string) => {
     const { challenge } = await createChallenge(
@@ -655,18 +658,18 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
   const noCycles = await make(
     LINKED.noCycles,
     'The only cycle of the Collatz map is $1 \\to 4 \\to 2 \\to 1$. Half of [the Collatz conjecture](' +
-      link(collatz.problemId) +
+      (await link(collatz.problemId)) +
       ').',
   );
   const reduction = await make(
     LINKED.reduction,
-    `Reduces [the Collatz conjecture](${link(collatz.problemId)}) to bounded orbits: a bounded orbit ends in a cycle, and [the only cycle is the trivial one](${link(noCycles)}).`,
+    `Reduces [the Collatz conjecture](${await link(collatz.problemId)}) to bounded orbits: a bounded orbit ends in a cycle, and [the only cycle is the trivial one](${await link(noCycles)}).`,
   );
   await postComment(
     {
       problemId: collatz.problemId,
       accountId: pick(people).id,
-      body: `Someone split this up: [Collatz from bounded orbits](${link(reduction)}) leaves bounded orbits as the hard part.`,
+      body: `Someone split this up: [Collatz from bounded orbits](${await link(reduction)}) leaves bounded orbits as the hard part.`,
     },
     db,
   );
@@ -674,7 +677,8 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
     {
       problemId: on('twin-primes').problemId,
       accountId: pick(people).id,
-      body: `The sieve bounds behind [Goldbach up to 10⁶](${link(on('goldbach-small').problemId)}) are the ones people use here too.`,
+      // A short id in the text links too (issue #38).
+      body: `The sieve bounds behind P${(await problemOf(on('goldbach-small').problemId)).number} (Goldbach up to 10⁶) are the ones people use here too.`,
     },
     db,
   );

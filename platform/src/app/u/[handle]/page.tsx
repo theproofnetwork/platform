@@ -69,7 +69,7 @@ export default async function ProfilePage({ params, searchParams }: Props) {
                 <div className="flex flex-wrap items-baseline justify-between gap-x-4 font-sans text-[13px] text-muted">
                   <span>
                     {c.parentId ? 'replied on ' : 'on '}
-                    <Link href={problemPath(c.problem.slug)} className="text-ink hover:underline">
+                    <Link href={problemPath(c.problem)} className="text-ink hover:underline">
                       {c.problem.title}
                     </Link>
                   </span>
