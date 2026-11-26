@@ -507,19 +507,21 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
   const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
   const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
   return (
-    <li className="flex items-center justify-between gap-4 py-3">
+    // A faint highlight on hover, carried 8px past each side by a shadow so the text doesn't move.
+    <li className="flex items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
       <div className="min-w-0 flex-1">
         <Link href={problemPath(m.problem.slug, m.slug)} className="block truncate hover:underline">
           {m.problem.title}
         </Link>
-        <div className="font-sans text-xs text-muted">
+        {/* Kept short: which market the row shows, when there are several, and on a phone its due date. */}
+        <div className={`font-sans text-xs text-muted ${siblings > 1 ? '' : 'sm:hidden'}`}>
           {siblings > 1 && (
             <span className="text-ink">
-              {m.label} of {siblings} markets ·{' '}
+              {m.label} of {siblings} markets
+              <span className="sm:hidden"> · </span>
             </span>
           )}
-          {m.verifier.name} · collateral {money(m.collateralMicro, 0)} · volume {money(m.volumeMicro, 0)}
-          <span className="sm:hidden"> · {statusText(m)}</span>
+          <span className="whitespace-nowrap sm:hidden">{statusText(m)}</span>
         </div>
         {held && held.length > 0 && (
           // One line per holding, the next deadline first.
@@ -544,18 +546,24 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
         )}
       </div>
       <div className="shrink-0 text-right font-sans text-[13px] text-muted max-sm:hidden">{statusText(m)}</div>
-      {resolved ? (
-        <div className={`w-20 shrink-0 text-right font-mono text-lg ${OUTCOME[resolved].text}`}>
-          {resolved.toUpperCase()} ✓
+      {/* The odds (or the outcome), centred like the rest; the volume at the foot of the row, level with the tags. */}
+      <div className="flex w-24 shrink-0 flex-col self-stretch text-right">
+        <div className="flex flex-1 items-center justify-end">
+          {resolved ? (
+            <span className={`font-mono text-lg ${OUTCOME[resolved].text}`}>{resolved.toUpperCase()} ✓</span>
+          ) : (
+            yes && (
+              <span className="font-mono text-lg">
+                {Math.round(yes.price * 100)}%
+                <span className="ml-1 font-sans text-xs text-muted">{yes.label.toUpperCase()}</span>
+              </span>
+            )
+          )}
         </div>
-      ) : (
-        yes && (
-          <div className="w-20 shrink-0 text-right font-mono text-lg">
-            {Math.round(yes.price * 100)}%
-            <span className="ml-1 font-sans text-xs text-muted">{yes.label.toUpperCase()}</span>
-          </div>
-        )
-      )}
+        <div className="pb-0.5 font-sans text-[11px] whitespace-nowrap text-muted">
+          volume {money(m.volumeMicro, 0)}
+        </div>
+      </div>
     </li>
   );
 }
