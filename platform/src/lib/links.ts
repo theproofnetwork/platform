@@ -40,13 +40,28 @@ export function mailLinkUrl(authUrl: string): string {
   return `${url.origin}${SIGN_IN_LINK_PATH}${url.search}`;
 }
 
+/** What a problem's paths are made from: its number (issue #38) and its slug. */
+export interface ProblemRef {
+  number: number;
+  slug: string;
+}
+
 /**
- * A problem's page, with one of its markets picked in the trade box. A market
- * has no page of its own: `/markets/<slug>` redirects here.
+ * A problem's page, its canonical URL, with one of its markets picked in the
+ * trade box: `/problems/<number>` (issue #38). A market has no page of its
+ * own: `/markets/<slug>` redirects here, and so do `/problems/<slug>`,
+ * `/p/<number>` and `/p/<slug>` (`app/p/[ref]`). Ben's answer on #38 was read
+ * this way; to make another form canonical, change this and
+ * {@link problemSharePath}, and the pages follow.
  */
-export function problemPath(problemSlug: string, marketSlug?: string): string {
-  const base = `/problems/${encodeURIComponent(problemSlug)}`;
+export function problemPath(problem: ProblemRef, marketSlug?: string): string {
+  const base = `/problems/${problem.number}`;
   return marketSlug ? `${base}?market=${encodeURIComponent(marketSlug)}` : base;
+}
+
+/** The short link to share a problem by: `/p/<slug>`, which redirects to {@link problemPath}. */
+export function problemSharePath(problem: ProblemRef): string {
+  return `/p/${encodeURIComponent(problem.slug)}`;
 }
 
 /** A person's or an agent's public profile. */

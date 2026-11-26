@@ -63,10 +63,19 @@ export const Cursor = z
   .string()
   .nullable()
   .meta({ description: 'Opaque. Pass as `cursor` for the next page; `null` on the last page.' });
-export const Ref = z.string().min(1).max(200).meta({ description: 'An id (UUID) or a slug.' });
+export const Ref = z
+  .string()
+  .min(1)
+  .max(200)
+  .meta({ description: 'An id (UUID) or a slug; for a problem also its number (`123` or `P123`).' });
 export const Handle = z.string().min(1).max(100).meta({ description: 'An account’s handle, as shown after @.' });
 /** An absolute link to an object's page on the site (issue #18). */
 export const PageUrl = z.string().meta({ description: 'Its page on the site, absolute.' });
+/** A problem's short id (issue #38). */
+export const ProblemNumber = z.number().int().meta({
+  description:
+    'The problem’s short id, written `P<number>` (`P123`): counting up from 100. Its page is `/problems/<number>`.',
+});
 
 export const PageQuery = z.object({
   cursor: z.string().max(512).optional().meta({ description: 'From a previous page’s `nextCursor`.' }),
@@ -208,7 +217,7 @@ const Tags = z.array(z.string()).meta({
 });
 
 export const ProblemRef = z
-  .object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl, tags: Tags })
+  .object({ id: Id, number: ProblemNumber, slug: z.string(), title: z.string(), url: PageUrl, tags: Tags })
   .meta({ id: 'ProblemRef', description: 'The problem a market is listed and discussed under.' });
 
 export const Market = z
@@ -321,8 +330,10 @@ export const MarketQuery = z.object({
 export const Problem = z
   .object({
     id: Id,
+    number: ProblemNumber,
     slug: z.string(),
-    url: PageUrl,
+    url: PageUrl.meta({ description: 'Its page, absolute: `/problems/<number>`.' }),
+    shareUrl: PageUrl.meta({ description: 'The short link to share it by, `/p/<slug>`, which opens its page.' }),
     title: z.string(),
     description: z.string().nullable().meta({ description: 'Markdown with TeX math. Decides nothing.' }),
     tags: Tags,
@@ -688,7 +699,7 @@ export const CommentRequest = z
   })
   .meta({ id: 'CommentRequest' });
 
-const EntryProblem = z.object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl });
+const EntryProblem = z.object({ id: Id, number: ProblemNumber, slug: z.string(), title: z.string(), url: PageUrl });
 const EntryAuthor = z.object({ handle: z.string(), displayName: z.string(), isBot: z.boolean(), url: PageUrl });
 export const Profile = z
   .object({
@@ -716,7 +727,7 @@ const ProfileMarket = {
   sharesMicro: Micro.meta({ description: 'Exact shares held.' }),
 };
 
-const ProfileProblem = z.object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl });
+const ProfileProblem = z.object({ id: Id, number: ProblemNumber, slug: z.string(), title: z.string(), url: PageUrl });
 
 export const ProfilePositions = z
   .object({
@@ -768,7 +779,7 @@ export const AccountComment = z
     body: z.string(),
     createdAt: Timestamp,
     mentions: z.array(z.string()),
-    problem: z.object({ id: Id, slug: z.string(), title: z.string() }),
+    problem: z.object({ id: Id, number: ProblemNumber, slug: z.string(), title: z.string() }),
   })
   .meta({ id: 'AccountComment' });
 
@@ -860,6 +871,7 @@ export const Positions = z
         marketSlug: z.string(),
         marketLabel: z.string().meta({ description: 'The market’s `label`, such as `by 31 Jan 2027`.' }),
         problemId: Id,
+        problemNumber: ProblemNumber,
         problemSlug: z.string(),
         problemTitle: z.string(),
         marketStatus: MarketStatus,
@@ -886,6 +898,7 @@ export const Orders = z
         marketId: Id,
         marketSlug: z.string(),
         marketLabel: z.string().meta({ description: 'The market’s `label`, such as `by 31 Jan 2027`.' }),
+        problemNumber: ProblemNumber,
         problemSlug: z.string(),
         problemTitle: z.string(),
         outcome: OutcomeLabel,

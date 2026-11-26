@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson } from '@/components/market-types';
 import { COMMENT_PAGE } from '@/lib/comment-limits';
-import { UUID } from '@/lib/paths';
+import { problemPath, queryString, UUID } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
@@ -32,9 +32,20 @@ type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
+/** The problem a path segment names: by number (its canonical page), slug or id. */
+async function find(params: Props['params']) {
+  let ref: string;
+  try {
+    ref = decodeURIComponent((await params).slug);
+  } catch {
+    return null;
+  }
+  return findProblem(ref);
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const problem = await findProblem(decodeURIComponent((await params).slug));
-  return problem ? { title: `${(await presentProblem(problem)).question} · qedmarket` } : {};
+  const problem = await find(params);
+  return problem ? { title: `${(await presentProblem(problem)).question} · P${problem.number} · qedmarket` } : {};
 }
 
 /**
@@ -44,12 +55,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * `ProblemLive` polls `/api/v1` itself. `?market=<slug>` picks the market the
  * trade box opens on, and `?comment=<id>` a comment to show highlighted with
  * its thread (where `/comments/<id>` sends a person; issue #37).
+ *
+ * Its canonical path is `/problems/<number>` (`lib/links.ts` `problemPath`,
+ * issue #38); `/problems/<slug>` and `/problems/<id>`, as older links have
+ * them, redirect there with their query.
  */
 export default async function ProblemPage({ params, searchParams }: Props) {
-  const found = await findProblem(decodeURIComponent((await params).slug));
+  const found = await find(params);
   if (!found) notFound();
-  const problem = await presentProblem(found);
   const query = await searchParams;
+  const canonical = problemPath(found);
+  if (`/problems/${(await params).slug}` !== canonical) redirect(canonical + queryString(query));
+  const problem = await presentProblem(found);
   const wanted = query.market;
 
   const fills: Record<string, FillJson[]> = {};

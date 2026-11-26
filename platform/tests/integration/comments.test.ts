@@ -24,6 +24,7 @@ async function openMarket(token: string, title = 'Two plus two') {
     id: market.marketId,
     slug: market.slug,
     problemId: view.body.problem.id,
+    problemNumber: view.body.problem.number as number,
     problemSlug: view.body.problem.slug,
   };
 }
@@ -257,7 +258,7 @@ describe('mentions', () => {
     const [mail] = devOutbox();
     expect(mail.to).toBe('bob@example.org');
     expect(mail.subject).toBe('alice mentioned you on “Two plus two”');
-    expect(mail.text).toContain(`/problems/${market.problemSlug}`);
+    expect(mail.text).toContain(`/problems/${market.problemNumber}`);
   });
 
   it('stop mailing at the budget per recipient', async () => {
@@ -339,7 +340,12 @@ describe('profiles', () => {
     expect(comments.body.items).toEqual([
       expect.objectContaining({
         commentId: second.id,
-        problem: { id: market.problemId, slug: market.problemSlug, title: 'Two plus two' },
+        problem: {
+          id: market.problemId,
+          number: market.problemNumber,
+          slug: market.problemSlug,
+          title: 'Two plus two',
+        },
       }),
     ]);
     expect(comments.body.nextCursor).not.toBeNull();

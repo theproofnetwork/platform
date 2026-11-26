@@ -1,4 +1,5 @@
-import { problemPath, profilePath } from './links';
+import { numberOfRef } from './problem-numbers';
+import { problemPath, problemSharePath, profilePath, type ProblemRef } from './links';
 
 /**
  * The site's pages for problems, markets, comments, trades and users: one place
@@ -8,8 +9,8 @@ import { problemPath, profilePath } from './links';
  * (`lib/links.ts`), and `/markets/<slug>` redirects there.
  */
 
-export { problemPath };
-export const marketPath = (problemSlug: string, marketSlug: string) => problemPath(problemSlug, marketSlug);
+export { problemPath, problemSharePath, type ProblemRef };
+export const marketPath = (problem: ProblemRef, marketSlug: string) => problemPath(problem, marketSlug);
 export const commentPath = (id: string) => `/comments/${id}`;
 /** A comment's anchor on its problem's page (issue #37). */
 export const commentAnchor = (id: string) => `comment-${id}`;
@@ -17,8 +18,8 @@ export const commentAnchor = (id: string) => `comment-${id}`;
  * Where a comment's page (`/comments/<id>`, its canonical URL) sends a person:
  * its problem's page with the comment's thread loaded and the comment highlighted.
  */
-export const commentOnProblemPath = (problemSlug: string, id: string) =>
-  `${problemPath(problemSlug)}?comment=${id}#${commentAnchor(id)}`;
+export const commentOnProblemPath = (problem: ProblemRef, id: string) =>
+  `${problemPath(problem)}?comment=${id}#${commentAnchor(id)}`;
 export const tradePath = (id: string) => `/trades/${id}`;
 export const userPath = profilePath;
 
@@ -46,7 +47,7 @@ export const MARKET_SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * What a link to a page of the site points at: a problem (by slug or id), a
+ * What a link to a page of the site points at: a problem (by number, slug or id), a
  * market (by slug or id, its page or trades page), a comment or a trade.
  */
 export type PageRef = { kind: 'problem' | 'market'; ref: string } | { kind: 'comment' | 'trade'; id: string };
@@ -57,13 +58,27 @@ export type PageRef = { kind: 'problem' | 'market'; ref: string } | { kind: 'com
  * case. A problem's page with a market picked (`?market=`) is the problem's.
  */
 export function pageOfPath(pathname: string): PageRef | null {
-  const page = /^\/problems\/([^/]+)\/?$/.exec(pathname) ?? /^\/markets\/([^/]+)(?:\/trades)?\/?$/.exec(pathname);
+  const problem = /^\/(?:problems|p)\/([^/]+)\/?$/.exec(pathname);
+  if (problem) {
+    // A number (`123`, `P123`) comes back as its digits; a slug never looks like one (issue #38).
+    const number = numberOfRef(problem[1]);
+    if (number !== null) return { kind: 'problem', ref: String(number) };
+  }
+  const page = problem ?? /^\/markets\/([^/]+)(?:\/trades)?\/?$/.exec(pathname);
   if (page) {
     const ref = UUID.test(page[1].toLowerCase()) ? page[1].toLowerCase() : page[1];
-    if (MARKET_SLUG.test(ref)) return { kind: page[0].startsWith('/problems/') ? 'problem' : 'market', ref };
+    if (MARKET_SLUG.test(ref)) return { kind: page === problem ? 'problem' : 'market', ref };
   }
   const other = /^\/(comments|trades)\/([^/]+)\/?$/.exec(pathname);
   const id = other?.[2].toLowerCase();
   if (other && id && UUID.test(id)) return { kind: other[1] === 'comments' ? 'comment' : 'trade', id };
   return null;
+}
+
+/** A page's query again, for a redirect that keeps it: `?market=…&comment=…`, or nothing. */
+export function queryString(query: Record<string, string | string[] | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) for (const one of [v].flat()) if (one !== undefined) q.append(k, one);
+  const s = q.toString();
+  return s ? `?${s}` : '';
 }

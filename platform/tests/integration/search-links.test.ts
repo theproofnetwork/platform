@@ -851,8 +851,9 @@ describe('permalinks and profiles', () => {
     const market = await open(alice.token, { title: 'Linked up' });
     const posted = await comment(alice.token, market.id, 'Hello @bob');
 
-    const marketUrl = `${ORIGIN}/problems/${market.problem.slug}?market=${market.slug}`;
-    const problemUrl = `${ORIGIN}/problems/${market.problem.slug}`;
+    // The canonical page is the problem's number (issue #38).
+    const marketUrl = `${ORIGIN}/problems/${market.problem.number}?market=${market.slug}`;
+    const problemUrl = `${ORIGIN}/problems/${market.problem.number}`;
     const commentUrl = `${ORIGIN}/comments/${posted.id}`;
     expect(market.url).toBe(marketUrl);
     expect((await get('/markets')).items[0].url).toBe(marketUrl);

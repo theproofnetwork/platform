@@ -6,6 +6,7 @@ import { Markdown } from '@/components/Markdown';
 import { PositionsTable } from '@/components/PositionsTable';
 import { PriceChart } from '@/components/PriceChart';
 import { ShareDialog } from '@/components/ShareDialog';
+import { shortId } from '@/lib/problem-numbers';
 import { track } from '@/lib/track';
 import {
   dueDateHistory,
@@ -192,7 +193,11 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   return (
     <>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
-        {market.verifier.name} · {several ? `${markets.length} markets` : statusLine(market)}
+        {/* Its short id (issue #38): what people write, and `P123` in a text links here. */}
+        <span title={`Its short id: ${shortId(problem.number)} in a comment links here`}>
+          {shortId(problem.number)}
+        </span>{' '}
+        · {market.verifier.name} · {several ? `${markets.length} markets` : statusLine(market)}
       </div>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
         {problem.question}
@@ -224,7 +229,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       )}
       <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">
         {viewer.signedIn && <FollowButton problemId={problemId} initial={initial.viewer.following} />}
-        <ShareDialog url={problem.url} text={problem.question} title="Share this problem" />
+        <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" />
       </div>
       {statement && <Statement statement={statement} />}
 

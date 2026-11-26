@@ -42,7 +42,7 @@ export default async function TradesPage({ params, searchParams }: Props) {
   return (
     <main>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
-        <Link href={problemPath(market.problem.slug, market.slug)} className="hover:text-ink">
+        <Link href={problemPath(market.problem, market.slug)} className="hover:text-ink">
           ← back to the problem
         </Link>
       </div>

@@ -32,6 +32,7 @@ export async function mailMentions(commentId: string, database: Database = getDb
       body: comments.body,
       handle: accounts.handle,
       displayName: accounts.displayName,
+      problemNumber: problems.number,
       problemSlug: problems.slug,
       title: problems.title,
     })
@@ -65,7 +66,7 @@ export async function mailMentions(commentId: string, database: Database = getDb
       to: r.handle,
       title: c.title,
       body: c.body,
-      url: `${base}${problemPath(c.problemSlug)}`,
+      url: `${base}${problemPath({ number: c.problemNumber, slug: c.problemSlug })}`,
       settingsUrl: `${base}/account`,
     });
     await sendMail({ to: r.email, ...mail });

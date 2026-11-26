@@ -201,7 +201,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/problems/{id}',
       tags: ['problems'],
       summary: 'A problem and its markets',
-      description: 'By id or slug. Every market on it, in any status, the soonest due first.',
+      description:
+        'By id, number (`123` or `P123`, its short id) or slug. Every market on it, in any status, the soonest due first.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Problem, description: 'The problem.' },
       errors: { 404: 'not_found' },

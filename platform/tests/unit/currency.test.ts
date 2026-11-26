@@ -43,6 +43,7 @@ describe('the currency (issue #55)', () => {
       marketSlug: 'm',
       marketLabel: 'by 1 Dec 2026',
       problemId: 'p',
+      problemNumber: 100,
       problemSlug: 'p',
       problemTitle: 'P',
       marketStatus: 'open',

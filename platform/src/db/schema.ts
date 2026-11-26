@@ -255,6 +255,13 @@ export const problems = pgTable(
   'problems',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    /**
+     * Its short id, written `P<number>` (issue #38, `lib/problem-numbers.ts`):
+     * counting up from 100 in the order problems were made. Its page is
+     * `/problems/<number>`.
+     */
+    number: integer('number').notNull().generatedByDefaultAsIdentity({ startWith: 100 }),
+    /** Never looks like a number (`looksLikeNumber`), so `/p/<slug>` and `/p/<number>` can't clash. */
     slug: text('slug').notNull(),
     title: text('title').notNull(),
     /** Markdown with TeX math. Never decides anything. */
@@ -273,7 +280,11 @@ export const problems = pgTable(
       .notNull()
       .default(sql`'{}'::text[]`),
   },
-  (t) => [uniqueIndex('problems_slug_key').on(t.slug), index('problems_tags_idx').using('gin', t.tags)],
+  (t) => [
+    uniqueIndex('problems_slug_key').on(t.slug),
+    uniqueIndex('problems_number_key').on(t.number),
+    index('problems_tags_idx').using('gin', t.tags),
+  ],
 );
 
 export const marketStatus = pgEnum('market_status', ['open', 'resolved']);

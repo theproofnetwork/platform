@@ -634,16 +634,21 @@ export interface CommentEntry {
   parentId: string | null;
   body: string;
   createdAt: Date;
-  problem: { id: string; slug: string; title: string; url: string };
+  problem: { id: string; number: number; slug: string; title: string; url: string };
   author: { handle: string; displayName: string; isBot: boolean; url: string };
 }
 
 /** A comment that mentions the caller, for their inbox (`GET /me/mentions`). */
 export type MentionView = Omit<CommentEntry, 'id'> & { commentId: string };
 
-const entryColumns = { ...commentColumns, problemSlug: problems.slug, title: problems.title };
+const entryColumns = {
+  ...commentColumns,
+  problemNumber: problems.number,
+  problemSlug: problems.slug,
+  title: problems.title,
+};
 
-type EntryRow = CommentRow & { problemSlug: string; title: string };
+type EntryRow = CommentRow & { problemNumber: number; problemSlug: string; title: string };
 
 function toEntry(r: EntryRow): CommentEntry {
   return {
@@ -652,7 +657,13 @@ function toEntry(r: EntryRow): CommentEntry {
     parentId: r.parentId,
     body: r.body,
     createdAt: r.createdAt,
-    problem: { id: r.problemId, slug: r.problemSlug, title: r.title, url: pageUrl(problemPath(r.problemSlug)) },
+    problem: {
+      id: r.problemId,
+      number: r.problemNumber,
+      slug: r.problemSlug,
+      title: r.title,
+      url: pageUrl(problemPath({ number: r.problemNumber, slug: r.problemSlug })),
+    },
     author: { handle: r.handle, displayName: r.displayName, isBot: r.isBot, url: pageUrl(userPath(r.handle)) },
   };
 }
@@ -746,7 +757,7 @@ export interface AccountCommentView {
   body: string;
   createdAt: Date;
   mentions: string[];
-  problem: { id: string; slug: string; title: string };
+  problem: { id: string; number: number; slug: string; title: string };
 }
 
 /**
@@ -761,7 +772,7 @@ export async function listAccountComments(
 ): Promise<{ items: AccountCommentView[]; nextCursor: string | null }> {
   const before = decodeCursor(q.cursor);
   const rows = await database
-    .select({ ...commentColumns, problemSlug: problems.slug, title: problems.title })
+    .select({ ...commentColumns, problemNumber: problems.number, problemSlug: problems.slug, title: problems.title })
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
     .innerJoin(problems, eq(problems.id, comments.problemId))
@@ -785,7 +796,7 @@ export async function listAccountComments(
       body: r.body,
       createdAt: r.createdAt,
       mentions: mentionedNames(r.body).filter((n) => resolved.has(n)),
-      problem: { id: r.problemId, slug: r.problemSlug, title: r.title },
+      problem: { id: r.problemId, number: r.problemNumber, slug: r.problemSlug, title: r.title },
     })),
     nextCursor: rows.length > q.limit && last ? encodeCursor({ t: last.ts, id: last.id }) : null,
   };

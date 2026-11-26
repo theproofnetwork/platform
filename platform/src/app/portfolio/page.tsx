@@ -182,7 +182,7 @@ export default async function PortfolioPage({
                         </Td>
                         <Td className="w-full max-w-0 pl-4">
                           <Link
-                            href={marketPath(t.problemSlug, t.marketSlug)}
+                            href={marketPath({ number: t.problemNumber, slug: t.problemSlug }, t.marketSlug)}
                             className="block truncate font-serif text-[15px] text-ink hover:underline"
                             title={t.problemTitle}
                           >

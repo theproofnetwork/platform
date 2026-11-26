@@ -1,5 +1,6 @@
 import { profilePath } from './links';
 import { splitMentions } from './mentions';
+import { splitProblemRefs } from './problem-numbers';
 
 /**
  * The link filter for user-written Markdown (`components/Markdown.tsx`):
@@ -8,12 +9,16 @@ import { splitMentions } from './mentions';
  * react-markdown renders without an href.
  */
 const SAFE_URL = /^(https?:\/\/|mailto:)/i;
-/** The one relative link allowed: a profile (`lib/links.ts`), which mentions link to. */
+/**
+ * The relative links allowed: a profile (`lib/links.ts`), which mentions link
+ * to, and a problem by number, which `P123` links to (issue #38).
+ */
 const PROFILE_URL = /^\/u\/[A-Za-z0-9._~-]+$/;
+const PROBLEM_URL = /^\/problems\/[1-9]\d*$/;
 
 export function safeUrl(url: string): string {
   const u = url.trim();
-  return SAFE_URL.test(u) || PROFILE_URL.test(u) ? u : '';
+  return SAFE_URL.test(u) || PROFILE_URL.test(u) || PROBLEM_URL.test(u) ? u : '';
 }
 
 /**
@@ -44,6 +49,39 @@ interface MdNode {
 
 /** Where an `@` is not a mention: code, maths, and link text (a link is already a link). */
 const NO_MENTIONS = new Set(['inlineCode', 'code', 'inlineMath', 'math', 'link', 'linkReference']);
+
+/**
+ * A remark plugin: each `P123` in the text (issue #38, `lib/problem-numbers.ts`)
+ * becomes a link to that problem's page, `<a href="/problems/123">`, whether
+ * or not it exists (an unknown number's page says so). Not in code, maths or
+ * a link's text. The href is digits only, built here, never the text's.
+ */
+export function remarkProblemRefs() {
+  return (tree: MdNode) => {
+    const walk = (node: MdNode) => {
+      if (!node.children || NO_MENTIONS.has(node.type)) return;
+      node.children = node.children.flatMap((child): MdNode[] => {
+        if (child.type !== 'text') {
+          walk(child);
+          return [child];
+        }
+        return splitProblemRefs(child.value ?? '').map((part) =>
+          typeof part === 'string'
+            ? { type: 'text', value: part }
+            : {
+                type: 'problemRef',
+                data: {
+                  hName: 'a',
+                  hProperties: { href: `/problems/${part.number}`, dataProblem: part.number },
+                  hChildren: [{ type: 'text', value: part.text }],
+                },
+              },
+        );
+      });
+    };
+    walk(tree);
+  };
+}
 
 /**
  * A remark plugin: each `@handle` naming one of `known` becomes a link to

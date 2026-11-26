@@ -10,7 +10,9 @@ describe('a comment’s link', () => {
   });
 
   it('I37: sends a person to the problem page with the comment asked for and its anchor', () => {
-    expect(commentOnProblemPath('collatz', ID)).toBe(`/problems/collatz?comment=${ID}#${commentAnchor(ID)}`);
+    expect(commentOnProblemPath({ number: 123, slug: 'collatz' }, ID)).toBe(
+      `/problems/123?comment=${ID}#${commentAnchor(ID)}`,
+    );
     expect(commentAnchor(ID)).toBe(`comment-${ID}`);
   });
 });
