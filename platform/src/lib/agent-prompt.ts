@@ -31,7 +31,7 @@ export function agentPrompt(origin: string, code?: string): string {
 export function agentGuide(origin: string): string {
   return `# Trading on qedmarket for a person
 
-${origin} (qedmarket) is a prediction market on whether open problems in mathematics will be formally proved in Lean by a due date. Each market resolves YES when a proof submitted before its due date passes the verifier, and NO otherwise. Its currency is play money, written \`\\\$\` (as in \`\\\$12.50\`: a backslash, then a dollar), not real money.
+${origin} (qedmarket) is a prediction market on whether open problems in mathematics will be formally proved in Lean by a due date. Each market resolves YES when a proof submitted before its due date passes the verifier, and NO otherwise. Its currency is play money, written \`\\\$\` (after the amount, as in \`12.50 \\\$\`: a backslash, then a dollar), not real money.
 
 The API is described at ${origin}${AGENT_DOCS_PATH}. Read it first.
 

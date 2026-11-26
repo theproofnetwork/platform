@@ -26,7 +26,7 @@ import {
 } from '@/components/ui';
 import { AGENT_GUIDE_PATH } from '@/lib/agent-prompt';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
-import { CURRENCY, money, payoutReturn, pct } from '@/lib/format';
+import { CURRENCY, money, payoutReturn, pct, withCurrency } from '@/lib/format';
 import { prices } from '@/lib/lmsr';
 import { formatMicro, microToUnits, unitsToMicro } from '@/lib/money';
 
@@ -117,10 +117,7 @@ function steps(example: Example | null, startingBalance: string, signedIn: boole
       body: (
         <>
           {signedIn ? 'Every account starts with' : 'Sign up with your institutional email and get'}{' '}
-          <span className="font-mono whitespace-nowrap text-ink">
-            {CURRENCY}
-            {startingBalance}
-          </span>
+          <span className="font-mono whitespace-nowrap text-ink">{withCurrency(startingBalance)}</span>
           {signedIn ? '. Choose a side and a stake, and you’re trading.' : ', then you’re ready to trade.'}
         </>
       ),
@@ -402,10 +399,10 @@ function TradeBoxSketch({ example }: { example: Example }) {
       </div>
       <div className="my-3 flex items-baseline justify-center gap-2 text-xl font-semibold text-muted">
         stake
-        <span className="-mr-2 font-mono text-3xl text-accent">{CURRENCY}</span>
         <span className="border-b-2 border-dashed border-rule-strong font-mono text-3xl text-accent">
           {formatMicro(EXAMPLE_STAKE, 0)}
         </span>
+        <span className="font-mono text-3xl text-accent">{CURRENCY}</span>
       </div>
       <KeyValue label="Payout if YES">
         <b>

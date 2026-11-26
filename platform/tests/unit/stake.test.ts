@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { payoutReturn } from '@/lib/format';
-import { coarseStakeMicro, STAKE_DIGITS, stakeProblem } from '@/lib/stake';
+import { coarseStakeMicro, STAKE_DIGITS, stakeInput, stakeProblem } from '@/lib/stake';
 
 describe('coarseStakeMicro', () => {
   it('rounds down to two significant figures', () => {
@@ -30,8 +30,8 @@ describe('the trade box', () => {
     expect(stakeProblem('0.01')).toBeNull();
     expect(stakeProblem('1,000.5')).toBeNull();
     expect(stakeProblem('1,5')).toBe('Use a dot for decimals, e.g. 1.5.');
-    expect(stakeProblem('0.0001')).toBe('The smallest stake is \\$0.01.');
-    expect(stakeProblem('0')).toBe('The smallest stake is \\$0.01.');
+    expect(stakeProblem('0.0001')).toBe('The smallest stake is 0.01\u00a0\\$.');
+    expect(stakeProblem('0')).toBe('The smallest stake is 0.01\u00a0\\$.');
     expect(stakeProblem('')).toBe('Enter an amount.');
   });
 
@@ -46,7 +46,18 @@ describe('the trade box', () => {
 describe('the navbar and the account page', () => {
   it('I48: show the balance to the cent, not floored', async () => {
     const { balance } = await import('@/lib/format');
-    expect(balance(797_540_000n)).toBe('\\$797.54');
-    expect(balance('1234567890')).toBe('\\$1,234.56');
+    expect(balance(797_540_000n)).toBe('797.54\u00a0\\$');
+    expect(balance('1234567890')).toBe('1,234.56\u00a0\\$');
+  });
+});
+
+describe('the stake field', () => {
+  it('I48: keeps only digits and one decimal point', () => {
+    expect(stakeInput('dd')).toBe('');
+    expect(stakeInput('12.5')).toBe('12.5');
+    expect(stakeInput('1,2a.5.0')).toBe('12.50');
+    expect(stakeInput('-3 $')).toBe('3');
+    expect(stakeInput('.5')).toBe('.5');
+    fc.assert(fc.property(fc.string(), (s) => /^[0-9]*\.?[0-9]*$/.test(stakeInput(s))));
   });
 });

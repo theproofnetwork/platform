@@ -24,7 +24,7 @@ describe('the trades table', () => {
     expect(html).toContain('<th class="');
     expect(html).toContain('>\\$</th>');
     // A sell pays: shown as what it paid.
-    expect(html).toContain('>\\$1.25<');
+    expect(html).toContain('>1.25\u00a0\\$<');
     // On phones the outcome joins the side, the price before is hidden, the date sits over the time.
     expect(html).toMatch(/<th[^>]*max-sm:hidden[^>]*>Outcome/);
     expect(html).toContain('<span class="sm:hidden text-');

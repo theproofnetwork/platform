@@ -19,6 +19,14 @@ const MICRO = 1_000_000n;
  */
 export const CURRENCY = '\\$';
 
+/** Between an amount and the symbol after it: a no-break space, so "12.50 \\$" never wraps apart. */
+export const CURRENCY_GAP = '\u00a0';
+
+/** A number followed by the symbol: "12.50 \\$". */
+export function withCurrency(amount: string): string {
+  return `${amount}${CURRENCY_GAP}${CURRENCY}`;
+}
+
 function group(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
@@ -34,20 +42,20 @@ export function qed(micro: string | bigint, decimals = 2): string {
 }
 
 /**
- * A balance as the navbar and `/account` show it: to the cent, "\\$797.54".
+ * A balance as the navbar and `/account` show it: to the cent, "797.54 \\$".
  * The navbar once floored it to "797", which next to the account page looked like a loss (issue #48).
  */
 export function balance(micro: string | bigint): string {
   return money(micro);
 }
 
-/** An amount in the currency: "\\$1,184.20", "−\\$3.00" (issue #55). */
+/** An amount in the currency, the symbol after it: "1,184.20 \\$", "−3.00 \\$" (issue #55). */
 export function money(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
-  return `${v < 0n ? '−' : ''}${CURRENCY}${qed(v < 0n ? -v : v, decimals)}`;
+  return withCurrency(qed(v, decimals));
 }
 
-/** A P&L in the currency: "+\\$12.30", "−\\$3.00", "\\$0.00". */
+/** A P&L in the currency: "+12.30 \\$", "−3.00 \\$", "0.00 \\$". */
 export function signedMoney(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
   return `${v > 0n ? '+' : ''}${money(v, decimals)}`;
