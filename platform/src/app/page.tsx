@@ -85,7 +85,7 @@ async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, curso
  * tags, and, for a signed-in viewer who is not searching, the markets they
  * hold shares in and then the problems they follow, pinned above the rest.
  * A problem is listed in one section only: held beats followed beats all.
- * "My positions" lists each market held; the others one row per problem.
+ * Every section has one row per problem; "My positions" names each market held on it.
  */
 export default async function Home({
   searchParams,
@@ -114,7 +114,8 @@ export default async function Home({
   const pins = me !== undefined && !q;
 
   const [held, followed, all, tags] = await Promise.all([
-    pins ? section({ status, heldBy: me }, one(sp.hcursor), SECTION_PAGE) : null,
+    // One row per problem, like the other lists; the row lists every market held on it.
+    pins ? section({ status, heldBy: me, grouped: true }, one(sp.hcursor), SECTION_PAGE) : null,
     // Grouped, `exceptHeldBy` leaves out every problem with a market in "My positions".
     pins ? section({ status, followedBy: me, exceptHeldBy: me, grouped: true }, one(sp.fcursor), SECTION_PAGE) : null,
     // One row per problem: its next deadline, with how many markets it has.
@@ -137,7 +138,8 @@ export default async function Home({
     held && me
       ? await heldShares(
           me,
-          held.items.map((m) => m.id),
+          held.items.map((m) => m.problem.id),
+          status,
         )
       : undefined;
   // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
@@ -484,13 +486,13 @@ function MarketList({
 }: {
   items: MarketView[];
   marketCounts?: Map<string, number>;
-  /** The viewer's shares, for "My positions". */
+  /** The viewer's shares on each problem, for "My positions". */
   holdings?: Map<string, HeldShares[]>;
 }) {
   return (
     <RuledList className="border-t-0">
       {items.map((m) => (
-        <MarketRow key={m.id} m={m} siblings={marketCounts?.get(m.id) ?? 1} held={holdings?.get(m.id)} />
+        <MarketRow key={m.id} m={m} siblings={marketCounts?.get(m.id) ?? 1} held={holdings?.get(m.problem.id)} />
       ))}
     </RuledList>
   );
@@ -523,10 +525,15 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
           <div className="font-sans text-xs">
             You hold{' '}
             {held.map((h, i) => (
-              <span key={h.outcome}>
-                {i > 0 && ' and '}
-                <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
-                <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>
+              <span key={`${h.marketId}:${h.outcome}`}>
+                {i > 0 && ', '}
+                <span className="whitespace-nowrap">
+                  <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
+                  <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
+                  <Link href={problemPath(m.problem.slug, h.marketSlug)} className="text-muted hover:underline">
+                    @ {h.market}
+                  </Link>
+                </span>
               </span>
             ))}
           </div>
