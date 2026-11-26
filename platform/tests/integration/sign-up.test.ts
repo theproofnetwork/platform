@@ -9,7 +9,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { session, user } from '@/db/auth-schema';
-import { accounts, agentCodes } from '@/db/schema';
+import { accounts, agentCodes, agentLinks } from '@/db/schema';
+import { agentLink } from '@/server/agent-links';
 import { clearDevOutbox, devOutbox } from '@/server/mail';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { SEED_ACCOUNTS, upsertSeedAccount } from '../../scripts/seed-accounts';
@@ -276,42 +277,224 @@ describe('sign-in links', () => {
   });
 });
 
+/** A confirmed, named person's session cookie, as after email sign-up and `/verify-email`. */
+async function signedIn(email: string, name = 'Ada Lovelace') {
+  await api('POST', '/onboarding', { body: { email } });
+  const confirmed = await authCall('POST', '/email-otp/verify-email', {
+    body: { email, otp: codeIn(newestMail(email).text) },
+  });
+  const cookie = cookieFrom(confirmed);
+  await db.update(user).set({ name }).where(eq(user.email, email));
+  return cookie;
+}
+
+const agentCodeIn = (text: string) => /\b([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})\b/.exec(text)![1];
+
 describe('agent codes', () => {
-  it('F-001-AC20 make an account for a new address, and trade the mailed code for a token, once', async () => {
+  it('F-001-AC20 make an account for a new address, and trade the mailed code alone for a token, once', async () => {
     expect((await api('POST', '/agent/code', { body: { email: 'ada@gmail.com' } })).status).toBe(422);
     expect((await api('POST', '/agent/code', { body: { email: 'ada@ethz.ch' } })).status).toBe(200);
     const mail = newestMail('ada@ethz.ch');
-    expect(mail.subject).toMatch(/agent code$/);
-    const code = codeIn(mail.text);
+    expect(mail.subject).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4} is your proofexchange agent code$/);
+    const code = agentCodeIn(mail.text);
 
-    const wrong = await api('POST', '/agent/token', { body: { email: 'ada@ethz.ch', code: '000000' } });
+    const wrong = await api('POST', '/agent/token', { body: { code: '0000-0000-0000' } });
     expect(wrong.body.error.code).toBe('invalid_code');
 
-    const res = await api('POST', '/agent/token', { body: { email: 'ada@ethz.ch', code } });
+    // Dashes, spaces and case don't matter.
+    const res = await api('POST', '/agent/token', { body: { code: ` ${code.replaceAll('-', ' ').toLowerCase()} ` } });
     expect(res.status).toBe(201);
     expect(res.body.token).toMatch(/^px_live_/);
     expect(res.body.record.name).toBe('ai-agent');
+    expect(res.body.record.scopes).toEqual(['read', 'trade']);
     const me = await api('GET', '/me', { token: res.body.token });
     expect(me.body.institution).toBe('ETH Zurich');
     expect(me.body.balanceMicro).toBe(STARTING_MICRO.toString());
 
-    expect((await api('POST', '/agent/token', { body: { email: 'ada@ethz.ch', code } })).status).toBe(422);
+    expect((await api('POST', '/agent/token', { body: { code } })).status).toBe(422);
     expect(await db.select().from(agentCodes)).toHaveLength(0);
   });
 
+  it('F-001-AC20 a mailed code also signs the person in on the site, with a link for the agent to open, once', async () => {
+    await api('POST', '/agent/code', { body: { email: 'ada@ethz.ch' } });
+    const mails = devOutbox().length;
+    const res = await api('POST', '/agent/token', { body: { code: agentCodeIn(newestMail('ada@ethz.ch').text) } });
+    expect(res.status).toBe(201);
+    // Handed to the agent, never mailed.
+    expect(devOutbox()).toHaveLength(mails);
+    const link = new URL(res.body.signInUrl);
+    expect(link.pathname).toBe('/sign-in/link');
+
+    const { cookie, location } = await openLink(link.toString());
+    expect(cookie).toContain('session_token');
+    expect(location?.pathname).toBe('/verify-email');
+    const me = await api('GET', '/me', { cookie });
+    expect(me.body.id).toBe((await api('GET', '/me', { token: res.body.token })).body.id);
+
+    // Used once.
+    expect((await openLink(link.toString())).cookie).toBe('');
+  });
+
+  it('F-001-AC20 refuses a code given with another address, without using it up', async () => {
+    await api('POST', '/agent/code', { body: { email: 'ada@ethz.ch' } });
+    const code = agentCodeIn(newestMail('ada@ethz.ch').text);
+    const other = await api('POST', '/agent/token', { body: { email: 'bob@ethz.ch', code } });
+    expect(other.body.error.code).toBe('invalid_code');
+    const right = await api('POST', '/agent/token', { body: { email: 'Ada@ethz.ch', code } });
+    expect(right.status).toBe(201);
+  });
+
+  it('F-001-AC20 limits tries per client, right or wrong', async () => {
+    const headers = { 'cf-connecting-ip': '203.0.113.7' };
+    for (let i = 0; i < 20; i += 1) {
+      const res = await api('POST', '/agent/token', { body: { code: '0000-0000-0000' }, headers });
+      expect(res.body.error.code).toBe('invalid_code');
+    }
+    const limited = await api('POST', '/agent/token', { body: { code: '0000-0000-0000' }, headers });
+    expect(limited.status).toBe(429);
+    expect(limited.body.error.code).toBe('rate_limited');
+  });
+
   it('F-001-AC21 give a signed-in person a code for their agent, by session only', async () => {
-    await api('POST', '/onboarding', { body: { email: 'ada@ethz.ch' } });
-    const confirmed = await authCall('POST', '/email-otp/verify-email', {
-      body: { email: 'ada@ethz.ch', otp: codeIn(newestMail('ada@ethz.ch').text) },
-    });
-    const cookie = cookieFrom(confirmed);
+    const cookie = await signedIn('ada@ethz.ch');
     const issued = await api('POST', '/me/agent-code', { cookie });
     expect(issued.status).toBe(201);
-    expect(issued.body.email).toBe('ada@ethz.ch');
-    const redeemed = await api('POST', '/agent/token', { body: { email: 'ada@ethz.ch', code: issued.body.code } });
+    expect(issued.body.code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    const redeemed = await api('POST', '/agent/token', { body: { code: issued.body.code } });
     expect(redeemed.status).toBe(201);
+    // The person is signed in already, and a code in a chat log opens no browser session.
+    expect(redeemed.body.signInUrl).toBeUndefined();
     const byToken = await api('POST', '/me/agent-code', { token: redeemed.body.token });
     expect(byToken.body.error.code).toBe('session_required');
+  });
+});
+
+describe('agent sign-in through the browser', () => {
+  // The agent's network; the person's browser is on it unless a test says otherwise.
+  const home = { 'cf-connecting-ip': '198.51.100.20' };
+  const away = { 'cf-connecting-ip': '203.0.113.99' };
+  async function start(agent = 'Claude Code') {
+    const res = await api('POST', '/agent/link', { body: { agent }, headers: home });
+    expect(res.status).toBe(201);
+    const url = new URL(res.body.url);
+    expect(url.pathname).toMatch(/^\/agent\/connect\/[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    expect(res.body.code).toMatch(/^[0-9A-Z]{3}-[0-9A-Z]{3}$/);
+    return { id: url.pathname.split('/').pop()!, secret: res.body.secret as string, code: res.body.code as string };
+  }
+  const poll = (secret: string) => api('POST', '/agent/link/token', { body: { secret } });
+
+  it('gives the agent a read + trade token once the signed-in person approves, once', async () => {
+    const { id, secret } = await start();
+    const link = await agentLink(id);
+    expect(link).toMatchObject({ agent: 'Claude Code', approved: false });
+
+    const pending = await poll(secret);
+    expect(pending.status).toBe(202);
+    expect(pending.body.status).toBe('pending');
+
+    const cookie = await signedIn('ada@ethz.ch');
+    expect(
+      (await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true }, headers: home })).status,
+    ).toBe(204);
+    // A second answer, or one for an approved link, finds it closed.
+    const again = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true }, headers: home });
+    expect(again.body.error.code).toBe('link_closed');
+
+    const res = await poll(secret);
+    expect(res.status).toBe(201);
+    expect(res.body.token).toMatch(/^px_live_/);
+    expect(res.body.record.name).toBe('ai-agent');
+    expect(res.body.record.scopes).toEqual(['read', 'trade']);
+    expect((await api('GET', '/me', { token: res.body.token })).body.institution).toBe('ETH Zurich');
+
+    expect((await poll(secret)).body.error.code).toBe('link_closed');
+    expect(await db.select().from(agentLinks)).toHaveLength(0);
+  });
+
+  it('takes the code the agent shows to approve from another network', async () => {
+    const { id, secret, code } = await start();
+    const cookie = await signedIn('ada@ethz.ch');
+    const answer = (body: Record<string, unknown>) =>
+      api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, ...body }, headers: away });
+
+    const bare = await answer({});
+    expect(bare.status).toBe(422);
+    expect(bare.body.error.code).toBe('invalid_code');
+    const wrong = await answer({ code: code === 'AAA-AAA' ? 'BBB-BBB' : 'AAA-AAA' });
+    expect(wrong.body.error.details.triesLeft).toBe(3);
+    expect((await poll(secret)).status).toBe(202);
+
+    // Typed any way: lower case, without the dash.
+    expect((await answer({ code: code.toLowerCase().replace('-', '') })).status).toBe(204);
+    expect((await poll(secret)).status).toBe(201);
+  });
+
+  it('ends the link at the fifth wrong code', async () => {
+    const { id, secret, code } = await start();
+    const cookie = await signedIn('ada@ethz.ch');
+    const bad = code === 'AAA-AAA' ? 'BBB-BBB' : 'AAA-AAA';
+    for (let left = 4; left > 0; left -= 1) {
+      const res = await api('POST', '/agent/link/answer', {
+        cookie,
+        body: { id, approve: true, code: bad },
+        headers: away,
+      });
+      expect(res.body.error.details.triesLeft).toBe(left);
+    }
+    const last = await api('POST', '/agent/link/answer', {
+      cookie,
+      body: { id, approve: true, code: bad },
+      headers: away,
+    });
+    expect(last.body.error.code).toBe('link_closed');
+    const right = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, code }, headers: away });
+    expect(right.body.error.code).toBe('link_closed');
+    expect((await poll(secret)).body.error.code).toBe('link_closed');
+  });
+
+  it('asks for the code when either network is unknown', async () => {
+    const res = await api('POST', '/agent/link', { body: {} });
+    const id = new URL(res.body.url).pathname.split('/').pop()!;
+    const cookie = await signedIn('ada@ethz.ch');
+    const noCode = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true } });
+    expect(noCode.body.error.code).toBe('invalid_code');
+    const coded = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, code: res.body.code } });
+    expect(coded.status).toBe(204);
+  });
+
+  it('ends the link when the person declines, from anywhere and without the code', async () => {
+    const { id, secret } = await start();
+    const cookie = await signedIn('ada@ethz.ch');
+    expect(
+      (await api('POST', '/agent/link/answer', { cookie, body: { id, approve: false }, headers: away })).status,
+    ).toBe(204);
+    const res = await poll(secret);
+    expect(res.status).toBe(410);
+    expect(res.body.error.code).toBe('link_closed');
+  });
+
+  it('takes an answer by session only, never with a token', async () => {
+    const { id } = await start();
+    const cookie = await signedIn('ada@ethz.ch');
+    const { body } = await api('POST', '/me/tokens', { cookie, body: { name: 'mine' } });
+    const byToken = await api('POST', '/agent/link/answer', { token: body.token, body: { id, approve: true } });
+    expect(byToken.body.error.code).toBe('session_required');
+    const anonymous = await api('POST', '/agent/link/answer', { body: { id, approve: true } });
+    expect(anonymous.status).toBe(401);
+  });
+
+  it('refuses a wrong secret, and a link past its 15 minutes', async () => {
+    expect((await poll('pxl_not-a-secret')).body.error.code).toBe('link_closed');
+    const { id, secret } = await start();
+    await db
+      .update(agentLinks)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(agentLinks.id, id.replace('-', '')));
+    expect(await agentLink(id)).toBeNull();
+    expect((await poll(secret)).body.error.code).toBe('link_closed');
+    const cookie = await signedIn('ada@ethz.ch');
+    const late = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true }, headers: home });
+    expect(late.body.error.code).toBe('link_closed');
   });
 });
 

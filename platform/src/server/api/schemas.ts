@@ -1,8 +1,12 @@
 import { z } from 'zod';
+import { Manifest } from '@/lib/contract';
+import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { MARKET_SORTS } from '@/lib/query';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
-import { ChallengeLocator, Job, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
+import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
+import { MARKET_KINDS } from '@/lib/market-kinds';
+import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
@@ -109,6 +113,7 @@ export const Challenge = z
     description: z.string().nullable().optional().meta({
       description: 'Markdown with TeX math. Never decides anything. Left out of summaries (`view=summary`).',
     }),
+    verifierId: Id,
     locator: ChallengeLocator,
     snapshot: SnapshotOrNull,
     sourceUrl: z
@@ -131,7 +136,7 @@ export const CreateChallengeRequest = z
     description: z.string().max(20_000).optional(),
     locator: ChallengeLocator.meta({
       description:
-        'The theorem, stated with `sorry`, in a Lean package at a full commit (F-004). The platform snapshots the repository when the challenge is created: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
+        'The values of the fields its verifier declares (`GET /verifiers/{id}`), and a repository at a full commit if it wants one. For Lean: the module and the theorem, stated with `sorry`. The platform snapshots the repository when the challenge is created: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
     }),
     slug: Slug.optional(),
   })
@@ -148,7 +153,28 @@ export const Verifier = z
   })
   .meta({ id: 'Verifier' });
 
-export const VerifierList = z.object({ items: z.array(Verifier) }).meta({ id: 'VerifierList' });
+export const VerifierDetail = Verifier.extend({
+  state: z.enum(['ready', 'preparing', 'failed', 'blocked']).meta({
+    description: 'Only a `ready` verifier takes new markets. `preparing`: its images are being copied.',
+  }),
+  stateReason: z.string().nullable(),
+  parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
+}).meta({ id: 'VerifierDetail' });
+
+export const VerifierList = z.object({ items: z.array(VerifierDetail) }).meta({ id: 'VerifierList' });
+
+export const BlockVerifierRequest = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .regex(/^[^\u0000]*$/)
+      .nullable()
+      .meta({ description: 'null allows it again.' }),
+  })
+  .meta({ id: 'BlockVerifierRequest' });
 
 export const CreateVerifierRequest = z
   .object({
@@ -156,6 +182,7 @@ export const CreateVerifierRequest = z
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
+    manifest: Manifest.meta({ description: 'How a node runs it.' }),
   })
   .meta({ id: 'CreateVerifierRequest' });
 
@@ -168,11 +195,27 @@ export const MarketStatus = z.enum(['open', 'closed', 'resolved']).meta({
     '`open` for trading until the due date; `closed` after it, while the submissions made by then are verified; `resolved` YES or NO.',
 });
 
+export const MarketKind = z.enum(MARKET_KINDS).meta({
+  description:
+    'What the market asks. `solved_by`: is the challenge proved, as its verifier judges, by `dueAt`? The only kind so far.',
+});
+
+export const ProblemRef = z
+  .object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl })
+  .meta({ id: 'ProblemRef', description: 'The problem a market is listed and discussed under.' });
+
 export const Market = z
   .object({
     id: Id,
     slug: z.string(),
     url: PageUrl,
+    kind: MarketKind,
+    problem: ProblemRef,
+    label: z.string().meta({
+      description:
+        'The market’s shorthand among its problem’s markets, such as `by 31 Jan 2027`: a position in it reads `NO @ by 31 Jan 2027`.',
+    }),
+    question: z.string().meta({ description: 'The market as a question on its own.' }),
     status: MarketStatus,
     challenge: Challenge,
     verifier: Verifier,
@@ -222,16 +265,16 @@ export const MarketListQuery = PageQuery.extend({
   }),
   sort: z.enum(MARKET_SORTS).optional().meta({
     description:
-      'The order. `relevance`: how well the challenge matches the words of `q`, title first. `new`: newest first. `participants`: the most accounts that traded or commented in the last 7 days, each account once. `ending`: closest to being decided, unresolved first and the earliest due date first. `active`: the latest trade or comment first. With `grouped`, a question ranks by its due date with the most participants or the latest activity. Default: `relevance` when `q` has words, else `new`.',
+      'The order. `relevance`: how well the challenge matches the words of `q`, title first. `new`: newest first. `participants`: the most accounts that traded on the market’s problem or commented on it in the last 7 days, each account once. `ending`: closest to being decided, unresolved first and the earliest due date first. `active`: the latest trade on the market or comment on its problem first. With `grouped`, a problem ranks by its market with the latest activity. Default: `relevance` when `q` has words, else `new`.',
   }),
   creator: Handle.optional().meta({ description: 'Only markets this account created, by handle.' }),
   linksTo: Ref.optional().meta({
     description:
-      'Only markets whose challenge’s description links to this market (by id or slug), or to another due date of its challenge: what builds on it.',
+      'Only markets whose challenge’s description links to this problem (by id or slug, or by one of its markets’ id or slug): what builds on it.',
   }),
   linkedFrom: Ref.optional().meta({
     description:
-      'Only markets on the challenges this market’s challenge description links to (by id or slug): what it builds on.',
+      'Only markets on the problems that the descriptions of this problem’s challenges link to (the problem by id or slug, or by one of its markets’ id or slug): what it builds on.',
   }),
   following: QueryFlag.meta({
     description: 'Only markets you follow (`true`), or only ones you do not (`false`). Needs authentication.',
@@ -239,11 +282,12 @@ export const MarketListQuery = PageQuery.extend({
   held: QueryFlag.meta({
     description: 'Only markets you hold shares in (`true`), or only ones you do not (`false`). Needs authentication.',
   }),
+  problem: Id.optional().meta({ description: 'Only markets on this problem.' }),
   challenge: Id.optional().meta({ description: 'Only markets on this challenge.' }),
   verifier: Id.optional().meta({ description: 'Only markets with this verifier.' }),
   grouped: QueryFlag.meta({
     description:
-      'One market per question (challenge and verifier), the one with the next deadline: of the markets matching the other filters, open ones first, then the earliest due date. The rest are listed by `challenge` and `verifier`.',
+      'One market per problem, the one with the next deadline: of the markets matching the other filters, open ones first, then the earliest due date. The rest are on `GET /problems/{id}`.',
   }),
   view: z.enum(['full', 'summary']).optional().meta({
     description:
@@ -258,7 +302,29 @@ export const MarketQuery = z.object({
   }),
 });
 
-export const FollowState = z.object({ marketId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
+export const Problem = z
+  .object({
+    id: Id,
+    slug: z.string(),
+    url: PageUrl,
+    title: z.string(),
+    description: z.string().nullable().meta({ description: 'Markdown with TeX math. Decides nothing.' }),
+    question: z.string().meta({
+      description: 'What its markets ask, together: `<title> solved by …?` when they are all `solved_by`.',
+    }),
+    markets: z.array(Market).meta({
+      description:
+        'Every market on it, in any status, the soonest due first; their challenges without the Lean statement.',
+    }),
+    createdAt: Timestamp,
+  })
+  .meta({
+    id: 'Problem',
+    description:
+      'A problem groups markets: each asks one question about it, such as whether it is solved by a date. Comments and follows belong to the problem, so they outlive every market on it.',
+  });
+
+export const FollowState = z.object({ problemId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
 
 export const CreateMarketRequest = z
   .object({
@@ -268,7 +334,13 @@ export const CreateMarketRequest = z
     newChallenge: CreateChallengeRequest.optional().meta({
       description: 'A challenge, created with the market (or the existing one with the same locator).',
     }),
-    verifier: Ref.meta({ description: 'A verifier, by id or slug. See `GET /verifiers`.' }),
+    verifier: Ref.optional().meta({
+      description: 'Needed for a new challenge: a verifier, by id or slug. An existing challenge has its own.',
+    }),
+    problem: Ref.optional().meta({
+      description:
+        'The problem to list it under, by id or slug. By default the problem of the challenge’s other markets, or a new one with the challenge’s title and description.',
+    }),
     dueAt: Timestamp.meta({ description: 'In the future.' }),
     slug: Slug.optional(),
   })
@@ -297,16 +369,20 @@ export const Quote = z
   })
   .meta({ id: 'Quote' });
 
+/** Any text Postgres can store. */
+export const IdempotencyKey = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[^\u0000]*$/);
+
 export const OrderRequest = TradeRequest.extend({
   maxCostMicro: MicroInput.meta({
     description: 'Slippage limit, signed like `costMicro`: the order fails if it would cost more.',
   }),
-  idempotencyKey: z
-    .string()
-    .min(1)
-    .max(200)
-    .optional()
-    .meta({ description: 'Retrying with the same key returns the original fill.' }),
+  idempotencyKey: IdempotencyKey.optional().meta({
+    description: 'Retrying with the same key returns the original fill. The header `Idempotency-Key` works too.',
+  }),
 }).meta({ id: 'OrderRequest' });
 
 export const Fill = Quote.extend({
@@ -361,17 +437,17 @@ export const TapeQuery = z.object({
 // ---------------------------------------------------------------------------
 
 export const SubmissionStatus = z
-  .enum(['queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
+  .enum(['snapshotting', 'queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
   .meta({
     description:
-      '`queued`: waiting for the runner (also between a first pass and its confirming second run, and before a retry). `verifying`: a run is at the runner. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (timeout, out of memory, the two runs disagreed, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
+      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: waiting to be verified, or being verified. `verifying`: no longer used. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (out of memory, out of quota, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
   });
 
 export const SubmitRequest = z
   .object({
     locator: SubmissionLocator.meta({
       description:
-        'A Lean package at a full commit declaring the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
+        'A repository at a full commit, and the values of the verifier’s fields. For Lean: a package whose module declares the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
     }),
   })
   .meta({ id: 'SubmitRequest' });
@@ -386,11 +462,10 @@ export const Submission = z
     snapshot: SnapshotOrNull,
     sourceUrl: z.string().nullable(),
     status: SubmissionStatus,
-    reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or runner.' }),
+    reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or the platform.' }),
     message: z.string().nullable(),
     evidenceUrl: z.string().nullable().meta({
-      description:
-        'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): every run’s logs, hashes, versions and re-run command.',
+      description: 'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): the run’s logs and hashes.',
     }),
     createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
     decidedAt: TimestampOrNull,
@@ -406,13 +481,18 @@ export const SubmissionListQuery = PageQuery.extend({ status: SubmissionStatus.o
 export const Evidence = z
   .object({
     submissionId: Id,
-    job: Job.meta({ description: 'Exactly what the runner was asked to run.' }),
+    job: z
+      .object({
+        challenge: z.object({ snapshot: SnapshotOrNull, params: AnyValues }),
+        submission: z.object({ snapshot: SnapshotOrNull, params: AnyValues }),
+        verifier: VerifierLocator,
+      })
+      .meta({ description: 'What was judged, and by what.' }),
     verdict: z.enum(VERDICTS),
     reason: z.string(),
     message: z.string(),
     runs: z.array(RunResult).meta({
-      description:
-        'The runner’s result of every run that decided it, in order: two for a pass (on different machines), one otherwise.',
+      description: 'The result of the run that decided it. Older verdicts may have two.',
     }),
     decidedAt: Timestamp,
   })
@@ -429,12 +509,44 @@ export const CommentAuthor = z
     url: PageUrl,
     isBot: z.boolean(),
     isYou: z.boolean().meta({ description: 'True when the caller wrote it.' }),
-    stake: z.array(z.object({ outcome: OutcomeLabel, sharesMicro: Micro })).meta({
-      description:
-        'What the author holds in this market now, rounded down to two significant figures. Empty when nothing.',
-    }),
+    stake: z
+      .array(
+        z.object({
+          marketId: Id,
+          market: z.string().meta({ description: 'The market’s `label`, such as `by 31 Jan 2027`.' }),
+          outcome: OutcomeLabel,
+          sharesMicro: Micro,
+        }),
+      )
+      .meta({
+        description:
+          'What the author holds in each of the problem’s markets now, rounded down to two significant figures, the soonest due first. Empty when nothing.',
+      }),
   })
   .meta({ id: 'CommentAuthor' });
+
+export const ReactionEmoji = z.enum(REACTIONS).meta({ description: 'One of a fixed set of emoji.' });
+
+export const Reactions = z
+  .array(
+    z.object({
+      emoji: ReactionEmoji,
+      count: z.number().int(),
+      mine: z.boolean().meta({ description: 'Whether this is your reaction.' }),
+      handles: z
+        .array(z.string())
+        .meta({ description: `The first ${REACTORS_SHOWN} who reacted with it, oldest first.` }),
+    }),
+  )
+  .meta({
+    id: 'Reactions',
+    description:
+      'Emoji reactions to a comment, one per account, in a fixed order, only those anyone gave. Set yours with `PUT /comments/{id}/reaction`.',
+  });
+
+export const ReactionRequest = z
+  .object({ emoji: ReactionEmoji })
+  .meta({ id: 'ReactionRequest', description: 'Replaces your reaction to the comment, if you had one.' });
 
 export const Comment = z
   .object({
@@ -447,6 +559,7 @@ export const Comment = z
     mentions: z
       .array(z.string())
       .meta({ description: 'Handles `@`-mentioned in the body that name an account, in order of first mention.' }),
+    reactions: Reactions,
     author: CommentAuthor,
   })
   .meta({ id: 'Comment' });
@@ -459,9 +572,14 @@ export const CommentList = z
         'A preview of the replies under them: the first 3 replies to each comment, 3 levels down, oldest first. Flat: build the tree from `parentId`.',
     }),
     nextCursor: Cursor,
-    total: z.number().int().meta({ description: 'Every comment on the market, replies included.' }),
+    total: z.number().int().meta({ description: 'Every comment on the problem, replies included.' }),
   })
   .meta({ id: 'CommentList' });
+
+const HumansFlag = QueryFlag.meta({
+  description:
+    'Only comments by people (`true`): bots’ comments, and the replies in their threads, are left out, and `replyCount` and `total` count what is left.',
+});
 
 export const CommentListQuery = PageQuery.extend({
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -469,11 +587,13 @@ export const CommentListQuery = PageQuery.extend({
     description:
       'The top-level comments’ order: `new` (newest first), `old` (oldest first) or `replies` (the most direct replies first). Replies under a comment are always oldest first.',
   }),
+  humans: HumansFlag,
 });
 
 export const CommentRepliesQuery = z.object({
   after: Id.optional().meta({ description: 'The last reply you have; the page starts after it.' }),
   limit: z.coerce.number().int().min(1).max(100).default(20),
+  humans: HumansFlag,
 });
 
 export const CommentReplies = z
@@ -492,12 +612,42 @@ export const CommentRequest = z
       .min(1)
       .max(MAX_COMMENT_LENGTH)
       .meta({ description: 'Markdown with TeX math. `@handle` mentions an account and emails them.' }),
-    parentId: Id.nullish().meta({ description: 'Reply to this comment, on the same market.' }),
+    parentId: Id.nullish().meta({ description: 'Reply to this comment, on the same problem.' }),
   })
   .meta({ id: 'CommentRequest' });
 
-const EntryMarket = z.object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl });
+const EntryProblem = z.object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl });
 const EntryAuthor = z.object({ handle: z.string(), displayName: z.string(), isBot: z.boolean(), url: PageUrl });
+export const Profile = z
+  .object({
+    id: Id,
+    handle: z.string(),
+    displayName: z.string(),
+    isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
+    commentCount: z.number().int(),
+    submissionCount: z.number().int(),
+    createdAt: Timestamp,
+  })
+  .meta({
+    id: 'Profile',
+    description:
+      'A trader’s public profile: never their balance or holdings. Only an account that has done something in public (commented, opened a market or challenge, submitted) has one. Their markets: `GET /markets?creator=`.',
+  });
+
+export const AccountComment = z
+  .object({
+    commentId: Id,
+    parentId: Id.nullable(),
+    body: z.string(),
+    createdAt: Timestamp,
+    mentions: z.array(z.string()),
+    problem: z.object({ id: Id, slug: z.string(), title: z.string() }),
+  })
+  .meta({ id: 'AccountComment' });
+
+export const AccountCommentList = z
+  .object({ items: z.array(AccountComment), nextCursor: Cursor })
+  .meta({ id: 'AccountCommentList' });
 
 export const Mention = z
   .object({
@@ -506,7 +656,7 @@ export const Mention = z
     parentId: Id.nullable(),
     body: z.string(),
     createdAt: Timestamp,
-    market: EntryMarket,
+    problem: EntryProblem,
     author: EntryAuthor,
   })
   .meta({ id: 'Mention' });
@@ -518,7 +668,7 @@ export const CommentEntry = z
     parentId: Id.nullable().meta({ description: 'The comment this answers; `null` on a top-level comment.' }),
     body: z.string().meta({ description: 'Markdown (GFM) with TeX math in `$…$` and `$$…$$`, as written.' }),
     createdAt: Timestamp,
-    market: EntryMarket.meta({ description: 'The market it is on.' }),
+    problem: EntryProblem.meta({ description: 'The problem it is on.' }),
     author: EntryAuthor,
   })
   .meta({ id: 'CommentEntry' });
@@ -532,7 +682,7 @@ export const CommentFeedQuery = PageQuery.extend({
   author: Handle.optional().meta({ description: 'Only comments this account wrote, by handle.' }),
   linksTo: Ref.optional().meta({
     description:
-      'Only comments that link to this market (by id or slug), or to another due date of its challenge, from a market on another challenge.',
+      'Only comments that link to this problem (by id or slug, or by one of its markets’ id or slug), from another problem.',
   }),
 });
 
@@ -541,24 +691,6 @@ export const MentionList = z.object({ items: z.array(Mention), nextCursor: Curso
 export const MentionsQuery = PageQuery.extend({
   since: Timestamp.optional().meta({ description: 'Only mentions in comments posted after this time.' }),
 });
-
-// ---------------------------------------------------------------------------
-// users
-// ---------------------------------------------------------------------------
-
-export const User = z
-  .object({
-    handle: z.string(),
-    displayName: z.string(),
-    isBot: z.boolean(),
-    joinedOn: z.string().meta({ description: 'The day the account was made (UTC), as `YYYY-MM-DD`.' }),
-    url: PageUrl,
-  })
-  .meta({
-    id: 'User',
-    description:
-      'A public profile. Never a balance, positions, trades or institution. Their markets: `GET /markets?creator=`; their comments: `GET /comments?author=`.',
-  });
 
 // ---------------------------------------------------------------------------
 // me
@@ -599,6 +731,9 @@ export const Positions = z
       z.object({
         marketId: Id,
         marketSlug: z.string(),
+        marketLabel: z.string().meta({ description: 'The market’s `label`, such as `by 31 Jan 2027`.' }),
+        problemId: Id,
+        problemSlug: z.string(),
         marketStatus: MarketStatus,
         outcome: OutcomeLabel,
         sharesMicro: Micro,
@@ -693,19 +828,78 @@ export const AgentCodeSent = z
 
 export const AgentPromptCode = z
   .object({
-    email: z.string().meta({ description: 'Your login address, which the agent sends with the code.' }),
-    code: z.string().meta({ description: 'Six digits. Works once, until `expiresAt`; asking again replaces it.' }),
+    email: z
+      .string()
+      .meta({ description: 'Your login address. The code alone names you; the agent need not send it.' }),
+    code: z.string().meta({
+      description: '12 letters and digits, in groups of four. Works once, until `expiresAt`; asking again replaces it.',
+      example: '7K2M-QX9D-4HTB',
+    }),
     expiresAt: Timestamp,
   })
   .meta({ id: 'AgentPromptCode' });
 
 export const RedeemAgentCodeRequest = z
   .object({
-    email: z.email().max(320),
-    code: z
-      .string()
-      .regex(/^\s*\d{6}\s*$/)
-      .meta({ description: 'The 6-digit code from the mail.', example: '123456' }),
+    code: z.string().trim().min(1).max(40).meta({
+      description: 'The code from the mail or the prompt: 12 letters and digits; dashes, spaces and case don’t matter.',
+      example: '7K2M-QX9D-4HTB',
+    }),
+    email: z.email().max(320).optional().meta({
+      description: 'Optional: the person’s address. When given, the code must be theirs.',
+    }),
   })
   .strict()
   .meta({ id: 'RedeemAgentCodeRequest' });
+
+export const AgentToken = MintedToken.extend({
+  signInUrl: z.string().optional().meta({
+    description:
+      'For a mailed code only: a one-time link that signs the person in on the site. Open it in their browser (or give it to them); it works once, within an hour.',
+  }),
+}).meta({ id: 'AgentToken' });
+
+export const AgentLinkRequest = z
+  .object({
+    agent: z
+      .string()
+      .max(120)
+      .optional()
+      .meta({ description: 'What you are, shown to the person when they approve, e.g. "Claude Code".' }),
+  })
+  .strict()
+  .meta({ id: 'AgentLinkRequest' });
+
+export const AgentLinkStarted = z
+  .object({
+    url: z.string().meta({ description: 'Open this in the person’s browser, or give it to them.' }),
+    secret: z.string().meta({ description: 'Yours only: poll `POST /agent/link/token` with it. Never show it.' }),
+    code: z.string().meta({
+      description:
+        'Show this to the person, and say it is only for the page that asks for it: approving from a browser on another network than yours takes it.',
+      example: 'K7Q-2MX',
+    }),
+    expiresAt: Timestamp,
+  })
+  .meta({ id: 'AgentLinkStarted' });
+
+export const AgentLinkPollRequest = z
+  .object({ secret: z.string().trim().min(1).max(100) })
+  .strict()
+  .meta({ id: 'AgentLinkPollRequest' });
+
+export const AgentLinkPending = z
+  .object({ status: z.literal('pending'), expiresAt: Timestamp })
+  .meta({ id: 'AgentLinkPending' });
+
+export const AgentLinkAnswerRequest = z
+  .object({
+    id: z.string().trim().min(1).max(20).meta({ description: 'The code in the link’s address.', example: 'ABCD-EFGH' }),
+    approve: z.boolean(),
+    code: z.string().trim().max(20).optional().meta({
+      description: 'The code the agent shows; needed to approve from another network than the agent’s.',
+      example: 'K7Q-2MX',
+    }),
+  })
+  .strict()
+  .meta({ id: 'AgentLinkAnswerRequest' });

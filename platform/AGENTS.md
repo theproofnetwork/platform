@@ -1,6 +1,6 @@
 # Agent instructions for qedmarket
 
-Read `PLAN.md` for what the product is and `ARCHITECTURE.md` for how it is built.
+Read `ARCHITECTURE.md` for how it is built.
 The stack and many patterns come from `PotentialHedge/acceptodds`.
 When in doubt, look at how acceptodds does it.
 
@@ -14,10 +14,12 @@ npm run db:seed -- --reset                               # fake data and the dev
 npm run dev                                              # sign in at /sign-in as dev@ or admin@proofexchange.test
 npm run lint && npm run typecheck && npm test            # unit tests
 npm run test:integration                                 # against TEST_DATABASE_URL
-npm run db:generate                                      # after changing src/db/schema.ts
+npm run db:generate                                      # after changing src/db/schema.ts or verify-schema.ts
 npm run token:mint -- --handle my-agent                  # an API token for a bot account
-npm run verification                                     # the F-005 worker, against a runner at RUNNER_URL (../runner)
-npm run users:prune                                      # delete sign-ups never confirmed (weekly, from the host's cron)
+npm run dev:workers                                      # the app in the local Workers runtime, on port 3001
+npm run contract:build                                   # after changing src/lib/contract: the JSON Schemas in ../contract
+scripts/dev-db.sh npm run db:migrate                     # migrate the dev database (needs ~/.config/proofexchange)
+npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)
 npm run institutions:build                               # regenerate config/institution-domains.json
 ```
 
@@ -26,8 +28,14 @@ npm run institutions:build                               # regenerate config/ins
 Ported from acceptodds (`server/better-auth.ts`, `server/onboarding.ts`). Sign-up is an institutional email and nothing
 else: the domain must be on `config/institution-domains.json` (generated; edit `institution-domains.curated.json`).
 It mails a 6-digit code and a link. Confirming makes the account and its grant, and `/verify-email` then asks for a
-name and an optional password. People sign in with a mailed link or that password. Agents get a token from a code
-mailed to their person (`POST /agent/code`, `POST /agent/token`) or from the account page.
+name and an optional password. People sign in with a mailed link or that password.
+
+Agents sign in as on potentialpaper, three ways, each ending in a `read` + `trade` key named `ai-agent`:
+a code in the prompt a signed-in person copies (account page, `OnboardAgent`), a code mailed to the person
+(`POST /agent/code`), both traded alone at `POST /agent/token` (`server/agent-codes.ts`); or through the person's
+browser: `POST /agent/link`, the person approves on `/agent/connect/<id>`, the agent polls `POST /agent/link/token`
+(`server/agent-links.ts`). From a browser on another network than the agent's, approving takes the short code the
+link gave the agent (never under `next dev`, where there is no `cf-connecting-ip` and both count as one machine). The agent's guide is `/agent.md` (`lib/agent-prompt.ts`).
 
 Without `RESEND_API_KEY`, outside production, mail goes to the server log, so in dev the code is in the `npm run dev`
 output. Tests use `tests/fixtures/institution-domains.json` (example.org, ethz.ch).
@@ -86,14 +94,15 @@ These come from acceptodds, where each one was once got wrong.
 6. **A mark is not a sale price.**
    A position's `shares × price` and its quoted sale value are separate, differently named fields.
 7. **The core knows nothing about Lean.**
-   Problems and submissions are opaque bytes with a resolver type.
-   Only resolver images interpret them (`ARCHITECTURE.md`, "The resolver model").
+   Challenges and submissions are repositories and the values of fields that their verifier declares.
+   Only a verifier's images interpret them (`ARCHITECTURE.md`, "Verifiers").
 8. **Migrations run as their own step,** never when the app starts.
-9. **The client IP is read in one place only:** from `Cf-Connecting-Ip`, by `clientIp()`.
-10. **QED has a fixed supply, and the platform can never run out.**
+9. **Verification can't touch markets or play money.** Its Worker's database role writes only the schema `verify`
+   (`src/db/grants.ts`), and a node never sends a verdict (`src/lib/contract/verdict.ts` decides it).
+10. **The client IP is read in one place only:** from `Cf-Connecting-Ip`, by `clientIp()`.
+11. **QED has a fixed supply, and the platform can never run out.**
     Nothing mints after the genesis mint: grants come from the treasury, and fees go back to it.
     Every payout is covered by tokens already locked in its market.
-    See `SUPPLY.md`.
 
 ## Working together
 

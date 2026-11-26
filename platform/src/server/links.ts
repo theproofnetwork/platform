@@ -1,80 +1,95 @@
 import { and, asc, eq, gt, inArray, isNotNull, like, ne, or } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { challengeLinks, challenges, commentLinks, comments, markets, orders } from '@/db/schema';
+import { challengeLinks, challenges, commentLinks, comments, markets, orders, problems } from '@/db/schema';
 import { linkedPages, type LinkedPages } from '@/lib/market-links';
 import { UUID } from '@/lib/paths';
 import type { Db, Executor } from './ledger';
 import { siteOrigin } from './site';
 
 /**
- * Links between work (issue #18, `docs/ai-notes/search.md`): the markets a
+ * Links between work (issue #18, `docs/ai-notes/search.md`): the problems a
  * challenge's description or a comment links to, recorded once, in the
  * transaction that writes the text, since neither can be edited. Which links
- * count is `lib/market-links.ts`; a link to no market is dropped, and so is a
- * link to a market on the text's own challenge, which says nothing about how
- * statements relate. Read by `views.listMarkets` (`linksTo`, `linkedFrom`) and
- * `comments.listCommentFeed` (`linksTo`).
+ * count is `lib/market-links.ts`; a link to a market, a comment or a trade
+ * counts as one to the problem it is on. A link to nothing is dropped, and so
+ * is a link to the text's own problem (a comment's), which says nothing about
+ * how problems relate. Read by `views.listMarkets` (`linksTo`, `linkedFrom`)
+ * and `comments.listCommentFeed` (`linksTo`).
  *
- * **Lock order.** The engine locks a market's row before any account's
- * (`engine.ts`, "Lock order"). Inserting a comment or a challenge locks its
- * author's account through the foreign key, and inserting its links would then
- * lock the linked markets after it: a trade by the author on a linked market
- * would deadlock with that. So {@link lockLinkedMarkets} runs first, before the
- * transaction touches any account. The text is parsed before the transaction
- * (`linkedPages`), so no lock waits on that.
+ * **Locks.** The links' foreign keys take `FOR KEY SHARE` on the linked
+ * problems, which nothing locks more strongly than `FOR NO KEY UPDATE`, so it
+ * never waits on a trade (the engine locks markets and accounts,
+ * `engine.ts`, "Lock order"). Markets are never locked here. The text is
+ * parsed before the transaction (`linkedPages`), so no lock waits on that.
  */
 
 /**
- * The existing markets a text links to (`pages`, from `linkedPages`), by slug or
- * by id as their pages are, or through a link to a comment or a trade on one,
- * except those on `ownChallengeId`, locked `FOR KEY SHARE` in id order: what the
- * links' foreign keys take anyway, taken before any account row.
+ * The existing problems a text links to (`pages`, from `linkedPages`): by slug
+ * or id as their pages are, or through a link to a market, a comment or a
+ * trade on one, except `ownProblemId`, in id order.
  */
-export async function lockLinkedMarkets(
-  pages: LinkedPages,
-  ownChallengeId: string | null,
-  tx: Executor,
-): Promise<string[]> {
-  const { markets: refs, comments: commentIds, trades: tradeIds } = pages;
-  if (refs.length + commentIds.length + tradeIds.length === 0) return [];
-  const ids = refs.filter((ref) => UUID.test(ref));
+export async function linkedProblems(pages: LinkedPages, ownProblemId: string | null, tx: Executor): Promise<string[]> {
+  const { problems: problemRefs, markets: marketRefs, comments: commentIds, trades: tradeIds } = pages;
+  if (problemRefs.length + marketRefs.length + commentIds.length + tradeIds.length === 0) return [];
+  const problemIds = problemRefs.filter((ref) => UUID.test(ref));
+  const marketIds = marketRefs.filter((ref) => UUID.test(ref));
   const named = or(
-    refs.length > 0 ? inArray(markets.slug, refs) : undefined,
-    ids.length > 0 ? inArray(markets.id, ids) : undefined,
-    // A link to a comment or a trade links the market it is on.
+    problemRefs.length > 0 ? inArray(problems.slug, problemRefs) : undefined,
+    problemIds.length > 0 ? inArray(problems.id, problemIds) : undefined,
+    marketRefs.length > 0
+      ? inArray(
+          problems.id,
+          tx
+            .select({ id: markets.problemId })
+            .from(markets)
+            .where(
+              or(inArray(markets.slug, marketRefs), marketIds.length > 0 ? inArray(markets.id, marketIds) : undefined),
+            ),
+        )
+      : undefined,
+    // A link to a comment or a trade links the problem it is on.
     commentIds.length > 0
-      ? inArray(markets.id, tx.select({ id: comments.marketId }).from(comments).where(inArray(comments.id, commentIds)))
+      ? inArray(
+          problems.id,
+          tx.select({ id: comments.problemId }).from(comments).where(inArray(comments.id, commentIds)),
+        )
       : undefined,
     tradeIds.length > 0
-      ? inArray(markets.id, tx.select({ id: orders.marketId }).from(orders).where(inArray(orders.id, tradeIds)))
+      ? inArray(
+          problems.id,
+          tx
+            .select({ id: markets.problemId })
+            .from(orders)
+            .innerJoin(markets, eq(markets.id, orders.marketId))
+            .where(inArray(orders.id, tradeIds)),
+        )
       : undefined,
   );
-  // Never every market: with nothing named there is nothing to lock.
+  // Never every problem: with nothing named there is nothing to link.
   if (!named) return [];
   const rows = await tx
-    .select({ id: markets.id })
-    .from(markets)
-    .where(and(named, ownChallengeId === null ? undefined : ne(markets.challengeId, ownChallengeId)))
-    .orderBy(asc(markets.id))
-    .for('key share');
+    .select({ id: problems.id })
+    .from(problems)
+    .where(and(named, ownProblemId === null ? undefined : ne(problems.id, ownProblemId)))
+    .orderBy(asc(problems.id));
   return rows.map((r) => r.id);
 }
 
-/** Records a challenge's links to `marketIds`, from {@link lockLinkedMarkets} in the same transaction. */
-export async function insertChallengeLinks(challengeId: string, marketIds: string[], tx: Executor) {
-  if (marketIds.length === 0) return;
+/** Records a challenge's links to `problemIds`, from {@link linkedProblems} in the same transaction. */
+export async function insertChallengeLinks(challengeId: string, problemIds: string[], tx: Executor) {
+  if (problemIds.length === 0) return;
   await tx
     .insert(challengeLinks)
-    .values(marketIds.map((marketId) => ({ challengeId, marketId })))
+    .values(problemIds.map((problemId) => ({ challengeId, problemId })))
     .onConflictDoNothing();
 }
 
-/** Records a comment's links to `marketIds`, from {@link lockLinkedMarkets} in the same transaction. */
-export async function insertCommentLinks(commentId: string, marketIds: string[], tx: Executor) {
-  if (marketIds.length === 0) return;
+/** Records a comment's links to `problemIds`, from {@link linkedProblems} in the same transaction. */
+export async function insertCommentLinks(commentId: string, problemIds: string[], tx: Executor) {
+  if (problemIds.length === 0) return;
   await tx
     .insert(commentLinks)
-    .values(marketIds.map((marketId) => ({ commentId, marketId })))
+    .values(problemIds.map((problemId) => ({ commentId, problemId })))
     .onConflictDoNothing();
 }
 
@@ -83,7 +98,7 @@ const BATCH = 500;
 
 /**
  * Records the links in descriptions and comments written before links were
- * kept (migration 0005), or while an older app still ran beside it. Only texts
+ * kept (migration 0013), or while an older app still ran beside it. Only texts
  * that mention the site's own address are read. Safe to run again: a recorded
  * link is left as it is. Returns how many texts link somewhere.
  */
@@ -109,7 +124,7 @@ export async function recordExistingLinks(database: Db = getDb()): Promise<numbe
       .limit(BATCH);
     for (const c of page) {
       const found = await database.transaction(async (tx) => {
-        const ids = await lockLinkedMarkets(linkedPages(c.description ?? '', origin), c.id, tx);
+        const ids = await linkedProblems(linkedPages(c.description ?? '', origin), null, tx);
         await insertChallengeLinks(c.id, ids, tx);
         return ids.length;
       });
@@ -121,16 +136,15 @@ export async function recordExistingLinks(database: Db = getDb()): Promise<numbe
 
   after = null;
   for (;;) {
-    const page: { id: string; body: string; challengeId: string }[] = await database
-      .select({ id: comments.id, body: comments.body, challengeId: markets.challengeId })
+    const page: { id: string; body: string; problemId: string }[] = await database
+      .select({ id: comments.id, body: comments.body, problemId: comments.problemId })
       .from(comments)
-      .innerJoin(markets, eq(markets.id, comments.marketId))
       .where(and(like(comments.body, mentionsSite), after ? gt(comments.id, after) : undefined))
       .orderBy(asc(comments.id))
       .limit(BATCH);
     for (const c of page) {
       const found = await database.transaction(async (tx) => {
-        const ids = await lockLinkedMarkets(linkedPages(c.body, origin), c.challengeId, tx);
+        const ids = await linkedProblems(linkedPages(c.body, origin), c.problemId, tx);
         await insertCommentLinks(c.id, ids, tx);
         return ids.length;
       });

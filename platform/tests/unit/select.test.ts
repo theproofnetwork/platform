@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choiceTracker } from '@/components/ui/Select';
+import { choiceTracker } from '@/components/ui/NativeSelect';
 
 /** A tracker whose "next task" runs when the test says so. */
 function tracked() {

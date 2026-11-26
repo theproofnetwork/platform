@@ -1,0 +1,1 @@
+ALTER TABLE "comment_reactions" DROP CONSTRAINT "comment_reactions_emoji";

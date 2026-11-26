@@ -14,6 +14,7 @@ export const API_ERROR_CODES = [
   'market_already_resolved',
   'market_closed',
   'market_exists',
+  'idempotency_conflict',
   'invalid_due_date',
   'slug_taken',
   'invalid_size',
@@ -29,6 +30,9 @@ export const API_ERROR_CODES = [
   'rate_limited',
   'locator_conflict',
   'invalid_job',
+  'quota_exhausted',
+  'budget_exhausted',
+  'too_many_runs',
   // snapshots of challenge and submission repositories (server/snapshots/)
   'repository_unreachable',
   'commit_not_found',
@@ -37,12 +41,19 @@ export const API_ERROR_CODES = [
   'snapshot_failed',
   'snapshots_unavailable',
   'snapshots_busy',
+  'too_many_snapshots',
+  'challenge_being_checked',
+  'verifier_not_ready',
+  'verifier_unusable',
+  'challenge_invalid',
+  'challenge_not_checked',
   'method_not_allowed',
   'internal_error',
   // sign-up and agent codes
   'email_domain_not_allowed',
   'password_already_set',
   'invalid_code',
+  'link_closed',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
@@ -80,6 +91,7 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   market_already_resolved: 409,
   market_closed: 409,
   market_exists: 409,
+  idempotency_conflict: 422,
   invalid_due_date: 400,
   slug_taken: 409,
   insufficient_balance: 409,

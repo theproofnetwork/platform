@@ -7,7 +7,11 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
   return {
     id,
     slug: id,
-    url: `http://test.local/markets/${id}`,
+    url: `http://test.local/problems/p?market=${id}`,
+    kind: 'solved_by',
+    problem: { id: 'p', slug: 'p', title: 'P', url: 'http://test.local/problems/p' },
+    label: 'by 11 Nov 2026',
+    question: 'P solved by 11 Nov 2026?',
     status: 'open',
     challenge: { id: 'c', slug: 'c', title: 'C', description: null, sourceUrl: null },
     verifier: { id: 'v', slug: 'lean', name: 'Lean' },

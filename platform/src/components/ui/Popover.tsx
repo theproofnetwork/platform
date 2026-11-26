@@ -1,5 +1,6 @@
 'use client';
 
+import { useRef, useState } from 'react';
 import { Popover as P } from 'radix-ui';
 import { cn } from './cn';
 
@@ -31,5 +32,54 @@ export function PopoverContent({
         {...props}
       />
     </P.Portal>
+  );
+}
+
+/**
+ * A popover that also opens while a mouse rests on its trigger, for a detail
+ * that should show at a glance (a hover card), yet still opens on a tap or a
+ * click, and from the keyboard, where there is no hover.
+ */
+export function HoverPopover({
+  trigger,
+  children,
+  className,
+  align = 'start',
+}: {
+  /** The trigger's content; it is rendered in a button. */
+  trigger: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+  align?: React.ComponentProps<typeof P.Content>['align'];
+}) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hover = (next: boolean) => (e: React.PointerEvent) => {
+    if (e.pointerType !== 'mouse') return;
+    if (timer.current) clearTimeout(timer.current);
+    // A short delay closing, so the pointer can cross the gap into the card.
+    timer.current = setTimeout(() => setOpen(next), next ? 150 : 200);
+  };
+  return (
+    <P.Root open={open} onOpenChange={setOpen}>
+      <P.Trigger
+        type="button"
+        onPointerEnter={hover(true)}
+        onPointerLeave={hover(false)}
+        className="cursor-pointer border-b border-dotted border-rule-strong text-left hover:border-ink focus-visible:outline-1 focus-visible:outline-ink"
+      >
+        {trigger}
+      </P.Trigger>
+      <PopoverContent
+        align={align}
+        onPointerEnter={hover(true)}
+        onPointerLeave={hover(false)}
+        // Opened by hover, it must not take the focus from where the reader is.
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        className={cn('w-auto max-w-[calc(100vw-32px)]', className)}
+      >
+        {children}
+      </PopoverContent>
+    </P.Root>
   );
 }

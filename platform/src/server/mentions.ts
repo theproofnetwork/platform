@@ -1,11 +1,13 @@
 import { and, eq } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { user } from '@/db/auth-schema';
-import { accounts, commentMentions, comments, markets, challenges } from '@/db/schema';
+import { accounts, commentMentions, comments, problems } from '@/db/schema';
+import { problemPath } from '@/lib/links';
 import { renderMentionMail } from '@/lib/mention-mail';
 import * as events from './events';
 import { sendMail } from './mail';
 import { consume, type RateLimitConfig } from './ratelimit';
+import { siteUrl } from './site';
 
 /**
  * Mail the people a comment `@`-mentions: one mail per account in its
@@ -24,26 +26,18 @@ import { consume, type RateLimitConfig } from './ratelimit';
  */
 export const MENTION_MAIL_BUDGET: RateLimitConfig = { burst: 10, perSecond: 10 / 86_400 };
 
-function siteUrl(): string {
-  const url = process.env.BETTER_AUTH_URL ?? process.env.APP_URL;
-  if (!url) throw new Error('BETTER_AUTH_URL is not set');
-  return url.replace(/\/+$/, '');
-}
-
 export async function mailMentions(commentId: string, database: Database = getDb()): Promise<number> {
   const [c] = await database
     .select({
       body: comments.body,
       handle: accounts.handle,
       displayName: accounts.displayName,
-      marketId: markets.id,
-      marketSlug: markets.slug,
-      title: challenges.title,
+      problemSlug: problems.slug,
+      title: problems.title,
     })
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
-    .innerJoin(markets, eq(markets.id, comments.marketId))
-    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(problems, eq(problems.id, comments.problemId))
     .where(eq(comments.id, commentId));
   if (!c) return 0;
 
@@ -71,11 +65,11 @@ export async function mailMentions(commentId: string, database: Database = getDb
       to: r.handle,
       title: c.title,
       body: c.body,
-      url: `${base}/markets/${encodeURIComponent(c.marketSlug)}`,
+      url: `${base}${problemPath(c.problemSlug)}`,
       settingsUrl: `${base}/account`,
     });
     await sendMail({ to: r.email, ...mail });
-    events.log('comment.mention_mailed', { accountId: r.accountId, marketId: c.marketId });
+    events.log('comment.mention_mailed', { accountId: r.accountId });
     sent += 1;
   }
   return sent;

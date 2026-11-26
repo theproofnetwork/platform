@@ -1,0 +1,47 @@
+# Checks the executor (executor/) with real gVisor. Only GitHub's own actions, no secrets.
+name: Executor
+
+on:
+  push:
+    branches: [main]
+    paths: ["executor/**", "contract/**", ".github/workflows/executor.yml"]
+  pull_request:
+    paths: ["executor/**", "contract/**", ".github/workflows/executor.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: executor
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Tools
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          mkdir -p "$RUNNER_TEMP/t" && cd "$RUNNER_TEMP/t"
+          gh release download release-20261116.0 -R google/gvisor -p gvisor-x86_64.tar.bz2 -p SHA512SUMS
+          grep x86_64.tar.bz2 SHA512SUMS | sha512sum -c
+          tar xjf gvisor-x86_64.tar.bz2
+          gh release download v0.22.1 -R google/go-containerregistry -p go-containerregistry_Linux_x86_64.tar.gz -p checksums.txt
+          grep Linux_x86_64 checksums.txt | sha256sum -c
+          tar xzf go-containerregistry_Linux_x86_64.tar.gz crane
+          mkdir -p rootfs && ./crane export docker.io/library/busybox@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 - | tar -x -C rootfs --exclude='dev/*'
+          ./crane export "$(grep -oE 'docker.io/library/buildpack-deps@sha256:[0-9a-f]{64}' "$GITHUB_WORKSPACE/executor/src/images.rs")" git.tar
+          mkdir -p gitfs && tar -x -f git.tar -C gitfs --exclude='dev/*' && mkdir -p gitfs/in gitfs/out gitfs/tmp gitfs/proc gitfs/dev
+          mkdir -p rootfs/in rootfs/out rootfs/tmp rootfs/proc rootfs/dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests, as root, as on a node
+        run: |
+          cargo test --locked --no-run
+          # GitHub's machines have Docker, whose firewall drops everything it doesn't know. Nodes don't.
+          sudo iptables -P FORWARD ACCEPT
+          sudo -E env "PATH=$PATH" EXECUTOR_TEST_RUNSC="$RUNNER_TEMP/t/runsc" EXECUTOR_TEST_ROOTFS="$RUNNER_TEMP/t/rootfs" EXECUTOR_TEST_GIT_ROOTFS="$RUNNER_TEMP/t/gitfs" EXECUTOR_TEST_CRANE="$RUNNER_TEMP/t/crane" EXECUTOR_TEST_NETWORK=1 cargo test --locked -- --test-threads=2

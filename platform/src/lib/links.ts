@@ -39,3 +39,17 @@ export function mailLinkUrl(authUrl: string): string {
   url.searchParams.set('to', to);
   return `${url.origin}${SIGN_IN_LINK_PATH}${url.search}`;
 }
+
+/**
+ * A problem's page, with one of its markets picked in the trade box. A market
+ * has no page of its own: `/markets/<slug>` redirects here.
+ */
+export function problemPath(problemSlug: string, marketSlug?: string): string {
+  const base = `/problems/${encodeURIComponent(problemSlug)}`;
+  return marketSlug ? `${base}?market=${encodeURIComponent(marketSlug)}` : base;
+}
+
+/** A person's or an agent's public profile. */
+export function profilePath(handle: string): string {
+  return `/u/${encodeURIComponent(handle)}`;
+}

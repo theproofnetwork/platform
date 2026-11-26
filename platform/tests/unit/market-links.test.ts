@@ -70,13 +70,13 @@ describe('I18-AC5: which links in a text count', () => {
     expect(slugs(many)).toEqual(Array.from({ length: MAX_LINKS_PER_TEXT }, (_, i) => `m${i}`));
   });
 
-  it('counts a comment’s or a trade’s page, which links the market it is on, within the same 20', () => {
+  it('counts a problem’s, a comment’s or a trade’s page, which links the problem it is on, within the same 20', () => {
     expect(
       linkedPages(
-        `See https://qedmarket.com/comments/${COMMENT}#reply, https://qedmarket.com/markets/a and https://qedmarket.com/trades/${TRADE}`,
+        `See https://qedmarket.com/comments/${COMMENT}#reply, https://qedmarket.com/markets/a, https://qedmarket.com/problems/p?market=a and https://qedmarket.com/trades/${TRADE}`,
         ORIGIN,
       ),
-    ).toEqual({ markets: ['a'], comments: [COMMENT], trades: [TRADE] });
+    ).toEqual({ problems: ['p'], markets: ['a'], comments: [COMMENT], trades: [TRADE] });
     expect(linkedPages('https://qedmarket.com/comments/not-an-id', ORIGIN).comments).toEqual([]);
     const many = Array.from({ length: 19 }, (_, i) => `https://qedmarket.com/markets/m${i}`);
     const found = linkedPages(
@@ -113,7 +113,7 @@ describe('I18-AC5: which links in a text count', () => {
       `https://qedmarket.com/comments/${COMMENT.toUpperCase()} https://qedmarket.com/markets/${TRADE.toUpperCase()}`,
       ORIGIN,
     );
-    expect(upper).toEqual({ markets: [TRADE], comments: [COMMENT], trades: [] });
+    expect(upper).toEqual({ problems: [], markets: [TRADE], comments: [COMMENT], trades: [] });
   });
 
   it('takes time linear in the text, even with a long run of punctuation after a URL', () => {
@@ -126,7 +126,12 @@ describe('I18-AC5: which links in a text count', () => {
   });
 
   it('counts nothing without an origin', () => {
-    expect(linkedPages('https://qedmarket.com/markets/a', null)).toEqual({ markets: [], comments: [], trades: [] });
+    expect(linkedPages('https://qedmarket.com/markets/a', null)).toEqual({
+      problems: [],
+      markets: [],
+      comments: [],
+      trades: [],
+    });
   });
 
   it('never throws, and returns at most 20 well-formed slugs for any text', () => {
@@ -169,6 +174,10 @@ describe('handleOfSegment', () => {
 
 describe('pageOfPath', () => {
   it('reads a market’s page or trades page, or a comment’s page, nothing else', () => {
+    expect(pageOfPath('/problems/collatz')).toEqual({ kind: 'problem', ref: 'collatz' });
+    expect(pageOfPath('/problems/collatz/')).toEqual({ kind: 'problem', ref: 'collatz' });
+    expect(pageOfPath(`/problems/${COMMENT.toUpperCase()}`)).toEqual({ kind: 'problem', ref: COMMENT });
+    expect(pageOfPath('/problems/collatz/trades')).toBeNull();
     expect(pageOfPath('/markets/collatz-2030')).toEqual({ kind: 'market', ref: 'collatz-2030' });
     expect(pageOfPath('/markets/collatz-2030/trades/')).toEqual({ kind: 'market', ref: 'collatz-2030' });
     expect(pageOfPath(`/comments/${COMMENT}`)).toEqual({ kind: 'comment', id: COMMENT });

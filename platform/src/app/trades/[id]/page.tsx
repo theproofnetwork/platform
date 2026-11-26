@@ -5,7 +5,6 @@ import { OUTCOME } from '@/components/outcome';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day, pct, shares } from '@/lib/format';
 import { formatMicro } from '@/lib/money';
-import { marketPath } from '@/lib/paths';
 import { findTrade } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
@@ -36,7 +35,7 @@ export default async function TradePage({ params }: Params) {
     <main className="mx-auto max-w-[480px]">
       <p className="mt-2 text-center font-sans text-[13px] text-muted">A trade on</p>
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">
-        <Link href={marketPath(trade.market.slug)} className="hover:underline">
+        <Link href={trade.market.url} className="hover:underline">
           {trade.market.title}
         </Link>
       </h1>
@@ -65,7 +64,7 @@ export default async function TradePage({ params }: Params) {
       <Fine className="mt-2">Trades are anonymous: nobody sees who made one.</Fine>
       <nav className="mt-4 text-center font-serif text-sm">
         <Button asChild variant="quiet">
-          <Link href={`${marketPath(trade.market.slug)}/trades`}>all trades on this market →</Link>
+          <Link href={`/markets/${trade.market.slug}/trades`}>all trades on this market →</Link>
         </Button>
       </nav>
     </main>

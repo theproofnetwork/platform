@@ -1,0 +1,115 @@
+import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { notFound } from 'next/navigation';
+import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson } from '@/components/market-types';
+import { COMMENT_PAGE } from '@/lib/comment-limits';
+import type { Statement as StatementJson } from '@/lib/statement';
+import { toWire } from '@/server/api/http';
+import { viewerFromHeaders } from '@/server/auth';
+import { challengeStatement } from '@/server/challenge-source';
+import { listCommentFeed, listComments } from '@/server/comments';
+import {
+  accountPositions,
+  findChallenge,
+  findProblem,
+  findVerifier,
+  isFollowing,
+  listMarkets,
+  marketOrders,
+  presentProblem,
+} from '@/server/views';
+import type { CommentListJson } from './Comments';
+import { ProblemLive, type Initial } from './ProblemLive';
+
+export const dynamic = 'force-dynamic';
+
+/** At most this many of each kind of link; the rest are in the API. */
+const LINKS_SHOWN = 20;
+
+type Props = {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const problem = await findProblem(decodeURIComponent((await params).slug));
+  return problem ? { title: `${(await presentProblem(problem)).question} · proofexchange` } : {};
+}
+
+/**
+ * A problem's page: its question, every market on it in one chart, a trade
+ * box that picks the market, and the problem's discussion. The first render
+ * reads what the public API would return (in its wire form); from then on
+ * `ProblemLive` polls `/api/v1` itself. `?market=<slug>` picks the market the
+ * trade box opens on.
+ */
+export default async function ProblemPage({ params, searchParams }: Props) {
+  const found = await findProblem(decodeURIComponent((await params).slug));
+  if (!found) notFound();
+  const problem = await presentProblem(found);
+  const wanted = (await searchParams).market;
+
+  const fills: Record<string, FillJson[]> = {};
+  for (const m of problem.markets) fills[m.id] = toWire(await allOrders(m.id)) as FillJson[];
+
+  const account = (await viewerFromHeaders(await headers()))?.account ?? null;
+  const ids = new Set(problem.markets.map((m) => m.id));
+  const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
+  const following = account ? await isFollowing(account.id, problem.id) : false;
+  const comments = await listComments(problem.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
+
+  // The Lean statement of each challenge the markets are on: usually one.
+  const statements: Record<string, StatementJson> = {};
+  for (const challengeId of new Set(problem.markets.map((m) => m.challenge.id))) {
+    const challenge = await findChallenge(challengeId);
+    const verifier = challenge && (await findVerifier(challenge.verifierId));
+    const statement = challenge && verifier ? await challengeStatement(challenge, verifier) : null;
+    if (statement) statements[challengeId] = statement;
+  }
+
+  // How the problem links to others (`server/links.ts`): one market per problem.
+  const related = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
+  const [outgoing, incoming, mentionedIn] = await Promise.all([
+    listMarkets({ ...related, linkedFrom: problem.id }),
+    listMarkets({ ...related, linksTo: problem.id }),
+    listCommentFeed({ linksTo: problem.id, limit: LINKS_SHOWN }),
+  ]);
+
+  const initial: Initial = {
+    problem: toWire(problem) as ProblemJson,
+    fills,
+    statements,
+    selected: typeof wanted === 'string' ? wanted : null,
+    comments: toWire(comments) as CommentListJson,
+    links: {
+      outgoing: toWire(outgoing.items) as MarketJson[],
+      incoming: toWire(incoming.items) as MarketJson[],
+      mentionedIn: toWire(mentionedIn.items) as CommentEntryJson[],
+    },
+    viewer: {
+      signedIn: account !== null,
+      handle: account?.handle ?? null,
+      balanceMicro: account ? account.balanceMicro.toString() : null,
+      following,
+      positions: toWire(positions) as PositionJson[],
+    },
+  };
+
+  return (
+    <main>
+      <ProblemLive initial={initial} />
+    </main>
+  );
+}
+
+/** Every fill of a market, oldest first. */
+async function allOrders(marketId: string): Promise<unknown[]> {
+  const out: unknown[] = [];
+  let after: string | undefined;
+  do {
+    const page = await marketOrders(marketId, { after, limit: 500 });
+    out.push(...page.items);
+    after = page.nextCursor ?? undefined;
+  } while (after);
+  return out;
+}

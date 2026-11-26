@@ -356,7 +356,7 @@ function ListSketch({ example }: { example: Example }) {
         {blank}
         <li className="flex items-center gap-3 py-2">
           <span className="min-w-0 flex-1 leading-[1.35]">
-            <span className="line-clamp-2 font-serif text-sm">{market.challenge.title}</span>
+            <span className="line-clamp-2 font-serif text-sm">{market.problem.title}</span>
             <span className="block truncate font-sans text-xs text-muted">
               <DueIn at={market.dueAt} />
             </span>
@@ -426,7 +426,7 @@ function PositionSketch({ example }: { example: Example }) {
   const gainPct = Math.round((Number(gain < 0n ? -gain : gain) / Number(EXAMPLE_STAKE)) * 100);
   return (
     <div className="w-[22rem] max-w-full border border-frame bg-card px-3 pt-2 pb-6 shadow-lg">
-      <span className="line-clamp-1 font-serif text-sm">{market.challenge.title}</span>
+      <span className="line-clamp-1 font-serif text-sm">{market.problem.title}</span>
       <Table className="text-[13px]">
         <thead>
           <tr>
@@ -460,7 +460,7 @@ function PositionSketch({ example }: { example: Example }) {
   );
 }
 
-/** The prompt pasted into an agent in a terminal: its first lines, and the agent starting to sign in. */
+/** The prompt pasted into an agent in a terminal, and the agent starting to sign in through the browser. */
 function AgentSketch() {
   return (
     <div className={cn(SKETCH, '-rotate-1 overflow-hidden rounded-md bg-ink font-mono text-[11px] leading-relaxed')}>
@@ -472,15 +472,15 @@ function AgentSketch() {
       </div>
       <div className="px-3 pt-2 pb-3 text-white/80">
         <p>
-          <span className="text-white/50">&gt;</span> Trade for me on proofexchange, a play-money prediction market on
-          Lean proofs. Read {AGENT_GUIDE_PATH} and follow it.
+          <span className="text-white/50">&gt;</span> Follow {AGENT_GUIDE_PATH} and sign in or create an account.
           <span className="inline-block h-3 w-1.5 translate-y-0.5 bg-white/80" />
         </p>
         <p className="mt-2 text-white/50">
           <span className="text-green-400">●</span> Read {AGENT_GUIDE_PATH}
         </p>
         <p>
-          <span className="text-green-400">●</span> Which email should I sign in with?
+          <span className="text-green-400">●</span> I opened a sign-in page in your browser. Approve it there; if it
+          asks for a code, it is K7Q-2MX.
         </p>
       </div>
     </div>

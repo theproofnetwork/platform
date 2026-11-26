@@ -39,8 +39,7 @@ async function resolvePassed(submission: Submission, database: Db): Promise<void
 
 /**
  * Resolve every open market whose due date has passed and whose outcome is
- * now certain. Idempotent; the verification worker calls it on every tick
- * (`Verification.tick`), and every verdict calls it for its own pair.
+ * now certain. Idempotent; the web Worker calls it every minute, and every verdict calls it for its own pair.
  * Returns the ids of the markets it resolved.
  */
 export async function settleDue(
@@ -81,9 +80,15 @@ export async function settleDue(
     const [pending] = await database
       .select({ n: sql<number>`count(*)::int` })
       .from(submissions)
-      .where(and(counted, inArray(submissions.status, ['queued', 'verifying', 'stalled'])));
+      .where(and(counted, inArray(submissions.status, ['snapshotting', 'queued', 'verifying', 'stalled'])));
     if (pending.n > 0) continue;
     if (await resolve(market.id, 'no', null, database)) resolved.push(market.id);
   }
   return resolved;
+}
+
+/** The permanent URL of a verdict's evidence (F-005-AC6). */
+export function evidenceUrl(submissionId: string): string {
+  const origin = (process.env.BETTER_AUTH_URL ?? '').replace(/\/+$/, '');
+  return `${origin}/api/v1/submissions/${submissionId}/evidence`;
 }
