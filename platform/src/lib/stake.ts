@@ -23,7 +23,7 @@ export function coarseStakeMicro(sharesMicro: bigint): bigint {
   return (sharesMicro / unit) * unit;
 }
 
-/** The smallest stake in the trade box: it shows money to the cent, so less would read "Stake \\$0.00". */
+/** The smallest stake in the trade box: it shows money to the cent, so less would read "Stake 0.00 \\$". */
 export const MIN_STAKE_MICRO = MICRO_PER_UNIT / 100n;
 
 /** What is wrong with a stake typed into the trade box, in words; `null` when it can be quoted (issue #48). */
@@ -32,4 +32,15 @@ export function stakeProblem(stake: string): string | null {
   if ('problem' in parsed) return parsed.problem;
   if (parsed.micro < MIN_STAKE_MICRO) return `The smallest stake is ${money(MIN_STAKE_MICRO)}.`;
   return null;
+}
+
+/**
+ * What the trade box's stake field keeps of what is typed or pasted: digits and
+ * one decimal point, nothing else ("1,2a.5.0" -> "12.50"). Anything else could
+ * only be refused later.
+ */
+export function stakeInput(raw: string): string {
+  const kept = raw.replace(/[^0-9.]/g, '');
+  const dot = kept.indexOf('.');
+  return dot === -1 ? kept : kept.slice(0, dot + 1) + kept.slice(dot + 1).replace(/\./g, '');
 }

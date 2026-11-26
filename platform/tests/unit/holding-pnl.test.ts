@@ -32,6 +32,6 @@ describe('a holding’s P/L on the home page', () => {
   });
 
   it('I60: without a cost to compare with, it is in the currency', () => {
-    expect(render('2000000', '0')).toContain('>+\\$2.00<');
+    expect(render('2000000', '0')).toContain('>+2.00\u00a0\\$<');
   });
 });
