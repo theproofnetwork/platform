@@ -522,20 +522,20 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
           <span className="sm:hidden"> · {statusText(m)}</span>
         </div>
         {held && held.length > 0 && (
-          <div className="font-sans text-xs">
-            You hold{' '}
-            {held.map((h, i) => (
-              <span key={`${h.marketId}:${h.outcome}`}>
-                {i > 0 && ', '}
-                <span className="whitespace-nowrap">
+          // One line per holding, under "You hold", the next deadline first.
+          <div className="flex gap-1 font-sans text-xs">
+            <span className="shrink-0">You hold</span>
+            <ul>
+              {held.map((h) => (
+                <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
                   <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
                   <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
                   <Link href={problemPath(m.problem.slug, h.marketSlug)} className="text-muted hover:underline">
                     @ {h.market}
                   </Link>
-                </span>
-              </span>
-            ))}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
         {m.problem.tags.length > 0 && (
