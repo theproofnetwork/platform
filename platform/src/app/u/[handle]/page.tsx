@@ -20,7 +20,7 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const profile = await findProfile(decodeURIComponent((await params).handle));
-  return profile ? { title: `${profile.displayName} (@${profile.handle}) · proofexchange` } : {};
+  return profile ? { title: `${profile.displayName} (@${profile.handle}) · qedmarket` } : {};
 }
 
 /**

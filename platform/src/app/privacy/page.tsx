@@ -2,8 +2,8 @@ import type { Metadata } from 'next';
 import { ProseLink, ProseList, ProsePage, ProseSection } from '@/components/Prose';
 
 export const metadata: Metadata = {
-  title: 'Privacy · proofexchange',
-  description: 'What proofexchange stores about you, why, who else handles it, and how to have it changed or removed.',
+  title: 'Privacy · qedmarket',
+  description: 'What qedmarket stores about you, why, who else handles it, and how to have it changed or removed.',
   alternates: { canonical: '/privacy' },
 };
 
@@ -23,7 +23,7 @@ export default function PrivacyPage() {
   return (
     <ProsePage
       title="Privacy"
-      intro="proofexchange stores what it needs to run accounts and markets, and little else. It sets no advertising or tracking cookies, sells nothing, and counts visits without knowing who made them."
+      intro="qedmarket stores what it needs to run accounts and markets, and little else. It sets no advertising or tracking cookies, sells nothing, and counts visits without knowing who made them."
     >
       <ProseSection title="Who is responsible">
         <p>

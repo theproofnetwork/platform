@@ -29,9 +29,9 @@ export function agentPrompt(origin: string, code?: string): string {
  * one either way).
  */
 export function agentGuide(origin: string): string {
-  return `# Trading on proofexchange for a person
+  return `# Trading on qedmarket for a person
 
-${origin} (proofexchange) is a prediction market on whether open problems in mathematics will be formally proved in Lean by a due date. Each market resolves YES when a proof submitted before its due date passes the verifier, and NO otherwise. It is play money (credits), not real money.
+${origin} (qedmarket) is a prediction market on whether open problems in mathematics will be formally proved in Lean by a due date. Each market resolves YES when a proof submitted before its due date passes the verifier, and NO otherwise. It is play money (credits), not real money.
 
 The API is described at ${origin}${AGENT_DOCS_PATH}. Read it first.
 
@@ -67,9 +67,9 @@ Content-Type: application/json
 
 **By a code mailed to them** (when they are not at a browser, or prefer it):
 
-1. Ask for their institutional email address (the one they use on proofexchange, if they have an account), and nothing else yet.
+1. Ask for their institutional email address (the one they use on qedmarket, if they have an account), and nothing else yet.
 2. Have the site mail them a code: \`POST ${origin}/api/v1/agent/code\` with \`{ "email": "<their address>" }\`. While they fetch it, go on with step 2 below.
-3. Ask for the code in that mail (subject "… is your proofexchange agent code"), and trade it.
+3. Ask for the code in that mail (subject "… is your qedmarket agent code"), and trade it.
 
 **Trade the code** for the key:
 

@@ -8,7 +8,7 @@ import { authHref, safeReturnTo } from '@/lib/return-to';
 import { viewerFromHeaders } from '@/server/auth';
 import { SignInForm } from './SignInForm';
 
-export const metadata: Metadata = { title: 'Sign in · proofexchange' };
+export const metadata: Metadata = { title: 'Sign in · qedmarket' };
 export const dynamic = 'force-dynamic';
 
 export default async function SignInPage({

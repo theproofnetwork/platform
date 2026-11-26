@@ -34,7 +34,7 @@ export function renderMentionMail(m: MentionMail): RenderedMail {
       { kind: 'link', label: 'Read and reply', url: m.url, plain: `Read and reply: ${m.url}` },
     ],
     notes: [
-      `You get this because someone wrote @${m.to} on proofexchange.`,
+      `You get this because someone wrote @${m.to} on qedmarket.`,
       `To stop these emails, go to ${m.settingsUrl}`,
     ],
   });
