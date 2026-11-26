@@ -228,7 +228,7 @@ export default async function Home({
             </Button>
           </span>
         )}
-        {/* The most used tags on the left, the sort and the status on the right. */}
+        {/* The most used tags on the left; the status, then the sort, on the right. */}
         {tags.length > 0 && (
           <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
             <span className="mr-0.5">Tags:</span>
@@ -239,6 +239,18 @@ export default async function Home({
           </nav>
         )}
         <span className="flex-1" />
+        <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1 narrow:hidden">
+          {STATUSES.map((s) => (
+            <Link
+              key={s}
+              href={href({ status: s })}
+              aria-current={s === status ? 'true' : undefined}
+              className={s === status ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
+            >
+              {s}
+            </Link>
+          ))}
+        </nav>
         {/* Part of the search form: changing it searches again, keeping the words and the status. */}
         {/* Keyed by the sort: Next keeps a page's client state when only the query changes. */}
         <SortSelect
@@ -257,18 +269,6 @@ export default async function Home({
             </option>
           ))}
         </SortSelect>
-        <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1 narrow:hidden">
-          {STATUSES.map((s) => (
-            <Link
-              key={s}
-              href={href({ status: s })}
-              aria-current={s === status ? 'true' : undefined}
-              className={s === status ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
-            >
-              {s}
-            </Link>
-          ))}
-        </nav>
       </div>
 
       {all.total + pinnedCount === 0 && (
