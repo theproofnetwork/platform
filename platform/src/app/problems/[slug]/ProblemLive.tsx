@@ -16,6 +16,7 @@ import { Button, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
+import { Links, type LinksJson } from './Links';
 import { Comments, type CommentListJson } from './Comments';
 import { Positions } from './Positions';
 import { Statement } from './Statement';
@@ -32,6 +33,8 @@ export interface Initial {
   selected: string | null;
   /** The discussion's first page. */
   comments: CommentListJson;
+  /** How the problem links to others, and where else it is discussed. */
+  links: LinksJson;
   viewer: {
     signedIn: boolean;
     handle: string | null;
@@ -271,6 +274,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           />
         </div>
       </div>
+
+      <Links links={initial.links} />
 
       <Comments
         problemId={problemId}

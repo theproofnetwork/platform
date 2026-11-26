@@ -1,19 +1,20 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
-import type { FillJson, PositionJson, ProblemJson } from '@/components/market-types';
+import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson } from '@/components/market-types';
 import { COMMENT_PAGE } from '@/lib/comment-limits';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
-import { listComments } from '@/server/comments';
+import { listCommentFeed, listComments } from '@/server/comments';
 import {
   accountPositions,
   findChallenge,
   findProblem,
   findVerifier,
   isFollowing,
+  listMarkets,
   marketOrders,
   presentProblem,
 } from '@/server/views';
@@ -21,6 +22,9 @@ import type { CommentListJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
 
 export const dynamic = 'force-dynamic';
+
+/** At most this many of each kind of link; the rest are in the API. */
+const LINKS_SHOWN = 20;
 
 type Props = {
   params: Promise<{ slug: string }>;
@@ -63,12 +67,25 @@ export default async function ProblemPage({ params, searchParams }: Props) {
     if (statement) statements[challengeId] = statement;
   }
 
+  // How the problem links to others (`server/links.ts`): one market per problem.
+  const related = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
+  const [outgoing, incoming, mentionedIn] = await Promise.all([
+    listMarkets({ ...related, linkedFrom: problem.id }),
+    listMarkets({ ...related, linksTo: problem.id }),
+    listCommentFeed({ linksTo: problem.id, limit: LINKS_SHOWN }),
+  ]);
+
   const initial: Initial = {
     problem: toWire(problem) as ProblemJson,
     fills,
     statements,
     selected: typeof wanted === 'string' ? wanted : null,
     comments: toWire(comments) as CommentListJson,
+    links: {
+      outgoing: toWire(outgoing.items) as MarketJson[],
+      incoming: toWire(incoming.items) as MarketJson[],
+      mentionedIn: toWire(mentionedIn.items) as CommentEntryJson[],
+    },
     viewer: {
       signedIn: account !== null,
       handle: account?.handle ?? null,

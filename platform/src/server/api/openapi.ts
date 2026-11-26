@@ -160,9 +160,10 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'List markets',
       description:
-        'Newest first. Filter by `status`, search with `q`, and, authenticated, narrow to markets you follow (`following`) or hold shares in (`held`).',
+        'Newest first, or by relevance to the words of `q`, or by recent trading or discussion (`sort`). Filter by `status`, search with `q`, follow links between challenges (`linksTo`, `linkedFrom`), list an account’s markets (`creator`), and, authenticated, narrow to markets you follow (`following`) or hold shares in (`held`).',
       request: { query: S.MarketListQuery },
       ok: { status: 200, schema: S.MarketList, description: 'A page of markets.' },
+      errors: { 404: 'not_found: no such market (`linksTo`, `linkedFrom`) or user (`creator`).' },
     }),
   );
   r.registerPath(
@@ -188,7 +189,7 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/markets/{id}',
       tags: ['markets'],
       summary: 'A market',
-      request: { params: idParam },
+      request: { params: idParam, query: S.MarketQuery },
       ok: { status: 200, schema: S.Market, description: 'The market, with its problem and prices.' },
       errors: { 404: 'not_found' },
     }),
@@ -364,6 +365,31 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/comments',
+      tags: ['comments'],
+      summary: 'Comments across problems',
+      description:
+        'Newest first, keyset-paginated: every comment, an account’s (`author`), or those on other problems that link to a problem (`linksTo`). A link is an absolute URL on this site, outside code, of a problem’s or market’s page (its `url`), or of a comment’s or trade’s page, which counts as a link to its problem; a relative link doesn’t count, and comments don’t show one as a link. It is recorded when the comment is posted.',
+      request: { query: S.CommentFeedQuery },
+      ok: { status: 200, schema: S.CommentFeed, description: 'A page of comments.' },
+      errors: { 404: 'not_found: no such account (`author`) or problem (`linksTo`).' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/comments/{id}',
+      tags: ['comments'],
+      summary: 'One comment',
+      description: 'The comment with the problem it is on. Its `url` is its page.',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: S.CommentEntry, description: 'The comment.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/comments/{id}/replies',
       tags: ['comments'],
       summary: 'A comment’s replies',
@@ -450,6 +476,20 @@ export function buildRegistry(): OpenAPIRegistry {
       ok: { status: 200, schema: S.Me, description: 'The account, updated.' },
     }),
   );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/trades/{id}',
+      tags: ['trading'],
+      summary: 'One trade',
+      description:
+        'A fill with the market it is on. Anonymous, as the tape is: never who made it. Its `url` is its page; a link to it in a comment counts as a link to its problem.',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: S.Trade, description: 'The trade.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
   r.registerPath(
     op({
       method: 'get',

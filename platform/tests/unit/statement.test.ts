@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blobUrl, excerptDeclaration, rawSourceUrl } from '@/lib/statement';
+import { blobUrl, excerptDeclaration, fullStatement, rawSourceUrl, STATEMENT_MAX_CHARS } from '@/lib/statement';
 
 const git = { repoUrl: 'https://github.com/leanprover-community/mathlib4', commit: 'a'.repeat(40) };
 
@@ -79,5 +79,32 @@ describe('excerptDeclaration', () => {
   it('shows the start of the file when the declaration is not found', () => {
     const e = excerptDeclaration('import Mathlib\n\n-- nothing here', 'missing', 2);
     expect(e).toMatchObject({ found: false, startLine: 1, endLine: 2, truncated: true, code: 'import Mathlib\n' });
+  });
+});
+
+describe('I18-AC2: fullStatement', () => {
+  it('is the whole declaration with its doc comment, uncut', () => {
+    const long = [
+      '/-- Infinitely many twin primes. -/',
+      'theorem twin_primes :',
+      ...Array(20).fill('    True ∧'),
+      '    True := sorry',
+    ];
+    const source = ['import Mathlib', '', ...long, '', 'theorem other : True := trivial'].join('\n');
+    expect(fullStatement(source, 'Challenges.twin_primes')).toBe(long.join('\n'));
+  });
+
+  it('is null when the file does not declare the theorem', () => {
+    expect(fullStatement(MATHLIB, 'missing_theorem')).toBeNull();
+  });
+
+  it('is cut at STATEMENT_MAX_CHARS, never inside a character', () => {
+    const source = `theorem big : ${'True ∧ '.repeat(3000)}True := sorry`;
+    expect(fullStatement(source, 'big')).toHaveLength(STATEMENT_MAX_CHARS);
+    // `theorem k : ` is 12 characters; then 𝕜 (two UTF-16 units) straddles the cut.
+    const wide = `theorem k : ${'x'.repeat(STATEMENT_MAX_CHARS - 13)}𝕜 := sorry`;
+    const cut = fullStatement(wide, 'k')!;
+    expect(cut).toHaveLength(STATEMENT_MAX_CHARS - 1);
+    expect(cut.endsWith('x')).toBe(true);
   });
 });

@@ -17,11 +17,12 @@ import {
   RuledList,
   SearchInput,
   SectionHeading,
+  NativeSelect,
 } from '@/components/ui';
 import { day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { formatMicro } from '@/lib/money';
-import { parseSearch } from '@/lib/query';
+import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
 import { startingBalanceMicro } from '@/server/accounts';
@@ -36,6 +37,15 @@ export const dynamic = 'force-dynamic';
 const STATUSES = ['open', 'closed', 'resolved', 'all'] as const;
 type Status = (typeof STATUSES)[number];
 
+/** The list's orders (`lib/query.ts` `MARKET_SORTS`), as the sort menu names them. */
+const SORT_LABELS: Record<MarketSort, string> = {
+  relevance: 'Best match',
+  new: 'Newest',
+  participants: 'Most participants this week',
+  ending: 'Ending soon',
+  active: 'Recently active',
+};
+
 /** Markets per page in the main list, and in each section pinned above it. */
 const PAGE = 50;
 const SECTION_PAGE = 10;
@@ -49,7 +59,10 @@ function one(v: string | string[] | undefined): string | undefined {
 
 /** A page of a list, and how many match in all. */
 async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, cursor: string | undefined, limit: number) {
-  const [page, total] = await Promise.all([listMarkets({ ...filter, cursor, limit }), countMarkets(filter)]);
+  const [page, total] = await Promise.all([
+    listMarkets({ ...filter, summary: true, cursor, limit }),
+    countMarkets(filter),
+  ]);
   return { ...page, total, paged: cursor !== undefined };
 }
 
@@ -73,6 +86,12 @@ export default async function Home({
   const q = normalizeSearch(one(sp.q)) ?? undefined;
   const parsed = q ? parseSearch(q) : null;
   const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
+  // Without a `sort`, a search with words ranks by relevance, and anything else is newest first.
+  // The menu offers the default as "" (no `sort`), so a new search goes back to best match.
+  const words = rankTerms(parsed?.node ?? null).length > 0;
+  const defaultSort: MarketSort = words ? 'relevance' : 'new';
+  const sorts = MARKET_SORTS.filter((s) => (s !== 'relevance' || words) && s !== defaultSort);
+  const sort = sorts.find((s) => s === one(sp.sort));
   const account = (await viewerFromHeaders(await headers()))?.account;
   const me = account?.id;
   const pins = me !== undefined && !q;
@@ -88,6 +107,7 @@ export default async function Home({
         exceptHeldBy: pins ? me : undefined,
         exceptFollowedBy: pins ? me : undefined,
         grouped: true,
+        sort,
       },
       one(sp.cursor),
       PAGE,
@@ -108,8 +128,9 @@ export default async function Home({
   // a section's "more" link keeps the others' pages.
   const href = (patch: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries({ status, q, ...patch })) if (v) params.set(k, v);
+    for (const [k, v] of Object.entries({ status, q, sort, ...patch })) if (v) params.set(k, v);
     if (params.get('status') === 'open') params.delete('status');
+    if (params.get('sort') === defaultSort) params.delete('sort');
     const s = params.toString();
     return s ? `/?${s}` : '/';
   };
@@ -132,7 +153,7 @@ export default async function Home({
       )}
       <Abstract />
       {/* A plain GET form, so search works without JavaScript. */}
-      <form action="/" method="get" role="search" className="flex gap-2">
+      <form id="search" action="/" method="get" role="search" className="flex gap-2">
         {status !== 'open' && <input type="hidden" name="status" value={status} />}
         <SearchInput
           name="q"
@@ -160,6 +181,26 @@ export default async function Home({
           </span>
         )}
         <span className="flex-1" />
+        {/* Part of the search form: changing it searches again, keeping the words and the status. */}
+        <label className="flex items-baseline gap-1.5">
+          Sort
+          {/* Keyed by the sort: Next keeps a page's client state when only the query changes. */}
+          <NativeSelect
+            key={sort ?? ''}
+            name="sort"
+            form="search"
+            defaultValue={sort ?? ''}
+            autoComplete="off"
+            submitOnChange
+          >
+            <option value="">{SORT_LABELS[defaultSort]}</option>
+            {sorts.map((s) => (
+              <option key={s} value={s}>
+                {SORT_LABELS[s]}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
         <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1">
           {STATUSES.map((s) => (
             <Link
@@ -241,7 +282,7 @@ export default async function Home({
 
 /** The open market with the most volume among the newest, in its wire form, for the tutorial's illustrations. */
 async function tutorialExample(): Promise<MarketJson | undefined> {
-  const { items } = await listMarkets({ status: 'open', limit: 50 });
+  const { items } = await listMarkets({ status: 'open', limit: 50, summary: true });
   const traded = items.filter((m) => m.orderCount > 0);
   if (traded.length === 0) return undefined;
   const busiest = traded.reduce((a, b) => (b.volumeMicro > a.volumeMicro ? b : a));

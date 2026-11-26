@@ -11,15 +11,18 @@ export type OutcomeLabel = 'yes' | 'no';
 export interface MarketJson {
   id: string;
   slug: string;
+  /** Its page, absolute. */
+  url: string;
   kind: MarketKind;
-  problem: { id: string; slug: string; title: string };
+  problem: { id: string; slug: string; title: string; url: string };
   /** The shorthand among its problem's markets: "by 31 Jan 2027". */
   label: string;
   /** The market as a question on its own. */
   question: string;
   /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
   status: 'open' | 'closed' | 'resolved';
-  challenge: { id: string; slug: string; title: string; description: string | null; sourceUrl: string | null };
+  /** `description` is left out of summaries (`view=summary`). */
+  challenge: { id: string; slug: string; title: string; description?: string | null; sourceUrl: string | null };
   verifier: { id: string; slug: string; name: string };
   dueAt: string;
   b: number;
@@ -32,6 +35,17 @@ export interface MarketJson {
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
   createdAt: string;
+}
+
+/** A comment with the problem it is on: `S.CommentEntry` (`GET /comments`, `GET /comments/{id}`). */
+export interface CommentEntryJson {
+  id: string;
+  url: string;
+  parentId: string | null;
+  body: string;
+  createdAt: string;
+  problem: { id: string; slug: string; title: string; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; url: string };
 }
 
 /** The wire form of `S.Problem`: a problem and every market on it, the soonest due first. */

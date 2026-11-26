@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import {
   accounts,
+  commentLinks,
   commentMentions,
   commentReactions,
   comments,
@@ -10,12 +11,18 @@ import {
   positions,
   problems,
 } from '@/db/schema';
-import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import { MAX_COMMENT_LENGTH, type CommentSort } from '@/lib/comment-limits';
+import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
+import { linkedPages } from '@/lib/market-links';
 import { marketLabel } from '@/lib/market-kinds';
 import { REACTIONS, REACTORS_SHOWN, type Reaction } from '@/lib/reactions';
 import { mentionedNames } from '@/lib/mentions';
+import { commentPath, problemPath, userPath } from '@/lib/paths';
 import { coarseStakeMicro } from '@/lib/stake';
 import { ApiError } from './api/errors';
+import { insertCommentLinks, linkedProblems } from './links';
+import { participate, takenPartAt } from './participants';
+import { pageUrl, siteOrigin } from './site';
 
 /**
  * A problem's discussion, ported from acceptodds without its pseudonyms or its
@@ -45,8 +52,14 @@ import { ApiError } from './api/errors';
  * each with its own preview. Previews are flat lists; `parentId` makes the
  * tree.
  *
- * Not market state, so not the engine's: this module writes `comments` and
- * `comment_mentions` only. Bodies are stored as written (Markdown with TeX,
+ * **Links are kept** (`comment_links`, `server/links.ts`): the markets a
+ * comment links to, so a market can show where it is discussed
+ * (`listCommentFeed`, `GET /comments?linksTo=`).
+ *
+ * Not market state, so not the engine's: this module writes `comments`,
+ * `comment_mentions` and `comment_links`, and the market's
+ * `discussion_activity` (`server/activity.ts`) and `last_comment_at`, sorting
+ * caches like the engine's `volume_micro`. Bodies are stored as written (Markdown with TeX,
  * rendered by the client).
  */
 
@@ -59,6 +72,8 @@ export const REPLIES_DEPTH = 2;
 
 export interface CommentView {
   id: string;
+  /** Its page (`/comments/<id>`), absolute. */
+  url: string;
   /** The comment it answers; null on a top-level comment. */
   parentId: string | null;
   body: string;
@@ -72,6 +87,8 @@ export interface CommentView {
     handle: string;
     displayName: string;
     isBot: boolean;
+    /** Their page, absolute. */
+    url: string;
     /** True when the viewer wrote it. */
     isYou: boolean;
     /** What the author holds in the problem's markets now, coarsened, the soonest due first. */
@@ -100,6 +117,9 @@ export async function postComment(
   if (body.length === 0 || body.length > MAX_COMMENT_LENGTH) {
     throw new ApiError(400, 'validation_error', `a comment is 1–${MAX_COMMENT_LENGTH} characters`);
   }
+  const tree = parseStorable(body);
+  if (!tree) throw new ApiError(400, 'validation_error', `a comment nests at most ${MAX_MARKDOWN_DEPTH} levels deep`);
+  const pages = linkedPages(tree, siteOrigin());
   const parentId = input.parentId ?? null;
   if (parentId) {
     const [parent] = await database
@@ -110,6 +130,16 @@ export async function postComment(
   }
   const mentioned = await resolveMentions(mentionedNames(body), database);
   return database.transaction(async (tx) => {
+    // The problem's row first, which the comment's time is written to below; then the author's
+    // and the mentioned accounts', through the inserts' foreign keys. A comment locks no market,
+    // so it can't deadlock with a trade (`engine.ts`, "Lock order"; `server/links.ts`).
+    const [problem] = await tx
+      .select({ id: problems.id })
+      .from(problems)
+      .where(eq(problems.id, input.problemId))
+      .for('no key update');
+    if (!problem) throw new ApiError(404, 'not_found', `no problem ${input.problemId}`);
+    const linked = await linkedProblems(pages, input.problemId, tx);
     const [row] = await tx
       .insert(comments)
       .values({ problemId: input.problemId, accountId: input.accountId, parentId, body })
@@ -118,6 +148,13 @@ export async function postComment(
     if (recipients.length > 0) {
       await tx.insert(commentMentions).values(recipients.map((accountId) => ({ commentId: row.id, accountId })));
     }
+    await insertCommentLinks(row.id, linked, tx);
+    await participate(input.problemId, input.accountId, takenPartAt.comment(row.id), tx);
+    // By the comment's own time, the database's, as a trade's is: never the app server's clock.
+    await tx
+      .update(problems)
+      .set({ lastCommentAt: sql`(select ${comments.createdAt} from ${comments} where ${comments.id} = ${row.id})` })
+      .where(eq(problems.id, input.problemId));
     return row;
   });
 }
@@ -146,6 +183,22 @@ function decodeCursor(cursor: string | undefined): { t: string; id: string } | n
   try {
     const key = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
     if (PG_TS.test(key?.t) && UUID.test(key?.id)) return { t: key.t, id: key.id };
+  } catch {
+    /* fall through */
+  }
+  throw new ApiError(400, 'validation_error', 'invalid cursor');
+}
+
+// "Most replies" changes as replies arrive, so it pages by offset, like the ranked market sorts.
+function encodeOffset(offset: number): string {
+  return Buffer.from(JSON.stringify({ o: offset })).toString('base64url');
+}
+
+function decodeOffset(cursor: string | undefined): number {
+  if (cursor === undefined) return 0;
+  try {
+    const key = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (Number.isSafeInteger(key?.o) && key.o >= 0) return key.o;
   } catch {
     /* fall through */
   }
@@ -206,17 +259,23 @@ type CommentRow = {
 };
 
 /**
- * A page of top-level comments, newest first, and in `replies` a preview of
- * the replies under them ({@link previewTree}). `total` counts every comment
- * on the problem the filter shows, replies included: under `humans`, every
- * person's comment that is not in a bot's thread.
+/**
+ * A page of top-level comments, newest first or by `sort` (`COMMENT_SORTS`),
+ * and in `replies` a preview of the replies under them ({@link previewTree}).
+ * `total` counts every comment on the problem the filter shows, replies
+ * included: under `humans`, every person's comment that is not in a bot's
+ * thread.
  */
 export async function listComments(
   problemId: string,
-  q: { cursor?: string; limit: number; viewerAccountId?: string | null } & CommentFilter,
+  q: { cursor?: string; limit: number; sort?: CommentSort; viewerAccountId?: string | null } & CommentFilter,
   database: Database = getDb(),
 ): Promise<{ comments: CommentView[]; replies: CommentView[]; nextCursor: string | null; total: number }> {
-  const before = decodeCursor(q.cursor);
+  const sort = q.sort ?? 'new';
+  const offset = sort === 'replies' ? decodeOffset(q.cursor) : 0;
+  const key = sort === 'replies' ? null : decodeCursor(q.cursor);
+  const position = sql`(${comments.createdAt}, ${comments.id})`;
+  const after = key ? sql`(${key.t}::timestamptz, ${key.id}::uuid)` : null;
   const [rows, [{ total }]] = await Promise.all([
     database
       .select(columns(q))
@@ -227,13 +286,18 @@ export async function listComments(
           eq(comments.problemId, problemId),
           isNull(comments.parentId),
           authorWhere(q),
-          before
-            ? sql`(${comments.createdAt}, ${comments.id}) < (${before.t}::timestamptz, ${before.id}::uuid)`
-            : undefined,
+          after ? (sort === 'old' ? sql`${position} > ${after}` : sql`${position} < ${after}`) : undefined,
         ),
       )
-      .orderBy(desc(comments.createdAt), desc(comments.id))
-      .limit(q.limit + 1),
+      .orderBy(
+        ...(sort === 'old'
+          ? [asc(comments.createdAt), asc(comments.id)]
+          : sort === 'replies'
+            ? [desc(replyCount(q)), desc(comments.createdAt), desc(comments.id)]
+            : [desc(comments.createdAt), desc(comments.id)]),
+      )
+      .limit(q.limit + 1)
+      .offset(offset),
     q.humans
       ? // Every comment whose thread, up to its top-level comment, has no bot in it.
         database
@@ -258,7 +322,12 @@ export async function listComments(
 
   const page = rows.slice(0, q.limit);
   const last = page[page.length - 1];
-  const nextCursor = rows.length > q.limit && last ? encodeCursor({ t: last.ts, id: last.id }) : null;
+  const more = rows.length > q.limit && last;
+  const nextCursor = !more
+    ? null
+    : sort === 'replies'
+      ? encodeOffset(offset + q.limit)
+      : encodeCursor({ t: last.ts, id: last.id });
   const replies = await previewTree(
     page.map((r) => r.id),
     LIST_DEPTH,
@@ -416,6 +485,7 @@ async function decorate(
 
   return rows.map((r) => ({
     id: r.id,
+    url: pageUrl(commentPath(r.id)),
     parentId: r.parentId,
     body: r.body,
     createdAt: r.createdAt,
@@ -425,6 +495,7 @@ async function decorate(
     author: {
       handle: r.handle,
       displayName: r.displayName,
+      url: pageUrl(userPath(r.handle)),
       isBot: r.isBot,
       isYou: viewerAccountId === r.accountId,
       stake: stakes
@@ -505,15 +576,53 @@ export async function react(
   return (await reactionsOf([input.commentId], input.accountId, database)).get(input.commentId) ?? [];
 }
 
-/** A comment that mentions the caller, for their inbox (`GET /me/mentions`). */
-export interface MentionView {
-  commentId: string;
+/**
+ * A comment with the problem it is on, for lists across problems: the feed
+ * (`GET /comments`), one comment (`GET /comments/{id}`) and, as
+ * {@link MentionView}, the mentions inbox. Without stakes or reactions.
+ */
+export interface CommentEntry {
+  id: string;
+  /** Its page (`/comments/<id>`), absolute. */
+  url: string;
   parentId: string | null;
   body: string;
   createdAt: Date;
-  problem: { id: string; slug: string; title: string };
-  author: { handle: string; displayName: string; isBot: boolean };
+  problem: { id: string; slug: string; title: string; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; url: string };
 }
+
+/** A comment that mentions the caller, for their inbox (`GET /me/mentions`). */
+export type MentionView = Omit<CommentEntry, 'id'> & { commentId: string };
+
+const entryColumns = { ...commentColumns, problemSlug: problems.slug, title: problems.title };
+
+type EntryRow = CommentRow & { problemSlug: string; title: string };
+
+function toEntry(r: EntryRow): CommentEntry {
+  return {
+    id: r.id,
+    url: pageUrl(commentPath(r.id)),
+    parentId: r.parentId,
+    body: r.body,
+    createdAt: r.createdAt,
+    problem: { id: r.problemId, slug: r.problemSlug, title: r.title, url: pageUrl(problemPath(r.problemSlug)) },
+    author: { handle: r.handle, displayName: r.displayName, isBot: r.isBot, url: pageUrl(userPath(r.handle)) },
+  };
+}
+
+/** A keyset page of entries, newest first: the rows asked for with one extra, which says whether more remain. */
+function entryPage(rows: EntryRow[], limit: number): { items: CommentEntry[]; nextCursor: string | null } {
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return {
+    items: page.map(toEntry),
+    nextCursor: rows.length > limit && last ? encodeCursor({ t: last.ts, id: last.id }) : null,
+  };
+}
+
+const olderThan = (before: { t: string; id: string } | null) =>
+  before ? sql`(${comments.createdAt}, ${comments.id}) < (${before.t}::timestamptz, ${before.id}::uuid)` : undefined;
 
 /**
  * The comments that `@`-mention an account, newest first, keyset-paginated,
@@ -525,9 +634,8 @@ export async function listMentions(
   q: { cursor?: string; since?: string; limit: number },
   database: Database = getDb(),
 ): Promise<{ items: MentionView[]; nextCursor: string | null }> {
-  const before = decodeCursor(q.cursor);
   const rows = await database
-    .select({ ...commentColumns, problemSlug: problems.slug, title: problems.title })
+    .select(entryColumns)
     .from(commentMentions)
     .innerJoin(comments, eq(comments.id, commentMentions.commentId))
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
@@ -537,26 +645,52 @@ export async function listMentions(
         eq(commentMentions.accountId, accountId),
         // At the API's millisecond precision, so passing back a mention's own `createdAt` excludes it.
         q.since ? sql`date_trunc('milliseconds', ${comments.createdAt}) > ${q.since}::timestamptz` : undefined,
-        before
-          ? sql`(${comments.createdAt}, ${comments.id}) < (${before.t}::timestamptz, ${before.id}::uuid)`
-          : undefined,
+        olderThan(decodeCursor(q.cursor)),
       ),
     )
     .orderBy(desc(comments.createdAt), desc(comments.id))
     .limit(q.limit + 1);
-  const page = rows.slice(0, q.limit);
-  const last = page[page.length - 1];
-  return {
-    items: page.map((r) => ({
-      commentId: r.id,
-      parentId: r.parentId,
-      body: r.body,
-      createdAt: r.createdAt,
-      problem: { id: r.problemId, slug: r.problemSlug, title: r.title },
-      author: { handle: r.handle, displayName: r.displayName, isBot: r.isBot },
-    })),
-    nextCursor: rows.length > q.limit && last ? encodeCursor({ t: last.ts, id: last.id }) : null,
-  };
+  const { items, nextCursor } = entryPage(rows, q.limit);
+  return { items: items.map(({ id, ...rest }) => ({ commentId: id, ...rest })), nextCursor };
+}
+
+/**
+ * Comments across every problem, newest first, keyset-paginated (issue #18):
+ * all of them, those an account wrote (`authorId`), or those that link to a
+ * problem (`linksTo`, a problem id; `server/links.ts`).
+ */
+export async function listCommentFeed(
+  q: { authorId?: string; linksTo?: string; cursor?: string; limit: number },
+  database: Database = getDb(),
+): Promise<{ items: CommentEntry[]; nextCursor: string | null }> {
+  const linksTo = (problemId: string) =>
+    exists(sql`(select 1 from ${commentLinks} l where l.comment_id = ${comments.id} and l.problem_id = ${problemId})`);
+  const rows = await database
+    .select(entryColumns)
+    .from(comments)
+    .innerJoin(accounts, eq(accounts.id, comments.accountId))
+    .innerJoin(problems, eq(problems.id, comments.problemId))
+    .where(
+      and(
+        q.authorId ? eq(comments.accountId, q.authorId) : undefined,
+        q.linksTo ? linksTo(q.linksTo) : undefined,
+        olderThan(decodeCursor(q.cursor)),
+      ),
+    )
+    .orderBy(desc(comments.createdAt), desc(comments.id))
+    .limit(q.limit + 1);
+  return entryPage(rows, q.limit);
+}
+
+/** One comment with its problem, or null. */
+export async function getCommentEntry(commentId: string, database: Database = getDb()): Promise<CommentEntry | null> {
+  const [row] = await database
+    .select(entryColumns)
+    .from(comments)
+    .innerJoin(accounts, eq(accounts.id, comments.accountId))
+    .innerJoin(problems, eq(problems.id, comments.problemId))
+    .where(eq(comments.id, commentId));
+  return row ? toEntry(row) : null;
 }
 
 /** A comment on someone's profile: what they wrote, and where. */

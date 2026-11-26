@@ -25,10 +25,22 @@ import 'dotenv/config';
 import { createHash, randomBytes } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
-import { accounts, markets, outcomes, type Account, type Challenge, type Verifier } from '@/db/schema';
+import {
+  accounts,
+  markets,
+  problemParticipants,
+  outcomes,
+  type Account,
+  type Challenge,
+  type Verifier,
+} from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
+import { problemPath } from '@/lib/paths';
+import { modulePath } from '@/lib/statement';
 import { createAccount } from '@/server/accounts';
+import { recordParticipants } from '@/server/participants';
+import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
 import { postComment, react } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
@@ -92,6 +104,8 @@ interface ChallengeSeed {
    * Lean source. Without it, a placeholder commit that doesn't exist.
    */
   git?: { repoUrl: string; commit: string };
+  /** Without `git`: the module's Lean file, kept by the fake snapshot, so the statement shows and is searchable. */
+  lean?: string;
 }
 
 const CHALLENGES: ChallengeSeed[] = [
@@ -103,6 +117,16 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.Collatz',
     theorem: 'Challenges.Collatz.collatz',
     yesLean: 0.25,
+    lean: `namespace Challenges.Collatz
+
+/-- One step of the Collatz map: halve an even number, send an odd \`n\` to \`3n + 1\`. -/
+def step (n : ℕ) : ℕ := if n % 2 = 0 then n / 2 else 3 * n + 1
+
+/-- Every positive number reaches 1 when the Collatz map is iterated. -/
+theorem collatz (n : ℕ) (hn : 1 ≤ n) : ∃ k, step^[k] n = 1 := sorry
+
+end Challenges.Collatz
+`,
   },
   {
     slug: 'twin-primes',
@@ -111,6 +135,13 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.TwinPrimes',
     theorem: 'Challenges.TwinPrimes.infinite',
     yesLean: 0.3,
+    lean: `namespace Challenges.TwinPrimes
+
+/-- The twin prime conjecture: the set of primes \`p\` such that \`p + 2\` is prime is infinite. -/
+theorem infinite : {p : ℕ | p.Prime ∧ (p + 2).Prime}.Infinite := sorry
+
+end Challenges.TwinPrimes
+`,
   },
   {
     slug: 'erdos-straus',
@@ -120,6 +151,14 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.ErdosStraus',
     theorem: 'Challenges.ErdosStraus.erdos_straus',
     yesLean: 0.35,
+    lean: `namespace Challenges.ErdosStraus
+
+/-- \`4 / n\` is a sum of three unit fractions for every \`n ≥ 2\`. -/
+theorem erdos_straus (n : ℕ) (hn : 2 ≤ n) :
+    ∃ x y z : ℕ, 0 < x ∧ 0 < y ∧ 0 < z ∧ (4 : ℚ) / n = 1 / x + 1 / y + 1 / z := sorry
+
+end Challenges.ErdosStraus
+`,
   },
   {
     slug: 'sqrt-two-irrational',
@@ -141,6 +180,13 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.SumOfOdds',
     theorem: 'Challenges.SumOfOdds.sum_odds',
     yesLean: 0.9,
+    lean: `namespace Challenges.SumOfOdds
+
+/-- Adding up the first \`n\` odd numbers gives a perfect square. -/
+theorem sum_odds (n : ℕ) : ∑ i ∈ Finset.range n, (2 * i + 1) = n ^ 2 := sorry
+
+end Challenges.SumOfOdds
+`,
   },
   {
     slug: 'lonely-runner-8',
@@ -150,6 +196,14 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.LonelyRunner',
     theorem: 'Challenges.LonelyRunner.eight',
     yesLean: 0.45,
+    lean: `namespace Challenges.LonelyRunner
+
+/-- Eight runners with distinct speeds: each is, at some time, at least \`1/8\` around the track from every other. -/
+theorem eight (v : Fin 8 → ℝ) (hv : Function.Injective v) (i : Fin 8) :
+    ∃ t : ℝ, ∀ j ≠ i, (1 / 8 : ℝ) ≤ ‖((t * (v i - v j) : ℝ) : AddCircle (1 : ℝ))‖ := sorry
+
+end Challenges.LonelyRunner
+`,
   },
   {
     slug: 'goldbach-small',
@@ -159,6 +213,13 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.GoldbachSmall',
     theorem: 'Challenges.GoldbachSmall.goldbach_le_million',
     yesLean: 0.7,
+    lean: `namespace Challenges.GoldbachSmall
+
+/-- Goldbach's conjecture for every even number from 4 up to a million. -/
+theorem goldbach_le_million : ∀ n ∈ Finset.Icc 4 1000000, Even n → ∃ p q, p.Prime ∧ q.Prime ∧ p + q = n := sorry
+
+end Challenges.GoldbachSmall
+`,
   },
   {
     slug: 'flt-three-counterexample',
@@ -168,6 +229,13 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.FermatThree',
     theorem: 'Challenges.FermatThree.counterexample',
     yesLean: 0.05,
+    lean: `namespace Challenges.FermatThree
+
+/-- Positive cubes \`a³ + b³ = c³\`: a counterexample to Fermat's Last Theorem for exponent 3. -/
+theorem counterexample : ∃ a b c : ℕ, 0 < a ∧ 0 < b ∧ 0 < c ∧ a ^ 3 + b ^ 3 = c ^ 3 := sorry
+
+end Challenges.FermatThree
+`,
   },
 ];
 
@@ -472,6 +540,104 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
   return count;
 }
 
+/** The challenges `seedLinks` adds: a lemma split off Collatz and a challenge reducing Collatz to it. */
+const LINKED = {
+  noCycles: {
+    slug: 'collatz-no-cycles',
+    title: 'Collatz: no cycles but 1 → 4 → 2 → 1',
+    module: 'Challenges.CollatzCycles',
+    theorem: 'Challenges.CollatzCycles.no_cycles',
+    lean: `namespace Challenges.CollatzCycles
+
+/-- The only periodic orbit of the Collatz map is the trivial cycle through 1. -/
+theorem no_cycles (n k : ℕ) (hn : 1 ≤ n) (hk : 1 ≤ k) (h : Challenges.Collatz.step^[k] n = n) : n ∈ ({1, 2, 4} : Finset ℕ) :=
+  sorry
+
+end Challenges.CollatzCycles
+`,
+  },
+  reduction: {
+    slug: 'collatz-from-bounded-orbits',
+    title: 'Collatz from bounded orbits',
+    module: 'Challenges.CollatzReduction',
+    theorem: 'Challenges.CollatzReduction.of_bounded',
+    lean: `namespace Challenges.CollatzReduction
+
+/-- A bounded orbit ends in a cycle, so bounded orbits and no other cycles give Collatz. -/
+theorem of_bounded (bounded : ∀ n, ∃ B, ∀ k, Challenges.Collatz.step^[k] n ≤ B) :
+    ∀ n ≥ 1, ∃ k, Challenges.Collatz.step^[k] n = 1 := sorry
+
+end Challenges.CollatzReduction
+`,
+  },
+};
+
+/**
+ * Links between work (issue #18): a lemma split off the Collatz conjecture, a
+ * challenge whose description reduces Collatz to it (so both show up under
+ * each other's links), and comments that point at related markets.
+ */
+async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Account[]) {
+  // Links count as absolute URLs on the site's origin (`lib/market-links.ts`); written as Markdown links, they
+  // count on any host, `localhost` too (a bare URL counts only on a host with a dot, as GFM links it).
+  const link = (problemId: string) => pageUrl(problemPath(problemId));
+  const on = (slug: string) => all.find((m) => m.challengeSlug === slug && !m.due && m.closedDaysAgo === undefined)!;
+  const make = async (seed: (typeof LINKED)[keyof typeof LINKED], description: string) => {
+    const { challenge } = await createChallenge(
+      {
+        title: seed.title,
+        description,
+        slug: seed.slug,
+        verifierId: verifier.id,
+        locator: {
+          git: { repoUrl: 'https://github.com/theproofnetwork/challenges', commit: sha1(`challenge:${seed.slug}`) },
+          params: { module: seed.module, theorem: seed.theorem },
+        },
+        createdBy: pick(people).id,
+      },
+      db,
+    );
+    const created = await createMarket(
+      {
+        challengeId: challenge.id,
+        verifierId: verifier.id,
+        creatorId: pick(people).id,
+        dueAt: new Date(Date.now() + 2 * 365 * DAY),
+      },
+      db,
+    );
+    return created.problemId;
+  };
+  const collatz = on('collatz');
+  const noCycles = await make(
+    LINKED.noCycles,
+    'The only cycle of the Collatz map is $1 \\to 4 \\to 2 \\to 1$. Half of [the Collatz conjecture](' +
+      link(collatz.problemId) +
+      ').',
+  );
+  const reduction = await make(
+    LINKED.reduction,
+    `Reduces [the Collatz conjecture](${link(collatz.problemId)}) to bounded orbits: a bounded orbit ends in a cycle, and [the only cycle is the trivial one](${link(noCycles)}).`,
+  );
+  await postComment(
+    {
+      problemId: collatz.problemId,
+      accountId: pick(people).id,
+      body: `Someone split this up: [Collatz from bounded orbits](${link(reduction)}) leaves bounded orbits as the hard part.`,
+    },
+    db,
+  );
+  await postComment(
+    {
+      problemId: on('twin-primes').problemId,
+      accountId: pick(people).id,
+      body: `The sieve bounds behind [Goldbach up to 10⁶](${link(on('goldbach-small').problemId)}) are the ones people use here too.`,
+    },
+    db,
+  );
+  return 2;
+}
+
 /**
  * Spreads orders and comments over the last six weeks, keeping their order,
  * and moves each market's opening before its first order. Seed-only: real
@@ -589,8 +755,10 @@ async function main() {
   const [existing] = await db.select({ n: sql<number>`count(*)::int` }).from(accounts);
   if (existing.n > 0) throw new Error('the database already has accounts: run with --reset to wipe it first');
 
-  // Fake data: made-up snapshots, nothing is fetched (verdicts are made up).
-  setSnapshotter(fakeSnapshotter());
+  // Fake data: made-up snapshots, nothing is fetched (the fake runner decides every run). The
+  // made-up challenges' Lean files are kept by the snapshot, so their statements are searchable.
+  const files = [...CHALLENGES, ...Object.values(LINKED)].filter((c) => c.lean !== undefined);
+  setSnapshotter(fakeSnapshotter(Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!]))));
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
   const verifier = await seedVerifier(dev.admin);
@@ -603,18 +771,25 @@ async function main() {
   const submissions = await seedSubmissions(open, people, bots);
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
+  const links = await seedLinks(all, verifier, people);
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
   await expireMarkets(expired);
+  // Trades and comments were moved into the past above: record who took part when, again.
+  await db.delete(problemParticipants);
+  await recordParticipants(db);
+  await db.execute(
+    sql`update problems p set last_comment_at = (select max(c.created_at) from comments c where c.problem_id = p.id)`,
+  );
 
   const [resolved] = await db
     .select({ n: sql<number>`count(*)::int`, no: sql<number>`count(*) filter (where ${outcomes.label} = 'no')::int` })
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments} comments, ${followCount} follows
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links} comments (${links} linking other problems), ${followCount} follows
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

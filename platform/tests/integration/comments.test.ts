@@ -41,7 +41,14 @@ describe('comments', () => {
     const market = await openMarket(alice.token);
 
     const first = await post(bob.token, market.problemId, 'No position yet.');
-    expect(first.author).toEqual({ handle: 'bob', displayName: 'bob', isBot: false, isYou: true, stake: [] });
+    expect(first.author).toEqual({
+      handle: 'bob',
+      displayName: 'bob',
+      url: 'http://test.local/u/bob',
+      isBot: false,
+      isYou: true,
+      stake: [],
+    });
 
     const fill = await api('POST', `/markets/${market.id}/orders`, {
       token: bob.token,

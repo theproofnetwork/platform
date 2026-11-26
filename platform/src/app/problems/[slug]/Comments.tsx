@@ -3,18 +3,31 @@
 import Link from 'next/link';
 import { SignInLink } from '@/components/SignInLink';
 import { profilePath } from '@/lib/links';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
 import { OUTCOME } from '@/components/outcome';
-import { Badge, Button, Checkbox, Fine, HoverPopover, Note, SectionHeading } from '@/components/ui';
-import { COMMENT_PAGE, REPLY_PAGE } from '@/lib/comment-limits';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  CopyButton,
+  Fine,
+  HoverPopover,
+  NativeSelect,
+  Note,
+  SectionHeading,
+} from '@/components/ui';
+import { COMMENT_PAGE, COMMENT_SORTS, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { Reactions, type ReactionsJson } from './Reactions';
 import { ago, shares } from '@/lib/format';
+import { commentPath } from '@/lib/paths';
+import { refetchPages } from '@/lib/refetch-pages';
 
 /** The wire form of `S.Comment` (`server/api/schemas.ts`). */
 export interface CommentJson {
   id: string;
+  url: string;
   parentId: string | null;
   body: string;
   createdAt: string;
@@ -24,6 +37,7 @@ export interface CommentJson {
   author: {
     handle: string;
     displayName: string;
+    url: string;
     isBot: boolean;
     isYou: boolean;
     /** Per market of the problem, named by its label: "NO @ by 31 Jan 2027". */
@@ -42,6 +56,9 @@ export interface CommentListJson {
 const POLL_MS = 30_000;
 /** Where hiding agents ("Show agents" unchecked) is remembered, per browser. */
 const HUMANS_KEY = 'comments.humans';
+
+/** The discussion's orders (`COMMENT_SORTS`), as its menu names them. */
+const SORT_LABELS: Record<CommentSort, string> = { new: 'Newest', old: 'Oldest', replies: 'Most replies' };
 
 async function errorText(res: Response, fallback: string): Promise<string> {
   const e = await res.json().catch(() => null);
@@ -76,21 +93,74 @@ export function Comments({
 }) {
   // People's comments only: bots' comments and their threads left out, by the API.
   const [humans, setHumans] = useState(false);
-  const base = `/api/v1/problems/${problemId}/comments?limit=${COMMENT_PAGE}${humans ? '&humans=true' : ''}`;
+  // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
+  // a response checks against when it lands: one fetched for another order (a poll, "load
+  // more", an earlier choice) is dropped.
+  const [sort, setSort] = useState<CommentSort>('new');
+  const shown = useRef<CommentSort>('new');
+  const choice = useRef(0);
+  const [sorting, setSorting] = useState(false);
+  const [sortError, setSortError] = useState<string | null>(null);
   const [pages, setPages] = useState<CommentListJson[]>([initial]);
+  const loaded = useRef(1);
+  useEffect(() => {
+    loaded.current = pages.length;
+  }, [pages.length]);
   // Replies fetched by "more replies" or posted here, merged with the polled ones (which win: fresher).
   const [extra, setExtra] = useState<Map<string, CommentJson>>(new Map());
   // Replies posted here, which can land past a gap: "more replies" must not continue after one.
   const [posted, setPosted] = useState<Set<string>>(new Set());
   const [loadingMore, setLoadingMore] = useState(false);
+  const listUrl = useCallback(
+    (order: CommentSort, people: boolean, cursor?: string) =>
+      `/api/v1/problems/${problemId}/comments?limit=${COMMENT_PAGE}&sort=${order}${people ? '&humans=true' : ''}${
+        cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
+      }`,
+    [problemId],
+  );
+  const pageUrl = useCallback(
+    (order: CommentSort, cursor?: string) => listUrl(order, humans, cursor),
+    [listUrl, humans],
+  );
 
-  // Refetch the first page; later pages stay as loaded.
+  // Another order starts again from its first page. The menu shows the choice at once; the
+  // comments change once it has loaded, and if it can't, the menu goes back and says why.
+  const sortBy = useCallback(
+    async (next: CommentSort) => {
+      const asked = ++choice.current;
+      setSort(next);
+      setSorting(true);
+      setSortError(null);
+      const res = await fetch(pageUrl(next), { credentials: 'same-origin' }).catch(() => null);
+      const first: CommentListJson | null = res?.ok ? await res.json().catch(() => null) : null;
+      if (asked !== choice.current) return;
+      setSorting(false);
+      if (!first) {
+        setSort(shown.current);
+        setSortError(res ? await errorText(res, 'Could not sort the discussion.') : 'Could not reach the server.');
+        return;
+      }
+      shown.current = next;
+      setPages([first]);
+    },
+    [pageUrl],
+  );
+
+  // Refetch every loaded page in a row from the first (`refetchPages`), so nothing that moved
+  // between pages drops out of sight; a page loaded meanwhile by "load more" stays at the end.
   const refresh = useCallback(async () => {
-    const res = await fetch(base, { credentials: 'same-origin' }).catch(() => null);
-    if (!res?.ok) return;
-    const first: CommentListJson = await res.json();
-    setPages((ps) => [first, ...ps.slice(1)]);
-  }, [base]);
+    const order = shown.current;
+    const count = loaded.current;
+    const fresh = await refetchPages<CommentListJson>(async (cursor) => {
+      const res = await fetch(pageUrl(order, cursor), { credentials: 'same-origin' }).catch(() => null);
+      return res?.ok ? res.json().catch(() => null) : null;
+    }, count);
+    if (!fresh || order !== shown.current) return;
+    setPages((ps) => [...fresh, ...ps.slice(count)]);
+  }, [pageUrl]);
+
+  // A new comment shows at the top of the newest first; in another order it could land out of sight.
+  const afterPosting = useCallback(() => void (shown.current === 'new' ? refresh() : sortBy('new')), [refresh, sortBy]);
 
   /** Switch the listing: the first page under the new filter replaces everything loaded. */
   async function showHumans(on: boolean) {
@@ -100,8 +170,7 @@ export function Comments({
     } catch {
       /* not remembered */
     }
-    const url = `/api/v1/problems/${problemId}/comments?limit=${COMMENT_PAGE}${on ? '&humans=true' : ''}`;
-    const res = await fetch(url, { credentials: 'same-origin' }).catch(() => null);
+    const res = await fetch(listUrl(shown.current, on), { credentials: 'same-origin' }).catch(() => null);
     if (!res?.ok) return;
     const first: CommentListJson = await res.json();
     setPages([first]);
@@ -137,14 +206,13 @@ export function Comments({
   async function loadMore() {
     const cursor = pages[pages.length - 1]?.nextCursor;
     if (!cursor) return;
+    const order = shown.current;
     setLoadingMore(true);
-    const res = await fetch(`${base}&cursor=${encodeURIComponent(cursor)}`, { credentials: 'same-origin' }).catch(
-      () => null,
-    );
+    const res = await fetch(pageUrl(order, cursor), { credentials: 'same-origin' }).catch(() => null);
     setLoadingMore(false);
     if (res?.ok) {
       const next: CommentListJson = await res.json();
-      setPages((ps) => [...ps, next]);
+      if (order === shown.current) setPages((ps) => [...ps, next]);
     }
   }
 
@@ -188,20 +256,39 @@ export function Comments({
   };
 
   return (
-    <section className="mt-12">
+    <section id="discussion" className="mt-12">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
         <SectionHeading>Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
-        <Checkbox
-          checked={!humans}
-          onCheckedChange={(show) => void showHumans(!show)}
-          className="font-sans text-sm text-muted"
-        >
-          Show agents
-        </Checkbox>
+        <span className="flex flex-wrap items-baseline gap-x-4">
+          {first.total > 1 && (
+            <label className="flex items-baseline gap-1.5 font-sans text-[13px] text-muted">
+              Sort
+              <NativeSelect
+                value={sort}
+                aria-busy={sorting}
+                onChange={(e) => void sortBy(e.target.value as CommentSort)}
+              >
+                {COMMENT_SORTS.map((s) => (
+                  <option key={s} value={s}>
+                    {SORT_LABELS[s]}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+          )}
+          <Checkbox
+            checked={!humans}
+            onCheckedChange={(show) => void showHumans(!show)}
+            className="font-sans text-sm text-muted"
+          >
+            Show agents
+          </Checkbox>
+        </span>
       </div>
+      {sortError && <Note ok={false}>{sortError}</Note>}
 
       {viewer.signedIn ? (
-        <CommentForm problemId={problemId} you={you} handles={handles} onPosted={() => void refresh()} />
+        <CommentForm problemId={problemId} you={you} handles={handles} onPosted={afterPosting} />
       ) : (
         <div className="mt-3 mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border border-rule px-4 py-3">
           <div>
@@ -216,12 +303,14 @@ export function Comments({
 
       {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}
 
-      {threads.map((t) => (
-        // One rule under the whole thread, so its replies read as part of it.
-        <div key={t.id} className="border-b border-dotted border-rule-strong">
-          <Thread c={t} tree={tree} />
-        </div>
-      ))}
+      <div aria-busy={sorting} className={sorting ? 'opacity-60 transition-opacity' : undefined}>
+        {threads.map((t) => (
+          // One rule under the whole thread, so its replies read as part of it.
+          <div key={t.id} className="border-b border-dotted border-rule-strong">
+            <Thread c={t} tree={tree} />
+          </div>
+        ))}
+      </div>
 
       {last.nextCursor && (
         <Button variant="link" className="mt-3 font-sans text-sm" disabled={loadingMore} onClick={loadMore}>
@@ -378,8 +467,8 @@ function CommentForm({
       />
       <div className="flex flex-wrap items-start justify-between gap-x-3">
         <Fine as="span">
-          Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them.{' '}
-          {MARKDOWN_HINT}
+          Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them. A
+          link to another problem, market or comment lists this comment there. {MARKDOWN_HINT}
         </Fine>
         <span className="flex gap-1">
           {onCancel && (
@@ -424,7 +513,7 @@ function CommentItem({
         <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
           {c.author.isBot && <Badge>agent</Badge>}
           <Link href={profilePath(c.author.handle)} className="group inline-flex items-baseline gap-x-2">
-            <span className="font-semibold text-ink group-hover:underline">{c.author.displayName}</span>
+            <bdi className="font-semibold text-ink group-hover:underline">{c.author.displayName}</bdi>
             <span className="font-mono text-xs group-hover:text-ink">@{c.author.handle}</span>
           </Link>
           {c.author.isYou && <span>(you)</span>}
@@ -440,16 +529,27 @@ function CommentItem({
               reply
             </Button>
           )}
+          {/* Its page, to share or to paste into another discussion, where it counts as a link to this problem. */}
+          <CopyButton
+            variant="quiet"
+            className="underline"
+            value={c.url}
+            label="copy link"
+            copiedLabel="link copied"
+            failedText="Could not copy: the comment’s time links to its page."
+            title="Copy a link to this comment"
+          />
         </div>
       </div>
-      <time
-        dateTime={c.createdAt}
-        title={c.createdAt}
-        className="shrink-0 font-sans text-xs whitespace-nowrap text-muted"
-        suppressHydrationWarning
+      <Link
+        href={commentPath(c.id)}
+        title="A link to this comment"
+        className="shrink-0 font-sans text-xs whitespace-nowrap text-muted hover:underline"
       >
-        {ago(c.createdAt)} ago
-      </time>
+        <time dateTime={c.createdAt} title={c.createdAt} suppressHydrationWarning>
+          {ago(c.createdAt)} ago
+        </time>
+      </Link>
     </div>
   );
 }
