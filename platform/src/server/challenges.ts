@@ -22,7 +22,11 @@ import { snapshot } from './snapshots';
  */
 
 /** Insert with a slug made from `wanted`, adding a random suffix while it is taken. */
-async function withFreeSlug<T>(wanted: string, explicit: boolean, insert: (slug: string) => Promise<T>): Promise<T> {
+export async function withFreeSlug<T>(
+  wanted: string,
+  explicit: boolean,
+  insert: (slug: string) => Promise<T>,
+): Promise<T> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const slug = attempt === 0 ? wanted : `${wanted}-${randomBytes(3).toString('hex')}`;
     try {

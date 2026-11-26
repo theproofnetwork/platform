@@ -10,16 +10,19 @@ import {
   orders,
   outcomes,
   positions,
+  problems,
   submissions,
   verificationEvidence,
   verifiers,
   type Challenge,
   type Market,
   type Outcome,
+  type Problem,
   type Submission,
   type Verifier,
 } from '@/db/schema';
 import { sourceUrl, type Verdict } from '@/lib/locators';
+import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat } from '@/lib/money';
 import { containsPattern, parseSearch, prefixOf, websearchOf, type SearchNode } from '@/lib/query';
@@ -155,6 +158,7 @@ export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'r
 
 function presentMarket(
   m: Market,
+  p: Problem,
   c: Challenge,
   v: Verifier,
   rows: Outcome[],
@@ -169,6 +173,10 @@ function presentMarket(
   return {
     id: m.id,
     slug: m.slug,
+    kind: m.kind,
+    problem: { id: p.id, slug: p.slug, title: p.title },
+    label: marketLabel(m.kind, m),
+    question: marketQuestion(m.kind, p.title, m),
     status: marketPhase(m),
     challenge: presentChallenge(c, v),
     verifier: presentVerifier(v),
@@ -193,7 +201,7 @@ function presentMarket(
 
 export type MarketView = ReturnType<typeof presentMarket>;
 
-type MarketRow = { market: Market; challenge: Challenge; verifier: Verifier };
+type MarketRow = { market: Market; problem: Problem; challenge: Challenge; verifier: Verifier };
 
 async function hydrate(rows: MarketRow[], database: Db): Promise<MarketView[]> {
   if (rows.length === 0) return [];
@@ -212,6 +220,7 @@ async function hydrate(rows: MarketRow[], database: Db): Promise<MarketView[]> {
     const sid = r.market.resolvedSubmissionId;
     return presentMarket(
       r.market,
+      r.problem,
       r.challenge,
       r.verifier,
       outcomeRows.filter((o) => o.marketId === r.market.id),
@@ -222,8 +231,9 @@ async function hydrate(rows: MarketRow[], database: Db): Promise<MarketView[]> {
 
 function marketQuery(database: Db) {
   return database
-    .select({ market: markets, challenge: challenges, verifier: verifiers })
+    .select({ market: markets, problem: problems, challenge: challenges, verifier: verifiers })
     .from(markets)
+    .innerJoin(problems, eq(problems.id, markets.problemId))
     .innerJoin(challenges, eq(challenges.id, markets.challengeId))
     .innerJoin(verifiers, eq(verifiers.id, markets.verifierId));
 }
@@ -300,7 +310,7 @@ function searchPredicate(node: SearchNode): SQL {
         : sql`not (${challenges.searchVector} @@ websearch_to_tsquery('english', ${node.exclude.join(' or ')}))`;
     case 'match': {
       const column = {
-        title: sql`${challenges.title}`,
+        title: sql`${problems.title}`,
         theorem: sql`(${challenges.params}->>'theorem')`,
         module: sql`(${challenges.params}->>'module')`,
         repo: sql`${challenges.repoUrl}`,
@@ -331,9 +341,10 @@ function searchWhere(q: string | undefined): SQL | undefined {
   return node ? searchPredicate(node) : undefined;
 }
 
+/** Markets on a problem the account follows. */
 const followedBy = (accountId: string) =>
   exists(
-    sql`(select 1 from ${follows} where ${follows.marketId} = ${markets.id} and ${follows.accountId} = ${accountId})`,
+    sql`(select 1 from ${follows} where ${follows.problemId} = ${markets.problemId} and ${follows.accountId} = ${accountId})`,
   );
 
 const heldBy = (accountId: string) =>
@@ -344,6 +355,7 @@ const heldBy = (accountId: string) =>
 
 export interface MarketListFilter {
   status?: MarketStatusFilter;
+  problem?: string;
   challenge?: string;
   verifier?: string;
   /** A query in the search syntax (`lib/query.ts`), already normalized (`normalizeSearch`). */
@@ -354,8 +366,8 @@ export interface MarketListFilter {
   exceptFollowedBy?: string;
   exceptHeldBy?: string;
   /**
-   * One market per question (a challenge and verifier): of those matching the
-   * rest of the filter, the next deadline, open markets first.
+   * One market per problem: of those matching the rest of the filter, the
+   * next deadline, open markets first.
    */
   grouped?: boolean;
   cursor?: string;
@@ -363,19 +375,20 @@ export interface MarketListFilter {
 }
 
 /**
- * The markets that stand for their question in a grouped list. The window
- * runs after the filter's WHERE, so a question is listed by its first match,
- * and pagination and counts see one row per question.
+ * The markets that stand for their problem in a grouped list. The window
+ * runs after the filter's WHERE, so a problem is listed by its first match,
+ * and pagination and counts see one row per problem.
  */
 function firstDueWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL {
   const open = sql`case when ${markets.status} <> 'resolved' and ${markets.dueAt} > now() then 0 else 1 end`;
   return sql`${markets.id} in (
     select ranked.id from (
       select ${markets.id} as id, row_number() over (
-        partition by ${markets.challengeId}, ${markets.verifierId}
+        partition by ${markets.problemId}
         order by ${open}, ${markets.dueAt}, ${markets.id}
       ) as rk
       from ${markets}
+      inner join ${problems} on ${problems.id} = ${markets.problemId}
       inner join ${challenges} on ${challenges.id} = ${markets.challengeId}
       inner join ${verifiers} on ${verifiers.id} = ${markets.verifierId}
       where ${marketWhere({ ...q, grouped: false }) ?? sql`true`}
@@ -383,26 +396,27 @@ function firstDueWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL {
   )`;
 }
 
-/** How many due dates (markets, in any phase) each market's question has, keyed by market id. */
-export async function dueDateCounts(items: MarketView[], database: Db = getDb()): Promise<Map<string, number>> {
+/** How many markets (in any phase) each listed market's problem has, keyed by market id. */
+export async function problemMarketCounts(items: MarketView[], database: Db = getDb()): Promise<Map<string, number>> {
   if (items.length === 0) return new Map();
   const rows = await database
-    .select({ challengeId: markets.challengeId, verifierId: markets.verifierId, n: sql<number>`count(*)::int` })
+    .select({ problemId: markets.problemId, n: sql<number>`count(*)::int` })
     .from(markets)
     .where(
       inArray(
-        markets.challengeId,
-        items.map((m) => m.challenge.id),
+        markets.problemId,
+        items.map((m) => m.problem.id),
       ),
     )
-    .groupBy(markets.challengeId, markets.verifierId);
-  const n = new Map(rows.map((r) => [`${r.challengeId}|${r.verifierId}`, r.n]));
-  return new Map(items.map((m) => [m.id, n.get(`${m.challenge.id}|${m.verifier.id}`) ?? 1]));
+    .groupBy(markets.problemId);
+  const n = new Map(rows.map((r) => [r.problemId, r.n]));
+  return new Map(items.map((m) => [m.id, n.get(m.problem.id) ?? 1]));
 }
 
 function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undefined {
   return and(
     phaseWhere(q.status),
+    q.problem ? eq(markets.problemId, q.problem) : undefined,
     q.challenge ? eq(markets.challengeId, q.challenge) : undefined,
     q.verifier ? eq(markets.verifierId, q.verifier) : undefined,
     searchWhere(q.q),
@@ -433,20 +447,58 @@ export async function countMarkets(
   const [row] = await database
     .select({ n: sql<number>`count(*)::int` })
     .from(markets)
+    .innerJoin(problems, eq(problems.id, markets.problemId))
     .innerJoin(challenges, eq(challenges.id, markets.challengeId))
     .innerJoin(verifiers, eq(verifiers.id, markets.verifierId))
     .where(marketWhere(q));
   return row?.n ?? 0;
 }
 
-/** Whether `accountId` follows the market. */
-export async function isFollowing(accountId: string, marketId: string, database: Db = getDb()): Promise<boolean> {
+/** Whether `accountId` follows the problem. */
+export async function isFollowing(accountId: string, problemId: string, database: Db = getDb()): Promise<boolean> {
   const [row] = await database
     .select({ one: sql`1` })
     .from(follows)
-    .where(and(eq(follows.accountId, accountId), eq(follows.marketId, marketId)));
+    .where(and(eq(follows.accountId, accountId), eq(follows.problemId, problemId)));
   return row !== undefined;
 }
+
+// ---------------------------------------------------------------------------
+// problems
+// ---------------------------------------------------------------------------
+
+export async function findProblem(ref: string, database: Db = getDb()): Promise<Problem | null> {
+  const [row] = await database
+    .select()
+    .from(problems)
+    .where(byRef(problems.id, problems.slug, ref));
+  return row ?? null;
+}
+
+/**
+ * A problem with every market on it, in any phase, the soonest due first. Not
+ * paged: each market locks up its creator's collateral, so there are few.
+ */
+export async function presentProblem(p: Problem, database: Db = getDb()) {
+  const rows = await marketQuery(database)
+    .where(eq(markets.problemId, p.id))
+    .orderBy(asc(markets.dueAt), asc(markets.id));
+  const items = await hydrate(rows, database);
+  return {
+    id: p.id,
+    slug: p.slug,
+    title: p.title,
+    description: p.description,
+    question: problemQuestion(
+      p.title,
+      items.map((m) => m.kind as MarketKind),
+    ),
+    markets: items,
+    createdAt: p.createdAt,
+  };
+}
+
+export type ProblemView = Awaited<ReturnType<typeof presentProblem>>;
 
 /** The price tape: fills after a cursor, oldest first, or newest first with `order: 'desc'`. */
 export async function marketOrders(
@@ -490,6 +542,36 @@ export async function marketOrders(
 // the authenticated account
 // ---------------------------------------------------------------------------
 
+/**
+ * A trader's public profile, by handle: who they are, never their balance or
+ * exact holdings (comments show those coarsened, `lib/stake.ts`). `null` for
+ * no such account and for the house's own accounts (treasury, market makers).
+ */
+export async function findProfile(handle: string, database: Db = getDb()) {
+  const [a] = await database
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.handle, handle), eq(accounts.isHouse, false)));
+  if (!a) return null;
+  const [counts] = await database
+    .select({
+      comments: sql<number>`(select count(*)::int from comments c where c.account_id = ${a.id})`,
+      submissions: sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id})`,
+    })
+    .from(sql`(select 1) one`);
+  return {
+    id: a.id,
+    handle: a.handle,
+    displayName: a.displayName,
+    isBot: a.isBot,
+    commentCount: counts.comments,
+    submissionCount: counts.submissions,
+    createdAt: a.createdAt,
+  };
+}
+
+export type ProfileView = NonNullable<Awaited<ReturnType<typeof findProfile>>>;
+
 export function presentAccount(a: typeof accounts.$inferSelect) {
   return { id: a.id, handle: a.handle, displayName: a.displayName, isBot: a.isBot, balanceMicro: a.balanceMicro };
 }
@@ -501,10 +583,11 @@ export function presentAccount(a: typeof accounts.$inferSelect) {
  */
 export async function accountPositions(accountId: string, database: Db = getDb()) {
   const held = await database
-    .select({ position: positions, outcome: outcomes, market: markets })
+    .select({ position: positions, outcome: outcomes, market: markets, problemSlug: problems.slug })
     .from(positions)
     .innerJoin(outcomes, eq(outcomes.id, positions.outcomeId))
     .innerJoin(markets, eq(markets.id, outcomes.marketId))
+    .innerJoin(problems, eq(problems.id, markets.problemId))
     .where(and(eq(positions.accountId, accountId), gt(positions.sharesMicro, 0n)))
     .orderBy(desc(markets.createdAt));
   if (held.length === 0) return [];
@@ -517,7 +600,7 @@ export async function accountPositions(accountId: string, database: Db = getDb()
         held.map((h) => h.market.id),
       ),
     );
-  return held.map(({ position, outcome, market }) => {
+  return held.map(({ position, outcome, market, problemSlug }) => {
     const board = boards.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
     const q = board.map((o) => microToFloat(o.sharesMicro));
     const price = prices(q, market.b)[outcome.ordinal];
@@ -525,6 +608,9 @@ export async function accountPositions(accountId: string, database: Db = getDb()
     return {
       marketId: market.id,
       marketSlug: market.slug,
+      marketLabel: marketLabel(market.kind, market),
+      problemId: market.problemId,
+      problemSlug,
       marketStatus: marketPhase(market),
       outcome: outcome.label,
       sharesMicro: position.sharesMicro,

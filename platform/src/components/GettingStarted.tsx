@@ -356,7 +356,7 @@ function ListSketch({ example }: { example: Example }) {
         {blank}
         <li className="flex items-center gap-3 py-2">
           <span className="min-w-0 flex-1 leading-[1.35]">
-            <span className="line-clamp-2 font-serif text-sm">{market.challenge.title}</span>
+            <span className="line-clamp-2 font-serif text-sm">{market.problem.title}</span>
             <span className="block truncate font-sans text-xs text-muted">
               <DueIn at={market.dueAt} />
             </span>
@@ -426,7 +426,7 @@ function PositionSketch({ example }: { example: Example }) {
   const gainPct = Math.round((Number(gain < 0n ? -gain : gain) / Number(EXAMPLE_STAKE)) * 100);
   return (
     <div className="w-[22rem] max-w-full border border-frame bg-card px-3 pt-2 pb-6 shadow-lg">
-      <span className="line-clamp-1 font-serif text-sm">{market.challenge.title}</span>
+      <span className="line-clamp-1 font-serif text-sm">{market.problem.title}</span>
       <Table className="text-[13px]">
         <thead>
           <tr>

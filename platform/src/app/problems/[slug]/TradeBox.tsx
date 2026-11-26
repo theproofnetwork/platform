@@ -6,8 +6,8 @@ import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
 import type { MarketJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
-import { Button, Fine, KeyValue, Note, Panel, SegmentedControl } from '@/components/ui';
-import { payoutReturn, pct, qed, UNIT } from '@/lib/format';
+import { Button, Fine, KeyValue, Note, Panel, SegmentedControl, Select } from '@/components/ui';
+import { day, payoutReturn, pct, qed, UNIT } from '@/lib/format';
 import { formatMicro, MICRO_PER_UNIT, parseUnits } from '@/lib/money';
 
 /** The stake the box opens with, unless the balance is smaller (`defaultStake`). */
@@ -21,19 +21,104 @@ function defaultStake(cashMicro: bigint | null): string {
 }
 
 /**
+ * The trade box of a problem: pick one of its markets, then trade it. With a
+ * single market there is nothing to pick, and the box names it instead.
+ */
+export function TradeBox({
+  markets,
+  market,
+  onSelect,
+  ...rest
+}: {
+  /** Every market on the problem, the soonest due first. */
+  markets: MarketJson[];
+  /** The one picked. */
+  market: MarketJson;
+  onSelect: (marketId: string) => void;
+  /** The viewer's balance; `null` when signed out. */
+  cashMicro: bigint | null;
+  signedIn: boolean;
+  onFilled: () => void;
+}) {
+  return (
+    <Panel aria-label="Trade">
+      {markets.length > 1 ? (
+        <div className="mb-3">
+          <Select
+            aria-label="Market"
+            value={market.id}
+            onValueChange={onSelect}
+            options={markets.map((m) => ({
+              value: m.id,
+              label: <MarketOption market={m} />,
+            }))}
+          />
+        </div>
+      ) : (
+        <div className="mb-3 text-center font-sans text-sm text-muted">{market.question}</div>
+      )}
+      {market.status === 'open' ? (
+        // Keyed by market: a new pick starts with a fresh stake and quote.
+        <StakeForm key={market.id} market={market} {...rest} />
+      ) : (
+        <Verdict market={market} />
+      )}
+    </Panel>
+  );
+}
+
+/** A market in the picker: its label, then its YES price or how it ended. */
+function MarketOption({ market }: { market: MarketJson }) {
+  const yes = market.outcomes.find((o) => o.label === 'yes') ?? market.outcomes[0];
+  const status =
+    market.status === 'resolved' && market.resolvedOutcome ? (
+      <span className={OUTCOME[market.resolvedOutcome].text}>{market.resolvedOutcome.toUpperCase()} ✓</span>
+    ) : market.status === 'closed' ? (
+      <span className="text-muted">closed</span>
+    ) : (
+      <span>
+        {pct(yes.price)} <span className="text-xs text-muted">YES</span>
+      </span>
+    );
+  return (
+    <span className="flex items-baseline justify-between gap-3">
+      <span>{market.label}</span>
+      <span className="font-mono text-[13px]">{status}</span>
+    </span>
+  );
+}
+
+/** Where a market that no longer trades stands. */
+function Verdict({ market }: { market: MarketJson }) {
+  if (market.status === 'resolved') {
+    return (
+      <div>
+        <b className={market.resolvedOutcome ? OUTCOME[market.resolvedOutcome].text : ''}>
+          {market.resolvedOutcome?.toUpperCase()}
+        </b>
+        {market.resolvedAt && <span className="text-muted"> on {day(market.resolvedAt)}</span>}
+        {market.solution ? <>, proved by @{market.solution.handle}.</> : ', no passing submission by the due date.'}
+      </div>
+    );
+  }
+  return (
+    <div className="text-muted">Past its due date: trading has stopped, submissions are still being verified.</div>
+  );
+}
+
+/**
  * Ported from acceptodds. Buy YES or NO by stake: the viewer names what to
  * spend, never a share count, and sees what it pays if that outcome wins. It
  * only buys; selling is from the viewer's position. What it shows is what the
  * engine charges: the order is sent with the quote it showed as `maxCostMicro`.
  */
-export function TradeBox({
+function StakeForm({
   market,
   cashMicro,
   signedIn,
   onFilled,
 }: {
   market: MarketJson;
-  /** The viewer's balance; `null` when signed out. */
   cashMicro: bigint | null;
   signedIn: boolean;
   onFilled: () => void;
@@ -57,7 +142,7 @@ export function TradeBox({
   const payoutRet = current && cost !== null ? payoutReturn(BigInt(current.sharesMicro), cost) : null;
 
   return (
-    <Panel aria-label="Trade">
+    <>
       <SegmentedControl
         aria-label="Outcome"
         className="mb-2"
@@ -80,7 +165,7 @@ export function TradeBox({
             placeholder="0"
             aria-label={`stake in ${UNIT}`}
             style={{ width: `${Math.max(stake.length, 1) + 1}ch` }}
-            className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-center font-mono text-4xl text-accent outline-none placeholder:text-faint hover:border-solid hover:border-accent focus:border-solid focus:border-accent"
+            className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-center font-mono text-4xl text-ink outline-none placeholder:text-faint hover:border-solid hover:border-ink focus:border-solid focus:border-ink"
           />
           <span className="font-mono">{UNIT}</span>
         </label>
@@ -126,11 +211,11 @@ export function TradeBox({
           disabled={!current || busy || short}
           onClick={() => current && signed !== null && send(outcome.label, signed.toString(), current.costMicro)}
         >
-          {busy ? '…' : `Stake ${cost !== null ? qed(cost) : ''} ${UNIT} on ${label}`}
+          {busy ? '…' : `Stake ${cost !== null ? qed(cost) : ''} ${UNIT} on ${label} @ ${market.label}`}
         </Button>
       )}
       {cost !== null && signedIn && <Fine as="div">Refused if the price moves against you before it fills.</Fine>}
       {note && <Note ok={note.ok}>{note.text}</Note>}
-    </Panel>
+    </>
   );
 }

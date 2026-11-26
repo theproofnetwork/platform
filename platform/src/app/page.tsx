@@ -19,6 +19,7 @@ import {
   SectionHeading,
 } from '@/components/ui';
 import { day } from '@/lib/format';
+import { problemPath } from '@/lib/links';
 import { formatMicro } from '@/lib/money';
 import { parseSearch } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
@@ -27,7 +28,7 @@ import { startingBalanceMicro } from '@/server/accounts';
 import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { countMarkets, dueDateCounts, listMarkets, type MarketListFilter, type MarketView } from '@/server/views';
+import { countMarkets, listMarkets, problemMarketCounts, type MarketListFilter, type MarketView } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
@@ -79,7 +80,7 @@ export default async function Home({
   const [held, followed, all] = await Promise.all([
     pins ? section({ status, heldBy: me }, one(sp.hcursor), SECTION_PAGE) : null,
     pins ? section({ status, followedBy: me, exceptHeldBy: me }, one(sp.fcursor), SECTION_PAGE) : null,
-    // One row per question: its next deadline, with how many due dates it has.
+    // One row per problem: its next deadline, with how many markets it has.
     section(
       {
         status: statusFilter,
@@ -92,7 +93,7 @@ export default async function Home({
       PAGE,
     ),
   ]);
-  const dueDates = await dueDateCounts(all.items);
+  const marketCounts = await problemMarketCounts(all.items);
   // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
   // then onboarding an AI agent, until they have one.
   const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
@@ -230,7 +231,7 @@ export default async function Home({
           ) : (
             <div className="h-3.5" />
           )}
-          <MarketList items={all.items} dueDates={dueDates} />
+          <MarketList items={all.items} marketCounts={marketCounts} />
           <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', pinnedCount > 0 ? '#all' : '')} />
         </section>
       )}
@@ -284,30 +285,38 @@ function More({ paged, next, href }: { paged: boolean; next: string | null; href
   );
 }
 
-function MarketList({ items, dueDates }: { items: MarketView[]; dueDates?: Map<string, number> }) {
+function MarketList({ items, marketCounts }: { items: MarketView[]; marketCounts?: Map<string, number> }) {
   return (
     <RuledList className="border-t-0">
       {items.map((m) => (
-        <MarketRow key={m.id} m={m} dueDates={dueDates?.get(m.id) ?? 1} />
+        <MarketRow key={m.id} m={m} siblings={marketCounts?.get(m.id) ?? 1} />
       ))}
     </RuledList>
   );
 }
 
-/** A market; `dueDates` above 1 says its question has that many, all listed on its page. */
-function MarketRow({ m, dueDates }: { m: MarketView; dueDates: number }) {
+/**
+ * A market, under its problem's title, linking to the problem's page with it
+ * picked. `siblings` above 1 says its problem has that many markets, and the
+ * row names which one it shows.
+ */
+function MarketRow({ m, siblings }: { m: MarketView; siblings: number }) {
   const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
   const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
   return (
     <li className="flex items-center justify-between gap-4 py-3">
       <div className="min-w-0 flex-1">
-        <Link href={`/markets/${m.slug}`} className="block truncate hover:underline">
-          {m.challenge.title}
+        <Link href={problemPath(m.problem.slug, m.slug)} className="block truncate hover:underline">
+          {m.problem.title}
         </Link>
         <div className="font-sans text-xs text-muted">
+          {siblings > 1 && (
+            <span className="text-ink">
+              {m.label} of {siblings} markets ·{' '}
+            </span>
+          )}
           {m.verifier.name} · collateral {formatMicro(m.collateralMicro, 0)} credits · volume{' '}
           {formatMicro(m.volumeMicro, 0)} credits
-          {dueDates > 1 && <span className="text-ink"> · {dueDates} due dates</span>}
           <span className="sm:hidden"> · {statusText(m)}</span>
         </div>
       </div>
