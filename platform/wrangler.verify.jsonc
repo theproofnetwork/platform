@@ -21,7 +21,7 @@
     "WORKER_URL": "https://proofexchange-verify-dev.proofmarket.workers.dev",
     "ENVIRONMENT": "dev",
     // executor/bundle.sh, then scripts/publish-node-bundle.ts.
-    "NODE_BUNDLE": "nodes/8794b86cfc1fa76cbbf50f1397bd6b1274475a83ce74c0673afcbcfe3dde93f0.tgz@8794b86cfc1fa76cbbf50f1397bd6b1274475a83ce74c0673afcbcfe3dde93f0",
+    "NODE_BUNDLE": "nodes/a0959d29ec75e1bfb9589f9836b17ac537b51ee06af7e4bf0ddc5d725918c3cb.tgz@a0959d29ec75e1bfb9589f9836b17ac537b51ee06af7e4bf0ddc5d725918c3cb",
     "AWS_REGION": "eu-north-1",
     "AWS_SUBNET_ID": "subnet-053b92bd7b66f1932",
     "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",
