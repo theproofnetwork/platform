@@ -63,8 +63,10 @@ module "environment" {
   keep_forever               = false
   agent_token_id             = "c3f5fde3-08a4-4a63-84d9-d3c85fe7b065"
   web_host = {
-    name         = "proofexchange-web-dev.proofmarket.workers.dev"
-    members_only = true
+    # The Worker's own custom domain (platform/cloudflare.config.ts). Not behind Access:
+    # a shared password in the Worker keeps it private (SITE_PASSWORD, server/site-gate.ts).
+    name         = "qedmarket.com"
+    members_only = false
   }
   verify_route = {
     host           = "proofexchange-verify-dev.proofmarket.workers.dev"
