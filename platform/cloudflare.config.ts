@@ -9,7 +9,8 @@ export default defineConfig({
     entrypoint: './src/worker.ts',
     observability: { enabled: true },
     // Deploying needs a token that may edit Workers routes and DNS of qedmarket.com.
-    domains: ['qedmarket.com'],
+    // www only redirects to the apex (src/worker.ts).
+    domains: ['qedmarket.com', 'www.qedmarket.com'],
     compatibilityDate: '2026-11-23',
     assets: {
       htmlHandling: 'none',

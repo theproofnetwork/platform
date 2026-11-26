@@ -41,6 +41,11 @@ type Fetch = (req: Request, env: unknown, ctx: unknown) => Promise<Response>;
 const worker = {
   ...handler,
   async fetch(req: Request, bindings: unknown, ctx: unknown): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.hostname === 'www.qedmarket.com') {
+      url.hostname = 'qedmarket.com';
+      return Response.redirect(url.toString(), 301);
+    }
     const gate = await siteGate(req, (bindings as { SITE_PASSWORD?: string }).SITE_PASSWORD);
     if ('refuse' in gate) return gate.refuse;
     connectDatabase();
