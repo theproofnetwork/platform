@@ -663,6 +663,20 @@ export const CommentReplies = z
   })
   .meta({ id: 'CommentReplies' });
 
+export const CommentThread = z
+  .object({
+    problemId: Id.meta({ description: 'The problem it is on.' }),
+    ancestors: z.array(Comment).meta({
+      description: 'The comments it answers, from the top-level comment down to its parent; empty for a top-level one.',
+    }),
+    comment: Comment,
+    replies: z.array(Comment).meta({
+      description:
+        'A preview of the replies under it, as `GET /comments/{id}/replies` gives (2 levels). Flat: build the tree from `parentId`.',
+    }),
+  })
+  .meta({ id: 'CommentThread' });
+
 export const CommentRequest = z
   .object({
     body: z

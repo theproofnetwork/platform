@@ -3,11 +3,12 @@ import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson } from '@/components/market-types';
 import { COMMENT_PAGE } from '@/lib/comment-limits';
+import { UUID } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
-import { listCommentFeed, listComments } from '@/server/comments';
+import { commentThread, listCommentFeed, listComments } from '@/server/comments';
 import {
   accountPositions,
   findChallenge,
@@ -18,7 +19,7 @@ import {
   marketOrders,
   presentProblem,
 } from '@/server/views';
-import type { CommentListJson } from './Comments';
+import type { CommentListJson, CommentThreadJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
 
 export const dynamic = 'force-dynamic';
@@ -41,13 +42,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * box that picks the market, and the problem's discussion. The first render
  * reads what the public API would return (in its wire form); from then on
  * `ProblemLive` polls `/api/v1` itself. `?market=<slug>` picks the market the
- * trade box opens on.
+ * trade box opens on, and `?comment=<id>` a comment to show highlighted with
+ * its thread (where `/comments/<id>` sends a person; issue #37).
  */
 export default async function ProblemPage({ params, searchParams }: Props) {
   const found = await findProblem(decodeURIComponent((await params).slug));
   if (!found) notFound();
   const problem = await presentProblem(found);
-  const wanted = (await searchParams).market;
+  const query = await searchParams;
+  const wanted = query.market;
 
   const fills: Record<string, FillJson[]> = {};
   for (const m of problem.markets) fills[m.id] = toWire(await allOrders(m.id)) as FillJson[];
@@ -58,6 +61,10 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
   const following = account ? await isFollowing(account.id, problem.id) : false;
   const comments = await listComments(problem.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
+  // A linked comment, if it is on this problem: anything else is ignored.
+  const linkedId = typeof query.comment === 'string' ? query.comment.toLowerCase() : null;
+  const thread = linkedId && UUID.test(linkedId) ? await commentThread(linkedId, account?.id ?? null) : null;
+  const linked = thread && thread.problemId === problem.id ? thread : null;
 
   // The Lean statement of each challenge the markets are on: usually one.
   const statements: Record<string, StatementJson> = {};
@@ -82,6 +89,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
     statements,
     selected: typeof wanted === 'string' ? wanted : null,
     comments: toWire(comments) as CommentListJson,
+    linked: linked && (toWire(linked) as CommentThreadJson),
     links: {
       outgoing: toWire(outgoing.items) as MarketJson[],
       incoming: toWire(incoming.items) as MarketJson[],

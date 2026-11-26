@@ -11,6 +11,14 @@ import { problemPath, profilePath } from './links';
 export { problemPath };
 export const marketPath = (problemSlug: string, marketSlug: string) => problemPath(problemSlug, marketSlug);
 export const commentPath = (id: string) => `/comments/${id}`;
+/** A comment's anchor on its problem's page (issue #37). */
+export const commentAnchor = (id: string) => `comment-${id}`;
+/**
+ * Where a comment's page (`/comments/<id>`, its canonical URL) sends a person:
+ * its problem's page with the comment's thread loaded and the comment highlighted.
+ */
+export const commentOnProblemPath = (problemSlug: string, id: string) =>
+  `${problemPath(problemSlug)}?comment=${id}#${commentAnchor(id)}`;
 export const tradePath = (id: string) => `/trades/${id}`;
 export const userPath = profilePath;
 

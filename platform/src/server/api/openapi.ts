@@ -450,6 +450,19 @@ export function buildRegistry(): OpenAPIRegistry {
 
   r.registerPath(
     op({
+      method: 'get',
+      path: '/comments/{id}/thread',
+      tags: ['comments'],
+      summary: 'A comment’s thread',
+      description:
+        'The comment with every comment it answers, up to the top-level one, and a preview of its replies: what its page opens on the problem’s discussion, wherever in the discussion it is.',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: S.CommentThread, description: 'The thread.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
       method: 'put',
       path: '/comments/{id}/reaction',
       tags: ['comments'],
