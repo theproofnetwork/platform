@@ -4,6 +4,8 @@
  * `server/api/schemas.ts` are the source; these mirror their wire form.
  */
 
+import type { MarketKind } from '@/lib/market-kinds';
+
 export type OutcomeLabel = 'yes' | 'no';
 
 export interface MarketJson {
@@ -11,6 +13,12 @@ export interface MarketJson {
   slug: string;
   /** Its page, absolute. */
   url: string;
+  kind: MarketKind;
+  problem: { id: string; slug: string; title: string; url: string };
+  /** The shorthand among its problem's markets: "by 31 Jan 2027". */
+  label: string;
+  /** The market as a question on its own. */
+  question: string;
   /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
   status: 'open' | 'closed' | 'resolved';
   /** `description` is left out of summaries (`view=summary`). */
@@ -29,15 +37,27 @@ export interface MarketJson {
   createdAt: string;
 }
 
-/** A comment with the market it is on: `S.CommentEntry` (`GET /comments`, `GET /comments/{id}`). */
+/** A comment with the problem it is on: `S.CommentEntry` (`GET /comments`, `GET /comments/{id}`). */
 export interface CommentEntryJson {
   id: string;
   url: string;
   parentId: string | null;
   body: string;
   createdAt: string;
-  market: { id: string; slug: string; title: string; url: string };
+  problem: { id: string; slug: string; title: string; url: string };
   author: { handle: string; displayName: string; isBot: boolean; url: string };
+}
+
+/** The wire form of `S.Problem`: a problem and every market on it, the soonest due first. */
+export interface ProblemJson {
+  id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  /** What its markets ask together: "Twin primes solved by …?". */
+  question: string;
+  markets: MarketJson[];
+  createdAt: string;
 }
 
 export interface QuoteJson {
@@ -62,6 +82,9 @@ export interface FillJson {
 export interface PositionJson {
   marketId: string;
   marketSlug: string;
+  marketLabel: string;
+  problemId: string;
+  problemSlug: string;
   marketStatus: MarketJson['status'];
   outcome: OutcomeLabel;
   sharesMicro: string;

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
+import { scoped } from '@/server/runtime';
 import * as schema from './schema';
 
 /**
@@ -40,32 +41,14 @@ export function createDb(pool: Pool) {
 
 export type Database = ReturnType<typeof createDb>;
 
-declare global {
-  var __proofexchangePool: Pool | undefined;
-}
-
 /**
- * One pool per process, created on first use.
- *
- * Lazy on purpose: `next build` imports every route module, and a build must
- * not need a database. It is cached on `globalThis` outside production because
- * `next dev` re-evaluates modules on every edit and would otherwise exhaust
- * Postgres's connection slots within a minute.
+ * The pool: one per process in Node, one per request on Workers (Hyperdrive
+ * pools the real connections). Lazy on purpose: the build imports every route
+ * module and must not need a database.
  */
-export function getPool(): Pool {
-  const existing = globalThis.__proofexchangePool;
-  if (existing) return existing;
-  const created = createPool();
-  globalThis.__proofexchangePool = created;
-  return created;
-}
+export const getPool = scoped(() => createPool());
 
-let cachedDb: Database | undefined;
-
-export function getDb(): Database {
-  cachedDb ??= createDb(getPool());
-  return cachedDb;
-}
+export const getDb = scoped((): Database => createDb(getPool()));
 
 /** Used by `/healthz`: a 200 that never touched Postgres is not a health check. */
 export async function checkDatabase(): Promise<void> {

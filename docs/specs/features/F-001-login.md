@@ -52,7 +52,7 @@ Institutional mail scanners open every link in a mail before the person does. So
 
 - Codes and links work for an hour. A code allows three wrong guesses, then the person needs a new one. Each new mail replaces the previous code.
 - Mails per address are limited, whoever asks: 5 sign-ups, 5 sign-in links and 10 auth mails in total (confirmations, resets, "you already have an account") per day. Over the limit, sign-up and sign-in links say so. Resets and confirmations silently send nothing, so the answer never reveals which addresses have accounts.
-- A sign-up never confirmed is deleted after 7 days (`npm run users:prune`, weekly from cron).
+- A sign-up never confirmed is deleted after 7 days
 - A sign-in lasts 30 days and is extended while it's used.
 
 ### Agents
@@ -61,7 +61,7 @@ Platform rule: everything a user can do can be done by an agent. Agents can't re
 
 - A logged-in person can create, name, list and revoke API tokens.
 - The token value is shown once, when it's created. The platform stores only a hash of it.
-- **Agent codes:** an agent can get a token for its person without the person handling one. The agent asks for a 6-digit code to be mailed to the person's address (`POST /agent/code`). The person gives it the code, and the agent trades the address and code for a `read` + `trade` token named `ai-agent` (`POST /agent/token`). For an address with no account, this also confirms the address and creates the account.
+- **Agent codes:** an agent can get a token for its person without the person handling one. The agent asks for a one-time code to be mailed to the person's address (`POST /agent/code`). The person gives it the code, and the agent trades the code alone for a `read` + `trade` token named `ai-agent` (`POST /agent/token`). For an address with no account, this also confirms the address and creates the account, and the agent gets a one-time link that signs the person in on the website too.
 - A signed-in person can also get a code from their account page, with no mail, to paste to their agent.
 - A request with a valid token can do everything the person can do in the browser. One can limit the amount of money an API key is able to trade with.
 - An agent is part of the human's account. The user can see the profit of the trades that went through the API keys.
@@ -87,7 +87,7 @@ Platform rule: everything a user can do can be done by an agent. Agents can't re
 - **F-001-AC17:** No public suffix (such as `ac.uk`) ever admits an address, even if it is on the list.
 - **F-001-AC18:** A password can be set only after the address is confirmed, and is at least 12 characters. No one can attach a password to an address they haven't proven.
 - **F-001-AC19:** "Forgot your password?" mails a link that sets a new password, signs in, and ends the account's other sessions.
-- **F-001-AC20:** A mailed agent code (`POST /agent/code`) trades once for a `read` + `trade` token. It works for 30 minutes, is gone after five wrong tries, and for an address with no account it creates a confirmed one.
+- **F-001-AC20:** A mailed agent code (`POST /agent/code`) trades once, on its own, for a `read` + `trade` token and a one-time link that signs the person in on the website. It works for 30 minutes, tries are limited per client, and for an address with no account it creates a confirmed one.
 - **F-001-AC21:** A signed-in person can get an agent code without a mail, by session only, never with a token.
 - **F-001-AC22:** Mails to one address are limited per day, whoever asks for them.
 - **F-001-AC23:** A sign-up never confirmed is deleted after 7 days. Confirmed accounts are never deleted this way.

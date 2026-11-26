@@ -1,0 +1,124 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Everything proofexchange needs to run verification machines: a network of their own and
+  a user that can only start and stop them. Create it in eu-north-1, then runner-budget.yaml.
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.77.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: false
+      Tags: [{ Key: Name, Value: proofexchange-nodes }]
+
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Gateway }
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.77.0.0/25
+      # A public address instead of a NAT gateway, which would cost more than the machines.
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: proofexchange-nodes }]
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: { RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Gateway }
+
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable }
+
+  NodeSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: proofexchange nodes - nothing in, HTTPS out
+      VpcId: !Ref Vpc
+      SecurityGroupIngress: []
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+
+  NodeScaler:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: proofexchange-node-scaler
+      ManagedPolicyArns: [!Ref ScalerPolicy]
+
+  ScalerPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Start and stop proofexchange verification machines, nothing else
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: Look
+            Effect: Allow
+            Action: [ec2:DescribeInstances, ec2:DescribeInstanceStatus, ec2:DescribeImages]
+            Resource: '*'
+            Condition: { StringEquals: { 'aws:RequestedRegion': !Ref AWS::Region } }
+          - Sid: StartOnlyOurMachines
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+            Condition:
+              StringEquals:
+                ec2:InstanceType: [m7i.2xlarge, m7i.xlarge, m7i-flex.large]
+                ec2:MetadataHttpTokens: required
+                aws:RequestTag/proofexchange-pool: [dev, prod]
+          - Sid: SmallDisksOnly
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*
+            Condition:
+              StringEquals: { 'ec2:VolumeType': gp3 }
+              NumericLessThanEquals: { 'ec2:VolumeSize': '150' }
+          - Sid: InOurNetworkOnly
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource:
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${Subnet}
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${NodeSecurityGroup.GroupId}
+          - Sid: InterfacesInOurNetwork
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
+            Condition:
+              ArnEquals:
+                ec2:Subnet: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${Subnet}
+          # EC2 reports Canonical's images under the owner alias "amazon".
+          - Sid: AmazonsOrOurOwnImages
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}::image/*
+            Condition:
+              StringEquals: { 'ec2:Owner': [amazon, !Ref AWS::AccountId] }
+          - Sid: TagOnlyWhileStarting
+            Effect: Allow
+            Action: ec2:CreateTags
+            Resource:
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+              - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*
+            Condition: { StringEquals: { 'ec2:CreateAction': RunInstances } }
+          - Sid: StopOnlyOurMachines
+            Effect: Allow
+            Action: ec2:TerminateInstances
+            Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+            Condition: { StringEquals: { 'aws:ResourceTag/proofexchange-pool': [dev, prod] } }
+
+Outputs:
+  Region: { Value: !Ref AWS::Region }
+  SubnetId: { Value: !Ref Subnet }
+  SecurityGroupId: { Value: !GetAtt NodeSecurityGroup.GroupId }
+  ScalerUser: { Value: !Ref NodeScaler }

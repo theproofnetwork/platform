@@ -5,6 +5,7 @@ import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { GitRef, Snapshot } from '@/lib/locators';
+import { SnapshotError, type SnapshotErrorCode } from './errors';
 
 /**
  * Taking a snapshot: a repository at a commit, copied into a git bundle without
@@ -43,23 +44,7 @@ export const LIMITS = {
 };
 export type Limits = typeof LIMITS;
 
-export type SnapshotErrorCode =
-  | 'repository_unreachable'
-  | 'commit_not_found'
-  | 'submodules_not_supported'
-  | 'repository_too_large'
-  | 'snapshot_failed';
-
-/** A repository that can't be snapshotted, with a message for the user. */
-export class SnapshotError extends Error {
-  override readonly name = 'SnapshotError';
-  constructor(
-    readonly code: SnapshotErrorCode | 'snapshots_unavailable' | 'snapshots_busy',
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { SnapshotError, type SnapshotErrorCode };
 
 export interface TakenSnapshot {
   snapshot: Snapshot;

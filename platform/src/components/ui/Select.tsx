@@ -1,81 +1,77 @@
 'use client';
 
-import { useState } from 'react';
+import { Select as S } from 'radix-ui';
 import { cn } from './cn';
 
-/**
- * Whether a `<select>`'s change should submit its form now or wait for Enter:
- * the decision behind `submitOnChange`, apart from the DOM so it can be tested.
- *
- * A change that happens while a key is being handled (in its default action,
- * before the next task) was made in the closed select, by the arrow keys or by
- * typing: Chrome on Windows and Linux changes the value on every arrow key, and
- * submitting each would reload the page under the person still choosing (WCAG
- * 3.2.2). It waits for Enter. Any other change was made in the opened list of
- * choices (with the pointer, or with the keys after Space, Alt+Down or, on macOS,
- * an arrow key opened it; the page sees no keys then) or by the pointer: a
- * choice, which submits.
- */
-export function choiceTracker(nextTask: (run: () => void) => void = (run) => setTimeout(run, 0)) {
-  let inKey = false;
-  let pending = false;
-  return {
-    /** A key went down on the select; `true` when it is the Enter that confirms a waiting choice. */
-    keydown(key: string): boolean {
-      if (key === 'Enter' && pending) {
-        pending = false;
-        return true;
-      }
-      inKey = true;
-      nextTask(() => {
-        inKey = false;
-      });
-      return false;
-    },
-    /** The value changed; `true` when that submits now. */
-    change(): boolean {
-      pending = inKey;
-      return !inKey;
-    },
-  };
+export interface SelectOption<T extends string> {
+  value: T;
+  /** What the list shows for it. */
+  label: React.ReactNode;
+  /** What the closed control shows when it is chosen; `label` by default. */
+  selectedLabel?: React.ReactNode;
+  disabled?: boolean;
 }
 
 /**
- * A short list of choices, such as a sort order: a native `<select>` in the
- * kit's look. Native rather than Radix's Select, as `Dialog` is native: it
- * posts with a plain GET form, so it works without JavaScript, and phones show
- * their own picker.
- *
- * `submitOnChange` submits its form (its `form` attribute's, when it sits
- * outside) when a choice is made, and waits for Enter (or the form's own button)
- * after a change made with the keys in the closed select ({@link choiceTracker}).
+ * Pick one of a list (Radix `Select`: keyboard, typeahead and screen readers
+ * come with it), in the look of `Input`. For a few short options side by side
+ * use `SegmentedControl`; this is for a list that can grow.
  */
-export function Select({
+export function Select<T extends string>({
+  value,
+  onValueChange,
+  options,
   className,
-  submitOnChange = false,
-  onChange,
-  onKeyDown,
-  ...props
-}: React.ComponentProps<'select'> & { submitOnChange?: boolean }) {
-  const [tracker] = useState(() => choiceTracker());
+  'aria-label': ariaLabel,
+}: {
+  value: T;
+  onValueChange: (value: T) => void;
+  options: SelectOption<T>[];
+  className?: string;
+  'aria-label': string;
+}) {
+  const chosen = options.find((o) => o.value === value);
   return (
-    <select
-      className={cn(
-        'border border-rule-strong bg-white py-[3px] pr-1 pl-1.5 font-sans text-[13px] text-ink focus:border-ink focus:outline-none disabled:opacity-50',
-        className,
-      )}
-      onKeyDown={(e) => {
-        onKeyDown?.(e);
-        if (tracker.keydown(e.key) && submitOnChange) {
-          e.preventDefault();
-          e.currentTarget.form?.requestSubmit();
-        }
-      }}
-      onChange={(e) => {
-        onChange?.(e);
-        if (tracker.change() && submitOnChange) e.currentTarget.form?.requestSubmit();
-      }}
-      {...props}
-    />
+    <S.Root value={value} onValueChange={(v) => onValueChange(v as T)}>
+      <S.Trigger
+        aria-label={ariaLabel}
+        className={cn(
+          'flex w-full cursor-pointer items-center justify-between gap-2 border border-rule-strong bg-white px-2 py-[7px] text-left font-sans text-[15px] leading-[normal] text-ink',
+          'focus:border-ink focus:outline-none data-[state=open]:border-ink',
+          className,
+        )}
+      >
+        <span className="min-w-0 flex-1">{chosen ? (chosen.selectedLabel ?? chosen.label) : null}</span>
+        <S.Icon aria-hidden className="text-muted">
+          ▾
+        </S.Icon>
+      </S.Trigger>
+      <S.Portal>
+        <S.Content
+          position="popper"
+          sideOffset={4}
+          collisionPadding={16}
+          className="z-50 max-h-[min(360px,var(--radix-select-content-available-height))] w-[var(--radix-select-trigger-width)] overflow-hidden border border-frame bg-card font-sans text-sm shadow-sm"
+        >
+          <S.Viewport className="p-1">
+            {options.map((o) => (
+              <S.Item
+                key={o.value}
+                value={o.value}
+                disabled={o.disabled}
+                className={cn(
+                  'flex cursor-pointer items-center gap-2 px-2 py-1.5 outline-none select-none',
+                  'data-[highlighted]:bg-highlight data-[state=checked]:font-semibold data-[disabled]:cursor-default data-[disabled]:opacity-50',
+                )}
+              >
+                <S.ItemText asChild>
+                  <span className="min-w-0 flex-1">{o.label}</span>
+                </S.ItemText>
+              </S.Item>
+            ))}
+          </S.Viewport>
+        </S.Content>
+      </S.Portal>
+    </S.Root>
   );
 }

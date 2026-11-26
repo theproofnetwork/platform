@@ -1,21 +1,23 @@
 import { NextResponse } from 'next/server';
 import { checkDatabase } from '@/db';
+import { runningVersion } from '@/server/version';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Liveness AND readiness. It touches the database on purpose: a container that
- * is up with a dead connection pool is the failure you actually get, and a 200
- * that never reached Postgres would hide it from the uptime monitor.
+ * Liveness AND readiness, for the uptime monitor. It touches the database on
+ * purpose: a Worker that is up with Postgres unreachable is the failure you
+ * actually get, and a 200 that never reached Postgres would hide it. Also says
+ * what is running, so a check (or a person) can tell which deploy answered.
  */
 export async function GET() {
+  const { version, commit, startedAt } = runningVersion();
+  const running = { version, commit, startedAt: startedAt.toISOString() };
+  const headers = { 'Cache-Control': 'no-store' };
   try {
     await checkDatabase();
   } catch {
-    return NextResponse.json(
-      { status: 'error', database: 'unreachable' },
-      { status: 503, headers: { 'Cache-Control': 'no-store' } },
-    );
+    return NextResponse.json({ status: 'error', database: 'unreachable', ...running }, { status: 503, headers });
   }
-  return NextResponse.json({ status: 'ok' }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ status: 'ok', database: 'ok', ...running }, { headers });
 }

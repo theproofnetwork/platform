@@ -4,27 +4,34 @@ import {
   accounts,
   commentLinks,
   commentMentions,
+  commentReactions,
   comments,
   markets,
   outcomes,
   positions,
-  challenges,
+  problems,
 } from '@/db/schema';
 import { MAX_COMMENT_LENGTH, type CommentSort } from '@/lib/comment-limits';
 import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
 import { linkedPages } from '@/lib/market-links';
+import { marketLabel } from '@/lib/market-kinds';
+import { REACTIONS, REACTORS_SHOWN, type Reaction } from '@/lib/reactions';
 import { mentionedNames } from '@/lib/mentions';
-import { commentPath, marketPath, userPath } from '@/lib/paths';
+import { commentPath, problemPath, userPath } from '@/lib/paths';
 import { coarseStakeMicro } from '@/lib/stake';
 import { ApiError } from './api/errors';
-import { insertCommentLinks, lockLinkedMarkets } from './links';
+import { insertCommentLinks, linkedProblems } from './links';
 import { participate, takenPartAt } from './participants';
-import { siteOrigin, siteUrl } from './site';
+import { pageUrl, siteOrigin } from './site';
 
 /**
- * Market discussion, ported from acceptodds without its pseudonyms or its
+ * A problem's discussion, ported from acceptodds without its pseudonyms or its
  * backings. Every comment shows its author's **handle and display name**,
- * whether they are a bot, and their **current stake in that market**.
+ * whether they are a bot, and their **current stake in each of the problem's
+ * markets**, named by the market's label ("NO @ by 31 Jan 2027").
+ *
+ * Comments belong to the problem, not to a market: a market ends at its due
+ * date, the discussion of the problem goes on.
  *
  * The stake is read at display time from `positions`, so it moves as the
  * author trades. It is rounded down to two significant figures
@@ -75,6 +82,7 @@ export interface CommentView {
   replyCount: number;
   /** Handles `@`-mentioned in the body that belong to an account, in order of first mention. */
   mentions: string[];
+  reactions: ReactionView[];
   author: {
     handle: string;
     displayName: string;
@@ -83,14 +91,26 @@ export interface CommentView {
     url: string;
     /** True when the viewer wrote it. */
     isYou: boolean;
-    /** What the author holds in this market now, coarsened. */
-    stake: { outcome: 'yes' | 'no'; sharesMicro: bigint }[];
+    /** What the author holds in the problem's markets now, coarsened, the soonest due first. */
+    stake: { marketId: string; market: string; outcome: 'yes' | 'no'; sharesMicro: bigint }[];
   };
 }
 
-/** A top-level comment, or with `parentId` a reply to a comment on the same market. */
+/**
+ * One emoji's reactions to a comment: how many, whether the viewer is among
+ * them, and the first {@link REACTORS_SHOWN} reactors' handles, oldest first.
+ * Listed in the order of `REACTIONS`, only those with any.
+ */
+export interface ReactionView {
+  emoji: Reaction;
+  count: number;
+  mine: boolean;
+  handles: string[];
+}
+
+/** A top-level comment, or with `parentId` a reply to a comment on the same problem. */
 export async function postComment(
-  input: { marketId: string; accountId: string; body: string; parentId?: string | null },
+  input: { problemId: string; accountId: string; body: string; parentId?: string | null },
   database: Database = getDb(),
 ): Promise<{ id: string; createdAt: Date }> {
   const body = input.body.trim();
@@ -105,36 +125,36 @@ export async function postComment(
     const [parent] = await database
       .select({ id: comments.id })
       .from(comments)
-      .where(and(eq(comments.id, parentId), eq(comments.marketId, input.marketId)));
-    if (!parent) throw new ApiError(404, 'not_found', `no comment ${parentId} on this market`);
+      .where(and(eq(comments.id, parentId), eq(comments.problemId, input.problemId)));
+    if (!parent) throw new ApiError(404, 'not_found', `no comment ${parentId} on this problem`);
   }
   const mentioned = await resolveMentions(mentionedNames(body), database);
   return database.transaction(async (tx) => {
-    // Market rows before account rows, as the engine takes them (`engine.ts`, "Lock order"):
-    // this market's, then those the comment links to, and only then the author's and the
-    // mentioned accounts', through the inserts' foreign keys.
-    const [market] = await tx
-      .select({ challengeId: markets.challengeId })
-      .from(markets)
-      .where(eq(markets.id, input.marketId))
+    // The problem's row first, which the comment's time is written to below; then the author's
+    // and the mentioned accounts', through the inserts' foreign keys. A comment locks no market,
+    // so it can't deadlock with a trade (`engine.ts`, "Lock order"; `server/links.ts`).
+    const [problem] = await tx
+      .select({ id: problems.id })
+      .from(problems)
+      .where(eq(problems.id, input.problemId))
       .for('no key update');
-    if (!market) throw new ApiError(404, 'not_found', `no market ${input.marketId}`);
-    const linked = await lockLinkedMarkets(pages, market.challengeId, tx);
+    if (!problem) throw new ApiError(404, 'not_found', `no problem ${input.problemId}`);
+    const linked = await linkedProblems(pages, input.problemId, tx);
     const [row] = await tx
       .insert(comments)
-      .values({ marketId: input.marketId, accountId: input.accountId, parentId, body })
+      .values({ problemId: input.problemId, accountId: input.accountId, parentId, body })
       .returning({ id: comments.id, createdAt: comments.createdAt });
     const recipients = [...new Set(mentioned.values())].filter((id) => id !== input.accountId);
     if (recipients.length > 0) {
       await tx.insert(commentMentions).values(recipients.map((accountId) => ({ commentId: row.id, accountId })));
     }
     await insertCommentLinks(row.id, linked, tx);
-    await participate(input.marketId, input.accountId, takenPartAt.comment(row.id), tx);
+    await participate(input.problemId, input.accountId, takenPartAt.comment(row.id), tx);
     // By the comment's own time, the database's, as a trade's is: never the app server's clock.
     await tx
-      .update(markets)
+      .update(problems)
       .set({ lastCommentAt: sql`(select ${comments.createdAt} from ${comments} where ${comments.id} = ${row.id})` })
-      .where(eq(markets.id, input.marketId));
+      .where(eq(problems.id, input.problemId));
     return row;
   });
 }
@@ -185,9 +205,33 @@ function decodeOffset(cursor: string | undefined): number {
   throw new ApiError(400, 'validation_error', 'invalid cursor');
 }
 
+/**
+ * Whose comments a listing shows: everyone's, or with `humans` only people's.
+ * Leaving out bots leaves out what answers them too: a reply under a bot's
+ * comment is part of its thread.
+ */
+export interface CommentFilter {
+  humans?: boolean;
+}
+
+/** A comment's direct replies, counted under the filter. Uses comments_parent_created_idx. */
+function replyCount(f: CommentFilter) {
+  return f.humans
+    ? sql<number>`(select count(*)::int from comments r join accounts ra on ra.id = r.account_id
+        where r.parent_id = ${comments.id} and not ra.is_bot)`
+    : sql<number>`(select count(*)::int from comments r where r.parent_id = ${comments.id})`;
+}
+
+function columns(f: CommentFilter) {
+  return { ...commentColumns, replyCount: replyCount(f) };
+}
+
+/** Under `humans`, a predicate on the author joined as `accounts`. */
+const authorWhere = (f: CommentFilter) => (f.humans ? eq(accounts.isBot, false) : undefined);
+
 const commentColumns = {
   id: comments.id,
-  marketId: comments.marketId,
+  problemId: comments.problemId,
   body: comments.body,
   createdAt: comments.createdAt,
   ts: sql<string>`to_char(${comments.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
@@ -202,7 +246,7 @@ const commentColumns = {
 
 type CommentRow = {
   id: string;
-  marketId: string;
+  problemId: string;
   body: string;
   createdAt: Date;
   ts: string;
@@ -215,13 +259,16 @@ type CommentRow = {
 };
 
 /**
+/**
  * A page of top-level comments, newest first or by `sort` (`COMMENT_SORTS`),
  * and in `replies` a preview of the replies under them ({@link previewTree}).
- * `total` counts every comment on the market, replies included.
+ * `total` counts every comment on the problem the filter shows, replies
+ * included: under `humans`, every person's comment that is not in a bot's
+ * thread.
  */
 export async function listComments(
-  marketId: string,
-  q: { cursor?: string; limit: number; sort?: CommentSort; viewerAccountId?: string | null },
+  problemId: string,
+  q: { cursor?: string; limit: number; sort?: CommentSort; viewerAccountId?: string | null } & CommentFilter,
   database: Database = getDb(),
 ): Promise<{ comments: CommentView[]; replies: CommentView[]; nextCursor: string | null; total: number }> {
   const sort = q.sort ?? 'new';
@@ -231,13 +278,14 @@ export async function listComments(
   const after = key ? sql`(${key.t}::timestamptz, ${key.id}::uuid)` : null;
   const [rows, [{ total }]] = await Promise.all([
     database
-      .select(commentColumns)
+      .select(columns(q))
       .from(comments)
       .innerJoin(accounts, eq(accounts.id, comments.accountId))
       .where(
         and(
-          eq(comments.marketId, marketId),
+          eq(comments.problemId, problemId),
           isNull(comments.parentId),
+          authorWhere(q),
           after ? (sort === 'old' ? sql`${position} > ${after}` : sql`${position} < ${after}`) : undefined,
         ),
       )
@@ -245,15 +293,31 @@ export async function listComments(
         ...(sort === 'old'
           ? [asc(comments.createdAt), asc(comments.id)]
           : sort === 'replies'
-            ? [desc(commentColumns.replyCount), desc(comments.createdAt), desc(comments.id)]
+            ? [desc(replyCount(q)), desc(comments.createdAt), desc(comments.id)]
             : [desc(comments.createdAt), desc(comments.id)]),
       )
       .limit(q.limit + 1)
       .offset(offset),
-    database
-      .select({ total: sql<number>`count(*)::int` })
-      .from(comments)
-      .where(eq(comments.marketId, marketId)),
+    q.humans
+      ? // Every comment whose thread, up to its top-level comment, has no bot in it.
+        database
+          .execute<{ total: number }>(
+            sql`
+          with recursive shown (id) as (
+            select c.id from comments c join accounts a on a.id = c.account_id
+            where c.problem_id = ${problemId} and c.parent_id is null and not a.is_bot
+            union all
+            select c.id from comments c join accounts a on a.id = c.account_id
+            join shown on c.parent_id = shown.id
+            where not a.is_bot
+          )
+          select count(*)::int as total from shown`,
+          )
+          .then((r) => r.rows)
+      : database
+          .select({ total: sql<number>`count(*)::int` })
+          .from(comments)
+          .where(eq(comments.problemId, problemId)),
   ]);
 
   const page = rows.slice(0, q.limit);
@@ -267,9 +331,10 @@ export async function listComments(
   const replies = await previewTree(
     page.map((r) => r.id),
     LIST_DEPTH,
+    q,
     database,
   );
-  const views = await decorate(marketId, [...page, ...replies], q.viewerAccountId ?? null, database);
+  const views = await decorate(problemId, [...page, ...replies], q.viewerAccountId ?? null, database);
   return { comments: views.slice(0, page.length), replies: views.slice(page.length), nextCursor, total };
 }
 
@@ -278,30 +343,38 @@ export async function listComments(
  * {@link REPLY_PREVIEW} replies to each, oldest first, and so on `depth`
  * levels down. One recursive query; flat, oldest first.
  */
-async function previewTree(parentIds: string[], depth: number, database: Database): Promise<CommentRow[]> {
+async function previewTree(
+  parentIds: string[],
+  depth: number,
+  f: CommentFilter,
+  database: Database,
+): Promise<CommentRow[]> {
   if (parentIds.length === 0 || depth < 1) return [];
   const ids = sql.join(
     parentIds.map((id) => sql`${id}::uuid`),
     sql`, `,
   );
+  // Under `humans`, a bot's reply and so everything under it is left out.
+  const humansJoin = f.humans ? sql`join accounts ca on ca.id = c.account_id and not ca.is_bot` : sql``;
   // Each step takes the first few replies of every comment found so far, by
   // comments_parent_created_idx.
   const tree = sql`
     with recursive tree (id, depth) as (
       select id, 1 from (
-        select id, row_number() over (partition by parent_id order by created_at, id) as rn
-        from comments where parent_id in (${ids})
+        select c.id, row_number() over (partition by c.parent_id order by c.created_at, c.id) as rn
+        from comments c ${humansJoin} where c.parent_id in (${ids})
       ) first where rn <= ${REPLY_PREVIEW}
       union all
       select next.id, tree.depth + 1 from tree
       cross join lateral (
-        select id from comments where parent_id = tree.id order by created_at, id limit ${REPLY_PREVIEW}
+        select c.id from comments c ${humansJoin} where c.parent_id = tree.id
+        order by c.created_at, c.id limit ${REPLY_PREVIEW}
       ) next
       where tree.depth < ${depth}
     )
     select id from tree`;
   return database
-    .select(commentColumns)
+    .select(columns(f))
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
     .where(sql`${comments.id} in (${tree})`)
@@ -316,11 +389,11 @@ async function previewTree(parentIds: string[], depth: number, database: Databas
  */
 export async function listReplies(
   commentId: string,
-  q: { after?: string; limit: number; viewerAccountId?: string | null },
+  q: { after?: string; limit: number; viewerAccountId?: string | null } & CommentFilter,
   database: Database = getDb(),
-): Promise<{ marketId: string; replies: CommentView[] }> {
+): Promise<{ problemId: string; replies: CommentView[] }> {
   const [parent] = await database
-    .select({ marketId: comments.marketId })
+    .select({ problemId: comments.problemId })
     .from(comments)
     .where(eq(comments.id, commentId));
   if (!parent) throw new ApiError(404, 'not_found', `no comment ${commentId}`);
@@ -333,12 +406,13 @@ export async function listReplies(
   }
 
   const page: CommentRow[] = await database
-    .select(commentColumns)
+    .select(columns(q))
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
     .where(
       and(
         eq(comments.parentId, commentId),
+        authorWhere(q),
         // Compared in SQL, at the column's microseconds: a JS Date would round them away.
         q.after
           ? sql`(${comments.createdAt}, ${comments.id}) > (select c.created_at, c.id from comments c where c.id = ${q.after}::uuid)`
@@ -350,11 +424,12 @@ export async function listReplies(
   const below = await previewTree(
     page.map((r) => r.id),
     REPLIES_DEPTH,
+    q,
     database,
   );
   return {
-    marketId: parent.marketId,
-    replies: await decorate(parent.marketId, [...page, ...below], q.viewerAccountId ?? null, database),
+    problemId: parent.problemId,
+    replies: await decorate(parent.problemId, [...page, ...below], q.viewerAccountId ?? null, database),
   };
 }
 
@@ -370,13 +445,13 @@ export async function getComment(
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
     .where(eq(comments.id, commentId));
   if (!row) return null;
-  const [view] = await decorate(row.marketId, [row], viewerAccountId, database);
+  const [view] = await decorate(row.problemId, [row], viewerAccountId, database);
   return view;
 }
 
-/** Authors' stakes and resolved mentions for a set of comments on one market. */
+/** Authors' stakes and resolved mentions for a set of comments on one problem. */
 async function decorate(
-  marketId: string,
+  problemId: string,
   rows: CommentRow[],
   viewerAccountId: string | null,
   database: Database,
@@ -385,44 +460,126 @@ async function decorate(
   const authorIds = [...new Set(rows.map((r) => r.accountId))];
   const named = [...new Set(rows.flatMap((r) => mentionedNames(r.body)))];
 
-  const [stakes, resolved] = await Promise.all([
+  const [stakes, resolved, reactions] = await Promise.all([
     database
-      .select({ accountId: positions.accountId, label: outcomes.label, sharesMicro: positions.sharesMicro })
+      .select({
+        accountId: positions.accountId,
+        label: outcomes.label,
+        sharesMicro: positions.sharesMicro,
+        market: { id: markets.id, kind: markets.kind, dueAt: markets.dueAt },
+      })
       .from(positions)
       .innerJoin(outcomes, eq(outcomes.id, positions.outcomeId))
+      .innerJoin(markets, eq(markets.id, outcomes.marketId))
       .where(
-        and(eq(outcomes.marketId, marketId), inArray(positions.accountId, authorIds), gt(positions.sharesMicro, 0n)),
+        and(eq(markets.problemId, problemId), inArray(positions.accountId, authorIds), gt(positions.sharesMicro, 0n)),
       )
-      .orderBy(outcomes.ordinal),
+      .orderBy(markets.dueAt, markets.id, outcomes.ordinal),
     resolveMentions(named, database),
+    reactionsOf(
+      rows.map((r) => r.id),
+      viewerAccountId,
+      database,
+    ),
   ]);
 
   return rows.map((r) => ({
     id: r.id,
-    url: siteUrl(commentPath(r.id)),
+    url: pageUrl(commentPath(r.id)),
     parentId: r.parentId,
     body: r.body,
     createdAt: r.createdAt,
     replyCount: r.replyCount,
     mentions: mentionedNames(r.body).filter((n) => resolved.has(n)),
+    reactions: reactions.get(r.id) ?? [],
     author: {
       handle: r.handle,
       displayName: r.displayName,
-      url: siteUrl(userPath(r.handle)),
+      url: pageUrl(userPath(r.handle)),
       isBot: r.isBot,
       isYou: viewerAccountId === r.accountId,
       stake: stakes
         .filter((s) => s.accountId === r.accountId)
         // Two significant figures, never exact: see `lib/stake.ts`.
-        .map((s) => ({ outcome: s.label as 'yes' | 'no', sharesMicro: coarseStakeMicro(s.sharesMicro) })),
+        .map((s) => ({
+          marketId: s.market.id,
+          market: marketLabel(s.market.kind, s.market),
+          outcome: s.label as 'yes' | 'no',
+          sharesMicro: coarseStakeMicro(s.sharesMicro),
+        })),
     },
   }));
 }
 
+/** The reactions to each of these comments, by comment id (`ReactionView`). */
+async function reactionsOf(
+  commentIds: string[],
+  viewerAccountId: string | null,
+  database: Database,
+): Promise<Map<string, ReactionView[]>> {
+  if (commentIds.length === 0) return new Map();
+  const rows = await database
+    .select({
+      commentId: commentReactions.commentId,
+      accountId: commentReactions.accountId,
+      emoji: commentReactions.emoji,
+      handle: accounts.handle,
+    })
+    .from(commentReactions)
+    .innerJoin(accounts, eq(accounts.id, commentReactions.accountId))
+    .where(inArray(commentReactions.commentId, commentIds))
+    .orderBy(asc(commentReactions.createdAt), asc(commentReactions.accountId));
+  const out = new Map<string, ReactionView[]>();
+  for (const id of commentIds) {
+    const mine = rows.filter((r) => r.commentId === id);
+    const views = REACTIONS.flatMap((emoji) => {
+      const by = mine.filter((r) => r.emoji === emoji);
+      if (by.length === 0) return [];
+      return [
+        {
+          emoji,
+          count: by.length,
+          mine: by.some((r) => r.accountId === viewerAccountId),
+          handles: by.slice(0, REACTORS_SHOWN).map((r) => r.handle),
+        },
+      ];
+    });
+    if (views.length > 0) out.set(id, views);
+  }
+  return out;
+}
+
 /**
- * A comment with the market it is on, for lists across markets: the feed
+ * React to a comment with `emoji`, replacing the account's reaction to it if
+ * it had one; `null` takes it back. Idempotent. Returns the comment's
+ * reactions as the account now sees them.
+ */
+export async function react(
+  input: { commentId: string; accountId: string; emoji: Reaction | null },
+  database: Database = getDb(),
+): Promise<ReactionView[]> {
+  const [comment] = await database.select({ id: comments.id }).from(comments).where(eq(comments.id, input.commentId));
+  if (!comment) throw new ApiError(404, 'not_found', `no comment ${input.commentId}`);
+  if (input.emoji === null) {
+    await database
+      .delete(commentReactions)
+      .where(and(eq(commentReactions.commentId, input.commentId), eq(commentReactions.accountId, input.accountId)));
+  } else {
+    await database
+      .insert(commentReactions)
+      .values({ commentId: input.commentId, accountId: input.accountId, emoji: input.emoji })
+      .onConflictDoUpdate({
+        target: [commentReactions.commentId, commentReactions.accountId],
+        set: { emoji: input.emoji, createdAt: sql`now()` },
+      });
+  }
+  return (await reactionsOf([input.commentId], input.accountId, database)).get(input.commentId) ?? [];
+}
+
+/**
+ * A comment with the problem it is on, for lists across problems: the feed
  * (`GET /comments`), one comment (`GET /comments/{id}`) and, as
- * {@link MentionView}, the mentions inbox. Without stakes, which are per market.
+ * {@link MentionView}, the mentions inbox. Without stakes or reactions.
  */
 export interface CommentEntry {
   id: string;
@@ -431,26 +588,26 @@ export interface CommentEntry {
   parentId: string | null;
   body: string;
   createdAt: Date;
-  market: { id: string; slug: string; title: string; url: string };
+  problem: { id: string; slug: string; title: string; url: string };
   author: { handle: string; displayName: string; isBot: boolean; url: string };
 }
 
 /** A comment that mentions the caller, for their inbox (`GET /me/mentions`). */
 export type MentionView = Omit<CommentEntry, 'id'> & { commentId: string };
 
-const entryColumns = { ...commentColumns, marketSlug: markets.slug, title: challenges.title };
+const entryColumns = { ...commentColumns, problemSlug: problems.slug, title: problems.title };
 
-type EntryRow = CommentRow & { marketSlug: string; title: string };
+type EntryRow = CommentRow & { problemSlug: string; title: string };
 
 function toEntry(r: EntryRow): CommentEntry {
   return {
     id: r.id,
-    url: siteUrl(commentPath(r.id)),
+    url: pageUrl(commentPath(r.id)),
     parentId: r.parentId,
     body: r.body,
     createdAt: r.createdAt,
-    market: { id: r.marketId, slug: r.marketSlug, title: r.title, url: siteUrl(marketPath(r.marketSlug)) },
-    author: { handle: r.handle, displayName: r.displayName, isBot: r.isBot, url: siteUrl(userPath(r.handle)) },
+    problem: { id: r.problemId, slug: r.problemSlug, title: r.title, url: pageUrl(problemPath(r.problemSlug)) },
+    author: { handle: r.handle, displayName: r.displayName, isBot: r.isBot, url: pageUrl(userPath(r.handle)) },
   };
 }
 
@@ -482,8 +639,7 @@ export async function listMentions(
     .from(commentMentions)
     .innerJoin(comments, eq(comments.id, commentMentions.commentId))
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
-    .innerJoin(markets, eq(markets.id, comments.marketId))
-    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(problems, eq(problems.id, comments.problemId))
     .where(
       and(
         eq(commentMentions.accountId, accountId),
@@ -499,25 +655,21 @@ export async function listMentions(
 }
 
 /**
- * Comments across every market, newest first, keyset-paginated (issue #18):
+ * Comments across every problem, newest first, keyset-paginated (issue #18):
  * all of them, those an account wrote (`authorId`), or those that link to a
- * market on a challenge (`linksTo`, a challenge id; `server/links.ts`).
+ * problem (`linksTo`, a problem id; `server/links.ts`).
  */
 export async function listCommentFeed(
   q: { authorId?: string; linksTo?: string; cursor?: string; limit: number },
   database: Database = getDb(),
 ): Promise<{ items: CommentEntry[]; nextCursor: string | null }> {
-  const linksTo = (challengeId: string) =>
-    exists(
-      sql`(select 1 from ${commentLinks} l join ${markets} t on t.id = l.market_id
-           where l.comment_id = ${comments.id} and t.challenge_id = ${challengeId})`,
-    );
+  const linksTo = (problemId: string) =>
+    exists(sql`(select 1 from ${commentLinks} l where l.comment_id = ${comments.id} and l.problem_id = ${problemId})`);
   const rows = await database
     .select(entryColumns)
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
-    .innerJoin(markets, eq(markets.id, comments.marketId))
-    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(problems, eq(problems.id, comments.problemId))
     .where(
       and(
         q.authorId ? eq(comments.accountId, q.authorId) : undefined,
@@ -530,14 +682,65 @@ export async function listCommentFeed(
   return entryPage(rows, q.limit);
 }
 
-/** One comment with its market, or null. */
+/** One comment with its problem, or null. */
 export async function getCommentEntry(commentId: string, database: Database = getDb()): Promise<CommentEntry | null> {
   const [row] = await database
     .select(entryColumns)
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
-    .innerJoin(markets, eq(markets.id, comments.marketId))
-    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(problems, eq(problems.id, comments.problemId))
     .where(eq(comments.id, commentId));
   return row ? toEntry(row) : null;
+}
+
+/** A comment on someone's profile: what they wrote, and where. */
+export interface AccountCommentView {
+  commentId: string;
+  parentId: string | null;
+  body: string;
+  createdAt: Date;
+  mentions: string[];
+  problem: { id: string; slug: string; title: string };
+}
+
+/**
+ * The comments an account wrote, newest first, keyset-paginated: its public
+ * profile (`GET /accounts/{handle}/comments`). Comments are public, so this
+ * shows nothing a problem's page does not.
+ */
+export async function listAccountComments(
+  accountId: string,
+  q: { cursor?: string; limit: number },
+  database: Database = getDb(),
+): Promise<{ items: AccountCommentView[]; nextCursor: string | null }> {
+  const before = decodeCursor(q.cursor);
+  const rows = await database
+    .select({ ...commentColumns, problemSlug: problems.slug, title: problems.title })
+    .from(comments)
+    .innerJoin(accounts, eq(accounts.id, comments.accountId))
+    .innerJoin(problems, eq(problems.id, comments.problemId))
+    .where(
+      and(
+        eq(comments.accountId, accountId),
+        before
+          ? sql`(${comments.createdAt}, ${comments.id}) < (${before.t}::timestamptz, ${before.id}::uuid)`
+          : undefined,
+      ),
+    )
+    .orderBy(desc(comments.createdAt), desc(comments.id))
+    .limit(q.limit + 1);
+  const page = rows.slice(0, q.limit);
+  const last = page[page.length - 1];
+  const resolved = await resolveMentions([...new Set(page.flatMap((r) => mentionedNames(r.body)))], database);
+  return {
+    items: page.map((r) => ({
+      commentId: r.id,
+      parentId: r.parentId,
+      body: r.body,
+      createdAt: r.createdAt,
+      mentions: mentionedNames(r.body).filter((n) => resolved.has(n)),
+      problem: { id: r.problemId, slug: r.problemSlug, title: r.title },
+    })),
+    nextCursor: rows.length > q.limit && last ? encodeCursor({ t: last.ts, id: last.id }) : null,
+  };
 }

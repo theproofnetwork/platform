@@ -3,9 +3,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { FillJson } from '@/components/market-types';
 import { Button, SectionHeading } from '@/components/ui';
+import { problemPath } from '@/lib/links';
 import { toWire } from '@/server/api/http';
 import { findMarket, marketOrders } from '@/server/views';
-import { TapeTable } from '../TapeTable';
+import { TapeTable } from '@/app/problems/[slug]/TapeTable';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,7 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const market = await findMarket(decodeURIComponent((await params).slug));
-  return market ? { title: `Trades · ${market.challenge.title} · proofexchange` } : {};
+  return market ? { title: `Trades · ${market.question} · proofexchange` } : {};
 }
 
 /**
@@ -41,13 +42,11 @@ export default async function TradesPage({ params, searchParams }: Props) {
   return (
     <main>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
-        <Link href={base} className="hover:text-ink">
-          ← back to the market
+        <Link href={problemPath(market.problem.slug, market.slug)} className="hover:text-ink">
+          ← back to the problem
         </Link>
       </div>
-      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {market.challenge.title}
-      </h1>
+      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">{market.question}</h1>
 
       <div className="mt-10">
         <SectionHeading className="mb-3">

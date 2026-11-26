@@ -1,27 +1,25 @@
 import { randomBytes } from 'node:crypto';
 import { copyFile, link, mkdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { snapshotKey } from './key';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 /**
  * Where snapshots go: `snapshots/<bundleSha256>.bundle`, written once and never
- * changed. The runner reads the same names (`runner/src/snapshots.rs`).
+ * changed.
  *
  * - `s3://<bucket>`: production. The bucket has versioning and Object Lock; the
  *   platform's credentials may only put objects under `snapshots/` (no read, list or
  *   delete). Credentials and region from the standard AWS variables
  *   (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
- * - `dir:<path>`: development and tests, the runner's `RUNNER_SNAPSHOTS=dir:<path>`.
+ * - `dir:<path>`: development and tests.
  */
 export interface SnapshotStore {
   /** Stores the bundle under its hash. Storing the same hash again is fine: the bytes are the same. */
   put(bundleSha256: string, file: string): Promise<void>;
 }
 
-export function snapshotKey(bundleSha256: string): string {
-  if (!/^[0-9a-f]{64}$/.test(bundleSha256)) throw new Error('not a sha256');
-  return `snapshots/${bundleSha256}.bundle`;
-}
+export { snapshotKey };
 
 export function storeFromSpec(spec: string): SnapshotStore {
   if (spec.startsWith('s3://')) {

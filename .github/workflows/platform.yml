@@ -1,0 +1,47 @@
+# Checks the platform (platform/), integration tests on a real Postgres included.
+name: Platform
+
+on:
+  push:
+    branches: [main]
+    paths: ["platform/**", "contract/**", ".github/workflows/platform.yml"]
+  pull_request:
+    paths: ["platform/**", "contract/**", ".github/workflows/platform.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: platform
+    services:
+      postgres:
+        image: postgres:19.0
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: proofexchange_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/proofexchange_test
+      DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/proofexchange_test
+      CI: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: platform/.node-version
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run db:migrate
+      - run: npm run test:all
+      - run: npm run build:workers

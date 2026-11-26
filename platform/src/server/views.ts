@@ -16,28 +16,34 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { getDb } from '@/db';
+import { parametersOf, valueOf, type Fields, type Values } from '@/lib/contract/parameters';
+import { verifierState } from './challenges';
 import {
   accounts,
   challengeLinks,
   challenges,
+  comments,
   follows,
   markets,
   orders,
   outcomes,
   positions,
+  problems,
   submissions,
   verificationEvidence,
   verifiers,
   type Challenge,
   type Market,
   type Outcome,
+  type Problem,
   type Submission,
   type Verifier,
 } from '@/db/schema';
 import { sourceUrl, type Verdict } from '@/lib/locators';
+import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat } from '@/lib/money';
-import { marketPath, tradePath } from '@/lib/paths';
+import { marketPath, problemPath, tradePath } from '@/lib/paths';
 import { prefixTsquery } from '@/lib/search';
 import {
   containsPattern,
@@ -48,10 +54,10 @@ import {
   type MarketSort,
   type SearchNode,
 } from '@/lib/query';
+import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db } from './ledger';
 import { recentParticipantsJoin } from './participants';
-import { siteUrl } from './site';
-import { jobOf } from './verification/job';
+import { pageUrl } from './site';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -98,8 +104,10 @@ function page<T extends { createdAt: Date; id: string }, U>(rows: T[], limit: nu
 // ---------------------------------------------------------------------------
 
 /** The snapshot a challenge or submission was taken as; null for one from before snapshots. */
-function snapshotOf(r: { commit: string; sha256: string; bundleSha256: string | null }) {
-  return r.bundleSha256 ? { commit: r.commit, sha256: r.sha256, bundleSha256: r.bundleSha256 } : null;
+function snapshotOf(r: { commit: string | null; sha256: string | null; bundleSha256: string | null }) {
+  return r.bundleSha256 && r.commit && r.sha256
+    ? { commit: r.commit, sha256: r.sha256, bundleSha256: r.bundleSha256 }
+    : null;
 }
 
 /**
@@ -114,15 +122,23 @@ export type ChallengeTexts = 'all' | 'description' | 'none';
 /** A challenge as markets load it: never its Lean source (up to 512 kB) or search vector. */
 type ChallengeFields = Omit<Challenge, 'source' | 'searchVector'>;
 
-export function presentChallenge(c: ChallengeFields, texts: ChallengeTexts = 'all') {
+/** A link to the file it names, if the verifier's fields say which. */
+function linkOf(git: { repoUrl: string; commit: string } | null, fields: Fields, params: Values): string | null {
+  const moduleName = valueOf(fields, 'lean_module', params);
+  return git && moduleName ? sourceUrl(git, moduleName) : null;
+}
+
+export function presentChallenge(c: ChallengeFields, v: Verifier, texts: ChallengeTexts = 'all') {
+  const git = c.repoUrl && c.commit ? { repoUrl: c.repoUrl, commit: c.commit } : null;
   return {
     id: c.id,
     slug: c.slug,
     title: c.title,
     ...(texts !== 'none' && { description: c.description }),
-    locator: { git: { repoUrl: c.repoUrl, commit: c.commit }, module: c.module, theorem: c.theorem },
+    verifierId: c.verifierId,
+    locator: { git, params: c.params },
     snapshot: snapshotOf(c),
-    sourceUrl: sourceUrl(c, c.module),
+    sourceUrl: linkOf(git, parametersOf(v).challenge.fields, c.params),
     ...(texts === 'all' && { statement: c.statement }),
     createdAt: c.createdAt,
   };
@@ -141,6 +157,12 @@ export function presentVerifier(v: Verifier) {
     },
     createdAt: v.createdAt,
   };
+}
+
+/** With whether it takes new markets. */
+export async function presentVerifierDetail(v: Verifier, database: Db = getDb()) {
+  const { state, reason } = await verifierState(v, database);
+  return { ...presentVerifier(v), state, stateReason: reason, parameters: parametersOf(v) };
 }
 
 function byRef<T extends AnyColumn>(id: T, slug: AnyColumn, ref: string): SQL {
@@ -163,19 +185,9 @@ export async function findVerifier(ref: string, database: Db = getDb()): Promise
   return row ?? null;
 }
 
-export async function listChallenges(q: { cursor?: string; limit: number }, database: Db = getDb()) {
-  const rows = await database
-    .select()
-    .from(challenges)
-    .where(before(challenges, q.cursor))
-    .orderBy(desc(challenges.createdAt), desc(challenges.id))
-    .limit(q.limit + 1);
-  return page(rows, q.limit, presentChallenge);
-}
-
 export async function listVerifiers(database: Db = getDb()) {
   const rows = await database.select().from(verifiers).orderBy(desc(verifiers.createdAt), desc(verifiers.id));
-  return { items: rows.map(presentVerifier) };
+  return { items: await Promise.all(rows.map((v) => presentVerifierDetail(v, database))) };
 }
 
 // ---------------------------------------------------------------------------
@@ -190,6 +202,7 @@ export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'r
 
 function presentMarket(
   m: Market,
+  p: Problem,
   c: ChallengeFields,
   v: Verifier,
   rows: Outcome[],
@@ -205,9 +218,13 @@ function presentMarket(
   return {
     id: m.id,
     slug: m.slug,
-    url: siteUrl(marketPath(m.slug)),
+    url: pageUrl(marketPath(p.slug, m.slug)),
+    kind: m.kind,
+    problem: { id: p.id, slug: p.slug, title: p.title, url: pageUrl(problemPath(p.slug)) },
+    label: marketLabel(m.kind, m),
+    question: marketQuestion(m.kind, p.title, m),
     status: marketPhase(m),
-    challenge: presentChallenge(c, texts),
+    challenge: presentChallenge(c, v, texts),
     verifier: presentVerifier(v),
     dueAt: m.dueAt,
     b: m.b,
@@ -230,7 +247,7 @@ function presentMarket(
 
 export type MarketView = ReturnType<typeof presentMarket>;
 
-type MarketRow = { market: Market; challenge: ChallengeFields; verifier: Verifier };
+type MarketRow = { market: Market; problem: Problem; challenge: ChallengeFields; verifier: Verifier };
 
 async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): Promise<MarketView[]> {
   if (rows.length === 0) return [];
@@ -249,6 +266,7 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
     const sid = r.market.resolvedSubmissionId;
     return presentMarket(
       r.market,
+      r.problem,
       r.challenge,
       r.verifier,
       outcomeRows.filter((o) => o.marketId === r.market.id),
@@ -269,8 +287,9 @@ function marketQuery(database: Db, texts: ChallengeTexts) {
     statement: texts === 'all' ? challenges.statement : sql<string | null>`null`,
   };
   return database
-    .select({ market: markets, challenge, verifier: verifiers })
+    .select({ market: markets, problem: problems, challenge, verifier: verifiers })
     .from(markets)
+    .innerJoin(problems, eq(problems.id, markets.problemId))
     .innerJoin(challenges, eq(challenges.id, markets.challengeId))
     .innerJoin(verifiers, eq(verifiers.id, markets.verifierId));
 }
@@ -351,9 +370,9 @@ function searchPredicate(node: SearchNode): SQL {
         : sql`not (${challenges.searchVector} @@ websearch_to_tsquery('english', ${node.exclude.join(' or ')}))`;
     case 'match': {
       const column = {
-        title: sql`${challenges.title}`,
-        theorem: sql`${challenges.theorem}`,
-        module: sql`${challenges.module}`,
+        title: sql`${problems.title}`,
+        theorem: sql`(${challenges.params}->>'theorem')`,
+        module: sql`(${challenges.params}->>'module')`,
         repo: sql`${challenges.repoUrl}`,
         verifier: sql`(${verifiers.name} || ' ' || ${verifiers.slug})`,
         creator: sql`(select a.handle from ${accounts} a where a.id = ${markets.createdBy})`,
@@ -382,9 +401,10 @@ function searchWhere(q: string | undefined): SQL | undefined {
   return node ? searchPredicate(node) : undefined;
 }
 
+/** Markets on a problem the account follows. */
 const followedBy = (accountId: string) =>
   exists(
-    sql`(select 1 from ${follows} where ${follows.marketId} = ${markets.id} and ${follows.accountId} = ${accountId})`,
+    sql`(select 1 from ${follows} where ${follows.problemId} = ${markets.problemId} and ${follows.accountId} = ${accountId})`,
   );
 
 const heldBy = (accountId: string) =>
@@ -395,13 +415,14 @@ const heldBy = (accountId: string) =>
 
 export interface MarketListFilter {
   status?: MarketStatusFilter;
+  problem?: string;
   challenge?: string;
   verifier?: string;
   /** Only markets this account created. */
   createdBy?: string;
-  /** Only markets whose challenge's description links to a market on this challenge: what builds on it. */
+  /** Only markets whose challenge's description links to this problem (an id): what builds on it. */
   linksTo?: string;
-  /** Only markets on a challenge this challenge's description links to: what it builds on. */
+  /** Only markets on a problem that the description of a challenge on this problem (an id) links to: what it builds on. */
   linkedFrom?: string;
   /** Without one: `relevance` when `q` has words, else `new`. */
   sort?: MarketSort;
@@ -413,9 +434,9 @@ export interface MarketListFilter {
   exceptFollowedBy?: string;
   exceptHeldBy?: string;
   /**
-   * One market per question (a challenge and verifier): of those matching the
-   * rest of the filter, the next deadline: open markets first, then those past
-   * their due date and being verified, then resolved ones.
+   * One market per problem: of those matching the rest of the filter, the
+   * next deadline: open markets first, then those past their due date and
+   * being verified, then resolved ones.
    */
   grouped?: boolean;
   /** Without the challenges' descriptions (`ChallengeTexts`); a list never has their statements. */
@@ -424,38 +445,45 @@ export interface MarketListFilter {
   limit: number;
 }
 
-/** How many due dates (markets, in any phase) each market's question has, keyed by market id. */
-export async function dueDateCounts(items: MarketView[], database: Db = getDb()): Promise<Map<string, number>> {
+/** How many markets (in any phase) each listed market's problem has, keyed by market id. */
+export async function problemMarketCounts(items: MarketView[], database: Db = getDb()): Promise<Map<string, number>> {
   if (items.length === 0) return new Map();
   const rows = await database
-    .select({ challengeId: markets.challengeId, verifierId: markets.verifierId, n: sql<number>`count(*)::int` })
+    .select({ problemId: markets.problemId, n: sql<number>`count(*)::int` })
     .from(markets)
     .where(
       inArray(
-        markets.challengeId,
-        items.map((m) => m.challenge.id),
+        markets.problemId,
+        items.map((m) => m.problem.id),
       ),
     )
-    .groupBy(markets.challengeId, markets.verifierId);
-  const n = new Map(rows.map((r) => [`${r.challengeId}|${r.verifierId}`, r.n]));
-  return new Map(items.map((m) => [m.id, n.get(`${m.challenge.id}|${m.verifier.id}`) ?? 1]));
+    .groupBy(markets.problemId);
+  const n = new Map(rows.map((r) => [r.problemId, r.n]));
+  return new Map(items.map((m) => [m.id, n.get(m.problem.id) ?? 1]));
 }
 
-/** Whether a link recorded from `from`'s description (`server/links.ts`) points at a market on `to`. Both are challenge ids or columns. */
-const describedLink = (from: SQL | string, to: SQL | string) =>
+/** Markets whose challenge's description links to problem `to` (`server/links.ts`). */
+const linksToProblem = (to: string) =>
   exists(
-    sql`(select 1 from ${challengeLinks} l join ${markets} t on t.id = l.market_id
-         where l.challenge_id = ${from} and t.challenge_id = ${to})`,
+    sql`(select 1 from ${challengeLinks} l where l.challenge_id = ${markets.challengeId} and l.problem_id = ${to})`,
+  );
+
+/** Markets on a problem that the description of a challenge with a market on problem `from` links to. */
+const linkedFromProblem = (from: string) =>
+  exists(
+    sql`(select 1 from ${challengeLinks} l join ${markets} s on s.challenge_id = l.challenge_id
+         where s.problem_id = ${from} and l.problem_id = ${markets.problemId})`,
   );
 
 function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undefined {
   return and(
     phaseWhere(q.status),
+    q.problem ? eq(markets.problemId, q.problem) : undefined,
     q.challenge ? eq(markets.challengeId, q.challenge) : undefined,
     q.verifier ? eq(markets.verifierId, q.verifier) : undefined,
     q.createdBy ? eq(markets.createdBy, q.createdBy) : undefined,
-    q.linksTo ? describedLink(sql`${markets.challengeId}`, q.linksTo) : undefined,
-    q.linkedFrom ? describedLink(q.linkedFrom, sql`${markets.challengeId}`) : undefined,
+    q.linksTo ? linksToProblem(q.linksTo) : undefined,
+    q.linkedFrom ? linkedFromProblem(q.linkedFrom) : undefined,
     searchWhere(q.q),
     q.followedBy ? followedBy(q.followedBy) : undefined,
     q.heldBy ? heldBy(q.heldBy) : undefined,
@@ -468,9 +496,9 @@ function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undef
 interface SortKey {
   value: (m: SQL) => SQL;
   direction: 'asc' | 'desc';
-  /** Set when the value reads the market's challenge, or its recent participants, which then have to be joined. */
+  /** Set when the value reads the market's challenge or problem, or its recent participants, which then have to be joined. */
   reads?: 'challenge' | 'participants';
-  /** In a grouped list, how a question combines its due dates' values; without, the row's own counts. */
+  /** In a grouped list, how a problem combines its markets' values; without, the row's own counts. */
   perQuestion?: 'max' | 'sum';
 }
 
@@ -478,10 +506,11 @@ interface SortKey {
  * The keys of a ranked sort (`MARKET_SORTS`), or null for newest first, which
  * pages by keyset. Relevance is `ts_rank` over the weighted search vector
  * against the search's words OR-ed, so a title match outranks a description
- * match. Participants are the accounts that traded or commented in the last
- * week (`server/participants.ts`). In a grouped list (one row per question)
- * `participants` and `active` rank a question by its due date that matches the
- * filter and has the most, or the latest; `ending` goes by the due date the row
+ * match. Participants are the accounts that traded on the market's problem or
+ * commented on it in the last week (`server/participants.ts`). Recently active
+ * is the latest trade on the market or comment on its problem. In a grouped
+ * list (one row per problem) `active` ranks a problem by its market that
+ * matches the filter and has the latest; `ending` goes by the due date the row
  * shows, the next one.
  */
 function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
@@ -514,8 +543,9 @@ function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
     case 'active':
       return [
         {
-          value: (m) => sql`greatest(${column('last_trade_at')(m)}, ${column('last_comment_at')(m)})`,
+          value: (m) => sql`greatest(${column('last_trade_at')(m)}, ${problems.lastCommentAt})`,
           direction: 'desc',
+          reads: 'challenge',
           perQuestion: 'max',
         },
       ];
@@ -589,12 +619,12 @@ async function marketsInOrder(ids: string[], texts: ChallengeTexts, database: Db
 }
 
 /**
- * A grouped list: one market per question (a challenge and verifier), the one
- * with the next deadline of those matching the filter, open ones first. One
- * pass over the matching markets numbers each question's due dates and works
- * out its sort keys as window aggregates; only the page's ids leave it, and
- * their rows are read after. The window runs after the filter's WHERE, so a
- * question is listed by its first match, and pages see one row per question.
+ * A grouped list: one market per problem, the one with the next deadline of
+ * those matching the filter, open ones first. One pass over the matching
+ * markets numbers each problem's markets and works out its sort keys as window
+ * aggregates; only the page's ids leave it, and their rows are read after. The
+ * window runs after the filter's WHERE, so a problem is listed by its first
+ * match, and pages see one row per problem.
  */
 async function groupedPage(
   q: MarketListFilter,
@@ -604,8 +634,8 @@ async function groupedPage(
   // Open first, then past due and still being verified, then resolved; the earliest due date within each.
   const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
   // One window for the numbering and the aggregates, so it takes one pass: the frame covers the
-  // whole question for the aggregates, and row_number ignores it.
-  const question = sql`(partition by ${markets.challengeId}, ${markets.verifierId}
+  // whole problem for the aggregates, and row_number ignores it.
+  const question = sql`(partition by ${markets.problemId}
     order by ${tier}, ${markets.dueAt}, ${markets.id} rows between unbounded preceding and unbounded following)`;
   const keyColumns = (keys ?? []).map((k, i) => {
     const value = k.value(sql`${markets}`);
@@ -643,23 +673,24 @@ async function groupedPage(
 }
 
 /**
- * `markets`, joined to its challenge and verifier only when something reads
- * them (the search, `q`: its words and its fields; or the relevance sort), and
- * to its recent participants only for that sort. A join the planner can't drop
- * costs a fifth of a long list's time.
+ * `markets`, joined to its problem, challenge and verifier only when something
+ * reads them (the search, `q`: its words and its fields; or the relevance and
+ * recently active sorts), and to its problem's recent participants only for
+ * that sort. A join the planner can't drop costs a fifth of a long list's time.
  */
 function marketsFrom(q: { q?: string }, keys: SortKey[] | null = null): SQL {
   const reads = (what: SortKey['reads']) => keys?.some((k) => k.reads === what) ?? false;
   const from =
     q.q !== undefined || reads('challenge')
       ? sql`${markets}
+        inner join ${problems} on ${problems.id} = ${markets.problemId}
         inner join ${challenges} on ${challenges.id} = ${markets.challengeId}
         inner join ${verifiers} on ${verifiers.id} = ${markets.verifierId}`
       : sql`${markets}`;
-  return reads('participants') ? sql`${from} ${recentParticipantsJoin(markets.id)}` : from;
+  return reads('participants') ? sql`${from} ${recentParticipantsJoin(markets.problemId)}` : from;
 }
 
-/** How many markets match a list's filter (grouped: how many questions), for a section's heading. */
+/** How many markets match a list's filter (grouped: how many problems), for a section's heading. */
 export async function countMarkets(
   q: Omit<MarketListFilter, 'cursor' | 'limit'>,
   database: Db = getDb(),
@@ -669,20 +700,59 @@ export async function countMarkets(
   const result = await database.execute<{ n: number }>(
     q.grouped
       ? sql`select count(*)::int as n from (select 1 from ${marketsFrom(q)} where ${where}
-              group by ${markets.challengeId}, ${markets.verifierId}) questions`
+              group by ${markets.problemId}) grouped`
       : sql`select count(*)::int as n from ${marketsFrom(q)} where ${where}`,
   );
   return result.rows[0]?.n ?? 0;
 }
 
-/** Whether `accountId` follows the market. */
-export async function isFollowing(accountId: string, marketId: string, database: Db = getDb()): Promise<boolean> {
+/** Whether `accountId` follows the problem. */
+export async function isFollowing(accountId: string, problemId: string, database: Db = getDb()): Promise<boolean> {
   const [row] = await database
     .select({ one: sql`1` })
     .from(follows)
-    .where(and(eq(follows.accountId, accountId), eq(follows.marketId, marketId)));
+    .where(and(eq(follows.accountId, accountId), eq(follows.problemId, problemId)));
   return row !== undefined;
 }
+
+// ---------------------------------------------------------------------------
+// problems
+// ---------------------------------------------------------------------------
+
+export async function findProblem(ref: string, database: Db = getDb()): Promise<Problem | null> {
+  const [row] = await database
+    .select()
+    .from(problems)
+    .where(byRef(problems.id, problems.slug, ref));
+  return row ?? null;
+}
+
+/**
+ * A problem with every market on it, in any phase, the soonest due first. Not
+ * paged: each market locks up its creator's collateral, so there are few.
+ */
+export async function presentProblem(p: Problem, database: Db = getDb()) {
+  // A list: its markets carry their challenges' descriptions, never the Lean statements (`ChallengeTexts`).
+  const rows = await marketQuery(database, 'description')
+    .where(eq(markets.problemId, p.id))
+    .orderBy(asc(markets.dueAt), asc(markets.id));
+  const items = await hydrate(rows, database, 'description');
+  return {
+    id: p.id,
+    slug: p.slug,
+    url: pageUrl(problemPath(p.slug)),
+    title: p.title,
+    description: p.description,
+    question: problemQuestion(
+      p.title,
+      items.map((m) => m.kind as MarketKind),
+    ),
+    markets: items,
+    createdAt: p.createdAt,
+  };
+}
+
+export type ProblemView = Awaited<ReturnType<typeof presentProblem>>;
 
 /** The price tape: fills after a cursor, oldest first, or newest first with `order: 'desc'`. */
 export async function marketOrders(
@@ -711,7 +781,7 @@ export async function marketOrders(
   const more = rows.length > q.limit;
   const items = rows.slice(0, q.limit).map(({ order, label }) => ({
     id: order.id,
-    url: siteUrl(tradePath(order.id)),
+    url: pageUrl(tradePath(order.id)),
     outcome: label,
     sharesMicro: order.sharesMicro,
     costMicro: order.costMicro,
@@ -730,18 +800,23 @@ export async function marketOrders(
 export async function findTrade(id: string, database: Db = getDb()) {
   if (!UUID.test(id)) return null;
   const [row] = await database
-    .select({ order: orders, label: outcomes.label, slug: markets.slug, title: challenges.title })
+    .select({ order: orders, label: outcomes.label, market: markets, problem: problems })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .innerJoin(markets, eq(markets.id, orders.marketId))
-    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(problems, eq(problems.id, markets.problemId))
     .where(eq(orders.id, id));
   if (!row) return null;
-  const { order } = row;
+  const { order, market: m, problem: p } = row;
   return {
     id: order.id,
-    url: siteUrl(tradePath(order.id)),
-    market: { id: order.marketId, slug: row.slug, title: row.title, url: siteUrl(marketPath(row.slug)) },
+    url: pageUrl(tradePath(order.id)),
+    market: {
+      id: m.id,
+      slug: m.slug,
+      title: marketQuestion(m.kind, p.title, m),
+      url: pageUrl(marketPath(p.slug, m.slug)),
+    },
     outcome: row.label as 'yes' | 'no',
     sharesMicro: order.sharesMicro,
     costMicro: order.costMicro,
@@ -757,6 +832,58 @@ export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
 // the authenticated account
 // ---------------------------------------------------------------------------
 
+/**
+ * A trader's public profile, by handle: who they are, never their balance or
+ * exact holdings (comments show those coarsened, `lib/stake.ts`). `null` for
+ * no such account and for the house's own accounts (treasury, market makers).
+ */
+/**
+ * Someone's public profile, or null when there is no such account, it is a
+ * house account, or it has done nothing public. Only an account that has
+ * commented, opened a market or a challenge, or submitted a proof has one, all
+ * of which show its handle anyway: handles come from real names, so a profile
+ * for every account would tell anyone whether a named person has signed up
+ * (the review of #24).
+ */
+export async function findProfile(handle: string, database: Db = getDb()) {
+  const did = (table: AnyTable, account: AnyColumn) =>
+    sql`exists (select 1 from ${table} where ${account} = ${accounts.id})`;
+  const [a] = await database
+    .select()
+    .from(accounts)
+    .where(
+      and(
+        eq(accounts.handle, handle),
+        eq(accounts.isHouse, false),
+        or(
+          did(comments, comments.accountId),
+          did(markets, markets.createdBy),
+          did(challenges, challenges.createdBy),
+          did(submissions, submissions.accountId),
+        ),
+      ),
+    );
+  if (!a) return null;
+  const [counts] = await database
+    .select({
+      comments: sql<number>`(select count(*)::int from comments c where c.account_id = ${a.id})`,
+      submissions: sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id})`,
+    })
+    .from(sql`(select 1) one`);
+  return {
+    id: a.id,
+    handle: a.handle,
+    displayName: a.displayName,
+    isBot: a.isBot,
+    commentCount: counts.comments,
+    submissionCount: counts.submissions,
+    // The day it joined, not the moment (the review of #24).
+    createdAt: new Date(`${a.createdAt.toISOString().slice(0, 10)}T00:00:00.000Z`),
+  };
+}
+
+export type ProfileView = NonNullable<Awaited<ReturnType<typeof findProfile>>>;
+
 export function presentAccount(a: typeof accounts.$inferSelect) {
   return { id: a.id, handle: a.handle, displayName: a.displayName, isBot: a.isBot, balanceMicro: a.balanceMicro };
 }
@@ -768,10 +895,11 @@ export function presentAccount(a: typeof accounts.$inferSelect) {
  */
 export async function accountPositions(accountId: string, database: Db = getDb()) {
   const held = await database
-    .select({ position: positions, outcome: outcomes, market: markets })
+    .select({ position: positions, outcome: outcomes, market: markets, problemSlug: problems.slug })
     .from(positions)
     .innerJoin(outcomes, eq(outcomes.id, positions.outcomeId))
     .innerJoin(markets, eq(markets.id, outcomes.marketId))
+    .innerJoin(problems, eq(problems.id, markets.problemId))
     .where(and(eq(positions.accountId, accountId), gt(positions.sharesMicro, 0n)))
     .orderBy(desc(markets.createdAt));
   if (held.length === 0) return [];
@@ -784,7 +912,7 @@ export async function accountPositions(accountId: string, database: Db = getDb()
         held.map((h) => h.market.id),
       ),
     );
-  return held.map(({ position, outcome, market }) => {
+  return held.map(({ position, outcome, market, problemSlug }) => {
     const board = boards.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
     const q = board.map((o) => microToFloat(o.sharesMicro));
     const price = prices(q, market.b)[outcome.ordinal];
@@ -792,6 +920,9 @@ export async function accountPositions(accountId: string, database: Db = getDb()
     return {
       marketId: market.id,
       marketSlug: market.slug,
+      marketLabel: marketLabel(market.kind, market),
+      problemId: market.problemId,
+      problemSlug,
       marketStatus: marketPhase(market),
       outcome: outcome.label,
       sharesMicro: position.sharesMicro,
@@ -817,7 +948,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
     q.limit,
     ({ order, label, slug }) => ({
       id: order.id,
-      url: siteUrl(tradePath(order.id)),
+      url: pageUrl(tradePath(order.id)),
       marketId: order.marketId,
       marketSlug: slug,
       outcome: label,
@@ -835,15 +966,15 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
 // ---------------------------------------------------------------------------
 
 /** Submissions are public: the locator points at a public repository anyway. */
-export function presentSubmission(s: Submission, handle: string) {
+export function presentSubmission(s: Submission, handle: string, v: Verifier) {
   return {
     id: s.id,
     challengeId: s.challengeId,
     verifierId: s.verifierId,
     submitter: handle,
-    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, module: s.module },
+    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params },
     snapshot: snapshotOf(s),
-    sourceUrl: sourceUrl(s, s.module),
+    sourceUrl: linkOf(s, parametersOf(v).submission.fields, s.params),
     status: s.status,
     reason: s.reason,
     message: s.message,
@@ -858,11 +989,12 @@ export type SubmissionView = ReturnType<typeof presentSubmission>;
 export async function findSubmission(id: string, database: Db = getDb()): Promise<SubmissionView | null> {
   if (!UUID.test(id)) return null;
   const [row] = await database
-    .select({ submission: submissions, handle: accounts.handle })
+    .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+    .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
     .where(eq(submissions.id, id));
-  return row ? presentSubmission(row.submission, row.handle) : null;
+  return row ? presentSubmission(row.submission, row.handle, row.verifier) : null;
 }
 
 export async function listSubmissions(
@@ -877,9 +1009,10 @@ export async function listSubmissions(
   database: Db = getDb(),
 ) {
   const rows = await database
-    .select({ submission: submissions, handle: accounts.handle })
+    .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+    .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
     .where(
       and(
         q.challengeId ? eq(submissions.challengeId, q.challengeId) : undefined,
@@ -894,7 +1027,7 @@ export async function listSubmissions(
   return page(
     rows.map((r) => ({ ...r, createdAt: r.submission.createdAt, id: r.submission.id })),
     q.limit,
-    (r) => presentSubmission(r.submission, r.handle),
+    (r) => presentSubmission(r.submission, r.handle, r.verifier),
   );
 }
 
@@ -911,7 +1044,11 @@ export async function findEvidence(submissionId: string, database: Db = getDb())
   const { evidence: e } = row;
   return {
     submissionId: e.submissionId,
-    job: jobOf(row.submission, row.challenge, row.verifier),
+    job: {
+      challenge: { snapshot: snapshotOf(row.challenge), params: row.challenge.params },
+      submission: { snapshot: snapshotOf(row.submission), params: row.submission.params },
+      verifier: presentVerifier(row.verifier).locator,
+    },
     verdict: e.verdict as Verdict,
     reason: e.reason,
     message: e.message,

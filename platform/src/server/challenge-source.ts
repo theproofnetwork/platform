@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { challenges, type Challenge } from '@/db/schema';
+import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
+import { parametersOf, valueOf } from '@/lib/contract/parameters';
 import { blobUrl, excerptDeclaration, fullStatement, rawSourceUrl, type Statement } from '@/lib/statement';
 import type { Db } from './ledger';
 
@@ -22,10 +23,17 @@ const FETCH_TIMEOUT_MS = 4_000;
  */
 export async function challengeStatement(
   challenge: Challenge,
+  verifier: Pick<Verifier, 'manifest'>,
   options: { db?: Db; fetch?: typeof fetch } = {},
 ): Promise<Statement | null> {
   const database = options.db ?? getDb();
-  const raw = rawSourceUrl(challenge, challenge.module);
+  const { fields } = parametersOf(verifier).challenge;
+  const moduleName = valueOf(fields, 'lean_module', challenge.params);
+  const theorem = valueOf(fields, 'lean_name', challenge.params);
+  const { repoUrl, commit } = challenge;
+  if (!moduleName || !theorem || !repoUrl || !commit) return null;
+  const git = { repoUrl, commit };
+  const raw = rawSourceUrl(git, moduleName);
   if (!raw) return null;
 
   let source = challenge.source;
@@ -34,23 +42,24 @@ export async function challengeStatement(
     if (source === null) return null;
     await database
       .update(challenges)
-      .set({ source, statement: fullStatement(source, challenge.theorem) })
+      .set({ source, statement: fullStatement(source, theorem) })
       .where(eq(challenges.id, challenge.id));
   } else if (challenge.statement === null) {
-    // Kept from before statements were (migration 0005): filled the first time it can be.
-    const statement = fullStatement(source, challenge.theorem);
+    // Kept from before statements were (migration 0013): filled the first time it can be.
+    const statement = fullStatement(source, theorem);
     if (statement !== null) await database.update(challenges).set({ statement }).where(eq(challenges.id, challenge.id));
   }
 
-  const excerpt = excerptDeclaration(source, challenge.theorem);
-  const url = blobUrl(challenge, challenge.module, { start: excerpt.startLine, end: excerpt.endLine });
-  return url ? { ...excerpt, url, module: challenge.module, commit: challenge.commit } : null;
+  const excerpt = excerptDeclaration(source, theorem);
+  const url = blobUrl(git, moduleName, { start: excerpt.startLine, end: excerpt.endLine });
+  return url ? { ...excerpt, url, module: moduleName, commit } : null;
 }
 
 /**
  * The statement of every challenge without one (`challenges.statement`, issue
- * #18), as the market page would fill it: from the kept module file, or by
- * fetching it. For the challenges from before migration 0005. Returns how many
+ * #18), as the problem page would fill it: from the kept module file, or by
+ * fetching it. For the challenges from before migration 0013. Only a
+ * challenge whose verifier names a Lean module and theorem has one. Returns how many
  * have one now; the rest have no file to read, or a file that doesn't declare
  * the theorem.
  */
@@ -61,17 +70,18 @@ export async function fillStatements(options: { db?: Db; fetch?: typeof fetch; b
   // A batch at a time, by id: a challenge's source can be half a megabyte.
   for (let after: string | null = null; ;) {
     const missing = await database
-      .select()
+      .select({ challenge: challenges, manifest: verifiers.manifest })
       .from(challenges)
+      .innerJoin(verifiers, eq(verifiers.id, challenges.verifierId))
       .where(and(isNull(challenges.statement), after ? gt(challenges.id, after) : undefined))
       .orderBy(asc(challenges.id))
       .limit(batch);
-    for (const challenge of missing) {
-      const statement = await challengeStatement(challenge, { db: database, fetch: options.fetch });
+    for (const { challenge, manifest } of missing) {
+      const statement = await challengeStatement(challenge, { manifest }, { db: database, fetch: options.fetch });
       if (statement?.found) filled += 1;
     }
     if (missing.length < batch) return filled;
-    after = missing[missing.length - 1].id;
+    after = missing[missing.length - 1].challenge.id;
   }
 }
 

@@ -1,0 +1,1 @@
+ALTER TABLE "agent_codes" ADD COLUMN "mailed" boolean DEFAULT false NOT NULL;

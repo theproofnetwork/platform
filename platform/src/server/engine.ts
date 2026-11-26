@@ -3,13 +3,14 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import * as schema from '@/db/schema';
-import { accounts, challenges, markets, orders, outcomes, positions, verifiers } from '@/db/schema';
+import { accounts, challenges, markets, orders, outcomes, positions } from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
 import { EngineError } from './errors';
 import * as events from './events';
 import { participate, takenPartAt } from './participants';
 import { credit, type Db, type Executor } from './ledger';
+import { problemForChallenge } from './problems';
 
 /**
  * The engine. **The only module that writes market state** (`markets`,
@@ -130,8 +131,11 @@ export function marketCollateralMicro(): bigint {
 }
 
 export interface CreateMarketInput {
+  /** The problem it goes under; by default its challenge's (`problemForChallenge`). */
+  problemId?: string;
   challengeId: string;
-  verifierId: string;
+  /** If given, it must be the challenge's. */
+  verifierId?: string;
   dueAt: Date;
   creatorId: string;
   /** Defaults to the challenge's slug and the due date. */
@@ -156,14 +160,24 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
 
   const [challenge] = await database.select().from(challenges).where(eq(challenges.id, input.challengeId));
   if (!challenge) throw new EngineError('not_found', `no challenge ${input.challengeId}`);
-  const [verifier] = await database.select().from(verifiers).where(eq(verifiers.id, input.verifierId));
-  if (!verifier) throw new EngineError('not_found', `no verifier ${input.verifierId}`);
+  if (input.verifierId && input.verifierId !== challenge.verifierId) {
+    throw new EngineError('invalid_market', 'the challenge is for another verifier');
+  }
+
+  const problemId = input.problemId ?? (await problemForChallenge(challenge, input.creatorId, database)).id;
 
   const wanted = input.slug ?? `${challenge.slug}-${input.dueAt.toISOString().slice(0, 10)}`.slice(0, 60);
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const slug = attempt === 0 ? wanted : `${wanted.slice(0, 53)}-${randomBytes(3).toString('hex')}`;
     try {
-      const created = await insertMarket(database, { ...input, slug, b, collateralMicro });
+      const created = await insertMarket(database, {
+        ...input,
+        problemId,
+        verifierId: challenge.verifierId,
+        slug,
+        b,
+        collateralMicro,
+      });
       events.log('market.created', { accountId: input.creatorId, marketId: created.marketId });
       return created;
     } catch (err) {
@@ -179,7 +193,13 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
 
 async function insertMarket(
   database: Db,
-  input: CreateMarketInput & { slug: string; b: number; collateralMicro: bigint },
+  input: CreateMarketInput & {
+    problemId: string;
+    verifierId: string;
+    slug: string;
+    b: number;
+    collateralMicro: bigint;
+  },
 ) {
   return database.transaction(async (tx) => {
     const creator = await lockAccount(tx, input.creatorId);
@@ -195,6 +215,8 @@ async function insertMarket(
       .insert(markets)
       .values({
         slug: input.slug,
+        problemId: input.problemId,
+        kind: 'solved_by',
         challengeId: input.challengeId,
         verifierId: input.verifierId,
         dueAt: input.dueAt,
@@ -216,6 +238,7 @@ async function insertMarket(
 
     return {
       marketId: market.id,
+      problemId: market.problemId,
       slug: market.slug,
       outcomeIds: outcomeRows.sort((x, y) => x.ordinal - y.ordinal).map((r) => r.id),
       b: input.b,
@@ -258,8 +281,23 @@ function outcomeIndex(board: Board, outcomeId: string, marketId: string): number
 export async function quote(marketId: string, outcomeId: string, sharesMicro: bigint, database: Db = getDb()) {
   const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
   if (!market) throw new EngineError('not_found', `no market ${marketId}`);
+  requireTradable(market, new Date());
   const board = await readBoard(database, market);
   return priceTrade(board, outcomeIndex(board, outcomeId, marketId), sharesMicro, marketId);
+}
+
+/** A key names one order: another order with it is a mistake, not a retry. */
+function sameOrder(fill: Fill, marketId: string, outcomeId: string, sharesMicro: bigint): Fill {
+  if (fill.marketId === marketId && fill.outcomeId === outcomeId && fill.sharesMicro === sharesMicro) return fill;
+  throw new EngineError('idempotency_conflict', 'this key was used for another order');
+}
+
+/** Trading stops at the due date; the market resolves once its submissions are verified. */
+function requireTradable(market: typeof markets.$inferSelect, now: Date): void {
+  if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
+  if (now.getTime() >= market.dueAt.getTime()) {
+    throw new EngineError('market_closed', `market ${market.id} closed for trading at its due date`);
+  }
 }
 
 /**
@@ -294,7 +332,7 @@ export async function trade(
     // Two retries raced past the in-transaction check: the loser returns the winner's fill.
     if (idempotencyKey && isUniqueViolation(err)) {
       const replay = await findFillByIdempotencyKey(database, accountId, idempotencyKey);
-      if (replay) return replay;
+      if (replay) return sameOrder(replay, marketId, outcomeId, sharesMicro);
     }
     throw err;
   }
@@ -318,15 +356,9 @@ async function runTrade(
 
     if (idempotencyKey) {
       const replay = await findFillByIdempotencyKey(tx, accountId, idempotencyKey);
-      if (replay) return replay;
+      if (replay) return sameOrder(replay, marketId, outcomeId, sharesMicro);
     }
-    if (market.status !== 'open') {
-      throw new EngineError('market_not_open', `market ${marketId} is ${market.status}`);
-    }
-    // Trading stops at the due date; the market resolves once its submissions are verified.
-    if (Date.now() >= market.dueAt.getTime()) {
-      throw new EngineError('market_closed', `market ${marketId} closed for trading at its due date`);
-    }
+    requireTradable(market, new Date());
 
     const account = await lockAccount(tx, accountId);
     const board = await readBoard(tx, market);
@@ -388,7 +420,7 @@ async function runTrade(
         headline: headline(after, board.b),
       })
       .where(eq(markets.id, marketId));
-    await participate(marketId, accountId, takenPartAt.order(order.id), tx);
+    await participate(market.problemId, accountId, takenPartAt.order(order.id), tx);
 
     const balanceAfterMicro = await credit(tx, accountId, -priced.costMicro, 'trade', { orderId: order.id, marketId });
     await credit(tx, market.makerAccountId, priced.costMicro, 'trade', { orderId: order.id, marketId });

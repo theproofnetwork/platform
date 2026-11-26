@@ -1,0 +1,857 @@
+import { and, asc, count, eq, gt, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import {
+  archives,
+  cloudSpend,
+  jobs,
+  nodes,
+  outbox,
+  results,
+  runs,
+  steps,
+  wallets,
+  type Job,
+  type Run,
+  type RunPayload,
+  type RunResultRow,
+  type StoredReport,
+} from '@/db/verify-schema';
+import { AGAIN, atLeast, fetchGroup, type Resources, type StepReport } from '@/lib/contract';
+import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
+import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
+import type { Db, Executor, Tx } from '../ledger';
+import { archiveKey, archiveOf, groupKey, growArchive, isShared, keepResults, resultsOf } from './archive';
+import { copyAgain, digestOf } from './images';
+import { isolated } from './isolated';
+import { askAll, settled } from './sources';
+import { charge, lockWallet, priceOf, refilled, refund } from './wallet';
+
+/**
+ * The compute queue. A run is one use of a verifier's entry point. Its steps
+ * are rows; a job is the set of steps that is leased together, today those of
+ * one group. A job is queued once the groups it reads from are finished.
+ *
+ * A node pays for a job in short slices instead of reserving it all: the lease
+ * is valid, and paid, until `paidUntil`, and the node stops the job at that
+ * moment even when it can't reach us. There is no time limit; a run goes on
+ * until it ends or its account's wallet is empty.
+ *
+ * What ran is final (run once). Only failures on our side are repeated, and
+ * only the job they happened in.
+ *
+ * Locks are taken in one order, so nothing deadlocks: run, its open jobs, wallet, results and archives.
+ */
+
+/** A lease is paid this far ahead. Nodes renew every minute, so one missed heartbeat is harmless. */
+export const SLICE_MS = 120_000;
+/** Failures on our side before a run stalls and operators are alarmed. */
+export const MAX_RETRIES = 3;
+/** Before a job is tried again: this, then twice and four times as long. */
+export const RETRY_MS = 30_000;
+/** And for this long, not on the node that failed it. */
+export const OTHER_NODE_MS = 10 * 60_000;
+/** A node that failed this many jobs that ended well on others gets none for a while. */
+export const SICK_FAILURES = 3;
+export const SICK_MS = 30 * 60_000;
+/** Jobs of an account per day whose first failure is refunded in full. */
+export const FREE_FAILURES_PER_DAY = 5;
+/** And how much of it. A build that saves its progress loses no more. */
+export const FREE_FAILURE_MS = 20 * 60_000;
+/** A run costs at least this long: a machine waits for the next one, so runs of seconds mustn't keep one up for little. */
+export const MIN_PAID_MS = 60_000;
+/** More than any honest run stores in archives, even with all of Mathlib. */
+export const MAX_RUN_ARCHIVE_BYTES = 60_000_000_000;
+/** How often a job may stop half way and go on. */
+const MAX_HALVES = 40;
+/** The platform's cap on real cloud spending per month. */
+export const PLATFORM_CAP_MICRO = 80_000_000n;
+/** Fetching is free, so it has its own part of it. */
+export const FETCH_CAP_MICRO = 15_000_000n;
+
+/** Beyond this part of the cap nothing new of the free quota is accepted, so that paid work goes on. What was accepted runs. */
+export function reserveOf(cap: bigint): bigint {
+  return (cap * 4n) / 5n;
+}
+
+/** Whether the platform's budget accepts nothing more of an account this month. */
+export async function budgetEnds(tx: Executor, accountId: string, now: Date): Promise<boolean> {
+  const [spend] = await tx
+    .select()
+    .from(cloudSpend)
+    .where(eq(cloudSpend.month, monthOf(now)));
+  if (!spend || spend.spentMicro < reserveOf(PLATFORM_CAP_MICRO)) return false;
+  if (spend.spentMicro >= PLATFORM_CAP_MICRO) return true;
+  const [wallet] = await tx.select().from(wallets).where(eq(wallets.accountId, accountId));
+  return !wallet || wallet.paidMicro + wallet.creditLimitMicro <= 0n;
+}
+
+/** A node that failed job after job: gets none now, and doesn't count as one. */
+export function sick(now: Date) {
+  return and(gte(nodes.failures, SICK_FAILURES), gt(nodes.failedAt, new Date(now.getTime() - SICK_MS)));
+}
+
+/** How many waiting jobs a node looks at in one go. */
+const CANDIDATES = 50;
+
+/** A unit is one CPU with 4 GB. The dearer of the two counts. */
+const UNIT_PER_HOUR_MICRO = 60_000n;
+const UNIT_MEMORY_MB = 4096;
+
+export function pricePerHour(r: Resources): bigint {
+  return BigInt(Math.max(r.cpus, Math.ceil(r.memoryMb / UNIT_MEMORY_MB))) * UNIT_PER_HOUR_MICRO;
+}
+
+export interface QueueOptions {
+  platformCapMicro?: bigint;
+  now?: Date;
+}
+
+export interface NewRun {
+  accountId: string;
+  subject: string;
+  entrypoint: string;
+  payload: RunPayload;
+  /** More than a group's default, if the account chose so. Never below its minimum. */
+  resources?: Record<string, Resources>;
+}
+
+/** What a group runs on. */
+function resourcesOf(run: NewRun, group: string): Resources {
+  const { min, default: standard } = run.payload.manifest.groups[group];
+  const chosen = run.resources?.[group] ?? standard;
+  if (!atLeast(chosen, min)) throw new Error(`group "${group}" needs more than that`);
+  return chosen;
+}
+
+/** What the first slice of a run costs: what an account needs to start it. */
+export function firstSlice(run: Pick<NewRun, 'entrypoint' | 'payload' | 'resources'>): bigint {
+  const entry = plan(run.payload.manifest.entrypoints[run.entrypoint], []);
+  const first = nextGroups(entry, [], [], []);
+  const prices = first.map((g) => priceOf(SLICE_MS, pricePerHour(resourcesOf(run as NewRun, g))));
+  return prices.reduce((a, b) => (a < b ? b : a), 0n);
+}
+
+/** Starts a run, in the caller's transaction. The same subject again returns the run it has. */
+export async function startRun(tx: Executor, run: NewRun, now: Date = new Date()): Promise<Run> {
+  const { accountId, subject, entrypoint, payload } = run;
+  const entry = payload.manifest.entrypoints[entrypoint];
+  if (!entry) throw new Error(`no entry point "${entrypoint}"`);
+  // Every group is checked now, so a run never fails on it half way.
+  const chosen = Object.fromEntries([...new Set(entry.steps.map((s) => s.group))].map((g) => [g, resourcesOf(run, g)]));
+  const [made] = await tx
+    .insert(runs)
+    .values({ accountId, subject, entrypoint, payload: { ...payload, resources: chosen }, createdAt: now })
+    .onConflictDoNothing({ target: runs.subject })
+    .returning();
+  if (!made) return (await tx.select().from(runs).where(eq(runs.subject, subject)))[0];
+  const first = plan(entry, []);
+  await queueGroups(tx, made, first, [], nextGroups(first, [], [], []), now);
+  return made;
+}
+
+async function queueGroups(
+  tx: Executor,
+  run: Run,
+  entry: Plan,
+  reports: StepReport[],
+  groups: string[],
+  now: Date,
+): Promise<void> {
+  for (const group of groups) {
+    const own = entry.steps.filter((s) => s.group === group);
+    if (own[0].fetch) {
+      await askAll(tx, run, own[0].fetch, reports, now);
+      await tx.insert(steps).values({ runId: run.id, name: own[0].name });
+      continue;
+    }
+    const growing = own.find((s) => s.outputs.some((o) => o.grows));
+    const resources = run.payload.resources[baseGroup(group)];
+    const [job] = await tx
+      .insert(jobs)
+      .values({
+        runId: run.id,
+        group,
+        accountId: run.accountId,
+        resources,
+        pricePerHourMicro: pricePerHour(resources),
+        archiveKey: growing ? archiveKey(run, entry, growing, reports) : null,
+        createdAt: now,
+      })
+      .returning({ id: jobs.id });
+    await tx.insert(steps).values(own.map((s) => ({ runId: run.id, name: s.name, jobId: job.id })));
+  }
+}
+
+/** A leased job with what its node needs to know. */
+export interface Leased {
+  job: Job & { paidUntil: Date };
+  run: Run;
+  reports: StepReport[];
+}
+
+/**
+ * Leases the oldest job that fits a node and charges its first slice. A run
+ * whose account can't pay for one ends as out of quota. Null when nothing fits
+ * or the platform's monthly cap is reached.
+ */
+export async function lease(database: Db, nodeId: string, options: QueueOptions = {}): Promise<Leased | null> {
+  const now = options.now ?? new Date();
+  const cap = options.platformCapMicro ?? PLATFORM_CAP_MICRO;
+  for (;;) {
+    const found = await database.transaction(async (tx) => {
+      const [spend] = await tx
+        .select()
+        .from(cloudSpend)
+        .where(eq(cloudSpend.month, monthOf(now)));
+      if (spend && spend.spentMicro >= cap) return null;
+      const waiting = await tx
+        .select({ id: jobs.id, runId: jobs.runId })
+        .from(jobs)
+        .innerJoin(nodes, eq(nodes.id, nodeId))
+        .where(
+          and(
+            eq(jobs.status, 'queued'),
+            sql`not coalesce(${sick(now)}, false)`,
+            or(isNull(jobs.retryAt), lte(jobs.retryAt, now)),
+            // Another node first, if one failed it.
+            sql`(${jobs.retryAt} is null or ${jobs.nodeId} <> ${nodeId} or ${jobs.retryAt} <= ${new Date(now.getTime() - OTHER_NODE_MS)})`,
+            sql`(${jobs.resources}->>'cpus')::int <= ${nodes.cpus}`,
+            sql`(${jobs.resources}->>'memoryMb')::int <= ${nodes.memoryMb}`,
+            sql`(${jobs.resources}->>'diskMb')::int <= ${nodes.diskMb}`,
+            // One job at a time adds to an archive; the next one then has less to do.
+            sql`not exists (select 1 from ${jobs} other where other.archive_key = ${jobs.archiveKey} and other.status = 'leased')`,
+          ),
+        )
+        // Whoever has the least running goes first; the oldest of those.
+        .orderBy(
+          sql`(select count(*) from ${jobs} busy where busy.account_id = ${jobs.accountId} and busy.status = 'leased')`,
+          asc(jobs.seq),
+        )
+        .limit(CANDIDATES);
+      for (const { id, runId } of waiting) {
+        // Skips runs another node is leasing from right now.
+        const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update', { skipLocked: true });
+        // A node that is busy with one of them mustn't make this one wait.
+        const [job] =
+          run && (await tryLockOpenJobs(tx, run.id))
+            ? await tx
+                .select()
+                .from(jobs)
+                .where(and(eq(jobs.id, id), eq(jobs.status, 'queued')))
+                .for('update')
+            : [];
+        if (run && job && (await archiveFree(tx, job))) return take(tx, run, job, nodeId, now);
+      }
+      return null;
+    });
+    if (found !== 'next') return found;
+  }
+}
+
+/** Asked again under a lock, as two nodes may look at once. */
+async function archiveFree(tx: Tx, job: Job): Promise<boolean> {
+  if (!job.archiveKey) return true;
+  const { rows } = await tx.execute(
+    sql`select pg_try_advisory_xact_lock(hashtextextended(${job.archiveKey}, 0)) as ok`,
+  );
+  if (!rows[0]?.ok) return false;
+  const held = await tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.archiveKey, job.archiveKey), eq(jobs.status, 'leased')));
+  return held.length === 0;
+}
+
+/**
+ * Charges the first slice and leases the job, or ends its run when the wallet
+ * is empty. What an earlier run made of the same is taken from there instead,
+ * for free: whoever was first paid for it.
+ */
+async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Promise<Leased | 'next'> {
+  const earlier = await reportsOf(tx, run.id);
+  // Also when nothing is charged: ending the run may give something back.
+  await lockWallet(tx, job.accountId, now);
+  const key = groupKey(run, planOf(run, earlier), job.group, earlier);
+  const made = key ? await resultsOf(tx, key, now) : null;
+  if (key && made) {
+    await tx.update(results).set({ usedAt: now }).where(eq(results.key, key));
+    await tx.update(jobs).set({ status: 'done', endedAt: now }).where(eq(jobs.id, job.id));
+    for (const r of made) {
+      await tx
+        .update(steps)
+        .set({ report: r })
+        .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
+    }
+    await advance(tx, run, [...earlier, ...made], now);
+    return 'next' as const;
+  }
+  const whole = await wholeArchive(tx, run, job, earlier, now);
+  if (whole) {
+    await tx.update(jobs).set({ status: 'done', endedAt: now }).where(eq(jobs.id, job.id));
+    await tx
+      .update(steps)
+      .set({ report: whole })
+      .where(and(eq(steps.runId, run.id), eq(steps.name, whole.step)));
+    await advance(tx, run, [...earlier, whole], now);
+    return 'next' as const;
+  }
+  const slice = await charge(tx, job.accountId, priceOf(SLICE_MS, job.pricePerHourMicro), job.id, now);
+  if (!slice) {
+    await finish(tx, run, { outcome: 'quota_exhausted' }, now);
+    return 'next' as const;
+  }
+  const paidUntil = new Date(now.getTime() + SLICE_MS);
+  const [archive] = job.archiveKey
+    ? await tx.update(archives).set({ usedAt: now }).where(eq(archives.key, job.archiveKey)).returning()
+    : [];
+  const [leased] = await tx
+    .update(jobs)
+    .set({
+      status: 'leased',
+      archiveFrom: archive?.sha256 ?? null,
+      nodeId,
+      startedAt: now,
+      leaseNo: job.leaseNo + 1,
+      paidUntil,
+      retryAt: null,
+      expired: false,
+      exhausted: false,
+      chargedFreeMicro: slice.free,
+      chargedPaidMicro: slice.paid,
+    })
+    .where(eq(jobs.id, job.id))
+    .returning();
+  return { job: { ...leased, paidUntil }, run, reports: earlier };
+}
+
+/** What a node would report of a job whose archive has all that is wanted: nothing is left to run. */
+async function wholeArchive(
+  tx: Tx,
+  run: Run,
+  job: Job,
+  earlier: StoredReport[],
+  now: Date,
+): Promise<StoredReport | null> {
+  if (!job.archiveKey) return null;
+  const own = planOf(run, earlier).steps.filter((s) => s.group === job.group);
+  const [step] = own;
+  const wants = step?.item?.wants ?? [];
+  if (own.length !== 1 || wants.length === 0) return null;
+  const archive = await archiveOf(tx, job.archiveKey);
+  const has = new Set(archive?.has);
+  if (!archive || !wants.every((w) => has.has(w))) return null;
+  // Saved half way once, it isn't any more.
+  const complete = archive.complete || isShared(step);
+  await tx.update(archives).set({ usedAt: now, complete }).where(eq(archives.key, archive.key));
+  const output = { name: step.outputs[0].name, sha256: archive.sha256, bytes: Number(archive.bytes), has: [] };
+  return { step: step.name, end: { kind: 'exited', code: 0 }, outputs: [output] };
+}
+
+/**
+ * Pays on until a slice from now. Returns until when the job may run: an
+ * unchanged time means the wallet is empty and the job ends then. Null when
+ * the lease is no longer this node's, so the node must stop at once.
+ */
+export async function heartbeat(
+  database: Db,
+  jobId: string,
+  leaseNo: number,
+  options: QueueOptions = {},
+): Promise<Date | null> {
+  const now = options.now ?? new Date();
+  return database.transaction(async (tx) => {
+    const job = await held(tx, jobId, leaseNo, now);
+    if (!job) return null;
+    const until = new Date(now.getTime() + SLICE_MS);
+    const ms = until.getTime() - job.paidUntil.getTime();
+    if (ms <= 0) return job.paidUntil;
+    const slice = await charge(tx, job.accountId, priceOf(ms, job.pricePerHourMicro), job.id, now);
+    if (!slice) {
+      await tx.update(jobs).set({ exhausted: true }).where(eq(jobs.id, job.id));
+      return job.paidUntil;
+    }
+    await tx
+      .update(jobs)
+      .set({
+        paidUntil: until,
+        exhausted: false,
+        chargedFreeMicro: job.chargedFreeMicro + slice.free,
+        chargedPaidMicro: job.chargedPaidMicro + slice.paid,
+      })
+      .where(eq(jobs.id, job.id));
+    return until;
+  });
+}
+
+/**
+ * How long a job can go on as things are, with the account's other jobs. Only
+ * an estimate: a top-up, or another job, changes it.
+ */
+export async function affordableMs(database: Db, jobId: string, now: Date = new Date()): Promise<number> {
+  const [job] = await database.select().from(jobs).where(eq(jobs.id, jobId));
+  if (!job?.paidUntil) return 0;
+  const [wallet] = await database.select().from(wallets).where(eq(wallets.accountId, job.accountId));
+  const [busy] = await database
+    .select({ price: sql<string>`coalesce(sum(${jobs.pricePerHourMicro}), 0)` })
+    .from(jobs)
+    .where(and(eq(jobs.accountId, job.accountId), eq(jobs.status, 'leased')));
+  const price = BigInt(busy.price);
+  const free = wallet ? refilled(wallet.freeMicro, wallet.freeAt, now).free : 0n;
+  const balance = wallet ? free + wallet.paidMicro + wallet.creditLimitMicro : 0n;
+  const ahead = Math.max(0, job.paidUntil.getTime() - now.getTime());
+  return ahead + (price > 0n ? Number((balance * 3_600_000n) / price) : 0);
+}
+
+/**
+ * The job ran to its end. Refunds the time it didn't use, then starts the
+ * groups that waited for it, or ends the run. `again`: the reports made no
+ * sense, so it is run again. `lost`: the lease isn't this node's any more.
+ */
+export async function report(
+  database: Db,
+  jobId: string,
+  leaseNo: number,
+  reports: StepReport[],
+  options: QueueOptions = {},
+): Promise<'done' | 'again' | 'lost'> {
+  const now = options.now ?? new Date();
+  return database.transaction(async (tx) => {
+    const run = await lockRunOf(tx, jobId);
+    const job = run && (await toReport(tx, jobId, leaseNo));
+    if (!run || run.status !== 'running' || !job) return 'lost';
+    const earlier = await reportsOf(tx, run.id);
+    const entry = planOf(run, earlier);
+    const why = problem(entry, job.group, earlier, reports);
+    if (why) {
+      console.error(JSON.stringify({ level: 'error', msg: 'unusable reports', job: jobId, why }));
+      // A lease that ran out was counted then, and is queued again already.
+      if (job.expired) return 'again';
+      await ourFailure(tx, run, job, now, 'node');
+      return 'again';
+    }
+    // It wasn't lost after all.
+    const ended = { endedAt: now, paidUntil: null, retryAt: null, expired: false, failedOn: [] };
+    if (job.expired) {
+      // Then it isn't free either, as far as there is money.
+      await charge(tx, job.accountId, job.refundedMicro, job.id, now);
+      await tx
+        .update(jobs)
+        .set({ failures: job.failures - 1, refundedMicro: 0n })
+        .where(eq(jobs.id, job.id));
+    }
+    await giveBackAbove(tx, run, job, unusedWorth(job, now), now);
+    const partOf = (r: StepReport | undefined) => r?.outputs.find((o) => o.has);
+    const stopped = reports.find((r) => r.end.kind === 'limit' && r.end.limit === 'quota');
+    if (stopped) {
+      const part = partOf(stopped);
+      if (part && job.archiveKey) await growArchive(tx, job.archiveKey, job.archiveFrom, part, now, false);
+      await countFailures(tx, job, false, now);
+      await tx
+        .update(jobs)
+        .set({ status: 'done', ...ended })
+        .where(eq(jobs.id, job.id));
+      await finish(tx, run, { outcome: 'quota_exhausted' }, now);
+      return 'done';
+    }
+    const half = partOf(reports.find((r) => r.end.kind === 'exited' && r.end.code === AGAIN));
+    const halfBytes = job.halfBytes + BigInt(half?.bytes ?? 0);
+    if (
+      half &&
+      job.archiveKey &&
+      half.sha256 !== job.archiveFrom &&
+      job.leaseNo <= MAX_HALVES &&
+      halfBytes <= MAX_RUN_ARCHIVE_BYTES
+    ) {
+      await growArchive(tx, job.archiveKey, job.archiveFrom, half, now, false);
+      await countFailures(tx, job, true, now);
+      await tx
+        .update(jobs)
+        .set({
+          status: 'queued',
+          halfBytes,
+          // Behind what waits by now.
+          seq: sql`nextval(pg_get_serial_sequence('verify.jobs', 'seq'))`,
+          paidUntil: null,
+          retryAt: null,
+          expired: false,
+          failedOn: [],
+          exhausted: false,
+          chargedFreeMicro: 0n,
+          chargedPaidMicro: 0n,
+        })
+        .where(eq(jobs.id, job.id));
+      return 'done';
+    }
+    await tx
+      .update(jobs)
+      .set({ status: 'done', ...ended })
+      .where(eq(jobs.id, job.id));
+    for (const r of reports) {
+      const grown = r.outputs.find((o) => o.has);
+      const step = entry.steps.find((s) => s.name === r.step);
+      if (grown && step && job.archiveKey) {
+        const hasAll = step.item?.wants.every((w) => grown.has?.includes(w)) ?? false;
+        await growArchive(tx, job.archiveKey, job.archiveFrom, grown, now, isShared(step) && ranWell(r) && hasAll);
+      }
+      // What an archive has is kept with the archive.
+      const kept = { ...r, outputs: r.outputs.map((o) => (o.has ? { ...o, has: [] } : o)) };
+      await tx
+        .update(steps)
+        .set({ report: kept })
+        .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
+    }
+    const ran = entry.steps.filter((s) => s.group === job.group).length === reports.length && reports.every(ranWell);
+    await countFailures(tx, job, ran, now);
+    const key = ran ? groupKey(run, entry, job.group, earlier) : null;
+    if (key) await keepResults(tx, key, run.id, reports, now);
+    await advance(tx, run, [...earlier, ...reports], now);
+    return 'done';
+  });
+}
+
+function ranWell(r: StepReport): boolean {
+  return r.end.kind === 'exited' && r.end.code === 0;
+}
+
+/** Starts what can start now, or ends the run. */
+async function advance(tx: Tx, run: Run, all: StepReport[], now: Date): Promise<void> {
+  const after = planOf(run, all);
+  const rejected = rejection(after, all);
+  if (rejected) return finish(tx, run, { outcome: 'ran', ...rejected }, now);
+  const made = await tx.select({ group: jobs.group, status: jobs.status }).from(jobs).where(eq(jobs.runId, run.id));
+  const asked = await tx
+    .select({ name: steps.name, report: steps.report })
+    .from(steps)
+    .where(and(eq(steps.runId, run.id), isNull(steps.jobId)));
+  const fetched = after.fetches
+    .map((f) => ({ group: fetchGroup(f.name), row: asked.find((a) => a.name === f.name) }))
+    .filter((f) => f.row);
+  const begun = [...made.map((j) => j.group), ...fetched.map((f) => f.group)];
+  const over = [
+    ...made.filter((j) => j.status === 'done').map((j) => j.group),
+    ...fetched.filter((f) => f.row?.report).map((f) => f.group),
+  ];
+  const next = nextGroups(after, all, over, begun);
+  await queueGroups(tx, run, after, all, next, now);
+  if (next.length === 0 && over.length === begun.length) {
+    await finish(tx, run, { outcome: 'ran', ...decide(after, all) }, now);
+  }
+}
+
+/** Goes on with the runs, or the run of one job, whose repositories are all there. Safe to repeat. Returns how many. */
+export async function settleFetches(database: Db, now: Date = new Date(), jobId?: string): Promise<number> {
+  const waiting = await database
+    .select({ runId: steps.runId, name: steps.name })
+    .from(steps)
+    .innerJoin(runs, eq(runs.id, steps.runId))
+    .where(
+      and(
+        isNull(steps.jobId),
+        isNull(steps.report),
+        eq(runs.status, 'running'),
+        jobId ? sql`${runs.id} = (select j.run_id from ${jobs} j where j.id = ${jobId})` : undefined,
+      ),
+    );
+  let went = 0;
+  for (const { runId, name } of waiting) {
+    const done = await isolated(`run ${runId}`, () =>
+      database.transaction(async (tx) => {
+        const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update');
+        if (run?.status !== 'running') return false;
+        const [row] = await tx
+          .select()
+          .from(steps)
+          .where(and(eq(steps.runId, runId), eq(steps.name, name)));
+        if (!row || row.report) return false;
+        const earlier = await reportsOf(tx, runId);
+        const reports = await settled(tx, run, name, earlier, now);
+        if (!reports) return false;
+        for (const r of reports) {
+          await tx
+            .insert(steps)
+            .values({ runId, name: r.step, report: r })
+            .onConflictDoUpdate({ target: [steps.runId, steps.name], set: { report: r } });
+        }
+        await advance(tx, run, [...earlier, ...reports], now);
+        return true;
+      }),
+    );
+    if (done) went++;
+  }
+  return went;
+}
+
+/** The node couldn't run the job: tried again, and free the first time. */
+export async function failed(
+  database: Db,
+  jobId: string,
+  leaseNo: number,
+  options: QueueOptions & { badCopy?: { digest: string; sha256: string } } = {},
+): Promise<boolean> {
+  const now = options.now ?? new Date();
+  return database.transaction(async (tx) => {
+    const run = await lockRunOf(tx, jobId);
+    const job = run && (await held(tx, jobId, leaseNo, now));
+    if (!run || !job) return false;
+    const { badCopy } = options;
+    // Only of an image it was given.
+    const own = planOf(run, []).steps.filter((s) => baseGroup(s.group) === baseGroup(job.group));
+    if (badCopy && own.some((s) => digestOf(s.image) === badCopy.digest)) {
+      await copyAgain(tx, badCopy.digest, badCopy.sha256, now);
+      await ourFailure(tx, run, job, now, 'at_once');
+      return true;
+    }
+    await ourFailure(tx, run, job, now, 'node');
+    return true;
+  });
+}
+
+/**
+ * Ends leases that ran out. When the wallet was empty that ends the run;
+ * otherwise the node was lost, which is our failure. Returns how many.
+ */
+export async function expire(database: Db, options: QueueOptions = {}): Promise<number> {
+  const now = options.now ?? new Date();
+  const over = and(eq(jobs.status, 'leased'), lte(jobs.paidUntil, now));
+  const due = await database.select({ id: jobs.id }).from(jobs).where(over).orderBy(asc(jobs.paidUntil));
+  let ended = 0;
+  for (const { id } of due) {
+    const done = await isolated(`job ${id}`, () =>
+      database.transaction(async (tx) => {
+        const run = await lockRunOf(tx, id);
+        const [job] = await tx
+          .select()
+          .from(jobs)
+          .where(and(eq(jobs.id, id), over))
+          .for('update');
+        if (!run || !job) return false;
+        if (job.exhausted) {
+          await tx.update(jobs).set({ status: 'done', endedAt: now, paidUntil: null }).where(eq(jobs.id, id));
+          await finish(tx, run, { outcome: 'quota_exhausted' }, now);
+        } else {
+          await ourFailure(tx, run, job, now, 'expired');
+        }
+        return true;
+      }),
+    );
+    if (done) ended++;
+  }
+  return ended;
+}
+
+/** Adds to what the cloud really cost this month. */
+export async function recordCloudSpend(
+  tx: Executor,
+  micro: bigint,
+  now: Date = new Date(),
+  pool: 'compute' | 'fetch' = 'compute',
+): Promise<void> {
+  const fetchMicro = pool === 'fetch' ? micro : 0n;
+  await tx
+    .insert(cloudSpend)
+    .values({ month: monthOf(now), spentMicro: micro, fetchMicro })
+    .onConflictDoUpdate({
+      target: cloudSpend.month,
+      set: {
+        spentMicro: sql`${cloudSpend.spentMicro} + ${micro}`,
+        fetchMicro: sql`${cloudSpend.fetchMicro} + ${fetchMicro}`,
+      },
+    });
+}
+
+/** UTC, like the budget it caps. */
+export function monthOf(now: Date): string {
+  return now.toISOString().slice(0, 7);
+}
+
+async function lockRunOf(tx: Tx, jobId: string): Promise<Run | null> {
+  const [found] = await tx.select({ runId: jobs.runId }).from(jobs).where(eq(jobs.id, jobId));
+  if (!found) return null;
+  const [run] = await tx.select().from(runs).where(eq(runs.id, found.runId)).for('update');
+  await lockOpenJobs(tx, run.id);
+  return run;
+}
+
+/** The same, if none of them is locked right now. */
+async function tryLockOpenJobs(tx: Tx, runId: string): Promise<boolean> {
+  const open = and(eq(jobs.runId, runId), inArray(jobs.status, ['queued', 'leased']));
+  const [all] = await tx.select({ n: count() }).from(jobs).where(open);
+  const locked = await tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(open)
+    .orderBy(asc(jobs.id))
+    .for('update', { skipLocked: true });
+  return locked.length === all.n;
+}
+
+/** All of a run's open jobs, before any wallet: ending one may end the run and with it the others. */
+async function lockOpenJobs(tx: Tx, runId: string): Promise<void> {
+  await tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.runId, runId), inArray(jobs.status, ['queued', 'leased'])))
+    .orderBy(asc(jobs.id))
+    .for('update');
+}
+
+/** The job, locked, if this lease still holds it. */
+async function held(tx: Tx, jobId: string, leaseNo: number, now: Date): Promise<(Job & { paidUntil: Date }) | null> {
+  const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for('update');
+  if (!job || job.status !== 'leased' || job.leaseNo !== leaseNo) return null;
+  if (!job.paidUntil || job.paidUntil <= now) return null;
+  return { ...job, paidUntil: job.paidUntil };
+}
+
+/**
+ * The job, locked, if this node may still say how it ended. A node that
+ * couldn't reach us keeps what it has and reports it late: that is taken as
+ * long as nobody else has the job.
+ */
+async function toReport(tx: Executor, jobId: string, leaseNo: number): Promise<Job | null> {
+  const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for('update');
+  return job && reportable(job, leaseNo) ? job : null;
+}
+
+export function reportable(job: Job, leaseNo: number): boolean {
+  return job.leaseNo === leaseNo && (job.status === 'leased' || (job.status === 'queued' && job.expired));
+}
+
+export function planOf(run: Run, reports: StepReport[]): Plan {
+  return plan(run.payload.manifest.entrypoints[run.entrypoint], reports);
+}
+
+export async function reportsOf(tx: Executor, runId: string): Promise<StoredReport[]> {
+  const rows = await tx.select({ report: steps.report }).from(steps).where(eq(steps.runId, runId));
+  return rows.flatMap((r) => r.report ?? []);
+}
+
+function chargedSum(job: Job): bigint {
+  return job.chargedFreeMicro + job.chargedPaidMicro;
+}
+
+/** What the paid time still ahead is worth. Rounded down: never more than it cost. */
+function unusedWorth(job: Job, now: Date): bigint {
+  const ms = job.paidUntil ? Math.max(0, job.paidUntil.getTime() - now.getTime()) : 0;
+  return (BigInt(ms) * job.pricePerHourMicro) / 3_600_000n;
+}
+
+/** Returns what was given back. */
+async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<bigint> {
+  const charged = { free: job.chargedFreeMicro, paid: job.chargedPaidMicro };
+  const back = await refund(tx, job.accountId, amount, charged, job.id, now);
+  await tx
+    .update(jobs)
+    .set({ chargedFreeMicro: charged.free - back.free, chargedPaidMicro: charged.paid - back.paid })
+    .where(eq(jobs.id, job.id));
+  return back.free + back.paid;
+}
+
+/** Gives back up to `amount` of a job, but never so much that its run costs less than its minute. */
+async function giveBackAbove(tx: Tx, run: Run, job: Job, amount: bigint, now: Date): Promise<void> {
+  const [all] = await tx
+    .select({ micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)` })
+    .from(jobs)
+    .where(eq(jobs.runId, run.id));
+  const spare = BigInt(all.micro) - priceOf(MIN_PAID_MS, job.pricePerHourMicro);
+  const most = spare < chargedSum(job) ? spare : chargedSum(job);
+  if (most > 0n) await giveBack(tx, job, amount < most ? amount : most, now);
+}
+
+/** The node failed the job, or a copy it was given was bad, or its lease ran out. */
+type Failure = 'node' | 'at_once' | 'expired';
+
+/**
+ * A submission can make its own sandbox, or even its node, fail. So only the
+ * first time is free, and only for a few jobs of an account per day.
+ */
+async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure): Promise<void> {
+  // One failure of an account at a time, or many at once would each count none of the others.
+  await lockWallet(tx, job.accountId, now);
+  const since = new Date(now.getTime() - 86_400_000);
+  const [recent] = await tx
+    .select({ n: count() })
+    .from(jobs)
+    .where(and(eq(jobs.accountId, job.accountId), gt(jobs.failures, 0), gt(jobs.startedAt, since)));
+  const free = job.failures === 0 && recent.n < FREE_FAILURES_PER_DAY;
+  const most = priceOf(FREE_FAILURE_MS, job.pricePerHourMicro) + unusedWorth(job, now);
+  const all = chargedSum(job);
+  const back = await giveBack(tx, job, free ? (all < most ? all : most) : unusedWorth(job, now), now);
+  // Of a lost node nothing was left unused: what came back was for what ran.
+  await retry(tx, run, job, now, how, how === 'expired' ? back : 0n);
+}
+
+/**
+ * This node did the job. If it ended well, it could do what those before couldn't. Only that counts:
+ * what fails everywhere may be the job's doing, and nobody must be able to take nodes away.
+ */
+async function countFailures(tx: Tx, job: Job, well: boolean, now: Date): Promise<void> {
+  const failedHere = well ? job.failedOn : [];
+  // In one order, as two reports may be about the same nodes.
+  for (const id of [...new Set([...failedHere, ...(job.nodeId ? [job.nodeId] : [])])].sort()) {
+    if (id === job.nodeId) await tx.update(nodes).set({ failures: 0, failedAt: null }).where(eq(nodes.id, id));
+    else await countFailure(tx, id, now);
+  }
+}
+
+async function countFailure(tx: Tx, nodeId: string, now: Date): Promise<void> {
+  const old = new Date(now.getTime() - SICK_MS).toISOString();
+  const [node] = await tx
+    .update(nodes)
+    .set({
+      failures: sql`case when ${nodes.failedAt} > ${old}::timestamptz then ${nodes.failures} + 1 else 1 end`,
+      failedAt: now,
+    })
+    .where(eq(nodes.id, nodeId))
+    .returning();
+  if (node?.failures === SICK_FAILURES) await tx.insert(outbox).values({ kind: 'node.failing', createdAt: now });
+}
+
+async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure, refundedMicro: bigint): Promise<void> {
+  const failures = job.failures + 1;
+  const stalled = failures > MAX_RETRIES;
+  const failedOn = how !== 'at_once' && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
+  // A copy that was bad isn't used again: any node can go on at once.
+  const retryAt = how === 'at_once' ? null : new Date(now.getTime() + RETRY_MS * 2 ** (failures - 1));
+  await tx
+    .update(jobs)
+    .set({
+      status: stalled ? 'stalled' : 'queued',
+      failures,
+      paidUntil: null,
+      exhausted: false,
+      expired: how === 'expired',
+      failedOn,
+      refundedMicro,
+      retryAt,
+    })
+    .where(eq(jobs.id, job.id));
+  if (!stalled) return;
+  await tx.update(runs).set({ status: 'stalled', endedAt: now }).where(eq(runs.id, run.id));
+  await cancelRest(tx, run, now);
+  await tx.insert(outbox).values({ kind: 'run.stalled', runId: run.id, createdAt: now });
+}
+
+/** Ends a run and whatever of it still waits or runs. */
+async function finish(tx: Tx, run: Run, result: RunResultRow, now: Date): Promise<void> {
+  await cancelRest(tx, run, now);
+  if (result.outcome === 'ran' && result.verdict !== 'passed') {
+    // If something in them was wrong, the next try shouldn't get it again.
+    const from = (await reportsOf(tx, run.id)).flatMap((r) => r.from ?? []);
+    await tx.delete(results).where(inArray(results.runId, [...new Set([run.id, ...from])]));
+  }
+  await tx.update(runs).set({ status: 'done', result, endedAt: now }).where(eq(runs.id, run.id));
+  await tx.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });
+}
+
+async function cancelRest(tx: Tx, run: Run, now: Date): Promise<void> {
+  const rest = await tx
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.runId, run.id), inArray(jobs.status, ['queued', 'leased'])))
+    .orderBy(asc(jobs.id))
+    .for('update');
+  for (const job of rest) {
+    if (job.status === 'leased') await giveBackAbove(tx, run, job, unusedWorth(job, now), now);
+    await tx.update(jobs).set({ status: 'cancelled', endedAt: now, paidUntil: null }).where(eq(jobs.id, job.id));
+  }
+}

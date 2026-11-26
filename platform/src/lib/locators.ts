@@ -1,11 +1,8 @@
 import { z } from 'zod';
+import { AnyValues } from './contract/parameters';
 
 /**
- * Locators (specs/platform.md, "Core concepts"), as Zod. These are the same
- * shapes as the runner's `runner/schemas/job.schema.json`, so the job this
- * platform sends the runner parses there unchanged; `server/verification/job.ts`
- * also validates every job against the runner's published job schema. Keep the two
- * in step until they share a package.
+ * Locators (specs/platform.md, "Core concepts"), as Zod.
  *
  * Everything here comes from untrusted users, so the patterns are strict: no
  * name can change the meaning of a file path or a command line.
@@ -15,7 +12,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** Full git object ids: SHA-1 (40 hex) or SHA-256 (64 hex) repositories. */
 const GIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /**
- * Lean module and theorem names: ASCII only (the runner's pattern), so a
+ * Lean module and theorem names: ASCII only, so a
  * lookalike letter such as a Cyrillic і can't pass for another name. No
  * whitespace, quotes, shell metacharacters or path separators.
  */
@@ -24,7 +21,7 @@ const LEAN_NAME = /^[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*$/;
  * Repositories are snapshotted from GitHub only, over https (`server/snapshots/`):
  * one host whose behaviour we know, and never `file:`, `ssh:` or a local path.
  */
-const GITHUB_REPO = /^https:\/\/github\.com(?::443)?\/[A-Za-z0-9._~%/-]+$/;
+const GITHUB_REPO = /^https:\/\/github\.com(?::443)?\/(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/(?!\.{1,2}$)[A-Za-z0-9._~-]+$/;
 
 const RepoUrl = z
   .url()
@@ -47,7 +44,14 @@ const Sha256 = z.string().regex(SHA256_HEX, 'a sha256 hex digest');
 export const GitRef = z.object({ repoUrl: RepoUrl, commit: CommitId }).strict().meta({ id: 'GitRef' });
 export type GitRef = z.infer<typeof GitRef>;
 
-/** A verifier's repository at a commit, with the sha256 over its content (the runner's `GitCommit`). */
+/** One spelling of a GitHub repository: its names don't tell cases apart, and `.git` is the same repository. */
+export function canonical(git: GitRef): GitRef {
+  const m = /^https:\/\/github\.com(?::443)?\/([^/]+)\/([^/]+?)(?:\.git)?$/i.exec(git.repoUrl);
+  if (!m) return git;
+  return { ...git, repoUrl: `https://github.com/${m[1].toLowerCase()}/${m[2].toLowerCase()}` };
+}
+
+/** A verifier's repository at a commit, with the sha256 over its content. */
 export const GitCommit = z
   .object({
     repoUrl: RepoUrl,
@@ -60,7 +64,7 @@ export type GitCommit = z.infer<typeof GitCommit>;
 
 /**
  * A repository the platform stored as a git bundle in its snapshot store when
- * the challenge or the submission was created (the runner's `Snapshot`), so no
+ * the challenge or the submission was created, so no
  * run depends on the author's repository still existing (F-005-AC9).
  */
 export const Snapshot = z
@@ -79,31 +83,22 @@ export type Snapshot = z.infer<typeof Snapshot>;
 
 export const LeanName = z.string().min(1).max(200).regex(LEAN_NAME, 'a Lean name');
 
-/** A challenge as a user names it: a Lean package at a commit, the module and the theorem. */
+/** A challenge as a user names it: the verifier's fields, and a repository if it wants one. */
 export const ChallengeLocator = z
   .object({
-    git: GitRef,
-    module: LeanName.meta({ example: 'Challenges.Collatz' }),
-    theorem: LeanName.meta({ example: 'collatz' }),
+    git: GitRef.nullable().default(null),
+    params: AnyValues.meta({ example: { module: 'Challenges.Collatz', theorem: 'collatz' } }),
   })
   .strict()
   .meta({ id: 'ChallengeLocator' });
 export type ChallengeLocator = z.infer<typeof ChallengeLocator>;
 
-/** A submission as a user names it: a Lean package at a commit and the module with the proof. */
+/** A submission as a user names it: a repository at a commit, and the verifier's fields. */
 export const SubmissionLocator = z
-  .object({ git: GitRef, module: LeanName.meta({ example: 'Solution' }) })
+  .object({ git: GitRef, params: AnyValues.meta({ example: { module: 'Solution' } }) })
   .strict()
   .meta({ id: 'SubmissionLocator' });
 export type SubmissionLocator = z.infer<typeof SubmissionLocator>;
-
-/** The challenge in a job: its snapshot in place of the repository (the runner's `ChallengeLocator`). */
-export const JobChallenge = z
-  .object({ snapshot: Snapshot, module: LeanName, theorem: LeanName })
-  .strict()
-  .meta({ id: 'JobChallenge' });
-/** The submission in a job (the runner's `SubmissionLocator`). */
-export const JobSubmission = z.object({ snapshot: Snapshot, module: LeanName }).strict().meta({ id: 'JobSubmission' });
 
 /** A container image reference pinned by digest, never by tag. */
 export const PinnedImage = z
@@ -111,7 +106,7 @@ export const PinnedImage = z
   .max(300)
   .regex(/^[a-z0-9][a-z0-9._\-/:]*@sha256:[0-9a-f]{64}$/, 'an image pinned by its sha256 digest');
 
-/** A folder in a repository, relative, without `..` (the runner's `RepoFolder`). */
+/** A folder in a repository, relative, without `..`. */
 export const RepoFolder = z
   .string()
   .max(200)
@@ -129,13 +124,6 @@ export const VerifierLocator = z
   .strict()
   .meta({ id: 'VerifierLocator' });
 export type VerifierLocator = z.infer<typeof VerifierLocator>;
-
-/** What the platform sends to the runner's `POST /v1/runs`: exactly the runner's `Job`. */
-export const Job = z
-  .object({ challenge: JobChallenge, submission: JobSubmission, verifier: VerifierLocator })
-  .strict()
-  .meta({ id: 'Job' });
-export type Job = z.infer<typeof Job>;
 
 export const VERDICTS = ['passed', 'rejected', 'couldnt_finish'] as const;
 export type Verdict = (typeof VERDICTS)[number];

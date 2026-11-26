@@ -1,0 +1,26 @@
+[package]
+name = "proofexchange-executor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "executor"
+
+[dependencies]
+anyhow = "1"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+strip = true
+lto = "thin"

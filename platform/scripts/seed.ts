@@ -27,8 +27,8 @@ import { eq, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
   accounts,
-  marketParticipants,
   markets,
+  problemParticipants,
   outcomes,
   type Account,
   type Challenge,
@@ -36,24 +36,22 @@ import {
 } from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
-import { marketPath } from '@/lib/paths';
+import { problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
 import { createAccount } from '@/server/accounts';
 import { recordParticipants } from '@/server/participants';
-import { siteUrl } from '@/server/site';
+import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
-import { postComment } from '@/server/comments';
+import { postComment, react } from '@/server/comments';
+import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
-import { MemoryAlarms } from '@/server/verification/alarms';
-import { Budget } from '@/server/verification/budget';
-import { FakeRunner, type ScriptedOutcome } from '@/server/verification/fake-runner';
 import { settleDue } from '@/server/verification/outcome';
-import { Verification } from '@/server/verification/service';
+import { decide, standIn, type MadeUp } from './stand-in';
 
 const db = getDb();
 const DAY = 86_400_000;
@@ -266,8 +264,9 @@ const REPLIES = [
 async function reset() {
   await db.execute(sql`
     truncate table
-      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, verification_budget, submissions,
-      ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
+      verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
+      events, rate_limit_buckets, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
+      ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
   `);
@@ -305,13 +304,14 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
         folder: 'verifiers/lean',
         image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256('image:lean')}`,
       },
+      manifest: standIn,
       createdBy: admin.id,
     },
     db,
   );
 }
 
-async function seedChallenges(creators: Account[]) {
+async function seedChallenges(creators: Account[], verifierId: string) {
   const out = new Map<string, { challenge: Challenge; seed: ChallengeSeed }>();
   for (const seed of CHALLENGES) {
     const { challenge } = await createChallenge(
@@ -319,13 +319,13 @@ async function seedChallenges(creators: Account[]) {
         title: seed.title,
         description: seed.description,
         slug: seed.slug,
+        verifierId,
         locator: {
           git: {
             repoUrl: seed.git?.repoUrl ?? 'https://github.com/theproofnetwork/challenges',
             commit: seed.git?.commit ?? sha1(`challenge:${seed.slug}`),
           },
-          module: seed.module,
-          theorem: seed.theorem,
+          params: { module: seed.module, theorem: seed.theorem },
         },
         createdBy: pick(creators).id,
       },
@@ -338,6 +338,7 @@ async function seedChallenges(creators: Account[]) {
 
 interface SeededMarket {
   id: string;
+  problemId: string;
   slug: string;
   challengeSlug: string;
   yesLean: number;
@@ -365,7 +366,7 @@ async function seedMarkets(
   // `closedDaysAgo`: traded while open, then moved past its due date. By default it is left closed, waiting for a
   // verdict; with 'no', every proof made in time was rejected, so it resolves NO.
   const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number, ending?: 'no']> = [
-    // Several due dates on one challenge and verifier: the market page lists them side by side.
+    // Several due dates on one challenge: markets of one problem, picked in its page's trade box.
     ['collatz', 365],
     ['collatz', 5 * 365],
     ['collatz', 3 * 365],
@@ -414,6 +415,7 @@ async function seedMarkets(
     const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, created.marketId));
     out.push({
       id: created.marketId,
+      problemId: created.problemId,
       slug: created.slug,
       challengeSlug: slug,
       yesLean: closedDaysAgo === undefined ? Math.max(0.05, seed.yesLean - 0.2 * later(slug, days)) : seed.yesLean,
@@ -456,14 +458,10 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
 }
 
 /**
- * Submissions with every kind of verdict, decided by the real verification
- * service against the in-memory fake runner.
- */
-/**
  * The dev trader holds shares in two open markets and a closed one, and
- * follows two open markets and a closed one, so the home page shows its "My
- * positions" and "Following" sections under either filter; a few other
- * traders follow markets too.
+ * follows the problems of two open markets and a closed one, so the home page
+ * shows its "My positions" and "Following" sections under either filter; a
+ * few other traders follow problems too.
  */
 async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[]) {
   const live = open.filter((m) => m.closedDaysAgo === undefined);
@@ -473,15 +471,16 @@ async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[
     await trade(dev.id, market.id, market.yesId, unitsToMicro(10), unitsToMicro(1000), null, db, 'web');
   }
   const followed = [...live.slice(2, 4), ...closing.slice(1, 2)];
-  for (const market of followed) await follow(dev.id, market.id, db);
+  for (const market of followed) await follow(dev.id, market.problemId, db);
   let count = followed.length;
   for (const trader of traders.slice(0, 4)) {
-    await follow(trader.id, pick(open).id, db);
+    await follow(trader.id, pick(open).problemId, db);
     count++;
   }
   return count;
 }
 
+/** Submissions with every kind of verdict, all made up. */
 async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Account[]) {
   const bySlug = (slug: string) => open.find((m) => m.challengeSlug === slug)!;
   const solution = (who: string, n: number): SubmissionLocator => ({
@@ -489,9 +488,9 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
       repoUrl: `https://github.com/${who}/proofs`,
       commit: sha1(`submission:${who}:${n}`),
     },
-    module: 'Proofs.Main',
+    params: { module: 'Proofs.Main' },
   });
-  const plan: Array<[market: SeededMarket, by: Account, n: number, outcome: ScriptedOutcome | 'queued']> = [
+  const plan: Array<[market: SeededMarket, by: Account, n: number, outcome: MadeUp | 'queued']> = [
     [bySlug('sqrt-two-irrational'), people[3], 1, { verdict: 'rejected', reason: 'sorry' }],
     [bySlug('sqrt-two-irrational'), people[4], 1, { verdict: 'passed', reason: 'ok' }],
     [bySlug('sum-of-odds'), bots[0], 1, { verdict: 'passed', reason: 'ok' }],
@@ -503,22 +502,12 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     [bySlug('goldbach-small'), people[7], 1, 'queued'],
   ];
 
-  const outcomesByCommit = new Map<string, ScriptedOutcome>();
   for (const [market, by, n, outcome] of plan) {
     if (outcome === 'queued') continue;
-    const locator = solution(by.handle, n);
-    await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
-    outcomesByCommit.set(locator.git.commit, outcome);
+    const made = await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
+    await decide(db, made.submission.id, outcome);
   }
-  const runner = new FakeRunner(
-    (_i, job) => outcomesByCommit.get(job.submission.snapshot.commit) ?? 'infrastructure_error',
-  );
-  const verification = new Verification({ db, runner, budget: new Budget(db, 100_000), alarms: new MemoryAlarms() });
-  for (let i = 0; i < 30; i++) {
-    const { ended, sent } = await verification.tick();
-    if (ended === 0 && sent === 0) break;
-  }
-  // Submitted after the run, so it stays in the queue for the real worker.
+  // Stays in the queue.
   for (const [market, by, n, outcome] of plan) {
     if (outcome === 'queued')
       await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
@@ -526,18 +515,24 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
   return plan.length;
 }
 
+/** A discussion on every problem, longer where it has more markets. */
 async function seedComments(all: SeededMarket[], traders: Account[]) {
   let count = 0;
-  for (const market of all) {
-    const n = market.due ? 2 : between(2, 6);
+  for (const problemId of new Set(all.map((m) => m.problemId))) {
+    const markets = all.filter((m) => m.problemId === problemId);
+    const n = markets.every((m) => m.due) ? 2 : between(2, 4) + markets.length;
     for (let i = 0; i < n; i++) {
-      const top = await postComment({ marketId: market.id, accountId: pick(traders).id, body: pick(COMMENTS) }, db);
+      const top = await postComment({ problemId, accountId: pick(traders).id, body: pick(COMMENTS) }, db);
       count++;
+      // A few traders react, as on WhatsApp: one emoji each, the common ones more often.
+      for (const trader of traders) {
+        if (random() < 0.25) {
+          const emoji = REACTIONS[Math.min(REACTIONS.length - 1, Math.floor(random() * random() * REACTIONS.length))];
+          await react({ commentId: top.id, accountId: trader.id, emoji }, db);
+        }
+      }
       if (random() < 0.5) {
-        await postComment(
-          { marketId: market.id, accountId: pick(traders).id, body: pick(REPLIES), parentId: top.id },
-          db,
-        );
+        await postComment({ problemId, accountId: pick(traders).id, body: pick(REPLIES), parentId: top.id }, db);
         count++;
       }
     }
@@ -585,7 +580,7 @@ end Challenges.CollatzReduction
 async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Account[]) {
   // Links count as absolute URLs on the site's origin (`lib/market-links.ts`); written as Markdown links, they
   // count on any host, `localhost` too (a bare URL counts only on a host with a dot, as GFM links it).
-  const link = (slug: string) => siteUrl(marketPath(slug));
+  const link = (problemId: string) => pageUrl(problemPath(problemId));
   const on = (slug: string) => all.find((m) => m.challengeSlug === slug && !m.due && m.closedDaysAgo === undefined)!;
   const make = async (seed: (typeof LINKED)[keyof typeof LINKED], description: string) => {
     const { challenge } = await createChallenge(
@@ -593,10 +588,10 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
         title: seed.title,
         description,
         slug: seed.slug,
+        verifierId: verifier.id,
         locator: {
           git: { repoUrl: 'https://github.com/theproofnetwork/challenges', commit: sha1(`challenge:${seed.slug}`) },
-          module: seed.module,
-          theorem: seed.theorem,
+          params: { module: seed.module, theorem: seed.theorem },
         },
         createdBy: pick(people).id,
       },
@@ -611,22 +606,22 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
       },
       db,
     );
-    return created.slug;
+    return created.problemId;
   };
   const collatz = on('collatz');
   const noCycles = await make(
     LINKED.noCycles,
     'The only cycle of the Collatz map is $1 \\to 4 \\to 2 \\to 1$. Half of [the Collatz conjecture](' +
-      link(collatz.slug) +
+      link(collatz.problemId) +
       ').',
   );
   const reduction = await make(
     LINKED.reduction,
-    `Reduces [the Collatz conjecture](${link(collatz.slug)}) to bounded orbits: a bounded orbit ends in a cycle, and [the only cycle is the trivial one](${link(noCycles)}).`,
+    `Reduces [the Collatz conjecture](${link(collatz.problemId)}) to bounded orbits: a bounded orbit ends in a cycle, and [the only cycle is the trivial one](${link(noCycles)}).`,
   );
   await postComment(
     {
-      marketId: collatz.id,
+      problemId: collatz.problemId,
       accountId: pick(people).id,
       body: `Someone split this up: [Collatz from bounded orbits](${link(reduction)}) leaves bounded orbits as the hard part.`,
     },
@@ -634,9 +629,9 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
   );
   await postComment(
     {
-      marketId: on('twin-primes').id,
+      problemId: on('twin-primes').problemId,
       accountId: pick(people).id,
-      body: `The sieve bounds behind [Goldbach up to 10⁶](${link(on('goldbach-small').slug)}) are the ones people use here too.`,
+      body: `The sieve bounds behind [Goldbach up to 10⁶](${link(on('goldbach-small').problemId)}) are the ones people use here too.`,
     },
     db,
   );
@@ -688,7 +683,7 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
         repoUrl: `https://github.com/${by.handle}/proofs`,
         commit: sha1(`submission:${by.handle}:${n}`),
       },
-      module: 'Proofs.Main',
+      params: { module: 'Proofs.Main' },
     };
     const { submission } = await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
     await moveIntoPast(market);
@@ -730,7 +725,7 @@ async function moveIntoPast(market: SeededMarket) {
  * Markets that ran out of time with nothing proved: traded while open, then
  * moved past their due date. The rejected proofs on their challenge are dated
  * before it, so they count; with no proof passed and none waiting, `settleDue`
- * resolves them NO, as the verification worker does on its next tick.
+ * resolves them NO, as the web Worker does every minute.
  */
 async function expireMarkets(expired: SeededMarket[]) {
   for (const market of expired) {
@@ -767,7 +762,7 @@ async function main() {
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
   const verifier = await seedVerifier(dev.admin);
-  const challenges = await seedChallenges([...people, dev.admin]);
+  const challenges = await seedChallenges([...people, dev.admin], verifier.id);
   const all = await seedMarkets(challenges, verifier, people);
   const open = all.filter((m) => !m.due);
   const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);
@@ -777,21 +772,24 @@ async function main() {
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);
-  // Past due when seeded: the verification run above may already have settled them; this catches the rest.
+  // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
   await expireMarkets(expired);
   // Trades and comments were moved into the past above: record who took part when, again.
-  await db.delete(marketParticipants);
+  await db.delete(problemParticipants);
   await recordParticipants(db);
+  await db.execute(
+    sql`update problems p set last_comment_at = (select max(c.created_at) from comments c where c.problem_id = p.id)`,
+  );
 
   const [resolved] = await db
     .select({ n: sql<number>`count(*)::int`, no: sql<number>`count(*) filter (where ${outcomes.label} = 'no')::int` })
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links} comments (${links} linking other markets), ${followCount} follows
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links} comments (${links} linking other problems), ${followCount} follows
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

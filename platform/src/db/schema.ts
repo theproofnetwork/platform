@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm';
 import {
+  check,
   bigint,
   bigserial,
-  check,
   boolean,
   customType,
   doublePrecision,
@@ -18,7 +18,9 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { CurrentRun, RunResult } from '@/lib/runner';
+import type { Manifest } from '@/lib/contract';
+import type { Values } from '@/lib/contract/parameters';
+import type { RunResult } from '@/lib/runner';
 import { user } from './auth-schema';
 
 /**
@@ -80,16 +82,52 @@ export const accounts = pgTable(
  * which alone writes it): one per Better Auth user, replaced by every new one,
  * deleted when used. Keyed on the user, not the trader account, because a
  * code mailed to a new address comes before the account: redeeming it
- * confirms the address, which makes the account. Only the SHA-256 is stored.
+ * confirms the address, which makes the account. Only the SHA-256 is stored,
+ * and it is unique: a code alone finds its user.
  */
-export const agentCodes = pgTable('agent_codes', {
-  userId: text('user_id')
-    .primaryKey()
-    .references(() => user.id, { onDelete: 'cascade' }),
+export const agentCodes = pgTable(
+  'agent_codes',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** SHA-256 of the code in its normal spelling, hex. */
+    codeHash: text('code_hash').notNull(),
+    /** Mailed to the person (`POST /agent/code`), rather than shown to them signed in: it also signs their browser in. */
+    mailed: boolean('mailed').notNull().default(false),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('agent_codes_code_hash_key').on(t.codeHash)],
+);
+
+/**
+ * Sign-in links an AI agent asks for (`server/agent-links.ts`, which alone
+ * writes it): the person opens `/agent/connect/<id>` in their browser, signs
+ * in there (or signs up), and approves; the agent, holding the secret, then
+ * gets its token. Deleted when used, declined, or once a newer link finds it
+ * expired.
+ */
+export const agentLinks = pgTable('agent_links', {
+  /** The code in the address the person opens: not a secret, since approving needs their session. */
+  id: text('id').primaryKey(),
+  /** SHA-256 of the secret only the agent has, hex. */
+  secretHash: text('secret_hash').notNull().unique(),
+  /** What the agent says it is, shown to the person. */
+  agent: text('agent').notNull().default(''),
+  /**
+   * The network the agent asked from (`networkKey`: an IPv4 address, or an
+   * IPv6 /64), or null when unknown. A browser on another one must type
+   * {@link codeHash}'s code to approve. Kept for the link's life only.
+   */
+  network: text('network'),
+  /** SHA-256 of the short code the agent shows the person, hex. */
   codeHash: text('code_hash').notNull(),
+  /** Wrong codes typed so far; the link ends at the fifth. */
+  wrongCodes: integer('wrong_codes').notNull().default(0),
+  /** Set when the person approves. */
+  userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
   expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
-  /** Wrong codes tried against this one. */
-  attempts: integer('attempts').notNull().default(0),
   createdAt: createdAt(),
 });
 
@@ -106,9 +144,10 @@ const gitCommit = () => ({
 });
 
 /**
- * A challenge: a challenge locator (git commit, Lean module, theorem name)
- * plus a human title and description. The locator is what decides; the title
- * and description never do. Immutable once created, and unique by locator.
+ * A challenge: a question a verifier can judge answers to. What decides is the
+ * verifier, the values of the fields it declares (`lib/contract/parameters.ts`)
+ * and, if it wants one, a repository at a commit. The title and description
+ * never do. Immutable once created, and unique by what decides.
  */
 export const challenges = pgTable(
   'challenges',
@@ -118,17 +157,24 @@ export const challenges = pgTable(
     title: text('title').notNull(),
     /** Markdown with TeX math. Never decides anything. */
     description: text('description'),
-    ...gitCommit(),
+    /** Another verifier is another question, so a challenge is tied to one. */
+    verifierId: uuid('verifier_id')
+      .notNull()
+      .references((): AnyPgColumn => verifiers.id),
+    /** The values of the verifier's fields. */
+    params: jsonb('params').$type<Values>().notNull(),
+    /** Null for a verifier whose challenges have no repository. */
+    repoUrl: text('repo_url'),
+    commit: text('commit'),
+    sha256: text('sha256'),
     /**
      * The snapshot of the repository at the commit (`server/snapshots/`): `sha256` above is
      * its tree digest, this the sha256 of the bundle, its name in the snapshot store. Null
      * for challenges from before snapshots; those can't be run.
      */
     bundleSha256: text('bundle_sha256'),
-    module: text('module').notNull(),
-    theorem: text('theorem').notNull(),
     /**
-     * The module's Lean file at the commit, fetched from GitHub the first time
+     * The file it names at the commit, fetched from GitHub the first time
      * the market page shows it (`server/challenge-source.ts`). Display only,
      * never decides anything; null until fetched or when it can't be.
      */
@@ -143,17 +189,23 @@ export const challenges = pgTable(
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /**
-     * What the search matches: the title (A), then the slug and the Lean names
-     * (B), then the description and the statement (C). Lean names are split
-     * on `.`, `_` and `-`, so `Nat.twin_prime` is found by "twin prime".
+     * What the home page's search matches: the title (A), then the slug and the
+     * values (B), then the description and the statement (C). Values and the
+     * statement are split on `.`, `_` and `-`, so `Nat.twin_prime` is found by
+     * "twin prime".
      */
     searchVector: tsvector('search_vector').generatedAlwaysAs(
-      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || coalesce(theorem, '') || ' ' || coalesce(module, ''), '-._', '   ')), 'B') || setweight(to_tsvector('english', coalesce(description, '') || ' ' || translate(coalesce(statement, ''), '-._', '   ')), 'C')`,
+      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || params::text, '-._":{}[]', '          ')), 'B') || setweight(to_tsvector('english', coalesce(description, '') || ' ' || translate(coalesce(statement, ''), '-._', '   ')), 'C')`,
     ),
   },
   (t) => [
     uniqueIndex('challenges_slug_key').on(t.slug),
-    uniqueIndex('challenges_locator_key').on(t.repoUrl, t.commit, t.module, t.theorem),
+    uniqueIndex('challenges_locator_key').on(
+      t.verifierId,
+      sql`coalesce(${t.repoUrl}, '')`,
+      sql`coalesce(${t.commit}, '')`,
+      sql`md5(${t.params}::text)`,
+    ),
     index('challenges_created_idx').on(t.createdAt, t.id),
     index('challenges_search_idx').using('gin', t.searchVector),
   ],
@@ -161,8 +213,7 @@ export const challenges = pgTable(
 
 /**
  * A verifier: a verifier locator (git commit, the folder in that repository,
- * and the container image built from it, pinned by digest). The runner runs the image (F-003). Registered by
- * admins only: the platform builds verifier images itself (F-004).
+ * and the container image built from it, pinned by digest), and the manifest that says how nodes run it.
  */
 export const verifiers = pgTable(
   'verifiers',
@@ -176,20 +227,55 @@ export const verifiers = pgTable(
     folder: text('folder').notNull(),
     /** `<name>@sha256:<digest>`, never a tag. */
     image: text('image').notNull(),
+    /** How a node runs it (`lib/contract`). */
+    manifest: jsonb('manifest').$type<Manifest>().notNull(),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
+    /** No new markets on it. Those there are go on: people bet on them. */
+    blockedReason: text('blocked_reason'),
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
+    check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
     uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),
   ],
+);
+
+/**
+ * A problem: what people discuss and trade on, and the page they see. It
+ * groups markets, each one question about it (`markets.kind`,
+ * `lib/market-kinds.ts`): today "is it solved by this date?", one market per
+ * due date. Comments and follows belong to the problem, not to a market, so
+ * a discussion outlives every market on it.
+ *
+ * Decides nothing: what a market resolves on is its own (for `solved_by`, a
+ * challenge and its verifier). The title and description are shown only.
+ */
+export const problems = pgTable(
+  'problems',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    slug: text('slug').notNull(),
+    title: text('title').notNull(),
+    /** Markdown with TeX math. Never decides anything. */
+    description: text('description'),
+    createdBy: uuid('created_by').references(() => accounts.id),
+    createdAt: createdAt(),
+    /** The latest comment's time, for "recently active" (`server/comments.ts`). */
+    lastCommentAt: timestamp('last_comment_at', { withTimezone: true, mode: 'date' }),
+  },
+  (t) => [uniqueIndex('problems_slug_key').on(t.slug)],
 );
 
 export const marketStatus = pgEnum('market_status', ['open', 'resolved']);
 
 /**
- * A market: "is the challenge proved, as judged by the verifier, by the due
- * date?" Unique per (challenge, verifier, due date) (specs/platform.md).
+ * A market: one question about a problem, of a kind (`lib/market-kinds.ts`).
+ * The only kind so far, `solved_by`: "is the challenge proved, as judged by
+ * the verifier, by the due date?" Unique per (challenge, verifier, due date)
+ * (specs/platform.md). A kind whose markets have no challenge will make
+ * `challenge_id` and `verifier_id` nullable; `due_at`, when trading stops,
+ * every kind has.
  *
  * `open` until it resolves. Trading stops at `due_at`; the market then stays
  * `open` (shown as closed) until every submission made before the due date
@@ -204,6 +290,14 @@ export const markets = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     slug: text('slug').notNull(),
+    /** The problem it is listed and discussed under. */
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id),
+    /** What it asks (`lib/market-kinds.ts`). */
+    kind: text('kind', { enum: ['solved_by'] })
+      .notNull()
+      .default('solved_by'),
     challengeId: uuid('challenge_id')
       .notNull()
       .references(() => challenges.id),
@@ -235,13 +329,13 @@ export const markets = pgTable(
     lastTradeAt: timestamp('last_trade_at', { withTimezone: true, mode: 'date' }),
     /** The YES price after the latest fill, for sorting. A probability, not money. */
     headline: doublePrecision('headline'),
-    /** The latest comment's time, beside `last_trade_at`, for "recently active". */
-    lastCommentAt: timestamp('last_comment_at', { withTimezone: true, mode: 'date' }),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex('markets_slug_key').on(t.slug),
     uniqueIndex('markets_challenge_verifier_due_key').on(t.challengeId, t.verifierId, t.dueAt),
+    index('markets_problem_due_idx').on(t.problemId, t.dueAt),
+    check('markets_kind', sql`${t.kind} in ('solved_by')`),
     index('markets_status_due_idx').on(t.status, t.dueAt),
     index('markets_created_idx').on(t.createdAt, t.id),
     // A user's page lists the markets they created.
@@ -311,7 +405,7 @@ export const orders = pgTable(
 );
 
 /**
- * Markets an account follows, for the home page's "Following" section. A
+ * Problems an account follows, for the home page's "Following" section. A
  * preference, not market state: the engine never reads it.
  */
 export const follows = pgTable(
@@ -320,12 +414,12 @@ export const follows = pgTable(
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id, { onDelete: 'cascade' }),
-    marketId: uuid('market_id')
+    problemId: uuid('problem_id')
       .notNull()
-      .references(() => markets.id, { onDelete: 'cascade' }),
+      .references(() => problems.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.accountId, t.marketId] }), index('follows_market_id_idx').on(t.marketId)],
+  (t) => [primaryKey({ columns: [t.accountId, t.problemId] }), index('follows_problem_id_idx').on(t.problemId)],
 );
 
 /** Holdings. Signed in the column, but the engine never lets one go below zero. */
@@ -378,23 +472,21 @@ export const submissionStatus = pgEnum('submission_status', [
   'passed',
   'rejected',
   'couldnt_finish',
+  /** Its repository is being copied. It counts as submitted from the start. */
+  'snapshotting',
   /** Can't go on without operators (retries used up, the runner refused); they were alarmed. Not a verdict. */
   'stalled',
 ]);
 
 /**
- * A submission: a submission locator (git commit, Lean module) claimed to
- * prove a challenge under a verifier. It belongs to the (challenge, verifier)
- * pair, not to one market: a pass resolves YES every market on the pair whose
+ * A submission: a repository at a commit, with the values of the verifier's
+ * fields, claimed to solve a challenge. It belongs to the challenge (and its
+ * verifier), not to one market: a pass resolves YES every market on it whose
  * due date it was made by. Public from the start; the locator points at a
  * public repository anyway.
  *
- * Verification (F-005, `server/verification/`) sends `queued` rows to the
- * runner in order of `created_at`; `verifying` means a run is at the runner.
- * A first pass goes back to `queued` for its confirming second run, as does a
- * retry after `infrastructure_error`. `passed` and `rejected` are final and
- * reused for the same locators; after `couldnt_finish` the same locator may be
- * submitted again.
+ * `passed` and `rejected` are final and reused for the same locators; after
+ * `couldnt_finish` or `stalled` the same locator may be submitted again.
  */
 export const submissions = pgTable(
   'submissions',
@@ -412,7 +504,8 @@ export const submissions = pgTable(
     ...gitCommit(),
     /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
     bundleSha256: text('bundle_sha256'),
-    module: text('module').notNull(),
+    /** The values of the verifier's fields for a submission. */
+    params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),
     /** A stable reason code from the verifier or runner, such as `disallowed_axiom`. */
     reason: text('reason'),
@@ -423,15 +516,7 @@ export const submissions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
-    /** Runs sent to the runner so far: first, second and retries. Numbers the idempotency keys. */
-    attempts: integer('attempts').notNull().default(0),
-    /** `infrastructure_error`s so far; past 3 the submission stalls (F-005-AC4). */
-    infraFailures: integer('infra_failures').notNull().default(0),
-    /** The run at the runner, stored before it is sent, so a restart sends the same key (F-005-AC7). */
-    currentRun: jsonb('current_run').$type<CurrentRun>(),
-    /** The first run's result once it passed, waiting for the confirming second run (F-005-AC5). */
-    firstRun: jsonb('first_run').$type<RunResult>(),
-    /** Why it stalled: `retries_exhausted` or `runner_refused`. */
+    /** Why it stalled: `retries_exhausted`. */
     stalledReason: text('stalled_reason'),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }),
   },
@@ -441,10 +526,10 @@ export const submissions = pgTable(
       .on(t.createdAt, t.id)
       .where(sql`status in ('queued', 'verifying')`),
     index('submissions_account_id_idx').on(t.accountId),
-    // One live submission per locator and pair; a `couldnt_finish` one may be retried.
+    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. One without a verdict may be tried again.
     uniqueIndex('submissions_locator_key')
-      .on(t.challengeId, t.verifierId, t.repoUrl, t.commit, t.module)
-      .where(sql`status <> 'couldnt_finish'`),
+      .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
+      .where(sql`status not in ('couldnt_finish', 'stalled')`),
   ],
 );
 
@@ -465,21 +550,22 @@ export const events = pgTable(
 );
 
 /**
- * Market discussion, ported from acceptodds without its pseudonyms or
- * backings: a comment is text attached to a market by an account, shown
- * under the author's handle (`server/comments.ts`). Not market state: the
- * engine never reads it.
+ * A problem's discussion, ported from acceptodds without its pseudonyms or
+ * backings: a comment is text attached to a problem by an account, shown
+ * under the author's handle and their positions in the problem's markets
+ * (`server/comments.ts`). On the problem, not a market, so it outlives every
+ * market's due date. Not market state: the engine never reads it.
  *
  * **Replies nest.** `parent_id` is null on a top-level comment and names the
- * comment answered, on the same market, at any depth.
+ * comment answered, on the same problem, at any depth.
  */
 export const comments = pgTable(
   'comments',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    marketId: uuid('market_id')
+    problemId: uuid('problem_id')
       .notNull()
-      .references(() => markets.id, { onDelete: 'cascade' }),
+      .references(() => problems.id, { onDelete: 'cascade' }),
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id),
@@ -492,7 +578,7 @@ export const comments = pgTable(
       .default(sql`clock_timestamp()`),
   },
   (t) => [
-    index('comments_market_created_idx').on(t.marketId, t.createdAt),
+    index('comments_problem_created_idx').on(t.problemId, t.createdAt),
     index('comments_parent_created_idx').on(t.parentId, t.createdAt, t.id),
     index('comments_account_id_idx').on(t.accountId),
     // The feed across markets, newest first (`GET /comments`).
@@ -523,7 +609,31 @@ export const commentMentions = pgTable(
 );
 
 /**
- * The markets a challenge's description links to: what the challenge builds
+ * Emoji reactions to comments, as on WhatsApp: at most one per account and
+ * comment (a new one replaces it), from the set in `lib/reactions.ts`, which
+ * the API checks (no constraint here, so the set can grow without a
+ * migration). Written by `server/comments.ts` only. Not market state.
+ */
+export const commentReactions = pgTable(
+  'comment_reactions',
+  {
+    commentId: uuid('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    emoji: text('emoji').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.accountId] }),
+    index('comment_reactions_account_id_idx').on(t.accountId),
+  ],
+);
+
+/**
+ * The problems a challenge's description links to: what the challenge builds
  * on (issue #18, `server/links.ts`). Recorded once, when the challenge is
  * created, since a description never changes. Navigation only.
  */
@@ -533,49 +643,52 @@ export const challengeLinks = pgTable(
     challengeId: uuid('challenge_id')
       .notNull()
       .references(() => challenges.id, { onDelete: 'cascade' }),
-    marketId: uuid('market_id')
+    problemId: uuid('problem_id')
       .notNull()
-      .references(() => markets.id, { onDelete: 'cascade' }),
-  },
-  (t) => [primaryKey({ columns: [t.challengeId, t.marketId] }), index('challenge_links_market_id_idx').on(t.marketId)],
-);
-
-/**
- * Who took part in a market, and when last: an account that traded on it or
- * commented on it (`server/participants.ts`), for sorting by recent
- * participants. Written in the trade's or the comment's own transaction.
- * Navigation only.
- */
-export const marketParticipants = pgTable(
-  'market_participants',
-  {
-    marketId: uuid('market_id')
-      .notNull()
-      .references(() => markets.id, { onDelete: 'cascade' }),
-    accountId: uuid('account_id')
-      .notNull()
-      .references(() => accounts.id, { onDelete: 'cascade' }),
-    lastActiveAt: timestamp('last_active_at', { withTimezone: true, mode: 'date' }).notNull(),
+      .references(() => problems.id, { onDelete: 'cascade' }),
   },
   (t) => [
-    primaryKey({ columns: [t.marketId, t.accountId] }),
-    // The recent days' rows, with their market: the sort reads only these.
-    index('market_participants_recent_idx').on(t.lastActiveAt, t.marketId),
+    primaryKey({ columns: [t.challengeId, t.problemId] }),
+    index('challenge_links_problem_id_idx').on(t.problemId),
   ],
 );
 
-/** The markets a comment links to, as `challenge_links`; written in the comment's own transaction. */
+/** The problems a comment links to, as `challenge_links`; written in the comment's own transaction. */
 export const commentLinks = pgTable(
   'comment_links',
   {
     commentId: uuid('comment_id')
       .notNull()
       .references(() => comments.id, { onDelete: 'cascade' }),
-    marketId: uuid('market_id')
+    problemId: uuid('problem_id')
       .notNull()
-      .references(() => markets.id, { onDelete: 'cascade' }),
+      .references(() => problems.id, { onDelete: 'cascade' }),
   },
-  (t) => [primaryKey({ columns: [t.commentId, t.marketId] }), index('comment_links_market_id_idx').on(t.marketId)],
+  (t) => [primaryKey({ columns: [t.commentId, t.problemId] }), index('comment_links_problem_id_idx').on(t.problemId)],
+);
+
+/**
+ * Who took part in a problem, and when last: an account that traded on one of
+ * its markets or commented on it (`server/participants.ts`), for sorting by
+ * recent participants. Written in the trade's or the comment's own
+ * transaction. Navigation only.
+ */
+export const problemParticipants = pgTable(
+  'problem_participants',
+  {
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    lastActiveAt: timestamp('last_active_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.problemId, t.accountId] }),
+    // The recent days' rows, with their problem: the sort reads only these.
+    index('problem_participants_recent_idx').on(t.lastActiveAt, t.problemId),
+  ],
 );
 
 /**
@@ -594,22 +707,6 @@ export const verificationEvidence = pgTable('verification_evidence', {
   decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }).notNull(),
 });
 
-/**
- * What runs cost per budget month (F-005-AC3), in cents: reserved plus spent.
- * One row per UTC month, changed only by single conditional updates, so the
- * limit holds across restarts and concurrent workers. Real money for machines,
- * not play money: no link to the ledger (AGENTS.md invariant 5).
- */
-export const verificationBudget = pgTable(
-  'verification_budget',
-  {
-    /** `YYYY-MM`, UTC. */
-    month: text('month').primaryKey(),
-    usedCents: bigint('used_cents', { mode: 'number' }).notNull().default(0),
-  },
-  (t) => [check('verification_budget_used_cents', sql`${t.usedCents} >= 0`)],
-);
-
 /** Per-credential token buckets for the API rate limit. Bookkeeping, no foreign keys. */
 export const rateLimitBuckets = pgTable('rate_limit_buckets', {
   key: text('key').primaryKey(),
@@ -620,6 +717,7 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
 export type Account = typeof accounts.$inferSelect;
 export type Challenge = typeof challenges.$inferSelect;
 export type Verifier = typeof verifiers.$inferSelect;
+export type Problem = typeof problems.$inferSelect;
 export type Market = typeof markets.$inferSelect;
 export type Outcome = typeof outcomes.$inferSelect;
 export type Submission = typeof submissions.$inferSelect;

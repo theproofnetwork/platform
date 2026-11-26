@@ -1,5 +1,7 @@
 # Architecture
 
+> **History.** The old stack (`runner/`, `verifiers/lean`, `docker-compose.prod.yml`) was removed on 2026-11-25. What runs now: [backend-redesign.md](backend-redesign.md).
+
 Maintained by the AI. Record the tech stack and each significant technical choice, with the reason.
 
 ## Principle: acceptodds plus Lean verification (2026-11-21)
@@ -77,15 +79,15 @@ The home page's search is Postgres full-text search, as in acceptodds: a generat
 Phase 1 of issue #18, asked for directly. The design, its acceptance criteria and what is left for later are in [search.md](search.md). The choices, each still inside the stack above:
 
 - **Still Postgres full-text search, no search service.** The theorem's declaration joins the vector (`challenges.statement`), and `sort=relevance` ranks by `ts_rank` with the existing weights. Enough at the issue's target size; search by meaning (pgvector) waits for a model choice and an evaluation set.
-- **Recent participants, not activity** (2026-11-25, replacing the forward-decayed trade, comment and volume numbers of 2026-11-24, with the user's approval after the review of #24): `market_participants`, one row per market and account with the time of its last trade or comment, written in that trade's or comment's own transaction; the sort counts the last 7 days' rows. The engine has no fee, so trades and volume could be inflated for nothing by trading back and forth, and comments by replying to oneself; an account counts once. An exact window needs no job and no decay, so the decay columns, their rebuild and their logarithms are gone.
+- **Recent participants, not activity** (2026-11-25, replacing the forward-decayed trade, comment and volume numbers of 2026-11-24, with the user's approval after the review of #24): `problem_participants` (per market until main's problems arrived, 2026-11-26), one row per problem and account with the time of its last trade or comment, written in that trade's or comment's own transaction; the sort counts the last 7 days' rows. The engine has no fee, so trades and volume could be inflated for nothing by trading back and forth, and comments by replying to oneself; an account counts once. An exact window needs no job and no decay, so the decay columns, their rebuild and their logarithms are gone.
 - **Offset pagination for the ranked sorts,** keyset for newest first: a ranked order changes as trades arrive, so a keyset over it would skip or repeat rows anyway.
 - **Links as two tables with foreign keys** (`challenge_links`, `comment_links`), recorded once when the text is written, since descriptions and comments are immutable; no polymorphic table, no link types (vision.md: no central judge of how statements relate). Only absolute URLs on the site count, because comments render relative links without an href (`lib/markdown.ts`), a security decision kept as it is.
 - **Comment pages (`/comments/<id>`) as permalinks** rather than anchors on the market page, whose discussion loads a page at a time.
-- **Market sorts** (relevance, newest, most participants this week, ending soon, recently active) in a native `<select>` (`ui/Select`): it posts with the home page's plain GET form, so it works without JavaScript, and phones show their own picker, as `Dialog` is native for its own reason. Comments sort newest, oldest or by most replies.
+- **Market sorts** (relevance, newest, most participants this week, ending soon, recently active) in a native `<select>` (`ui/NativeSelect`; main's Radix `ui/Select` keeps its name): it posts with the home page's plain GET form, so it works without JavaScript, and phones show their own picker, as `Dialog` is native for its own reason. Comments sort newest, oldest or by most replies.
 - **Links are read off the Markdown tree, parsed as the page renders it** (`lib/markdown-tree.ts`, 2026-11-25): a link's target, never its text, and nothing in code. GFM comes from its parts (`micromark-extension-gfm-*`, `mdast-util-gfm`) instead of `remark-gfm`, leaving out the tokenizer for bare URLs, whose time is quadratic in punctuation after a URL (seconds for a long description, in rendering too); `mdast-util-gfm`'s pass over the tree links them in linear time. One list of plugins (`MARKDOWN_SYNTAX`) serves both the renderer and link recording. Texts nested more than 32 levels deep are refused, since parsing and rendering recurse per level.
 - **Lists carry summaries where they show summaries** (2026-11-25): a market list never carries the Lean statement, `view=summary` leaves out the description too, and markets are read without the challenge's source and search vector. The market page lists and polls summaries.
 - **The grouped home list is one window pass** (`views.groupedPage`): numbering each question's due dates and its sort values together, then reading only the page's rows. Measured at 100,000 markets (`npm run bench:search`): 49–61 ms, from 500–1,100 ms with the earlier IN-subquery.
-- **The engine's lock order holds for comments and challenges too:** market rows before account rows. A comment locks its own market and the markets it links to before its inserts lock any account through their foreign keys; a trade or comment records its participant after its market's row is locked.
+- **Links point at problems** (2026-11-26, after main moved comments, follows and reactions onto problems): `challenge_links` and `comment_links` hold a `problem_id`; a link to a market, trade or comment counts for its problem. A comment locks only its own problem row (`FOR NO KEY UPDATE`), never a market, so it cannot deadlock with a trade; linked problems are resolved without locks.
 
 ## Code layout (2026-11-21)
 **Ownership (Tobias, 2026-11-21):** our part is the runner and the Lean verifier; the platform team builds everything else. The two parts share no code.
@@ -427,3 +429,12 @@ Each step comes with its acceptance tests, named after the criteria in F-003.
 - **The app on the acceptodds stack** (after Benedict's OK). The verification service then talks to it through the API.
 - **The Google Cloud and Hetzner adapters,** when the AWS credits run out.
 - **Tiers** (larger machines).
+
+## Backend redesign (issues #8 and #10, branch `backend-redesign`)
+Design, reasons and decisions are in [backend-redesign.md](backend-redesign.md). In short: Cloudflare Workers with vinext and Hyperdrive to our own Postgres; a verification Worker with its own database role; Rust executors with gVisor on machines that exist only while there is work; a prepaid compute wallet per account. It replaces the runner service, its SQLite database and the two-run rule at the cutover. Choices of the Lean part:
+- **One manifest, no expressions.** Steps, groups, fetches and fan-outs are data; all logic is in the verifier's containers.
+- **Archives by a key over everything a step can read,** computed by the platform, instead of a key a verifier names: no verifier or submission can reach another's archive.
+- **Optimistic pointers plus one builder at a time,** so a lost node costs time and never an archive.
+- **Lake's own API (a small compiled program) lists packages and modules,** since `lake query` shows no package edges and no options.
+- **Python for the steps' scripts:** they parse JSON and untrusted manifests, which shell does badly. Standard library only.
+- **Snapshots on Workers are taken by fetch nodes, without history,** and differ from the older notes above: users name github.com repositories only, and dependencies may come from any public host (issue #10), by name, never an address.

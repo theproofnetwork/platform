@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { openApiDocument } from '@/server/api/openapi';
 import { api, personWithToken } from './api-client';
+import { standIn } from '../../scripts/stand-in';
 import { closePool, resetDatabase } from './helpers';
 
 /**
@@ -27,6 +28,7 @@ const lean = {
     image:
       'ghcr.io/theproofnetwork/lean-verifier@sha256:678de89ef1d877071f5b01fc7744c9925061876be37d0fff6926f0c3a7a6f71d',
   },
+  manifest: standIn,
 };
 
 describe('verifiers', () => {
@@ -38,7 +40,7 @@ describe('verifiers', () => {
     const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
     const created = await api('POST', '/verifiers', { token: admin.token, body: lean });
     expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({ slug: 'lean', locator: lean.locator });
+    expect(created.body).toMatchObject({ slug: 'lean', locator: lean.locator, state: 'preparing' });
 
     const again = await api('POST', '/verifiers', { token: admin.token, body: { ...lean, slug: 'lean-2' } });
     expect(again.status).toBe(409);
@@ -49,6 +51,12 @@ describe('verifiers', () => {
     const one = await api('GET', '/verifiers/lean');
     expect(one.body.id).toBe(created.body.id);
     expect((await api('GET', '/verifiers/nope')).status).toBe(404);
+  });
+
+  it('need a manifest', async () => {
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    const res = await api('POST', '/verifiers', { token: admin.token, body: { ...lean, manifest: undefined } });
+    expect(res.status).toBe(400);
   });
 
   it('refuse an image pinned by tag', async () => {

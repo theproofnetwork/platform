@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  A monthly budget that stops proofexchange from starting new verification machines. Create it
+  in us-east-1, after runner-nodes.yaml: it needs the user made there.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Gets the budget alerts.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 80
+    Description: At this cost per month, before credits, no new machines can be started.
+
+Resources:
+  NoNewMachines:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Attached by the budget when it is used up
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Deny, Action: ec2:RunInstances, Resource: '*' }]
+
+  BudgetRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: budgets.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: block-new-machines
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [iam:AttachUserPolicy, iam:DetachUserPolicy]
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/proofexchange-node-scaler
+                Condition: { ArnEquals: { 'iam:PolicyARN': !Ref NoNewMachines } }
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: proofexchange-nodes
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+        # Credits would hide the cost, and the budget would never react.
+        CostTypes: { IncludeCredit: false, IncludeRefund: false }
+      NotificationsWithSubscribers:
+        - Notification:
+            { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  BudgetAction:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref Budget
+      ActionType: APPLY_IAM_POLICY
+      ActionThreshold: { Type: PERCENTAGE, Value: 100 }
+      NotificationType: ACTUAL
+      ApprovalModel: AUTOMATIC
+      ExecutionRoleArn: !GetAtt BudgetRole.Arn
+      Definition:
+        IamActionDefinition:
+          PolicyArn: !Ref NoNewMachines
+          Users: [proofexchange-node-scaler]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]

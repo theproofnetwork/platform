@@ -2,7 +2,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { accounts, challengeLinks, challenges, commentLinks, comments, marketParticipants, markets } from '@/db/schema';
+import {
+  accounts,
+  challengeLinks,
+  challenges,
+  commentLinks,
+  comments,
+  markets,
+  problemParticipants,
+  problems,
+  verifiers,
+} from '@/db/schema';
 import { getPool } from '@/db';
 import { challengeStatement, fillStatements } from '@/server/challenge-source';
 import { createChallenge } from '@/server/challenges';
@@ -62,8 +72,7 @@ async function open(
           description: o.description,
           locator: {
             git: { repoUrl: 'https://github.com/example/challenges', commit: made.toString(16).padStart(40, '0') },
-            module: o.module ?? `Challenges.C${made}`,
-            theorem: o.theorem ?? `Challenges.C${made}.main`,
+            params: { module: o.module ?? `Challenges.C${made}`, theorem: o.theorem ?? `Challenges.C${made}.main` },
           },
         },
         verifier: 'lean',
@@ -74,8 +83,10 @@ async function open(
   return res.body;
 }
 
+/** A comment on the problem of the market `marketId`. */
 async function comment(token: string, marketId: string, body: string): Promise<Body> {
-  const res = await api('POST', `/markets/${marketId}/comments`, { token, body: { body } });
+  const problemId = (await get(`/markets/${marketId}`)).problem.id;
+  const res = await api('POST', `/problems/${problemId}/comments`, { token, body: { body } });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   return res.body;
 }
@@ -96,6 +107,9 @@ async function buy(token: string, marketId: string, outcome: 'yes' | 'no' = 'yes
   });
   expect(fill.status, JSON.stringify(fill.body)).toBe(201);
 }
+
+/** The verifier the markets are on, for `challengeStatement`. */
+const lean = async () => (await db.select().from(verifiers).where(eq(verifiers.slug, 'lean')))[0];
 
 /** GitHub answering 404: tests never fetch anything. */
 const notFound = (async () => new Response('', { status: 404 })) as unknown as typeof fetch;
@@ -136,13 +150,13 @@ describe('statements in search', () => {
     const row = async () => (await db.select().from(challenges).where(eq(challenges.id, market.challenge.id)))[0];
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual([]);
     const github = (async () => new Response(TWIN)) as unknown as typeof fetch;
-    await challengeStatement(await row(), { db, fetch: github });
+    await challengeStatement(await row(), await lean(), { db, fetch: github });
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual(['Fetched']);
 
-    // The file kept from before migration 0005, which added statements: the next view fills it, with no fetch.
+    // The file kept from before migration 0013, which added statements: the next view fills it, with no fetch.
     await db.update(challenges).set({ statement: null }).where(eq(challenges.id, market.challenge.id));
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual([]);
-    await challengeStatement(await row(), { db, fetch: notFound });
+    await challengeStatement(await row(), await lean(), { db, fetch: notFound });
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual(['Fetched']);
   });
 
@@ -208,15 +222,16 @@ describe('ranking', () => {
     expect(titlesOf(await get('/markets?sort=relevance'))).toEqual(['Ternary problem', 'Goldbach conjecture']);
   });
 
-  /** Moves every participant of `marketId` back, as if they last took part `days` ago. */
+  /** Moves every participant of the problem of `marketId` back, as if they last took part `days` ago. */
   async function tookPartDaysAgo(marketId: string, days: number) {
+    const [market] = await db.select().from(markets).where(eq(markets.id, marketId));
     await db
-      .update(marketParticipants)
+      .update(problemParticipants)
       .set({ lastActiveAt: new Date(Date.now() - days * DAY) })
-      .where(eq(marketParticipants.marketId, marketId));
+      .where(eq(problemParticipants.problemId, market.problemId));
   }
 
-  it('I18-AC4: participants ranks by the accounts that traded or commented this week, each once', async () => {
+  it('I18-AC4: participants ranks by the accounts that traded or commented on a problem this week, each once', async () => {
     const [alice, bob, carol, dave] = await Promise.all(
       ['alice', 'bob', 'carol', 'dave'].map((h) => personWithToken(h)),
     );
@@ -263,11 +278,11 @@ describe('ranking', () => {
     await buy(bob.token, two.id);
     await buy(bob.token, two.id, 'no');
     const rows = () =>
-      db.select().from(marketParticipants).orderBy(marketParticipants.marketId, marketParticipants.accountId);
+      db.select().from(problemParticipants).orderBy(problemParticipants.problemId, problemParticipants.accountId);
     const kept = await rows();
     expect(kept).toHaveLength(3);
 
-    await db.delete(marketParticipants);
+    await db.delete(problemParticipants);
     expect(await recordParticipants(db)).toBe(3);
     expect(await rows()).toEqual(kept);
     // Safe to run again, and it never moves a time back.
@@ -312,14 +327,14 @@ describe('ranking', () => {
     ]);
   });
 
-  it('lists one row per question when searching, counts questions, and pages grouped lists without repeats', async () => {
+  it('lists one row per problem when searching, counts problems, and pages grouped lists without repeats', async () => {
     const alice = await personWithToken('alice');
     const twin = await open(alice.token, { title: 'Twin primes' });
     await open(alice.token, { challenge: twin.challenge.slug, dueInDays: 90 });
     await open(alice.token, { title: 'Twin towers of numbers' });
     await open(alice.token, { title: 'Goldbach' });
 
-    // The search reads the challenge, so the list joins it; one row per question either way.
+    // The search reads the challenge, so the list joins it; one row per problem either way.
     expect(titlesOf(await get('/markets?q=twin&grouped=true')).sort()).toEqual([
       'Twin primes',
       'Twin towers of numbers',
@@ -342,7 +357,7 @@ describe('ranking', () => {
     }
   });
 
-  it('shows a question with nothing open by the due date being verified, not a resolved one', async () => {
+  it('shows a problem with nothing open by the due date being verified, not a resolved one', async () => {
     const alice = await personWithToken('alice');
     const verifying = await open(alice.token, { title: 'Pending proof', dueInDays: 60 });
     const resolved = await open(alice.token, { challenge: verifying.challenge.slug, dueInDays: 30 });
@@ -364,7 +379,7 @@ describe('ranking', () => {
     expect(titlesOf(grouped)).toEqual(['Pending proof', 'Open question']);
   });
 
-  it('migration 0005 records who took part so far, and the latest comments, as the app keeps them', async () => {
+  it('migration 0013 records who took part so far, and the latest comments, as the app keeps them', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const market = await open(alice.token, { title: 'Traded' });
@@ -372,24 +387,25 @@ describe('ranking', () => {
     await comment(bob.token, market.id, 'Hello.');
     await comment(alice.token, market.id, 'Hello back.');
     const read = async () => ({
-      participants: await db.select().from(marketParticipants).orderBy(marketParticipants.accountId),
-      lastCommentAt: (await db.select().from(markets).where(eq(markets.id, market.id)))[0].lastCommentAt,
+      participants: await db.select().from(problemParticipants).orderBy(problemParticipants.accountId),
+      lastCommentAt: (await db.select().from(problems).where(eq(problems.id, market.problem.id)))[0].lastCommentAt,
     });
     const kept = await read();
     expect(kept.participants).toHaveLength(2);
+    expect(kept.lastCommentAt).not.toBeNull();
 
-    const migration = readFileSync(join(process.cwd(), 'drizzle/0005_search_links.sql'), 'utf8');
+    const migration = readFileSync(join(process.cwd(), 'drizzle/0013_search_links.sql'), 'utf8');
     const backfills = migration
       .split('--> statement-breakpoint')
-      .filter((st) => st.includes('INSERT INTO "market_participants"') || st.includes('UPDATE "markets" m SET'));
+      .filter((st) => st.includes('INSERT INTO "problem_participants"') || st.includes('UPDATE "problems" p SET'));
     expect(backfills).toHaveLength(2);
-    await db.delete(marketParticipants);
-    await db.update(markets).set({ lastCommentAt: null });
+    await db.delete(problemParticipants);
+    await db.update(problems).set({ lastCommentAt: null });
     for (const backfill of backfills) await db.execute(sql.raw(backfill));
     expect(await read()).toEqual(kept);
   });
 
-  it('pages a ranked sort by offset without repeats, and ranks a grouped question by its busiest due date', async () => {
+  it('pages a ranked sort by offset without repeats, and lists a grouped problem by its next due date', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const first = await open(alice.token, { title: 'Grouped' });
@@ -410,7 +426,7 @@ describe('ranking', () => {
     expect(new Set(seen).size).toBe(4);
     expect(seen[0]).toBe(later.slug);
 
-    // Grouped, the question shows its next due date but ranks by the busier later one.
+    // Grouped, the problem shows its next due date, and ranks by its participants all the same.
     const grouped = await get('/markets?sort=participants&grouped=true');
     expect(slugsOf(grouped)[0]).toBe(first.slug);
   });
@@ -418,8 +434,9 @@ describe('ranking', () => {
 
 describe('links', () => {
   /**
-   * T, L1 and L2, and R, whose description reduces T to L1 and L2. Two more
-   * markets appear in it only in forms that don't count: in code, and as a
+   * T, L1 and L2, and R, whose description reduces T to L1 and L2 (linking a
+   * problem's page, a market's and a market's trades). Two more markets appear
+   * in it only in forms that don't count: in code, and as a
    * relative link (which comments don't show as a link), or on another site.
    */
   async function decomposition(token: string) {
@@ -431,7 +448,7 @@ describe('links', () => {
     const r = await open(token, {
       title: 'R',
       description: [
-        `[T](${ORIGIN}/markets/${t.slug}) follows from **${ORIGIN}/markets/${l1.slug}**`,
+        `[T](${ORIGIN}/problems/${t.problem.slug}) follows from **${ORIGIN}/markets/${l1.slug}**`,
         `and [L2](${ORIGIN}/markets/${l2.id}/trades), named by its id.`,
         `Not links: \`${ORIGIN}/markets/${inCode.slug}\`, the relative [path](/markets/${relative.slug}),`,
         `https://example.com/markets/${inCode.slug} and [no market](${ORIGIN}/markets/nothing-here).`,
@@ -440,13 +457,13 @@ describe('links', () => {
     return { t, l1, l2, r, inCode, relative };
   }
 
-  it('I18-AC5: records platform links to markets in a description or a comment, and nothing else', async () => {
+  it('I18-AC5: records platform links to problems in a description or a comment, and nothing else', async () => {
     const alice = await personWithToken('alice');
     const { t, l1, l2, r, inCode, relative } = await decomposition(alice.token);
     const recorded = await db.select().from(challengeLinks);
-    const marketOf = new Map([t, l1, l2, inCode, relative].map((m: Body) => [m.id, m.challenge.title]));
+    const problemOf = new Map([t, l1, l2, inCode, relative].map((m: Body) => [m.problem.id, m.problem.title]));
     expect(recorded.every((l) => l.challengeId === r.challenge.id)).toBe(true);
-    expect(recorded.map((l) => marketOf.get(l.marketId)).sort()).toEqual(['L1', 'L2', 'T']);
+    expect(recorded.map((l) => problemOf.get(l.problemId)).sort()).toEqual(['L1', 'L2', 'T']);
 
     const tLater = await open(alice.token, { challenge: t.challenge.slug, dueInDays: 90 });
     const elsewhere = await open(alice.token, { title: 'Elsewhere' });
@@ -456,8 +473,8 @@ describe('links', () => {
       t.id,
       [
         `See [L1](${ORIGIN}/markets/${l1.slug}#comments) and [L1 again](${ORIGIN}/markets/${l1.slug}/trades).`,
-        `A comment's page links its market: ${remark.url}`,
-        `Our own question's other due date doesn't count: ${ORIGIN}/markets/${tLater.slug}.`,
+        `A comment's page links its problem: ${remark.url}`,
+        `Our own problem's other due date doesn't count: ${ORIGIN}/markets/${tLater.slug}, nor its page: ${t.problem.url}.`,
         '```',
         `${ORIGIN}/markets/${l2.slug}`,
         '```',
@@ -470,14 +487,17 @@ describe('links', () => {
       ].join('\n'),
     );
     const fromComment = await db.select().from(commentLinks).where(eq(commentLinks.commentId, posted.id));
-    expect(fromComment.map((l) => l.marketId).sort()).toEqual([l1.id, elsewhere.id].sort());
+    expect(fromComment.map((l) => l.problemId).sort()).toEqual([l1.problem.id, elsewhere.problem.id].sort());
   });
 
   it('I18-AC5: a comment or a description nested too deeply to show is refused, and nothing is stored', async () => {
     const alice = await personWithToken('alice');
     const m = await open(alice.token, { title: 'Shallow' });
     const deep = `${'> '.repeat(40)}https://test.local/markets/${m.slug}`;
-    const refused = await api('POST', `/markets/${m.id}/comments`, { token: alice.token, body: { body: deep } });
+    const refused = await api('POST', `/problems/${m.problem.id}/comments`, {
+      token: alice.token,
+      body: { body: deep },
+    });
     expect(refused.status).toBe(400);
     expect(refused.body.error.message).toMatch(/nests at most \d+ levels deep/);
     const challengesBefore = (await db.select().from(challenges)).length;
@@ -489,8 +509,7 @@ describe('links', () => {
           description: deep,
           locator: {
             git: { repoUrl: 'https://github.com/example/challenges', commit: 'd'.repeat(40) },
-            module: 'Challenges.Deep',
-            theorem: 'Challenges.Deep.main',
+            params: { module: 'Challenges.Deep', theorem: 'Challenges.Deep.main' },
           },
         },
         verifier: 'lean',
@@ -503,7 +522,7 @@ describe('links', () => {
     expect(await db.select().from(commentLinks)).toHaveLength(0);
   });
 
-  it('I18-AC6: linkedFrom lists what a challenge builds on, linksTo what builds on it', async () => {
+  it('I18-AC6: linkedFrom lists what a problem builds on, linksTo what builds on it', async () => {
     const alice = await personWithToken('alice');
     const { l1, r } = await decomposition(alice.token);
     const l1Later = await open(alice.token, { challenge: l1.challenge.slug, dueInDays: 90 });
@@ -511,13 +530,15 @@ describe('links', () => {
     expect(titlesOf(await get(`/markets?linkedFrom=${r.slug}`)).sort()).toEqual(['L1', 'L1', 'L2', 'T']);
     expect(titlesOf(await get(`/markets?linkedFrom=${r.slug}&grouped=true`)).sort()).toEqual(['L1', 'L2', 'T']);
     expect(titlesOf(await get(`/markets?linksTo=${l1.slug}`))).toEqual(['R']);
-    // Links are per challenge: another due date of L1 is built on just the same.
+    // Links are per problem: another due date of L1, or L1's problem itself, is built on just the same.
     expect(titlesOf(await get(`/markets?linksTo=${l1Later.id}`))).toEqual(['R']);
+    expect(titlesOf(await get(`/markets?linksTo=${l1.problem.slug}`))).toEqual(['R']);
+    expect(titlesOf(await get(`/markets?linkedFrom=${r.problem.id}&grouped=true`)).sort()).toEqual(['L1', 'L2', 'T']);
     expect(titlesOf(await get(`/markets?linksTo=${r.slug}`))).toEqual([]);
     expect((await api('GET', '/markets?linksTo=no-such-market')).status).toBe(404);
   });
 
-  it('I18-AC7: the comment feed lists comments linking a market, and an author’s comments, newest first', async () => {
+  it('I18-AC7: the comment feed lists comments linking a problem, and an author’s comments, newest first', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const { t, l1 } = await decomposition(alice.token);
@@ -527,7 +548,7 @@ describe('links', () => {
 
     const linking = await get(`/comments?linksTo=${t.slug}`);
     expect(linking.items.map((c: Body) => c.id)).toEqual([second.id, first.id]);
-    expect(linking.items[0].market).toMatchObject({ id: l1.id, slug: l1.slug, title: 'L1' });
+    expect(linking.items[0].problem).toMatchObject({ id: l1.problem.id, slug: l1.problem.slug, title: 'L1' });
 
     const bobs = await get('/comments?author=bob');
     expect(bobs.items.map((c: Body) => c.body)).toEqual(['No links here.', first.body]);
@@ -542,7 +563,7 @@ describe('links', () => {
     expect(pageTwo.nextCursor).toBeNull();
     expect((await api('GET', '/comments?author=nobody')).status).toBe(404);
 
-    // On T's own challenge, another due date linking T is no link between statements.
+    // On T's own problem, a comment linking T is no link between problems.
     const tLater = await open(alice.token, { challenge: t.challenge.slug, dueInDays: 90 });
     await comment(bob.token, tLater.id, `The other due date: ${ORIGIN}/markets/${t.slug}`);
     expect((await get(`/comments?linksTo=${t.slug}`)).items.map((c: Body) => c.id)).toEqual([second.id, first.id]);
@@ -554,7 +575,10 @@ describe('comment sorts', () => {
     const alice = await personWithToken('alice');
     const market = await open(alice.token, { title: 'Discussed' });
     const reply = async (parentId: string, body: string) => {
-      const res = await api('POST', `/markets/${market.id}/comments`, { token: alice.token, body: { body, parentId } });
+      const res = await api('POST', `/problems/${market.problem.id}/comments`, {
+        token: alice.token,
+        body: { body, parentId },
+      });
       expect(res.status).toBe(201);
     };
     const a = await comment(alice.token, market.id, 'A');
@@ -569,7 +593,7 @@ describe('comment sorts', () => {
       let cursor: string | null = null;
       do {
         const page: Body = await get(
-          `/markets/${market.id}/comments?limit=2&sort=${sort}${cursor ? `&cursor=${cursor}` : ''}`,
+          `/problems/${market.problem.id}/comments?limit=2&sort=${sort}${cursor ? `&cursor=${cursor}` : ''}`,
         );
         bodies.push(...page.comments.map((x: Body) => x.body));
         cursor = page.nextCursor;
@@ -579,21 +603,21 @@ describe('comment sorts', () => {
     expect(await order('new')).toEqual(['C', 'B', 'A']);
     expect(await order('old')).toEqual(['A', 'B', 'C']);
     expect(await order('replies')).toEqual(['A', 'C', 'B']);
-    expect((await api('GET', `/markets/${market.id}/comments?sort=best`)).status).toBe(400);
+    expect((await api('GET', `/problems/${market.problem.id}/comments?sort=best`)).status).toBe(400);
     // A cursor belongs to its order: a newest-first one means nothing to "most replies", and back.
-    const byDate = await get(`/markets/${market.id}/comments?limit=1&sort=new`);
-    const byReplies = await get(`/markets/${market.id}/comments?limit=1&sort=replies`);
-    expect((await api('GET', `/markets/${market.id}/comments?sort=replies&cursor=${byDate.nextCursor}`)).status).toBe(
-      400,
-    );
-    expect((await api('GET', `/markets/${market.id}/comments?sort=new&cursor=${byReplies.nextCursor}`)).status).toBe(
-      400,
-    );
+    const byDate = await get(`/problems/${market.problem.id}/comments?limit=1&sort=new`);
+    const byReplies = await get(`/problems/${market.problem.id}/comments?limit=1&sort=replies`);
+    expect(
+      (await api('GET', `/problems/${market.problem.id}/comments?sort=replies&cursor=${byDate.nextCursor}`)).status,
+    ).toBe(400);
+    expect(
+      (await api('GET', `/problems/${market.problem.id}/comments?sort=new&cursor=${byReplies.nextCursor}`)).status,
+    ).toBe(400);
   });
 });
 
 describe('trade permalinks', () => {
-  it('I18-AC14: a trade has a page and an API view with its market, never its account, and links its market', async () => {
+  it('I18-AC14: a trade has a page and an API view with its market, never its account, and links its problem', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const market = await open(alice.token, { title: 'Traded' });
@@ -623,22 +647,22 @@ describe('trade permalinks', () => {
       url,
       outcome: 'no',
       sharesMicro: '2000000',
-      market: { id: market.id, slug: market.slug, title: 'Traded', url: `${ORIGIN}/markets/${market.slug}` },
+      market: { id: market.id, slug: market.slug, title: market.question, url: market.url },
     });
     expect((await api('GET', '/trades/00000000-0000-4000-8000-000000000000')).status).toBe(404);
 
-    // Linked from a comment on another market, the trade links its market.
+    // Linked from a comment on another problem, the trade links its problem.
     const elsewhere = await open(alice.token, { title: 'Elsewhere' });
     const linking = await comment(alice.token, elsewhere.id, `Look at this sell: ${url}`);
     const recorded = await db.select().from(commentLinks).where(eq(commentLinks.commentId, linking.id));
-    expect(recorded.map((l) => l.marketId)).toEqual([market.id]);
-    expect((await get(`/comments?linksTo=${market.slug}`)).items.map((x: Body) => x.market.title)).toEqual([
+    expect(recorded.map((l) => l.problemId)).toEqual([market.problem.id]);
+    expect((await get(`/comments?linksTo=${market.slug}`)).items.map((x: Body) => x.problem.title)).toEqual([
       'Elsewhere',
     ]);
   });
 });
 
-describe('the backfill after migration 0005 (npm run search:backfill)', () => {
+describe('the backfill after migration 0013 (npm run search:backfill)', () => {
   it('fills statements, records links in older texts and who took part, and can run again', async () => {
     const alice = await personWithToken('alice');
     setSnapshotter(fakeSnapshotter({ 'Challenges/Twin.lean': TWIN }));
@@ -653,10 +677,12 @@ describe('the backfill after migration 0005 (npm run search:backfill)', () => {
       .update(challenges)
       .set({ description: `Uses ${ORIGIN}/markets/${target.slug}.` })
       .where(eq(challenges.id, older.challenge.id));
-    await db
-      .insert(comments)
-      .values({ marketId: kept.id, accountId: alice.account.id, body: `See ${ORIGIN}/markets/${target.slug}` });
-    await db.delete(marketParticipants);
+    await db.insert(comments).values({
+      problemId: kept.problem.id,
+      accountId: alice.account.id,
+      body: `See ${ORIGIN}/markets/${target.slug}`,
+    });
+    await db.delete(problemParticipants);
 
     expect(await fillStatements({ db, fetch: notFound })).toBe(1);
     expect(await recordExistingLinks(db)).toBe(2);
@@ -664,7 +690,7 @@ describe('the backfill after migration 0005 (npm run search:backfill)', () => {
 
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual(['Kept']);
     expect(titlesOf(await get(`/markets?linksTo=${target.slug}`))).toEqual(['Older']);
-    expect((await get(`/comments?linksTo=${target.slug}`)).items.map((c: Body) => c.market.title)).toEqual(['Kept']);
+    expect((await get(`/comments?linksTo=${target.slug}`)).items.map((c: Body) => c.problem.title)).toEqual(['Kept']);
     // Counted again: Target's trade, and Kept's comment; Older has neither.
     expect(titlesOf(await get('/markets?sort=participants')).at(-1)).toBe('Older');
 
@@ -691,65 +717,59 @@ describe('the backfill after migration 0005 (npm run search:backfill)', () => {
 });
 
 describe('lock order', () => {
-  /** Waits until some transaction of the test database waits for a row lock. */
-  async function someoneWaitsForALock() {
-    for (let i = 0; i < 200; i++) {
-      const { rows } = await getPool().query(
-        `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
-      );
-      if (rows[0].n > 0) return;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    throw new Error('nothing waited for a lock');
-  }
-
   /**
    * Holds `marketId`'s row as a trade does (`engine.ts`: market rows before
-   * account rows), lets `write` start and block on it, then takes the trader's
-   * account. Writing a text that links the market must not take the account
-   * first: Postgres would abort one of the two with a deadlock (40P01).
+   * account rows) while `write` runs, then takes the trader's account. A text
+   * that links the market's problem never locks a market (`server/links.ts`),
+   * so it is written while the trade still holds the market; an earlier version,
+   * which locked linked markets after the author's account, deadlocked here.
    */
-  async function asATradeHoldsTheMarket(marketId: string, traderId: string, write: () => Promise<unknown>) {
+  async function whileATradeHoldsTheMarket(marketId: string, traderId: string, write: () => Promise<unknown>) {
     const trade = await getPool().connect();
     try {
       await trade.query('begin');
       await trade.query('select 1 from markets where id = $1 for update', [marketId]);
-      const written = write().then(
-        () => 'written',
-        (err: unknown) => err,
-      );
-      await someoneWaitsForALock();
+      const written = await Promise.race([
+        write().then(
+          () => 'written',
+          (err: unknown) => err,
+        ),
+        new Promise((resolve) => setTimeout(() => resolve('waited for the market'), 5_000)),
+      ]);
+      expect(written).toBe('written');
       await trade.query('select 1 from accounts where id = $1 for update', [traderId]);
       await trade.query('commit');
-      expect(await written).toBe('written');
     } finally {
       await trade.query('rollback').catch(() => {});
       trade.release();
     }
   }
 
-  it('a comment linking a market waits for a trade on it instead of deadlocking', async () => {
+  it('a comment linking a market is written while a trade holds it', async () => {
     const alice = await personWithToken('alice');
     const here = await open(alice.token, { title: 'Here' });
     const there = await open(alice.token, { title: 'There' });
-    await asATradeHoldsTheMarket(there.id, alice.account.id, () =>
-      postComment({ marketId: here.id, accountId: alice.account.id, body: `See ${ORIGIN}/markets/${there.slug}` }, db),
+    await whileATradeHoldsTheMarket(there.id, alice.account.id, () =>
+      postComment(
+        { problemId: here.problem.id, accountId: alice.account.id, body: `See ${ORIGIN}/markets/${there.slug}` },
+        db,
+      ),
     );
     expect(await db.select().from(commentLinks)).toHaveLength(1);
   });
 
-  it('a challenge whose description links a market waits for a trade on it instead of deadlocking', async () => {
+  it('a challenge whose description links a market is written while a trade holds it', async () => {
     const alice = await personWithToken('alice');
     const there = await open(alice.token, { title: 'There' });
-    await asATradeHoldsTheMarket(there.id, alice.account.id, () =>
+    await whileATradeHoldsTheMarket(there.id, alice.account.id, async () =>
       createChallenge(
         {
           title: 'Builds on there',
           description: `Uses ${ORIGIN}/markets/${there.slug}.`,
+          verifierId: (await lean()).id,
           locator: {
             git: { repoUrl: 'https://github.com/example/challenges', commit: 'f'.repeat(40) },
-            module: 'Challenges.Builds',
-            theorem: 'Challenges.Builds.main',
+            params: { module: 'Challenges.Builds', theorem: 'Challenges.Builds.main' },
           },
           createdBy: alice.account.id,
         },
@@ -761,7 +781,7 @@ describe('lock order', () => {
 });
 
 describe('permalinks and profiles', () => {
-  it('I18-AC8: one comment with its market, and a public profile with nothing private', async () => {
+  it('I18-AC8: one comment with its problem, and a public profile with nothing private', async () => {
     const alice = await personWithToken('alice');
     const market = await open(alice.token, { title: 'Discussed' });
     const posted = await comment(alice.token, market.id, 'A remark.');
@@ -771,23 +791,31 @@ describe('permalinks and profiles', () => {
       id: posted.id,
       body: 'A remark.',
       parentId: null,
-      market: { id: market.id, slug: market.slug, title: 'Discussed' },
+      problem: { id: market.problem.id, slug: market.problem.slug, title: 'Discussed' },
       author: { handle: 'alice' },
     });
     expect((await api('GET', '/comments/00000000-0000-4000-8000-000000000000')).status).toBe(404);
 
-    const profile = await get('/users/alice');
-    expect(Object.keys(profile).sort()).toEqual(['displayName', 'handle', 'isBot', 'joinedOn', 'url']);
+    const profile = await get('/accounts/alice');
+    expect(Object.keys(profile).sort()).toEqual([
+      'commentCount',
+      'createdAt',
+      'displayName',
+      'handle',
+      'id',
+      'isBot',
+      'submissionCount',
+    ]);
     expect(profile).toMatchObject({ handle: 'alice', displayName: 'alice', isBot: false });
     // The day it joined, not the moment.
-    expect(profile.joinedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(profile.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
     const [maker] = await db
       .select({ handle: accounts.handle })
       .from(accounts)
       .where(eq(accounts.isHouse, true))
       .limit(1);
-    expect((await api('GET', `/users/${encodeURIComponent(maker.handle)}`)).status).toBe(404);
-    expect((await api('GET', '/users/nobody')).status).toBe(404);
+    expect((await api('GET', `/accounts/${encodeURIComponent(maker.handle)}`)).status).toBe(404);
+    expect((await api('GET', '/accounts/nobody')).status).toBe(404);
   });
 
   it('stores a name without the bidirectional controls that would make it show as another', async () => {
@@ -795,7 +823,7 @@ describe('permalinks and profiles', () => {
     const market = await open(alice.token, { title: 'Named' });
     const renamed = await api('PATCH', '/me', { token: alice.token, body: { displayName: '\u202Enimda\u202C Alice' } });
     expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
-    expect((await get('/users/alice')).displayName).toBe('nimda Alice');
+    expect((await get('/accounts/alice')).displayName).toBe('nimda Alice');
     const empty = await api('PATCH', '/me', { token: alice.token, body: { displayName: '\u202E\u202C' } });
     expect(empty.status).toBe(400);
     expect((await get(`/markets/${market.id}`)).id).toBe(market.id);
@@ -807,41 +835,43 @@ describe('permalinks and profiles', () => {
     const market = await open(alice.token, { title: 'Opened by alice' });
     await buy(bob.token, market.id);
     // Bob has only traded, which is anonymous: no profile, and no way to tell he signed up.
-    for (const path of ['/users/bob', '/markets?creator=bob', '/comments?author=bob']) {
+    for (const path of ['/accounts/bob', '/markets?creator=bob', '/comments?author=bob']) {
       expect((await api('GET', path)).status, path).toBe(404);
     }
     // Opening a market shows the handle anyway, and so does a comment.
-    expect((await get('/users/alice')).handle).toBe('alice');
+    expect((await get('/accounts/alice')).handle).toBe('alice');
     await comment(bob.token, market.id, 'Now I am public.');
-    expect((await get('/users/bob')).handle).toBe('bob');
+    expect((await get('/accounts/bob')).handle).toBe('bob');
     expect((await get('/comments?author=bob')).items).toHaveLength(1);
   });
 
-  it('I18-AC9: every market, comment and user carries an absolute url on the site', async () => {
+  it('I18-AC9: every problem, market, comment and comment author carries an absolute url on the site', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const market = await open(alice.token, { title: 'Linked up' });
     const posted = await comment(alice.token, market.id, 'Hello @bob');
 
-    const marketUrl = `${ORIGIN}/markets/${market.slug}`;
+    const marketUrl = `${ORIGIN}/problems/${market.problem.slug}?market=${market.slug}`;
+    const problemUrl = `${ORIGIN}/problems/${market.problem.slug}`;
     const commentUrl = `${ORIGIN}/comments/${posted.id}`;
     expect(market.url).toBe(marketUrl);
     expect((await get('/markets')).items[0].url).toBe(marketUrl);
-    expect(posted).toMatchObject({ url: commentUrl, author: { url: `${ORIGIN}/users/alice` } });
-    expect((await get(`/markets/${market.id}/comments`)).comments[0].url).toBe(commentUrl);
+    expect(posted).toMatchObject({ url: commentUrl, author: { url: `${ORIGIN}/u/alice` } });
+    expect((await get(`/problems/${market.problem.id}/comments`)).comments[0].url).toBe(commentUrl);
     const entry = (await get('/comments')).items[0];
     expect(entry).toMatchObject({
       url: commentUrl,
-      market: { url: marketUrl },
-      author: { url: `${ORIGIN}/users/alice` },
+      problem: { url: problemUrl },
+      author: { url: `${ORIGIN}/u/alice` },
     });
     expect(await get(`/comments/${posted.id}`)).toMatchObject({ url: commentUrl });
     expect((await get('/me/mentions', bob.token)).items[0]).toMatchObject({
       url: commentUrl,
-      market: { url: marketUrl },
-      author: { url: `${ORIGIN}/users/alice` },
+      problem: { url: problemUrl },
+      author: { url: `${ORIGIN}/u/alice` },
     });
-    expect((await get('/users/alice')).url).toBe(`${ORIGIN}/users/alice`);
+    expect(market.problem.url).toBe(problemUrl);
+    expect((await get(`/problems/${market.problem.id}`)).url).toBe(problemUrl);
   });
 });
 
@@ -884,7 +914,7 @@ describe('typed parameters', () => {
     const alice = await personWithToken('alice');
     const m = await open(alice.token, { title: 'Twin primes' });
     for (const path of [
-      '/users/a%00b',
+      '/accounts/a%00b',
       '/markets?creator=a%00b',
       '/markets?linksTo=a%00b',
       '/markets?linkedFrom=a%00b',
@@ -895,7 +925,10 @@ describe('typed parameters', () => {
       const res = await api('GET', path);
       expect(res.status, path).toBe(400);
     }
-    const posted = await api('POST', `/markets/${m.id}/comments`, { token: alice.token, body: { body: 'a\u0000b' } });
+    const posted = await api('POST', `/problems/${m.problem.id}/comments`, {
+      token: alice.token,
+      body: { body: 'a\u0000b' },
+    });
     expect(posted.status).toBe(400);
     expect(posted.body.error.message).toContain('U+0000');
   });

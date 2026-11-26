@@ -13,6 +13,7 @@ export function OnboardingCard({
   figure,
   onBack,
   wide = false,
+  centered = false,
   children,
 }: {
   title: ReactNode;
@@ -24,11 +25,13 @@ export function OnboardingCard({
   onBack?: () => void;
   /** For a list (the paper search): the home page's width, from the top rather than centred. */
   wide?: boolean;
+  /** For a step that only reports how something ended: the title and text centred. */
+  centered?: boolean;
   children: ReactNode;
 }) {
   return (
     <main
-      className={`mx-auto flex min-h-[70vh] w-full flex-col py-10 ${wide ? 'max-w-[880px] justify-start' : 'max-w-[480px] justify-center'}`}
+      className={`mx-auto flex min-h-[70vh] w-full flex-col py-10 ${wide ? 'max-w-[880px] justify-start' : 'max-w-[480px] justify-center'} ${centered ? 'text-center' : ''}`}
     >
       {/* Above the question, where it starts: the way back is the first
           thing on the left, as in any step-by-step flow. The row is kept
