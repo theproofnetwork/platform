@@ -446,3 +446,12 @@ Tags are a `text[]` column on `problems` with a GIN index, not a tags table: a t
 already joins, and `tags @> array[…]` filters by the index. A table would be needed if tags got descriptions,
 moderation, or renames; moving the array into one then is a plain migration. Only a problem's creator or an admin may
 set them, so the list of tags can't be flooded by anyone with an account.
+
+## Security headers in the web Worker (issue #40, 2026-11-26)
+
+`src/worker.ts` sets the Content-Security-Policy and the other security headers (`server/security-headers.ts`) on every
+response, because `next.config.ts`'s `headers()` never reached pages on Workers. Each request gets a fresh nonce; the
+Worker also puts the policy on the *request*, from which vinext reads the nonce for its own scripts, as Next does from
+middleware. No `'strict-dynamic'`: the analytics script is added from code, so its origin is listed instead. Styles
+allow `'unsafe-inline'` (React `style` attributes, KaTeX). `/docs` keeps its own policy and loads Scalar with an
+`integrity` hash. Tested against the Workers build (`npm run test:workers`), not `next dev`, which never runs the Worker.
