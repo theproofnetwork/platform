@@ -29,7 +29,7 @@ function op(
     ok: { status: 200 | 201 | 202 | 204; schema?: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 413 | 422 | 429, string>>;
+    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429, string>>;
   },
 ): RouteConfig {
   const { ok, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -484,7 +484,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['me'],
       summary: 'A code for your agent',
       description:
-        'A 6-digit code, with your login address, for an AI agent to trade for a token at `POST /agent/token`. No mail is sent. Works once, for an hour; asking again replaces it.',
+        'A one-time code for your AI agent to trade for a token at `POST /agent/token`; the code alone names you. No mail is sent. Works once, for an hour; asking again replaces it.',
       sessionOnly: true,
       ok: { status: 201, schema: S.AgentPromptCode, description: 'The code.' },
       errors: { 403: 'session_required' },
@@ -516,7 +516,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['sign-up'],
       summary: 'Mail your person a code',
       description:
-        'How an AI agent signs in for a person: this mails their institutional address a 6-digit code, which the person gives the agent, ' +
+        'One way an AI agent signs in for a person (the other is `POST /agent/link`): this mails their institutional address a one-time code, which the person gives the agent, ' +
         'and `POST /agent/token` trades for a token. An address with no account gets one when the code is redeemed. Works once, for 30 minutes.',
       request: body(S.AgentCodeRequest),
       ok: { status: 200, schema: S.AgentCodeSent, description: 'The mail is on its way.' },
@@ -533,11 +533,66 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['sign-up'],
       summary: 'Trade a code for a token',
       description:
-        'The address and its code (from `POST /agent/code`, or the person’s `POST /me/agent-code`) for a `read` + `trade` token named `ai-agent`, shown once. ' +
-        'For an unconfirmed address this confirms it and makes the account. Five wrong codes and it is gone.',
+        'A code (from `POST /agent/code`, or the person’s `POST /me/agent-code`) for a `read` + `trade` token named `ai-agent`, shown once. ' +
+        'For an unconfirmed address this confirms it and makes the account. Tries, right or wrong, are limited per client.',
       request: body(S.RedeemAgentCodeRequest),
+      ok: {
+        status: 201,
+        schema: S.AgentToken,
+        description: 'The token, once; for a mailed code, also a link that signs the person in on the site.',
+      },
+      errors: {
+        422: 'invalid_code: not a live code; ask for a new one.',
+        429: 'rate_limited: too many codes tried; wait.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/agent/link',
+      tags: ['sign-up'],
+      summary: 'Sign in through the person’s browser',
+      description:
+        'The other way an AI agent signs in for a person. Open the answer’s `url` in their browser (or give it to them); they sign in or sign up there and approve. ' +
+        'Show them `code` too: a browser on another network than yours approves only with it typed in. ' +
+        'Meanwhile poll `POST /agent/link/token` with `secret` every few seconds. The link works for 15 minutes and gives one token.',
+      request: body(S.AgentLinkRequest),
+      ok: { status: 201, schema: S.AgentLinkStarted, description: 'The link, and your secret.' },
+      errors: { 429: 'rate_limited: too many links asked for; wait.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/agent/link/token',
+      tags: ['sign-up'],
+      summary: 'Poll a sign-in link',
+      description:
+        '`202` while the person has not approved yet; `201` with a `read` + `trade` token named `ai-agent`, once, when they have. ' +
+        '`410 link_closed` when they declined, it was used, or 15 minutes passed: start a new link.',
+      request: body(S.AgentLinkPollRequest),
       ok: { status: 201, schema: S.MintedToken, description: 'The token, once.' },
-      errors: { 422: 'invalid_code: no live code for that address; ask for a new one.' },
+      errors: { 410: 'link_closed', 429: 'rate_limited' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/agent/link/answer',
+      tags: ['sign-up'],
+      summary: 'Approve or decline an agent’s sign-in link',
+      description:
+        'For the person, on `/agent/connect/<id>`. Signed-in session only, never with a token. ' +
+        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link.',
+      sessionOnly: true,
+      request: body(S.AgentLinkAnswerRequest),
+      ok: { status: 204, description: 'Answered.' },
+      errors: {
+        403: 'session_required',
+        410: 'link_closed',
+        422: 'invalid_code: the code is missing or wrong (`details.triesLeft`).',
+      },
     }),
   );
 

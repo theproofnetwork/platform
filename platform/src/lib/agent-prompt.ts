@@ -5,22 +5,28 @@ export const AGENT_DOCS_PATH = '/api/v1/openapi.json';
 export const AGENT_GUIDE_PATH = '/agent.md';
 
 /**
- * The prompt `OnboardAgent` shows and copies for a person's AI agent: short
- * enough to read and copy by hand, pointing at {@link agentGuide} for the rest.
- * Signed in, it carries the person's address and a one-time code
- * (`POST /me/agent-code`, an hour), which the agent trades for a token.
+ * The prompt `OnboardAgent` and the account page copy for a person's AI agent,
+ * in potentialpaper's shape: "Follow <origin>/agent.md and sign in or create
+ * an account." or, for a signed-in person, "Follow <origin>/agent.md. My
+ * sign-in code: <code>" (`POST /me/agent-code`, an hour), which the agent
+ * trades for a token. No email: the code alone names
+ * the person. The guide says everything else; signed out, it has the agent
+ * sign in through the person's browser or a mailed code.
  */
-export function agentPrompt(origin: string, signIn?: { email: string; code: string }): string {
-  const ask = `Trade for me on proofexchange, a play-money prediction market on Lean proofs. Read ${origin}${AGENT_GUIDE_PATH} and follow it.`;
-  return signIn ? `${ask}\nSign in with email ${signIn.email}, one-time code ${signIn.code}.` : ask;
+export function agentPrompt(origin: string, code?: string): string {
+  const guide = `${origin}${AGENT_GUIDE_PATH}`;
+  return code
+    ? `Follow ${guide} and sign in with my code ${code}.`
+    : `Follow ${guide} and sign in or create an account.`;
 }
 
 /**
- * The guide {@link agentPrompt} points at, after acceptodds' prompt: the agent
- * asks one thing at a time. With a code in the prompt it signs in at once;
- * without, it asks for the address, has the site mail a code
- * (`POST /agent/code`; an address with no account gets one when the code is
- * redeemed), and asks what to trade while the person fetches it.
+ * The guide {@link agentPrompt} points at, after acceptodds' prompt and
+ * potentialpaper's `/agent/setup`: the agent asks one thing at a time. With a
+ * code in the prompt it signs in at once; without, it signs in through the
+ * person's browser (`POST /agent/link`, `server/agent-links.ts`) or has the
+ * site mail them a code (`POST /agent/code`; an address with no account gets
+ * one either way).
  */
 export function agentGuide(origin: string): string {
   return `# Trading on proofexchange for a person
@@ -33,9 +39,50 @@ Talk the person through the steps below, asking one question at a time and waiti
 
 ## 1. Sign in
 
-- **If you already have an API key for ${origin}**, use it and go to step 2.
-- **If the prompt gave you an email and a one-time code**, exchange them for an API key now with \`POST ${origin}/api/v1/agent/token\` and \`{"email", "code"}\`. The code works once, within an hour.
-- **Otherwise** ask for their institutional email address and have the site mail them a code with \`POST ${origin}/api/v1/agent/code\`. They may not have an account yet: the code makes one. While they fetch it, go on with step 2, then ask for the code and exchange it with \`POST ${origin}/api/v1/agent/token\`.
+You need an API key that acts as the person. Send it as \`Authorization: Bearer <key>\` on every call that needs it.
+
+- **If the prompt gave you a sign-in code** (like \`7K2M-QX9D-4HTB\`), trade it for a key right away ("Trade the code", below), even if you have a key from before. Skip everything else in this step: don't open a browser link and don't ask for their email. It works once, within an hour; only if it fails, come back here.
+- **If you already have a key for ${origin}** from an earlier session, check it with \`GET ${origin}/api/v1/me\` and go to step 2.
+- **Otherwise** sign in one of two ways. Either works whether or not the person has an account: a new address gets one, with its starting credits.
+
+**In their browser** (best when they are at a computer, and you can open one on it): ask for a link, open it for them (\`open <url>\` on macOS, \`xdg-open\` on Linux, \`start\` on Windows) or give it to them, and wait while they sign in there and click Approve. That also signs them in on the site.
+
+\`\`\`
+POST ${origin}/api/v1/agent/link
+Content-Type: application/json
+
+{ "agent": "what you are, e.g. Claude Code" }
+\`\`\`
+
+The answer is \`{ "url", "secret", "code", "expiresAt" }\`. Keep \`secret\` to yourself; it is what gets the key. Tell the person \`code\` (like \`K7Q-2MX\`) when you give them the link: if their browser is on another network than you (say you run in the cloud), the page asks for it before they can approve. Then poll every 3 seconds or so:
+
+\`\`\`
+POST ${origin}/api/v1/agent/link/token
+Content-Type: application/json
+
+{ "secret": "<secret>" }
+\`\`\`
+
+\`202\` with \`"status": "pending"\` means not yet; \`201\` brings the key, as below. \`410 link_closed\`: they declined, or 15 minutes passed: ask whether to try again. A person who is new signs up on that page with their institutional email and confirms it before approving.
+
+**By a code mailed to them** (when they are not at a browser, or prefer it):
+
+1. Ask for their institutional email address (the one they use on proofexchange, if they have an account), and nothing else yet.
+2. Have the site mail them a code: \`POST ${origin}/api/v1/agent/code\` with \`{ "email": "<their address>" }\`. While they fetch it, go on with step 2 below.
+3. Ask for the code in that mail (subject "… is your proofexchange agent code"), and trade it.
+
+**Trade the code** for the key:
+
+\`\`\`
+POST ${origin}/api/v1/agent/token
+Content-Type: application/json
+
+{ "code": "<the code>" }
+\`\`\`
+
+The code is 12 letters and digits; dashes, spaces and case don't matter. A mailed code works once, within 30 minutes. For a mailed code the answer also has \`signInUrl\`: open it in the person's browser the same way (or give it to them), so they are signed in on ${origin} too. It works once, within an hour. On \`invalid_code\`, check it with the person, or ask for a new one. \`email_domain_not_allowed\` means the address is not at an approved institution.
+
+Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the account and trade with its credits, and is shown only this once: keep it for the whole session. The person can see and revoke it, named \`ai-agent\`, under API tokens on ${origin}/account. Send it only to ${origin}; never log it, print it, or send it anywhere else.
 
 ## 2. Learn what they want
 

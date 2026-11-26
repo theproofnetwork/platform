@@ -615,19 +615,78 @@ export const AgentCodeSent = z
 
 export const AgentPromptCode = z
   .object({
-    email: z.string().meta({ description: 'Your login address, which the agent sends with the code.' }),
-    code: z.string().meta({ description: 'Six digits. Works once, until `expiresAt`; asking again replaces it.' }),
+    email: z
+      .string()
+      .meta({ description: 'Your login address. The code alone names you; the agent need not send it.' }),
+    code: z.string().meta({
+      description: '12 letters and digits, in groups of four. Works once, until `expiresAt`; asking again replaces it.',
+      example: '7K2M-QX9D-4HTB',
+    }),
     expiresAt: Timestamp,
   })
   .meta({ id: 'AgentPromptCode' });
 
 export const RedeemAgentCodeRequest = z
   .object({
-    email: z.email().max(320),
-    code: z
-      .string()
-      .regex(/^\s*\d{6}\s*$/)
-      .meta({ description: 'The 6-digit code from the mail.', example: '123456' }),
+    code: z.string().trim().min(1).max(40).meta({
+      description: 'The code from the mail or the prompt: 12 letters and digits; dashes, spaces and case don’t matter.',
+      example: '7K2M-QX9D-4HTB',
+    }),
+    email: z.email().max(320).optional().meta({
+      description: 'Optional: the person’s address. When given, the code must be theirs.',
+    }),
   })
   .strict()
   .meta({ id: 'RedeemAgentCodeRequest' });
+
+export const AgentToken = MintedToken.extend({
+  signInUrl: z.string().optional().meta({
+    description:
+      'For a mailed code only: a one-time link that signs the person in on the site. Open it in their browser (or give it to them); it works once, within an hour.',
+  }),
+}).meta({ id: 'AgentToken' });
+
+export const AgentLinkRequest = z
+  .object({
+    agent: z
+      .string()
+      .max(120)
+      .optional()
+      .meta({ description: 'What you are, shown to the person when they approve, e.g. "Claude Code".' }),
+  })
+  .strict()
+  .meta({ id: 'AgentLinkRequest' });
+
+export const AgentLinkStarted = z
+  .object({
+    url: z.string().meta({ description: 'Open this in the person’s browser, or give it to them.' }),
+    secret: z.string().meta({ description: 'Yours only: poll `POST /agent/link/token` with it. Never show it.' }),
+    code: z.string().meta({
+      description:
+        'Show this to the person, and say it is only for the page that asks for it: approving from a browser on another network than yours takes it.',
+      example: 'K7Q-2MX',
+    }),
+    expiresAt: Timestamp,
+  })
+  .meta({ id: 'AgentLinkStarted' });
+
+export const AgentLinkPollRequest = z
+  .object({ secret: z.string().trim().min(1).max(100) })
+  .strict()
+  .meta({ id: 'AgentLinkPollRequest' });
+
+export const AgentLinkPending = z
+  .object({ status: z.literal('pending'), expiresAt: Timestamp })
+  .meta({ id: 'AgentLinkPending' });
+
+export const AgentLinkAnswerRequest = z
+  .object({
+    id: z.string().trim().min(1).max(20).meta({ description: 'The code in the link’s address.', example: 'ABCD-EFGH' }),
+    approve: z.boolean(),
+    code: z.string().trim().max(20).optional().meta({
+      description: 'The code the agent shows; needed to approve from another network than the agent’s.',
+      example: 'K7Q-2MX',
+    }),
+  })
+  .strict()
+  .meta({ id: 'AgentLinkAnswerRequest' });

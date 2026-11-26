@@ -15,6 +15,7 @@ import { institutionForEmail } from './institution-domains';
 import { consume, type RateLimitConfig } from './ratelimit';
 import { confirmationMail, existingAccountMail, magicLinkMail, passwordMail } from '@/lib/auth-mails';
 import { mailLinkUrl } from '@/lib/links';
+import { VERIFY_EMAIL } from '@/lib/return-to';
 import { sendMail } from './mail';
 
 /**
@@ -116,6 +117,38 @@ const DISABLED_API_KEY_PATHS = [
 let existingAccountMarker: string | undefined;
 /** Made on first use: Workers has no randomness while modules load. */
 const existingAccount = () => (existingAccountMarker ??= randomBytes(16).toString('hex'));
+
+/**
+ * Marks a sign-in link that is handed back to the server instead of mailed
+ * (`browserSignInUrl`). Random per process and never sent to a client, like
+ * {@link existingAccountMarker}; the link waits in {@link handedBack} under a
+ * nonce of its own until `browserSignInUrl` takes it.
+ */
+let handBackMarker: string | undefined;
+const handBack = () => (handBackMarker ??= randomBytes(16).toString('hex'));
+const handedBack = new Map<string, string>();
+
+/**
+ * A one-time sign-in link for `email`, made but not mailed: Better Auth's own
+ * sign-in link (an hour, used once, through the scanner-safe landing page),
+ * for a caller that has already proven the inbox, such as a mailed agent
+ * code (`redeemAgentCode`), so the person's agent can sign their browser in
+ * too. Lands on `/verify-email`, which asks a new account for its name.
+ */
+export async function browserSignInUrl(email: string): Promise<string> {
+  const nonce = randomBytes(16).toString('hex');
+  try {
+    await getAuth().api.signInMagicLink({
+      body: { email, callbackURL: VERIFY_EMAIL, metadata: { handBack: handBack(), nonce } },
+      headers: new Headers(),
+    });
+    const url = handedBack.get(nonce);
+    if (!url) throw new Error('the sign-in link was not handed back');
+    return url;
+  } finally {
+    handedBack.delete(nonce);
+  }
+}
 
 /**
  * Onboarding with an address that already has a confirmed account: one mail
@@ -343,6 +376,11 @@ export function createAuth(database: Database) {
               code: EMAIL_DOMAIN_NOT_ALLOWED,
               message: 'sign-in is open to approved institutional email domains only, without a +tag',
             });
+          }
+          if (metadata?.handBack === handBack() && typeof metadata.nonce === 'string') {
+            // Not mailed, so no mail budget: `browserSignInUrl` takes it.
+            handedBack.set(metadata.nonce, url);
+            return;
           }
           const budget = await consume(`magic-link-mail:${address}`, MAGIC_LINK_MAIL_BUDGET);
           if (!budget.allowed) {

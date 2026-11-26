@@ -82,16 +82,52 @@ export const accounts = pgTable(
  * which alone writes it): one per Better Auth user, replaced by every new one,
  * deleted when used. Keyed on the user, not the trader account, because a
  * code mailed to a new address comes before the account: redeeming it
- * confirms the address, which makes the account. Only the SHA-256 is stored.
+ * confirms the address, which makes the account. Only the SHA-256 is stored,
+ * and it is unique: a code alone finds its user.
  */
-export const agentCodes = pgTable('agent_codes', {
-  userId: text('user_id')
-    .primaryKey()
-    .references(() => user.id, { onDelete: 'cascade' }),
+export const agentCodes = pgTable(
+  'agent_codes',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** SHA-256 of the code in its normal spelling, hex. */
+    codeHash: text('code_hash').notNull(),
+    /** Mailed to the person (`POST /agent/code`), rather than shown to them signed in: it also signs their browser in. */
+    mailed: boolean('mailed').notNull().default(false),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('agent_codes_code_hash_key').on(t.codeHash)],
+);
+
+/**
+ * Sign-in links an AI agent asks for (`server/agent-links.ts`, which alone
+ * writes it): the person opens `/agent/connect/<id>` in their browser, signs
+ * in there (or signs up), and approves; the agent, holding the secret, then
+ * gets its token. Deleted when used, declined, or once a newer link finds it
+ * expired.
+ */
+export const agentLinks = pgTable('agent_links', {
+  /** The code in the address the person opens: not a secret, since approving needs their session. */
+  id: text('id').primaryKey(),
+  /** SHA-256 of the secret only the agent has, hex. */
+  secretHash: text('secret_hash').notNull().unique(),
+  /** What the agent says it is, shown to the person. */
+  agent: text('agent').notNull().default(''),
+  /**
+   * The network the agent asked from (`networkKey`: an IPv4 address, or an
+   * IPv6 /64), or null when unknown. A browser on another one must type
+   * {@link codeHash}'s code to approve. Kept for the link's life only.
+   */
+  network: text('network'),
+  /** SHA-256 of the short code the agent shows the person, hex. */
   codeHash: text('code_hash').notNull(),
+  /** Wrong codes typed so far; the link ends at the fifth. */
+  wrongCodes: integer('wrong_codes').notNull().default(0),
+  /** Set when the person approves. */
+  userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
   expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
-  /** Wrong codes tried against this one. */
-  attempts: integer('attempts').notNull().default(0),
   createdAt: createdAt(),
 });
 

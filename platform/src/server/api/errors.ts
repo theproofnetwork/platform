@@ -53,6 +53,7 @@ export const API_ERROR_CODES = [
   'email_domain_not_allowed',
   'password_already_set',
   'invalid_code',
+  'link_closed',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

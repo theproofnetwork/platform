@@ -7,6 +7,18 @@ const nextConfig: NextConfig = {
   ...(process.env.DOCKER_BUILD ? { output: 'standalone' as const } : {}),
   // The build checks the app only; `npm run typecheck` covers tests and scripts too.
   typescript: { tsconfigPath: 'tsconfig.build.json' },
+  async headers() {
+    return [
+      {
+        // Where a person lets an agent act as them: another site must not frame it and steer the click on Approve.
+        source: '/agent/connect/:id',
+        headers: [
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          { key: 'X-Frame-Options', value: 'DENY' },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

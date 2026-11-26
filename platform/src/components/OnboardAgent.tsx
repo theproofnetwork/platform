@@ -7,14 +7,13 @@ import { Note } from './ui';
 
 /** The prompt; signed in, with a new one-time code. */
 async function buildPrompt(signedIn: boolean): Promise<string> {
-  let signIn: { email: string; code: string } | undefined;
+  let code: string | undefined;
   if (signedIn) {
     const res = await fetch('/api/v1/me/agent-code', { method: 'POST' });
     if (!res.ok) throw new Error('agent-code');
-    const { email, code } = (await res.json()) as { email: string; code: string };
-    signIn = { email, code };
+    ({ code } = (await res.json()) as { code: string });
   }
-  return agentPrompt(window.location.origin, signIn);
+  return agentPrompt(window.location.origin, code);
 }
 
 /**
@@ -22,7 +21,7 @@ async function buildPrompt(signedIn: boolean): Promise<string> {
  * `AgentPromptField` with its big "Copy the prompt" button. Signed in, the
  * prompt carries a one-time code (`POST /api/v1/me/agent-code`), made once
  * when this appears, so the agent signs in without a mail; signed out, the
- * agent has a code mailed to the person. The button waits for the prompt, so
+ * agent signs in through the person's browser or a mailed code. The button waits for the prompt, so
  * the copy itself never waits (Safari refuses a write after an `await`).
  */
 export function OnboardAgent({ signedIn, className }: { signedIn: boolean; className?: string }) {
