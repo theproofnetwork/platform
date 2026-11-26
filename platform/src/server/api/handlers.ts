@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
+import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
 import { setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
 import { getComment, listComments, listMentions, listReplies, postComment } from '../comments';
@@ -381,11 +382,40 @@ export const postMyAgentCode = route(async (req) => {
   return respond(S.AgentPromptCode, { email, code, expiresAt: toIso(expiresAt) }, { status: 201, principal });
 });
 
-/** An agent trades the address and its mailed code for a `read` + `trade` token. The code is the credential. */
+/** An agent trades a code (mailed, or from the person's prompt) for a `read` + `trade` token. The code is the credential. */
 export const postAgentToken = route(async (req) => {
   const principal = await authenticate(req);
   const body = await parseBody(req, S.RedeemAgentCodeRequest);
-  const { accountId, ...minted } = await redeemAgentCode(body);
+  const { accountId, ...minted } = await redeemAgentCode(body, req);
   events.log('token.minted', { accountId });
-  return respond(S.MintedToken, minted, { status: 201, principal });
+  return respond(S.AgentToken, minted, { status: 201, principal });
+});
+
+/** An agent asks for a link the person opens in their browser to sign it in (`server/agent-links.ts`). Anonymous. */
+export const postAgentLink = route(async (req) => {
+  const principal = await authenticate(req);
+  const started = await startAgentLink(await parseBody(req, S.AgentLinkRequest), req);
+  return respond(S.AgentLinkStarted, { ...started, expiresAt: toIso(started.expiresAt) }, { status: 201, principal });
+});
+
+/** The agent polls its link: 202 while the person hasn't approved it, then the token, once. */
+export const postAgentLinkToken = route(async (req) => {
+  const principal = await authenticate(req);
+  const result = await pollAgentLink(await parseBody(req, S.AgentLinkPollRequest), req);
+  if (result.status === 'pending') {
+    return respond(
+      S.AgentLinkPending,
+      { status: 'pending', expiresAt: toIso(result.expiresAt) },
+      { status: 202, principal },
+    );
+  }
+  events.log('token.minted', { accountId: result.accountId });
+  return respond(S.MintedToken, { token: result.token, record: result.record }, { status: 201, principal });
+});
+
+/** The person approves or declines an agent's sign-in link. A browser session only: it is what proves them. */
+export const postAgentLinkAnswer = route(async (req) => {
+  const principal = await requireSession(req);
+  await answerAgentLink(await parseBody(req, S.AgentLinkAnswerRequest), principal.account, req);
+  return new Response(null, { status: 204 });
 });

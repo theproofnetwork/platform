@@ -44,6 +44,9 @@ const ROUTES = [
   'onboarding',
   'agent/code',
   'agent/token',
+  'agent/link',
+  'agent/link/token',
+  'agent/link/answer',
 ];
 
 export const ROUTE_FILES = ROUTES;

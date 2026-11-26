@@ -28,8 +28,14 @@ npm run institutions:build                               # regenerate config/ins
 Ported from acceptodds (`server/better-auth.ts`, `server/onboarding.ts`). Sign-up is an institutional email and nothing
 else: the domain must be on `config/institution-domains.json` (generated; edit `institution-domains.curated.json`).
 It mails a 6-digit code and a link. Confirming makes the account and its grant, and `/verify-email` then asks for a
-name and an optional password. People sign in with a mailed link or that password. Agents get a token from a code
-mailed to their person (`POST /agent/code`, `POST /agent/token`) or from the account page.
+name and an optional password. People sign in with a mailed link or that password.
+
+Agents sign in as on potentialpaper, three ways, each ending in a `read` + `trade` key named `ai-agent`:
+a code in the prompt a signed-in person copies (account page, `OnboardAgent`), a code mailed to the person
+(`POST /agent/code`), both traded alone at `POST /agent/token` (`server/agent-codes.ts`); or through the person's
+browser: `POST /agent/link`, the person approves on `/agent/connect/<id>`, the agent polls `POST /agent/link/token`
+(`server/agent-links.ts`). From a browser on another network than the agent's, approving takes the short code the
+link gave the agent (never under `next dev`, where there is no `cf-connecting-ip` and both count as one machine). The agent's guide is `/agent.md` (`lib/agent-prompt.ts`).
 
 Without `RESEND_API_KEY`, outside production, mail goes to the server log, so in dev the code is in the `npm run dev`
 output. Tests use `tests/fixtures/institution-domains.json` (example.org, ethz.ch).

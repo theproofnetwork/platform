@@ -6,6 +6,7 @@ import { renderMentionMail } from '@/lib/mention-mail';
 import * as events from './events';
 import { sendMail } from './mail';
 import { consume, type RateLimitConfig } from './ratelimit';
+import { siteUrl } from './site';
 
 /**
  * Mail the people a comment `@`-mentions: one mail per account in its
@@ -23,12 +24,6 @@ import { consume, type RateLimitConfig } from './ratelimit';
  * writes only rate-limit buckets.
  */
 export const MENTION_MAIL_BUDGET: RateLimitConfig = { burst: 10, perSecond: 10 / 86_400 };
-
-function siteUrl(): string {
-  const url = process.env.BETTER_AUTH_URL ?? process.env.APP_URL;
-  if (!url) throw new Error('BETTER_AUTH_URL is not set');
-  return url.replace(/\/+$/, '');
-}
 
 export async function mailMentions(commentId: string, database: Database = getDb()): Promise<number> {
   const [c] = await database

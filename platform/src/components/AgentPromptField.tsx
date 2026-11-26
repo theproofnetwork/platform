@@ -9,7 +9,7 @@ import { Button, cn } from './ui';
  * bar under it, or with `big` one full-width "Copy the prompt" button instead,
  * where copying is the one thing to do. Clicking the prompt copies it too, and
  * it can be selected by hand where the clipboard refuses. Until `prompt` is
- * there (`''`), the card keeps its place and nothing copies.
+ * there (`''`), the card keeps one line's place and nothing copies.
  */
 export function AgentPromptField({
   prompt,
@@ -57,7 +57,7 @@ export function AgentPromptField({
           type="button"
           onClick={() => void copy()}
           title="Copy"
-          className="flex min-h-[4.5rem] w-full cursor-pointer gap-2 px-3 pt-2.5 pb-2 text-left"
+          className="flex min-h-10 w-full cursor-pointer gap-2 px-3 pt-2.5 pb-2 text-left"
         >
           <span aria-hidden className="font-mono text-[13px] text-accent select-none">
             ›
