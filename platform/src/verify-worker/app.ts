@@ -415,16 +415,16 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   if (action === 'failed') {
     const badCopy = z
       .strictObject({ digest: Sha256, sha256: Sha256 })
-      .safeParse((body as { badCopy?: unknown }).badCopy);
+      .safeParse((body as { badCopy?: unknown } | null)?.badCopy);
     if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data })))
       throw new HttpError(409, 'lease_lost');
     return json({});
   }
   if (action === 'report') {
-    const parsed = Report.safeParse((body as { report?: unknown }).report);
+    const parsed = Report.safeParse((body as { report?: unknown } | null)?.report);
     if (!parsed.success) {
       // Only this is what the steps made; anything else is the node's.
-      const sound = Report.safeParse(wellFormed((body as { report?: unknown }).report)).success;
+      const sound = Report.safeParse(wellFormed((body as { report?: unknown } | null)?.report)).success;
       throw new HttpError(400, sound ? 'unstorable' : 'invalid_body');
     }
     const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
@@ -457,7 +457,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   };
 
   if (action === 'uploaded') {
-    const parsed = Uploaded.safeParse((body as { upload?: unknown }).upload);
+    const parsed = Uploaded.safeParse((body as { upload?: unknown } | null)?.upload);
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
     await close(deps, keyOf(parsed.data.file), parsed.data, now);
     return json({});

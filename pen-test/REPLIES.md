@@ -427,3 +427,15 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 | `keptFile`, `uploadId` | **Fixed.** A kept file that can't be stored counts as not there |
 | Old fetch nodes, the outbox, migration messages, a `null` manifest, the API's texts, unused alarms, the README | **Fixed** |
 | The others | Open |
+
+## Round 15 and the security review (2026-11-26, at `7e8e644` and `62490dc`)
+
+| Finding | Answer |
+|---|---|
+| A node with a fuller disk than the reserve | **Fixed:** `make_room` fails when it can't free the room, so the node fails the job before its steps. Unpacked images of other verifiers may be evicted too, least recently used first. The reserve is 4 × `diskMb` plus 64 MB and the logs |
+| The run's minute after a rejection | **Fixed:** what is given back never takes a run below its minute, also when its other jobs are cancelled |
+| A late unusable report counted twice | **Fixed:** not counted again |
+| An outbox event that always fails | **Fixed:** one alarm at its 10th try |
+| `/failed` with a `null` body | **Fixed** |
+| Local databases at `dd58585` | A line in `backend-redesign.md` |
+| The others | Accepted as they are, as you suggested |
