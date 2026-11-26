@@ -55,24 +55,26 @@ provider "cloudflare" {}
 
 module "environment" {
   source                     = "../environment"
-  account_id                 = "2471e795cf2fe83986f684c4b94e6939"
+  account_id                 = "a5919e89cd62948d92e662cacb7f7efa"
   environment                = "dev"
-  team_name                  = "fragrant-shape-3d50"
-  postgres_ca_certificate_id = "3c76d5a2-69c1-4cb9-a0b1-b6cafc1faeac"
+  team_name                  = "wild-lake-8b02"
+  postgres_ca_certificate_id = "8405a7cf-b1eb-4a57-a00b-d684fc6a0863"
   passwords                  = var.passwords
   keep_forever               = false
-  agent_token_id             = "bcfc22fd-77f7-45c8-9a54-d3a3a888afca"
+  agent_token_id             = "c3f5fde3-08a4-4a63-84d9-d3c85fe7b065"
   web_host = {
-    name         = "proofexchange-web-dev.yannick-funke.workers.dev"
-    members_only = true
+    # The Worker's own custom domain (platform/cloudflare.config.ts). Not behind Access:
+    # a shared password in the Worker keeps it private (SITE_PASSWORD, server/site-gate.ts).
+    name         = "qedmarket.com"
+    members_only = false
   }
   verify_route = {
-    host           = "proofexchange-verify-dev.yannick-funke.workers.dev"
-    nodes_token_id = "6819d861-b191-4916-9d40-13003d162b80"
+    host           = "proofexchange-verify-dev.proofmarket.workers.dev"
+    nodes_token_id = "d8ba59c8-82a5-4788-9321-255fe3475aab"
   }
   postgres_route = {
-    host        = "pg-dev.proofexchange.org"
-    zone_id     = "e7eaca14fd22355b4e488e7847bd16d7"
+    host        = "pg-dev.qedmarket.com"
+    zone_id     = "77cde78d385a431cf359d7b3204612bc"
     owner_email = var.owner_email
   }
 }

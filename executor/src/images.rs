@@ -77,6 +77,8 @@ impl Images<'_> {
         let digest = digest_of(image)?;
         let done = self.dir.join(digest);
         if done.is_dir() {
+            // When it was last used, for `unused`.
+            let _ = fs::File::open(&done).and_then(|f| f.set_modified(std::time::SystemTime::now()));
             return Ok(done);
         }
         // Before anything of this image exists.
@@ -95,6 +97,26 @@ impl Images<'_> {
         let made = made.and_then(|root| Ok(fs::rename(root, &done)?));
         remove_tree(&work)?;
         made.map(|()| done)
+    }
+
+    /// Unpacked images that may go for room, with when they were last used: all but these and the tools.
+    pub fn unused(&self, keep: &[&str]) -> Vec<(std::time::SystemTime, PathBuf)> {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let tools = digest_of(TOOLS).unwrap_or_default();
+        entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let used = e.metadata().ok()?.modified().ok()?;
+                (crate::contract::is_sha256(&name)
+                    && name != tools
+                    && !keep.contains(&name.as_str())
+                    && e.path().is_dir())
+                .then(|| (used, e.path()))
+            })
+            .collect()
     }
 
     fn make(

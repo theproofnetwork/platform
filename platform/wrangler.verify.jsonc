@@ -4,24 +4,24 @@
   // HEARTBEAT_URL (optional: the Uptime Kuma push URL of the monitor "proofexchange verification heartbeat (dev)"
   // on ben-docker-1; a secret because whoever has it can report the Worker alive).
   "name": "proofexchange-verify-dev",
-  "account_id": "2471e795cf2fe83986f684c4b94e6939",
+  "account_id": "a5919e89cd62948d92e662cacb7f7efa",
   "main": "src/verify-worker/index.ts",
   "compatibility_date": "2026-11-23",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   // proofexchange-dev-verify: the role `verify` on pg-dev, through the tunnel pg-dev.
-  "hyperdrive": [{ "binding": "DB", "id": "77eba716720e4c7e8fb1b909743b3fb7" }],
+  "hyperdrive": [{ "binding": "DB", "id": "2e785d65176446dc8fba51fae6bf5054" }],
   // Tells the web app of verdicts at once.
   "services": [{ "binding": "WEB", "service": "proofexchange-web-dev", "entrypoint": "Verdicts" }],
   "triggers": { "crons": ["* * * * *"] },
   "observability": { "enabled": true },
   "vars": {
-    "R2_ENDPOINT": "https://2471e795cf2fe83986f684c4b94e6939.r2.cloudflarestorage.com",
+    "R2_ENDPOINT": "https://a5919e89cd62948d92e662cacb7f7efa.r2.cloudflarestorage.com",
     "R2_BUCKET": "proofexchange-dev",
-    "WORKER_URL": "https://proofexchange-verify-dev.yannick-funke.workers.dev",
+    "WORKER_URL": "https://proofexchange-verify-dev.proofmarket.workers.dev",
     "ENVIRONMENT": "dev",
     // executor/bundle.sh, then scripts/publish-node-bundle.ts.
-    "NODE_BUNDLE": "nodes/4543239ca1aae6fde5feeba15b99d9ddf59fa3a35b434579ac4388b94412e803.tgz@4543239ca1aae6fde5feeba15b99d9ddf59fa3a35b434579ac4388b94412e803",
+    "NODE_BUNDLE": "nodes/8794b86cfc1fa76cbbf50f1397bd6b1274475a83ce74c0673afcbcfe3dde93f0.tgz@8794b86cfc1fa76cbbf50f1397bd6b1274475a83ce74c0673afcbcfe3dde93f0",
     "AWS_REGION": "eu-north-1",
     "AWS_SUBNET_ID": "subnet-053b92bd7b66f1932",
     "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",

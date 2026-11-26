@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { checkValues, LEAN, Parameters, valueOf, type Values } from '@/lib/contract/parameters';
+import { checkValues, Parameters, valueOf, type Values } from '@/lib/contract/parameters';
+import { LEAN } from '../../scripts/stand-in';
 
 const fields = Parameters.parse({
   challenge: {

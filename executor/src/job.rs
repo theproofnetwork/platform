@@ -1,5 +1,5 @@
 //! One job: its inputs, its steps, its report.
-use crate::api::{Api, Beat, ToUpload};
+use crate::api::{Api, Beat, NotTaken, Refused, ToUpload};
 use crate::cache::Cache;
 use crate::contract::{
     AGAIN, Archive, CheckVerdict, Digest, End, Input, Lease, Limit, MadeOutput, Output, Report, Step, StepReport,
@@ -34,6 +34,8 @@ const SAVE_BYTES_PER_SECOND: u64 = 30_000_000;
 const LOOK_WITHIN: Duration = Duration::from_secs(3600);
 /// With pauses of 1 to 30 seconds, about three minutes.
 const REPORT_TRIES: u32 = 10;
+/// How long a report is tried after the paid time, in heartbeats: 15 minutes.
+const REPORT_LATE_BEATS: u32 = 15;
 const MAX_JSON_BYTES: u64 = crate::contract::MAX_JSON_BYTES;
 const MAX_VERDICT_BYTES: u64 = 64 * 1024;
 
@@ -70,16 +72,9 @@ impl Paid {
 
 impl Runner<'_> {
     /// Runs a lease to its end. `asked` is when the lease was asked for: paid time counts from there.
+    /// An error is this node's failure, which the Worker was told of if it could be.
     pub fn run(&self, lease: &Lease, asked: Instant) -> Result<()> {
         let dir = self.work.join("job");
-        if dir.exists() {
-            outdir::sweep(&dir);
-            fs::remove_dir_all(&dir)?;
-        }
-        // Folders of their own, so no name a verifier picks can meet one of ours.
-        for folder in [FILES, OUT, LOGS, PACKED] {
-            fs::create_dir_all(dir.join(folder))?;
-        }
         let paid = Paid {
             until: Mutex::new(asked + Duration::from_millis(lease.paid_for_ms)),
             affordable: Mutex::new(None),
@@ -89,8 +84,15 @@ impl Runner<'_> {
         let ended = std::thread::scope(|s| {
             s.spawn(|| self.keep_paid(lease, &paid));
             // Anything that panics is a fault of this node, and must not end it.
-            let ended = std::panic::catch_unwind(AssertUnwindSafe(|| self.steps(lease, &dir, &paid, &|| paid.over())))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("a panic")));
+            let ended = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                clear(&dir)?;
+                // Folders of their own, so no name a verifier picks can meet one of ours.
+                for folder in [FILES, OUT, LOGS, PACKED] {
+                    fs::create_dir_all(dir.join(folder))?;
+                }
+                self.steps(lease, &dir, &paid, &|| paid.over())
+            }))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("a panic")));
             let ended = match ended {
                 Err(e) if e.is::<trees::TooLarge>() => Ok(Some(no_room(lease))),
                 ended => ended,
@@ -98,18 +100,24 @@ impl Runner<'_> {
             let told = match ended {
                 // Not a fault: there is no paid time left to report one in.
                 Err(_) if paid.over() => Ok(()),
-                Ok(Some(steps)) => self.tell(lease, &dir, steps, &paid),
+                Ok(Some(steps)) => match self.tell(lease, &dir, steps, &paid) {
+                    Err(e) if e.is::<NotTaken>() => self.give_up(lease, e),
+                    told => told,
+                },
                 Ok(None) => Ok(()),
-                Err(e) => {
-                    eprintln!("job {} failed: {e:#}", lease.job_id);
-                    self.api.failed(lease, e.downcast_ref()).map(|_| ())
-                }
+                Err(e) => self.give_up(lease, e),
             };
             paid.done.store(true, Ordering::Relaxed);
             told
         });
-        fs::remove_dir_all(&dir)?;
-        ended
+        ended.and(clear(&dir))
+    }
+
+    fn give_up(&self, lease: &Lease, why: anyhow::Error) -> Result<()> {
+        if let Err(e) = self.api.failed(lease, why.downcast_ref()) {
+            eprintln!("telling of it: {e:#}");
+        }
+        Err(why)
     }
 
     fn keep_paid(&self, lease: &Lease, paid: &Paid) {
@@ -158,9 +166,16 @@ impl Runner<'_> {
             Input::Stored { sha256, tree: true, .. } => Some(sha256.as_str()),
             _ => None,
         });
-        // For its inputs, and for what it writes (`outdir.rs`).
-        let room = (lease.resources.disk_mb * 17 / 8 + 64) << 20;
-        self.cache.make_room(room, &trees.collect::<BTreeSet<_>>())?;
+        // For what it writes (`outdir.rs`), for its inputs in the cache and as given to it, for what is
+        // taken of what it writes, for that packed, and for its logs.
+        let room = ((lease.resources.disk_mb * 33 / 8 + 64) << 20) + lease.steps.len() as u64 * MAX_LOG_BYTES;
+        let images: Vec<&str> = lease
+            .steps
+            .iter()
+            .filter_map(|s| crate::images::digest_of(&s.image).ok())
+            .collect();
+        self.cache
+            .make_room(room, &trees.collect::<BTreeSet<_>>(), self.images.unused(&images))?;
         let mut cached = 0;
         took.mark("room");
         for (reference, input) in &lease.inputs {
@@ -269,17 +284,29 @@ impl Runner<'_> {
                 for output in &step.outputs {
                     let reference = format!("{}.{}", step.name, output.name);
                     let to = dir.join(FILES).join(&reference);
+                    // What steps made and read fits what the job pays for. The node keeps no room for more.
+                    let others = files::usage(&dir.join(FILES), u64::MAX).saturating_sub(files::usage(&to, u64::MAX));
+                    let room = (lease.resources.disk_mb << 20).saturating_sub(others);
+                    let max_bytes = output.max_bytes.min(room);
+                    let too_large = End::Limit {
+                        limit: if room < output.max_bytes {
+                            Limit::Disk
+                        } else {
+                            Limit::Output
+                        },
+                    };
                     if output.tree || output.grows {
                         match made_tree(
                             step,
                             output,
+                            max_bytes,
                             &added.clone().unwrap_or_else(|| out.join(&output.name)),
                             &to,
                             &dir.join(PACKED).join(&reference),
                             stop,
                         )? {
                             Made::Missing => {}
-                            Made::TooLarge => end = End::Limit { limit: Limit::Output },
+                            Made::TooLarge => end = too_large,
                             Made::Ok(made) => {
                                 have.insert(reference, to);
                                 outputs.push(made);
@@ -287,9 +314,9 @@ impl Runner<'_> {
                         }
                         continue;
                     }
-                    match files::take(&out.join(&output.name), &to, output.max_bytes, stop)? {
+                    match files::take(&out.join(&output.name), &to, max_bytes, stop)? {
                         Taken::Missing => {}
-                        Taken::Refused => end = End::Limit { limit: Limit::Output },
+                        Taken::Refused => end = too_large,
                         Taken::Ok { sha256, bytes } => {
                             let name = output.name.clone();
                             let value = output.json.then(|| read_json(&to)).flatten();
@@ -387,7 +414,8 @@ impl Runner<'_> {
         out.grow(&output.name, &base)
     }
 
-    /// Uploads logs and kept outputs, and reports, trying a few times while the lease is paid.
+    /// Uploads logs and kept outputs, and reports, trying a few times while the lease is paid, and longer when it
+    /// isn't: then the Worker couldn't be reached.
     fn tell(&self, lease: &Lease, dir: &Path, mut steps: Vec<StepReport>, paid: &Paid) -> Result<()> {
         let mut files = Vec::new();
         for step in &mut steps {
@@ -427,32 +455,76 @@ impl Runner<'_> {
                 path,
             });
         }
-        let report = Report { steps };
+        let mut report = Report { steps };
+        let mut cut = false;
         let mut pause = Duration::from_secs(1).min(self.heartbeat);
-        for left in (0..REPORT_TRIES).rev() {
+        let mut left = REPORT_TRIES;
+        let mut give_up = None;
+        let lost = || paid.lost.load(Ordering::Relaxed);
+        loop {
             let told = (|| {
                 if !files.is_empty() {
-                    self.api.upload(lease, &files, &|| paid.over()).context("uploads")?;
+                    let stop = || lost() || give_up.is_some_and(|at| Instant::now() >= at);
+                    self.api.upload(lease, &files, &stop).context("uploads")?;
                 }
                 self.api.report(lease, &report)
             })();
-            match told {
-                Ok(_) => return Ok(()),
-                Err(e) if paid.over() => return Err(e),
-                Err(e) if left == 0 => {
-                    // Trying on would only spend the account's money.
-                    self.api.failed(lease, None)?;
-                    return Err(e);
-                }
-                Err(e) => {
-                    eprintln!("report: {e:#}");
-                    std::thread::sleep(pause);
-                    pause = (pause * 2).min(Duration::from_secs(30));
-                }
+            let Err(e) = told else { return Ok(()) };
+            if lost() || give_up.is_some_and(|at| Instant::now() >= at) {
+                return Err(e);
             }
+            eprintln!("report: {e:#}");
+            if e.is::<NotTaken>() {
+                return Err(e);
+            }
+            if e.is::<Refused>() && !cut {
+                // What the steps made can't be told: their fault, like too large an output.
+                cut = true;
+                files.clear();
+                for step in &mut report.steps {
+                    *step = unusable(step);
+                }
+                continue;
+            }
+            left = left.saturating_sub(1);
+            if paid.over() {
+                // Nobody pays any more, and the work is done: kept until the Worker can be reached again.
+                give_up
+                    .get_or_insert(Instant::now() + (self.heartbeat * REPORT_LATE_BEATS).max(Duration::from_secs(3)));
+            } else if left == 0 {
+                // Trying on would only spend the account's money: from here it isn't paid on.
+                paid.done.store(true, Ordering::Relaxed);
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_secs(30));
         }
-        Ok(())
     }
+}
+
+/// Without anything the step made. How it ended stays, if that wasn't its own doing.
+fn unusable(step: &StepReport) -> StepReport {
+    let end = match &step.end {
+        end @ (End::SandboxError { .. } | End::Limit { limit: Limit::Quota }) => end.clone(),
+        _ => End::Limit { limit: Limit::Output },
+    };
+    StepReport {
+        step: step.step.clone(),
+        end,
+        outputs: Vec::new(),
+        verdict: None,
+        log: None,
+        ms: step.ms,
+        took: step.took.clone(),
+    }
+}
+
+/// Removes what a job left.
+fn clear(dir: &Path) -> Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    outdir::sweep(dir);
+    Ok(fs::remove_dir_all(dir)?)
 }
 
 /// What the node spent its time on around a step: the account pays for that too.
@@ -485,6 +557,7 @@ enum Made {
 fn made_tree(
     step: &Step,
     output: &Output,
+    max_bytes: u64,
     from: &Path,
     to: &Path,
     packed: &Path,
@@ -497,7 +570,7 @@ fn made_tree(
     if !output.grows {
         fs::create_dir(to)?;
     }
-    let Some(added) = trees::add(from, to, output.max_bytes, stop)? else {
+    let Some(added) = trees::add(from, to, max_bytes, stop)? else {
         return Ok(Made::TooLarge);
     };
     let has = output

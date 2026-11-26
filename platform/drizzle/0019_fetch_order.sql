@@ -1,1 +1,0 @@
-ALTER TABLE "verify"."fetches" ADD COLUMN "for_run" boolean DEFAULT false NOT NULL;

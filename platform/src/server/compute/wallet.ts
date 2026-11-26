@@ -99,7 +99,7 @@ export async function refund(
   const room = wallet.freeMicro < FREE_CAP_MICRO ? FREE_CAP_MICRO - wallet.freeMicro : 0n;
   const free = back.free < room ? back.free : room;
   if (free + back.paid > 0n) await move(tx, accountId, 'refund', free, back.paid, now, { jobId });
-  return back;
+  return { free, paid: back.paid };
 }
 
 /** Adds to the paid balance, once per payment. False when this payment is already booked. */

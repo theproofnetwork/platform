@@ -8,6 +8,7 @@ import {
   MAX_IMAGE_BYTES,
   Report,
   Sha256,
+  storable,
   Upload,
   Uploaded,
   type FetchLease,
@@ -30,6 +31,7 @@ import {
   lease,
   planOf,
   report,
+  reportable,
   reportsOf,
   settleFetches,
   type QueueOptions,
@@ -63,6 +65,8 @@ export interface Deps {
   /** Signs lease tokens. */
   secret: string;
   store: StoreCredentials;
+  /** The executor that machines run today. */
+  bundle?: string;
   queue?: Pick<QueueOptions, 'platformCapMicro'>;
   now?: () => Date;
   /** Something ended that the web app acts on. */
@@ -113,7 +117,8 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
 async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
-  const nodeId = await nodeOf(req, deps.db, 'compute', now);
+  const { id: nodeId, bundle } = await nodeOf(req, deps.db, 'compute', now);
+  if (outdated(bundle, deps)) return new Response(null, { status: 204 });
   const leased = await lease(deps.db, nodeId, { ...deps.queue, now });
   if (!leased) return new Response(null, { status: 204 });
   const { job, run, reports } = leased;
@@ -220,7 +225,12 @@ function outputKey(
 }
 
 /** The node a token belongs to, if it may do this. */
-async function nodeOf(req: Request, db: Db, pool: 'compute' | 'fetch', now: Date): Promise<string> {
+async function nodeOf(
+  req: Request,
+  db: Db,
+  pool: 'compute' | 'fetch',
+  now: Date,
+): Promise<{ id: string; bundle: string | null }> {
   const [node] = await db
     .update(nodes)
     .set({ lastSeenAt: now })
@@ -232,14 +242,20 @@ async function nodeOf(req: Request, db: Db, pool: 'compute' | 'fetch', now: Date
         isNull(nodes.revokedAt),
       ),
     )
-    .returning({ id: nodes.id });
+    .returning({ id: nodes.id, bundle: nodes.bundle });
   if (!node) throw new HttpError(401, 'unauthorized');
-  return node.id;
+  return node;
+}
+
+/** Another executor than today's may not understand the lease. It ends when it has been idle. */
+function outdated(bundle: string | null, deps: Deps): boolean {
+  return !!bundle && !!deps.bundle && bundle !== deps.bundle;
 }
 
 async function takeFetch(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
-  await nodeOf(req, deps.db, 'fetch', now);
+  const { bundle } = await nodeOf(req, deps.db, 'fetch', now);
+  if (outdated(bundle, deps)) return new Response(null, { status: 204 });
   const row = await leaseFetch(deps.db, now);
   if (!row) return new Response(null, { status: 204 });
   const body: FetchLease = {
@@ -275,6 +291,8 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
     const parsed = FetchReport.safeParse(body?.report);
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
     result = parsed.data;
+    // The repository's doing: there is no such file that could be read.
+    if (result.kind === 'fetched' && !storable(result.keptFile)) result = { ...result, keptFile: null };
     if (result.kind === 'fetched') await requireStored(deps, snapshotKey(result.bundleSha256), result.bytes, now);
   }
   if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
@@ -287,7 +305,8 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
 
 async function takeImage(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
-  await nodeOf(req, deps.db, 'fetch', now);
+  const { bundle } = await nodeOf(req, deps.db, 'fetch', now);
+  if (outdated(bundle, deps)) return new Response(null, { status: 204 });
   const row = await leaseImage(deps.db, now);
   if (!row) return new Response(null, { status: 204 });
   const body: ImageLease = {
@@ -396,23 +415,27 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   if (action === 'failed') {
     const badCopy = z
       .strictObject({ digest: Sha256, sha256: Sha256 })
-      .safeParse((body as { badCopy?: unknown }).badCopy);
+      .safeParse((body as { badCopy?: unknown } | null)?.badCopy);
     if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data })))
       throw new HttpError(409, 'lease_lost');
     return json({});
   }
   if (action === 'report') {
-    const parsed = Report.safeParse((body as { report?: unknown }).report);
-    if (!parsed.success) throw new HttpError(400, 'invalid_body');
+    const parsed = Report.safeParse((body as { report?: unknown } | null)?.report);
+    if (!parsed.success) {
+      // Only this is what the steps made; anything else is the node's.
+      const sound = Report.safeParse(wellFormed((body as { report?: unknown } | null)?.report)).success;
+      throw new HttpError(400, sound ? 'unstorable' : 'invalid_body');
+    }
     const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     // Nobody is woken: this node asks for the next jobs at once, which are often short. If they aren't, the next minute's look adds a machine.
-    await settleFetches(deps.db, now);
+    await settleFetches(deps.db, now, jobId);
     await tellOfNews(deps);
     return json({});
   }
 
-  const { run, group } = await heldJob(deps.db, jobId, leaseNo.data, now);
+  const { run, group } = await heldJob(deps.db, jobId, leaseNo.data);
   const reports = await reportsOf(deps.db, run.id);
   const entry = planOf(run, reports);
   const keep = new Set(kept(entry, group));
@@ -434,7 +457,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   };
 
   if (action === 'uploaded') {
-    const parsed = Uploaded.safeParse((body as { upload?: unknown }).upload);
+    const parsed = Uploaded.safeParse((body as { upload?: unknown } | null)?.upload);
     if (!parsed.success) throw new HttpError(400, 'invalid_body');
     await close(deps, keyOf(parsed.data.file), parsed.data, now);
     return json({});
@@ -447,19 +470,28 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   return json({ uploads });
 }
 
+/** The same without the text that can't be stored. */
+function wellFormed(value: unknown): unknown {
+  if (typeof value === 'string') return value.replaceAll('\0', '').toWellFormed();
+  if (Array.isArray(value)) return value.map(wellFormed);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [wellFormed(k), wellFormed(v)]));
+}
+
 /** The archives a run has made or used so far. */
 function archivedBytes(reports: StoredReport[]): number {
   return reports.reduce((sum, r) => sum + r.outputs.filter((o) => o.has).reduce((n, o) => n + o.bytes, 0), 0);
 }
 
-async function heldJob(db: Db, id: string, leaseNo: number, now: Date): Promise<{ run: Run; group: string }> {
+/** What goes with a report may come as late as one. */
+async function heldJob(db: Db, id: string, leaseNo: number): Promise<{ run: Run; group: string }> {
   const [found] = await db
     .select({ job: jobs, run: runs })
     .from(jobs)
     .innerJoin(runs, eq(runs.id, jobs.runId))
     .where(eq(jobs.id, id));
   const job = found?.job;
-  if (!job || job.status !== 'leased' || job.leaseNo !== leaseNo || !job.paidUntil || job.paidUntil <= now) {
+  if (!job || found.run.status !== 'running' || !reportable(job, leaseNo)) {
     throw new HttpError(409, 'lease_lost');
   }
   return { run: found.run, group: job.group };

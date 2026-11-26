@@ -69,7 +69,6 @@ export const postVerifier = route(async (req) => {
   const isAdmin = principal.scopes.includes('admin');
   await requireAuthor(principal.account.id, isAdmin);
   const body = await parseBody(req, S.CreateVerifierRequest);
-  if (!isAdmin && !body.manifest) throw new ApiError(400, 'validation_error', 'a verifier needs a manifest');
   const verifier = await createVerifier({ ...body, createdBy: principal.account.id });
   return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { status: 201, principal });
 });

@@ -20,7 +20,7 @@ const GRANTS: Record<'app' | 'verify', string[]> = {
     'grant insert on verify.fetches, verify.runs, verify.steps, verify.jobs, verify.wallets, verify.usage_entries to app',
     'grant update (job_id) on verify.steps to app',
     'grant update on verify.wallets to app',
-    'grant update (processed_at) on verify.outbox to app',
+    'grant update (processed_at, tries) on verify.outbox to app',
     'grant update (status, result, failures, retries, created_at, account_id, for_run, wanted) on verify.fetches to app',
   ],
   verify: [

@@ -23,7 +23,7 @@ def wants(sub, modules):
     for _, olean in modules:
         path = f"{sub}/{olean}" if sub else olean
         # Names the platform can't list: never complete, so the step always runs.
-        paths.append(path if path.isascii() and px.MODULE.match(path.replace("/", ".").replace("-", "_").lstrip(".")) else "unlisted")
+        paths.append(path if path.isascii() and px.SUBDIR.match(sub or "x") and px.MODULE.match(olean.replace("/", ".").replace("-", "_").lstrip(".")) else "unlisted")
     return sorted(set(paths))
 
 
@@ -86,7 +86,7 @@ def main(side):
             "value": {"lib": LIB, "modules": [m for m, o in modules if o != default(m)]},
         })
     (px.OUT / "items").write_text(json.dumps(items))
-    (px.OUT / "packages").write_text(json.dumps([about(n) for n in order]))
+    (px.OUT / "packages").write_text(json.dumps([{**about(n), "wants": item["wants"]} for n, item in zip(order, items)]))
     print(json.dumps([(n, len(by_name[n]["modules"])) for n in order]))
 
 

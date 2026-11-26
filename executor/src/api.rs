@@ -37,6 +37,50 @@ fn kind_of(e: &ureq::Error) -> &'static str {
     }
 }
 
+/// The Worker won't take what a step made, however often it is told.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("refused")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// The Worker won't take it, and what the steps made isn't why: this node's failure.
+#[derive(Debug)]
+pub struct NotTaken(String);
+
+impl std::fmt::Display for NotTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "not taken: {}", self.0)
+    }
+}
+
+impl std::error::Error for NotTaken {}
+
+/// What steps can cause, by the Worker's own words: a proxy in front of it may answer the same codes.
+const THE_STEPS_FAULT: [&str; 3] = ["too_large", "unstorable", "too_many_archives"];
+
+fn not_refused(res: &mut ureq::http::Response<ureq::Body>) -> Result<()> {
+    let status = res.status().as_u16();
+    if !matches!(status, 400 | 413) {
+        return Ok(());
+    }
+    let body = res.body_mut().read_json::<serde_json::Value>().unwrap_or_default();
+    let code = body["error"]["code"].as_str().unwrap_or_default();
+    if THE_STEPS_FAULT.contains(&code) {
+        return Err(Refused.into());
+    }
+    let code: String = code.chars().filter(|c| c.is_ascii_graphic()).take(50).collect();
+    Err(NotTaken(format!("{status} {code}")).into())
+}
+
+/// The Worker takes this many at once.
+const UPLOADS_AT_ONCE: usize = 64;
+
 /// The answer to a heartbeat.
 pub enum Beat {
     /// And how long the account could go on paying, as things are.
@@ -81,6 +125,9 @@ struct Upload {
 
 /// No input is larger.
 const MAX_INPUT_BYTES: u64 = crate::contract::MAX_OUTPUT_BYTES;
+/// Of an input, which the store may not give for a moment: with pauses of 5, 15 and 45 seconds.
+const DOWNLOAD_TRIES: u32 = 4;
+const DOWNLOAD_PAUSE: Duration = Duration::from_secs(5);
 /// Tries of one part of a large upload.
 const PART_TRIES: u32 = 4;
 
@@ -141,7 +188,9 @@ impl Api {
 
     /// False when the lease isn't ours any more.
     pub fn report(&self, lease: &Lease, report: &Report) -> Result<bool> {
-        self.end(lease, "report", serde_json::json!({ "report": report }))
+        let mut res = self.on_job(lease, "report", serde_json::json!({ "report": report }))?;
+        not_refused(&mut res)?;
+        ended(res.status().as_u16())
     }
 
     /// `bad_copy`: why, if it was a copy of an image.
@@ -159,6 +208,12 @@ impl Api {
 
     /// Uploads files that must be there before the report.
     pub fn upload(&self, lease: &Lease, files: &[ToUpload], stop: &dyn Fn() -> bool) -> Result<()> {
+        files
+            .chunks(UPLOADS_AT_ONCE)
+            .try_for_each(|some| self.upload_some(lease, some, stop))
+    }
+
+    fn upload_some(&self, lease: &Lease, files: &[ToUpload], stop: &dyn Fn() -> bool) -> Result<()> {
         let list: Vec<_> = files
             .iter()
             .map(|f| {
@@ -167,6 +222,7 @@ impl Api {
             })
             .collect();
         let mut res = self.on_job(lease, "uploads", serde_json::json!({ "files": &list }))?;
+        not_refused(&mut res)?;
         ensure!(res.status() == 200, "uploads answered {}", res.status());
         let uploads = res.body_mut().read_json::<Uploads>()?.uploads;
         ensure!(uploads.len() == files.len(), "not the uploads asked for");
@@ -362,12 +418,30 @@ impl Api {
         Ok(())
     }
 
-    /// Downloads an input and checks its hash.
+    /// Downloads an input and checks its hash. Tries again while the store doesn't answer.
     pub fn download(&self, url: &str, sha256: &str, to: &Path, stop: &dyn Fn() -> bool) -> Result<()> {
         let (agent, url, sha256) = (self.agent.clone(), url.to_owned(), sha256.to_owned());
         // Opened here: if it goes on after it was given up, it can't reach the next job's files.
         let file = File::create(to)?;
-        until(stop, move |cancel| download(&agent, &url, &sha256, file, &cancel))
+        let mut pause = DOWNLOAD_PAUSE;
+        for left in (0..DOWNLOAD_TRIES).rev() {
+            let (agent, url, sha256) = (agent.clone(), url.clone(), sha256.clone());
+            let mut again = file.try_clone()?;
+            again.seek(SeekFrom::Start(0))?;
+            again.set_len(0)?;
+            let done = until(stop, move |cancel| download(&agent, &url, &sha256, again, &cancel));
+            let Err(e) = done else { return Ok(()) };
+            if left == 0 || stop() || e.is::<Wrong>() {
+                return Err(e);
+            }
+            eprintln!("download: {e:#}");
+            let next = std::time::Instant::now() + pause;
+            while std::time::Instant::now() < next && !stop() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            pause *= 3;
+        }
+        bail!("not downloaded")
     }
 
     fn on_job(
@@ -437,6 +511,18 @@ impl<R: Read> Read for Cancellable<R> {
     }
 }
 
+/// The store answered, and will again: trying on changes nothing.
+#[derive(Debug)]
+struct Wrong(String);
+
+impl std::fmt::Display for Wrong {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Wrong {}
+
 fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File, cancel: &Cancel) -> Result<()> {
     let mut res = agent
         .get(url)
@@ -445,7 +531,11 @@ fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File, cancel
         .build()
         .call()
         .map_err(|_| anyhow!("downloading an input failed"))?;
-    ensure!(res.status() == 200, "an input answered {}", res.status());
+    let code = res.status().as_u16();
+    if (400..500).contains(&code) && code != 429 {
+        return Err(Wrong(format!("an input answered {code}")).into());
+    }
+    ensure!(code == 200, "an input answered {code}");
     let mut reader = res.body_mut().with_config().limit(MAX_INPUT_BYTES).reader();
     let mut hash = <sha2::Sha256 as sha2::Digest>::new();
     let mut buffer = vec![0; 64 * 1024];
@@ -458,10 +548,9 @@ fn download(agent: &ureq::Agent, url: &str, sha256: &str, mut file: File, cancel
         sha2::Digest::update(&mut hash, &buffer[..n]);
         file.write_all(&buffer[..n])?;
     }
-    ensure!(
-        crate::files::hex(&sha2::Digest::finalize(hash)) == sha256,
-        "an input has the wrong hash"
-    );
+    if crate::files::hex(&sha2::Digest::finalize(hash)) != sha256 {
+        return Err(Wrong("an input has the wrong hash".into()).into());
+    }
     Ok(())
 }
 

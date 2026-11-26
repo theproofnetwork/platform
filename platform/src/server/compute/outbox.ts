@@ -5,8 +5,7 @@ import type { Verdict } from '@/lib/contract/verdict';
 import type { RunResult } from '@/lib/runner';
 import type { Db } from '../ledger';
 import type { Alarms } from '../verification/alarms';
-import { afterVerdict } from '../verification/outcome';
-import { evidenceUrl } from '../verification/service';
+import { afterVerdict, evidenceUrl } from '../verification/outcome';
 import { findSubmission, submissionOf } from './submission';
 
 /**
@@ -15,13 +14,16 @@ import { findSubmission, submissionOf } from './submission';
  * when all of that is done, and every step can be repeated, so a crash in
  * between loses nothing. Returns how many events were handled.
  */
+/** After so many failures of one event, operators hear of it. */
+export const STUCK_TRIES = 10;
+
 export async function processOutbox(database: Db, alarms: Alarms, limit = 100): Promise<number> {
   const open = await database
     .select({ event: outbox, run: runs })
     .from(outbox)
     .leftJoin(runs, eq(runs.id, outbox.runId))
     .where(isNull(outbox.processedAt))
-    .orderBy(asc(outbox.id))
+    .orderBy(asc(outbox.tries), asc(outbox.id))
     .limit(limit);
   let handled = 0;
   for (const { event, run } of open) {
@@ -30,7 +32,15 @@ export async function processOutbox(database: Db, alarms: Alarms, limit = 100): 
       await database.update(outbox).set({ processedAt: new Date() }).where(eq(outbox.id, event.id));
       handled++;
     } catch (err) {
-      // One bad event never holds up the others; it is tried again next time.
+      // One bad event never holds up the others; it is tried again next time, after them.
+      await database
+        .update(outbox)
+        .set({ tries: event.tries + 1 })
+        .where(eq(outbox.id, event.id));
+      if (event.tries + 1 === STUCK_TRIES) {
+        const message = `An event (${event.kind}, ${String(event.id)}) failed ${STUCK_TRIES} times and is still tried.`;
+        await alarms.raise({ kind: 'outbox_stuck', message }).catch(() => {});
+      }
       console.error(
         JSON.stringify({ level: 'error', msg: 'outbox event failed', id: String(event.id), error: String(err) }),
       );
@@ -48,6 +58,12 @@ async function handle(kind: string, run: Run | null, database: Db, alarms: Alarm
       kind: 'bad_image_copy',
       message: 'A copy of an image was not the image. A fetch node may be lying.',
     });
+  }
+  if (kind === 'node.failing') {
+    await alarms.raise({ kind: 'node_failing', message: 'A node failed several jobs in a row and gets none for now.' });
+  }
+  if (kind === 'queue.stuck') {
+    await alarms.raise({ kind: 'queue_stuck', message: 'Work has waited for 15 minutes, and no machine asks for it.' });
   }
   if (!run) return;
   const id = submissionOf(run.subject);

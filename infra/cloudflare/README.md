@@ -4,9 +4,11 @@
 
 **State:** dev is applied (2026-11-24; a plan shows no changes), prod isn't. State is encrypted with the passphrase, in the R2 bucket `proofexchange-tofu-state`. The first apply ends with a provider bug ("inconsistent result … modified_on"); the changes are made, and the next plan is clean.
 
-**Not managed, on purpose:** who may open the dev site (the provider drops the "account members" rule, and any update from here would lock everyone out) and the service tokens of the agent and the nodes (an update could make a new secret). Read every plan for changes to Access before applying it.
+**The dev site** is `qedmarket.com`, not behind Access: the web Worker asks for a shared password (`SITE_PASSWORD`, `platform/src/server/site-gate.ts`). Its Access application was deleted by hand on 2026-11-26, so the next plan has nothing to destroy there.
 
-**Access tokens of dev expire:** the agent's on 2026-12-23, the nodes' on 2027-11-24. Without it no node reaches the Worker. Make a new one, name it in the policy (`nodes_token_id`), set the Worker's secrets `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`, and delete the old one when its nodes are gone.
+**Not managed, on purpose:** the service tokens of the agent and the nodes (an update could make a new secret). Read every plan for changes to Access before applying it.
+
+**Access tokens of dev expire:** the agent's on 2026-12-25, the nodes' on 2027-11-25. Without it no node reaches the Worker. Make a new one, name it in the policy (`nodes_token_id`), set the Worker's secrets `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`, and delete the old one when its nodes are gone.
 
 **Before production:** the verification Worker must be behind Access there too (`verify_route` in `prod/main.tf`). Two answers to the pen-test rest on it.
 
@@ -14,7 +16,7 @@
 
 ```sh
 cd infra/cloudflare/dev
-set -a; . ~/.config/proofexchange/tofu.env; set +a
+set -a; . ~/.config/proofexchange/proofmarket/tofu.env; set +a
 tofu init && tofu plan
 ```
 
@@ -22,7 +24,7 @@ tofu init && tofu plan
 
 | Variable | What |
 |---|---|
-| `CLOUDFLARE_API_TOKEN` | an account token that may edit Hyperdrive, R2, Access, tunnels, Connectivity Directory, and DNS of proofexchange.org |
+| `CLOUDFLARE_API_TOKEN` | an account token that may edit Hyperdrive, R2, Access, tunnels, Connectivity Directory, and DNS of qedmarket.com |
 | `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | R2 and a key for the bucket `proofexchange-tofu-state` only |
 | `TF_VAR_state_passphrase` | at least 16 characters. Without it the state is lost |
 | `TF_VAR_passwords` | `{"app":"…","verify":"…"}` of that environment's database |

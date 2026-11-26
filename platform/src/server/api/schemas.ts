@@ -170,9 +170,7 @@ export const CreateVerifierRequest = z
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
-    manifest: Manifest.optional().meta({
-      description: 'How a node runs it. Without one, the old runner runs the image.',
-    }),
+    manifest: Manifest.meta({ description: 'How a node runs it.' }),
   })
   .meta({ id: 'CreateVerifierRequest' });
 
@@ -338,7 +336,7 @@ export const SubmissionStatus = z
   .enum(['snapshotting', 'queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
   .meta({
     description:
-      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: waiting for the runner (also between a first pass and its confirming second run, and before a retry). `verifying`: a run is at the runner. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (timeout, out of memory, the two runs disagreed, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
+      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: waiting to be verified, or being verified. `verifying`: no longer used. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (out of memory, out of quota, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
   });
 
 export const SubmitRequest = z
@@ -360,11 +358,10 @@ export const Submission = z
     snapshot: SnapshotOrNull,
     sourceUrl: z.string().nullable(),
     status: SubmissionStatus,
-    reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or runner.' }),
+    reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or the platform.' }),
     message: z.string().nullable(),
     evidenceUrl: z.string().nullable().meta({
-      description:
-        'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): every run’s logs, hashes, versions and re-run command.',
+      description: 'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): the run’s logs and hashes.',
     }),
     createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
     decidedAt: TimestampOrNull,
@@ -391,8 +388,7 @@ export const Evidence = z
     reason: z.string(),
     message: z.string(),
     runs: z.array(RunResult).meta({
-      description:
-        'The runner’s result of every run that decided it, in order: two for a pass (on different machines), one otherwise.',
+      description: 'The result of the run that decided it. Older verdicts may have two.',
     }),
     decidedAt: Timestamp,
   })

@@ -73,13 +73,20 @@ impl Cache {
     }
 
     /// Makes room for a job: `needed` bytes, of which the entries it reads are there already. The
-    /// least recently used go first, and never those.
-    pub fn make_room(&self, needed: u64, reads: &BTreeSet<&str>) -> Result<()> {
-        self.make_room_in(needed, reads, &|| free(&self.dir))
+    /// least recently used go first, of these entries and of `more` (such as images), and never what
+    /// the job reads. An error when there isn't enough even then: the node couldn't run the job.
+    pub fn make_room(&self, needed: u64, reads: &BTreeSet<&str>, more: Vec<(SystemTime, PathBuf)>) -> Result<()> {
+        self.make_room_in(needed, reads, more, &|| free(&self.dir))
     }
 
-    fn make_room_in(&self, needed: u64, reads: &BTreeSet<&str>, free: &dyn Fn() -> Result<u64>) -> Result<()> {
-        let mut others = Vec::new();
+    fn make_room_in(
+        &self,
+        needed: u64,
+        reads: &BTreeSet<&str>,
+        more: Vec<(SystemTime, PathBuf)>,
+        free: &dyn Fn() -> Result<u64>,
+    ) -> Result<()> {
+        let mut others = more;
         let mut there = 0;
         for entry in fs::read_dir(&self.dir)? {
             let path = entry?.path();
@@ -96,13 +103,16 @@ impl Cache {
             }
         }
         others.sort();
+        let wanted = needed.saturating_sub(there);
         for (_, path) in others {
-            if free()? >= needed.saturating_sub(there) {
+            if free()? >= wanted {
                 break;
             }
             remove(&marker(&path))?;
             remove(&path)?;
         }
+        let left = free()?;
+        ensure!(left >= wanted, "no room for the job: {left} bytes free of {wanted}");
         Ok(())
     }
 }
@@ -123,6 +133,11 @@ fn remove(path: &Path) -> Result<()> {
         Err(_) => Ok(()),
         Ok(m) if m.is_dir() => {
             outdir::sweep(path);
+            // An image's directories may be read-only.
+            std::process::Command::new("chmod")
+                .args(["-R", "u+rwX"])
+                .arg(path)
+                .status()?;
             Ok(fs::remove_dir_all(path)?)
         }
         Ok(_) => Ok(fs::remove_file(path)?),
@@ -172,14 +187,15 @@ mod tests {
         let reads = BTreeSet::from([reads.as_str()]);
         // 5 are free, and what is dropped comes on top.
         let free = || Ok(5 + [&old, &newer, &newest].iter().filter(|p| !p.exists()).count() as u64 * 10);
-        cache.make_room_in(15, &reads, &free).unwrap();
+        cache.make_room_in(15, &reads, Vec::new(), &free).unwrap();
         assert!(
             old.exists() && newer.exists() && newest.exists(),
             "10 of the 15 are the job's own entry"
         );
-        cache.make_room_in(25, &reads, &free).unwrap();
+        cache.make_room_in(25, &reads, Vec::new(), &free).unwrap();
         assert!(old.exists() && !newer.exists() && newest.exists());
-        cache.make_room_in(1000, &reads, &free).unwrap();
+        // Not enough, whatever goes: the node can't run the job.
+        assert!(cache.make_room_in(1000, &reads, Vec::new(), &free).is_err());
         assert!(old.exists() && !newest.exists());
         assert!(super::free(d.path()).unwrap() > 0);
     }
