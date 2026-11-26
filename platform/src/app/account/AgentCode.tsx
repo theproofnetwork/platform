@@ -29,8 +29,9 @@ export function AgentCode() {
     <div className="mt-4 space-y-3 font-sans text-sm">
       <p className="text-muted">
         Get a prompt for your AI agent with a one-time code: it trades the code for a token that can read and trade as
-        you, named <span className="font-mono">ai-agent</span> in the list above. Without a code, an agent can also sign
-        in by opening a page here in your browser for you to approve, or by having a code mailed to you.
+        you, named after the agent (or <span className="font-mono">ai-agent</span>) in the list above. Without a code,
+        an agent can also sign in by opening a page here in your browser for you to approve, or by having a code mailed
+        to you.
       </p>
       {code ? (
         <div className="border border-rule bg-white p-3">

@@ -20,6 +20,7 @@ import { Button, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
+import { ProblemTags } from './ProblemTags';
 import { Links, type LinksJson } from './Links';
 import { Comments, type CommentListJson } from './Comments';
 import { Statement } from './Statement';
@@ -44,6 +45,8 @@ export interface Initial {
     balanceMicro: string | null;
     following: boolean;
     positions: PositionJson[];
+    /** May change the problem's tags: its creator, or an admin. */
+    canTag: boolean;
   };
 }
 
@@ -197,6 +200,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           {problem.description}
         </Markdown>
       )}
+      <ProblemTags
+        problemId={problemId}
+        tags={problem.tags}
+        canEdit={viewer.canTag}
+        onSaved={(tags) => setProblem((p) => ({ ...p, tags }))}
+      />
       {/* Its links in one row under the description, then what the viewer can do with it in another. */}
       {leanUrl && isPlainHttps(leanUrl) && (
         <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">

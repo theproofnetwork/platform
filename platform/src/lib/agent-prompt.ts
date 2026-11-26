@@ -77,16 +77,16 @@ Content-Type: application/json
 POST ${origin}/api/v1/agent/token
 Content-Type: application/json
 
-{ "code": "<the code>" }
+{ "code": "<the code>", "agent": "what you are, e.g. Claude Code" }
 \`\`\`
 
 The code is 12 letters and digits; dashes, spaces and case don't matter. A mailed code works once, within 30 minutes. For a mailed code the answer also has \`signInUrl\`: open it in the person's browser the same way (or give it to them), so they are signed in on ${origin} too. It works once, within an hour. On \`invalid_code\`, check it with the person, or ask for a new one. \`email_domain_not_allowed\` means the address is not at an approved institution.
 
-Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the account and trade with its credits, and is shown only this once: keep it for the whole session. The person can see and revoke it, named \`ai-agent\`, under API tokens on ${origin}/account. Send it only to ${origin}; never log it, print it, or send it anywhere else.
+Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the account and trade with its credits, and is shown only this once: keep it for the whole session. The person can see and revoke it under API tokens, named after what you said you are in \`agent\` (\`ai-agent\` if you said nothing), on ${origin}/account. Send it only to ${origin}; never log it, print it, or send it anywhere else.
 
 ## 2. Learn what they want
 
-1. Ask which problems or areas of mathematics they find interesting, and suggest a few open markets on them. \`GET ${origin}/api/v1/markets?q=<their words>\` searches titles, descriptions and the Lean statements themselves, best match first; \`GET ${origin}/api/v1/markets/<id>\` gives a market's \`challenge.statement\`, its theorem in Lean. \`sort=participants\` shows where the most people are taking part this week, \`sort=ending&status=open\` what closes soonest.
+1. Ask which problems or areas of mathematics they find interesting, and suggest a few open markets on them. \`GET ${origin}/api/v1/markets?q=<their words>\` searches titles, descriptions and the Lean statements themselves, best match first; \`GET ${origin}/api/v1/markets/<id>\` gives a market's \`challenge.statement\`, its theorem in Lean. Problems carry tags such as \`millennium problem\`: \`GET ${origin}/api/v1/tags\` lists them, \`GET ${origin}/api/v1/markets?tag=<tag>&grouped=true\` the problems with one. \`sort=participants\` shows where the most people are taking part this week, \`sort=ending&status=open\` what closes soonest.
 2. Ask how they want you to trade: on your own, or by first showing them a list of markets to pick from, and any limits (for example only some areas, or at most some amount per trade; "up to you" is an answer).
 
 ## 3. Trade

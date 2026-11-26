@@ -33,6 +33,8 @@ const ROUTES = [
   'problems/[id]',
   'problems/[id]/comments',
   'problems/[id]/follow',
+  'problems/[id]/tags',
+  'tags',
   'comments/[id]/replies',
   'comments/[id]/reaction',
   'accounts/[handle]',

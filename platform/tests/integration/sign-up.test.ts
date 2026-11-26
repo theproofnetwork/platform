@@ -8,9 +8,11 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { session, user } from '@/db/auth-schema';
+import { apikey, session, user } from '@/db/auth-schema';
 import { accounts, agentCodes, agentLinks } from '@/db/schema';
+import { hasAgentKey } from '@/server/agent-codes';
 import { agentLink } from '@/server/agent-links';
+import { mintToken } from '@/server/tokens';
 import { clearDevOutbox, devOutbox } from '@/server/mail';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { SEED_ACCOUNTS, upsertSeedAccount } from '../../scripts/seed-accounts';
@@ -315,6 +317,20 @@ describe('agent codes', () => {
     expect(await db.select().from(agentCodes)).toHaveLength(0);
   });
 
+  it('names the key after the agent, and still counts it as an agent key', async () => {
+    await api('POST', '/agent/code', { body: { email: 'ada@ethz.ch' } });
+    const code = agentCodeIn(newestMail('ada@ethz.ch').text);
+    const res = await api('POST', '/agent/token', { body: { code, agent: '  Codex\n CLI ' } });
+    expect(res.status).toBe(201);
+    expect(res.body.record.name).toBe('Codex CLI');
+    const [account] = await db.select().from(accounts);
+    expect(await hasAgentKey(account, db)).toBe(true);
+    // A key the person made themselves is not one.
+    await db.delete(apikey);
+    await mintToken({ account, name: 'my script', scopes: ['read'] });
+    expect(await hasAgentKey(account, db)).toBe(false);
+  });
+
   it('F-001-AC20 a mailed code also signs the person in on the site, with a link for the agent to open, once', async () => {
     await api('POST', '/agent/code', { body: { email: 'ada@ethz.ch' } });
     const mails = devOutbox().length;
@@ -403,7 +419,8 @@ describe('agent sign-in through the browser', () => {
     const res = await poll(secret);
     expect(res.status).toBe(201);
     expect(res.body.token).toMatch(/^px_live_/);
-    expect(res.body.record.name).toBe('ai-agent');
+    // Named after what the agent said it is.
+    expect(res.body.record.name).toBe('Claude Code');
     expect(res.body.record.scopes).toEqual(['read', 'trade']);
     expect((await api('GET', '/me', { token: res.body.token })).body.institution).toBe('ETH Zurich');
 

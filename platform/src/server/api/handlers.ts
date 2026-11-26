@@ -34,6 +34,8 @@ import { openApiDocument } from './openapi';
 import * as S from './schemas';
 import { normalizeSearch } from '@/lib/search';
 import { follow, unfollow } from '../follows';
+import { setProblemTags } from '../problems';
+import { normalizeTag, normalizeTags } from '@/lib/tags';
 import { background } from '../runtime';
 
 /**
@@ -60,6 +62,12 @@ async function problemOfRef(ref: string): Promise<string> {
   const problem = await views.findProblem(ref);
   if (problem) return problem.id;
   return (await marketOr404(ref)).problem.id;
+}
+
+function tagOr400(raw: string): string {
+  const tag = normalizeTag(raw);
+  if (tag === null) throw new ApiError(400, 'validation_error', '`tag` is not a tag: letters, digits and spaces');
+  return tag;
 }
 
 async function problemOr404(id: string) {
@@ -117,7 +125,7 @@ export const putVerifierBlock = route(async (req, params) => {
 
 export const listMarkets = route(async (req) => {
   const principal = await authenticate(req);
-  const { following, held, q, creator, linksTo, linkedFrom, view, ...rest } = parseQuery(req, S.MarketListQuery);
+  const { following, held, q, creator, linksTo, linkedFrom, view, tag, ...rest } = parseQuery(req, S.MarketListQuery);
   const me = principal?.account.id;
   if ((following !== undefined || held !== undefined) && !me) {
     throw new ApiError(401, 'unauthorized', '`following` and `held` need authentication', undefined, {
@@ -134,6 +142,7 @@ export const listMarkets = route(async (req) => {
     createdBy: creator === undefined ? undefined : (await profileOr404(creator)).id,
     linksTo: linksTo === undefined ? undefined : await problemOfRef(linksTo),
     linkedFrom: linkedFrom === undefined ? undefined : await problemOfRef(linkedFrom),
+    tag: tag === undefined ? undefined : tagOr400(tag),
     summary: view === 'summary',
   });
   return respond(S.MarketList, page, { principal });
@@ -250,6 +259,27 @@ export const deleteFollow = route(async (req, params) => {
   const problem = await problemOr404(ref(params));
   await unfollow(principal.account.id, problem.id);
   return respond(S.FollowState, { problemId: problem.id, following: false }, { principal });
+});
+
+/** Replaces a problem's tags; its creator's or an admin's to change. */
+export const putTags = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const problem = await problemOr404(ref(params));
+  if (problem.createdBy !== principal.account.id && !principal.scopes.includes('admin')) {
+    throw new ApiError(403, 'forbidden', 'only the problem’s creator or an admin may change its tags');
+  }
+  const body = await parseBody(req, S.SetTagsRequest);
+  const normalized = normalizeTags(body.tags);
+  if ('error' in normalized) throw new ApiError(400, 'validation_error', normalized.error);
+  const updated = await setProblemTags(problem.id, normalized.tags);
+  return respond(S.TagsState, { problemId: updated.id, tags: updated.tags }, { principal });
+});
+
+/** Tags in use, the most used first. */
+export const listTags = route(async (req) => {
+  const principal = await authenticate(req);
+  const q = parseQuery(req, S.TagListQuery);
+  return respond(S.TagList, { items: await views.listTags({ open: q.open === true, limit: q.limit }) }, { principal });
 });
 
 // -- submissions --------------------------------------------------------------

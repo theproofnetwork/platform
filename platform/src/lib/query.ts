@@ -19,10 +19,11 @@
  */
 
 import { prefixTsquery } from './search';
+import { normalizeTag } from './tags';
 
 export const TEXT_FIELDS = ['title', 'theorem', 'module', 'repo', 'verifier', 'creator'] as const;
 export const NUMBER_FIELDS = ['yes', 'volume', 'trades'] as const;
-export const SEARCH_FIELDS = [...TEXT_FIELDS, 'status', 'due', ...NUMBER_FIELDS] as const;
+export const SEARCH_FIELDS = [...TEXT_FIELDS, 'tag', 'status', 'due', ...NUMBER_FIELDS] as const;
 export type SearchField = (typeof SEARCH_FIELDS)[number];
 
 /** Every name a field answers to. The first spelling of each is its own name. */
@@ -40,6 +41,8 @@ const ALIASES: Record<string, SearchField> = {
   ver: 'verifier',
   creator: 'creator',
   by: 'creator',
+  tag: 'tag',
+  tags: 'tag',
   status: 'status',
   s: 'status',
   due: 'due',
@@ -66,6 +69,12 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
   { field: 'repo', aliases: ['repository'], example: 'repo:mathlib', means: 'the challenge’s repository contains' },
   { field: 'verifier', aliases: ['ver'], example: 'verifier:lean', means: 'the verifier’s name contains' },
   { field: 'creator', aliases: ['by'], example: 'by:alice', means: 'the market’s creator’s handle contains' },
+  {
+    field: 'tag',
+    aliases: ['tags'],
+    example: 'tag:"millennium problem"',
+    means: 'the problem has this tag (case, dashes and spaces don’t matter)',
+  },
   {
     field: 'status',
     aliases: ['s'],
@@ -110,6 +119,8 @@ export type SearchNode =
   /** A text field: contains (`=`) or does not (`!=`), case-insensitively. */
   | { kind: 'match'; field: (typeof TEXT_FIELDS)[number]; op: '=' | '!='; value: string }
   | { kind: 'status'; op: '=' | '!='; value: StatusValue }
+  /** The problem has the tag (`=`) or not (`!=`); `value` is normalized (`lib/tags.ts`). */
+  | { kind: 'tag'; op: '=' | '!='; value: string }
   /** A due date compared with a UTC day, month or year: `[from, to)`, ISO strings. */
   | { kind: 'due'; op: CompareOp; from: string; to: string }
   /** `value` is a plain decimal string: a percentage, credits, or a count. */
@@ -264,6 +275,18 @@ function fieldNode(tok: Extract<Token, { t: 'field' }>, errors: string[]): Searc
       return null;
     }
     return { kind: 'match', field, op, value };
+  }
+  if (field === 'tag') {
+    const tag = normalizeTag(value);
+    if (tag === null) {
+      errors.push(`“${tok.raw}”: not a tag`);
+      return null;
+    }
+    if (op !== '=' && op !== '!=') {
+      errors.push(`“${tok.raw}”: tag takes : or !=`);
+      return null;
+    }
+    return { kind: 'tag', op, value: tag };
   }
   if (field === 'status') {
     const v = value.toLowerCase();
@@ -431,6 +454,7 @@ export function parseSearch(input: string): ParsedSearch {
       else if (n.kind === 'not') collect(n.item);
       else if (n.kind === 'status') fields.add('status');
       else if (n.kind === 'due') fields.add('due');
+      else if (n.kind === 'tag') fields.add('tag');
       else if (n.kind === 'match' || n.kind === 'compare') fields.add(n.field);
     };
     if (capped.node) collect(capped.node);

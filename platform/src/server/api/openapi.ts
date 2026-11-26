@@ -160,7 +160,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'List markets',
       description:
-        'Newest first, or by relevance to the words of `q`, or by recent trading or discussion (`sort`). Filter by `status`, search with `q`, follow links between challenges (`linksTo`, `linkedFrom`), list an account’s markets (`creator`), and, authenticated, narrow to markets you follow (`following`) or hold shares in (`held`).',
+        'Newest first, or by relevance to the words of `q`, or by recent trading or discussion (`sort`). Filter by `status` or a problem’s `tag`, search with `q`, follow links between challenges (`linksTo`, `linkedFrom`), list an account’s markets (`creator`), and, authenticated, narrow to markets you follow (`following`) or hold shares in (`held`).',
       request: { query: S.MarketListQuery },
       ok: { status: 200, schema: S.MarketList, description: 'A page of markets.' },
       errors: { 404: 'not_found: no such market (`linksTo`, `linkedFrom`) or user (`creator`).' },
@@ -244,6 +244,35 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam },
       ok: { status: 200, schema: S.FollowState, description: 'No longer followed.' },
       errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/problems/{id}/tags',
+      tags: ['problems'],
+      summary: 'Set a problem’s tags',
+      description:
+        'Replaces its tags, such as `millennium problem`, which people find it by (`GET /markets?tag=`, `tag:` in `q`). Its creator’s or an admin’s to change. Idempotent.',
+      scope: 'trade',
+      request: { params: idParam, ...body(S.SetTagsRequest) },
+      ok: { status: 200, schema: S.TagsState, description: 'Its tags now, normalized.' },
+      errors: {
+        400: 'validation_error: not a tag, or too many.',
+        403: 'forbidden: not its creator or an admin, or the credential lacks the "trade" scope.',
+        404: 'not_found',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/tags',
+      tags: ['problems'],
+      summary: 'Tags in use',
+      description: 'Every tag on a problem, the most used first, with how many problems have it.',
+      request: { query: S.TagListQuery },
+      ok: { status: 200, schema: S.TagList, description: 'Tags and counts.' },
     }),
   );
   r.registerPath(
@@ -640,7 +669,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['sign-up'],
       summary: 'Trade a code for a token',
       description:
-        'A code (from `POST /agent/code`, or the person’s `POST /me/agent-code`) for a `read` + `trade` token named `ai-agent`, shown once. ' +
+        'A code (from `POST /agent/code`, or the person’s `POST /me/agent-code`) for a `read` + `trade` token named after `agent` (else `ai-agent`), shown once. ' +
         'For an unconfirmed address this confirms it and makes the account. Tries, right or wrong, are limited per client.',
       request: body(S.RedeemAgentCodeRequest),
       ok: {
@@ -676,7 +705,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['sign-up'],
       summary: 'Poll a sign-in link',
       description:
-        '`202` while the person has not approved yet; `201` with a `read` + `trade` token named `ai-agent`, once, when they have. ' +
+        '`202` while the person has not approved yet; `201` with a `read` + `trade` token named after the link’s `agent` (else `ai-agent`), once, when they have. ' +
         '`410 link_closed` when they declined, it was used, or 15 minutes passed: start a new link.',
       request: body(S.AgentLinkPollRequest),
       ok: { status: 201, schema: S.MintedToken, description: 'The token, once.' },

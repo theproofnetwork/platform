@@ -438,3 +438,11 @@ Design, reasons and decisions are in [backend-redesign.md](backend-redesign.md).
 - **Lake's own API (a small compiled program) lists packages and modules,** since `lake query` shows no package edges and no options.
 - **Python for the steps' scripts:** they parse JSON and untrusted manifests, which shell does badly. Standard library only.
 - **Snapshots on Workers are taken by fetch nodes, without history,** and differ from the older notes above: users name github.com repositories only, and dependencies may come from any public host (issue #10), by name, never an address.
+
+## Problem tags (issue #54, 2026-11-26)
+
+Tags are a `text[]` column on `problems` with a GIN index, not a tags table: a tag is only a label in one spelling
+(`platform/src/lib/tags.ts`), so there is nothing else to store per tag, every list reads them with the problem it
+already joins, and `tags @> array[…]` filters by the index. A table would be needed if tags got descriptions,
+moderation, or renames; moving the array into one then is a plain migration. Only a problem's creator or an admin may
+set them, so the list of tags can't be flooded by anyone with an account.

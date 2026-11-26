@@ -221,7 +221,7 @@ function presentMarket(
     slug: m.slug,
     url: pageUrl(marketPath(p.slug, m.slug)),
     kind: m.kind,
-    problem: { id: p.id, slug: p.slug, title: p.title, url: pageUrl(problemPath(p.slug)) },
+    problem: { id: p.id, slug: p.slug, title: p.title, url: pageUrl(problemPath(p.slug)), tags: p.tags },
     label: marketLabel(m.kind, m),
     question: marketQuestion(m.kind, p.title, m),
     status: marketPhase(m),
@@ -380,6 +380,8 @@ function searchPredicate(node: SearchNode): SQL {
       }[node.field];
       return sql`coalesce(${column} ${node.op === '=' ? sql`ilike` : sql`not ilike`} ${containsPattern(node.value)}, false)`;
     }
+    case 'tag':
+      return node.op === '=' ? hasTag(node.value) : sql`not ${hasTag(node.value)}`;
     case 'status':
       return node.op === '=' ? phaseWhere(node.value)! : sql`not ${phaseWhere(node.value)!}`;
     case 'due':
@@ -401,6 +403,10 @@ function searchWhere(q: string | undefined): SQL | undefined {
   const node = q ? parseSearch(q).node : null;
   return node ? searchPredicate(node) : undefined;
 }
+
+/** Markets on a problem with the tag (normalized, `lib/tags.ts`); the GIN index on `problems.tags` serves it. */
+const hasTag = (tag: string) =>
+  exists(sql`(select 1 from ${problems} tp where tp.id = ${markets.problemId} and tp.tags @> array[${tag}]::text[])`);
 
 /** Markets on a problem the account follows. */
 const followedBy = (accountId: string) =>
@@ -429,7 +435,15 @@ export interface MarketListFilter {
   sort?: MarketSort;
   /** A query in the search syntax (`lib/query.ts`), already normalized (`normalizeSearch`). */
   q?: string;
-  /** Only markets this account follows, or holds shares in; or neither of those. */
+  /** Only markets on a problem with this tag (normalized, `lib/tags.ts`). */
+  tag?: string;
+  /**
+   * Only markets on a problem this account follows, or markets it holds
+   * shares in; or neither of those. Grouped, `exceptHeldBy` leaves out the
+   * whole problem when the account holds shares in any market on it that
+   * matches the rest of the filter, so a problem is not listed both by the
+   * market held and by another one.
+   */
   followedBy?: string;
   heldBy?: string;
   exceptFollowedBy?: string;
@@ -480,6 +494,7 @@ function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undef
   return and(
     phaseWhere(q.status),
     q.problem ? eq(markets.problemId, q.problem) : undefined,
+    q.tag ? hasTag(q.tag) : undefined,
     q.challenge ? eq(markets.challengeId, q.challenge) : undefined,
     q.verifier ? eq(markets.verifierId, q.verifier) : undefined,
     q.createdBy ? eq(markets.createdBy, q.createdBy) : undefined,
@@ -489,8 +504,19 @@ function marketWhere(q: Omit<MarketListFilter, 'cursor' | 'limit'>): SQL | undef
     q.followedBy ? followedBy(q.followedBy) : undefined,
     q.heldBy ? heldBy(q.heldBy) : undefined,
     q.exceptFollowedBy ? not(followedBy(q.exceptFollowedBy)) : undefined,
-    q.exceptHeldBy ? not(heldBy(q.exceptHeldBy)) : undefined,
+    // Grouped, per problem, after the filter (`groupedPage`, `countMarkets`).
+    q.exceptHeldBy && !q.grouped ? not(heldBy(q.exceptHeldBy)) : undefined,
   );
+}
+
+/**
+ * For a grouped list with `exceptHeldBy`: whether the account holds shares in
+ * any of the problem's markets that match the filter, as a window aggregate
+ * over `window` (`groupedPage`) or a group aggregate (`countMarkets`).
+ */
+function heldInProblem(q: Pick<MarketListFilter, 'exceptHeldBy'>, window?: SQL): SQL | null {
+  if (!q.exceptHeldBy) return null;
+  return window ? sql`bool_or(${heldBy(q.exceptHeldBy)}) over ${window}` : sql`bool_or(${heldBy(q.exceptHeldBy)})`;
 }
 
 /** One key a market list is sorted by: a value of a market row (`m`), and its direction. */
@@ -648,12 +674,13 @@ async function groupedPage(
   const result = await database.execute<{ id: string }>(sql`
     select ranked.id from (
       select ${markets.id} as id, ${markets.createdAt} as created_at,
-        row_number() over ${question} as rk
+        row_number() over ${question} as rk,
+        ${heldInProblem(q, question) ?? sql`false`} as held
         ${sql.join(keyColumns, sql``)}
       from ${marketsFrom(q, keys)}
       where ${marketWhere(q) ?? sql`true`}
     ) ranked
-    where ranked.rk = 1
+    where ranked.rk = 1 and not ranked.held
       ${cursor ? sql`and (ranked.created_at < ${cursor.createdAt} or (ranked.created_at = ${cursor.createdAt} and ranked.id < ${cursor.id}))` : sql``}
     order by ${sql.join(
       [
@@ -701,7 +728,8 @@ export async function countMarkets(
   const result = await database.execute<{ n: number }>(
     q.grouped
       ? sql`select count(*)::int as n from (select 1 from ${marketsFrom(q)} where ${where}
-              group by ${markets.problemId}) grouped`
+              group by ${markets.problemId}
+              ${heldInProblem(q) ? sql`having not ${heldInProblem(q)}` : sql``}) grouped`
       : sql`select count(*)::int as n from ${marketsFrom(q)} where ${where}`,
   );
   return result.rows[0]?.n ?? 0;
@@ -744,6 +772,8 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
     url: pageUrl(problemPath(p.slug)),
     title: p.title,
     description: p.description,
+    tags: p.tags,
+    createdBy: p.createdBy,
     question: problemQuestion(
       p.title,
       items.map((m) => m.kind as MarketKind),
@@ -754,6 +784,27 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
 }
 
 export type ProblemView = Awaited<ReturnType<typeof presentProblem>>;
+
+/**
+ * Tags in use, the most used first (ties by name), with how many problems
+ * have each; with `open`, only problems with an open market count.
+ */
+export async function listTags(
+  q: { open?: boolean; limit: number },
+  database: Db = getDb(),
+): Promise<{ tag: string; problems: number }[]> {
+  const open = q.open
+    ? sql`where exists (select 1 from ${markets} m where m.problem_id = p.id and m.status = 'open' and m.due_at > now())`
+    : sql``;
+  const result = await database.execute<{ tag: string; problems: number }>(sql`
+    select t.tag, count(*)::int as problems
+    from ${problems} p cross join lateral unnest(p.tags) as t(tag)
+    ${open}
+    group by t.tag
+    order by problems desc, t.tag
+    limit ${q.limit}`);
+  return result.rows;
+}
 
 /** The price tape: fills after a cursor, oldest first, or newest first with `order: 'desc'`. */
 export async function marketOrders(

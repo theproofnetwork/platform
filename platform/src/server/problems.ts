@@ -59,3 +59,12 @@ export async function problemForChallenge(
     database,
   );
 }
+
+/**
+ * Replaces a problem's tags with `tags`, already normalized (`lib/tags.ts`
+ * `normalizeTags`). Only its creator or an admin may: the caller checks.
+ */
+export async function setProblemTags(problemId: string, tags: string[], database: Db = getDb()): Promise<Problem> {
+  const [row] = await database.update(problems).set({ tags }).where(eq(problems.id, problemId)).returning();
+  return row;
+}

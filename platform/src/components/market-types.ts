@@ -14,7 +14,8 @@ export interface MarketJson {
   /** Its page, absolute. */
   url: string;
   kind: MarketKind;
-  problem: { id: string; slug: string; title: string; url: string };
+  /** `tags`: its problem's (`lib/tags.ts`). */
+  problem: { id: string; slug: string; title: string; url: string; tags: string[] };
   /** The shorthand among its problem's markets: "by 31 Jan 2027". */
   label: string;
   /** The market as a question on its own. */
@@ -65,6 +66,8 @@ export interface ProblemJson {
   url: string;
   title: string;
   description: string | null;
+  /** Labels to find it by (`lib/tags.ts`). */
+  tags: string[];
   /** What its markets ask together: "Twin primes solved by …?". */
   question: string;
   markets: MarketJson[];

@@ -263,8 +263,17 @@ export const problems = pgTable(
     createdAt: createdAt(),
     /** The latest comment's time, for "recently active" (`server/comments.ts`). */
     lastCommentAt: timestamp('last_comment_at', { withTimezone: true, mode: 'date' }),
+    /**
+     * Labels to find it by, such as "millennium problem", in their one
+     * spelling (`lib/tags.ts` `normalizeTag`): lower case, single spaces.
+     * Shown and searched only; never decides anything.
+     */
+    tags: text('tags')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
   },
-  (t) => [uniqueIndex('problems_slug_key').on(t.slug)],
+  (t) => [uniqueIndex('problems_slug_key').on(t.slug), index('problems_tags_idx').using('gin', t.tags)],
 );
 
 export const marketStatus = pgEnum('market_status', ['open', 'resolved']);
