@@ -296,10 +296,14 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Quote a hypothetical trade',
       description:
-        'Prices the whole size, slippage included. Writes nothing. Advisory: an order is re-priced under the market lock, so pass the quoted cost as `maxCostMicro`.',
+        'Prices the whole size, slippage included. Writes nothing. Advisory: an order is re-priced under the market lock, so pass the quoted cost as `maxCostMicro`. With credentials, a sell of more shares than you hold is refused, as the order would be.',
       request: { params: idParam, ...body(S.TradeRequest) },
       ok: { status: 200, schema: S.Quote, description: 'The quote.' },
-      errors: { 404: 'not_found' },
+      errors: {
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost 0 credits.',
+        404: 'not_found',
+        409: 'market_not_open, market_closed or insufficient_shares.',
+      },
     }),
   );
   r.registerPath(
@@ -313,6 +317,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost 0 credits.',
         404: 'not_found',
         409: 'market_not_open, slippage_exceeded, insufficient_balance or insufficient_shares.',
       },

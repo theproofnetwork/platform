@@ -396,10 +396,20 @@ export const CreateMarketRequest = z
   })
   .meta({ id: 'CreateMarketRequest' });
 
+/**
+ * A trade's size: the market maker prices it as a JS number, so it must be a
+ * safe integer (|n| < 2^53, about 9 billion shares). Larger ones were a 500
+ * (issue #48, LM-03).
+ */
+const TradeSize = MicroInput.refine(
+  (n) => n <= BigInt(Number.MAX_SAFE_INTEGER) && n >= -BigInt(Number.MAX_SAFE_INTEGER),
+  { message: 'at most 9007199254740991 micro-shares' },
+);
+
 export const TradeRequest = z
   .object({
     outcome: OutcomeLabel,
-    sharesMicro: MicroInput.meta({ description: 'Signed: positive buys, negative sells.' }),
+    sharesMicro: TradeSize.meta({ description: 'Signed: positive buys, negative sells. At most 2^53 − 1.' }),
   })
   .meta({ id: 'QuoteRequest' });
 
