@@ -14,6 +14,9 @@ import { findSubmission, submissionOf } from './submission';
  * when all of that is done, and every step can be repeated, so a crash in
  * between loses nothing. Returns how many events were handled.
  */
+/** After so many failures of one event, operators hear of it. */
+export const STUCK_TRIES = 10;
+
 export async function processOutbox(database: Db, alarms: Alarms, limit = 100): Promise<number> {
   const open = await database
     .select({ event: outbox, run: runs })
@@ -34,6 +37,10 @@ export async function processOutbox(database: Db, alarms: Alarms, limit = 100): 
         .update(outbox)
         .set({ tries: event.tries + 1 })
         .where(eq(outbox.id, event.id));
+      if (event.tries + 1 === STUCK_TRIES) {
+        const message = `An event (${event.kind}, ${String(event.id)}) failed ${STUCK_TRIES} times and is still tried.`;
+        await alarms.raise({ kind: 'outbox_stuck', message }).catch(() => {});
+      }
       console.error(
         JSON.stringify({ level: 'error', msg: 'outbox event failed', id: String(event.id), error: String(err) }),
       );
