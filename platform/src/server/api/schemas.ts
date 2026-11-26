@@ -703,7 +703,62 @@ export const Profile = z
   .meta({
     id: 'Profile',
     description:
-      'A trader’s public profile: never their balance or holdings. Only an account that has done something in public (commented, opened a market or challenge, submitted) has one. Their markets: `GET /markets?creator=`.',
+      'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, submitted) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
+  });
+
+const ProfileMarket = {
+  marketId: Id,
+  marketSlug: z.string(),
+  marketLabel: z.string().meta({ description: 'The market’s `label`, such as `by 31 Jan 2027`.' }),
+  url: PageUrl,
+  dueAt: Timestamp,
+  outcome: OutcomeLabel,
+  sharesMicro: Micro.meta({ description: 'Exact shares held.' }),
+};
+
+const ProfileProblem = z.object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl });
+
+export const ProfilePositions = z
+  .object({
+    open: z
+      .array(
+        z.object({
+          problem: ProfileProblem,
+          positions: z.array(
+            z.object({
+              ...ProfileMarket,
+              marketStatus: z.enum(['open', 'closed']).meta({ description: '`closed`: due, waiting for a verdict.' }),
+              price: Price,
+              markMicro: Micro.meta({ description: '`shares × price`. Not what selling pays.' }),
+            }),
+          ),
+        }),
+      )
+      .meta({
+        description:
+          'Markets still trading or waiting for a verdict, grouped by problem, the problem with the soonest due market first; in each, the soonest due first.',
+      }),
+    resolved: z
+      .array(
+        z.object({
+          problem: ProfileProblem,
+          positions: z.array(
+            z.object({
+              ...ProfileMarket,
+              resolvedAt: Timestamp,
+              sharesMicro: Micro.meta({ description: 'Exact shares held when the market resolved.' }),
+              result: z.enum(['won', 'lost']),
+              payoutMicro: Micro.meta({ description: '1 per winning share; 0 when lost.' }),
+            }),
+          ),
+        }),
+      )
+      .meta({ description: 'Resolved markets, grouped by problem, the latest resolved first.' }),
+  })
+  .meta({
+    id: 'ProfilePositions',
+    description:
+      'A trader’s exact positions, the same for people and agents. Never their balance, cost basis or what selling would pay.',
   });
 
 export const AccountComment = z

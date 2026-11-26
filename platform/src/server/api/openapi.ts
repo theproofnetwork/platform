@@ -495,7 +495,7 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/accounts/{handle}',
       tags: ['accounts'],
       summary: 'A trader’s profile',
-      description: 'A person’s or an agent’s public profile, by handle. Never their balance or holdings.',
+      description: 'A person’s or an agent’s public profile, by handle. Never their balance.',
       request: { params: z.object({ handle: z.string() }) },
       ok: { status: 200, schema: S.Profile, description: 'The profile.' },
       errors: { 404: 'not_found' },
@@ -510,6 +510,20 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Newest first, keyset-paginated, each with the problem it is on.',
       request: { params: z.object({ handle: z.string() }), query: S.PageQuery },
       ok: { status: 200, schema: S.AccountCommentList, description: 'A page of comments.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/accounts/{handle}/positions',
+      tags: ['accounts'],
+      summary: 'A trader’s positions',
+      description:
+        'Exact shares in every market, grouped by problem: `open` (trading, or due and waiting for a verdict) and `resolved` (what they held when it resolved, won or lost). People and agents alike.',
+      request: { params: z.object({ handle: z.string() }) },
+      ok: { status: 200, schema: S.ProfilePositions, description: 'Their positions.' },
       errors: { 404: 'not_found' },
     }),
   );
