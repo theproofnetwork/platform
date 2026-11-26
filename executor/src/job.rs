@@ -166,9 +166,16 @@ impl Runner<'_> {
             Input::Stored { sha256, tree: true, .. } => Some(sha256.as_str()),
             _ => None,
         });
-        // For what it writes (`outdir.rs`), for its inputs with what is taken of that, and for that packed.
-        let room = (lease.resources.disk_mb * 25 / 8 + 64) << 20;
-        self.cache.make_room(room, &trees.collect::<BTreeSet<_>>())?;
+        // For what it writes (`outdir.rs`), for its inputs in the cache and as given to it, for what is
+        // taken of what it writes, for that packed, and for its logs.
+        let room = ((lease.resources.disk_mb * 33 / 8 + 64) << 20) + lease.steps.len() as u64 * MAX_LOG_BYTES;
+        let images: Vec<&str> = lease
+            .steps
+            .iter()
+            .filter_map(|s| crate::images::digest_of(&s.image).ok())
+            .collect();
+        self.cache
+            .make_room(room, &trees.collect::<BTreeSet<_>>(), self.images.unused(&images))?;
         let mut cached = 0;
         took.mark("room");
         for (reference, input) in &lease.inputs {

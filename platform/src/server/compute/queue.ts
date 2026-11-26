@@ -423,6 +423,8 @@ export async function report(
     const why = problem(entry, job.group, earlier, reports);
     if (why) {
       console.error(JSON.stringify({ level: 'error', msg: 'unusable reports', job: jobId, why }));
+      // A lease that ran out was counted then, and is queued again already.
+      if (job.expired) return 'again';
       await ourFailure(tx, run, job, now, 'node');
       return 'again';
     }
@@ -436,14 +438,7 @@ export async function report(
         .set({ failures: job.failures - 1, refundedMicro: 0n })
         .where(eq(jobs.id, job.id));
     }
-    const [others] = await tx
-      .select({ micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)` })
-      .from(jobs)
-      .where(and(eq(jobs.runId, run.id), sql`${jobs.id} <> ${job.id}`));
-    const least = priceOf(MIN_PAID_MS, job.pricePerHourMicro) - BigInt(others.micro);
-    const spare = chargedSum(job) - (least > 0n ? least : 0n);
-    const unused = unusedWorth(job, now);
-    await giveBack(tx, job, spare < unused ? spare : unused, now);
+    await giveBackAbove(tx, run, job, unusedWorth(job, now), now);
     const partOf = (r: StepReport | undefined) => r?.outputs.find((o) => o.has);
     const stopped = reports.find((r) => r.end.kind === 'limit' && r.end.limit === 'quota');
     if (stopped) {
@@ -751,6 +746,17 @@ async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<bi
   return back.free + back.paid;
 }
 
+/** Gives back up to `amount` of a job, but never so much that its run costs less than its minute. */
+async function giveBackAbove(tx: Tx, run: Run, job: Job, amount: bigint, now: Date): Promise<void> {
+  const [all] = await tx
+    .select({ micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)` })
+    .from(jobs)
+    .where(eq(jobs.runId, run.id));
+  const spare = BigInt(all.micro) - priceOf(MIN_PAID_MS, job.pricePerHourMicro);
+  const most = spare < chargedSum(job) ? spare : chargedSum(job);
+  if (most > 0n) await giveBack(tx, job, amount < most ? amount : most, now);
+}
+
 /** The node failed the job, or a copy it was given was bad, or its lease ran out. */
 type Failure = 'node' | 'at_once' | 'expired';
 
@@ -845,7 +851,7 @@ async function cancelRest(tx: Tx, run: Run, now: Date): Promise<void> {
     .orderBy(asc(jobs.id))
     .for('update');
   for (const job of rest) {
-    if (job.status === 'leased') await giveBack(tx, job, unusedWorth(job, now), now);
+    if (job.status === 'leased') await giveBackAbove(tx, run, job, unusedWorth(job, now), now);
     await tx.update(jobs).set({ status: 'cancelled', endedAt: now, paidUntil: null }).where(eq(jobs.id, job.id));
   }
 }

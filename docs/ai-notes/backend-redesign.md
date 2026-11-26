@@ -67,7 +67,7 @@ npx tsx --env-file=.env scripts/publish-node-bundle.ts node.tgz   # its name goe
 npx vinext-cloudflare deploy                      # with .env moved away
 rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
 ```
-`0006` was edited while only tests had run it: a database must be at the old `0020` (dev is), or new.
+`0005` and `0006` were edited while only tests had run them: a database must be at the old `0020` (dev is), or new. One that ran them at `dd58585` lacks `outbox.tries` and a `CHECK`: make it anew.
 
 Each Worker names the other, so a new pair is deployed twice. Nodes already running keep their version until they end.
 

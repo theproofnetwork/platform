@@ -372,6 +372,15 @@ describe('our failures', () => {
     await expectBooksBalance();
   });
 
+  it('counts a late report that makes no sense once, as the lease that ran out was counted already', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { id } = await add(randomUUID());
+    await lease(db, 'n', { now: T0 });
+    await expire(db, { now: at(SLICE_MS) });
+    expect(await report(db, id, 1, [accepted('nope')], { now: at(SLICE_MS + 1) })).toBe('again');
+    expect(await job(id)).toMatchObject({ status: 'queued', failures: 1 });
+  });
+
   it('takes no late report of a job its node gave up', async () => {
     const { id } = await add(randomUUID());
     await lease(db, 'n', { now: T0 });
@@ -679,6 +688,20 @@ describe('groups', () => {
     expect(await lease(db, 'n', { now: at(2000) })).toBeNull();
     expect((await getRun(run.id)).result).toEqual({ outcome: 'quota_exhausted' });
     expect((await jobsOf(run.id)).b.status).toBe('cancelled');
+  });
+
+  it('keeps the run’s minute when it ends by a rejection while another job runs', async () => {
+    const twin = makeManifest(
+      [step('left', 'b', ['job.submission'], { check: true }), step('right', 'c', ['job.submission'], { check: true })],
+      { b: FOUR, c: FOUR },
+    );
+    const { account, run } = await begin(twin);
+    const b = (await lease(db, 'n0', { now: T0 }))!;
+    await lease(db, 'n1', { now: T0 });
+    await report(db, b.id, 1, [accepted('left', 'reject')], { now: at(150) });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+    expect(FREE_CAP_MICRO - (await balance(account))).toBe(priceOf(MIN_PAID_MS, PRICE));
+    await expectBooksBalance();
   });
 
   it('refuses reports of another group, missing steps and outputs it may not have', async () => {
