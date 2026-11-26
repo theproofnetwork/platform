@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Checkbox, ConfirmDialog, CopyField, Input, Note, RuledList } from '@/components/ui';
+import { day } from '@/lib/format';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
 
 /** The `Token` schema of `/api/v1/me/tokens`. */
@@ -27,7 +28,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : 'never');
+// "26 Nov 2026", as on every other page (issue #48).
+const date = (iso: string | null) => (iso ? day(iso) : 'never');
 
 /** List, mint and revoke API tokens, all through the public API. */
 export function Tokens() {

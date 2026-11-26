@@ -71,3 +71,30 @@ describe('the portfolio, as /me/positions and /me/orders report it', () => {
     }
   });
 });
+
+describe('My positions on the home page', () => {
+  it('I48: shows how many shares of each outcome are held', async () => {
+    const { heldShares } = await import('@/server/views');
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    await makeVerifier('lean');
+    const challenge = await makeChallenge('two-plus-two');
+    const created = await api('POST', '/markets', {
+      token: alice.token,
+      body: { challenge: challenge.slug, verifier: 'lean', dueAt: IN_30_DAYS() },
+    });
+    const id = created.body.id;
+    await trade(bob.token, id, 'no', '3000000');
+    await trade(bob.token, id, 'yes', '20000000');
+    await trade(bob.token, id, 'yes', '-20000000');
+    await trade(bob.token, id, 'yes', '5000000');
+
+    const held = await heldShares(bob.account.id, [id]);
+    expect(held.get(id)).toEqual([
+      { outcome: 'yes', sharesMicro: 5_000_000n },
+      { outcome: 'no', sharesMicro: 3_000_000n },
+    ]);
+    expect((await heldShares(alice.account.id, [id])).has(id)).toBe(false);
+    expect((await heldShares(bob.account.id, [])).size).toBe(0);
+  });
+});

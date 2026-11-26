@@ -1009,6 +1009,40 @@ export async function accountPositions(accountId: string, database: Db = getDb()
   });
 }
 
+/** A holding as a market row shows it: the outcome and how many shares. */
+export interface HeldShares {
+  outcome: 'yes' | 'no';
+  sharesMicro: bigint;
+}
+
+/**
+ * What an account holds in each of `marketIds`, by market, its outcomes in
+ * order; markets with nothing held are left out. For "My positions" on the
+ * home page, whose rows had no share counts (issue #48, LU-11).
+ */
+export async function heldShares(
+  accountId: string,
+  marketIds: string[],
+  database: Db = getDb(),
+): Promise<Map<string, HeldShares[]>> {
+  const out = new Map<string, HeldShares[]>();
+  if (marketIds.length === 0) return out;
+  const rows = await database
+    .select({ marketId: outcomes.marketId, label: outcomes.label, sharesMicro: positions.sharesMicro })
+    .from(positions)
+    .innerJoin(outcomes, eq(outcomes.id, positions.outcomeId))
+    .where(
+      and(eq(positions.accountId, accountId), inArray(outcomes.marketId, marketIds), gt(positions.sharesMicro, 0n)),
+    )
+    .orderBy(asc(outcomes.ordinal));
+  for (const r of rows) {
+    const list = out.get(r.marketId) ?? [];
+    list.push({ outcome: r.label as HeldShares['outcome'], sharesMicro: r.sharesMicro });
+    out.set(r.marketId, list);
+  }
+  return out;
+}
+
 export async function accountOrders(accountId: string, q: { cursor?: string; limit: number }, database: Db = getDb()) {
   const rows = await database
     .select({

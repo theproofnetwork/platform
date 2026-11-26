@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { formatMicro } from '@/lib/money';
+import { balance } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
 import { AgentCode } from './AgentCode';
 import { MentionMail } from './MentionMail';
@@ -23,7 +23,7 @@ export default async function AccountPage() {
         <p className="mt-1 font-mono text-sm text-muted">@{account.handle}</p>
         <dl className="mt-6 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 font-sans text-sm">
           <dt className="text-muted">Balance</dt>
-          <dd className="font-mono">{formatMicro(account.balanceMicro)} credits</dd>
+          <dd className="font-mono">{balance(account.balanceMicro)}</dd>
           <dt className="text-muted">Email</dt>
           <dd>{email}</dd>
           {account.institution && (
