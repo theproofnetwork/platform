@@ -501,7 +501,7 @@ function MarketList({
 /**
  * A market, under its problem's title, linking to the problem's page with it
  * picked. `siblings` above 1 says its problem has that many markets, and the
- * row names which one it shows.
+ * due date says "(+n more)".
  */
 function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; held?: HeldShares[] }) {
   const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
@@ -513,15 +513,9 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
         <Link href={problemPath(m.problem.slug, m.slug)} className="block truncate hover:underline">
           {m.problem.title}
         </Link>
-        {/* Kept short: which market the row shows, when there are several, and on a phone its due date. */}
-        <div className={`font-sans text-xs text-muted ${siblings > 1 ? '' : 'sm:hidden'}`}>
-          {siblings > 1 && (
-            <span className="text-ink">
-              {m.label} of {siblings} markets
-              <span className="sm:hidden"> · </span>
-            </span>
-          )}
-          <span className="whitespace-nowrap sm:hidden">{statusText(m)}</span>
+        {/* On a phone, the due date moves under the title. */}
+        <div className="font-sans text-xs whitespace-nowrap text-muted sm:hidden">
+          <Due m={m} siblings={siblings} />
         </div>
         {held && held.length > 0 && (
           // One line per holding, the next deadline first.
@@ -545,7 +539,9 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
           </div>
         )}
       </div>
-      <div className="shrink-0 text-right font-sans text-[13px] text-muted max-sm:hidden">{statusText(m)}</div>
+      <div className="shrink-0 text-right font-sans text-[13px] whitespace-nowrap text-muted max-sm:hidden">
+        <Due m={m} siblings={siblings} />
+      </div>
       {/* The odds (or the outcome), centred like the rest; the volume at the foot of the row, level with the tags. */}
       <div className="flex w-24 shrink-0 flex-col self-stretch text-right">
         <div className="flex flex-1 items-center justify-end">
@@ -565,6 +561,20 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
         </div>
       </div>
     </li>
+  );
+}
+
+/**
+ * The row's due date (or how it ended), and "(+2 more)" when its problem has
+ * other markets: the row shows the one with the next deadline, and the problem's
+ * page has the rest.
+ */
+function Due({ m, siblings }: { m: MarketView; siblings: number }) {
+  return (
+    <>
+      {statusText(m)}
+      {siblings > 1 && <span className="ml-1 text-faint">(+{siblings - 1} more)</span>}
+    </>
   );
 }
 
