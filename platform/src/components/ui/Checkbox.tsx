@@ -30,7 +30,9 @@ export function Checkbox({
         className="flex size-4 shrink-0 cursor-pointer items-center justify-center border border-rule-strong bg-white text-white focus-visible:outline focus-visible:outline-offset-1 focus-visible:outline-ink disabled:cursor-default disabled:opacity-50 data-[state=checked]:border-ink data-[state=checked]:bg-ink"
         {...props}
       >
-        <Radix.Indicator>
+        {/* Always there, hidden while unchecked: a tick that came and went moved the box's baseline,
+            and so the box and its label, by 2px on every click. */}
+        <Radix.Indicator forceMount className="data-[state=unchecked]:invisible">
           <svg viewBox="0 0 12 12" className="size-3" aria-hidden>
             <path d="M2.5 6.2 5 8.6l4.5-5" fill="none" stroke="currentColor" strokeWidth="1.8" />
           </svg>
