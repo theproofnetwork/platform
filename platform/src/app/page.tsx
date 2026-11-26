@@ -17,7 +17,7 @@ import {
   RuledList,
   SearchInput,
   SectionHeading,
-  NativeSelect,
+  SortSelect,
 } from '@/components/ui';
 import { day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
@@ -182,25 +182,22 @@ export default async function Home({
         )}
         <span className="flex-1" />
         {/* Part of the search form: changing it searches again, keeping the words and the status. */}
-        <label className="flex items-baseline gap-1.5">
-          Sort
-          {/* Keyed by the sort: Next keeps a page's client state when only the query changes. */}
-          <NativeSelect
-            key={sort ?? ''}
-            name="sort"
-            form="search"
-            defaultValue={sort ?? ''}
-            autoComplete="off"
-            submitOnChange
-          >
-            <option value="">{SORT_LABELS[defaultSort]}</option>
-            {sorts.map((s) => (
-              <option key={s} value={s}>
-                {SORT_LABELS[s]}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
+        {/* Keyed by the sort: Next keeps a page's client state when only the query changes. */}
+        <SortSelect
+          key={sort ?? ''}
+          name="sort"
+          form="search"
+          defaultValue={sort ?? ''}
+          autoComplete="off"
+          submitOnChange
+        >
+          <option value="">{SORT_LABELS[defaultSort]}</option>
+          {sorts.map((s) => (
+            <option key={s} value={s}>
+              {SORT_LABELS[s]}
+            </option>
+          ))}
+        </SortSelect>
         <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1">
           {STATUSES.map((s) => (
             <Link

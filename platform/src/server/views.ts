@@ -42,6 +42,7 @@ import {
 import { sourceUrl, type Verdict } from '@/lib/locators';
 import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
 import { costToTrade, prices } from '@/lib/lmsr';
+import { costBasis } from '@/lib/cost-basis';
 import { costToMicro, microToFloat } from '@/lib/money';
 import { marketPath, problemPath, tradePath } from '@/lib/paths';
 import { prefixTsquery } from '@/lib/search';
@@ -892,10 +893,18 @@ export function presentAccount(a: typeof accounts.$inferSelect) {
  * Open positions, each with its mark (`shares × price`) and, separately, what
  * selling it all now would pay (`saleValueMicro`, slippage included). The two
  * are different numbers and stay differently named (AGENTS.md invariant 6).
+ * `costBasisMicro` is what the shares held cost, by the average-cost method
+ * (`lib/cost-basis.ts`), replayed from the account's own orders.
  */
 export async function accountPositions(accountId: string, database: Db = getDb()) {
   const held = await database
-    .select({ position: positions, outcome: outcomes, market: markets, problemSlug: problems.slug })
+    .select({
+      position: positions,
+      outcome: outcomes,
+      market: markets,
+      problemSlug: problems.slug,
+      problemTitle: problems.title,
+    })
     .from(positions)
     .innerJoin(outcomes, eq(outcomes.id, positions.outcomeId))
     .innerJoin(markets, eq(markets.id, outcomes.marketId))
@@ -903,6 +912,19 @@ export async function accountPositions(accountId: string, database: Db = getDb()
     .where(and(eq(positions.accountId, accountId), gt(positions.sharesMicro, 0n)))
     .orderBy(desc(markets.createdAt));
   if (held.length === 0) return [];
+  const fills = await database
+    .select({ outcomeId: orders.outcomeId, sharesMicro: orders.sharesMicro, costMicro: orders.costMicro })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.accountId, accountId),
+        inArray(
+          orders.outcomeId,
+          held.map((h) => h.outcome.id),
+        ),
+      ),
+    )
+    .orderBy(asc(orders.createdAt), asc(orders.id));
   const boards = await database
     .select()
     .from(outcomes)
@@ -912,7 +934,7 @@ export async function accountPositions(accountId: string, database: Db = getDb()
         held.map((h) => h.market.id),
       ),
     );
-  return held.map(({ position, outcome, market, problemSlug }) => {
+  return held.map(({ position, outcome, market, problemSlug, problemTitle }) => {
     const board = boards.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
     const q = board.map((o) => microToFloat(o.sharesMicro));
     const price = prices(q, market.b)[outcome.ordinal];
@@ -923,9 +945,11 @@ export async function accountPositions(accountId: string, database: Db = getDb()
       marketLabel: marketLabel(market.kind, market),
       problemId: market.problemId,
       problemSlug,
+      problemTitle,
       marketStatus: marketPhase(market),
       outcome: outcome.label,
       sharesMicro: position.sharesMicro,
+      costBasisMicro: costBasis(fills.filter((f) => f.outcomeId === outcome.id)).basisMicro,
       price,
       markMicro: BigInt(Math.floor(shares * price)),
       saleValueMicro:
@@ -936,21 +960,31 @@ export async function accountPositions(accountId: string, database: Db = getDb()
 
 export async function accountOrders(accountId: string, q: { cursor?: string; limit: number }, database: Db = getDb()) {
   const rows = await database
-    .select({ order: orders, label: outcomes.label, slug: markets.slug })
+    .select({
+      order: orders,
+      label: outcomes.label,
+      market: markets,
+      problemSlug: problems.slug,
+      problemTitle: problems.title,
+    })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .innerJoin(markets, eq(markets.id, orders.marketId))
+    .innerJoin(problems, eq(problems.id, markets.problemId))
     .where(and(eq(orders.accountId, accountId), before(orders, q.cursor)))
     .orderBy(desc(orders.createdAt), desc(orders.id))
     .limit(q.limit + 1);
   return page(
     rows.map((r) => ({ ...r, createdAt: r.order.createdAt, id: r.order.id })),
     q.limit,
-    ({ order, label, slug }) => ({
+    ({ order, label, market, problemSlug, problemTitle }) => ({
       id: order.id,
       url: pageUrl(tradePath(order.id)),
       marketId: order.marketId,
-      marketSlug: slug,
+      marketSlug: market.slug,
+      marketLabel: marketLabel(market.kind, market),
+      problemSlug,
+      problemTitle,
       outcome: label,
       sharesMicro: order.sharesMicro,
       costMicro: order.costMicro,

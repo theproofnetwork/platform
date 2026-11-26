@@ -13,6 +13,7 @@ export function CopyButton({
   label = 'Copy',
   copiedLabel = 'Copied',
   failedText = 'Could not copy.',
+  onCopied,
   ...props
 }: Omit<ButtonProps, 'onClick' | 'children' | 'value' | 'asChild'> & {
   value: string;
@@ -20,11 +21,20 @@ export function CopyButton({
   copiedLabel?: string;
   /** Shown when the browser refuses: say where else to get the value. */
   failedText?: string;
+  /** Called when it is pressed (to count it). */
+  onCopied?: () => void;
 }) {
   const { result, copy } = useCopy();
   return (
     <>
-      <Button type="button" {...props} onClick={() => void copy(value)}>
+      <Button
+        type="button"
+        {...props}
+        onClick={() => {
+          onCopied?.();
+          void copy(value);
+        }}
+      >
         {result === 'copied' ? copiedLabel : label}
       </Button>
       {/* The live region: always mounted, empty until a copy. */}

@@ -46,7 +46,7 @@ describe('mailed links', () => {
 
   it('put the code in the subject and the text', () => {
     const mail = confirmationMail('123456', 'https://proofexchange.org/sign-in/link?token=t&to=confirm');
-    expect(mail.subject).toBe('123456 is your proofexchange confirmation code');
+    expect(mail.subject).toBe('123456 is your qedmarket confirmation code');
     expect(mail.text).toContain('123456');
     expect(agentCodeMail('654321', 'https://proofexchange.org', { newAccount: true }).text).toContain('654321');
   });

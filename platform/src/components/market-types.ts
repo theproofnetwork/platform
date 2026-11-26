@@ -38,6 +38,15 @@ export interface MarketJson {
 }
 
 /** A comment with the problem it is on: `S.CommentEntry` (`GET /comments`, `GET /comments/{id}`). */
+/**
+ * The market picked in the trade box: the only one, or the one with `id`.
+ * With several and none picked, `null`: the page opens on all of them alike.
+ */
+export function pickedMarket(markets: MarketJson[], id: string | null): MarketJson | null {
+  if (markets.length === 1) return markets[0];
+  return markets.find((m) => m.id === id) ?? null;
+}
+
 export interface CommentEntryJson {
   id: string;
   url: string;
@@ -52,6 +61,8 @@ export interface CommentEntryJson {
 export interface ProblemJson {
   id: string;
   slug: string;
+  /** Its page, absolute. */
+  url: string;
   title: string;
   description: string | null;
   /** What its markets ask together: "Twin primes solved by …?". */
@@ -85,12 +96,20 @@ export interface PositionJson {
   marketLabel: string;
   problemId: string;
   problemSlug: string;
+  problemTitle: string;
   marketStatus: MarketJson['status'];
   outcome: OutcomeLabel;
   sharesMicro: string;
+  /** What the shares held cost (`lib/cost-basis.ts`). */
+  costBasisMicro: string;
   price: number;
   markMicro: string;
   saleValueMicro: string | null;
+}
+
+/** What selling it all now would gain or lose against what it cost; `null` once the market no longer trades. */
+export function positionChange(p: PositionJson): bigint | null {
+  return p.saleValueMicro === null ? null : BigInt(p.saleValueMicro) - BigInt(p.costBasisMicro);
 }
 
 /** The YES price a fill left behind, or found. */

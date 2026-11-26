@@ -20,7 +20,7 @@ describe('renderMentionMail', () => {
     expect(text).toContain(base.settingsUrl);
     expect(html).toContain(`href="${base.url}"`);
     expect(html).not.toContain('<script>');
-    expect(html).toContain('proofexchange');
+    expect(html).toContain('qedmarket');
   });
 
   it('cuts a long comment and a long title', () => {

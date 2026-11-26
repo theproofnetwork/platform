@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui';
+import { track } from '@/lib/track';
 
 /**
  * ☆ / ★: follow a problem, so the home page lists it under "Following".
@@ -15,7 +16,11 @@ export function FollowButton({ problemId, initial }: { problemId: string; initia
     setBusy(true);
     try {
       const res = await fetch(`/api/v1/problems/${problemId}/follow`, { method: following ? 'DELETE' : 'PUT' });
-      if (res.ok) setFollowing(((await res.json()) as { following: boolean }).following);
+      if (res.ok) {
+        const now = ((await res.json()) as { following: boolean }).following;
+        setFollowing(now);
+        track('follow_toggled', { following: now });
+      }
     } finally {
       setBusy(false);
     }
@@ -31,7 +36,6 @@ export function FollowButton({ problemId, initial }: { problemId: string; initia
       title={
         following ? 'Stop listing it under Following on the home page' : 'List it under Following on the home page'
       }
-      className="font-sans"
     >
       {following ? '★ following' : '☆ follow'}
     </Button>

@@ -37,7 +37,7 @@ export class OperatorAlarms implements Alarms {
     console.error(JSON.stringify({ level: 'alarm', ...alarm }));
     const mail = renderMail({
       siteUrl: this.siteUrl,
-      subject: `[proofexchange] verification alarm: ${alarm.kind}`,
+      subject: `[qedmarket] verification alarm: ${alarm.kind}`,
       title: `Verification alarm: ${alarm.kind}`,
       blocks: [
         { kind: 'p', text: alarm.message },

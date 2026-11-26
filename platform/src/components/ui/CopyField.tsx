@@ -15,10 +15,13 @@ export function CopyField({
   wrap = false,
   className,
   children,
+  onCopied,
 }: {
   value: string;
   wrap?: boolean;
   className?: string;
+  /** Called when the Copy button is pressed (to count it). */
+  onCopied?: () => void;
   /** More buttons after Copy ("Done"). */
   children?: React.ReactNode;
 }) {
@@ -29,7 +32,15 @@ export function CopyField({
       <CodeBlock wrap={wrap} className="min-w-0 flex-1">
         {value}
       </CodeBlock>
-      <Button type="button" variant="subtle" size="sm" onClick={() => void copy(value)}>
+      <Button
+        type="button"
+        variant="subtle"
+        size="sm"
+        onClick={() => {
+          onCopied?.();
+          void copy(value);
+        }}
+      >
         {result === 'copied' ? 'Copied' : 'Copy'}
       </Button>
       {children}

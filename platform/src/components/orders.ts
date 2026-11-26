@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { qed, UNIT, shares } from '@/lib/format';
 import type { OutcomeLabel } from './market-types';
+import { track } from '@/lib/track';
 
 /** What the order endpoint's error codes mean, to a person. */
 export const MESSAGES: Record<string, string> = {
@@ -48,6 +49,7 @@ export function useOrder(marketId: string, onFilled: () => void) {
       if (res.ok) {
         const c = BigInt(body.costMicro);
         const sell = sharesMicro.startsWith('-');
+        track('order_placed', { side: sell ? 'sell' : 'buy', outcome });
         result = {
           ok: true,
           text: sell
@@ -58,6 +60,7 @@ export function useOrder(marketId: string, onFilled: () => void) {
         onFilled();
         router.refresh(); // the balance in the navbar
       } else {
+        track('order_refused', { reason: String(body.error?.code ?? res.status) });
         result = {
           ok: false,
           code: body.error?.code,
