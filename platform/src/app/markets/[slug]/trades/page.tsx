@@ -20,7 +20,7 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const market = await findMarket(decodeURIComponent((await params).slug));
-  return market ? { title: `Trades · ${market.question} · proofexchange` } : {};
+  return market ? { title: `Trades · ${market.question} · qedmarket` } : {};
 }
 
 /**

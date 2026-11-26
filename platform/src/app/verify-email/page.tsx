@@ -9,7 +9,7 @@ import { missingFromUser } from '@/server/better-auth';
 import { CodeForm } from './CodeForm';
 import { Finish } from './Finish';
 
-export const metadata: Metadata = { title: 'Confirm your email · proofexchange' };
+export const metadata: Metadata = { title: 'Confirm your email · qedmarket' };
 export const dynamic = 'force-dynamic';
 
 /**

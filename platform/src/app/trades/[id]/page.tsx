@@ -17,7 +17,7 @@ async function find(params: Params['params']) {
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const trade = await find(params);
-  return trade ? { title: `A trade on ${trade.market.title} · proofexchange` } : {};
+  return trade ? { title: `A trade on ${trade.market.title} · qedmarket` } : {};
 }
 
 /**

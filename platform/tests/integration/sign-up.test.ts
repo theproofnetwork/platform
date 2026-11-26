@@ -67,7 +67,7 @@ describe('email sign-up', () => {
     const res = await api('POST', '/onboarding', { body: { email: 'Ada@ethz.ch', next: '/markets/x' } });
     expect(res.status).toBe(202);
     const mail = newestMail('ada@ethz.ch');
-    expect(mail.subject).toMatch(/^\d{6} is your proofexchange confirmation code$/);
+    expect(mail.subject).toMatch(/^\d{6} is your qedmarket confirmation code$/);
     const link = linkIn(mail.text);
     expect(link.pathname).toBe('/sign-in/link');
     expect(link.searchParams.get('to')).toBe('confirm');
@@ -264,7 +264,7 @@ describe('sign-in links', () => {
     });
     expect(res.status).toBe(200);
     const mail = newestMail('ada@example.org');
-    expect(mail.subject).toBe('Choose your proofexchange password');
+    expect(mail.subject).toBe('Choose your qedmarket password');
     const opened = await authCall('GET', `${authPathOf(linkIn(mail.text))}${linkIn(mail.text).search}`);
     const token = new URL(opened.headers.get('location')!, 'http://test.local').searchParams.get('token')!;
     const reset = await authCall('POST', '/reset-password', { body: { token, newPassword: 'a new long password' } });
@@ -295,7 +295,7 @@ describe('agent codes', () => {
     expect((await api('POST', '/agent/code', { body: { email: 'ada@gmail.com' } })).status).toBe(422);
     expect((await api('POST', '/agent/code', { body: { email: 'ada@ethz.ch' } })).status).toBe(200);
     const mail = newestMail('ada@ethz.ch');
-    expect(mail.subject).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4} is your proofexchange agent code$/);
+    expect(mail.subject).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4} is your qedmarket agent code$/);
     const code = agentCodeIn(mail.text);
 
     const wrong = await api('POST', '/agent/token', { body: { code: '0000-0000-0000' } });

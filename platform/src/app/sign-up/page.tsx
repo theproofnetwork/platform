@@ -9,7 +9,7 @@ import { viewerFromHeaders } from '@/server/auth';
 import { allowedInstitutionCount } from '@/server/institution-domains';
 import { SignUp } from './SignUp';
 
-export const metadata: Metadata = { title: 'Sign up · proofexchange' };
+export const metadata: Metadata = { title: 'Sign up · qedmarket' };
 export const dynamic = 'force-dynamic';
 
 /**

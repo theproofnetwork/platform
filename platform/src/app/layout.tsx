@@ -10,7 +10,7 @@ import 'katex/dist/katex.min.css';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'proofexchange',
+  title: 'qedmarket',
   description: 'Prediction markets on mathematical statements, resolved by machine-checked proofs.',
   // Agents find the machine-readable docs from any page.
   alternates: { types: { 'application/json': '/api/v1/openapi.json' } },
