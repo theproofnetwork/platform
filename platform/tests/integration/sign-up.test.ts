@@ -3,7 +3,7 @@
  * or link, a sign-in link, a password, a reset, and an agent's code. Ported
  * from acceptodds' onboarding, magic-link and agent-code tests.
  */
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -236,6 +236,47 @@ describe('email sign-up', () => {
 
     expect((await api('DELETE', `/me/tokens/${record.id}`, { cookie })).status).toBe(204);
     expect((await api('GET', '/me', { token })).status).toBe(401);
+  });
+
+  it('F-002-AC6 the browser and all tokens of an account share one rate limit', async () => {
+    const cookie = await signedIn('ada@ethz.ch');
+    const cookieOfBob = await signedIn('bob@ethz.ch', 'Bob');
+    const [ada] = await db
+      .select({ account: accounts })
+      .from(accounts)
+      .innerJoin(user, eq(user.id, accounts.userId))
+      .where(eq(user.email, 'ada@ethz.ch'));
+    const tokens = [
+      (await mintToken({ account: ada.account, name: 'one', scopes: ['read', 'trade'] })).token,
+      (await mintToken({ account: ada.account, name: 'two', scopes: ['read', 'trade'] })).token,
+    ];
+    const saved = { burst: process.env.API_RATE_LIMIT_BURST, perSecond: process.env.API_RATE_LIMIT_PER_SECOND };
+    // A fresh, small bucket: the keys are new, so it starts full at this size.
+    process.env.API_RATE_LIMIT_BURST = '4';
+    process.env.API_RATE_LIMIT_PER_SECOND = '0.01';
+    try {
+      await db.execute(sql`delete from rate_limit_buckets`);
+      for (const credential of [{ token: tokens[0] }, { token: tokens[1] }, { cookie }, { token: tokens[0] }]) {
+        expect((await api('GET', '/me', credential)).status).toBe(200);
+      }
+      for (const credential of [{ token: tokens[1] }, { cookie }, { token: tokens[0] }]) {
+        const limited = await api('GET', '/me', credential);
+        expect(limited.status).toBe(429);
+        expect(limited.body.error.code).toBe('rate_limited');
+        expect(limited.body.error.details.retryAfterSeconds).toBeGreaterThan(0);
+        expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+      }
+      // Another account has its own bucket.
+      expect((await api('GET', '/me', { cookie: cookieOfBob })).status).toBe(200);
+    } finally {
+      for (const [name, value] of [
+        ['API_RATE_LIMIT_BURST', saved.burst],
+        ['API_RATE_LIMIT_PER_SECOND', saved.perSecond],
+      ] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 });
 

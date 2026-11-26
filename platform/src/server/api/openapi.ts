@@ -46,7 +46,7 @@ function op(
           403: `forbidden: the credential lacks the "${scope}" scope.`,
         }
       : { 401: 'unauthorized: a token was sent and it is invalid. (No token at all is fine.)' }),
-    429: 'rate_limited: this credential’s bucket is empty. See Retry-After.',
+    429: 'rate_limited: this account’s bucket is empty (its browser and all its tokens share one). See Retry-After.',
     ...errors,
   };
   for (const [status, description] of Object.entries(all)) {
