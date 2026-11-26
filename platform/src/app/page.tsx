@@ -1,3 +1,4 @@
+import { Funnel } from 'lucide-react';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
@@ -403,7 +404,7 @@ function Filters({ sorts, statuses, active }: { sorts: FilterChoice[]; statuses:
           aria-label={active ? 'Filters and search syntax (filtered)' : 'Filters and search syntax'}
           className="relative hidden narrow:flex narrow:items-center"
         >
-          <FunnelIcon />
+          <Funnel aria-hidden="true" strokeWidth={1.5} className="size-5" />
           {active && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-accent" />}
         </Button>
       </PopoverTrigger>
@@ -424,23 +425,6 @@ function Filters({ sorts, statuses, active }: { sorts: FilterChoice[]; statuses:
         </details>
       </PopoverContent>
     </Popover>
-  );
-}
-
-/** A funnel, for the filters menu. */
-function FunnelIcon() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className="size-5"
-    >
-      <path d="M2 3h12l-4.5 5.5V13l-3 1.5v-6z" />
-    </svg>
   );
 }
 

@@ -1,11 +1,12 @@
 'use client';
 
+import { Star } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui';
 import { track } from '@/lib/track';
 
 /**
- * ☆ / ★: follow a problem, so the home page lists it under "Following".
+ * A star (filled while following): follow a problem, so the home page lists it under "Following".
  * Through the public API (`PUT`/`DELETE /api/v1/problems/{id}/follow`).
  */
 export function FollowButton({ problemId, initial }: { problemId: string; initial: boolean }) {
@@ -37,7 +38,12 @@ export function FollowButton({ problemId, initial }: { problemId: string; initia
         following ? 'Stop listing it under Following on the home page' : 'List it under Following on the home page'
       }
     >
-      {following ? '★ following' : '☆ follow'}
+      <Star
+        aria-hidden="true"
+        strokeWidth={1.75}
+        className={`mr-1 inline-block size-3.5 -translate-y-px ${following ? 'fill-current' : ''}`}
+      />
+      {following ? 'following' : 'follow'}
     </Button>
   );
 }

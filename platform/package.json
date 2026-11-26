@@ -41,6 +41,7 @@
     "drizzle-orm": "^0.45.3",
     "input-otp": "^1.5.0",
     "katex": "^0.18.10",
+    "lucide-react": "^1.72.0",
     "mdast-util-gfm": "^3.1.0",
     "mdast-util-to-string": "^4.0.0",
     "micromark-extension-gfm-footnote": "^2.1.0",
