@@ -577,9 +577,12 @@ function MarketRow({
             )
           )}
         </div>
-        <div className="pb-0.5 font-sans text-[11px] whitespace-nowrap text-muted">
-          volume {money(m.volumeMicro, 0)}
-        </div>
+        {/* Left out while nothing (that shows as more than \$0) has traded. */}
+        {/[1-9]/.test(money(m.volumeMicro, 0)) && (
+          <div className="pb-0.5 font-sans text-[11px] whitespace-nowrap text-muted">
+            volume {money(m.volumeMicro, 0)}
+          </div>
+        )}
       </div>
     </li>
   );
