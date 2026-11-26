@@ -23,7 +23,7 @@ export function coarseStakeMicro(sharesMicro: bigint): bigint {
   return (sharesMicro / unit) * unit;
 }
 
-/** The smallest stake in the trade box: it shows money to the cent, so less would read "Stake $0.00". */
+/** The smallest stake in the trade box: it shows money to the cent, so less would read "Stake \\$0.00". */
 export const MIN_STAKE_MICRO = MICRO_PER_UNIT / 100n;
 
 /** What is wrong with a stake typed into the trade box, in words; `null` when it can be quoted (issue #48). */

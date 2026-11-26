@@ -83,7 +83,7 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
   },
   { field: 'due', aliases: ['deadline'], example: 'due<2027-06', means: 'the due date: a year, month or day, UTC' },
   { field: 'yes', aliases: ['p', 'chance'], example: 'yes>=70', means: 'the YES price, in %' },
-  { field: 'volume', aliases: ['vol'], example: 'volume>100', means: '$ traded' },
+  { field: 'volume', aliases: ['vol'], example: 'volume>100', means: '\\$ traded' },
   { field: 'trades', aliases: ['fills'], example: 'trades>=5', means: 'number of fills' },
 ];
 
@@ -123,7 +123,7 @@ export type SearchNode =
   | { kind: 'tag'; op: '=' | '!='; value: string }
   /** A due date compared with a UTC day, month or year: `[from, to)`, ISO strings. */
   | { kind: 'due'; op: CompareOp; from: string; to: string }
-  /** `value` is a plain decimal string: a percentage, an amount in $, or a count. */
+  /** `value` is a plain decimal string: a percentage, an amount, or a count. */
   | { kind: 'compare'; field: (typeof NUMBER_FIELDS)[number]; op: CompareOp; value: string };
 
 export interface ParsedSearch {

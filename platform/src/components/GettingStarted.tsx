@@ -57,7 +57,7 @@ function useNarrow(): boolean {
 type Side = {
   label: OutcomeLabel;
   price: number;
-  /** The shares the stake buys, which is also the payout: each pays $1 if its outcome happens. */
+  /** The shares the stake buys, which is also the payout: each pays one unit of the currency if its outcome happens. */
   payoutMicro: bigint;
   /** The side's price once the stake is bought. */
   priceAfter: number;
@@ -124,7 +124,7 @@ function steps(example: Example | null, startingBalance: string, signedIn: boole
           {signedIn ? '. Choose a side and a stake, and you’re trading.' : ', then you’re ready to trade.'}
         </>
       ),
-      fine: <>The $ is play money, with no cash value. Trading needs an email at a research institution.</>,
+      fine: <>{CURRENCY} is play money, with no cash value. Trading needs an email at a research institution.</>,
     },
     {
       title: 'Cash out',
@@ -132,7 +132,7 @@ function steps(example: Example | null, startingBalance: string, signedIn: boole
       body: (
         <>
           Sell your shares at any time, or wait for the verdict: if a proof submitted by the due date passes the
-          verifier, each YES share pays $1; otherwise each NO share does.{' '}
+          verifier, each YES share pays {money(1_000_000n, 0)}; otherwise each NO share does.{' '}
           {signedIn
             ? 'Pick a market and place your first trade.'
             : 'Create an account and place your first trade in minutes.'}

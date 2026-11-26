@@ -12,7 +12,7 @@
  * created or destroyed.
  */
 
-/** $1 = 1,000,000 micro-units. */
+/** One unit of the currency (`\$1`, `lib/format.ts`) = 1,000,000 micro-units. */
 export const MICRO_PER_UNIT = 1_000_000n;
 
 /** Same constant, as a `number`, for the float side of the boundary. */
