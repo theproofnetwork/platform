@@ -4,6 +4,7 @@ import { OUTCOME } from '@/components/outcome';
 import type { OutcomeLabel } from '@/components/market-types';
 import { DueIn } from '@/components/DueIn';
 import { GettingStarted } from '@/components/GettingStarted';
+import { HoldingPnl } from '@/components/HoldingPnl';
 import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
@@ -32,6 +33,7 @@ import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import {
+  accountPositions,
   countMarkets,
   heldShares,
   listMarkets,
@@ -142,6 +144,13 @@ export default async function Home({
           status,
         )
       : undefined;
+  // Each holding's P/L, as the portfolio works it out (`positionChange`), by market and outcome:
+  // only while the market trades, what selling it all would pay against what it cost.
+  const pnl = new Map<string, { change: bigint; basis: bigint }>();
+  if (holdings && holdings.size > 0 && me)
+    for (const p of await accountPositions(me))
+      if (p.saleValueMicro !== null)
+        pnl.set(`${p.marketId}:${p.outcome}`, { change: p.saleValueMicro - p.costBasisMicro, basis: p.costBasisMicro });
   // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
   // then onboarding an AI agent, until they have one.
   const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
@@ -288,7 +297,7 @@ export default async function Home({
             </>
           }
         >
-          <MarketList items={held.items} holdings={holdings} />
+          <MarketList items={held.items} holdings={holdings} pnl={pnl} />
           <More paged={held.paged} next={held.nextCursor} href={pageHref('hcursor', '#positions')} />
         </Collapsible>
       )}
@@ -483,16 +492,25 @@ function MarketList({
   items,
   marketCounts,
   holdings,
+  pnl,
 }: {
   items: MarketView[];
   marketCounts?: Map<string, number>;
   /** The viewer's shares on each problem, for "My positions". */
   holdings?: Map<string, HeldShares[]>;
+  /** Their P/L, by `marketId:outcome`. */
+  pnl?: Map<string, { change: bigint; basis: bigint }>;
 }) {
   return (
     <RuledList className="border-t-0">
       {items.map((m) => (
-        <MarketRow key={m.id} m={m} siblings={marketCounts?.get(m.id) ?? 1} held={holdings?.get(m.problem.id)} />
+        <MarketRow
+          key={m.id}
+          m={m}
+          siblings={marketCounts?.get(m.id) ?? 1}
+          held={holdings?.get(m.problem.id)}
+          pnl={pnl}
+        />
       ))}
     </RuledList>
   );
@@ -503,7 +521,17 @@ function MarketList({
  * picked. `siblings` above 1 says its problem has that many markets, and the
  * due date says "(+n more)".
  */
-function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; held?: HeldShares[] }) {
+function MarketRow({
+  m,
+  siblings,
+  held,
+  pnl,
+}: {
+  m: MarketView;
+  siblings: number;
+  held?: HeldShares[];
+  pnl?: Map<string, { change: bigint; basis: bigint }>;
+}) {
   const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
   const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
   return (
@@ -535,6 +563,7 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
                 >
                   @ {h.market}
                 </Link>
+                <Pnl of={pnl?.get(`${h.marketId}:${h.outcome}`)} />
               </li>
             ))}
           </ul>
@@ -569,6 +598,17 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
         </div>
       </div>
     </li>
+  );
+}
+
+/** A holding's P/L beside it, green or red; a click shows it in the currency (`HoldingPnl`). */
+function Pnl({ of }: { of?: { change: bigint; basis: bigint } }) {
+  if (!of) return null;
+  return (
+    <>
+      {' '}
+      <HoldingPnl changeMicro={of.change.toString()} basisMicro={of.basis.toString()} />
+    </>
   );
 }
 
