@@ -14,15 +14,16 @@ import {
   CopyButton,
   Fine,
   HoverPopover,
-  NativeSelect,
   Note,
   SectionHeading,
+  SortSelect,
 } from '@/components/ui';
 import { COMMENT_PAGE, COMMENT_SORTS, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { Reactions, type ReactionsJson } from './Reactions';
 import { ago, shares } from '@/lib/format';
 import { commentPath } from '@/lib/paths';
 import { refetchPages } from '@/lib/refetch-pages';
+import { track } from '@/lib/track';
 
 /** The wire form of `S.Comment` (`server/api/schemas.ts`). */
 export interface CommentJson {
@@ -261,24 +262,27 @@ export function Comments({
         <SectionHeading>Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
         <span className="flex flex-wrap items-baseline gap-x-4">
           {first.total > 1 && (
-            <label className="flex items-baseline gap-1.5 font-sans text-[13px] text-muted">
-              Sort
-              <NativeSelect
-                value={sort}
-                aria-busy={sorting}
-                onChange={(e) => void sortBy(e.target.value as CommentSort)}
-              >
-                {COMMENT_SORTS.map((s) => (
-                  <option key={s} value={s}>
-                    {SORT_LABELS[s]}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
+            <SortSelect
+              value={sort}
+              aria-busy={sorting}
+              onChange={(e) => {
+                track('comments_sorted', { target: e.target.value });
+                void sortBy(e.target.value as CommentSort);
+              }}
+            >
+              {COMMENT_SORTS.map((s) => (
+                <option key={s} value={s}>
+                  {SORT_LABELS[s]}
+                </option>
+              ))}
+            </SortSelect>
           )}
           <Checkbox
             checked={!humans}
-            onCheckedChange={(show) => void showHumans(!show)}
+            onCheckedChange={(show) => {
+              track('comments_agents_toggled', { on: show === true });
+              void showHumans(!show);
+            }}
             className="font-sans text-sm text-muted"
           >
             Show agents
@@ -374,7 +378,14 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
         c={c}
         you={tree.you}
         canReact={tree.canReply}
-        onReply={tree.canReply ? () => setReplying(true) : undefined}
+        onReply={
+          tree.canReply
+            ? () => {
+                track('reply_opened');
+                setReplying(true);
+              }
+            : undefined
+        }
       />
       {(replies.length > 0 || replying || remaining > 0 || note) && (
         <div className="mb-2 ml-1.5 border-l-2 border-rule-strong pl-5 max-sm:pl-3">
@@ -448,48 +459,56 @@ function CommentForm({
     if (res.ok) {
       setBody('');
       setPreview(false);
+      track('comment_posted', { target: parentId ? 'reply' : 'comment' });
       onPosted(await res.json());
     } else {
-      setError(await errorText(res, 'Could not post.'));
+      const text = await errorText(res, 'Could not post.');
+      track('comment_refused', { reason: String(res.status) });
+      setError(text);
     }
   }
 
   return (
     <div className="mt-2">
-      <MarkdownEditor
-        value={body}
-        onChange={setBody}
-        preview={preview}
-        placeholder={placeholder}
-        autoFocus={autoFocus}
-        mentions={handles}
-        you={you}
-      />
-      <div className="flex flex-wrap items-start justify-between gap-x-3">
-        <Fine as="span">
-          Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them. A
-          link to another problem, market or comment lists this comment there. {MARKDOWN_HINT}
-        </Fine>
-        <span className="flex gap-1">
+      {/* The buttons sit beside the box, at its foot; on a phone they drop under it. */}
+      <div className="flex items-end gap-2 max-sm:flex-col max-sm:items-stretch">
+        <div className="min-w-0 flex-1">
+          <MarkdownEditor
+            value={body}
+            onChange={setBody}
+            preview={preview}
+            placeholder={placeholder}
+            autoFocus={autoFocus}
+            mentions={handles}
+            you={you}
+          />
+        </div>
+        <span className="flex shrink-0 justify-end gap-1">
           {onCancel && (
-            <Button variant="ghost" size="md" className="mt-2" disabled={busy} onClick={onCancel}>
+            <Button variant="ghost" size="md" disabled={busy} onClick={onCancel}>
               Cancel
             </Button>
           )}
           <Button
             variant="ghost"
             size="md"
-            className="mt-2"
             disabled={body.trim().length === 0 && !preview}
-            onClick={() => setPreview((p) => !p)}
+            onClick={() => {
+              if (!preview) track('comment_previewed');
+              setPreview((p) => !p);
+            }}
           >
             {preview ? 'Edit' : 'Preview'}
           </Button>
-          <Button size="md" className="mt-2 px-4" disabled={busy || body.trim().length === 0} onClick={post}>
+          <Button size="md" className="px-4" disabled={busy || body.trim().length === 0} onClick={post}>
             {parentId ? 'Reply' : 'Post'}
           </Button>
         </span>
       </div>
+      <Fine>
+        Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them. A link
+        to another problem, market or comment lists this comment there. {MARKDOWN_HINT}
+      </Fine>
       {error && <Note ok={false}>{error}</Note>}
     </div>
   );
@@ -538,6 +557,7 @@ function CommentItem({
             copiedLabel="link copied"
             failedText="Could not copy: the comment’s time links to its page."
             title="Copy a link to this comment"
+            onCopied={() => track('comment_link_copied')}
           />
         </div>
       </div>

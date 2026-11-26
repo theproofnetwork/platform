@@ -21,8 +21,10 @@ function defaultStake(cashMicro: bigint | null): string {
 }
 
 /**
- * The trade box of a problem: pick one of its markets, then trade it. With a
- * single market there is nothing to pick, and the box names it instead.
+ * The trade box of a problem: pick one of its markets, then trade it. It opens
+ * with none picked, unless the address names one: the picker is empty and the
+ * box is there but disabled. With a single market there is nothing to pick,
+ * and the box names it instead.
  */
 export function TradeBox({
   markets,
@@ -32,8 +34,8 @@ export function TradeBox({
 }: {
   /** Every market on the problem, the soonest due first. */
   markets: MarketJson[];
-  /** The one picked. */
-  market: MarketJson;
+  /** The one picked; `null` until one is. */
+  market: MarketJson | null;
   onSelect: (marketId: string) => void;
   /** The viewer's balance; `null` when signed out. */
   cashMicro: bigint | null;
@@ -46,8 +48,9 @@ export function TradeBox({
         <div className="mb-3">
           <Select
             aria-label="Market"
-            value={market.id}
+            value={market?.id ?? null}
             onValueChange={onSelect}
+            placeholder="Pick a due date"
             options={markets.map((m) => ({
               value: m.id,
               label: <MarketOption market={m} />,
@@ -55,9 +58,12 @@ export function TradeBox({
           />
         </div>
       ) : (
-        <div className="mb-3 text-center font-sans text-sm text-muted">{market.question}</div>
+        market && <div className="mb-3 text-center font-sans text-sm text-muted">{market.question}</div>
       )}
-      {market.status === 'open' ? (
+      {!market ? (
+        // Nothing picked: the form as it will be, disabled, on a market it does not trade.
+        <StakeForm market={markets[0]} disabled {...rest} />
+      ) : market.status === 'open' ? (
         // Keyed by market: a new pick starts with a fresh stake and quote.
         <StakeForm key={market.id} market={market} {...rest} />
       ) : (
@@ -117,11 +123,14 @@ function StakeForm({
   cashMicro,
   signedIn,
   onFilled,
+  disabled = false,
 }: {
   market: MarketJson;
   cashMicro: bigint | null;
   signedIn: boolean;
   onFilled: () => void;
+  /** No market picked yet: nothing is quoted, priced or sent. */
+  disabled?: boolean;
 }) {
   const [idx, setIdx] = useState(0);
   // Until the viewer types, the stake follows the balance, which drops with every fill.
@@ -134,7 +143,7 @@ function StakeForm({
   const { send, busy, note } = useOrder(market.id, onFilled);
   // The shares the stake buys on the board as last polled, rounded down. The
   // quote then prices them on the live board, and that quote bounds the order.
-  const size = budget && budget > 0n ? sharesForStake(market, idx, budget) : null;
+  const size = !disabled && budget && budget > 0n ? sharesForStake(market, idx, budget) : null;
   const signed = size && size > 0n ? size : null;
   const current = useQuote(market.id, outcome.label, signed, market.outcomes);
   const cost = current ? BigInt(current.costMicro) : null;
@@ -148,9 +157,10 @@ function StakeForm({
         className="mb-2"
         value={String(idx)}
         onValueChange={(v) => setIdx(Number(v))}
+        disabled={disabled}
         options={market.outcomes.map((o, i) => ({
           value: String(i),
-          label: `${o.label.toUpperCase()} ${pct(o.price)}`,
+          label: disabled ? o.label.toUpperCase() : `${o.label.toUpperCase()} ${pct(o.price)}`,
           selectedClassName: OUTCOME[o.label].selected,
         }))}
       />
@@ -162,10 +172,11 @@ function StakeForm({
             inputMode="decimal"
             value={stake}
             onChange={(e) => setStake(e.target.value)}
+            disabled={disabled}
             placeholder="0"
             aria-label={`stake in ${UNIT}`}
             style={{ width: `${Math.max(stake.length, 1) + 1}ch` }}
-            className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-center font-mono text-4xl text-ink outline-none placeholder:text-faint hover:border-solid hover:border-ink focus:border-solid focus:border-ink"
+            className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-center font-mono text-4xl text-ink outline-none placeholder:text-faint hover:border-solid hover:border-ink focus:border-solid focus:border-ink disabled:border-dashed disabled:border-rule-strong disabled:opacity-50"
           />
           <span className="font-mono">{UNIT}</span>
         </label>
@@ -208,10 +219,14 @@ function StakeForm({
       ) : (
         <Button
           className={look.strong}
-          disabled={!current || busy || short}
+          disabled={disabled || !current || busy || short}
           onClick={() => current && signed !== null && send(outcome.label, signed.toString(), current.costMicro)}
         >
-          {busy ? '…' : `Stake ${cost !== null ? qed(cost) : ''} ${UNIT} on ${label} @ ${market.label}`}
+          {busy
+            ? '…'
+            : disabled
+              ? `Stake ${stake} ${UNIT} on ${label}`
+              : `Stake ${cost !== null ? qed(cost) : ''} ${UNIT} on ${label} @ ${market.label}`}
         </Button>
       )}
       {cost !== null && signedIn && <Fine as="div">Refused if the price moves against you before it fills.</Fine>}

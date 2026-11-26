@@ -12,7 +12,7 @@ export async function Navbar() {
   return (
     <header>
       <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-5 sm:px-6 sm:py-7">
-        <Link href="/" aria-label="proofexchange home" className="shrink-0">
+        <Link href="/" aria-label="qedmarket home" className="shrink-0">
           <Logo className="block h-5 w-auto sm:h-7" />
         </Link>
         <div className="flex items-center gap-3 text-[15px] sm:gap-6">
@@ -21,6 +21,11 @@ export async function Navbar() {
               {l.label}
             </Link>
           ))}
+          {viewer && (
+            <Link href="/portfolio" className="text-ink/65 hover:text-ink">
+              Portfolio
+            </Link>
+          )}
           {viewer ? (
             <Link href="/account" className="text-ink hover:underline" title="Your account">
               <span className="hidden sm:inline">@{viewer.account.handle} · </span>

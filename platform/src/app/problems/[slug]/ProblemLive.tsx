@@ -3,9 +3,13 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
+import { PositionsTable } from '@/components/PositionsTable';
 import { PriceChart } from '@/components/PriceChart';
+import { ShareDialog } from '@/components/ShareDialog';
+import { track } from '@/lib/track';
 import {
   dueDateHistory,
+  pickedMarket,
   type FillJson,
   type MarketJson,
   type PositionJson,
@@ -18,7 +22,6 @@ import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
 import { Links, type LinksJson } from './Links';
 import { Comments, type CommentListJson } from './Comments';
-import { Positions } from './Positions';
 import { Statement } from './Statement';
 import { TapeTable } from './TapeTable';
 import { TradeBox } from './TradeBox';
@@ -77,13 +80,11 @@ function usePoll(fn: () => void, ms: number) {
 }
 
 /**
- * The market a page opens on: the one asked for, else the next to close
- * that is still open, else the last one.
+ * The market the page describes when none is picked (its verifier, its Lean
+ * statement): the next to close that is still open, else the last one.
  */
-function defaultMarket(markets: MarketJson[], wanted: string | null): MarketJson | undefined {
-  return (
-    markets.find((m) => m.slug === wanted) ?? markets.find((m) => m.status === 'open') ?? markets[markets.length - 1]
-  );
+function leadMarket(markets: MarketJson[]): MarketJson | undefined {
+  return markets.find((m) => m.status === 'open') ?? markets[markets.length - 1];
 }
 
 /**
@@ -97,7 +98,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const [problem, setProblem] = useState(initial.problem);
   const [fills, setFills] = useState(initial.fills);
   const [viewer, setViewer] = useState(initial.viewer);
-  const [selectedId, setSelectedId] = useState(() => defaultMarket(initial.problem.markets, initial.selected)?.id);
+  // None picked unless the address names one (`?market=`).
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => initial.problem.markets.find((m) => m.slug === initial.selected)?.id ?? null,
+  );
   // Bumped after the viewer trades, so the discussion re-reads their stake.
   const [version, setVersion] = useState(0);
   const filled = useCallback(() => setVersion((v) => v + 1), []);
@@ -130,7 +134,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   }, [problemId, initial.viewer.signedIn]);
 
   const markets = problem.markets;
-  const market = markets.find((m) => m.id === selectedId) ?? defaultMarket(markets, null);
+  const picked = pickedMarket(markets, selectedId);
+  const market = picked ?? leadMarket(markets);
   const live = markets.some((m) => m.status !== 'resolved');
   const traded = markets.some((m) => m.orderCount > 0);
   usePoll(refresh, live ? (traded ? 5_000 : 15_000) : 0);
@@ -139,6 +144,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const select = useCallback(
     (id: string) => {
       setSelectedId(id);
+      track('market_picked');
       const picked = markets.find((m) => m.id === id);
       if (picked) {
         const url = new URL(window.location.href);
@@ -158,9 +164,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     return <h1 className="mt-2 text-center text-[30px] leading-tight font-normal">{problem.title}</h1>;
   }
 
-  const id = market.id;
-  const tape = fills[id] ?? [];
-  const yes = market.outcomes.find((o) => o.label === 'yes') ?? market.outcomes[0];
+  const tape = picked ? (fills[picked.id] ?? []) : [];
   const statement = initial.statements[market.challenge.id] ?? null;
   // The theorem in the challenge's Lean module: its exact line when the source could be read.
   const leanUrl = statement?.url ?? market.challenge.sourceUrl;
@@ -184,34 +188,37 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     <>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
         {market.verifier.name} · {several ? `${markets.length} markets` : statusLine(market)}
-        {viewer.signedIn && (
-          <>
-            {' · '}
-            <FollowButton problemId={problemId} initial={initial.viewer.following} />
-          </>
-        )}
       </div>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
         {problem.question}
       </h1>
-      {(problem.description || leanUrl) && (
+      {problem.description && (
         <Markdown className="mx-auto mt-3 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
-          {withLeanLink(problem.description ?? '', leanUrl)}
+          {problem.description}
         </Markdown>
       )}
+      {/* Its links in one row under the description, then what the viewer can do with it in another. */}
+      {leanUrl && isPlainHttps(leanUrl) && (
+        <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">
+          <a
+            href={leanUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => track('lean_opened')}
+            className="text-accent hover:underline"
+          >
+            [Lean formulation]
+          </a>
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">
+        {viewer.signedIn && <FollowButton problemId={problemId} initial={initial.viewer.following} />}
+        <ShareDialog url={problem.url} text={problem.question} title="Share this problem" />
+      </div>
       {statement && <Statement statement={statement} />}
 
-      <div className="mt-7 text-center font-mono text-[13px] text-muted">
-        {market.label} · {statusLine(market)}
-      </div>
-      <div className="mt-1 mb-7 flex flex-wrap justify-center gap-x-9 gap-y-2 text-[22px]">
-        {market.outcomes.map((o) => (
-          <span key={o.id} className={o.id === yes.id ? OUTCOME[o.label].text : 'text-muted'}>
-            <b>{pct(o.price)}</b> {o.label.toUpperCase()}
-            {market.resolvedOutcome === o.label && ' ✓'}
-          </span>
-        ))}
-      </div>
+      {/* The picked market's odds; with none picked the chart's line ends give every market's. */}
+      {picked ? <Odds market={picked} /> : <div className="mt-7" />}
 
       {charted && (
         <div className="py-4">
@@ -220,11 +227,11 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             labels={several ? markets.map((m) => m.label) : ['YES']}
             binary={false}
             endings={endings}
-            strong={several ? markets.findIndex((m) => m.id === id) : null}
+            strong={several && picked ? markets.indexOf(picked) : null}
             caption={
               several ? (
                 <>
-                  <b>Figure 1.</b> YES price of each market; the one picked in the trade box is the heavier line.
+                  <b>Figure 1.</b> YES price of each market; picking one in the trade box brings its line forward.
                 </>
               ) : (
                 <>
@@ -239,7 +246,15 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       {held.length > 0 && (
         <div className="mt-10">
           <SectionHeading className="mb-3">Your positions</SectionHeading>
-          <Positions positions={held} onFilled={onFilled} />
+          <PositionsTable
+            positions={held}
+            onFilled={onFilled}
+            caption={
+              <>
+                <b>Table 1.</b> Your positions in this problem’s markets.
+              </>
+            }
+          />
         </div>
       )}
 
@@ -266,7 +281,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         <div className="self-center max-md:order-first">
           <TradeBox
             markets={markets}
-            market={market}
+            market={picked}
             onSelect={select}
             cashMicro={viewer.balanceMicro === null ? null : BigInt(viewer.balanceMicro)}
             signedIn={viewer.signedIn}
@@ -287,6 +302,26 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   );
 }
 
+/** A market's label and status, then its odds, large. */
+function Odds({ market }: { market: MarketJson }) {
+  const yes = market.outcomes.find((o) => o.label === 'yes') ?? market.outcomes[0];
+  return (
+    <>
+      <div className="mt-7 text-center font-mono text-[13px] text-muted">
+        {market.label} · {statusLine(market)}
+      </div>
+      <div className="mt-1 mb-7 flex flex-wrap justify-center gap-x-9 gap-y-2 text-[22px]">
+        {market.outcomes.map((o) => (
+          <span key={o.id} className={o.id === yes.id ? OUTCOME[o.label].text : 'text-muted'}>
+            <b>{pct(o.price)}</b> {o.label.toUpperCase()}
+            {market.resolvedOutcome === o.label && ' ✓'}
+          </span>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function statusLine(m: MarketJson): string {
   if (m.status === 'resolved') return `resolved ${m.resolvedAt ? day(m.resolvedAt) : ''}`;
   if (m.status === 'open') return `open since ${day(m.createdAt)}`;
@@ -294,13 +329,10 @@ function statusLine(m: MarketJson): string {
 }
 
 /**
- * The description, in Markdown, with a link to the Lean formulation after its
- * last sentence. The URL is ours (`lib/locators.ts`, `lib/statement.ts`), not
- * the challenge author's; it is added only if it is a plain https URL, so it
- * cannot break out of the link.
+ * Whether a URL is a plain https URL, safe to put in a link. The Lean
+ * formulation's URL is ours (`lib/locators.ts`, `lib/statement.ts`), not the
+ * challenge author's, but is checked all the same.
  */
-function withLeanLink(description: string, url: string | null): string {
-  if (!url || !/^https:\/\/[^\s<>]+$/.test(url)) return description;
-  const link = `[Lean formulation →](<${url}>)`;
-  return description.trim() ? `${description.trimEnd()} ${link}` : link;
+function isPlainHttps(url: string): boolean {
+  return /^https:\/\/[^\s<>]+$/.test(url);
 }

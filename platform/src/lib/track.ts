@@ -1,0 +1,100 @@
+/**
+ * Product events for Umami (`window.umami.track`), in the same website as the
+ * page views (`components/Analytics.tsx`): where people leave sign-up,
+ * sign-in and the first trade, and what they engage with after. Ported from
+ * acceptodds.
+ *
+ * Event data is **not personal, by construction**: only the fields listed in
+ * `EventData` below, each a short code, a flag or a small count. Never an
+ * email, handle, name, id, slug, comment text or amount. The page URL is
+ * filtered in `lib/analytics.ts` for the same reason, and these must not be
+ * a way around it. Add a field here only if it is as harmless as the ones
+ * already there.
+ *
+ * Does nothing server-side, before the tracker has loaded (it retries for a
+ * few seconds, since the script is added after hydration), or when analytics
+ * is off. It never throws into the page.
+ */
+
+export type EventName =
+  // sign-up: the address sent or refused
+  | 'signup_submitted'
+  | 'signup_refused'
+  // sign-in
+  | 'signin_succeeded'
+  | 'signin_failed'
+  | 'signin_link_requested'
+  | 'signin_link_refused'
+  | 'password_reset_requested'
+  // the mailed code
+  | 'code_confirmed'
+  | 'code_failed'
+  | 'code_resent'
+  // /verify-email once confirmed: each step done, or left
+  | 'finish_step'
+  | 'finish_left'
+  // trading
+  | 'market_picked'
+  | 'order_placed'
+  | 'order_refused'
+  | 'sell_opened'
+  | 'sell_sized'
+  // a problem
+  | 'follow_toggled'
+  | 'share_opened'
+  | 'share_sent'
+  | 'share_copied'
+  | 'lean_opened'
+  | 'chart_axis_toggled'
+  // the discussion
+  | 'comment_posted'
+  | 'comment_refused'
+  | 'comment_previewed'
+  | 'reply_opened'
+  | 'reaction_toggled'
+  | 'comment_link_copied'
+  | 'comments_sorted'
+  | 'comments_agents_toggled'
+  // the getting-started tutorial: opened, each step first reached, and how it ended
+  | 'tutorial_opened'
+  | 'tutorial_step'
+  | 'tutorial_finished'
+  // onboarding an agent: the prompt copied
+  | 'agent_prompt_copied';
+
+export interface EventData {
+  /** A refusal or failure: the error code, never its message. */
+  reason?: string;
+  side?: 'buy' | 'sell';
+  /** The outcome traded. */
+  outcome?: 'yes' | 'no';
+  following?: boolean;
+  signedIn?: boolean;
+  /** A toggle's new state. */
+  on?: boolean;
+  /**
+   * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'whatsapp' | 'link'; how much a sell was:
+   * '10' | '50' | '100' | 'custom'; a sort: 'top' | 'new' | …; a reaction's emoji; a finish step:
+   * 'name' | 'password'; how the tutorial ended: 'explore' | 'agent'; where a comment went: 'comment' | 'reply'.
+   */
+  target?: string;
+  /** A tutorial step, counted from 1. */
+  step?: number;
+}
+
+type Umami = { track: (name: string, data?: Record<string, unknown>) => void };
+
+const ATTEMPTS = 20;
+const RETRY_MS = 500;
+
+export function track(name: EventName, data?: EventData, attempt = 0): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const umami = (window as unknown as { umami?: Umami }).umami;
+    if (umami) return umami.track(name, data as Record<string, unknown> | undefined);
+    // Analytics off or not loaded yet; give the script a few seconds.
+    if (attempt < ATTEMPTS) setTimeout(() => track(name, data, attempt + 1), RETRY_MS);
+  } catch {
+    // Analytics never raises into the page.
+  }
+}
