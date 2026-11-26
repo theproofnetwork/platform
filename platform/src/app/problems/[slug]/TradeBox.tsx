@@ -1,14 +1,18 @@
 'use client';
 
 import { SignInLink } from '@/components/SignInLink';
-import { useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
 import type { MarketJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { Button, Fine, KeyValue, Note, Panel, SegmentedControl, Select } from '@/components/ui';
 import { day, payoutReturn, pct, qed, UNIT } from '@/lib/format';
-import { formatMicro, MICRO_PER_UNIT, parseUnits } from '@/lib/money';
+import { formatMicro, MICRO_PER_UNIT, parseAmount } from '@/lib/money';
+import { userPath } from '@/lib/paths';
+import { stakeProblem } from '@/lib/stake';
+import { submissionSummary, type SubmissionStatus } from '@/lib/submission-summary';
 
 /** The stake the box opens with, unless the balance is smaller (`defaultStake`). */
 const DEFAULT_STAKE_MICRO = 100n * MICRO_PER_UNIT;
@@ -94,21 +98,67 @@ function MarketOption({ market }: { market: MarketJson }) {
   );
 }
 
+interface SubmissionJson {
+  id: string;
+  status: SubmissionStatus;
+  sourceUrl: string | null;
+}
+
+/** The submissions that decide a market (`GET /markets/{id}/submissions`); `null` while loading or on failure. */
+function useSubmissions(marketId: string): SubmissionJson[] | null {
+  const [items, setItems] = useState<SubmissionJson[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/v1/markets/${marketId}/submissions?limit=200`, { credentials: 'omit' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((page: { items: SubmissionJson[] } | null) => live && setItems(page?.items ?? null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [marketId]);
+  return items;
+}
+
 /** Where a market that no longer trades stands. */
 function Verdict({ market }: { market: MarketJson }) {
+  const submissions = useSubmissions(market.id);
   if (market.status === 'resolved') {
+    const proof = market.solution && submissions?.find((s) => s.id === market.solution!.submissionId);
     return (
       <div>
         <b className={market.resolvedOutcome ? OUTCOME[market.resolvedOutcome].text : ''}>
           {market.resolvedOutcome?.toUpperCase()}
         </b>
         {market.resolvedAt && <span className="text-muted"> on {day(market.resolvedAt)}</span>}
-        {market.solution ? <>, proved by @{market.solution.handle}.</> : ', no passing submission by the due date.'}
+        {market.solution ? (
+          <>
+            , proved by{' '}
+            <Link href={userPath(market.solution.handle)} className="underline">
+              @{market.solution.handle}
+            </Link>
+            {/* The proof itself: its file at the submitted commit, else the submission's record (issue #48, LD-05). */}
+            {' ('}
+            <a href={proof?.sourceUrl ?? `/api/v1/submissions/${market.solution.submissionId}`} className="underline">
+              the proof
+            </a>
+            {', '}
+            <a href={`/api/v1/submissions/${market.solution.submissionId}/evidence`} className="underline">
+              evidence
+            </a>
+            ).
+          </>
+        ) : (
+          ', no passing submission by the due date.'
+        )}
       </div>
     );
   }
   return (
-    <div className="text-muted">Past its due date: trading has stopped, submissions are still being verified.</div>
+    <div className="text-muted">
+      Past its due date: trading has stopped.{' '}
+      {submissions ? submissionSummary(submissions.map((s) => s.status)) : 'Submissions are being verified.'}
+    </div>
   );
 }
 
@@ -139,7 +189,9 @@ function StakeForm({
   const outcome = market.outcomes[idx];
   const look = OUTCOME[outcome.label];
   const label = outcome.label.toUpperCase();
-  const budget = parseUnits(stake);
+  const parsed = parseAmount(stake);
+  const problem = disabled ? null : stakeProblem(stake);
+  const budget = problem === null && 'micro' in parsed ? parsed.micro : null;
   const { send, busy, note } = useOrder(market.id, onFilled);
   // The shares the stake buys on the board as last polled, rounded down. The
   // quote then prices them on the live board, and that quote bounds the order.
@@ -206,6 +258,8 @@ function StakeForm({
           </KeyValue>
         </>
       )}
+      {/* Said only once the viewer has typed: the stake they opened with is never wrong. */}
+      {problem !== null && typed !== null && <Note ok={false}>{problem}</Note>}
       {short && (
         <Note ok={false}>
           Not enough credits: this costs {qed(cost!)} and you have {qed(cashMicro!)} {UNIT}.
@@ -230,7 +284,17 @@ function StakeForm({
         </Button>
       )}
       {cost !== null && signedIn && <Fine as="div">Refused if the price moves against you before it fills.</Fine>}
-      {note && <Note ok={note.ok}>{note.text}</Note>}
+      {note && (
+        <Note ok={note.ok}>
+          {note.text}
+          {note.code === 'unauthorized' && (
+            <>
+              {' '}
+              <SignInLink className="underline">Sign in again</SignInLink>
+            </>
+          )}
+        </Note>
+      )}
     </>
   );
 }

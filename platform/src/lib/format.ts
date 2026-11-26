@@ -25,6 +25,14 @@ export function qed(micro: string | bigint, decimals = 2): string {
   return `${neg ? '−' : ''}${whole}${decimals > 0 ? '.' + frac : ''}`;
 }
 
+/**
+ * A balance as the navbar and `/account` show it: to the cent, "797.54 credits".
+ * The navbar once floored it to "797", which next to the account page looked like a loss (issue #48).
+ */
+export function balance(micro: string | bigint): string {
+  return `${qed(micro)} ${UNIT}`;
+}
+
 /** A P&L: "+12.30", "−3.00", "0.00". */
 export function signedQed(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
@@ -63,16 +71,13 @@ export function pct(p: number, precise = false): string {
 }
 
 /**
- * What a payout returns on its cost, for display: a multiple ("×3.20") when
- * it at least doubles the money, else the gain as a percentage ("+35%",
- * "−2%"). A float, for display only; `null` for a zero cost.
+ * What a payout returns on its cost, for display, always as a multiple
+ * ("×3.20", "×1.81"), so the trade box never mixes a multiple and a percentage
+ * (issue #48). A float, for display only; `null` for a zero cost.
  */
 export function payoutReturn(payoutMicro: bigint, costMicro: bigint): string | null {
   if (costMicro <= 0n) return null;
-  const ratio = Number(payoutMicro) / Number(costMicro);
-  if (ratio >= 2) return `×${ratio.toFixed(2)}`;
-  const gain = Math.round((ratio - 1) * 100);
-  return `${gain < 0 ? '−' : '+'}${Math.abs(gain)}%`;
+  return `×${(Number(payoutMicro) / Number(costMicro)).toFixed(2)}`;
 }
 
 /** What a sale returns on what the shares cost, as a multiple: "×1.24", "×0.87". Display only; `null` for a zero cost. */

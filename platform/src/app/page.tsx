@@ -20,7 +20,7 @@ import {
   SectionHeading,
   SortSelect,
 } from '@/components/ui';
-import { day } from '@/lib/format';
+import { day, shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { formatMicro } from '@/lib/money';
 import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
@@ -32,9 +32,11 @@ import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import {
   countMarkets,
+  heldShares,
   listMarkets,
   listTags,
   problemMarketCounts,
+  type HeldShares,
   type MarketListFilter,
   type MarketView,
 } from '@/server/views';
@@ -130,6 +132,13 @@ export default async function Home({
     listTags({ limit: TAGS_MORE }),
   ]);
   const marketCounts = await problemMarketCounts([...all.items, ...(followed?.items ?? [])]);
+  const holdings =
+    held && me
+      ? await heldShares(
+          me,
+          held.items.map((m) => m.id),
+        )
+      : undefined;
   // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
   // then onboarding an AI agent, until they have one.
   const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
@@ -265,7 +274,7 @@ export default async function Home({
             </>
           }
         >
-          <MarketList items={held.items} />
+          <MarketList items={held.items} holdings={holdings} />
           <More paged={held.paged} next={held.nextCursor} href={pageHref('hcursor', '#positions')} />
         </Collapsible>
       )}
@@ -372,11 +381,20 @@ function More({ paged, next, href }: { paged: boolean; next: string | null; href
   );
 }
 
-function MarketList({ items, marketCounts }: { items: MarketView[]; marketCounts?: Map<string, number> }) {
+function MarketList({
+  items,
+  marketCounts,
+  holdings,
+}: {
+  items: MarketView[];
+  marketCounts?: Map<string, number>;
+  /** The viewer's shares, for "My positions". */
+  holdings?: Map<string, HeldShares[]>;
+}) {
   return (
     <RuledList className="border-t-0">
       {items.map((m) => (
-        <MarketRow key={m.id} m={m} siblings={marketCounts?.get(m.id) ?? 1} />
+        <MarketRow key={m.id} m={m} siblings={marketCounts?.get(m.id) ?? 1} held={holdings?.get(m.id)} />
       ))}
     </RuledList>
   );
@@ -387,7 +405,7 @@ function MarketList({ items, marketCounts }: { items: MarketView[]; marketCounts
  * picked. `siblings` above 1 says its problem has that many markets, and the
  * row names which one it shows.
  */
-function MarketRow({ m, siblings }: { m: MarketView; siblings: number }) {
+function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; held?: HeldShares[] }) {
   const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
   const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
   return (
@@ -406,6 +424,18 @@ function MarketRow({ m, siblings }: { m: MarketView; siblings: number }) {
           {formatMicro(m.volumeMicro, 0)} credits
           <span className="sm:hidden"> · {statusText(m)}</span>
         </div>
+        {held && held.length > 0 && (
+          <div className="font-sans text-xs">
+            You hold{' '}
+            {held.map((h, i) => (
+              <span key={h.outcome}>
+                {i > 0 && ' and '}
+                <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
+                <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>
+              </span>
+            ))}
+          </div>
+        )}
         {m.problem.tags.length > 0 && (
           <div className="mt-1 flex flex-wrap gap-1 font-sans text-xs">
             {m.problem.tags.map((t) => (

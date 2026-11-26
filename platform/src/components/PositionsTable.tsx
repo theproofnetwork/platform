@@ -16,6 +16,9 @@ function payoutMultiple(p: PositionJson): string | null {
   return basis > 0 ? `(${(Number(p.sharesMicro) / basis).toFixed(1)}×)` : null;
 }
 
+/** Why a position has no value (issue #48): it can't be sold any more. */
+const NO_SALE_VALUE = 'Not for sale: the market has stopped trading. It pays out when it resolves.';
+
 const pnlClass = (v: bigint | null) => (v === null || v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
 
 /**
@@ -94,6 +97,12 @@ export function PositionsTable({
       <Fine>
         <sup>a</sup> Average price paid per share. <sup>b</sup> Profit or loss if sold now, against what it cost. Click
         the heading to switch between percent and {UNIT}.
+        {positions.some((p) => p.saleValueMicro === null) && (
+          <>
+            {' '}
+            <sup>c</sup> {NO_SALE_VALUE}
+          </>
+        )}
       </Fine>
       {note && <Note ok={note.ok}>{note.text}</Note>}
     </>
@@ -158,11 +167,20 @@ function Row({
       <Td
         numeric
         className={`pl-6 ${pnlClass(change)}`}
-        title={p.saleValueMicro === null ? undefined : `Selling it all now pays ${qed(p.saleValueMicro)} ${UNIT}`}
+        title={p.saleValueMicro === null ? NO_SALE_VALUE : `Selling it all now pays ${qed(p.saleValueMicro)} ${UNIT}`}
       >
-        {change === null ? '—' : absolute ? signedQed(change) : signedPctOf(change, basis)}
+        {change === null ? (
+          <>
+            —<sup>c</sup>
+          </>
+        ) : absolute ? (
+          signedQed(change)
+        ) : (
+          signedPctOf(change, basis)
+        )}
       </Td>
-      <Td numeric className="pl-4 font-sans">
+      {/* Pinned to the right edge: on a phone the table scrolls, and "Sell" was out of sight (issue #48). */}
+      <Td numeric className="sticky right-0 bg-bg pl-4 font-sans">
         {p.marketStatus === 'open' && (
           <SellDialog
             position={p}

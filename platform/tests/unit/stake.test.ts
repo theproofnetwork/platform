@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { coarseStakeMicro, STAKE_DIGITS } from '@/lib/stake';
+import { payoutReturn } from '@/lib/format';
+import { coarseStakeMicro, STAKE_DIGITS, stakeProblem } from '@/lib/stake';
 
 describe('coarseStakeMicro', () => {
   it('rounds down to two significant figures', () => {
@@ -20,5 +21,32 @@ describe('coarseStakeMicro', () => {
         expect(shown.toString().replace(/0+$/, '').length <= STAKE_DIGITS).toBe(true);
       }),
     );
+  });
+});
+
+describe('the trade box', () => {
+  it('I48: says why a stake can’t be placed, and refuses less than a cent', () => {
+    expect(stakeProblem('100')).toBeNull();
+    expect(stakeProblem('0.01')).toBeNull();
+    expect(stakeProblem('1,000.5')).toBeNull();
+    expect(stakeProblem('1,5')).toBe('Use a dot for decimals, e.g. 1.5.');
+    expect(stakeProblem('0.0001')).toBe('The smallest stake is 0.01 credits.');
+    expect(stakeProblem('0')).toBe('The smallest stake is 0.01 credits.');
+    expect(stakeProblem('')).toBe('Enter an amount.');
+  });
+
+  it('I48: shows the payout’s return always as a multiple', () => {
+    expect(payoutReturn(2_760_000n, 1_000_000n)).toBe('×2.76');
+    expect(payoutReturn(1_810_000n, 1_000_000n)).toBe('×1.81');
+    expect(payoutReturn(980_000n, 1_000_000n)).toBe('×0.98');
+    expect(payoutReturn(1n, 0n)).toBeNull();
+  });
+});
+
+describe('the navbar and the account page', () => {
+  it('I48: show the balance to the cent, not floored', async () => {
+    const { balance } = await import('@/lib/format');
+    expect(balance(797_540_000n)).toBe('797.54 credits');
+    expect(balance('1234567890')).toBe('1,234.56 credits');
   });
 });

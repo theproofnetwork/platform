@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { FillJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { EmptyState, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
-import { ago, clock, day, pct, shares } from '@/lib/format';
+import { ago, clock, day, pct, qed, shares } from '@/lib/format';
 import { tradePath } from '@/lib/paths';
 
 /**
@@ -34,14 +34,15 @@ export function TapeTable({
             The last {fills.length} {fills.length === 1 ? 'fill' : 'fills'}, newest first.
           </>
         )}{' '}
-        Price is the traded outcome&apos;s, before and after.
+        Credits is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
       </TableCaption>
       <thead>
         <tr>
           <Th>{absolute ? 'Time (UTC)' : 'Ago'}</Th>
           <Th>Side</Th>
           <Th numeric>Shares</Th>
-          <Th>Outcome</Th>
+          <Th className="max-sm:hidden">Outcome</Th>
+          <Th numeric>Credits</Th>
           <Th numeric>Price</Th>
         </tr>
       </thead>
@@ -58,14 +59,28 @@ export function TapeTable({
                   title="This trade’s own page"
                   suppressHydrationWarning
                 >
-                  {absolute ? `${day(o.createdAt)} ${clock(o.createdAt)}` : ago(o.createdAt)}
+                  {absolute ? (
+                    <>
+                      {/* Date over time on phones: on one line the table was wider than a 390 px screen. */}
+                      {day(o.createdAt)}
+                      <br className="sm:hidden" /> {clock(o.createdAt)}
+                    </>
+                  ) : (
+                    ago(o.createdAt)
+                  )}
                 </Link>
               </Td>
-              <Td className={sell ? 'text-down' : 'text-up'}>{sell ? 'sell' : 'buy'}</Td>
+              <Td className={`whitespace-nowrap ${sell ? 'text-down' : 'text-up'}`}>
+                {sell ? 'sell' : 'buy'}
+                {/* On phones the outcome joins the side, for the width. */}
+                <span className={`sm:hidden ${OUTCOME[o.outcome].text}`}> {o.outcome.toUpperCase()}</span>
+              </Td>
               <Td numeric>{shares(sell ? o.sharesMicro.slice(1) : o.sharesMicro, 2)}</Td>
-              <Td className={OUTCOME[o.outcome].text}>{o.outcome.toUpperCase()}</Td>
-              <Td numeric>
-                <span className="text-muted">{pct(o.priceBefore, true)} →</span> {pct(o.priceAfter, true)}
+              <Td className={`max-sm:hidden ${OUTCOME[o.outcome].text}`}>{o.outcome.toUpperCase()}</Td>
+              <Td numeric>{qed(sell ? -BigInt(o.costMicro) : BigInt(o.costMicro))}</Td>
+              <Td numeric className="whitespace-nowrap">
+                {/* The price before is left out on phones, for the width. */}
+                <span className="text-muted max-sm:hidden">{pct(o.priceBefore, true)} →</span> {pct(o.priceAfter, true)}
               </Td>
             </tr>
           );

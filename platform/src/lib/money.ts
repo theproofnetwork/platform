@@ -109,16 +109,32 @@ export function formatMicro(micro: bigint, decimals = 2): string {
   return `${sign}${whole}.${fracStr}`;
 }
 
+/** An amount a person typed, read: its micro-units, or what is wrong with it in words. */
+export type ParsedAmount = { micro: bigint } | { problem: string };
+
 /**
- * A decimal string a person typed ("12", "0.5", "1,000.25") -> micro-units,
- * exactly, with no float in between. `null` for anything that is not a
- * non-negative decimal with at most 6 places.
+ * A decimal amount a person typed ("12", "0.5", "1,000.25") -> micro-units,
+ * exactly, with no float in between. The decimal mark is a dot. A comma is
+ * read only as a thousands separator in groups of three ("1,000", "12,500.5"):
+ * anything else with a comma ("1,5", "1.000,50") is refused rather than read as
+ * a different number than the person meant (issue #48, LU-07).
  */
-export function parseUnits(input: string): bigint | null {
-  const s = input.trim().replace(/[,_\s]/g, '');
-  const m = /^(\d*)(?:\.(\d{0,6}))?$/.exec(s);
-  if (!m || (m[1] === '' && (m[2] ?? '') === '')) return null;
+export function parseAmount(input: string): ParsedAmount {
+  const s = input.trim().replace(/[_\s]/g, '');
+  if (s === '') return { problem: 'Enter an amount.' };
+  if (s.includes(',')) {
+    if (!/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) return { problem: 'Use a dot for decimals, e.g. 1.5.' };
+  }
+  const m = /^(\d*)(?:\.(\d*))?$/.exec(s.replaceAll(',', ''));
+  if (!m || (m[1] === '' && (m[2] ?? '') === '')) return { problem: 'Enter a number, e.g. 25 or 2.5.' };
+  if ((m[2] ?? '').length > 6) return { problem: 'At most 6 decimals.' };
   const whole = BigInt(m[1] || '0');
   const frac = BigInt((m[2] ?? '').padEnd(6, '0') || '0');
-  return whole * MICRO_PER_UNIT + frac;
+  return { micro: whole * MICRO_PER_UNIT + frac };
+}
+
+/** {@link parseAmount}'s micro-units, or `null` for anything it refuses. */
+export function parseUnits(input: string): bigint | null {
+  const parsed = parseAmount(input);
+  return 'micro' in parsed ? parsed.micro : null;
 }

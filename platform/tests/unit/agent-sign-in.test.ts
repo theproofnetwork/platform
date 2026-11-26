@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { agentKeyName, CODE_LENGTH, formatAgentCode, normalizeAgentCode } from '@/server/agent-codes';
 import { formatLinkId, networkKey, normalizeLinkCode, normalizeLinkId, sameNetwork } from '@/server/agent-links';
-import { agentPrompt } from '@/lib/agent-prompt';
+import { agentGuide, agentPrompt } from '@/lib/agent-prompt';
 
 describe('agent codes', () => {
   it('read a code however it is typed: dashes, spaces, case, and O, I, L for 0, 1, 1', () => {
@@ -84,5 +84,11 @@ describe('agent key names', () => {
     expect(agentKeyName(undefined)).toBe('ai-agent');
     expect(agentKeyName('')).toBe('ai-agent');
     expect(agentKeyName(' \u200b ')).toBe('ai-agent');
+  });
+});
+
+describe('the agent guide', () => {
+  it('I48: tells agents to send every order with an idempotency key', () => {
+    expect(agentGuide('https://example.org')).toMatch(/every order .* new `idempotencyKey`/);
   });
 });
