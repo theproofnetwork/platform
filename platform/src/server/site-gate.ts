@@ -1,7 +1,8 @@
 /**
  * A shared password in front of the whole site while it isn't public: HTTP
- * Basic auth, any user name. On by setting the Worker secret `SITE_PASSWORD`;
- * without it nothing changes (Node, tests, local development).
+ * Basic auth. On by setting the Worker secret `SITE_PASSWORD`; without it
+ * nothing changes (Node, tests, local development). With `SITE_USER` set the
+ * user name must match too; without it any user name is accepted.
  *
  * - After one correct answer the browser gets a cookie, so pages, client
  *   fetches and mailed sign-in links work without asking again.
@@ -39,9 +40,9 @@ async function sameSecret(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
-/** The cookie's value: changes when the password changes, so old cookies stop working. */
-export function gateToken(password: string): Promise<string> {
-  return hmacHex(password, 'qedmarket site gate v1');
+/** The cookie's value: changes when the login changes, so old cookies stop working. */
+export function gateToken(password: string, user?: string): Promise<string> {
+  return hmacHex(password, user ? `qedmarket site gate v1\n${user}` : 'qedmarket site gate v1');
 }
 
 function cookie(req: Request, name: string): string | null {
@@ -54,7 +55,7 @@ function cookie(req: Request, name: string): string | null {
   return null;
 }
 
-function basicPassword(header: string | null): string | null {
+function basicLogin(header: string | null): { user: string; password: string } | null {
   const match = header && /^Basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(header);
   if (!match) return null;
   let decoded: string;
@@ -64,7 +65,7 @@ function basicPassword(header: string | null): string | null {
     return null;
   }
   const colon = decoded.indexOf(':');
-  return colon < 0 ? null : decoded.slice(colon + 1);
+  return colon < 0 ? null : { user: decoded.slice(0, colon), password: decoded.slice(colon + 1) };
 }
 
 /** The request without a Basic `Authorization` header, which the API would refuse. */
@@ -87,7 +88,7 @@ function refuse(): Response {
   });
 }
 
-export async function siteGate(req: Request, password: string | undefined): Promise<GateResult> {
+export async function siteGate(req: Request, password: string | undefined, user?: string): Promise<GateResult> {
   if (!password) return { pass: req };
   const { pathname } = new URL(req.url);
   if (pathname === '/healthz') return { pass: req };
@@ -97,12 +98,13 @@ export async function siteGate(req: Request, password: string | undefined): Prom
     return { pass: req };
   }
 
-  const token = await gateToken(password);
+  const token = await gateToken(password, user);
   const fromCookie = cookie(req, GATE_COOKIE);
   if (fromCookie && (await sameSecret(fromCookie, token))) return { pass: withoutBasic(req) };
 
-  const given = basicPassword(auth);
-  if (given !== null && (await sameSecret(given, password))) {
+  const given = basicLogin(auth);
+  const userMatches = given !== null && (!user || (await sameSecret(given.user, user)));
+  if (given !== null && userMatches && (await sameSecret(given.password, password))) {
     const setCookie = `${GATE_COOKIE}=${token}; Path=/; Max-Age=${COOKIE_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`;
     return { pass: withoutBasic(req), setCookie };
   }

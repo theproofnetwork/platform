@@ -63,9 +63,10 @@ module "environment" {
   # Once on, this can't be undone for what is stored.
   keep_forever = true
   web_host = {
-    # Still to be decided: the production domain (spec-questions.md).
-    name         = "proofexchange-web.proofmarket.workers.dev"
-    members_only = true
+    # Until the cutover a placeholder Worker answers here (platform/wrangler.placeholder.jsonc).
+    # Not behind Access: a shared login in the Worker, as on staging.
+    name         = "qedmarket.com"
+    members_only = false
   }
 }
 

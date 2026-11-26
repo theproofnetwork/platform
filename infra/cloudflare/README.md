@@ -4,7 +4,9 @@
 
 **State:** dev is applied (2026-11-24; a plan shows no changes), prod isn't. State is encrypted with the passphrase, in the R2 bucket `proofexchange-tofu-state`. The first apply ends with a provider bug ("inconsistent result … modified_on"); the changes are made, and the next plan is clean.
 
-**The dev site** is `qedmarket.com`, not behind Access: the web Worker asks for a shared password (`SITE_PASSWORD`, `platform/src/server/site-gate.ts`). Its Access application was deleted by hand on 2026-11-26, so the next plan has nothing to destroy there.
+**The dev site** is `staging.qedmarket.com`, not behind Access: the web Worker asks for a shared login (user `SITE_USER`, password `SITE_PASSWORD`, `platform/src/server/site-gate.ts`). Its Access application was deleted by hand on 2026-11-26, so the next plan has nothing to destroy there.
+
+**`qedmarket.com`** (and `www`) is a placeholder Worker until production exists (`platform/wrangler.placeholder.jsonc`), behind the same kind of login. Production's web Worker takes the domain over at the cutover.
 
 **Not managed, on purpose:** the service tokens of the agent and the nodes (an update could make a new secret). Read every plan for changes to Access before applying it.
 

@@ -68,6 +68,23 @@ describe('siteGate', () => {
   it('lets /healthz through', async () => {
     expect('pass' in (await siteGate(req('/healthz'), PASSWORD))).toBe(true);
   });
+
+  it('checks the user name when one is set', async () => {
+    const right = await siteGate(req('/', { authorization: basic('qed', PASSWORD) }), PASSWORD, 'qed');
+    expect('pass' in right).toBe(true);
+    if ('pass' in right) expect(right.setCookie).toContain(`${GATE_COOKIE}=${await gateToken(PASSWORD, 'qed')}`);
+    const wrongUser = await siteGate(req('/', { authorization: basic('other', PASSWORD) }), PASSWORD, 'qed');
+    expect('refuse' in wrongUser).toBe(true);
+    const wrongPassword = await siteGate(req('/', { authorization: basic('qed', 'wrong') }), PASSWORD, 'qed');
+    expect('refuse' in wrongPassword).toBe(true);
+  });
+
+  it('refuses a cookie from before the user name was set', async () => {
+    const old = await gateToken(PASSWORD);
+    expect('refuse' in (await siteGate(req('/', { cookie: `${GATE_COOKIE}=${old}` }), PASSWORD, 'qed'))).toBe(true);
+    const current = await gateToken(PASSWORD, 'qed');
+    expect('pass' in (await siteGate(req('/', { cookie: `${GATE_COOKIE}=${current}` }), PASSWORD, 'qed'))).toBe(true);
+  });
 });
 
 describe('withCookie', () => {
