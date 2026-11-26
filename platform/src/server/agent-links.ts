@@ -4,7 +4,7 @@ import { getDb, type Database } from '@/db';
 import { user } from '@/db/auth-schema';
 import { agentLinks, type Account } from '@/db/schema';
 import { ensureAccountForUser } from './accounts';
-import { AGENT_KEY_NAME } from './agent-codes';
+import { agentKeyName } from './agent-codes';
 import { ApiError } from './api/errors';
 import { clientIp } from './api/http';
 import { consume, rateLimitHeaders, type RateLimitConfig } from './ratelimit';
@@ -20,7 +20,7 @@ import { mintToken, type MintedToken } from './tokens';
  * account for a new address, and `/verify-email` then asks for a name), and
  * approves (`answerAgentLink`, by session only). Meanwhile the agent polls
  * with its secret (`pollAgentLink`) and, once approved, gets a `read` +
- * `trade` key named {@link AGENT_KEY_NAME}, the same as a code would give it.
+ * `trade` key named after what the agent said it is (`agentKeyName`), the same as a code would give it.
  *
  * The id in the address is not a secret: approving needs the person's
  * session, and only the secret's holder gets the key. The danger is phishing:
@@ -274,7 +274,7 @@ export async function pollAgentLink(
   const [taken] = await database
     .delete(agentLinks)
     .where(eq(agentLinks.secretHash, secretHash))
-    .returning({ userId: agentLinks.userId });
+    .returning({ userId: agentLinks.userId, agent: agentLinks.agent });
   if (!taken?.userId) throw new ApiError(410, 'link_closed', 'this sign-in link was already used; start a new one');
   const [owner] = await database
     .select({ id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified })
@@ -282,6 +282,6 @@ export async function pollAgentLink(
     .where(eq(user.id, taken.userId));
   if (!owner) throw new ApiError(410, 'link_closed', 'this sign-in link was already used; start a new one');
   const account = await ensureAccountForUser(owner, database);
-  const minted = await mintToken({ account, name: AGENT_KEY_NAME, scopes: ['read', 'trade'] });
+  const minted = await mintToken({ account, name: agentKeyName(taken.agent), scopes: ['read', 'trade'], agent: true });
   return { status: 'approved', accountId: account.id, ...minted };
 }

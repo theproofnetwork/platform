@@ -4,6 +4,7 @@ import { OUTCOME } from '@/components/outcome';
 import type { OutcomeLabel } from '@/components/market-types';
 import { DueIn } from '@/components/DueIn';
 import { GettingStarted } from '@/components/GettingStarted';
+import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
 import {
@@ -29,7 +30,14 @@ import { startingBalanceMicro } from '@/server/accounts';
 import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { countMarkets, listMarkets, problemMarketCounts, type MarketListFilter, type MarketView } from '@/server/views';
+import {
+  countMarkets,
+  listMarkets,
+  listTags,
+  problemMarketCounts,
+  type MarketListFilter,
+  type MarketView,
+} from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,6 +57,9 @@ const SORT_LABELS: Record<MarketSort, string> = {
 /** Markets per page in the main list, and in each section pinned above it. */
 const PAGE = 50;
 const SECTION_PAGE = 10;
+/** The most used tags shown above the list, and how many "more" opens; `GET /api/v1/tags` has them all. */
+const TAGS_SHOWN = 3;
+const TAGS_MORE = 50;
 /** Cookies remembering whether a section was left collapsed. */
 const POSITIONS_COOKIE = 'home_positions_open';
 const FOLLOWING_COOKIE = 'home_following_open';
@@ -67,10 +78,11 @@ async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, curso
 }
 
 /**
- * The home page, after acceptodds': a search, a status filter, and, for a
- * signed-in viewer who is not searching, the markets they hold shares in and
- * then the ones they follow, pinned above the rest. A market is listed once:
- * held beats followed, and both are left out of "All markets".
+ * The home page, after acceptodds': a search, a status filter, the most used
+ * tags, and, for a signed-in viewer who is not searching, the markets they
+ * hold shares in and then the problems they follow, pinned above the rest.
+ * A problem is listed in one section only: held beats followed beats all.
+ * "My positions" lists each market held; the others one row per problem.
  */
 export default async function Home({
   searchParams,
@@ -92,13 +104,16 @@ export default async function Home({
   const defaultSort: MarketSort = words ? 'relevance' : 'new';
   const sorts = MARKET_SORTS.filter((s) => (s !== 'relevance' || words) && s !== defaultSort);
   const sort = sorts.find((s) => s === one(sp.sort));
+  // The tag searched for alone, to mark it in the tag list.
+  const tagFilter = parsed?.node?.kind === 'tag' && parsed.node.op === '=' ? parsed.node.value : undefined;
   const account = (await viewerFromHeaders(await headers()))?.account;
   const me = account?.id;
   const pins = me !== undefined && !q;
 
-  const [held, followed, all] = await Promise.all([
+  const [held, followed, all, tags] = await Promise.all([
     pins ? section({ status, heldBy: me }, one(sp.hcursor), SECTION_PAGE) : null,
-    pins ? section({ status, followedBy: me, exceptHeldBy: me }, one(sp.fcursor), SECTION_PAGE) : null,
+    // Grouped, `exceptHeldBy` leaves out every problem with a market in "My positions".
+    pins ? section({ status, followedBy: me, exceptHeldBy: me, grouped: true }, one(sp.fcursor), SECTION_PAGE) : null,
     // One row per problem: its next deadline, with how many markets it has.
     section(
       {
@@ -112,8 +127,9 @@ export default async function Home({
       one(sp.cursor),
       PAGE,
     ),
+    listTags({ limit: TAGS_MORE }),
   ]);
-  const marketCounts = await problemMarketCounts(all.items);
+  const marketCounts = await problemMarketCounts([...all.items, ...(followed?.items ?? [])]);
   // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
   // then onboarding an AI agent, until they have one.
   const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
@@ -212,6 +228,16 @@ export default async function Home({
         </nav>
       </div>
 
+      {tags.length > 0 && (
+        <nav aria-label="Tags" className="mb-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 font-sans text-xs">
+          <span className="mr-0.5 text-muted">Tags:</span>
+          {tags.slice(0, TAGS_SHOWN).map((t) => (
+            <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
+          ))}
+          {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
+        </nav>
+      )}
+
       {all.total + pinnedCount === 0 && (
         <EmptyState>
           {q ? (
@@ -255,7 +281,7 @@ export default async function Home({
             </>
           }
         >
-          <MarketList items={followed.items} />
+          <MarketList items={followed.items} marketCounts={marketCounts} />
           <More paged={followed.paged} next={followed.nextCursor} href={pageHref('fcursor', '#following')} />
         </Collapsible>
       )}
@@ -297,6 +323,29 @@ function SearchHelp() {
       </PopoverTrigger>
       <PopoverContent align="end" className="text-xs leading-normal text-muted">
         <SearchSyntax />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** "more" beside the top tags: the top {@link TAGS_MORE}, most used first, in a popover. */
+function MoreTags({ tags, current }: { tags: { tag: string; problems: number }[]; current: string | undefined }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="link" className="ml-0.5 text-xs">
+          more
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start">
+        <p className="mb-2 font-sans text-xs text-muted">
+          {tags.length === TAGS_MORE ? `The ${TAGS_MORE} most used tags` : 'Every tag'}, most used first
+        </p>
+        <div className="flex max-h-[60vh] flex-wrap gap-1.5 overflow-y-auto font-sans text-xs">
+          {tags.map((t) => (
+            <TagLink key={t.tag} tag={t.tag} current={current === t.tag} count={t.problems} />
+          ))}
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -357,6 +406,13 @@ function MarketRow({ m, siblings }: { m: MarketView; siblings: number }) {
           {formatMicro(m.volumeMicro, 0)} credits
           <span className="sm:hidden"> · {statusText(m)}</span>
         </div>
+        {m.problem.tags.length > 0 && (
+          <div className="mt-1 flex flex-wrap gap-1 font-sans text-xs">
+            {m.problem.tags.map((t) => (
+              <TagLink key={t} tag={t} />
+            ))}
+          </div>
+        )}
       </div>
       <div className="shrink-0 text-right font-sans text-[13px] text-muted max-sm:hidden">{statusText(m)}</div>
       {resolved ? (
@@ -381,10 +437,12 @@ function statusText(m: MarketView): React.ReactNode {
   return m.resolvedAt ? `resolved ${day(m.resolvedAt)}` : 'resolved';
 }
 
+/** The platform's source; private until launch, so the link 404s for visitors until then. */
+const REPOSITORY_URL = 'https://github.com/theproofnetwork/proofexchange.org';
 /** Where the whitepaper lives: the PDF in the org's repo. */
 const WHITEPAPER_URL = 'https://github.com/theproofnetwork/proofmarket-whitepaper/blob/main/main.pdf';
 
-/** A paper-style abstract under the wordmark, ending in a link to the whitepaper. */
+/** A paper-style abstract under the wordmark, ending in links to the source and the whitepaper. */
 function Abstract() {
   return (
     <section aria-label="About" className="mx-auto mb-8 max-w-xl text-[15px] leading-relaxed">
@@ -393,8 +451,12 @@ function Abstract() {
         in Lean by its due date. Traders buy <span className="italic">yes</span> and <span className="italic">no</span>{' '}
         shares, and the price aggregates their beliefs into a probability. Resolution is mechanical: a submitted proof
         either passes the Lean checker or it does not, so no committee or oracle decides the outcome.{' '}
+        <a href={REPOSITORY_URL} className="whitespace-nowrap text-accent hover:underline">
+          Source on GitHub
+        </a>
+        {' · '}
         <a href={WHITEPAPER_URL} className="whitespace-nowrap text-accent hover:underline">
-          Read the whitepaper →
+          Read the whitepaper
         </a>
       </p>
     </section>

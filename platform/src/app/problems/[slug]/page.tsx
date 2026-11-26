@@ -52,7 +52,8 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const fills: Record<string, FillJson[]> = {};
   for (const m of problem.markets) fills[m.id] = toWire(await allOrders(m.id)) as FillJson[];
 
-  const account = (await viewerFromHeaders(await headers()))?.account ?? null;
+  const viewer = await viewerFromHeaders(await headers());
+  const account = viewer?.account ?? null;
   const ids = new Set(problem.markets.map((m) => m.id));
   const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
   const following = account ? await isFollowing(account.id, problem.id) : false;
@@ -92,6 +93,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
       balanceMicro: account ? account.balanceMicro.toString() : null,
       following,
       positions: toWire(positions) as PositionJson[],
+      canTag: viewer !== null && (viewer.isAdmin || found.createdBy === viewer.account.id),
     },
   };
 

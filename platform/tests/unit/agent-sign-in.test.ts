@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CODE_LENGTH, formatAgentCode, normalizeAgentCode } from '@/server/agent-codes';
+import { agentKeyName, CODE_LENGTH, formatAgentCode, normalizeAgentCode } from '@/server/agent-codes';
 import { formatLinkId, networkKey, normalizeLinkCode, normalizeLinkId, sameNetwork } from '@/server/agent-links';
 import { agentPrompt } from '@/lib/agent-prompt';
 
@@ -67,5 +67,21 @@ describe('the agent prompt', () => {
     expect(agentPrompt('https://qedmarket.com', '7K2M-QX9D-4HTB')).toBe(
       'Follow https://qedmarket.com/agent.md and sign in with my code 7K2M-QX9D-4HTB.',
     );
+  });
+});
+
+describe('agent key names', () => {
+  it('name the key after what the agent says it is, cleaned and at most 32 characters', () => {
+    expect(agentKeyName('Claude Code')).toBe('Claude Code');
+    expect(agentKeyName('  Claude\n\tCode \u202e ')).toBe('Claude Code');
+    expect(agentKeyName('x'.repeat(40))).toBe('x'.repeat(32));
+    // Code points, not UTF-16 units: an emoji is not cut in half.
+    expect([...agentKeyName('🤖'.repeat(40))]).toHaveLength(32);
+  });
+
+  it('fall back to ai-agent when the agent says nothing', () => {
+    expect(agentKeyName(undefined)).toBe('ai-agent');
+    expect(agentKeyName('')).toBe('ai-agent');
+    expect(agentKeyName(' \u200b ')).toBe('ai-agent');
   });
 });

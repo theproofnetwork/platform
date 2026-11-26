@@ -8,6 +8,7 @@ import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocato
 import { MARKET_KINDS } from '@/lib/market-kinds';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
+import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -200,8 +201,13 @@ export const MarketKind = z.enum(MARKET_KINDS).meta({
     'What the market asks. `solved_by`: is the challenge proved, as its verifier judges, by `dueAt`? The only kind so far.',
 });
 
+const Tags = z.array(z.string()).meta({
+  description:
+    'Labels to find the problem by, such as `millennium problem`: lower case, single spaces. Search them with `tag:` in `q`, or `tag`.',
+});
+
 export const ProblemRef = z
-  .object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl })
+  .object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl, tags: Tags })
   .meta({ id: 'ProblemRef', description: 'The problem a market is listed and discussed under.' });
 
 export const Market = z
@@ -283,6 +289,15 @@ export const MarketListQuery = PageQuery.extend({
     description: 'Only markets you hold shares in (`true`), or only ones you do not (`false`). Needs authentication.',
   }),
   problem: Id.optional().meta({ description: 'Only markets on this problem.' }),
+  tag: z
+    .string()
+    .max(TAG_MAX_LENGTH * 2)
+    .optional()
+    .meta({
+      description:
+        'Only markets on problems with this tag; case, dashes and spaces don’t matter. `GET /tags` lists them.',
+      example: 'millennium problem',
+    }),
   challenge: Id.optional().meta({ description: 'Only markets on this challenge.' }),
   verifier: Id.optional().meta({ description: 'Only markets with this verifier.' }),
   grouped: QueryFlag.meta({
@@ -309,6 +324,7 @@ export const Problem = z
     url: PageUrl,
     title: z.string(),
     description: z.string().nullable().meta({ description: 'Markdown with TeX math. Decides nothing.' }),
+    tags: Tags,
     question: z.string().meta({
       description: 'What its markets ask, together: `<title> solved by …?` when they are all `solved_by`.',
     }),
@@ -323,6 +339,37 @@ export const Problem = z
     description:
       'A problem groups markets: each asks one question about it, such as whether it is solved by a date. Comments and follows belong to the problem, so they outlive every market on it.',
   });
+
+export const SetTagsRequest = z
+  .object({
+    tags: z
+      .array(z.string().max(TAG_MAX_LENGTH * 2))
+      .max(MAX_TAGS * 2)
+      .meta({
+        description: `Every tag the problem should have, replacing the ones it has; at most ${MAX_TAGS}, each up to ${TAG_MAX_LENGTH} letters, digits and spaces. Case, dashes and repeats don’t matter.`,
+        example: ['millennium problem', 'number theory'],
+      }),
+  })
+  .strict()
+  .meta({ id: 'SetTagsRequest' });
+
+export const TagsState = z.object({ problemId: Id, tags: Tags }).meta({ id: 'TagsState' });
+
+export const TagListQuery = z.object({
+  open: QueryFlag.meta({ description: '`true`: count only problems with an open market.' }),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+export const TagList = z
+  .object({
+    items: z.array(
+      z.object({
+        tag: z.string(),
+        problems: z.number().int().meta({ description: 'How many problems have it.' }),
+      }),
+    ),
+  })
+  .meta({ id: 'TagList', description: 'Tags in use, the most used first.' });
 
 export const FollowState = z.object({ problemId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
 
@@ -855,6 +902,9 @@ export const RedeemAgentCodeRequest = z
     }),
     email: z.email().max(320).optional().meta({
       description: 'Optional: the person’s address. When given, the code must be theirs.',
+    }),
+    agent: z.string().max(120).optional().meta({
+      description: 'What you are, e.g. "Claude Code": the key is named after it (its first 32 characters).',
     }),
   })
   .strict()

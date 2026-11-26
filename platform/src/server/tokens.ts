@@ -87,19 +87,33 @@ async function userIdFor(account: Account): Promise<string> {
   return current.userId!;
 }
 
+/** The metadata of a key an agent sign-in minted; Better Auth stores it as this object's JSON. */
+export const AGENT_KEY_METADATA = { agent: true } as const;
+
 export interface MintedToken {
   /** The secret. Returned here and nowhere else, ever. */
   token: string;
   record: TokenRecord;
 }
 
-export async function mintToken(input: { account: Account; name: string; scopes: TokenScope[] }): Promise<MintedToken> {
+export async function mintToken(input: {
+  account: Account;
+  name: string;
+  scopes: TokenScope[];
+  /** Marks a key an agent sign-in minted (`agent-codes.ts` `hasAgentKey`), whatever its name. */
+  agent?: boolean;
+}): Promise<MintedToken> {
   const scopes = TOKEN_SCOPES.filter((s) => input.scopes.includes(s));
   if (scopes.length === 0) throw new Error('a token needs at least one scope');
   const userId = await userIdFor(input.account);
 
   const created = await getAuth().api.createApiKey({
-    body: { userId, name: input.name, permissions: { [API_KEY_RESOURCE]: scopes } },
+    body: {
+      userId,
+      name: input.name,
+      permissions: { [API_KEY_RESOURCE]: scopes },
+      ...(input.agent ? { metadata: AGENT_KEY_METADATA } : {}),
+    },
   });
   return {
     token: created.key,

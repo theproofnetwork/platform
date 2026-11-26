@@ -1,5 +1,5 @@
 import { createHash, randomInt } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { apikey, user } from '@/db/auth-schema';
 import { agentCodes, type Account } from '@/db/schema';
@@ -14,7 +14,7 @@ import { sendMail } from './mail';
 import { userForEmail } from './onboarding';
 import { consume, rateLimitHeaders, type RateLimitConfig } from './ratelimit';
 import { siteUrl } from './site';
-import { mintToken, type MintedToken } from './tokens';
+import { AGENT_KEY_METADATA, mintToken, type MintedToken } from './tokens';
 
 /**
  * How an AI agent signs in for a person with a code (after potentialpaper's
@@ -22,7 +22,7 @@ import { mintToken, type MintedToken } from './tokens';
  * (`issueAgentCode`) and nothing else; a signed-out person's agent asks them
  * for their email, and `requestAgentCode` mails that address a code. Either
  * way `redeemAgentCode` trades the code alone for a `read` + `trade` API key
- * named {@link AGENT_KEY_NAME}: a code is {@link CODE_LENGTH} characters of
+ * named after the agent (`agentKeyName`): a code is {@link CODE_LENGTH} characters of
  * Crockford base32 (60 bits), so it names its user by itself and no email
  * has to travel with it. The inbox (or the signed-in session) is the proof,
  * as for every sign-in here; the agent never sees a password or a session.
@@ -42,8 +42,26 @@ import { mintToken, type MintedToken } from './tokens';
  * written only here.
  */
 
-/** The name of the API key an agent signs in for, as the account page lists it. */
+/** The name of the API key an agent signs in for when it doesn't say what it is, as the account page lists it. */
 export const AGENT_KEY_NAME = 'ai-agent';
+/** Better Auth's longest key name. */
+const KEY_NAME_MAX = 32;
+
+/**
+ * The name of an agent's key: what the agent says it is ("Claude Code"),
+ * without control or direction characters, its spaces collapsed, at most
+ * {@link KEY_NAME_MAX} characters; {@link AGENT_KEY_NAME} when that leaves
+ * nothing.
+ */
+export function agentKeyName(agent: string | null | undefined): string {
+  const clean = (agent ?? '')
+    .normalize('NFC')
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const name = [...clean].slice(0, KEY_NAME_MAX).join('').trim();
+  return name === '' ? AGENT_KEY_NAME : name;
+}
 
 /** How long a mailed code works. */
 export const MAILED_TTL_MS = 30 * 60 * 1000;
@@ -64,7 +82,14 @@ export async function hasAgentKey(account: Account, database: Database = getDb()
   const [row] = await database
     .select({ one: sql`1` })
     .from(apikey)
-    .where(and(eq(apikey.referenceId, account.userId), eq(apikey.name, AGENT_KEY_NAME), eq(apikey.enabled, true)))
+    .where(
+      and(
+        eq(apikey.referenceId, account.userId),
+        // Keys from before agents named them carry only the name.
+        or(eq(apikey.metadata, JSON.stringify(AGENT_KEY_METADATA)), eq(apikey.name, AGENT_KEY_NAME)),
+        eq(apikey.enabled, true),
+      ),
+    )
     .limit(1);
   return row !== undefined;
 }
@@ -179,7 +204,7 @@ async function storeCode(
  * and a code in a chat log should not open a browser session.
  */
 export async function redeemAgentCode(
-  input: { code: string; email?: string },
+  input: { code: string; email?: string; agent?: string },
   req: Request | null,
   database: Database = getDb(),
 ): Promise<MintedToken & { accountId: string; signInUrl?: string }> {
@@ -223,7 +248,7 @@ export async function redeemAgentCode(
   }
   // After the commit, like Better Auth's `afterEmailVerification`; idempotent, and repeated lazily by any session.
   const account = await ensureAccountForUser(person, database);
-  const minted = await mintToken({ account, name: AGENT_KEY_NAME, scopes: ['read', 'trade'] });
+  const minted = await mintToken({ account, name: agentKeyName(input.agent), scopes: ['read', 'trade'], agent: true });
   const signInUrl = person.mailed ? await browserSignInUrl(person.email) : undefined;
   return { ...minted, accountId: account.id, ...(signInUrl ? { signInUrl } : {}) };
 }

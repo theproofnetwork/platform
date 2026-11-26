@@ -47,6 +47,7 @@ import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
+import { setProblemTags } from '@/server/problems';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
@@ -334,6 +335,30 @@ async function seedChallenges(creators: Account[], verifierId: string) {
     out.set(seed.slug, { challenge, seed });
   }
   return out;
+}
+
+/** Tags for the problems of the challenges above, by challenge slug (`lib/tags.ts`). */
+const TAGS: Record<string, string[]> = {
+  collatz: ['open problem', 'number theory', 'dynamics'],
+  'twin-primes': ['open problem', 'number theory', 'primes', 'hilbert problem', 'landau problem'],
+  'erdos-straus': ['open problem', 'number theory', 'erdős problem'],
+  'sqrt-two-irrational': ['classic', 'number theory'],
+  'sum-of-odds': ['classic', 'warm up'],
+  'lonely-runner-8': ['open problem', 'combinatorics'],
+  'goldbach-small': ['number theory', 'primes', 'landau problem'],
+  'flt-three-counterexample': ['number theory', 'fermat'],
+};
+
+/** Tags every seeded problem, as its creator would through `PUT /problems/{id}/tags`. */
+async function seedTags(all: SeededMarket[]): Promise<number> {
+  const done = new Set<string>();
+  for (const m of all) {
+    const tags = TAGS[m.challengeSlug];
+    if (!tags || done.has(m.problemId)) continue;
+    done.add(m.problemId);
+    await setProblemTags(m.problemId, tags, db);
+  }
+  return done.size;
 }
 
 interface SeededMarket {
@@ -772,6 +797,7 @@ async function main() {
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);
+  const tagged = await seedTags(all);
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
@@ -789,7 +815,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links} comments (${links} linking other problems), ${followCount} follows
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

@@ -417,6 +417,8 @@ export function createAuth(database: Database) {
         customKeyGenerator: ({ prefix }) => `${prefix ?? API_KEY_PREFIX}${randomBytes(32).toString('base64url')}`,
         startingCharactersConfig: { shouldStore: true, charactersLength: 16 },
         requireName: true,
+        // Marks the keys agent sign-ins mint (`server/tokens.ts` `AGENT_KEY_METADATA`).
+        enableMetadata: true,
         // One rate limiter, not two: the per-credential token bucket in
         // `server/ratelimit.ts` limits every authenticated request.
         rateLimit: { enabled: false },
