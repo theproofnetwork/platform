@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { OnboardingCard } from '@/components/OnboardingCard';
-import { formatMicro } from '@/lib/money';
+import { money } from '@/lib/format';
 import { safeReturnTo } from '@/lib/return-to';
 import { startingBalanceMicro } from '@/server/accounts';
 import { viewerFromHeaders } from '@/server/auth';
@@ -29,8 +29,8 @@ export default async function SignUpPage({
     <OnboardingCard title="Sign up with your institutional email">
       <p className="mb-4 text-muted">
         Accounts are for people at a university or research institution: {institutions} of them, by their email domain.
-        We mail you a code to confirm the address. Your account, and its {formatMicro(startingBalanceMicro(), 0)}{' '}
-        starting credits, are made when you confirm.
+        We mail you a code to confirm the address. Your account, and its starting {money(startingBalanceMicro(), 0)} of
+        play money, are made when you confirm.
       </p>
       <SignUp next={next} />
       <p className="mt-6 text-sm text-muted">

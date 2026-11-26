@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { FillJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { EmptyState, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
-import { ago, clock, day, pct, qed, shares } from '@/lib/format';
+import { ago, clock, day, money, pct, shares } from '@/lib/format';
 import { tradePath } from '@/lib/paths';
 
 /**
@@ -34,7 +34,7 @@ export function TapeTable({
             The last {fills.length} {fills.length === 1 ? 'fill' : 'fills'}, newest first.
           </>
         )}{' '}
-        Credits is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
+        $ is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
       </TableCaption>
       <thead>
         <tr>
@@ -42,7 +42,7 @@ export function TapeTable({
           <Th>Side</Th>
           <Th numeric>Shares</Th>
           <Th className="max-sm:hidden">Outcome</Th>
-          <Th numeric>Credits</Th>
+          <Th numeric>$</Th>
           <Th numeric>Price</Th>
         </tr>
       </thead>
@@ -77,7 +77,7 @@ export function TapeTable({
               </Td>
               <Td numeric>{shares(sell ? o.sharesMicro.slice(1) : o.sharesMicro, 2)}</Td>
               <Td className={`max-sm:hidden ${OUTCOME[o.outcome].text}`}>{o.outcome.toUpperCase()}</Td>
-              <Td numeric>{qed(sell ? -BigInt(o.costMicro) : BigInt(o.costMicro))}</Td>
+              <Td numeric>{money(sell ? -BigInt(o.costMicro) : BigInt(o.costMicro))}</Td>
               <Td numeric className="whitespace-nowrap">
                 {/* The price before is left out on phones, for the width. */}
                 <span className="text-muted max-sm:hidden">{pct(o.priceBefore, true)} →</span> {pct(o.priceAfter, true)}

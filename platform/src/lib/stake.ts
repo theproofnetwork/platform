@@ -1,4 +1,4 @@
-import { qed, UNIT } from './format';
+import { money } from './format';
 import { MICRO_PER_UNIT, parseAmount } from './money';
 
 /**
@@ -23,13 +23,13 @@ export function coarseStakeMicro(sharesMicro: bigint): bigint {
   return (sharesMicro / unit) * unit;
 }
 
-/** The smallest stake in the trade box: it shows credits to the cent, so less would read "Stake 0.00 credits". */
+/** The smallest stake in the trade box: it shows money to the cent, so less would read "Stake $0.00". */
 export const MIN_STAKE_MICRO = MICRO_PER_UNIT / 100n;
 
 /** What is wrong with a stake typed into the trade box, in words; `null` when it can be quoted (issue #48). */
 export function stakeProblem(stake: string): string | null {
   const parsed = parseAmount(stake);
   if ('problem' in parsed) return parsed.problem;
-  if (parsed.micro < MIN_STAKE_MICRO) return `The smallest stake is ${qed(MIN_STAKE_MICRO)} ${UNIT}.`;
+  if (parsed.micro < MIN_STAKE_MICRO) return `The smallest stake is ${money(MIN_STAKE_MICRO)}.`;
   return null;
 }

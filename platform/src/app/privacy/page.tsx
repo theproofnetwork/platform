@@ -44,8 +44,8 @@ export default function PrivacyPage() {
             code you make;
           </li>
           <li>
-            your credit balance, your orders and positions, your comments, the proofs you submit and the results of
-            checking them, and whether you want mail when someone mentions you.
+            your balance, your orders and positions, your comments, the proofs you submit and the results of checking
+            them, and whether you want mail when someone mentions you.
           </li>
         </ProseList>
         <p>

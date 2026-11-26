@@ -26,7 +26,7 @@ import {
 } from '@/components/ui';
 import { AGENT_GUIDE_PATH } from '@/lib/agent-prompt';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
-import { payoutReturn, pct, qed, UNIT } from '@/lib/format';
+import { CURRENCY, money, payoutReturn, pct } from '@/lib/format';
 import { prices } from '@/lib/lmsr';
 import { formatMicro, microToUnits, unitsToMicro } from '@/lib/money';
 
@@ -57,7 +57,7 @@ function useNarrow(): boolean {
 type Side = {
   label: OutcomeLabel;
   price: number;
-  /** The shares the stake buys, which is also the payout: each pays 1 credit if its outcome happens. */
+  /** The shares the stake buys, which is also the payout: each pays $1 if its outcome happens. */
   payoutMicro: bigint;
   /** The side's price once the stake is bought. */
   priceAfter: number;
@@ -118,12 +118,13 @@ function steps(example: Example | null, startingBalance: string, signedIn: boole
         <>
           {signedIn ? 'Every account starts with' : 'Sign up with your institutional email and get'}{' '}
           <span className="font-mono whitespace-nowrap text-ink">
-            {startingBalance} {UNIT}
+            {CURRENCY}
+            {startingBalance}
           </span>
           {signedIn ? '. Choose a side and a stake, and you’re trading.' : ', then you’re ready to trade.'}
         </>
       ),
-      fine: <>Credits are play money, with no cash value. Trading needs an email at a research institution.</>,
+      fine: <>The $ is play money, with no cash value. Trading needs an email at a research institution.</>,
     },
     {
       title: 'Cash out',
@@ -131,7 +132,7 @@ function steps(example: Example | null, startingBalance: string, signedIn: boole
       body: (
         <>
           Sell your shares at any time, or wait for the verdict: if a proof submitted by the due date passes the
-          verifier, each YES share pays 1 {UNIT}; otherwise each NO share does.{' '}
+          verifier, each YES share pays $1; otherwise each NO share does.{' '}
           {signedIn
             ? 'Pick a market and place your first trade.'
             : 'Create an account and place your first trade in minutes.'}
@@ -401,14 +402,14 @@ function TradeBoxSketch({ example }: { example: Example }) {
       </div>
       <div className="my-3 flex items-baseline justify-center gap-2 text-xl font-semibold text-muted">
         stake
+        <span className="-mr-2 font-mono text-3xl text-accent">{CURRENCY}</span>
         <span className="border-b-2 border-dashed border-rule-strong font-mono text-3xl text-accent">
           {formatMicro(EXAMPLE_STAKE, 0)}
         </span>
-        <span className="font-mono">{UNIT}</span>
       </div>
       <KeyValue label="Payout if YES">
         <b>
-          {qed(yes.payoutMicro)} {UNIT}
+          {money(yes.payoutMicro)}
           {ret && <span className="ml-1.5 font-normal text-muted">({ret})</span>}
         </b>
       </KeyValue>
@@ -418,9 +419,7 @@ function TradeBoxSketch({ example }: { example: Example }) {
         </span>
       </KeyValue>
       <Button asChild className={OUTCOME.yes.strong}>
-        <span>
-          Stake {qed(EXAMPLE_STAKE)} {UNIT} on YES
-        </span>
+        <span>Stake {money(EXAMPLE_STAKE)} on YES</span>
       </Button>
     </Panel>
   );
@@ -448,9 +447,9 @@ function PositionSketch({ example }: { example: Example }) {
         <TableBody>
           <tr>
             <Td className={OUTCOME.yes.text}>YES</Td>
-            <Td numeric>{qed(EXAMPLE_STAKE)}</Td>
+            <Td numeric>{money(EXAMPLE_STAKE)}</Td>
             <Td numeric className="font-bold text-up">
-              {qed(yes.payoutMicro)}
+              {money(yes.payoutMicro)}
             </Td>
             <Td numeric className={gain < 0n ? 'text-down' : 'text-up'}>
               {gain < 0n ? '−' : '+'}

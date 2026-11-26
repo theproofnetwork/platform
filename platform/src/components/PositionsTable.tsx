@@ -7,7 +7,7 @@ import { useOrder, type OrderResult } from './orders';
 import { OUTCOME } from './outcome';
 import { SellDialog } from './SellDialog';
 import { Badge, Fine, Note, Table, TableBody, TableCaption, Td, Th } from './ui';
-import { pct, qed, signedPctOf, signedQed, UNIT } from '@/lib/format';
+import { money, pct, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath } from '@/lib/paths';
 
 /** The payout as a multiple of the stake, "(7.9×)"; nothing without a cost basis. */
@@ -24,9 +24,9 @@ const pnlClass = (v: bigint | null) => (v === null || v === 0n ? '' : v < 0n ? '
 /**
  * Ported from acceptodds' `PositionsTable`. The viewer's positions, one row
  * per outcome held: what it cost (`Staked`), the average price paid
- * (`Bought @`), the payout if that outcome wins (one credit a share), and how
+ * (`Bought @`), the payout if that outcome wins ($1 a share), and how
  * it stands now: what selling it all would pay against what it cost, in
- * percent or in credits (the header toggles). That is the real sale quote,
+ * percent or in $ (the header toggles). That is the real sale quote,
  * never the mark (AGENTS.md invariant 6), so right after a buy it is honestly
  * a little negative. A position in an open market can be sold in part or in
  * full (`SellDialog`).
@@ -70,10 +70,10 @@ export function PositionsTable({
                 <button
                   type="button"
                   className="cursor-pointer font-semibold hover:text-accent"
-                  title={`Show in ${absolute ? 'percent' : UNIT}`}
+                  title={`Show in ${absolute ? 'percent' : 'dollars'}`}
                   onClick={() => setAbsolute((a) => !a)}
                 >
-                  Value ({absolute ? UNIT : '%'})
+                  Value ({absolute ? '$' : '%'})
                 </button>
                 <sup>b</sup>
               </Th>
@@ -96,7 +96,7 @@ export function PositionsTable({
       </div>
       <Fine>
         <sup>a</sup> Average price paid per share. <sup>b</sup> Profit or loss if sold now, against what it cost. Click
-        the heading to switch between percent and {UNIT}.
+        the heading to switch between percent and $.
         {positions.some((p) => p.saleValueMicro === null) && (
           <>
             {' '}
@@ -155,26 +155,26 @@ function Row({
         )}
       </Td>
       <Td numeric className="pl-6">
-        {qed(basis)}
+        {money(basis)}
       </Td>
       <Td numeric className="pl-6">
         {basis > 0n ? pct(Number(basis) / Number(p.sharesMicro), true) : '—'}
       </Td>
       <Td numeric className="pl-6">
-        {qed(p.sharesMicro)}
+        {money(p.sharesMicro)}
         {payoutMultiple(p) && <span className="ml-1 font-sans text-[11px] text-muted">{payoutMultiple(p)}</span>}
       </Td>
       <Td
         numeric
         className={`pl-6 ${pnlClass(change)}`}
-        title={p.saleValueMicro === null ? NO_SALE_VALUE : `Selling it all now pays ${qed(p.saleValueMicro)} ${UNIT}`}
+        title={p.saleValueMicro === null ? NO_SALE_VALUE : `Selling it all now pays ${money(p.saleValueMicro)}`}
       >
         {change === null ? (
           <>
             —<sup>c</sup>
           </>
         ) : absolute ? (
-          signedQed(change)
+          signedMoney(change)
         ) : (
           signedPctOf(change, basis)
         )}

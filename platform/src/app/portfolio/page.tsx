@@ -6,7 +6,7 @@ import { OUTCOME } from '@/components/outcome';
 import { positionChange, type OutcomeLabel, type PositionJson } from '@/components/market-types';
 import { PositionsTable } from '@/components/PositionsTable';
 import { Button, EmptyState, Fine, SectionHeading, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
-import { day, clock, pct, qed, shares, signedPctOf, signedQed, UNIT } from '@/lib/format';
+import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
 import { accountOrders, accountPositions } from '@/server/views';
@@ -70,7 +70,7 @@ export default async function PortfolioPage({
         <div className="overflow-x-auto">
           <Table>
             <TableCaption>
-              <b>Table 1.</b> Your holdings now, in {UNIT}.
+              <b>Table 1.</b> Your holdings now, in $.
             </TableCaption>
             <thead>
               <tr>
@@ -88,15 +88,15 @@ export default async function PortfolioPage({
             </thead>
             <TableBody>
               <tr>
-                <Td numeric>{qed(cash)}</Td>
+                <Td numeric>{money(cash)}</Td>
                 <Td numeric className="pl-6">
-                  {qed(sellsFor)}
+                  {money(sellsFor)}
                 </Td>
                 <Td numeric className="pl-6 font-semibold">
-                  {qed(cash + sellsFor)}
+                  {money(cash + sellsFor)}
                 </Td>
                 <Td numeric className={`pl-6 ${pnlClass(unrealized)}`}>
-                  {signedQed(unrealized)}
+                  {signedMoney(unrealized)}
                   {openBasis > 0n && (
                     <span className="ml-1 text-[11px] text-muted">({signedPctOf(unrealized, openBasis)})</span>
                   )}
@@ -117,8 +117,8 @@ export default async function PortfolioPage({
       <section className="mt-10">
         <SectionHeading className="mb-1">Open positions</SectionHeading>
         <p className="text-[15px] text-subtle">
-          The outcomes you hold shares in. Each share pays 1 {UNIT} if its outcome wins. You can sell all of a position
-          or part of it while its market is open.
+          The outcomes you hold shares in. Each share pays $1 if its outcome wins. You can sell all of a position or
+          part of it while its market is open.
         </p>
         {positions.length === 0 ? (
           <EmptyState>
@@ -201,7 +201,7 @@ export default async function PortfolioPage({
                           {size > 0n ? pct(Number(paid) / Number(size), true) : '—'}
                         </Td>
                         <Td numeric className={`pl-6 ${sold ? 'text-up' : ''}`}>
-                          {signedQed(-t.costMicro)}
+                          {signedMoney(-t.costMicro)}
                         </Td>
                       </tr>
                     );
@@ -210,7 +210,7 @@ export default async function PortfolioPage({
               </Table>
             </div>
             <Fine>
-              <sup>c</sup> Average price per share of the trade. <sup>d</sup> What it did to your cash, in {UNIT}: a buy
+              <sup>c</sup> Average price per share of the trade. <sup>d</sup> What it did to your cash, in $: a buy
               spends, a sale pays.
             </Fine>
             {(cursor || trades.nextCursor) && (
