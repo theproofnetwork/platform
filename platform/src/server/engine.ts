@@ -251,18 +251,31 @@ async function insertMarket(
 // quote and trade
 // ---------------------------------------------------------------------------
 
+const MAX_TRADE_MICRO = BigInt(Number.MAX_SAFE_INTEGER);
+
 function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: string): Quote {
   if (sharesMicro === 0n) throw new EngineError('invalid_size', 'a trade of zero shares is not a trade');
+  // The LMSR runs on numbers: a size past 2^53 can't be priced exactly (issue #48).
+  if (sharesMicro > MAX_TRADE_MICRO || sharesMicro < -MAX_TRADE_MICRO) {
+    throw new EngineError('invalid_size', `a trade is at most ${MAX_TRADE_MICRO} micro-shares`);
+  }
   const delta = microToFloat(sharesMicro);
   const after = board.q.slice();
   after[index] += delta;
+  // Rounded exactly once, here, on the way to the database.
+  const costMicro = costToMicro(costToTrade(board.q, index, delta, board.b));
+  // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
+  if (costMicro === 0n) {
+    throw new EngineError('invalid_size', 'too small a trade: it would cost 0 credits', {
+      sharesMicro: sharesMicro.toString(),
+    });
+  }
   return {
     marketId,
     outcomeId: board.rows[index].id,
     outcomeLabel: board.rows[index].label,
     sharesMicro,
-    // Rounded exactly once, here, on the way to the database.
-    costMicro: costToMicro(costToTrade(board.q, index, delta, board.b)),
+    costMicro,
     priceBefore: prices(board.q, board.b)[index],
     priceAfter: prices(after, board.b)[index],
   };
@@ -278,12 +291,38 @@ function outcomeIndex(board: Board, outcomeId: string, marketId: string): number
  * Price a hypothetical trade. **Never writes.** Advisory: `trade()` re-prices
  * under the lock and checks the caller's `maxCostMicro`.
  */
-export async function quote(marketId: string, outcomeId: string, sharesMicro: bigint, database: Db = getDb()) {
+export async function quote(
+  marketId: string,
+  outcomeId: string,
+  sharesMicro: bigint,
+  database: Db = getDb(),
+  /** Who asks, when known: a sell they couldn't place is refused as the order would be. */
+  accountId: string | null = null,
+) {
   const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
   if (!market) throw new EngineError('not_found', `no market ${marketId}`);
   requireTradable(market, new Date());
   const board = await readBoard(database, market);
-  return priceTrade(board, outcomeIndex(board, outcomeId, marketId), sharesMicro, marketId);
+  const index = outcomeIndex(board, outcomeId, marketId);
+  const priced = priceTrade(board, index, sharesMicro, marketId);
+  if (accountId && sharesMicro < 0n) {
+    const [held] = await database
+      .select({ sharesMicro: positions.sharesMicro })
+      .from(positions)
+      .where(and(eq(positions.accountId, accountId), eq(positions.outcomeId, outcomeId)));
+    requireHeld(held?.sharesMicro ?? 0n, sharesMicro);
+  }
+  return priced;
+}
+
+/** No naked shorts: an unbacked short takes proceeds now and owes later. */
+function requireHeld(heldMicro: bigint, sharesMicro: bigint): void {
+  if (sharesMicro < 0n && heldMicro + sharesMicro < 0n) {
+    throw new EngineError('insufficient_shares', 'cannot sell more shares than are held', {
+      heldMicro: heldMicro.toString(),
+      sellingMicro: (-sharesMicro).toString(),
+    });
+  }
 }
 
 /** A key names one order: another order with it is a mistake, not a retry. */
@@ -378,15 +417,8 @@ async function runTrade(
       .from(positions)
       .where(and(eq(positions.accountId, accountId), eq(positions.outcomeId, outcomeId)))
       .for('update');
-    const heldMicro = held?.sharesMicro ?? 0n;
-    // No naked shorts: an unbacked short takes proceeds now and owes later, which
-    // is how a balance goes negative and a maker becomes unable to pay.
-    if (sharesMicro < 0n && heldMicro + sharesMicro < 0n) {
-      throw new EngineError('insufficient_shares', 'cannot sell more shares than are held', {
-        heldMicro: heldMicro.toString(),
-        sellingMicro: (-sharesMicro).toString(),
-      });
-    }
+    // No naked shorts: that is how a balance goes negative and a maker becomes unable to pay.
+    requireHeld(held?.sharesMicro ?? 0n, sharesMicro);
 
     await tx
       .update(outcomes)
