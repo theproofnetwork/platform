@@ -104,6 +104,20 @@ impl Cache {
         }
         others.sort();
         let wanted = needed.saturating_sub(there);
+        // Nothing goes when the job can't fit even with all of it gone: it would empty the node's
+        // caches and fail anyway. Counted only when something must go; an image is walked for it.
+        let now = free()?;
+        if now < wanted {
+            let evictable = others.iter().fold(0u64, |sum, (_, path)| {
+                sum.saturating_add(bytes_of(path).unwrap_or_else(|| files::usage(path, u64::MAX)))
+            });
+            ensure!(
+                now.saturating_add(evictable) >= wanted,
+                NoRoom(format!(
+                    "{now} bytes free of {wanted}, and {evictable} could be made free"
+                ))
+            );
+        }
         for (_, path) in others {
             if free()? >= wanted {
                 break;
@@ -112,10 +126,22 @@ impl Cache {
             remove(&path)?;
         }
         let left = free()?;
-        ensure!(left >= wanted, "no room for the job: {left} bytes free of {wanted}");
+        ensure!(left >= wanted, NoRoom(format!("{left} bytes free of {wanted}")));
         Ok(())
     }
 }
+
+/// The node hasn't the disk for a job, whatever it gives up: another node may have.
+#[derive(Debug)]
+pub struct NoRoom(pub String);
+
+impl std::fmt::Display for NoRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "no room for the job: {}", self.0)
+    }
+}
+
+impl std::error::Error for NoRoom {}
 
 fn marker(entry: &Path) -> PathBuf {
     entry.with_extension("bytes")
@@ -194,10 +220,31 @@ mod tests {
         );
         cache.make_room_in(25, &reads, Vec::new(), &free).unwrap();
         assert!(old.exists() && !newer.exists() && newest.exists());
-        // Not enough, whatever goes: the node can't run the job.
+        // Not enough, whatever goes: the node can't run the job, and keeps what it has.
         assert!(cache.make_room_in(1000, &reads, Vec::new(), &free).is_err());
-        assert!(old.exists() && !newest.exists());
+        assert!(old.exists() && newest.exists());
         assert!(super::free(d.path()).unwrap() > 0);
+    }
+
+    #[test]
+    fn evicts_nothing_for_a_job_that_cannot_fit() {
+        let d = tempfile::tempdir().unwrap();
+        let cache = Cache::open(d.path().join("c")).unwrap();
+        let (a, b) = (entry(&cache, "a", 10, 20), entry(&cache, "b", 10, 10));
+        let image = d.path().join("image");
+        fs::create_dir(&image).unwrap();
+        fs::write(image.join("f"), [0u8; 4096]).unwrap();
+        let more = || vec![(SystemTime::UNIX_EPOCH, image.clone())];
+        let free = || Ok(5 + [&a, &b, &image].iter().filter(|p| !p.exists()).count() as u64 * 10);
+        // 5 free, 20 in entries, and the image: still short of a million.
+        let err = cache
+            .make_room_in(1_000_000, &BTreeSet::new(), more(), &free)
+            .unwrap_err();
+        assert!(err.is::<NoRoom>() && err.to_string().contains("no room for the job"));
+        assert!(a.exists() && b.exists() && image.exists());
+        // When it fits with them gone, they go, the least recently used first.
+        cache.make_room_in(25, &BTreeSet::new(), more(), &free).unwrap();
+        assert!(!image.exists() && !a.exists() && b.exists());
     }
 
     #[test]
