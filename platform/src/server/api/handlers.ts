@@ -5,7 +5,15 @@ import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-code
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
 import { setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
-import { getComment, listComments, listMentions, listReplies, postComment } from '../comments';
+import {
+  getComment,
+  listAccountComments,
+  listComments,
+  listMentions,
+  listReplies,
+  postComment,
+  react,
+} from '../comments';
 import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
@@ -37,6 +45,12 @@ async function marketOr404(id: string) {
   const market = await views.findMarket(id);
   if (!market) throw new ApiError(404, 'not_found', `no market ${id}`);
   return market;
+}
+
+async function problemOr404(id: string) {
+  const problem = await views.findProblem(id);
+  if (!problem) throw new ApiError(404, 'not_found', `no problem ${id}`);
+  return problem;
 }
 
 function outcomeId(market: views.MarketView, label: 'yes' | 'no'): string {
@@ -106,27 +120,6 @@ export const listMarkets = route(async (req) => {
   return respond(S.MarketList, page, { principal });
 });
 
-export const getFollow = route(async (req, params) => {
-  const principal = await requireAuth(req, 'read');
-  const market = await marketOr404(ref(params));
-  const following = await views.isFollowing(principal.account.id, market.id);
-  return respond(S.FollowState, { marketId: market.id, following }, { principal });
-});
-
-export const putFollow = route(async (req, params) => {
-  const principal = await requireAuth(req, 'trade');
-  const market = await marketOr404(ref(params));
-  await follow(principal.account.id, market.id);
-  return respond(S.FollowState, { marketId: market.id, following: true }, { principal });
-});
-
-export const deleteFollow = route(async (req, params) => {
-  const principal = await requireAuth(req, 'trade');
-  const market = await marketOr404(ref(params));
-  await unfollow(principal.account.id, market.id);
-  return respond(S.FollowState, { marketId: market.id, following: false }, { principal });
-});
-
 export const getMarket = route(async (req, params) => {
   const principal = await authenticate(req);
   return respond(S.Market, await marketOr404(ref(params)), { principal });
@@ -147,11 +140,13 @@ export const postMarket = route(async (req) => {
     challenge = (await createChallenge(input)).challenge;
   }
   if (!challenge) throw new ApiError(400, 'validation_error', 'no challenge');
+  const problem = body.problem ? await problemOr404(body.problem) : null;
   if (challenge.verifierId !== verifier.id) {
     throw new ApiError(400, 'validation_error', 'the challenge is for another verifier');
   }
   await requireChecked(challenge, verifier, principal.account.id, getDb());
   const created = await engine.createMarket({
+    problemId: problem?.id,
     challengeId: challenge.id,
     dueAt: new Date(body.dueAt),
     creatorId: principal.account.id,
@@ -195,6 +190,36 @@ export const postOrder = route(async (req, params) => {
   return respond(S.Fill, { ...fill, outcome: fill.outcomeLabel }, { status: fill.replayed ? 200 : 201, principal });
 });
 
+// -- problems -------------------------------------------------------------------
+
+/** A problem with every market on it. */
+export const getProblem = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const problem = await problemOr404(ref(params));
+  return respond(S.Problem, await views.presentProblem(problem), { principal });
+});
+
+export const getFollow = route(async (req, params) => {
+  const principal = await requireAuth(req, 'read');
+  const problem = await problemOr404(ref(params));
+  const following = await views.isFollowing(principal.account.id, problem.id);
+  return respond(S.FollowState, { problemId: problem.id, following }, { principal });
+});
+
+export const putFollow = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const problem = await problemOr404(ref(params));
+  await follow(principal.account.id, problem.id);
+  return respond(S.FollowState, { problemId: problem.id, following: true }, { principal });
+});
+
+export const deleteFollow = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const problem = await problemOr404(ref(params));
+  await unfollow(principal.account.id, problem.id);
+  return respond(S.FollowState, { problemId: problem.id, following: false }, { principal });
+});
+
 // -- submissions --------------------------------------------------------------
 
 /** 201 for a new submission, 200 with the live one when the same locator was already submitted. */
@@ -228,12 +253,12 @@ export const getEvidence = route(async (req, params) => {
 
 // -- comments -----------------------------------------------------------------
 
-/** A page of a market's top-level comments, newest first, with a preview of the replies under them. */
+/** A page of a problem's top-level comments, newest first, with a preview of the replies under them. */
 export const getComments = route(async (req, params) => {
   const principal = await authenticate(req);
-  const market = await marketOr404(ref(params));
+  const problem = await problemOr404(ref(params));
   const q = parseQuery(req, S.CommentListQuery);
-  const page = await listComments(market.id, { ...q, viewerAccountId: principal?.account.id ?? null });
+  const page = await listComments(problem.id, { ...q, viewerAccountId: principal?.account.id ?? null });
   return respond(S.CommentList, page, { principal });
 });
 
@@ -248,23 +273,62 @@ export const getCommentReplies = route(async (req, params) => {
 
 /**
  * Post a comment, or a reply. A `trade`-scope action: anyone who can trade
- * may discuss, on a market in any state. Mentions are mailed after the
- * commit, never awaited: a mail failure must not fail the post.
+ * may discuss, on a problem whatever its markets' states. Mentions are mailed
+ * after the commit, never awaited: a mail failure must not fail the post.
  */
-export const postMarketComment = route(async (req, params) => {
+export const postProblemComment = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
-  const market = await marketOr404(ref(params));
+  const problem = await problemOr404(ref(params));
   const body = await parseBody(req, S.CommentRequest);
   const created = await postComment({
-    marketId: market.id,
+    problemId: problem.id,
     accountId: principal.account.id,
     body: body.body,
     parentId: body.parentId ?? null,
   });
-  events.log('comment.posted', { accountId: principal.account.id, marketId: market.id });
+  events.log('comment.posted', { accountId: principal.account.id });
   background('mentions mail', () => mailMentions(created.id));
   const view = await getComment(created.id, principal.account.id);
   return respond(S.Comment, view, { status: 201, principal });
+});
+
+/** React to a comment, replacing your reaction to it; a `trade`-scope action, like commenting. */
+export const putReaction = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const commentId = parseParam(params.id, S.Id, 'id');
+  const body = await parseBody(req, S.ReactionRequest);
+  const reactions = await react({ commentId, accountId: principal.account.id, emoji: body.emoji });
+  return respond(S.Reactions, reactions, { principal });
+});
+
+/** Take back your reaction to a comment. Idempotent. */
+export const deleteReaction = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const commentId = parseParam(params.id, S.Id, 'id');
+  const reactions = await react({ commentId, accountId: principal.account.id, emoji: null });
+  return respond(S.Reactions, reactions, { principal });
+});
+
+// -- accounts -------------------------------------------------------------------
+
+async function profileOr404(handle: string) {
+  const profile = await views.findProfile(handle);
+  if (!profile) throw new ApiError(404, 'not_found', `no account @${handle}`);
+  return profile;
+}
+
+/** Someone's public profile, by handle. */
+export const getProfile = route(async (req, params) => {
+  const principal = await authenticate(req);
+  return respond(S.Profile, await profileOr404(parseParam(params.handle, S.Ref, 'handle')), { principal });
+});
+
+/** The comments someone wrote, newest first. */
+export const getProfileComments = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'));
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.AccountCommentList, await listAccountComments(profile.id, q), { principal });
 });
 
 // -- me -----------------------------------------------------------------------

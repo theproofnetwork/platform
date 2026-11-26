@@ -111,7 +111,7 @@ describe('browsing markets', () => {
     expect(past.status).toBe('open');
   });
 
-  it('follows and unfollows, and lists followed and held markets', async () => {
+  it('follows and unfollows problems, and lists followed and held markets', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const lean = await makeVerifier();
@@ -120,13 +120,13 @@ describe('browsing markets', () => {
     await market(alice.account.id, lean.id, 'Gamma');
 
     expect((await api('GET', '/markets?following=true')).status).toBe(401);
-    expect((await api('PUT', `/markets/${a.id}/follow`)).status).toBe(401);
+    expect((await api('PUT', `/problems/${a.problemId}/follow`)).status).toBe(401);
 
-    const put = await api('PUT', `/markets/${a.slug}/follow`, { token: bob.token });
+    const put = await api('PUT', `/problems/${a.problemId}/follow`, { token: bob.token });
     expect(put.status).toBe(200);
     expect(put.body.following).toBe(true);
-    expect((await api('PUT', `/markets/${a.id}/follow`, { token: bob.token })).status).toBe(200);
-    expect((await api('GET', `/markets/${a.id}/follow`, { token: bob.token })).body.following).toBe(true);
+    expect((await api('PUT', `/problems/${a.problemId}/follow`, { token: bob.token })).status).toBe(200);
+    expect((await api('GET', `/problems/${a.problemId}/follow`, { token: bob.token })).body.following).toBe(true);
 
     const fill = await api('POST', `/markets/${b.id}/orders`, {
       token: bob.token,
@@ -141,11 +141,11 @@ describe('browsing markets', () => {
     ]);
     expect(titles((await api('GET', '/markets?following=true', { token: alice.token })).body)).toEqual([]);
 
-    const del = await api('DELETE', `/markets/${a.id}/follow`, { token: bob.token });
+    const del = await api('DELETE', `/problems/${a.problemId}/follow`, { token: bob.token });
     expect(del.body.following).toBe(false);
     expect(titles((await api('GET', '/markets?following=true', { token: bob.token })).body)).toEqual([]);
   });
-  it('groups due dates of one question: grouped lists its next deadline, open first, and counts one row', async () => {
+  it('groups the markets of one problem: grouped lists its next deadline, open first, and counts one row', async () => {
     const alice = await personWithToken('alice');
     const lean = await makeVerifier();
     const first = await market(alice.account.id, lean.id, 'Collatz conjecture', 365);

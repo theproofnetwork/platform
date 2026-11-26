@@ -1,7 +1,8 @@
 import { and, eq } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { user } from '@/db/auth-schema';
-import { accounts, commentMentions, comments, markets, challenges } from '@/db/schema';
+import { accounts, commentMentions, comments, problems } from '@/db/schema';
+import { problemPath } from '@/lib/links';
 import { renderMentionMail } from '@/lib/mention-mail';
 import * as events from './events';
 import { sendMail } from './mail';
@@ -31,14 +32,12 @@ export async function mailMentions(commentId: string, database: Database = getDb
       body: comments.body,
       handle: accounts.handle,
       displayName: accounts.displayName,
-      marketId: markets.id,
-      marketSlug: markets.slug,
-      title: challenges.title,
+      problemSlug: problems.slug,
+      title: problems.title,
     })
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
-    .innerJoin(markets, eq(markets.id, comments.marketId))
-    .innerJoin(challenges, eq(challenges.id, markets.challengeId))
+    .innerJoin(problems, eq(problems.id, comments.problemId))
     .where(eq(comments.id, commentId));
   if (!c) return 0;
 
@@ -66,11 +65,11 @@ export async function mailMentions(commentId: string, database: Database = getDb
       to: r.handle,
       title: c.title,
       body: c.body,
-      url: `${base}/markets/${encodeURIComponent(c.marketSlug)}`,
+      url: `${base}${problemPath(c.problemSlug)}`,
       settingsUrl: `${base}/account`,
     });
     await sendMail({ to: r.email, ...mail });
-    events.log('comment.mention_mailed', { accountId: r.accountId, marketId: c.marketId });
+    events.log('comment.mention_mailed', { accountId: r.accountId });
     sent += 1;
   }
   return sent;

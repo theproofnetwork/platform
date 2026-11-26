@@ -9,6 +9,12 @@ The backend in detail, with its decisions and how to run it: [docs/ai-notes/back
   A market is a challenge, two outcomes, and a verifier that decides them mechanically.
   Lean proofs are one kind of challenge.
   The core knows nothing about Lean.
+- **Problems group markets; a market is one question about its problem.**
+  A problem (`problems`) is the page people see, discuss (comments) and follow.
+  Each market on it has a kind (`markets.kind`, `lib/market-kinds.ts`) that says how it reads:
+  its shorthand label ("by 31 Jan 2027", so a position reads "NO @ by 31 Jan 2027"), its question, and the problem's question.
+  The only kind is `solved_by` (challenge, verifier, due date); a new kind is an entry there plus how it resolves.
+  Comments live on the problem, so they outlive every market's due date.
 - **A verifier is a manifest and the container images it names.**
   The platform runs each of its steps in a sandbox of its own.
   Lean is the default, and for now the only one.

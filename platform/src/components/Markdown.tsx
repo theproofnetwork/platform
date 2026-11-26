@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
@@ -20,13 +21,18 @@ import { gifUrl, remarkMentions, safeUrl } from '@/lib/markdown';
  * Headings are downsized to body text: a comment is not a document.
  *
  * `mentions` are the handles a comment's `@handle` names (`lib/mentions.ts`);
- * each is set in the accent, and a mention of `you` (the viewer's own handle)
+ * each links to its profile, set in the accent, and a mention of `you` (the viewer's own handle)
  * on a highlight. Any other `@word` is left as written.
  */
 
 const components: Components = {
-  a: ({ href, children }) =>
-    href ? (
+  a: ({ href, children, className }) =>
+    // A mention: a profile on this site, opened in place (`lib/markdown.ts` allows no other relative link).
+    href?.startsWith('/u/') ? (
+      <Link href={href} className={className}>
+        {children}
+      </Link>
+    ) : href ? (
       <a href={href} target="_blank" rel="nofollow noopener noreferrer ugc">
         {children}
       </a>
@@ -70,7 +76,7 @@ const prose = [
   '[&_.katex-display]:my-2 [&_.katex-display]:py-[0.2em] [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden',
 ].join(' ');
 
-const mention = 'font-mono text-[13px] text-accent';
+const mention = 'font-mono text-[13px] text-accent no-underline hover:underline';
 
 export function Markdown({
   children,

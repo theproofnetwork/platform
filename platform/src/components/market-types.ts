@@ -4,11 +4,19 @@
  * `server/api/schemas.ts` are the source; these mirror their wire form.
  */
 
+import type { MarketKind } from '@/lib/market-kinds';
+
 export type OutcomeLabel = 'yes' | 'no';
 
 export interface MarketJson {
   id: string;
   slug: string;
+  kind: MarketKind;
+  problem: { id: string; slug: string; title: string };
+  /** The shorthand among its problem's markets: "by 31 Jan 2027". */
+  label: string;
+  /** The market as a question on its own. */
+  question: string;
   /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
   status: 'open' | 'closed' | 'resolved';
   challenge: { id: string; slug: string; title: string; description: string | null; sourceUrl: string | null };
@@ -23,6 +31,18 @@ export interface MarketJson {
   resolvedOutcome: OutcomeLabel | null;
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
+  createdAt: string;
+}
+
+/** The wire form of `S.Problem`: a problem and every market on it, the soonest due first. */
+export interface ProblemJson {
+  id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  /** What its markets ask together: "Twin primes solved by …?". */
+  question: string;
+  markets: MarketJson[];
   createdAt: string;
 }
 
@@ -48,6 +68,9 @@ export interface FillJson {
 export interface PositionJson {
   marketId: string;
   marketSlug: string;
+  marketLabel: string;
+  problemId: string;
+  problemSlug: string;
   marketStatus: MarketJson['status'];
   outcome: OutcomeLabel;
   sharesMicro: string;
