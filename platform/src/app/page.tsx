@@ -218,7 +218,7 @@ export default async function Home({
 
       {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
 
-      <div className="mt-2 mb-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 font-sans text-[13px] text-muted">
+      <div className="mt-2 mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
         {q && (
           <span>
             {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
@@ -227,6 +227,16 @@ export default async function Home({
               <Link href={href({ q: undefined })}>clear</Link>
             </Button>
           </span>
+        )}
+        {/* The most used tags on the left, the sort and the status on the right. */}
+        {tags.length > 0 && (
+          <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
+            <span className="mr-0.5">Tags:</span>
+            {tags.slice(0, TAGS_SHOWN).map((t) => (
+              <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
+            ))}
+            {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
+          </nav>
         )}
         <span className="flex-1" />
         {/* Part of the search form: changing it searches again, keeping the words and the status. */}
@@ -260,16 +270,6 @@ export default async function Home({
           ))}
         </nav>
       </div>
-
-      {tags.length > 0 && (
-        <nav aria-label="Tags" className="mb-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 font-sans text-xs">
-          <span className="mr-0.5 text-muted">Tags:</span>
-          {tags.slice(0, TAGS_SHOWN).map((t) => (
-            <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
-          ))}
-          {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
-        </nav>
-      )}
 
       {all.total + pinnedCount === 0 && (
         <EmptyState>
