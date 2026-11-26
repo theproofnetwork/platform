@@ -1,3 +1,4 @@
+import { profilePath } from './links';
 import { splitMentions } from './mentions';
 
 /**
@@ -7,10 +8,12 @@ import { splitMentions } from './mentions';
  * react-markdown renders without an href.
  */
 const SAFE_URL = /^(https?:\/\/|mailto:)/i;
+/** The one relative link allowed: a profile (`lib/links.ts`), which mentions link to. */
+const PROFILE_URL = /^\/u\/[A-Za-z0-9._~-]+$/;
 
 export function safeUrl(url: string): string {
   const u = url.trim();
-  return SAFE_URL.test(u) ? u : '';
+  return SAFE_URL.test(u) || PROFILE_URL.test(u) ? u : '';
 }
 
 /**
@@ -43,8 +46,8 @@ interface MdNode {
 const NO_MENTIONS = new Set(['inlineCode', 'code', 'inlineMath', 'math', 'link', 'linkReference']);
 
 /**
- * A remark plugin: each `@handle` naming one of `known` becomes a
- * `<span class="mention" data-mention="handle">`, and
+ * A remark plugin: each `@handle` naming one of `known` becomes a link to
+ * its profile, `<a href="/u/handle" data-mention="handle">`, and
  * `className(name)` styles it. Any other `@word` stays text, so a mention
  * never points at nobody.
  */
@@ -64,8 +67,12 @@ export function remarkMentions(known: ReadonlySet<string>, className: (name: str
             : {
                 type: 'mention',
                 data: {
-                  hName: 'span',
-                  hProperties: { className: className(part.name), dataMention: part.name },
+                  hName: 'a',
+                  hProperties: {
+                    className: className(part.name),
+                    dataMention: part.name,
+                    href: profilePath(part.name),
+                  },
                   hChildren: [{ type: 'text', value: part.text }],
                 },
               },

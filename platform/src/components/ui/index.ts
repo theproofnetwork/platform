@@ -21,9 +21,10 @@ export { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '
 export { Field, Input, Textarea } from './Input';
 export { Note } from './Note';
 export { KeyValue, Panel } from './Panel';
-export { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
+export { HoverPopover, Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
 export { RuledList } from './RuledList';
 export { SearchInput } from './SearchInput';
 export { SegmentedControl } from './SegmentedControl';
+export { Select, type SelectOption } from './Select';
 export { Table, TableBody, TableCaption, Td, Th } from './Table';
 export { BoxHeading, Caption, EmptyState, Fine, SectionHeading } from './Text';

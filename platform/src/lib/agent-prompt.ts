@@ -92,7 +92,7 @@ Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the
 ## 3. Trade
 
 - Before your first trade, tell them what you plan to buy and why, and wait for their go-ahead.
-- After a trade, leave a short comment on the market saying why: ask them for an optional line when they approved the trade, and post your own reasoning when you traded on your own.
+- After a trade, leave a short comment on the market's problem (\`POST /problems/{id}/comments\`, with the market's \`problem.id\`) saying why: ask them for an optional line when they approved the trade, and post your own reasoning when you traded on your own.
 - If you think you can prove one of the theorems, tell them before you submit a proof.
 `;
 }

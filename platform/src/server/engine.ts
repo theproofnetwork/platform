@@ -9,6 +9,7 @@ import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
 import { EngineError } from './errors';
 import * as events from './events';
 import { credit, type Db, type Executor } from './ledger';
+import { problemForChallenge } from './problems';
 
 /**
  * The engine. **The only module that writes market state** (`markets`,
@@ -129,6 +130,8 @@ export function marketCollateralMicro(): bigint {
 }
 
 export interface CreateMarketInput {
+  /** The problem it goes under; by default its challenge's (`problemForChallenge`). */
+  problemId?: string;
   challengeId: string;
   /** If given, it must be the challenge's. */
   verifierId?: string;
@@ -160,12 +163,15 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
     throw new EngineError('invalid_market', 'the challenge is for another verifier');
   }
 
+  const problemId = input.problemId ?? (await problemForChallenge(challenge, input.creatorId, database)).id;
+
   const wanted = input.slug ?? `${challenge.slug}-${input.dueAt.toISOString().slice(0, 10)}`.slice(0, 60);
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const slug = attempt === 0 ? wanted : `${wanted.slice(0, 53)}-${randomBytes(3).toString('hex')}`;
     try {
       const created = await insertMarket(database, {
         ...input,
+        problemId,
         verifierId: challenge.verifierId,
         slug,
         b,
@@ -186,7 +192,13 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
 
 async function insertMarket(
   database: Db,
-  input: CreateMarketInput & { verifierId: string; slug: string; b: number; collateralMicro: bigint },
+  input: CreateMarketInput & {
+    problemId: string;
+    verifierId: string;
+    slug: string;
+    b: number;
+    collateralMicro: bigint;
+  },
 ) {
   return database.transaction(async (tx) => {
     const creator = await lockAccount(tx, input.creatorId);
@@ -202,6 +214,8 @@ async function insertMarket(
       .insert(markets)
       .values({
         slug: input.slug,
+        problemId: input.problemId,
+        kind: 'solved_by',
         challengeId: input.challengeId,
         verifierId: input.verifierId,
         dueAt: input.dueAt,
@@ -223,6 +237,7 @@ async function insertMarket(
 
     return {
       marketId: market.id,
+      problemId: market.problemId,
       slug: market.slug,
       outcomeIds: outcomeRows.sort((x, y) => x.ordinal - y.ordinal).map((r) => r.id),
       b: input.b,

@@ -233,11 +233,39 @@ export const verifiers = pgTable(
   ],
 );
 
+/**
+ * A problem: what people discuss and trade on, and the page they see. It
+ * groups markets, each one question about it (`markets.kind`,
+ * `lib/market-kinds.ts`): today "is it solved by this date?", one market per
+ * due date. Comments and follows belong to the problem, not to a market, so
+ * a discussion outlives every market on it.
+ *
+ * Decides nothing: what a market resolves on is its own (for `solved_by`, a
+ * challenge and its verifier). The title and description are shown only.
+ */
+export const problems = pgTable(
+  'problems',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    slug: text('slug').notNull(),
+    title: text('title').notNull(),
+    /** Markdown with TeX math. Never decides anything. */
+    description: text('description'),
+    createdBy: uuid('created_by').references(() => accounts.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('problems_slug_key').on(t.slug)],
+);
+
 export const marketStatus = pgEnum('market_status', ['open', 'resolved']);
 
 /**
- * A market: "is the challenge proved, as judged by the verifier, by the due
- * date?" Unique per (challenge, verifier, due date) (specs/platform.md).
+ * A market: one question about a problem, of a kind (`lib/market-kinds.ts`).
+ * The only kind so far, `solved_by`: "is the challenge proved, as judged by
+ * the verifier, by the due date?" Unique per (challenge, verifier, due date)
+ * (specs/platform.md). A kind whose markets have no challenge will make
+ * `challenge_id` and `verifier_id` nullable; `due_at`, when trading stops,
+ * every kind has.
  *
  * `open` until it resolves. Trading stops at `due_at`; the market then stays
  * `open` (shown as closed) until every submission made before the due date
@@ -252,6 +280,14 @@ export const markets = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     slug: text('slug').notNull(),
+    /** The problem it is listed and discussed under. */
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id),
+    /** What it asks (`lib/market-kinds.ts`). */
+    kind: text('kind', { enum: ['solved_by'] })
+      .notNull()
+      .default('solved_by'),
     challengeId: uuid('challenge_id')
       .notNull()
       .references(() => challenges.id),
@@ -288,6 +324,8 @@ export const markets = pgTable(
   (t) => [
     uniqueIndex('markets_slug_key').on(t.slug),
     uniqueIndex('markets_challenge_verifier_due_key').on(t.challengeId, t.verifierId, t.dueAt),
+    index('markets_problem_due_idx').on(t.problemId, t.dueAt),
+    check('markets_kind', sql`${t.kind} in ('solved_by')`),
     index('markets_status_due_idx').on(t.status, t.dueAt),
     index('markets_created_idx').on(t.createdAt, t.id),
   ],
@@ -355,7 +393,7 @@ export const orders = pgTable(
 );
 
 /**
- * Markets an account follows, for the home page's "Following" section. A
+ * Problems an account follows, for the home page's "Following" section. A
  * preference, not market state: the engine never reads it.
  */
 export const follows = pgTable(
@@ -364,12 +402,12 @@ export const follows = pgTable(
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id, { onDelete: 'cascade' }),
-    marketId: uuid('market_id')
+    problemId: uuid('problem_id')
       .notNull()
-      .references(() => markets.id, { onDelete: 'cascade' }),
+      .references(() => problems.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.accountId, t.marketId] }), index('follows_market_id_idx').on(t.marketId)],
+  (t) => [primaryKey({ columns: [t.accountId, t.problemId] }), index('follows_problem_id_idx').on(t.problemId)],
 );
 
 /** Holdings. Signed in the column, but the engine never lets one go below zero. */
@@ -500,21 +538,22 @@ export const events = pgTable(
 );
 
 /**
- * Market discussion, ported from acceptodds without its pseudonyms or
- * backings: a comment is text attached to a market by an account, shown
- * under the author's handle (`server/comments.ts`). Not market state: the
- * engine never reads it.
+ * A problem's discussion, ported from acceptodds without its pseudonyms or
+ * backings: a comment is text attached to a problem by an account, shown
+ * under the author's handle and their positions in the problem's markets
+ * (`server/comments.ts`). On the problem, not a market, so it outlives every
+ * market's due date. Not market state: the engine never reads it.
  *
  * **Replies nest.** `parent_id` is null on a top-level comment and names the
- * comment answered, on the same market, at any depth.
+ * comment answered, on the same problem, at any depth.
  */
 export const comments = pgTable(
   'comments',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    marketId: uuid('market_id')
+    problemId: uuid('problem_id')
       .notNull()
-      .references(() => markets.id, { onDelete: 'cascade' }),
+      .references(() => problems.id, { onDelete: 'cascade' }),
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id),
@@ -527,7 +566,7 @@ export const comments = pgTable(
       .default(sql`clock_timestamp()`),
   },
   (t) => [
-    index('comments_market_created_idx').on(t.marketId, t.createdAt),
+    index('comments_problem_created_idx').on(t.problemId, t.createdAt),
     index('comments_parent_created_idx').on(t.parentId, t.createdAt, t.id),
     index('comments_account_id_idx').on(t.accountId),
   ],
@@ -552,6 +591,30 @@ export const commentMentions = pgTable(
   (t) => [
     primaryKey({ columns: [t.commentId, t.accountId] }),
     index('comment_mentions_account_id_idx').on(t.accountId, t.commentId),
+  ],
+);
+
+/**
+ * Emoji reactions to comments, as on WhatsApp: at most one per account and
+ * comment (a new one replaces it), from the set in `lib/reactions.ts`, which
+ * the API checks (no constraint here, so the set can grow without a
+ * migration). Written by `server/comments.ts` only. Not market state.
+ */
+export const commentReactions = pgTable(
+  'comment_reactions',
+  {
+    commentId: uuid('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    emoji: text('emoji').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.accountId] }),
+    index('comment_reactions_account_id_idx').on(t.accountId),
   ],
 );
 
@@ -581,6 +644,7 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
 export type Account = typeof accounts.$inferSelect;
 export type Challenge = typeof challenges.$inferSelect;
 export type Verifier = typeof verifiers.$inferSelect;
+export type Problem = typeof problems.$inferSelect;
 export type Market = typeof markets.$inferSelect;
 export type Outcome = typeof outcomes.$inferSelect;
 export type Submission = typeof submissions.$inferSelect;

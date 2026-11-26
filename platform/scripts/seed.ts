@@ -30,7 +30,8 @@ import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { createAccount } from '@/server/accounts';
 import { createChallenge, createVerifier } from '@/server/challenges';
-import { postComment } from '@/server/comments';
+import { postComment, react } from '@/server/comments';
+import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
@@ -196,8 +197,8 @@ async function reset() {
   await db.execute(sql`
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
-      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, submissions,
-      ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
+      events, rate_limit_buckets, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
+      ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
   `);
@@ -269,6 +270,7 @@ async function seedChallenges(creators: Account[], verifierId: string) {
 
 interface SeededMarket {
   id: string;
+  problemId: string;
   slug: string;
   challengeSlug: string;
   yesLean: number;
@@ -296,7 +298,7 @@ async function seedMarkets(
   // `closedDaysAgo`: traded while open, then moved past its due date. By default it is left closed, waiting for a
   // verdict; with 'no', every proof made in time was rejected, so it resolves NO.
   const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number, ending?: 'no']> = [
-    // Several due dates on one challenge and verifier: the market page lists them side by side.
+    // Several due dates on one challenge: markets of one problem, picked in its page's trade box.
     ['collatz', 365],
     ['collatz', 5 * 365],
     ['collatz', 3 * 365],
@@ -345,6 +347,7 @@ async function seedMarkets(
     const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, created.marketId));
     out.push({
       id: created.marketId,
+      problemId: created.problemId,
       slug: created.slug,
       challengeSlug: slug,
       yesLean: closedDaysAgo === undefined ? Math.max(0.05, seed.yesLean - 0.2 * later(slug, days)) : seed.yesLean,
@@ -388,9 +391,9 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
 
 /**
  * The dev trader holds shares in two open markets and a closed one, and
- * follows two open markets and a closed one, so the home page shows its "My
- * positions" and "Following" sections under either filter; a few other
- * traders follow markets too.
+ * follows the problems of two open markets and a closed one, so the home page
+ * shows its "My positions" and "Following" sections under either filter; a
+ * few other traders follow problems too.
  */
 async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[]) {
   const live = open.filter((m) => m.closedDaysAgo === undefined);
@@ -400,10 +403,10 @@ async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[
     await trade(dev.id, market.id, market.yesId, unitsToMicro(10), unitsToMicro(1000), null, db, 'web');
   }
   const followed = [...live.slice(2, 4), ...closing.slice(1, 2)];
-  for (const market of followed) await follow(dev.id, market.id, db);
+  for (const market of followed) await follow(dev.id, market.problemId, db);
   let count = followed.length;
   for (const trader of traders.slice(0, 4)) {
-    await follow(trader.id, pick(open).id, db);
+    await follow(trader.id, pick(open).problemId, db);
     count++;
   }
   return count;
@@ -444,18 +447,24 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
   return plan.length;
 }
 
+/** A discussion on every problem, longer where it has more markets. */
 async function seedComments(all: SeededMarket[], traders: Account[]) {
   let count = 0;
-  for (const market of all) {
-    const n = market.due ? 2 : between(2, 6);
+  for (const problemId of new Set(all.map((m) => m.problemId))) {
+    const markets = all.filter((m) => m.problemId === problemId);
+    const n = markets.every((m) => m.due) ? 2 : between(2, 4) + markets.length;
     for (let i = 0; i < n; i++) {
-      const top = await postComment({ marketId: market.id, accountId: pick(traders).id, body: pick(COMMENTS) }, db);
+      const top = await postComment({ problemId, accountId: pick(traders).id, body: pick(COMMENTS) }, db);
       count++;
+      // A few traders react, as on WhatsApp: one emoji each, the common ones more often.
+      for (const trader of traders) {
+        if (random() < 0.25) {
+          const emoji = REACTIONS[Math.min(REACTIONS.length - 1, Math.floor(random() * random() * REACTIONS.length))];
+          await react({ commentId: top.id, accountId: trader.id, emoji }, db);
+        }
+      }
       if (random() < 0.5) {
-        await postComment(
-          { marketId: market.id, accountId: pick(traders).id, body: pick(REPLIES), parentId: top.id },
-          db,
-        );
+        await postComment({ problemId, accountId: pick(traders).id, body: pick(REPLIES), parentId: top.id }, db);
         count++;
       }
     }
