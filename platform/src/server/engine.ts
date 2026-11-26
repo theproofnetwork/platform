@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { isUniqueViolation } from '@/db/errors';
+import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import * as schema from '@/db/schema';
 import { accounts, challenges, markets, orders, outcomes, positions } from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
@@ -182,7 +182,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
       return created;
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
-      if ((err as { cause?: { constraint?: string } }).cause?.constraint === 'markets_challenge_verifier_due_key') {
+      if (pgConstraint(err) === 'markets_challenge_verifier_due_key') {
         throw new EngineError('market_exists', 'a market on this challenge, verifier and due date already exists');
       }
       if (input.slug) throw new EngineError('slug_taken', `the slug "${input.slug}" is taken`);
