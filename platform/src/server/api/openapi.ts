@@ -172,13 +172,13 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Open a market',
       description:
-        'On an existing problem, or on a new one given inline. You pay `subsidyMicro`, which is the bounty and sets `b`. The market is `pending` until the problem is valid.',
+        'A `solved_by` market: on an existing challenge, or on a new one given inline, with a due date. You pay the fixed collateral, which sets `b`. It is listed under `problem`, by default the problem of the challenge’s other markets.',
       scope: 'trade',
       request: body(S.CreateMarketRequest),
       ok: { status: 201, schema: S.Market, description: 'The market.' },
       errors: {
-        404: 'not_found: no such problem.',
-        409: 'insufficient_balance, problem_not_valid or slug_taken.',
+        404: 'not_found: no such challenge, verifier or problem.',
+        409: 'insufficient_balance, market_exists or slug_taken.',
       },
     }),
   );
@@ -193,12 +193,25 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: { 404: 'not_found' },
     }),
   );
+  // -- problems ---------------------------------------------------------------
   r.registerPath(
     op({
       method: 'get',
-      path: '/markets/{id}/follow',
-      tags: ['markets'],
-      summary: 'Whether you follow a market',
+      path: '/problems/{id}',
+      tags: ['problems'],
+      summary: 'A problem and its markets',
+      description: 'By id or slug. Every market on it, in any status, the soonest due first.',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Problem, description: 'The problem.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/problems/{id}/follow',
+      tags: ['problems'],
+      summary: 'Whether you follow a problem',
       scope: 'read',
       request: { params: idParam },
       ok: { status: 200, schema: S.FollowState, description: 'Whether you follow it.' },
@@ -208,10 +221,11 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'put',
-      path: '/markets/{id}/follow',
-      tags: ['markets'],
-      summary: 'Follow a market',
-      description: 'Lists it under "Following" on the home page and in `GET /markets?following=true`. Idempotent.',
+      path: '/problems/{id}/follow',
+      tags: ['problems'],
+      summary: 'Follow a problem',
+      description:
+        'Lists its markets under "Following" on the home page and in `GET /markets?following=true`. Idempotent.',
       scope: 'trade',
       request: { params: idParam },
       ok: { status: 200, schema: S.FollowState, description: 'Now followed.' },
@@ -221,9 +235,9 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'delete',
-      path: '/markets/{id}/follow',
-      tags: ['markets'],
-      summary: 'Unfollow a market',
+      path: '/problems/{id}/follow',
+      tags: ['problems'],
+      summary: 'Unfollow a problem',
       description: 'Idempotent.',
       scope: 'trade',
       request: { params: idParam },
@@ -323,9 +337,9 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
-      path: '/markets/{id}/comments',
+      path: '/problems/{id}/comments',
       tags: ['comments'],
-      summary: 'A market’s discussion',
+      summary: 'A problem’s discussion',
       description:
         'Top-level comments, newest first, keyset-paginated, with a preview of the replies under them. Fetch the rest of any comment’s replies from `/comments/{id}/replies`.',
       request: { params: idParam, query: S.CommentListQuery },
@@ -336,15 +350,15 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'post',
-      path: '/markets/{id}/comments',
+      path: '/problems/{id}/comments',
       tags: ['comments'],
       summary: 'Comment, or reply',
       description:
-        'Shown under your handle with your current stake in the market. `@handle` mentions an account: it shows in their `GET /me/mentions` and, unless they opted out, emails them.',
+        'Shown under your handle with your current stake in each of the problem’s markets. `@handle` mentions an account: it shows in their `GET /me/mentions` and, unless they opted out, emails them.',
       scope: 'trade',
       request: { params: idParam, ...body(S.CommentRequest) },
       ok: { status: 201, schema: S.Comment, description: 'The comment.' },
-      errors: { 404: 'not_found: no such market, or `parentId` is not a comment on it.' },
+      errors: { 404: 'not_found: no such problem, or `parentId` is not a comment on it.' },
     }),
   );
   r.registerPath(
@@ -357,6 +371,59 @@ export function buildRegistry(): OpenAPIRegistry {
         'Direct replies, oldest first, after `after`, each with a preview of the replies under it. More remain while the comment’s `replyCount` exceeds what you have.',
       request: { params: z.object({ id: S.Id }), query: S.CommentRepliesQuery },
       ok: { status: 200, schema: S.CommentReplies, description: 'A page of replies.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/comments/{id}/reaction',
+      tags: ['comments'],
+      summary: 'React to a comment',
+      description: 'With one emoji of a fixed set. One reaction per account: this replaces yours. Idempotent.',
+      scope: 'trade',
+      request: { params: z.object({ id: S.Id }), ...body(S.ReactionRequest) },
+      ok: { status: 200, schema: S.Reactions, description: 'The comment’s reactions now.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'delete',
+      path: '/comments/{id}/reaction',
+      tags: ['comments'],
+      summary: 'Take back your reaction',
+      description: 'Idempotent.',
+      scope: 'trade',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: S.Reactions, description: 'The comment’s reactions now.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
+  // -- accounts -------------------------------------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/accounts/{handle}',
+      tags: ['accounts'],
+      summary: 'A trader’s profile',
+      description: 'A person’s or an agent’s public profile, by handle. Never their balance or holdings.',
+      request: { params: z.object({ handle: z.string() }) },
+      ok: { status: 200, schema: S.Profile, description: 'The profile.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/accounts/{handle}/comments',
+      tags: ['accounts'],
+      summary: 'A trader’s comments',
+      description: 'Newest first, keyset-paginated, each with the problem it is on.',
+      request: { params: z.object({ handle: z.string() }), query: S.PageQuery },
+      ok: { status: 200, schema: S.AccountCommentList, description: 'A page of comments.' },
       errors: { 404: 'not_found' },
     }),
   );
@@ -615,7 +682,10 @@ export function openApiDocument() {
     },
     servers: [{ url: '/api/v1' }],
     tags: [
-      { name: 'markets', description: 'Markets on problems, and funding them.' },
+      { name: 'problems', description: 'Problems: what markets are grouped, discussed and followed under.' },
+      { name: 'markets', description: 'Markets, each one question about a problem, and opening them.' },
+      { name: 'comments', description: 'A problem’s discussion.' },
+      { name: 'accounts', description: 'Traders’ public profiles.' },
       { name: 'trading', description: 'Quotes and orders.' },
       { name: 'submissions', description: 'Proofs, checked by the market’s verifier.' },
       { name: 'me', description: 'The authenticated account.' },

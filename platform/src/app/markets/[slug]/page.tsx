@@ -1,97 +1,15 @@
-import type { Metadata } from 'next';
-import { headers } from 'next/headers';
-import { notFound } from 'next/navigation';
-import type { FillJson, MarketJson, PositionJson } from '@/components/market-types';
-import { toWire } from '@/server/api/http';
-import { COMMENT_PAGE } from '@/lib/comment-limits';
-import { viewerFromHeaders } from '@/server/auth';
-import { challengeStatement } from '@/server/challenge-source';
-import { listComments } from '@/server/comments';
-import { day } from '@/lib/format';
-import {
-  accountPositions,
-  findChallenge,
-  findVerifier,
-  findMarket,
-  isFollowing,
-  listMarkets,
-  marketOrders,
-} from '@/server/views';
-import type { CommentListJson } from './Comments';
-import { MarketLive, type Initial } from './MarketLive';
+import { notFound, redirect } from 'next/navigation';
+import { problemPath } from '@/lib/links';
+import { findMarket } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
-/** At most this many due dates of one question are listed; the newest markets win. */
-const DUE_DATES_SHOWN = 50;
-
-type Params = { params: Promise<{ slug: string }> };
-
-export async function generateMetadata({ params }: Params): Promise<Metadata> {
-  const market = await findMarket(decodeURIComponent((await params).slug));
-  return market ? { title: `${market.challenge.title} solved by ${day(market.dueAt)}? · proofexchange` } : {};
-}
-
 /**
- * A market's page. The first render reads what the public API would return
- * (in its wire form); from then on `MarketLive` polls `/api/v1` itself.
+ * A market has no page of its own: it is shown on its problem's page, picked
+ * in the trade box. Old links to `/markets/<slug>` land there.
  */
-export default async function MarketPage({ params }: Params) {
+export default async function MarketPage({ params }: { params: Promise<{ slug: string }> }) {
   const market = await findMarket(decodeURIComponent((await params).slug));
   if (!market) notFound();
-
-  const fills = await allOrders(market.id);
-
-  const account = (await viewerFromHeaders(await headers()))?.account ?? null;
-  const positions = account ? (await accountPositions(account.id)).filter((p) => p.marketId === market.id) : [];
-  const following = account ? await isFollowing(account.id, market.id) : false;
-  const comments = await listComments(market.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
-  const challenge = await findChallenge(market.challenge.id);
-  const verifier = await findVerifier(market.verifier.id);
-  const statement = challenge && verifier ? await challengeStatement(challenge, verifier) : null;
-  // The same question with other due dates: one challenge and verifier, any status.
-  const { items: siblings } = await listMarkets({
-    challenge: market.challenge.id,
-    verifier: market.verifier.id,
-    status: 'all',
-    limit: DUE_DATES_SHOWN,
-  });
-  // Their trades, for one chart with a line per due date.
-  const siblingFills: Record<string, FillJson[]> = {};
-  if (siblings.length > 1)
-    for (const s of siblings) if (s.id !== market.id) siblingFills[s.id] = toWire(await allOrders(s.id)) as FillJson[];
-
-  const initial: Initial = {
-    market: toWire(market) as MarketJson,
-    fills: toWire(fills) as FillJson[],
-    siblings: toWire(siblings) as MarketJson[],
-    siblingFills,
-    comments: toWire(comments) as CommentListJson,
-    statement,
-    viewer: {
-      signedIn: account !== null,
-      handle: account?.handle ?? null,
-      balanceMicro: account ? account.balanceMicro.toString() : null,
-      following,
-      positions: toWire(positions) as PositionJson[],
-    },
-  };
-
-  return (
-    <main>
-      <MarketLive initial={initial} />
-    </main>
-  );
-}
-
-/** Every fill of a market, oldest first. */
-async function allOrders(marketId: string): Promise<unknown[]> {
-  const out: unknown[] = [];
-  let after: string | undefined;
-  do {
-    const page = await marketOrders(marketId, { after, limit: 500 });
-    out.push(...page.items);
-    after = page.nextCursor ?? undefined;
-  } while (after);
-  return out;
+  redirect(problemPath(market.problem.slug, market.slug));
 }

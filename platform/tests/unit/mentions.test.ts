@@ -47,6 +47,10 @@ describe('comment markdown', () => {
     expect(safeUrl('javascript:alert(1)')).toBe('');
     expect(safeUrl('/markets/x')).toBe('');
     expect(safeUrl('//evil.example')).toBe('');
+    // A mention's profile link is the one relative link let through.
+    expect(safeUrl('/u/ada')).toBe('/u/ada');
+    expect(safeUrl('/u/ada/../../x')).toBe('');
+    expect(safeUrl('/u/a"b')).toBe('');
   });
 
   it('embeds only https GIFs from the allowed hosts', () => {

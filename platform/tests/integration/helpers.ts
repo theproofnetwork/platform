@@ -14,8 +14,8 @@ export async function resetDatabase(): Promise<void> {
   await db.execute(sql`
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.runs, verify.usage_entries, verify.wallets, verify.cloud_spend, verify.nodes, verify.run_fetches, verify.fetches, verify.fetch_usage, verify.archives, verify.images, verify.stale_objects,
-      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, submissions,
-      ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
+      events, rate_limit_buckets, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
+      ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       agent_codes, agent_links, apikey, session, account, verification, "user"
     restart identity cascade
   `);
