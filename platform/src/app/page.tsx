@@ -522,21 +522,18 @@ function MarketRow({ m, siblings, held }: { m: MarketView; siblings: number; hel
           <span className="sm:hidden"> · {statusText(m)}</span>
         </div>
         {held && held.length > 0 && (
-          // One line per holding, under "You hold", the next deadline first.
-          <div className="flex gap-1 font-sans text-xs">
-            <span className="shrink-0">You hold</span>
-            <ul>
-              {held.map((h) => (
-                <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
-                  <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
-                  <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
-                  <Link href={problemPath(m.problem.slug, h.marketSlug)} className="text-muted hover:underline">
-                    @ {h.market}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
+          // One line per holding, the next deadline first.
+          <ul aria-label="Your positions" className="my-1.5 space-y-1 pl-3 font-sans text-xs">
+            {held.map((h) => (
+              <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
+                <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
+                <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
+                <Link href={problemPath(m.problem.slug, h.marketSlug)} className="text-muted hover:underline">
+                  @ {h.market}
+                </Link>
+              </li>
+            ))}
+          </ul>
         )}
         {m.problem.tags.length > 0 && (
           <div className="mt-1 flex flex-wrap gap-1 font-sans text-xs">
