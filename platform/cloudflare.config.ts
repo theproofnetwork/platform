@@ -25,6 +25,10 @@ export default defineConfig({
       // Repositories are copied by fetch nodes.
       SNAPSHOT_STORE: bindings.text('queue'),
       BETTER_AUTH_SECRET: bindings.secret(),
+      // Page analytics and browser errors: website "qedmarket" in the Umami team "proofexchange"
+      // (ben-docker-1, `~/ops`). Counts only on BETTER_AUTH_URL's host (`app/layout.tsx`).
+      UMAMI_URL: bindings.text('https://analytics.qedmarket.com'),
+      UMAMI_WEBSITE_ID: bindings.text('f9334686-7b80-4881-ad60-a74ec7474d53'),
       // The shared password in front of the site (server/site-gate.ts). Unset: public.
       SITE_PASSWORD: bindings.secret(),
       // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.

@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { analyticsUrl } from '@/lib/analytics';
+import { reportError } from '@/lib/report-error';
 
 const BEFORE_SEND = 'proofexchangeBeforeSend';
 
@@ -17,8 +18,22 @@ type Payload = { url?: string; referrer?: string; [key: string]: unknown };
  * has to exist before the tracker's first page view or that one goes out raw,
  * so it is installed here, and only then is the script added: never as a
  * plain <script> tag in the layout, which could run first.
+ *
+ * Uncaught errors and unhandled promise rejections in the browser go to the
+ * same website as `error` events (`lib/report-error.ts`).
  */
 export function Analytics({ src, websiteId, domain }: { src: string; websiteId: string; domain: string }) {
+  useEffect(() => {
+    const onError = (e: ErrorEvent) => reportError(e.error ?? e.message, 'error');
+    const onRejection = (e: PromiseRejectionEvent) => reportError(e.reason, 'rejection');
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, []);
+
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
     w[BEFORE_SEND] = (_type: string, payload: Payload) => {

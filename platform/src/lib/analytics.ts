@@ -34,3 +34,27 @@ export function analyticsUrl(url: string, origin: string): string {
   parsed.search = kept.toString();
   return parsed.toString();
 }
+
+/** Longest error message sent; Umami keeps event strings up to 500 characters. */
+export const ERROR_MESSAGE_MAX = 300;
+
+const URL_IN_TEXT = /\bhttps?:\/\/[^\s'"<>()]+/g;
+const EMAIL_IN_TEXT = /[^\s@'"<>()]+@[^\s@'"<>()]+\.[^\s@'"<>()]+/g;
+const LONG_TOKEN = /\b[A-Za-z0-9_-]{32,}\b/g;
+
+/**
+ * An error message as analytics may record it: URLs in it go through
+ * `analyticsUrl`, email addresses and long token-like strings are masked, and
+ * the result is cut to `ERROR_MESSAGE_MAX` characters. A message is whatever
+ * the code that threw put in it, so it is treated like a URL: possibly
+ * carrying something that is not ours to hand on.
+ */
+export function analyticsErrorMessage(message: string, origin: string): string {
+  const cleaned = message
+    .replace(URL_IN_TEXT, (url) => analyticsUrl(url, origin) || '[url]')
+    .replace(EMAIL_IN_TEXT, '[email]')
+    .replace(LONG_TOKEN, '[token]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > ERROR_MESSAGE_MAX ? `${cleaned.slice(0, ERROR_MESSAGE_MAX - 1)}…` : cleaned;
+}

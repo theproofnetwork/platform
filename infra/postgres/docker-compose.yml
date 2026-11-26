@@ -23,7 +23,9 @@ x-postgres: &postgres
   entrypoint: ['/bin/sh', '/start.sh']
   shm_size: 256mb
   healthcheck:
-    test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'postgres']
+    # As the OS user postgres: pg_hba lets `postgres` in over the socket by peer only, and as
+    # root every check logged `FATAL: Peer authentication failed` (2,900 lines a day each).
+    test: ['CMD', 'gosu', 'postgres', 'pg_isready', '-U', 'postgres', '-d', 'postgres']
     interval: 30s
     timeout: 5s
     retries: 10
