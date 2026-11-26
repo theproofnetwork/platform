@@ -1,0 +1,181 @@
+'use client';
+
+import Link from 'next/link';
+import { useState } from 'react';
+import { positionChange, type PositionJson } from './market-types';
+import { useOrder, type OrderResult } from './orders';
+import { OUTCOME } from './outcome';
+import { SellDialog } from './SellDialog';
+import { Badge, Fine, Note, Table, TableBody, TableCaption, Td, Th } from './ui';
+import { pct, qed, signedPctOf, signedQed, UNIT } from '@/lib/format';
+import { marketPath } from '@/lib/paths';
+
+/** The payout as a multiple of the stake, "(7.9×)"; nothing without a cost basis. */
+function payoutMultiple(p: PositionJson): string | null {
+  const basis = Number(p.costBasisMicro);
+  return basis > 0 ? `(${(Number(p.sharesMicro) / basis).toFixed(1)}×)` : null;
+}
+
+const pnlClass = (v: bigint | null) => (v === null || v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
+
+/**
+ * Ported from acceptodds' `PositionsTable`. The viewer's positions, one row
+ * per outcome held: what it cost (`Staked`), the average price paid
+ * (`Bought @`), the payout if that outcome wins (one credit a share), and how
+ * it stands now: what selling it all would pay against what it cost, in
+ * percent or in credits (the header toggles). That is the real sale quote,
+ * never the mark (AGENTS.md invariant 6), so right after a buy it is honestly
+ * a little negative. A position in an open market can be sold in part or in
+ * full (`SellDialog`).
+ *
+ * On a problem's page it lists that problem's positions; on `/portfolio`,
+ * every one, with `showProblem` naming the problem each is in.
+ */
+export function PositionsTable({
+  positions,
+  caption,
+  showProblem = false,
+  onFilled = () => {},
+}: {
+  positions: PositionJson[];
+  /** "<b>Table N.</b> …": the number depends on the page. */
+  caption?: React.ReactNode;
+  showProblem?: boolean;
+  /** After a sell fills; `useOrder` already refreshes the server-rendered page. */
+  onFilled?: () => void;
+}) {
+  const [absolute, setAbsolute] = useState(false);
+  const [note, setNote] = useState<OrderResult | null>(null);
+  return (
+    <>
+      <div className="overflow-x-auto">
+        <Table>
+          {caption && <TableCaption>{caption}</TableCaption>}
+          <thead>
+            <tr>
+              <Th>Position</Th>
+              <Th numeric className="pl-6">
+                Staked
+              </Th>
+              <Th numeric className="pl-6">
+                Bought @<sup>a</sup>
+              </Th>
+              <Th numeric className="pl-6">
+                Payout
+              </Th>
+              <Th numeric className="pl-6">
+                <button
+                  type="button"
+                  className="cursor-pointer font-semibold hover:text-accent"
+                  title={`Show in ${absolute ? 'percent' : UNIT}`}
+                  onClick={() => setAbsolute((a) => !a)}
+                >
+                  Value ({absolute ? UNIT : '%'})
+                </button>
+                <sup>b</sup>
+              </Th>
+              <Th />
+            </tr>
+          </thead>
+          <TableBody>
+            {positions.map((p) => (
+              <Row
+                key={`${p.marketId}:${p.outcome}`}
+                p={p}
+                showProblem={showProblem}
+                absolute={absolute}
+                onFilled={onFilled}
+                onResult={setNote}
+              />
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <Fine>
+        <sup>a</sup> Average price paid per share. <sup>b</sup> Profit or loss if sold now, against what it cost. Click
+        the heading to switch between percent and {UNIT}.
+      </Fine>
+      {note && <Note ok={note.ok}>{note.text}</Note>}
+    </>
+  );
+}
+
+/** One position. Its own `useOrder`, since on `/portfolio` each row may be a different market. */
+function Row({
+  p,
+  showProblem,
+  absolute,
+  onFilled,
+  onResult,
+}: {
+  p: PositionJson;
+  showProblem: boolean;
+  absolute: boolean;
+  onFilled: () => void;
+  onResult: (r: OrderResult) => void;
+}) {
+  const { send, busy } = useOrder(p.marketId, onFilled);
+  const basis = BigInt(p.costBasisMicro);
+  const change = positionChange(p);
+  const outcome = (
+    <>
+      <span className={OUTCOME[p.outcome].text}>{p.outcome.toUpperCase()}</span>{' '}
+      <span className="text-muted">@ {p.marketLabel}</span>
+    </>
+  );
+  return (
+    <tr>
+      {/* With the problem shown, its title has a line of its own, cut to the width the numbers leave. */}
+      <Td className={showProblem ? 'w-full max-w-0' : undefined}>
+        {showProblem ? (
+          <>
+            <Link
+              href={marketPath(p.problemSlug, p.marketSlug)}
+              className="block truncate font-serif text-[15px] text-ink hover:underline"
+              title={p.problemTitle}
+            >
+              {p.problemTitle}
+            </Link>
+            <span className="block">
+              {outcome}
+              {p.marketStatus !== 'open' && <Badge className="ml-2">{p.marketStatus}</Badge>}
+            </span>
+          </>
+        ) : (
+          outcome
+        )}
+      </Td>
+      <Td numeric className="pl-6">
+        {qed(basis)}
+      </Td>
+      <Td numeric className="pl-6">
+        {basis > 0n ? pct(Number(basis) / Number(p.sharesMicro), true) : '—'}
+      </Td>
+      <Td numeric className="pl-6">
+        {qed(p.sharesMicro)}
+        {payoutMultiple(p) && <span className="ml-1 font-sans text-[11px] text-muted">{payoutMultiple(p)}</span>}
+      </Td>
+      <Td
+        numeric
+        className={`pl-6 ${pnlClass(change)}`}
+        title={p.saleValueMicro === null ? undefined : `Selling it all now pays ${qed(p.saleValueMicro)} ${UNIT}`}
+      >
+        {change === null ? '—' : absolute ? signedQed(change) : signedPctOf(change, basis)}
+      </Td>
+      <Td numeric className="pl-4 font-sans">
+        {p.marketStatus === 'open' && (
+          <SellDialog
+            position={p}
+            busy={busy}
+            onSell={async (sharesMicro, maxCostMicro) => {
+              const r = await send(p.outcome, sharesMicro, maxCostMicro);
+              // A refusal shows in the dialog, which stays open.
+              if (r.ok) onResult(r);
+              return r;
+            }}
+          />
+        )}
+      </Td>
+    </tr>
+  );
+}

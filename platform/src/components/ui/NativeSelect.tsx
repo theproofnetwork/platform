@@ -59,23 +59,52 @@ export function NativeSelect({
 }: React.ComponentProps<'select'> & { submitOnChange?: boolean }) {
   const [tracker] = useState(() => choiceTracker());
   return (
-    <select
-      className={cn(
-        'border border-rule-strong bg-white py-[3px] pr-1 pl-1.5 font-sans text-[13px] text-ink focus:border-ink focus:outline-none disabled:opacity-50',
-        className,
-      )}
-      onKeyDown={(e) => {
-        onKeyDown?.(e);
-        if (tracker.keydown(e.key) && submitOnChange) {
-          e.preventDefault();
-          e.currentTarget.form?.requestSubmit();
-        }
-      }}
-      onChange={(e) => {
-        onChange?.(e);
-        if (tracker.change() && submitOnChange) e.currentTarget.form?.requestSubmit();
-      }}
-      {...props}
-    />
+    // The chevron is ours: `appearance-none` drops the browser's own arrow, which differs on every platform.
+    <span className="relative inline-flex items-center">
+      <select
+        className={cn(
+          'cursor-pointer appearance-none border border-rule bg-white py-1 pr-6 pl-2 font-sans text-[13px] leading-[normal] text-ink',
+          'hover:border-rule-strong focus:border-ink focus:outline-none disabled:cursor-default disabled:opacity-50',
+          className,
+        )}
+        onKeyDown={(e) => {
+          onKeyDown?.(e);
+          if (tracker.keydown(e.key) && submitOnChange) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
+        onChange={(e) => {
+          onChange?.(e);
+          if (tracker.change() && submitOnChange) e.currentTarget.form?.requestSubmit();
+        }}
+        {...props}
+      />
+      <svg
+        aria-hidden
+        viewBox="0 0 10 6"
+        className="pointer-events-none absolute right-2 h-1.5 w-2.5 fill-none stroke-muted stroke-[1.5]"
+      >
+        <path d="M1 1l4 4 4-4" />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * A sort menu: "Sort" and a `NativeSelect` of orders, in the muted small type
+ * of a list's toolbar. The home page's market list and a problem's discussion
+ * both use it. Takes the select's props, with the `<option>`s as children.
+ */
+export function SortSelect({
+  label = 'Sort',
+  className,
+  ...props
+}: React.ComponentProps<typeof NativeSelect> & { label?: React.ReactNode }) {
+  return (
+    <label className={cn('inline-flex items-center gap-1.5 font-sans text-[13px] text-muted', className)}>
+      {label}
+      <NativeSelect {...props} />
+    </label>
   );
 }

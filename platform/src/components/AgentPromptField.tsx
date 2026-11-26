@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { track } from '@/lib/track';
 import { Button, cn } from './ui';
 
 /**
@@ -38,6 +39,7 @@ export function AgentPromptField({
       ok = false;
     }
     // Restart on a repeat click instead of stacking timers.
+    if (ok) track('agent_prompt_copied');
     clearTimeout(timer.current);
     setResult(ok ? 'copied' : 'failed');
     timer.current = setTimeout(() => setResult(null), ok ? 1500 : 4000);

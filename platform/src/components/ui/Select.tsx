@@ -21,18 +21,22 @@ export function Select<T extends string>({
   value,
   onValueChange,
   options,
+  placeholder,
   className,
   'aria-label': ariaLabel,
 }: {
-  value: T;
+  /** The chosen option; `null` for none yet, which shows `placeholder`. */
+  value: T | null;
   onValueChange: (value: T) => void;
   options: SelectOption<T>[];
+  placeholder?: React.ReactNode;
   className?: string;
   'aria-label': string;
 }) {
   const chosen = options.find((o) => o.value === value);
   return (
-    <S.Root value={value} onValueChange={(v) => onValueChange(v as T)}>
+    // Radix takes '' as no choice.
+    <S.Root value={value ?? ''} onValueChange={(v) => onValueChange(v as T)}>
       <S.Trigger
         aria-label={ariaLabel}
         className={cn(
@@ -41,7 +45,9 @@ export function Select<T extends string>({
           className,
         )}
       >
-        <span className="min-w-0 flex-1">{chosen ? (chosen.selectedLabel ?? chosen.label) : null}</span>
+        <span className={cn('min-w-0 flex-1', !chosen && 'text-faint')}>
+          {chosen ? (chosen.selectedLabel ?? chosen.label) : placeholder}
+        </span>
         <S.Icon aria-hidden className="text-muted">
           ▾
         </S.Icon>

@@ -13,12 +13,14 @@ export function SegmentedControl<T extends string>({
   value,
   onValueChange,
   options,
+  disabled = false,
   className,
   'aria-label': ariaLabel,
 }: {
   value: T;
   onValueChange: (value: T) => void;
   options: { value: T; label: React.ReactNode; selectedClassName?: string }[];
+  disabled?: boolean;
   className?: string;
   'aria-label': string;
 }) {
@@ -29,6 +31,7 @@ export function SegmentedControl<T extends string>({
       // Clicking the chosen one again would clear it: keep it.
       onValueChange={(v) => v && onValueChange(v as T)}
       aria-label={ariaLabel}
+      disabled={disabled}
       className={cn('flex gap-1.5', className)}
     >
       {options.map((o) => (
@@ -38,6 +41,7 @@ export function SegmentedControl<T extends string>({
           className={cn(
             'flex-1 cursor-pointer border border-rule bg-white px-1 py-[5px] font-sans text-sm leading-[normal]',
             'data-[state=on]:border-ink data-[state=on]:bg-ink data-[state=on]:text-white',
+            'data-[disabled]:cursor-default data-[disabled]:opacity-50',
             o.selectedClassName,
           )}
         >

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { track } from '@/lib/track';
 import { Button, Caption } from '@/components/ui';
 import { stepIndexAt } from '@/lib/chart';
 import { clock, day, dayMonth, pct } from '@/lib/format';
@@ -41,7 +42,7 @@ export function PriceChart({
   caption: ReactNode;
   /** The two outcomes of one market: draw the first only, the other is its complement. */
   binary?: boolean;
-  /** A line drawn heavier while nothing is focused: the page's own market among others. */
+  /** The line in front while no legend entry is focused: drawn heavier, the others faded (the picked market). */
   strong?: number | null;
   /** What to write where a line ends instead of its last price, such as a resolved market's outcome ("NO"). */
   endings?: (string | null)[];
@@ -123,7 +124,9 @@ export function PriceChart({
   for (let k = 1; k < ends.length; k++) ends[k].at = Math.max(ends[k].at, ends[k - 1].at + 13);
   const overflow = ends.length ? ends[ends.length - 1].at - (height - pad.b) : 0;
   if (overflow > 0) for (const e of ends) e.at -= overflow;
-  const weight = (i: number) => (focus === i || (focus === null && strong === i) ? 2.6 : 1.8);
+  // The line in front: the one focused in the legend, else `strong`. The others fade, further for a hover.
+  const lead = focus ?? strong;
+  const weight = (i: number) => (lead === i ? 2.6 : 1.8);
 
   const ticks = [0.25, 0.5, 0.75].filter((v) => v > lo && v < hi);
   // Days for a long history, clock times for one that fits in a day — with the
@@ -152,7 +155,8 @@ export function PriceChart({
   const at = hoverK === null ? null : points[hoverK];
   // Best first in the readout, the way the outcomes are listed.
   const readout = lines.toReversed();
-  const faded = (i: number) => focus !== null && focus !== i;
+  const faded = (i: number) => lead !== null && lead !== i;
+  const dim = focus !== null ? 0.15 : 0.25;
 
   return (
     <div>
@@ -182,13 +186,13 @@ export function PriceChart({
               fill="none"
               stroke={colorOf(i)}
               strokeWidth={weight(i)}
-              opacity={faded(i) ? 0.15 : 1}
+              opacity={faded(i) ? dim : 1}
               className="transition-opacity"
             />
           ))}
-          {/* The focused line on top of the others. */}
-          {focus !== null && lines.includes(focus) && (
-            <path d={path(focus)} fill="none" stroke={colorOf(focus)} strokeWidth="2.6" pointerEvents="none" />
+          {/* The line in front on top of the others. */}
+          {lead !== null && lines.includes(lead) && (
+            <path d={path(lead)} fill="none" stroke={colorOf(lead)} strokeWidth="2.6" pointerEvents="none" />
           )}
           {hoverX !== null && at && (
             <g pointerEvents="none">
@@ -211,7 +215,7 @@ export function PriceChart({
                     fill={colorOf(i)}
                     className="stroke-bg"
                     strokeWidth="1.5"
-                    opacity={faded(i) ? 0.15 : 1}
+                    opacity={faded(i) ? dim : 1}
                   />
                 );
               })}
@@ -223,14 +227,14 @@ export function PriceChart({
               x={width - pad.r + 5}
               y={e.at + 4}
               fill={colorOf(e.i)}
-              opacity={faded(e.i) ? 0.15 : 1}
+              opacity={faded(e.i) ? dim : 1}
               className={`font-mono text-[11px] transition-opacity ${weight(e.i) > 2 ? 'font-bold' : ''}`}
             >
               {e.text}
             </text>
           ))}
           {stops.map((e) => (
-            <g key={e.i} opacity={faded(e.i) ? 0.15 : 1} className="transition-opacity">
+            <g key={e.i} opacity={faded(e.i) ? dim : 1} className="transition-opacity">
               <circle cx={e.x} cy={e.at} r="2.5" fill={colorOf(e.i)} />
               <text
                 x={e.x + 5}
@@ -260,7 +264,7 @@ export function PriceChart({
             {readout.map((i) => {
               const v = at.prices[i];
               return v === null ? null : (
-                <div key={i} className={faded(i) ? 'opacity-40' : focus === i ? 'font-bold' : ''}>
+                <div key={i} className={faded(i) ? 'opacity-40' : lead === i ? 'font-bold' : ''}>
                   <span style={{ color: colorOf(i) }}>━</span> {labels[i]} {pct(v)}
                 </div>
               );
@@ -274,7 +278,7 @@ export function PriceChart({
             <span
               key={i}
               tabIndex={0}
-              className={`ml-3.5 cursor-default transition-opacity ${faded(i) ? 'opacity-40' : ''} ${focus === i ? 'text-ink' : ''}`}
+              className={`ml-3.5 cursor-default transition-opacity ${faded(i) ? 'opacity-40' : ''} ${lead === i ? 'text-ink' : ''}`}
               onPointerEnter={() => setFocus(i)}
               onPointerLeave={() => setFocus(null)}
               onFocus={() => setFocus(i)}
@@ -287,7 +291,14 @@ export function PriceChart({
       )}
       <Caption>
         {caption}{' '}
-        <Button type="button" variant="quiet" onClick={() => setLinear(!linear)}>
+        <Button
+          type="button"
+          variant="quiet"
+          onClick={() => {
+            setLinear(!linear);
+            track('chart_axis_toggled', { on: !linear });
+          }}
+        >
           {linear ? 'space by trade' : 'space by time'}
         </Button>
       </Caption>

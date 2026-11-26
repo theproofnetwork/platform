@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { track } from '@/lib/track';
 import { authClient } from '@/lib/auth-client';
 import { Button, CodeInput, Fine, Note } from './ui';
 
@@ -55,6 +56,7 @@ export function CodeEntry({
     setNote(null);
     const { error } = await authClient.emailOtp.verifyEmail({ email, otp: code });
     if (error) {
+      track('code_failed', { reason: String(error.code ?? error.status) });
       const dead = spent || error.code === 'TOO_MANY_ATTEMPTS' || error.code === 'OTP_EXPIRED';
       setSpent(dead);
       setBusy(false);
@@ -69,6 +71,7 @@ export function CodeEntry({
       });
       return;
     }
+    track('code_confirmed');
     onConfirmed();
   }
 
@@ -79,6 +82,7 @@ export function CodeEntry({
     const refused = await resend();
     setBusy(false);
     if (refused) return setNote({ ok: false, text: refused });
+    track('code_resent');
     setSpent(false);
     setCode('');
     setNote({ ok: true, text: 'Sent. Only the newest code works.' });

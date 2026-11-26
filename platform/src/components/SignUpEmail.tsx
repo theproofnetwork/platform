@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { track } from '@/lib/track';
 import { hasSubaddress, SUBADDRESS_REFUSED } from '@/lib/email-address';
 import { Button, Input, Note } from './ui';
 
@@ -10,16 +11,23 @@ import { Button, Input, Note } from './ui';
  * sentence to show, or `null` once sent.
  */
 export async function sendSignUp(body: { email: string; next?: string }): Promise<string | null> {
-  if (hasSubaddress(body.email)) return SUBADDRESS_REFUSED;
+  if (hasSubaddress(body.email)) {
+    track('signup_refused', { reason: 'subaddress' });
+    return SUBADDRESS_REFUSED;
+  }
   const res = await fetch('/api/v1/onboarding', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   }).catch(() => null);
-  if (res?.ok) return null;
+  if (res?.ok) {
+    track('signup_submitted');
+    return null;
+  }
   if (!res) return 'Network error. Try again.';
   const json = await res.json().catch(() => null);
   const code = json?.error?.code;
+  track('signup_refused', { reason: String(code ?? res.status) });
   if (code === 'email_domain_not_allowed') return 'That address is not at an institution on our list.';
   // The budget is per address and refills over a day (`server/onboarding.ts`), not in a moment.
   if (code === 'rate_limited')

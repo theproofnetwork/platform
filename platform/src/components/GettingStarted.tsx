@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { track } from '@/lib/track';
 import type { MarketJson, OutcomeLabel } from '@/components/market-types';
 import { DueIn } from '@/components/DueIn';
 import { OnboardAgent } from '@/components/OnboardAgent';
@@ -213,6 +214,7 @@ export function GettingStarted({
   }
 
   function explored() {
+    track('tutorial_finished', { target: 'explore' });
     finished();
     setAgentOnly(true);
   }
@@ -223,6 +225,8 @@ export function GettingStarted({
   const detour = step > last;
 
   function go(next: number) {
+    // Counted from 1; the agent's prompt is the step after the tour's last.
+    if (next > step) track('tutorial_step', { step: next + 1 });
     setStep(next);
     content.current?.scrollTo({ top: 0 });
   }
@@ -233,7 +237,10 @@ export function GettingStarted({
       onOpenChange={(value) => {
         setOpen(value);
         if (!value && done.current) setAgentOnly(true);
-        if (value) setStep(first);
+        if (value) {
+          track('tutorial_opened', { target: agentOnly ? 'agent' : 'tour', signedIn });
+          setStep(first);
+        }
       }}
     >
       <DialogTrigger asChild>
@@ -302,6 +309,7 @@ export function GettingStarted({
               <Button
                 className="mt-0"
                 onClick={() => {
+                  track('tutorial_finished', { target: 'agent' });
                   finished();
                   go(last + 1);
                 }}
