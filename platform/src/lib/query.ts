@@ -78,6 +78,21 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
   { field: 'trades', aliases: ['fills'], example: 'trades>=5', means: 'number of fills' },
 ];
 
+/**
+ * A market list's orders (issue #18, `docs/ai-notes/search.md`), most useful
+ * first:
+ *
+ * - `relevance`: how well the challenge matches the search's words ({@link rankTerms});
+ * - `new`: newest first;
+ * - `participants`: the most accounts that traded or commented in the last week
+ *   (`server/participants.ts`): people, which a trade and its reverse can't fake
+ *   as they could a count of trades or volume;
+ * - `ending`: the closest to being decided: unresolved first, the earliest due date first;
+ * - `active`: the latest trade or comment first.
+ */
+export const MARKET_SORTS = ['relevance', 'new', 'participants', 'ending', 'active'] as const;
+export type MarketSort = (typeof MARKET_SORTS)[number];
+
 export const STATUS_VALUES = ['open', 'closed', 'resolved'] as const;
 export type StatusValue = (typeof STATUS_VALUES)[number];
 
@@ -207,6 +222,8 @@ export function dateRange(value: string): { from: string; to: string } | null {
   const m = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?$/.exec(value);
   if (!m) return null;
   const year = Number(m[1]);
+  // Four-digit years Postgres reads back as written: 9999's end would be year 10000.
+  if (year < 1000 || year > 9998) return null;
   const month = m[2] === undefined ? null : Number(m[2]);
   const day = m[3] === undefined ? null : Number(m[3]);
   if (month !== null && (month < 1 || month > 12)) return null;
@@ -437,6 +454,24 @@ export function websearchOf(node: { include: string[]; exclude: string[] }): str
  */
 export function prefixOf(node: { include: string[]; exclude: string[] }): string | null {
   return node.exclude.length === 0 ? prefixTsquery(node.include.join(' ')) : null;
+}
+
+/**
+ * The words and phrases a search looks for, to rank its results by relevance:
+ * the `include` fragments of its text nodes, except under a negation. Empty
+ * when it has none (only filters or exclusions), which means no relevance.
+ */
+export function rankTerms(node: SearchNode | null): string[] {
+  if (!node) return [];
+  switch (node.kind) {
+    case 'and':
+    case 'or':
+      return node.items.flatMap(rankTerms);
+    case 'text':
+      return node.include;
+    default:
+      return [];
+  }
 }
 
 /** `%value%` for ILIKE, with `\`, `%` and `_` escaped (backslash is ILIKE's default escape). */

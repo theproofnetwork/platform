@@ -6,6 +6,7 @@ import {
   MAX_SEARCH_TERMS,
   parseSearch,
   prefixOf,
+  rankTerms,
   websearchOf,
   type SearchNode,
 } from '@/lib/query';
@@ -151,6 +152,11 @@ describe('dateRange', () => {
       expect(dateRange(bad)).toBeNull();
     }
   });
+  it('refuses years Postgres would not read back: before 1000, or whose end is in year 10000', () => {
+    for (const bad of ['9999', '9999-12', '9999-12-31', '0099', '0000']) expect(dateRange(bad)).toBeNull();
+    expect(dateRange('9998-12-31')?.to).toBe('9999-01-01T00:00:00.000Z');
+    expect(dateRange('1000')?.from).toBe('1000-01-01T00:00:00.000Z');
+  });
 });
 
 describe('the term cap', () => {
@@ -199,5 +205,22 @@ describe('reading the tree', () => {
 
   it('containsPattern escapes LIKE metacharacters', () => {
     expect(containsPattern('50%_off\\')).toBe('%50\\%\\_off\\\\%');
+  });
+});
+
+describe('rankTerms', () => {
+  const terms = (q: string) => rankTerms(parseSearch(q).node);
+
+  it('collects the words and phrases looked for, across AND and OR', () => {
+    expect(terms('twin "prime gaps" status:open')).toEqual(['twin', '"prime gaps"']);
+    expect(terms('(collatz OR goldbach) yes>=50')).toEqual(['collatz', 'goldbach']);
+  });
+
+  it('leaves out negated words and groups, and is empty without words', () => {
+    expect(terms('conjecture -twin')).toEqual(['conjecture']);
+    expect(terms('conjecture -(twin OR prime)')).toEqual(['conjecture']);
+    expect(terms('status:open yes>=50')).toEqual([]);
+    expect(terms('-twin')).toEqual([]);
+    expect(rankTerms(null)).toEqual([]);
   });
 });

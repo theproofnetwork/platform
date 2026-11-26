@@ -6,13 +6,17 @@ import { isUniqueViolation } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { canonical, ChallengeLocator, type VerifierLocator } from '@/lib/locators';
 import { checkValues, parametersOf, valueOf } from '@/lib/contract/parameters';
+import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
+import { linkedPages } from '@/lib/market-links';
 import { slugify } from '@/lib/slug';
-import { modulePath } from '@/lib/statement';
+import { fullStatement, modulePath } from '@/lib/statement';
 import { imagesOf, imagesState, refusedImage, wantImages } from './compute/images';
 import { wakeMachines } from './compute/wake';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db } from './ledger';
+import { insertChallengeLinks, linkedProblems } from './links';
+import { siteOrigin } from './site';
 import { snapshot } from './snapshots';
 
 /**
@@ -57,7 +61,9 @@ export interface CreateChallengeInput {
  * A new one is snapshotted first (F-005, "Snapshots"), so a repository that
  * can't be copied is refused now, with a reason, instead of making a market no
  * run can judge. The module's file is kept from the snapshot to show the
- * statement on the market page.
+ * statement on the market page, and the theorem's declaration from it is
+ * searchable (`statement`). The markets its description links to are
+ * recorded with it (`server/links.ts`).
  */
 export async function createChallenge(
   input: CreateChallengeInput,
@@ -82,6 +88,11 @@ export async function createChallenge(
   const checked = checkValues(fields, parsed.data.params);
   if ('problem' in checked) throw new ApiError(400, 'validation_error', `params.${checked.problem}`);
   const params = checked.values;
+  const tree = parseStorable(input.description ?? '');
+  if (!tree) {
+    throw new ApiError(400, 'validation_error', `a description nests at most ${MAX_MARKDOWN_DEPTH} levels deep`);
+  }
+  const pages = linkedPages(tree, siteOrigin());
   const existing = async () => {
     const [row] = await database
       .select()
@@ -100,13 +111,13 @@ export async function createChallenge(
   if (found) return { challenge: found, created: false };
 
   const moduleName = valueOf(fields, 'lean_module', params);
+  const theorem = valueOf(fields, 'lean_name', params);
   const taken = git ? await snapshot(git, moduleName ? modulePath(moduleName) : undefined, input.createdBy) : null;
   try {
-    const challenge = await withFreeSlug(
-      input.slug ?? slugify(input.title, 'challenge'),
-      !!input.slug,
-      async (slug) => {
-        const [row] = await database
+    const challenge = await withFreeSlug(input.slug ?? slugify(input.title, 'challenge'), !!input.slug, (slug) =>
+      database.transaction(async (tx) => {
+        const linked = await linkedProblems(pages, null, tx);
+        const [row] = await tx
           .insert(challenges)
           .values({
             slug,
@@ -119,11 +130,13 @@ export async function createChallenge(
             sha256: taken?.snapshot.sha256 ?? null,
             bundleSha256: taken?.snapshot.bundleSha256 ?? null,
             source: taken?.keptFile ?? null,
+            statement: taken?.keptFile && theorem ? fullStatement(taken.keptFile, theorem) : null,
             createdBy: input.createdBy,
           })
           .returning();
+        await insertChallengeLinks(row.id, linked, tx);
         return row;
-      },
+      }),
     );
     events.log('challenge.created', { accountId: input.createdBy });
     return { challenge, created: true };

@@ -58,6 +58,24 @@ export interface Statement extends Excerpt {
   commit: string;
 }
 
+/** The longest statement kept for search and the API; a longer declaration is cut. */
+export const STATEMENT_MAX_CHARS = 10_000;
+
+/**
+ * The theorem's whole declaration with its doc comment and attributes, for
+ * search and the API (`challenges.statement`, issue #18). Null when the file
+ * doesn't declare it: the start of the file is no statement.
+ */
+export function fullStatement(source: string, theorem: string): string | null {
+  const excerpt = excerptDeclaration(source, theorem, Number.POSITIVE_INFINITY);
+  if (!excerpt.found) return null;
+  const { code } = excerpt;
+  if (code.length <= STATEMENT_MAX_CHARS) return code;
+  // Never between the two halves of a character outside the BMP (Mathlib's 𝕜, 𝔽).
+  const high = code.charCodeAt(STATEMENT_MAX_CHARS - 1);
+  return code.slice(0, high >= 0xd800 && high <= 0xdbff ? STATEMENT_MAX_CHARS - 1 : STATEMENT_MAX_CHARS);
+}
+
 const MODIFIERS = String.raw`(?:(?:private|protected|noncomputable|nonrec|unsafe|partial)\s+)*`;
 const KEYWORD = String.raw`(?:theorem|lemma|def|abbrev|axiom|opaque|instance)`;
 

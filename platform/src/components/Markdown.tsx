@@ -1,9 +1,8 @@
 import Link from 'next/link';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 import { gifUrl, remarkMentions, safeUrl } from '@/lib/markdown';
+import { MARKDOWN_SYNTAX } from '@/lib/markdown-tree';
 
 /**
  * User-written Markdown (GFM) with TeX math (`$…$`, `$$…$$`, via KaTeX; its
@@ -93,8 +92,7 @@ export function Markdown({
     <div className={`${prose} ${className}`}>
       <ReactMarkdown
         remarkPlugins={[
-          remarkGfm,
-          remarkMath,
+          ...MARKDOWN_SYNTAX,
           ...(mentions
             ? [remarkMentions(mentions, (a) => (a === you ? `${mention} bg-highlight px-0.5` : mention))]
             : []),

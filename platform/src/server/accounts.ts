@@ -5,6 +5,8 @@ import { isUniqueViolation } from '@/db/errors';
 import { user as authUser } from '@/db/auth-schema';
 import { accounts, type Account } from '@/db/schema';
 import { unitsToMicro } from '@/lib/money';
+import { cleanDisplayName } from '@/lib/names';
+import { ApiError } from './api/errors';
 import * as events from './events';
 import { institutionForEmail } from './institution-domains';
 import { credit, type Db } from './ledger';
@@ -97,7 +99,7 @@ export async function ensureAccountForUser(
     const handle = attempt === 0 && base !== 'trader' ? base : `${base.slice(0, 25)}-${randomSuffix()}`;
     try {
       return await createAccount(
-        { handle, displayName: user.name.trim() || handle, userId: user.id, institution },
+        { handle, displayName: cleanDisplayName(user.name) || handle, userId: user.id, institution },
         database,
       );
     } catch (err) {
@@ -117,7 +119,8 @@ export async function ensureAccountForUser(
  * `trader-xxxx` handle is then made from it, once.
  */
 export async function setDisplayName(account: Account, displayName: string, database: Db = getDb()): Promise<Account> {
-  const name = displayName.trim();
+  const name = cleanDisplayName(displayName);
+  if (!name) throw new ApiError(400, 'validation_error', 'a name needs at least one visible character');
   const [before] = account.userId
     ? await database.select({ name: authUser.name }).from(authUser).where(eq(authUser.id, account.userId))
     : [];

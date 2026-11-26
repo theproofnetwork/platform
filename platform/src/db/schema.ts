@@ -179,15 +179,23 @@ export const challenges = pgTable(
      * never decides anything; null until fetched or when it can't be.
      */
     source: text('source'),
+    /**
+     * The theorem's whole declaration with its doc comment, from `source`
+     * (`lib/statement.ts` `fullStatement`), for search and the API. Written
+     * whenever `source` is; null while it is, or when the file doesn't declare
+     * the theorem. Display and search only, like `source`.
+     */
+    statement: text('statement'),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /**
-     * What the home page's search matches: the title, then the slug and the
-     * values, then the description. values are split on `.` and `_`, so
-     * `Nat.twin_prime` is found by "twin prime".
+     * What the home page's search matches: the title (A), then the slug and the
+     * values (B), then the description and the statement (C). Values and the
+     * statement are split on `.`, `_` and `-`, so `Nat.twin_prime` is found by
+     * "twin prime".
      */
     searchVector: tsvector('search_vector').generatedAlwaysAs(
-      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || params::text, '-._":{}[]', '          ')), 'B') || setweight(to_tsvector('english', coalesce(description, '')), 'C')`,
+      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', translate(coalesce(slug, '') || ' ' || params::text, '-._":{}[]', '          ')), 'B') || setweight(to_tsvector('english', coalesce(description, '') || ' ' || translate(coalesce(statement, ''), '-._', '   ')), 'C')`,
     ),
   },
   (t) => [
@@ -253,6 +261,8 @@ export const problems = pgTable(
     description: text('description'),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
+    /** The latest comment's time, for "recently active" (`server/comments.ts`). */
+    lastCommentAt: timestamp('last_comment_at', { withTimezone: true, mode: 'date' }),
   },
   (t) => [uniqueIndex('problems_slug_key').on(t.slug)],
 );
@@ -328,6 +338,8 @@ export const markets = pgTable(
     check('markets_kind', sql`${t.kind} in ('solved_by')`),
     index('markets_status_due_idx').on(t.status, t.dueAt),
     index('markets_created_idx').on(t.createdAt, t.id),
+    // A user's page lists the markets they created.
+    index('markets_created_by_idx').on(t.createdBy),
   ],
 );
 
@@ -569,6 +581,8 @@ export const comments = pgTable(
     index('comments_problem_created_idx').on(t.problemId, t.createdAt),
     index('comments_parent_created_idx').on(t.parentId, t.createdAt, t.id),
     index('comments_account_id_idx').on(t.accountId),
+    // The feed across markets, newest first (`GET /comments`).
+    index('comments_created_idx').on(t.createdAt, t.id),
   ],
 );
 
@@ -615,6 +629,65 @@ export const commentReactions = pgTable(
   (t) => [
     primaryKey({ columns: [t.commentId, t.accountId] }),
     index('comment_reactions_account_id_idx').on(t.accountId),
+  ],
+);
+
+/**
+ * The problems a challenge's description links to: what the challenge builds
+ * on (issue #18, `server/links.ts`). Recorded once, when the challenge is
+ * created, since a description never changes. Navigation only.
+ */
+export const challengeLinks = pgTable(
+  'challenge_links',
+  {
+    challengeId: uuid('challenge_id')
+      .notNull()
+      .references(() => challenges.id, { onDelete: 'cascade' }),
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.challengeId, t.problemId] }),
+    index('challenge_links_problem_id_idx').on(t.problemId),
+  ],
+);
+
+/** The problems a comment links to, as `challenge_links`; written in the comment's own transaction. */
+export const commentLinks = pgTable(
+  'comment_links',
+  {
+    commentId: uuid('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.commentId, t.problemId] }), index('comment_links_problem_id_idx').on(t.problemId)],
+);
+
+/**
+ * Who took part in a problem, and when last: an account that traded on one of
+ * its markets or commented on it (`server/participants.ts`), for sorting by
+ * recent participants. Written in the trade's or the comment's own
+ * transaction. Navigation only.
+ */
+export const problemParticipants = pgTable(
+  'problem_participants',
+  {
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    lastActiveAt: timestamp('last_active_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.problemId, t.accountId] }),
+    // The recent days' rows, with their problem: the sort reads only these.
+    index('problem_participants_recent_idx').on(t.lastActiveAt, t.problemId),
   ],
 );
 

@@ -17,7 +17,9 @@ export default async function AccountPage() {
   return (
     <main className="space-y-10">
       <section>
-        <h1 className="text-3xl">{account.displayName}</h1>
+        <h1 className="text-3xl">
+          <bdi>{account.displayName}</bdi>
+        </h1>
         <p className="mt-1 font-mono text-sm text-muted">@{account.handle}</p>
         <dl className="mt-6 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 font-sans text-sm">
           <dt className="text-muted">Balance</dt>
