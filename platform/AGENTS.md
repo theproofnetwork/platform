@@ -1,6 +1,6 @@
 # Agent instructions for qedmarket
 
-Read `PLAN.md` for what the product is and `ARCHITECTURE.md` for how it is built.
+Read `ARCHITECTURE.md` for how it is built.
 The stack and many patterns come from `PotentialHedge/acceptodds`.
 When in doubt, look at how acceptodds does it.
 
@@ -14,10 +14,12 @@ npm run db:seed -- --reset                               # fake data and the dev
 npm run dev                                              # sign in at /sign-in as dev@ or admin@proofexchange.test
 npm run lint && npm run typecheck && npm test            # unit tests
 npm run test:integration                                 # against TEST_DATABASE_URL
-npm run db:generate                                      # after changing src/db/schema.ts
+npm run db:generate                                      # after changing src/db/schema.ts or verify-schema.ts
 npm run token:mint -- --handle my-agent                  # an API token for a bot account
-npm run verification                                     # the F-005 worker, against a runner at RUNNER_URL (../runner)
-npm run users:prune                                      # delete sign-ups never confirmed (weekly, from the host's cron)
+npm run dev:workers                                      # the app in the local Workers runtime, on port 3001
+npm run contract:build                                   # after changing src/lib/contract: the JSON Schemas in ../contract
+scripts/dev-db.sh npm run db:migrate                     # migrate the dev database (needs ~/.config/proofexchange)
+npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)
 npm run institutions:build                               # regenerate config/institution-domains.json
 ```
 
@@ -86,14 +88,15 @@ These come from acceptodds, where each one was once got wrong.
 6. **A mark is not a sale price.**
    A position's `shares × price` and its quoted sale value are separate, differently named fields.
 7. **The core knows nothing about Lean.**
-   Problems and submissions are opaque bytes with a resolver type.
-   Only resolver images interpret them (`ARCHITECTURE.md`, "The resolver model").
+   Challenges and submissions are repositories and the values of fields that their verifier declares.
+   Only a verifier's images interpret them (`ARCHITECTURE.md`, "Verifiers").
 8. **Migrations run as their own step,** never when the app starts.
-9. **The client IP is read in one place only:** from `Cf-Connecting-Ip`, by `clientIp()`.
-10. **QED has a fixed supply, and the platform can never run out.**
+9. **Verification can't touch markets or play money.** Its Worker's database role writes only the schema `verify`
+   (`src/db/grants.ts`), and a node never sends a verdict (`src/lib/contract/verdict.ts` decides it).
+10. **The client IP is read in one place only:** from `Cf-Connecting-Ip`, by `clientIp()`.
+11. **QED has a fixed supply, and the platform can never run out.**
     Nothing mints after the genesis mint: grants come from the treasury, and fees go back to it.
     Every payout is covered by tokens already locked in its market.
-    See `SUPPLY.md`.
 
 ## Working together
 

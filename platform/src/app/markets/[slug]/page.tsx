@@ -8,7 +8,15 @@ import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
 import { listComments } from '@/server/comments';
 import { day } from '@/lib/format';
-import { accountPositions, findChallenge, findMarket, isFollowing, listMarkets, marketOrders } from '@/server/views';
+import {
+  accountPositions,
+  findChallenge,
+  findVerifier,
+  findMarket,
+  isFollowing,
+  listMarkets,
+  marketOrders,
+} from '@/server/views';
 import type { CommentListJson } from './Comments';
 import { MarketLive, type Initial } from './MarketLive';
 
@@ -39,7 +47,8 @@ export default async function MarketPage({ params }: Params) {
   const following = account ? await isFollowing(account.id, market.id) : false;
   const comments = await listComments(market.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
   const challenge = await findChallenge(market.challenge.id);
-  const statement = challenge ? await challengeStatement(challenge) : null;
+  const verifier = await findVerifier(market.verifier.id);
+  const statement = challenge && verifier ? await challengeStatement(challenge, verifier) : null;
   // The same question with other due dates: one challenge and verifier, any status.
   const { items: siblings } = await listMarkets({
     challenge: market.challenge.id,

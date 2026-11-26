@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { Manifest } from '@/lib/contract';
+import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
-import { ChallengeLocator, Job, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
+import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { RunResult } from '@/lib/runner';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
@@ -103,6 +105,7 @@ export const Challenge = z
     slug: z.string(),
     title: z.string(),
     description: z.string().nullable().meta({ description: 'Markdown with TeX math. Never decides anything.' }),
+    verifierId: Id,
     locator: ChallengeLocator,
     snapshot: SnapshotOrNull,
     sourceUrl: z
@@ -121,7 +124,7 @@ export const CreateChallengeRequest = z
     description: z.string().max(20_000).optional(),
     locator: ChallengeLocator.meta({
       description:
-        'The theorem, stated with `sorry`, in a Lean package at a full commit (F-004). The platform snapshots the repository when the challenge is created: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
+        'The values of the fields its verifier declares (`GET /verifiers/{id}`), and a repository at a full commit if it wants one. For Lean: the module and the theorem, stated with `sorry`. The platform snapshots the repository when the challenge is created: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
     }),
     slug: Slug.optional(),
   })
@@ -138,7 +141,28 @@ export const Verifier = z
   })
   .meta({ id: 'Verifier' });
 
-export const VerifierList = z.object({ items: z.array(Verifier) }).meta({ id: 'VerifierList' });
+export const VerifierDetail = Verifier.extend({
+  state: z.enum(['ready', 'preparing', 'failed', 'blocked']).meta({
+    description: 'Only a `ready` verifier takes new markets. `preparing`: its images are being copied.',
+  }),
+  stateReason: z.string().nullable(),
+  parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
+}).meta({ id: 'VerifierDetail' });
+
+export const VerifierList = z.object({ items: z.array(VerifierDetail) }).meta({ id: 'VerifierList' });
+
+export const BlockVerifierRequest = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .regex(/^[^\u0000]*$/)
+      .nullable()
+      .meta({ description: 'null allows it again.' }),
+  })
+  .meta({ id: 'BlockVerifierRequest' });
 
 export const CreateVerifierRequest = z
   .object({
@@ -146,6 +170,7 @@ export const CreateVerifierRequest = z
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
+    manifest: Manifest.meta({ description: 'How a node runs it.' }),
   })
   .meta({ id: 'CreateVerifierRequest' });
 
@@ -225,7 +250,9 @@ export const CreateMarketRequest = z
     newChallenge: CreateChallengeRequest.optional().meta({
       description: 'A challenge, created with the market (or the existing one with the same locator).',
     }),
-    verifier: Ref.meta({ description: 'A verifier, by id or slug. See `GET /verifiers`.' }),
+    verifier: Ref.optional().meta({
+      description: 'Needed for a new challenge: a verifier, by id or slug. An existing challenge has its own.',
+    }),
     dueAt: Timestamp.meta({ description: 'In the future.' }),
     slug: Slug.optional(),
   })
@@ -254,16 +281,20 @@ export const Quote = z
   })
   .meta({ id: 'Quote' });
 
+/** Any text Postgres can store. */
+export const IdempotencyKey = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[^\u0000]*$/);
+
 export const OrderRequest = TradeRequest.extend({
   maxCostMicro: MicroInput.meta({
     description: 'Slippage limit, signed like `costMicro`: the order fails if it would cost more.',
   }),
-  idempotencyKey: z
-    .string()
-    .min(1)
-    .max(200)
-    .optional()
-    .meta({ description: 'Retrying with the same key returns the original fill.' }),
+  idempotencyKey: IdempotencyKey.optional().meta({
+    description: 'Retrying with the same key returns the original fill. The header `Idempotency-Key` works too.',
+  }),
 }).meta({ id: 'OrderRequest' });
 
 export const Fill = Quote.extend({
@@ -302,17 +333,17 @@ export const TapeQuery = z.object({
 // ---------------------------------------------------------------------------
 
 export const SubmissionStatus = z
-  .enum(['queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
+  .enum(['snapshotting', 'queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
   .meta({
     description:
-      '`queued`: waiting for the runner (also between a first pass and its confirming second run, and before a retry). `verifying`: a run is at the runner. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (timeout, out of memory, the two runs disagreed, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
+      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: waiting to be verified, or being verified. `verifying`: no longer used. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (out of memory, out of quota, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
   });
 
 export const SubmitRequest = z
   .object({
     locator: SubmissionLocator.meta({
       description:
-        'A Lean package at a full commit declaring the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
+        'A repository at a full commit, and the values of the verifier’s fields. For Lean: a package whose module declares the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
     }),
   })
   .meta({ id: 'SubmitRequest' });
@@ -327,11 +358,10 @@ export const Submission = z
     snapshot: SnapshotOrNull,
     sourceUrl: z.string().nullable(),
     status: SubmissionStatus,
-    reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or runner.' }),
+    reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or the platform.' }),
     message: z.string().nullable(),
     evidenceUrl: z.string().nullable().meta({
-      description:
-        'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): every run’s logs, hashes, versions and re-run command.',
+      description: 'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): the run’s logs and hashes.',
     }),
     createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
     decidedAt: TimestampOrNull,
@@ -347,13 +377,18 @@ export const SubmissionListQuery = PageQuery.extend({ status: SubmissionStatus.o
 export const Evidence = z
   .object({
     submissionId: Id,
-    job: Job.meta({ description: 'Exactly what the runner was asked to run.' }),
+    job: z
+      .object({
+        challenge: z.object({ snapshot: SnapshotOrNull, params: AnyValues }),
+        submission: z.object({ snapshot: SnapshotOrNull, params: AnyValues }),
+        verifier: VerifierLocator,
+      })
+      .meta({ description: 'What was judged, and by what.' }),
     verdict: z.enum(VERDICTS),
     reason: z.string(),
     message: z.string(),
     runs: z.array(RunResult).meta({
-      description:
-        'The runner’s result of every run that decided it, in order: two for a pass (on different machines), one otherwise.',
+      description: 'The result of the run that decided it. Older verdicts may have two.',
     }),
     decidedAt: Timestamp,
   })

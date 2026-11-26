@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {
+      "step": "build",
+      "end": { "kind": "exited", "code": 0 },
+      "outputs": [{ "name": "export", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bytes": 5 }],
+      "log": { "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bytes": 0 }
+    },
+    {
+      "step": "judge",
+      "end": { "kind": "exited", "code": 0 },
+      "outputs": [],
+      "verdict": { "status": "accept", "reason": "ok", "message": "" }
+    },
+    { "step": "x1", "end": { "kind": "limit", "limit": "memory" }, "outputs": [] },
+    { "step": "x2", "end": { "kind": "sandbox_error", "message": "m" }, "outputs": [] }
+  ]
+}

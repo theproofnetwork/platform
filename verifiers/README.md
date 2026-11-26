@@ -1,0 +1,92 @@
+# Writing a verifier
+
+A verifier decides whether a submission solves a challenge. It is a **manifest** (JSON) and the **container images** it names. The platform runs the manifest's steps, each in its own sandbox, and works out the verdict. [lean-v2](lean-v2/README.md) is a complete example; `../contract/manifest.schema.json` is the exact format.
+
+For now only admins register verifiers (`VERIFIER_AUTHORS=everyone` opens it, 5 a day for each account).
+
+## A small one
+
+It accepts a submission whose program prints the same as the challenge's file `expected`:
+
+```json
+{
+  "version": 1,
+  "name": "same_output",
+  "groups": {
+    "run":   {"min": {"cpus": 1, "memoryMb": 512, "diskMb": 500}, "default": {"cpus": 1, "memoryMb": 1024, "diskMb": 500}},
+    "judge": {"min": {"cpus": 1, "memoryMb": 256, "diskMb": 100}, "default": {"cpus": 1, "memoryMb": 256, "diskMb": 100}}
+  },
+  "entrypoints": {
+    "verify": {
+      "inputs": ["challenge", "submission"],
+      "steps": [
+        {"name": "run", "group": "run", "image": "ghcr.io/you/run@sha256:…", "command": ["/run.sh"],
+         "inputs": ["job.submission"], "outputs": [{"name": "printed", "maxBytes": 1000000}],
+         "limits": {"pids": 100, "seconds": 60}, "untrusted": true, "rejectOnFailure": "program_failed"},
+        {"name": "judge", "group": "judge", "image": "ghcr.io/you/judge@sha256:…", "command": ["/judge.sh"],
+         "inputs": ["job.challenge", "run.printed"], "limits": {"pids": 20}, "check": true}
+      ]
+    }
+  }
+}
+```
+
+## Steps
+
+- **No network, nothing shared.** A step sees its image read-only, its inputs in `/in/<step>.<output>`, and writes to `/out`. `/in/job.json` says what is judged. `job.challenge` and `job.submission` are git bundles with one commit and no history: see `clone` in [lean-v2/px.py](lean-v2/px.py) for how to read one.
+- **Outputs** are files. `"tree": true` makes one a directory, `"json": true` one whose value the platform reads, `"grows": true` a directory that is kept between runs.
+- **Groups** are what is paid for and run on one machine, one step after another. Groups that don't wait for each other run at the same time.
+- **Untrusted.** Mark every step that runs submitted code. Never let one decide to accept: at least one `check` must be trusted, and read only bytes.
+
+## Fields
+
+`parameters` declares what a challenge and a submission have beside their repository. The platform checks the values, shows them, and passes them in `/in/job.json`: `{"challenge": {"commit", "sha256", "params"}, "submission": {…}}`.
+
+```json
+"parameters": {
+  "challenge":  {"source": "required", "fields": {
+    "score": {"type": "integer", "label": "Score to beat", "min": 0},
+    "mode":  {"type": "choice", "label": "Mode", "options": ["strict", "loose"], "optional": true}}},
+  "submission": {"fields": {"entry": {"type": "string", "label": "File to run", "maxLength": 100}}}
+}
+```
+
+Types: `string`, `integer`, `boolean`, `choice`, `choices`. `"source": "none"` is for challenges without a repository. A challenge belongs to one verifier; another value is another challenge.
+
+## Verdicts
+
+A step with `"check": true` writes `/out/verdict.json`: `{"status": "accept", "reason": "ok", "message": ""}`.
+
+| Status | Meaning |
+|---|---|
+| `accept` | Fine, as far as this check can tell. All checks must accept |
+| `reject` | **Proof** that the submission is wrong |
+| `decline` | This check can't judge it |
+| `fault` | The check itself broke |
+
+Only a `reject`, or a step with `rejectOnFailure` that exits with 1 to 125, counts against a submission. Too little memory, disk or money never does. Exit with 126 or more for your own errors.
+
+## More
+
+- **`check_challenge`:** an entry point that looks at a challenge before its first market. Its `results` can be inputs of `verify`.
+- **`fetches`:** a step lists repositories (`[{"name", "url", "commit"}]`), and the platform copies them before the steps that read them.
+- **`forEach`:** runs a step for each item of a list an earlier step made. Items come from untrusted data, so they choose no image, command or resources.
+- **Reuse:** when all steps of a group ended with 0, a later run that would make the same takes their outputs instead, for a day. That needs no option. Checks, evidence and groups with a `grows` step always run. So a step should make the same of the same inputs.
+- **`grows`:** the platform finds the directory by a hash of everything the step can read. You can't and needn't name a key. Files are only added, never replaced. The step must be the first of its group. Only with `forEach` it doesn't get `/in/job.json`.
+- **Stopping half way:** a `grows` step may exit with 75. What it has is saved, and it is run again at once. Each time, there must be something new.
+- **Out of quota:** a little before its account's quota is used up, a `grows` step gets SIGTERM. Remove what is half written and exit with 75: it is saved, the run ends as `quota_exhausted`, and a later run goes on from there. Other exits save nothing.
+- **How long it stays:** what only one challenge or submission can use, or was never finished, goes a day after its last use, or two days after it last grew. The rest stays as long as there is room.
+
+## Trying it
+
+```sh
+docker build -t mine . && mkdir root && docker export "$(docker create mine true)" | tar -x -C root
+mkdir -p root/in root/out
+git -C submission bundle create ../submission.bundle main
+verifiers/tools/local.py manifest.json --image "ghcr.io/you/run@sha256:…=$PWD/root" … \
+    --input submission=submission.bundle --input challenge=challenge.bundle --params params.json
+```
+
+## Registering
+
+Images must be public, pinned by digest, for linux/amd64, under 10 GB packed, and on ghcr.io, docker.io, quay.io, registry.gitlab.com or public.ecr.aws. Write the registry's name even for Docker Hub. The platform copies them when you register (`POST /api/v1/verifiers`), so a market keeps working if you delete them. The verifier is `preparing` until that is done; then it is `ready` for markets.

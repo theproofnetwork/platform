@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "fetchId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "leaseNo": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "token": {
+      "type": "string",
+      "minLength": 32,
+      "maxLength": 200
+    },
+    "leasedForMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "repoUrl": {
+      "type": "string",
+      "maxLength": 500,
+      "pattern": "^https:\\/\\/([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}(:443)?\\/[A-Za-z0-9._~%/-]+$"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "keepFile": {
+      "type": "string",
+      "maxLength": 500
+    }
+  },
+  "required": [
+    "fetchId",
+    "leaseNo",
+    "token",
+    "leasedForMs",
+    "repoUrl",
+    "commit"
+  ],
+  "additionalProperties": false
+}

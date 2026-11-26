@@ -1,0 +1,86 @@
+# The proofexchange databases on the VPS: two Postgres 19 instances (dev and prod) and one
+# cloudflared per Cloudflare Tunnel. See README.md.
+#
+#   ./setup.sh                 # once: CA, server certificates, passwords (in ./secrets)
+#   docker compose up -d       # both environments
+#   docker compose up -d pg-dev cloudflared-dev   # only dev
+#
+# Each environment has its own network, so the dev tunnel cannot reach prod and vice versa.
+# On it, Postgres answers as pg-<env>.internal, the name its certificate is for and the
+# name the tunnel's Cloudflare service points at (port 5432). Besides the tunnel, Postgres
+# is published only on the host's loopback: dev on 127.0.0.1:5433, prod on 127.0.0.1:5434.
+
+name: proofexchange-db
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: '3' }
+
+x-postgres: &postgres
+  image: postgres:19.0
+  restart: unless-stopped
+  logging: *logging
+  entrypoint: ['/bin/sh', '/start.sh']
+  shm_size: 256mb
+  healthcheck:
+    test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'postgres']
+    interval: 30s
+    timeout: 5s
+    retries: 10
+
+x-cloudflared: &cloudflared
+  image: cloudflare/cloudflared:2026.10.7
+  restart: unless-stopped
+  logging: *logging
+  # The token comes from TUNNEL_TOKEN in the env file, not the command line, so it does not
+  # show up in `docker inspect` args or `ps`.
+  command: ['tunnel', '--no-autoupdate', 'run']
+
+services:
+  pg-dev:
+    <<: *postgres
+    env_file: secrets/dev.env
+    ports: ['127.0.0.1:5433:5432']
+    volumes:
+      - pgdata-dev:/var/lib/postgresql
+      - ./start.sh:/start.sh:ro
+      - ./pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./init:/docker-entrypoint-initdb.d:ro
+      - ./secrets/tls/pg-dev.internal.crt:/tls/server.crt:ro
+      - ./secrets/tls/pg-dev.internal.key:/tls/server.key:ro
+    networks:
+      dev: { aliases: [pg-dev.internal] }
+
+  cloudflared-dev:
+    <<: *cloudflared
+    env_file: secrets/cloudflared-dev.env
+    networks: [dev]
+    depends_on: [pg-dev]
+
+  pg-prod:
+    <<: *postgres
+    env_file: secrets/prod.env
+    ports: ['127.0.0.1:5434:5432']
+    volumes:
+      - pgdata-prod:/var/lib/postgresql
+      - ./start.sh:/start.sh:ro
+      - ./pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./init:/docker-entrypoint-initdb.d:ro
+      - ./secrets/tls/pg-prod.internal.crt:/tls/server.crt:ro
+      - ./secrets/tls/pg-prod.internal.key:/tls/server.key:ro
+    networks:
+      prod: { aliases: [pg-prod.internal] }
+
+  cloudflared-prod:
+    <<: *cloudflared
+    env_file: secrets/cloudflared-prod.env
+    networks: [prod]
+    depends_on: [pg-prod]
+
+networks:
+  dev: {}
+  prod: {}
+
+volumes:
+  pgdata-dev: {}
+  pgdata-prod: {}

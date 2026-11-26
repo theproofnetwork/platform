@@ -37,11 +37,8 @@ import { follow } from '@/server/follows';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
-import { MemoryAlarms } from '@/server/verification/alarms';
-import { Budget } from '@/server/verification/budget';
-import { FakeRunner, type ScriptedOutcome } from '@/server/verification/fake-runner';
 import { settleDue } from '@/server/verification/outcome';
-import { Verification } from '@/server/verification/service';
+import { decide, standIn, type MadeUp } from './stand-in';
 
 const db = getDb();
 const DAY = 86_400_000;
@@ -198,7 +195,8 @@ const REPLIES = [
 async function reset() {
   await db.execute(sql`
     truncate table
-      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, verification_budget, submissions,
+      verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
+      events, rate_limit_buckets, follows, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, positions, orders, outcomes, markets, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
@@ -237,13 +235,14 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
         folder: 'verifiers/lean',
         image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256('image:lean')}`,
       },
+      manifest: standIn,
       createdBy: admin.id,
     },
     db,
   );
 }
 
-async function seedChallenges(creators: Account[]) {
+async function seedChallenges(creators: Account[], verifierId: string) {
   const out = new Map<string, { challenge: Challenge; seed: ChallengeSeed }>();
   for (const seed of CHALLENGES) {
     const { challenge } = await createChallenge(
@@ -251,13 +250,13 @@ async function seedChallenges(creators: Account[]) {
         title: seed.title,
         description: seed.description,
         slug: seed.slug,
+        verifierId,
         locator: {
           git: {
             repoUrl: seed.git?.repoUrl ?? 'https://github.com/theproofnetwork/challenges',
             commit: seed.git?.commit ?? sha1(`challenge:${seed.slug}`),
           },
-          module: seed.module,
-          theorem: seed.theorem,
+          params: { module: seed.module, theorem: seed.theorem },
         },
         createdBy: pick(creators).id,
       },
@@ -388,10 +387,6 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
 }
 
 /**
- * Submissions with every kind of verdict, decided by the real verification
- * service against the in-memory fake runner.
- */
-/**
  * The dev trader holds shares in two open markets and a closed one, and
  * follows two open markets and a closed one, so the home page shows its "My
  * positions" and "Following" sections under either filter; a few other
@@ -414,6 +409,7 @@ async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[
   return count;
 }
 
+/** Submissions with every kind of verdict, all made up. */
 async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Account[]) {
   const bySlug = (slug: string) => open.find((m) => m.challengeSlug === slug)!;
   const solution = (who: string, n: number): SubmissionLocator => ({
@@ -421,9 +417,9 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
       repoUrl: `https://github.com/${who}/proofs`,
       commit: sha1(`submission:${who}:${n}`),
     },
-    module: 'Proofs.Main',
+    params: { module: 'Proofs.Main' },
   });
-  const plan: Array<[market: SeededMarket, by: Account, n: number, outcome: ScriptedOutcome | 'queued']> = [
+  const plan: Array<[market: SeededMarket, by: Account, n: number, outcome: MadeUp | 'queued']> = [
     [bySlug('sqrt-two-irrational'), people[3], 1, { verdict: 'rejected', reason: 'sorry' }],
     [bySlug('sqrt-two-irrational'), people[4], 1, { verdict: 'passed', reason: 'ok' }],
     [bySlug('sum-of-odds'), bots[0], 1, { verdict: 'passed', reason: 'ok' }],
@@ -435,22 +431,12 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     [bySlug('goldbach-small'), people[7], 1, 'queued'],
   ];
 
-  const outcomesByCommit = new Map<string, ScriptedOutcome>();
   for (const [market, by, n, outcome] of plan) {
     if (outcome === 'queued') continue;
-    const locator = solution(by.handle, n);
-    await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
-    outcomesByCommit.set(locator.git.commit, outcome);
+    const made = await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
+    await decide(db, made.submission.id, outcome);
   }
-  const runner = new FakeRunner(
-    (_i, job) => outcomesByCommit.get(job.submission.snapshot.commit) ?? 'infrastructure_error',
-  );
-  const verification = new Verification({ db, runner, budget: new Budget(db, 100_000), alarms: new MemoryAlarms() });
-  for (let i = 0; i < 30; i++) {
-    const { ended, sent } = await verification.tick();
-    if (ended === 0 && sent === 0) break;
-  }
-  // Submitted after the run, so it stays in the queue for the real worker.
+  // Stays in the queue.
   for (const [market, by, n, outcome] of plan) {
     if (outcome === 'queued')
       await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
@@ -522,7 +508,7 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
         repoUrl: `https://github.com/${by.handle}/proofs`,
         commit: sha1(`submission:${by.handle}:${n}`),
       },
-      module: 'Proofs.Main',
+      params: { module: 'Proofs.Main' },
     };
     const { submission } = await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
     await moveIntoPast(market);
@@ -564,7 +550,7 @@ async function moveIntoPast(market: SeededMarket) {
  * Markets that ran out of time with nothing proved: traded while open, then
  * moved past their due date. The rejected proofs on their challenge are dated
  * before it, so they count; with no proof passed and none waiting, `settleDue`
- * resolves them NO, as the verification worker does on its next tick.
+ * resolves them NO, as the web Worker does every minute.
  */
 async function expireMarkets(expired: SeededMarket[]) {
   for (const market of expired) {
@@ -594,12 +580,12 @@ async function main() {
   const [existing] = await db.select({ n: sql<number>`count(*)::int` }).from(accounts);
   if (existing.n > 0) throw new Error('the database already has accounts: run with --reset to wipe it first');
 
-  // Fake data: made-up snapshots, nothing is fetched (the fake runner decides every run).
+  // Fake data: made-up snapshots, nothing is fetched (verdicts are made up).
   setSnapshotter(fakeSnapshotter());
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
   const verifier = await seedVerifier(dev.admin);
-  const challenges = await seedChallenges([...people, dev.admin]);
+  const challenges = await seedChallenges([...people, dev.admin], verifier.id);
   const all = await seedMarkets(challenges, verifier, people);
   const open = all.filter((m) => !m.due);
   const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);
@@ -608,7 +594,7 @@ async function main() {
   const submissions = await seedSubmissions(open, people, bots);
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
-  // Past due when seeded: the verification run above may already have settled them; this catches the rest.
+  // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);

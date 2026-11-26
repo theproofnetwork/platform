@@ -1,0 +1,65 @@
+/** A verifier that nothing runs, and verdicts made up for it: for the seed and for tests. */
+import { and, eq } from 'drizzle-orm';
+import { outbox, runs } from '@/db/verify-schema';
+import { Manifest } from '@/lib/contract';
+import { Parameters } from '@/lib/contract/parameters';
+import { subjectOf } from '@/server/compute/submission';
+import { processOutbox } from '@/server/compute/outbox';
+import type { Db } from '@/server/ledger';
+import { MemoryAlarms } from '@/server/verification/alarms';
+
+/** The fields of the Lean verifier. */
+export const LEAN: Parameters = Parameters.parse({
+  challenge: {
+    fields: {
+      module: { type: 'string', label: 'Module', format: 'lean_module' },
+      theorem: { type: 'string', label: 'Theorem', format: 'lean_name' },
+    },
+  },
+  submission: { fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } } },
+});
+
+const SMALL = { cpus: 1, memoryMb: 128, diskMb: 16 };
+
+export const STAND_IN_IMAGE = `ghcr.io/example/stand-in@sha256:${'d'.repeat(64)}`;
+
+export const standIn: Manifest = Manifest.parse({
+  version: 1,
+  name: 'stand_in',
+  parameters: LEAN,
+  groups: { check: { min: SMALL, default: SMALL } },
+  entrypoints: {
+    verify: {
+      inputs: ['challenge', 'submission'],
+      steps: [
+        {
+          name: 'judge',
+          group: 'check',
+          image: STAND_IN_IMAGE,
+          command: ['x'],
+          inputs: ['job.challenge', 'job.submission'],
+          limits: { pids: 10 },
+          check: true,
+        },
+      ],
+    },
+  },
+});
+
+export interface MadeUp {
+  verdict: 'passed' | 'rejected' | 'couldnt_finish';
+  reason: string;
+}
+
+/** Ends the run of a submission as if a node had reported it. */
+export async function decide(db: Db, submissionId: string, { verdict, reason }: MadeUp): Promise<void> {
+  const now = new Date();
+  const [run] = await db
+    .update(runs)
+    .set({ status: 'done', result: { outcome: 'ran', verdict, reason, message: '' }, endedAt: now })
+    .where(and(eq(runs.subject, subjectOf(submissionId)), eq(runs.status, 'running')))
+    .returning();
+  if (!run) throw new Error('the submission has no run');
+  await db.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });
+  await processOutbox(db, new MemoryAlarms());
+}

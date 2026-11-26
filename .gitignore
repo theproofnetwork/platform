@@ -6,3 +6,6 @@ node_modules/
 .env
 .env.*
 .claude
+
+__pycache__/
+.wrangler/
