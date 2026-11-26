@@ -1,3 +1,4 @@
+import { TOKEN_NAME_MAX } from '@/lib/token-name';
 import { createHash, randomInt } from 'node:crypto';
 import { and, eq, or, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
@@ -44,13 +45,11 @@ import { AGENT_KEY_METADATA, mintToken, type MintedToken } from './tokens';
 
 /** The name of the API key an agent signs in for when it doesn't say what it is, as the account page lists it. */
 export const AGENT_KEY_NAME = 'ai-agent';
-/** Better Auth's longest key name. */
-const KEY_NAME_MAX = 32;
 
 /**
  * The name of an agent's key: what the agent says it is ("Claude Code"),
  * without control or direction characters, its spaces collapsed, at most
- * {@link KEY_NAME_MAX} characters; {@link AGENT_KEY_NAME} when that leaves
+ * {@link TOKEN_NAME_MAX} UTF-16 units; {@link AGENT_KEY_NAME} when that leaves
  * nothing.
  */
 export function agentKeyName(agent: string | null | undefined): string {
@@ -59,7 +58,13 @@ export function agentKeyName(agent: string | null | undefined): string {
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  const name = [...clean].slice(0, KEY_NAME_MAX).join('').trim();
+  let name = '';
+  // Whole code points only, never half an emoji.
+  for (const char of clean) {
+    if (name.length + char.length > TOKEN_NAME_MAX) break;
+    name += char;
+  }
+  name = name.trim();
   return name === '' ? AGENT_KEY_NAME : name;
 }
 

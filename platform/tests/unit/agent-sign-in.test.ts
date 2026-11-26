@@ -75,8 +75,9 @@ describe('agent key names', () => {
     expect(agentKeyName('Claude Code')).toBe('Claude Code');
     expect(agentKeyName('  Claude\n\tCode \u202e ')).toBe('Claude Code');
     expect(agentKeyName('x'.repeat(40))).toBe('x'.repeat(32));
-    // Code points, not UTF-16 units: an emoji is not cut in half.
-    expect([...agentKeyName('🤖'.repeat(40))]).toHaveLength(32);
+    // I48: at most 32 UTF-16 units, as Better Auth counts, and an emoji is never cut in half.
+    expect(agentKeyName('🤖'.repeat(40))).toBe('🤖'.repeat(16));
+    expect(agentKeyName(`${'x'.repeat(31)}🤖`)).toBe('x'.repeat(31));
   });
 
   it('fall back to ai-agent when the agent says nothing', () => {

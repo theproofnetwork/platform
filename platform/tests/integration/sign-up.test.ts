@@ -238,6 +238,15 @@ describe('email sign-up', () => {
     expect((await api('GET', '/me', { token })).status).toBe(401);
   });
 
+  it('I48: a token name over 32 characters is a 400, not a 500', async () => {
+    const cookie = await signedIn('ada@ethz.ch');
+    const long = await api('POST', '/me/tokens', { cookie, body: { name: 'x'.repeat(33) } });
+    expect([long.status, long.body.error.code]).toEqual([400, 'validation_error']);
+    const longest = await api('POST', '/me/tokens', { cookie, body: { name: 'x'.repeat(32) } });
+    expect(longest.status).toBe(201);
+    expect(longest.body.record.name).toBe('x'.repeat(32));
+  });
+
   it('F-002-AC6 the browser and all tokens of an account share one rate limit', async () => {
     const cookie = await signedIn('ada@ethz.ch');
     const cookieOfBob = await signedIn('bob@ethz.ch', 'Bob');

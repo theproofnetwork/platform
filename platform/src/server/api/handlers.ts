@@ -311,6 +311,18 @@ export const postSubmission = route(async (req, params) => {
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
 });
 
+/**
+ * Everything submitted against a market's challenge and verifier, newest first: what decides the market,
+ * also after it closes (issue #48, LD-03).
+ */
+export const listMarketSubmissions = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.SubmissionListQuery);
+  const page = await views.listSubmissions({ ...q, challengeId: market.challenge.id, verifierId: market.verifier.id });
+  return respond(S.SubmissionList, page, { principal });
+});
+
 export const getSubmission = route(async (req, params) => {
   const principal = await authenticate(req);
   const submission = await views.findSubmission(ref(params));

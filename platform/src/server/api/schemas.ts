@@ -9,6 +9,7 @@ import { MARKET_KINDS } from '@/lib/market-kinds';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
+import { TOKEN_NAME_MAX } from '@/lib/token-name';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -846,7 +847,7 @@ export const TokenList = z.object({ items: z.array(TokenRecord) }).meta({ id: 'T
 
 export const MintTokenRequest = z
   .object({
-    name: z.string().trim().min(1).max(100),
+    name: z.string().trim().min(1).max(TOKEN_NAME_MAX),
     scopes: z
       .array(z.enum(['read', 'trade']))
       .min(1)
