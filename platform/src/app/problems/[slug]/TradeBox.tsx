@@ -216,11 +216,11 @@ function StakeForm({
           selectedClassName: OUTCOME[o.label].selected,
         }))}
       />
-      {/* "stake $100": the number is an input sized to what is typed, marked by a dashed underline. */}
+      {/* "stake \$100": the number is an input sized to what is typed, marked by a dashed underline. */}
       <div className="mx-auto my-4 w-fit">
         <label className="flex cursor-text items-baseline justify-center gap-2 text-2xl font-semibold text-muted">
           stake
-          {/* "$100" reads as one amount: the symbol sits against the number. */}
+          {/* "\$100" reads as one amount: the symbol sits against the number. */}
           <span className="flex items-baseline">
             <span className="font-mono text-4xl text-ink">{CURRENCY}</span>
             <input
@@ -229,7 +229,7 @@ function StakeForm({
               onChange={(e) => setStake(e.target.value)}
               disabled={disabled}
               placeholder="0"
-              aria-label="stake in $"
+              aria-label={`stake in ${CURRENCY}`}
               style={{ width: `${Math.max(stake.length, 1) + 0.5}ch` }}
               className="min-w-0 border-0 border-b-2 border-dashed border-rule-strong bg-transparent p-0 text-left font-mono text-4xl text-ink outline-none placeholder:text-faint hover:border-solid hover:border-ink focus:border-solid focus:border-ink disabled:border-dashed disabled:border-rule-strong disabled:opacity-50"
             />

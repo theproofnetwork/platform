@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { FillJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { EmptyState, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
-import { ago, clock, day, money, pct, shares } from '@/lib/format';
+import { ago, clock, CURRENCY, day, money, pct, shares } from '@/lib/format';
 import { tradePath } from '@/lib/paths';
 
 /**
@@ -34,7 +34,7 @@ export function TapeTable({
             The last {fills.length} {fills.length === 1 ? 'fill' : 'fills'}, newest first.
           </>
         )}{' '}
-        $ is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
+        {CURRENCY} is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
       </TableCaption>
       <thead>
         <tr>
@@ -42,7 +42,7 @@ export function TapeTable({
           <Th>Side</Th>
           <Th numeric>Shares</Th>
           <Th className="max-sm:hidden">Outcome</Th>
-          <Th numeric>$</Th>
+          <Th numeric>{CURRENCY}</Th>
           <Th numeric>Price</Th>
         </tr>
       </thead>
