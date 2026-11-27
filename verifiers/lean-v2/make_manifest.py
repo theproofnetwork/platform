@@ -31,8 +31,12 @@ def compiled(side):
              [out("wanted", 0.2, json=True), out("config", 0.1), out("targets", 0.1)], image=CHECK_IMAGE, check=True),
         step("plan", ["/opt/px/plan.py", side], [f"job.{side}", "src.lock", "src.bundle"],
              [out("items", 1, json=True), out("packages", 1, json=True)], untrusted=True),
+        # Before anything is compiled: a package fixed to another Lean stops the run here (#45).
+        step("toolchain", ["/opt/px/toolchain.py", side], [f"job.{side}", "src.lock", "src.bundle", "plan.items"],
+             [out("items", 1, json=True)], image=CHECK_IMAGE, check=True),
+        # Over the list as the toolchain check passed it on: none when it stopped the run.
         step("deps", ["/opt/px/dep.py"], [], [out("archive", 20000, grows=True)],
-             forEach={"list": "plan.items", "max": 100, "sources": "src"}, untrusted=True),
+             forEach={"list": "toolchain.items", "max": 100, "sources": "src"}, untrusted=True),
         step("compile", ["/opt/px/compile.py", side], [f"job.{side}", "plan.packages", "deps.archive"],
              [out("archive", 10000, grows=True)], group="build", untrusted=True, **fails),
         step("build", ["/opt/px/export.py", side],
@@ -60,7 +64,7 @@ print(json.dumps({
         }},
         "submission": {"fields": {"module": {"type": "string", "label": "Module", "format": "lean_module"}}},
     },
-    "groups": {"ask": group(SMALL), "plan": group(SMALL), "deps": group(BUILD), "build": group(BUILD),
+    "groups": {"ask": group(SMALL), "plan": group(SMALL), "toolchain": group(SMALL), "deps": group(BUILD), "build": group(BUILD),
                **{g: group(CHECK) for g in ("challenge", "comparator", "lean", "nanoda", "eink0rn")}},
     "entrypoints": {
         # Once for each challenge. What it exports is what submissions are compared with, for good.
