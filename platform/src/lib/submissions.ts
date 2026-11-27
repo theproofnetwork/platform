@@ -162,6 +162,17 @@ export function buildLocator(
   const sha = (commit.trim() || link.commit || '').toLowerCase();
   if (!link.repoUrl) return { problem: 'Enter the repository’s URL.' };
   if (!/^[0-9a-f]{40}$/.test(sha)) return { problem: 'Enter the commit’s full 40-character hash.' };
+  const built = paramsFromInputs(fields, inputs);
+  if ('problem' in built) return built;
+  const { params } = built;
+  return { locator: { git: { repoUrl: link.repoUrl, commit: sha }, params } };
+}
+
+/** A verifier's field values from the form, or what is missing or wrong. */
+export function paramsFromInputs(
+  fields: Fields,
+  inputs: Record<string, FieldInput>,
+): { params: Values } | { problem: string } {
   const params: Values = {};
   for (const [name, field] of Object.entries(fields)) {
     const input = inputs[name];
@@ -184,7 +195,7 @@ export function buildLocator(
       params[name] = Number(text);
     } else params[name] = text;
   }
-  return { locator: { git: { repoUrl: link.repoUrl, commit: sha }, params } };
+  return { params };
 }
 
 /** What the submit endpoint's error codes mean, to a person. */

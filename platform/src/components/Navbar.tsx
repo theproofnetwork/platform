@@ -2,10 +2,9 @@ import Link from 'next/link';
 import { headers } from 'next/headers';
 import { balance } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
+import { NAV_LINKS } from '@/lib/nav';
 import { Logo } from './Logo';
 import { Button } from './ui';
-
-const LINKS = [{ href: '/', label: 'Markets' }];
 
 export async function Navbar() {
   const viewer = await viewerFromHeaders(await headers());
@@ -15,8 +14,8 @@ export async function Navbar() {
         <Link href="/" aria-label="qedmarket home" className="shrink-0">
           <Logo className="block h-5 w-auto sm:h-7" />
         </Link>
-        <div className="flex items-center gap-3 text-[15px] sm:gap-6">
-          {LINKS.map((l) => (
+        <div className="flex items-center gap-2 text-[15px] max-sm:text-[14px] sm:gap-6">
+          {NAV_LINKS.map((l) => (
             <Link key={l.href} href={l.href} className="text-ink/65 hover:text-ink">
               {l.label}
             </Link>

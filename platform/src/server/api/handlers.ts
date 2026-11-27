@@ -38,6 +38,13 @@ import { follow, unfollow } from '../follows';
 import { setProblemTags } from '../problems';
 import { normalizeTag, normalizeTags } from '@/lib/tags';
 import { background } from '../runtime';
+import {
+  askForMarket,
+  cancelPendingMarket,
+  findPendingMarket,
+  pendingMarketsOf,
+  presentPendingMarket,
+} from '../pending-markets';
 
 /**
  * Every `/api/v1` handler. Route files under `app/api/v1` only bind these to
@@ -174,7 +181,21 @@ export const postMarket = route(async (req) => {
   if (challenge.verifierId !== verifier.id) {
     throw new ApiError(400, 'validation_error', 'the challenge is for another verifier');
   }
-  await requireChecked(challenge, verifier, principal.account.id, getDb());
+  try {
+    await requireChecked(challenge, verifier, principal.account.id, getDb());
+  } catch (err) {
+    if (!(err instanceof ApiError && err.code === 'challenge_being_checked')) throw err;
+    // Kept, and opened by itself once the check passes (issue #72).
+    const pending = await askForMarket({
+      creatorId: principal.account.id,
+      challenge,
+      verifier,
+      problemId: problem?.id,
+      dueAt: new Date(body.dueAt),
+      slug: body.slug,
+    });
+    return respond(S.PendingMarket, await presentPendingMarket(pending), { status: 202, principal });
+  }
   const created = await engine.createMarket({
     problemId: problem?.id,
     challengeId: challenge.id,
@@ -183,6 +204,30 @@ export const postMarket = route(async (req) => {
     slug: body.slug,
   });
   return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
+});
+
+export const getPendingMarket = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const row = await findPendingMarket(parseParam(params.id, S.Id, 'id'));
+  if (!row) throw new ApiError(404, 'not_found', 'no such pending market');
+  return respond(S.PendingMarket, await presentPendingMarket(row), { principal });
+});
+
+/** Its creator takes it back while it is checked; once decided, it stays as it is. */
+export const deletePendingMarket = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const row = await cancelPendingMarket(parseParam(params.id, S.Id, 'id'), principal.account.id);
+  return respond(S.PendingMarket, await presentPendingMarket(row), { principal });
+});
+
+export const getMyPendingMarkets = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const rows = await pendingMarketsOf(principal.account.id);
+  return respond(
+    S.PendingMarketList,
+    { items: await Promise.all(rows.map((r) => presentPendingMarket(r))) },
+    { principal },
+  );
 });
 
 export const postQuote = route(async (req, params) => {

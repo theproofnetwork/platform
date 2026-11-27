@@ -19,7 +19,7 @@ import {
 import { OUTCOME } from '@/components/outcome';
 import { Button, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
-import { submitPath } from '@/lib/paths';
+import { createPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
@@ -247,6 +247,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">
         <FollowButton problemId={problemId} initial={initial.viewer.following} signedIn={viewer.signedIn} />
         <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" />
+        {/* Another market on its statement, with a new due date (issue #72). */}
+        <Link href={`${createPath}?problem=${problem.number}`} className="text-accent hover:underline">
+          [another due date]
+        </Link>
       </div>
       {statement && <Statement statement={statement} action={submit} />}
 

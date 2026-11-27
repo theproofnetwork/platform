@@ -1,5 +1,5 @@
 /** A verifier that nothing runs, and verdicts made up for it: for the seed and for tests. */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, like } from 'drizzle-orm';
 import { outbox, runs } from '@/db/verify-schema';
 import { Manifest } from '@/lib/contract';
 import { Parameters } from '@/lib/contract/parameters';
@@ -46,6 +46,29 @@ export const standIn: Manifest = Manifest.parse({
   },
 });
 
+/** The stand-in with a check of challenges first (`check_challenge`), as a verifier may have (issue #72). */
+export const standInChecking: Manifest = Manifest.parse({
+  ...standIn,
+  entrypoints: {
+    ...standIn.entrypoints,
+    check_challenge: {
+      inputs: ['challenge'],
+      steps: [
+        {
+          name: 'look',
+          group: 'check',
+          image: STAND_IN_IMAGE,
+          command: ['x'],
+          inputs: ['job.challenge'],
+          limits: { pids: 10 },
+        },
+      ],
+      evidence: [],
+      results: {},
+    },
+  },
+});
+
 export interface MadeUp {
   verdict: 'passed' | 'rejected' | 'couldnt_finish';
   reason: string;
@@ -60,6 +83,23 @@ export async function decide(db: Db, submissionId: string, { verdict, reason }: 
     .where(and(eq(runs.subject, subjectOf(submissionId)), eq(runs.status, 'running')))
     .returning();
   if (!run) throw new Error('the submission has no run');
+  await db.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });
+  await processOutbox(db, new MemoryAlarms());
+}
+
+/** Ends the check of a challenge as if a node had reported it, and acts on it as the outbox would. */
+export async function decideCheck(
+  db: Db,
+  pair: { challengeId: string; verifierId: string },
+  { verdict, reason }: MadeUp,
+): Promise<void> {
+  const now = new Date();
+  const [run] = await db
+    .update(runs)
+    .set({ status: 'done', result: { outcome: 'ran', verdict, reason, message: reason }, endedAt: now })
+    .where(and(like(runs.subject, `challenge:${pair.challengeId}:${pair.verifierId}:%`), eq(runs.status, 'running')))
+    .returning();
+  if (!run) throw new Error('the challenge has no check running');
   await db.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });
   await processOutbox(db, new MemoryAlarms());
 }
