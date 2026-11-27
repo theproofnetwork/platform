@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { SignInLink } from '@/components/SignInLink';
+import { MarketContract } from '../MarketContract';
 import {
   Button,
   Checkbox,
@@ -68,6 +69,8 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
     ),
   );
   const target = all[index];
+  // The contract a submission now would be judged by: the soonest open market's, else the last market's.
+  const contracted = target.open[0] ?? target.markets[target.markets.length - 1];
   const [list, setList] = useState(initial.submissions);
   const passed = list.items.filter((s) => s.status === 'passed');
   const rest = list.items.filter((s) => s.status !== 'passed');
@@ -140,7 +143,12 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
       {initial.viewer.signedIn ? (
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
           <SubmitForm key={index} target={target} fields={initial.fields[target.verifierId] ?? {}} />
-          <Payout target={target} positions={initial.viewer.positions} signedIn />
+          <div>
+            <Payout target={target} positions={initial.viewer.positions} signedIn />
+            <div className="mt-1.5 text-right text-xs text-faint">
+              <MarketContract market={contracted} />
+            </div>
+          </div>
         </div>
       ) : (
         // Signed out: no fields, only the way to sign in.
@@ -152,6 +160,9 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
           <Button asChild variant="outline" size="md">
             <SignInLink>Sign in</SignInLink>
           </Button>
+          <div className="text-xs text-faint">
+            <MarketContract market={contracted} />
+          </div>
         </div>
       )}
 
