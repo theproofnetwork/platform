@@ -1,17 +1,17 @@
 # Project rules
 
-This website is built from human-written specs. Read `specs/README.md` before starting work.
+This website is built from human-written specs. Read `docs/specs/README.md` before starting work.
 
 ## Specs are read-only
-- Never edit anything in `specs/`, this file, or `.claude/settings.json`. Don't try to get around the write protection.
-- If a spec is unclear, wrong, or contradicts another spec, don't guess or quietly work around it. Log it in `ai-notes/spec-questions.md` and tell us.
+- Never edit anything in `docs/specs/`, this file, or `.claude/settings.json`. Don't try to get around the write protection.
+- If a spec is unclear, wrong, or contradicts another spec, don't guess or quietly work around it. Log it in `docs/ai-notes/spec-questions.md` and tell us.
 
 ## How to work
-- Before starting, read `ai-notes/architecture.md` and `ai-notes/progress.md`.
-- Build features in the order given in `specs/roadmap.md`.
+- Before starting, read `docs/ai-notes/architecture.md` and `docs/ai-notes/progress.md`.
+- Build features in the order given in `docs/specs/roadmap.md`.
 - Before building a feature, open every mockup its spec links to.
-- You choose the tech stack. Record each significant choice and the reason in `ai-notes/architecture.md`, and don't replace an earlier choice without asking.
-- After finishing work, update `ai-notes/progress.md`.
+- You choose the tech stack. Record each significant choice and the reason in `docs/ai-notes/architecture.md`, and don't replace an earlier choice without asking.
+- After finishing work, update `docs/ai-notes/progress.md`.
 
 ## Project board
 - If you are working on an issue, show it on the project board: https://github.com/orgs/theproofnetwork/projects/1. Set it to In Progress when you start and Done when you finish.
