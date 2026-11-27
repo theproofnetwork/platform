@@ -524,6 +524,7 @@ export const SubmitRequest = z
 export const Submission = z
   .object({
     id: Id,
+    url: z.string().meta({ description: 'Its page, absolute: the permalink to share it by.' }),
     challengeId: Id,
     verifierId: Id,
     submitter: z.string().meta({ description: 'The submitter’s handle.' }),

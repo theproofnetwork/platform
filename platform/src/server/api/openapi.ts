@@ -360,6 +360,19 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/problems/{id}/submissions',
+      tags: ['submissions'],
+      summary: 'A problem’s submissions',
+      description:
+        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them.',
+      request: { params: idParam, query: S.SubmissionListQuery },
+      ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/submissions/{id}',
       tags: ['submissions'],
       summary: 'A submission',
