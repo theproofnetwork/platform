@@ -324,6 +324,18 @@ export const listMarketSubmissions = route(async (req, params) => {
   return respond(S.SubmissionList, page, { principal });
 });
 
+/**
+ * Everything submitted against any of a problem's (challenge, verifier) pairs, newest first (issue #68):
+ * what decides its markets. Each counts for the markets on its pair due at or after it was made.
+ */
+export const listProblemSubmissions = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const problem = await problemOr404(ref(params));
+  const q = parseQuery(req, S.SubmissionListQuery);
+  const page = await views.listSubmissions({ ...q, problemId: problem.id });
+  return respond(S.SubmissionList, page, { principal });
+});
+
 export const getSubmission = route(async (req, params) => {
   const principal = await authenticate(req);
   const submission = await views.findSubmission(ref(params));
