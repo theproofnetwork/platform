@@ -18,6 +18,7 @@ import {
 } from '@/lib/submissions';
 import { toWire } from '@/server/api/http';
 import { findSubmission, marketsOnPair } from '@/server/views';
+import { MarketContract } from '@/app/problems/[slug]/MarketContract';
 import { RefreshWhile } from './RefreshWhile';
 
 export const dynamic = 'force-dynamic';
@@ -148,6 +149,10 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
                   {m.status === 'resolved' && m.resolvedOutcome
                     ? `${m.resolvedOutcome.toUpperCase()}${m.solution?.submissionId === s.id ? ' by this proof' : ''}`
                     : m.status}
+                  {' · '}
+                  <span className="text-xs text-faint">
+                    <MarketContract market={m} />
+                  </span>
                 </span>
               </li>
             ))}
