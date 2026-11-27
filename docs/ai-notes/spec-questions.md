@@ -73,7 +73,7 @@ The shortened specs no longer contradict issue #8. What is left:
 5. **F-003 and F-004 have no acceptance criteria,** but AGENTS.md wants a test named after each. The tests have descriptive names, and older ones the IDs of the deleted F-005.
 6. **F-003:** the amount of the free quota is ours ($1, refilled over 30 days), and so is what happens when it runs out: the run ends as `couldnt_finish`, half-done builds are kept for a day, and submitting again goes on from there.
 7. **F-001:** "a restart" to reload the list of domains doesn't exist on Workers; a deploy does it.
-8. **A market on a challenge the verifier hasn't checked:** creating one answers 503 `challenge_being_checked` until it has, and 422 `challenge_invalid` if it can't be judged. No spec mentions it.
+8. **A market on a challenge the verifier hasn't checked:** creating one answers 202 with a pending market that opens by itself when the check passes (issue #72; before, 503 `challenge_being_checked`), and 422 `challenge_invalid` if it can't be judged. No spec mentions it.
 9. **`AGENTS.md`:** paths say `specs/` and `ai-notes/`, the folders are in `docs/`; `.claude/settings.json` doesn't exist.
 
 ## Answered issues #37, #38, #47 (2026-11-26)
@@ -87,4 +87,9 @@ Choices made where Ben's answers left something open. Each is easy to change; sa
 ## Proof submission page, issue #68 (2026-11-27)
 1. **"The page should show the payout if you submit a correct proof (the collateral right?)":** there is no payout for a proof. [notes/general.md](../specs/notes/general.md) says "There is no kind of other resolution reward besides trading on these markets", and [platform.md](../specs/platform.md) says the collateral goes back to the market's creator. So the page shows what a pass would do instead: the markets it resolves YES, and what the viewer's own YES shares in them pay (one unit per share), with a line saying there is no prize and where the collateral goes. If a prover's reward is wanted (for example a share of the collateral), it needs a spec change and an engine change, since the collateral is what covers the market maker's loss.
 2. **"Prior submissions that are currently running or ran and did not close the market":** the table lists every submission on the problem except those that passed; one that passed is shown above the form ("Proved"), with a link to its page. A submission counts for each market on its challenge and verifier due at or after it was made (`server/verification/outcome.ts`), so with several due dates the table says which markets each one counts for.
+
+## Create tab, issue #72 (2026-11-27)
+1. **No spec or mockup for creating a market.** `platform.md` lists "Create a market" only as a main user journey (inside a comment), and `specs/mockups/` has nothing for it. The page and its acceptance criteria (`I72-AC1`…`AC10`, in the tests) are the AI's, from the issue and Ben's answers: a Create tab for everyone, any signed-in account may create, "another due date" from a problem's page, and pending markets while the verifier checks the statement. A spec (`F-00x`) would make them binding.
+2. **Who may create markets at launch** (Open, 7) stays as it is: anyone signed in (Ben, on #72).
+3. **The collateral is not held while a market is pending:** it is charged when the market opens, so a creator who spends their balance meanwhile gets a failed pending market. Say if it should be held instead.
 

@@ -25,7 +25,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 **Run once:** what ran is final. Only failures on our side are repeated, at most 3 times; then the run stalls and operators are told. **Fencing:** each lease has a higher number, and a report from an older one is refused.
 
-**A challenge is checked before its first market:** `POST /markets` answers 503 `challenge_being_checked` until the verifier's `check_challenge` has passed. Its export is fixed from then on and an input of every submission's run. The creator pays.
+**A challenge is checked before its first market:** until the verifier's `check_challenge` has passed, `POST /markets` answers 202 with a pending market that opens by itself once it passes (issue #72; before that, 503 `challenge_being_checked`). Its export is fixed from then on and an input of every submission's run. The creator pays.
 
 ## Money and fair use
 - **Wallet** (`compute/wallet.ts`): real money, never play money. $1.00 free per account, refilled over 30 days; top-ups; pay as you go with a credit limit. A job runs until it ends or the wallet is empty: `quota_exhausted`, the time used stays charged.
