@@ -159,3 +159,29 @@ export function gist(markdown: string): string {
   }
   return '';
 }
+
+/**
+ * A text as plain text on one line, its blocks (paragraphs, headings,
+ * formulas; not code) one after another, a "·" between them where one does
+ * not end a sentence, cut at a word to at most `max` characters with an
+ * ellipsis: a longer preview than {@link gist}, for a link's preview image.
+ */
+export function plainPreview(markdown: string, max: number): string {
+  const parts: string[] = [];
+  let length = 0;
+  for (const node of nodesOf(parseMarkdown(markdown))) {
+    if (!TEXT_BLOCKS.has(node.type) || node.type === 'code') continue;
+    const text = toString(node, { includeHtml: false }).replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const last = parts.at(-1);
+    if (last !== undefined) parts.push(/[.!?:;]$/.test(last) ? ' ' : ' · ');
+    parts.push(text);
+    length += text.length + 3;
+    if (length > max) break;
+  }
+  const all = parts.join('');
+  if (all.length <= max) return all;
+  const cut = all.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:·–—-]+$/, '')}…`;
+}
