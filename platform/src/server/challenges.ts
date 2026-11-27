@@ -131,7 +131,7 @@ export async function createChallenge(
             sha256: taken?.snapshot.sha256 ?? null,
             bundleSha256: taken?.snapshot.bundleSha256 ?? null,
             source: taken?.keptFile ?? null,
-            statement: taken?.keptFile && theorem ? fullStatement(taken.keptFile, theorem) : null,
+            statement: taken?.keptFile && theorem ? (fullStatement(taken.keptFile, theorem) ?? '') : null,
             createdBy: input.createdBy,
           })
           .returning();

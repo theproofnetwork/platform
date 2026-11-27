@@ -175,6 +175,22 @@ describe('statements in search', () => {
     expect((await get(`/markets/${missing.slug}`)).challenge.statement).toBeNull();
   });
 
+  it('reads a file that does not declare the theorem once, not on every view', async () => {
+    const alice = await personWithToken('alice');
+    setSnapshotter(fakeSnapshotter({ 'Challenges/Twin.lean': TWIN }));
+    const missing = await open(alice.token, { module: 'Challenges.Twin', theorem: 'Challenges.Twin.other' });
+    const row = async () => (await db.select().from(challenges).where(eq(challenges.id, missing.challenge.id)))[0];
+    // Read when it was created: nothing to show, and no need to read it again.
+    expect((await row()).statement).toBe('');
+    // Kept from before statements existed: the next view reads it, once.
+    await db.update(challenges).set({ statement: null }).where(eq(challenges.id, missing.challenge.id));
+    await challengeStatement(await row(), await lean(), { db, fetch: notFound });
+    expect((await row()).statement).toBe('');
+    expect(await fillStatements({ db, fetch: notFound })).toBe(0);
+    expect((await get(`/markets/${missing.slug}`)).challenge.statement).toBeNull();
+    expect(titlesOf(await get('/markets?q=unbounded'))).toEqual([]);
+  });
+
   it('I18-AC15: a list carries no statements, a summary neither descriptions nor statements', async () => {
     const alice = await personWithToken('alice');
     setSnapshotter(fakeSnapshotter({ 'Challenges/Twin.lean': TWIN }));
@@ -432,6 +448,60 @@ describe('ranking', () => {
   });
 });
 
+describe('paging newest first', () => {
+  /** Puts rows in one millisecond, apart only in their microseconds: as fast writes land. */
+  async function sameMillisecond(table: 'markets' | 'orders', ids: string[]) {
+    for (const [i, id] of ids.entries()) {
+      await db.execute(
+        sql`update ${sql.identifier(table)} set created_at = ${`2026-11-25T12:00:00.123${900 - i * 100}Z`}::timestamptz where id = ${id}`,
+      );
+    }
+  }
+
+  it('never skips markets made in the same millisecond, grouped or not', async () => {
+    const alice = await personWithToken('alice');
+    const made: string[] = [];
+    for (const title of ['One', 'Two', 'Three']) made.push((await open(alice.token, { title })).id);
+    await sameMillisecond('markets', made);
+    for (const grouped of [false, true]) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Body = await get(
+          `/markets?status=all&grouped=${grouped}&limit=1${cursor ? `&cursor=${cursor}` : ''}`,
+        );
+        seen.push(...page.items.map((m: Body) => m.id));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(seen, `grouped=${grouped}`).toEqual(made);
+    }
+  });
+
+  it('never skips or repeats trades made in the same millisecond on the tape', async () => {
+    const alice = await personWithToken('alice');
+    const market = await open(alice.token, { title: 'Busy' });
+    for (let i = 0; i < 3; i++) await buy(alice.token, market.id);
+    const fills = (await get(`/markets/${market.id}/orders?limit=10`)).items.map((o: Body) => o.id);
+    await sameMillisecond('orders', fills);
+    const seen: string[] = [];
+    let after: string | null = null;
+    for (let pages = 0; pages < 10; pages++) {
+      const page: Body = await get(`/markets/${market.id}/orders?limit=1${after ? `&after=${after}` : ''}`);
+      seen.push(...page.items.map((o: Body) => o.id));
+      after = page.nextCursor;
+      if (!after) break;
+    }
+    expect([...seen].sort()).toEqual([...fills].sort());
+  });
+
+  it('takes a cursor whose time is not a real moment as no cursor', async () => {
+    const bad = Buffer.from(`2026-02-30T00:00:00.000Z|${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`).toString(
+      'base64url',
+    );
+    expect((await api('GET', `/markets?cursor=${bad}`)).status).toBe(200);
+  });
+});
+
 describe('links', () => {
   /**
    * T, L1 and L2, and R, whose description reduces T to L1 and L2 (linking a
@@ -682,21 +752,30 @@ describe('the backfill after migration 0013 (npm run search:backfill)', () => {
       accountId: alice.account.id,
       body: `See ${ORIGIN}/markets/${target.slug}`,
     });
+    // The same site, written in capitals and with its port: a link when posted, so one in the backfill too.
+    await db.insert(comments).values({
+      problemId: kept.problem.id,
+      accountId: alice.account.id,
+      body: `Also [the target](${ORIGIN.toUpperCase().replace('TEST.LOCAL', 'TEST.LOCAL:80')}/markets/${target.slug}).`,
+    });
     await db.delete(problemParticipants);
 
     expect(await fillStatements({ db, fetch: notFound })).toBe(1);
-    expect(await recordExistingLinks(db)).toBe(2);
+    expect(await recordExistingLinks(db)).toBe(3);
     expect(await recordParticipants(db)).toBe(2);
 
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual(['Kept']);
     expect(titlesOf(await get(`/markets?linksTo=${target.slug}`))).toEqual(['Older']);
-    expect((await get(`/comments?linksTo=${target.slug}`)).items.map((c: Body) => c.problem.title)).toEqual(['Kept']);
+    expect((await get(`/comments?linksTo=${target.slug}`)).items.map((c: Body) => c.problem.title)).toEqual([
+      'Kept',
+      'Kept',
+    ]);
     // Counted again: Target's trade, and Kept's comment; Older has neither.
     expect(titlesOf(await get('/markets?sort=participants')).at(-1)).toBe('Older');
 
-    expect(await recordExistingLinks(db)).toBe(2);
+    expect(await recordExistingLinks(db)).toBe(3);
     expect(await db.select().from(challengeLinks)).toHaveLength(1);
-    expect(await db.select().from(commentLinks)).toHaveLength(1);
+    expect(await db.select().from(commentLinks)).toHaveLength(2);
   });
 
   it('fills statements a batch at a time, past the challenges it can’t fill', async () => {
