@@ -52,7 +52,7 @@ the whole platform.
 
 The seed makes two ordinary accounts to test with (`scripts/seed-accounts.ts`): `dev@proofexchange.test`, a trader,
 and `admin@proofexchange.test`, an admin through `ADMIN_EMAILS` (set in `.env.example`). Both sign in at `/sign-in`
-with the password the seed prints, or `SEED_DEV_PASSWORD`. Never seed a database with real users.
+with the password `1234`, or `SEED_DEV_PASSWORD`. Never seed a database with real users.
 
 ## UI components
 
