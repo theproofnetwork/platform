@@ -60,3 +60,35 @@ body {
   color: var(--color-ink);
   font-family: var(--font-serif);
 }
+
+/*
+ * Scrollbars inside the page (wide tables, the Lean statement): a square ink
+ * thumb on a light track, like the site's frames and buttons. The page's own
+ * scrollbar is left to the browser. Shape is only settable through
+ * `::-webkit-scrollbar` (Chrome, Edge, Safari), which Chrome ignores on an
+ * element that sets `scrollbar-color`, so the standard property is for
+ * Firefox alone, where the thumb's shape is the system's.
+ */
+body * {
+  --scrollbar-thumb: var(--color-ink);
+  --scrollbar-track: var(--color-rule-soft);
+}
+@supports (-moz-appearance: none) {
+  body * {
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+body *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+body *::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 0;
+}
+body *::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+body *::-webkit-scrollbar-corner {
+  background: var(--scrollbar-track);
+}
