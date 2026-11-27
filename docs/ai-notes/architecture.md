@@ -105,6 +105,9 @@ Phase 1 of issue #18, asked for directly. The design, its acceptance criteria an
 
 ## Runner in Rust (2026-11-21)
 
+> **Superseded (2026-11-25):** the backend redesign (#8, #10, PR #11; see "Backend redesign" below and [backend-redesign.md](backend-redesign.md)) replaced this runner and the old Lean verifier, and removed their code (`dd58585`). Kept as the record of what was decided and why.
+
+
 **Decision (Tobias):** the runner is a small Rust service behind its own HTTP API. Only the platform calls it.
 
 **Reason:**
@@ -153,6 +156,9 @@ Phase 1 of issue #18, asked for directly. The design, its acceptance criteria an
 **The Lean verifier image is built by us from source** (Mathlib included), once per verifier version, and published to a registry by digest. Mathlib's prebuilt cache (`lake exe cache get`) is not used: a tampered cache could change what definitions mean in both challenge and submission alike, and the checkers wouldn't notice.
 
 ## The addition: Lean verification (2026-11-21)
+
+> **Superseded (2026-11-25):** the backend redesign (#8, #10, PR #11; see "Backend redesign" below and [backend-redesign.md](backend-redesign.md)) replaced this runner and the old Lean verifier, and removed their code (`dd58585`). Kept as the record of what was decided and why.
+
 
 ### Verification service (F-005, 2026-11-21)
 
