@@ -108,6 +108,13 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
     - Migration 0005 regenerated (participants table and backfill instead of the decay columns); local dev database moved to it in place.
     - Measured again at 100,000 challenges: the home list 43–51 ms, 104 ms by participants (55 ms once vacuumed); searches 10–29 ms.
   - Merged with main (2026-11-26, asked for directly): main had gained the backend redesign (#11, #43) and problems (#46), and the merge conflicted in 26 files. Links, participants and "recently active" now work per problem; migration `0013_search_links` replaces `0005_search_links`; statements come from the verifier's `lean_name` field; main's profiles (`/u/<handle>`, `GET /accounts/{handle}`) replace `/users/<handle>`, with this work's two rules (public activity only, join day only); this work's native select is `ui/NativeSelect` beside #46's `ui/Select`; `recordParticipants` lifts the statement limit. The details are in search.md ("On problems"). All 705 tests pass; typecheck, lint, the Next build and the Workers build are clean.
+  - Automated review of #24 (posted 2026-11-25, after #24 was merged on 2026-11-26; asked for directly). Fixed on main, each with a test that fails without it:
+    - market lists and the trade tape page at the database's microseconds: markets of the same millisecond fell between pages, and the tape, oldest first, repeated a page forever;
+    - a comment's previews (`gist`, `plainPreview`, used by link lists, a problem page's description and a comment's preview image) fall back to the text as written when the parser can't read it, instead of failing the page;
+    - a theorem the module file doesn't declare is read once (`statement` is then `''`), not on every view;
+    - the backfill finds links written with the host in capitals or with its port;
+    - the comment-sort menu sorts on a choice, not on each arrow key (`ui/NativeSelect` `onChoose`).
+    - Already done on main: the race between two creates of one challenge (#56); participants' backfill past the statement limit (it lifts the limit). Unchanged: the comment feed by `linksTo` reads `comment_links` by `problem_id`, and the benchmark now times a problem one comment links to; the native select is recorded in architecture.md.
   - Not built: search by meaning and similar statements (need a model choice, pgvector, an evaluation set and the per-account rate limit), and the MCP tools (the MCP server is F-002's). Needs a spec (spec-questions.md, 19).
 
 ## In progress

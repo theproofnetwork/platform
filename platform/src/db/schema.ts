@@ -182,8 +182,9 @@ export const challenges = pgTable(
     /**
      * The theorem's whole declaration with its doc comment, from `source`
      * (`lib/statement.ts` `fullStatement`), for search and the API. Written
-     * whenever `source` is; null while it is, or when the file doesn't declare
-     * the theorem. Display and search only, like `source`.
+     * whenever `source` is: null while `source` is, and `''` once the file has
+     * been read and doesn't declare the theorem, so it isn't read again on every
+     * view (the API shows both as null). Display and search only, like `source`.
      */
     statement: text('statement'),
     createdBy: uuid('created_by').references(() => accounts.id),

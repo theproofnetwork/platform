@@ -7,7 +7,6 @@ import {
   getTableColumns,
   gt,
   inArray,
-  lt,
   lte,
   not,
   or,
@@ -73,21 +72,39 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // keyset pagination: newest first, by (created_at, id)
 // ---------------------------------------------------------------------------
 
-export function encodeCursor(createdAt: Date, id: string): string {
-  return Buffer.from(`${createdAt.toISOString()}|${id}`).toString('base64url');
+/**
+ * A row's `created_at` as Postgres keeps it, to the microsecond, for a keyset
+ * cursor. A JS `Date` keeps milliseconds: a cursor made from one skips a row of
+ * the same millisecond whose microseconds come before the page's last, and,
+ * oldest first, repeats a page forever (the review of #24).
+ */
+const createdAtText = (column: AnyColumn) =>
+  sql<string>`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/** A keyset cursor: the last row's `created_at` (best from {@link createdAtText}) and id. */
+export function encodeCursor(createdAt: Date | string, id: string): string {
+  const at = typeof createdAt === 'string' ? createdAt : createdAt.toISOString();
+  return Buffer.from(`${at}|${id}`).toString('base64url');
 }
 
-function decodeCursor(cursor: string | undefined): { createdAt: Date; id: string } | null {
+const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+
+/** The cursor's time, as written (it goes to Postgres as text), and id; null for anything else. */
+function decodeCursor(cursor: string | undefined): { createdAt: string; id: string } | null {
   if (!cursor) return null;
-  const [iso, id] = Buffer.from(cursor, 'base64url').toString().split('|');
-  const createdAt = new Date(iso);
-  return id && !Number.isNaN(createdAt.getTime()) && UUID.test(id) ? { createdAt, id } : null;
+  const [at, id] = Buffer.from(cursor, 'base64url').toString().split('|');
+  if (!id || !UUID.test(id) || !at || !CURSOR_TIME.test(at)) return null;
+  // A real moment, not one that rolls over (the 30th of February), which Postgres would refuse.
+  const ms = new Date(at.replace(/(\.\d{3})\d+Z$/, '$1Z'));
+  return !Number.isNaN(ms.getTime()) && ms.toISOString().slice(0, 19) === at.slice(0, 19)
+    ? { createdAt: at, id }
+    : null;
 }
 
 function before(col: { createdAt: AnyColumn; id: AnyColumn }, cursor: string | undefined): SQL | undefined {
   const c = decodeCursor(cursor);
   if (!c) return undefined;
-  return or(lt(col.createdAt, c.createdAt), and(eq(col.createdAt, c.createdAt), lt(col.id, c.id)));
+  return sql`(${col.createdAt}, ${col.id}) < (${c.createdAt}::timestamptz, ${c.id}::uuid)`;
 }
 
 export interface Page<T> {
@@ -142,7 +159,8 @@ export function presentChallenge(c: ChallengeFields, v: Verifier, texts: Challen
     locator: { git, params: c.params },
     snapshot: snapshotOf(c),
     sourceUrl: linkOf(git, parametersOf(v).challenge.fields, c.params),
-    ...(texts === 'all' && { statement: c.statement }),
+    // `''`: the file was read and doesn't declare the theorem (`schema.ts`).
+    ...(texts === 'all' && { statement: c.statement || null }),
     createdAt: c.createdAt,
   };
 }
@@ -293,7 +311,13 @@ function marketQuery(database: Db, texts: ChallengeTexts) {
     statement: texts === 'all' ? challenges.statement : sql<string | null>`null`,
   };
   return database
-    .select({ market: markets, problem: problems, challenge, verifier: verifiers })
+    .select({
+      market: markets,
+      problem: problems,
+      challenge,
+      verifier: verifiers,
+      createdAtText: createdAtText(markets.createdAt),
+    })
     .from(markets)
     .innerJoin(problems, eq(problems.id, markets.problemId))
     .innerJoin(challenges, eq(challenges.id, markets.challengeId))
@@ -633,8 +657,8 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
       .limit(q.limit + 1);
     const more = rows.length > q.limit;
     const items = await hydrate(rows.slice(0, q.limit), database, texts);
-    const last = items[items.length - 1];
-    return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null, ignored };
+    const last = rows[q.limit - 1];
+    return { items, nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null, ignored };
   }
 
   const offset = decodeOffset(q.cursor);
@@ -703,7 +727,7 @@ async function groupedPage(
       where ${marketWhere(q) ?? sql`true`}
     ) ranked
     where ranked.rk = 1 and not ranked.held
-      ${cursor ? sql`and (ranked.created_at < ${cursor.createdAt} or (ranked.created_at = ${cursor.createdAt} and ranked.id < ${cursor.id}))` : sql``}
+      ${cursor ? sql`and (ranked.created_at, ranked.id) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)` : sql``}
     order by ${sql.join(
       [
         ...(keys ?? []).map((k, i) => ordered(sql`ranked.${sql.identifier(`k${i}`)}`, k.direction)),
@@ -716,10 +740,24 @@ async function groupedPage(
   const ids = result.rows.map((r) => r.id).slice(0, q.limit);
   const items = await marketsInOrder(ids, q.summary ? 'none' : 'description', database);
   const more = result.rows.length > q.limit;
-  const last = items[items.length - 1];
+  const last = result.rows[q.limit - 1];
+  // The last row's time to the microsecond, read for it alone: formatting every row before the limit costs a third.
   const nextCursor =
-    !more || !last ? null : keys ? encodeOffset(offset + q.limit) : encodeCursor(last.createdAt, last.id);
+    !more || !last
+      ? null
+      : keys
+        ? encodeOffset(offset + q.limit)
+        : encodeCursor(await createdAtOf(last.id, database), last.id);
   return { items, nextCursor };
+}
+
+/** A market's `created_at` to the microsecond ({@link createdAtText}). */
+async function createdAtOf(marketId: string, database: Db): Promise<string> {
+  const [row] = await database
+    .select({ at: createdAtText(markets.createdAt) })
+    .from(markets)
+    .where(eq(markets.id, marketId));
+  return row.at;
 }
 
 /**
@@ -840,17 +878,16 @@ export async function marketOrders(
 ) {
   const c = decodeCursor(q.after);
   const newestFirst = q.order === 'desc';
-  const past = newestFirst ? lt : gt;
   const dir = newestFirst ? desc : asc;
   const rows = await database
-    .select({ order: orders, label: outcomes.label })
+    .select({ order: orders, label: outcomes.label, createdAtText: createdAtText(orders.createdAt) })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .where(
       and(
         eq(orders.marketId, marketId),
         c
-          ? or(past(orders.createdAt, c.createdAt), and(eq(orders.createdAt, c.createdAt), past(orders.id, c.id)))
+          ? sql`(${orders.createdAt}, ${orders.id}) ${sql.raw(newestFirst ? '<' : '>')} (${c.createdAt}::timestamptz, ${c.id}::uuid)`
           : undefined,
       ),
     )
@@ -867,8 +904,8 @@ export async function marketOrders(
     priceAfter: order.priceAfter,
     createdAt: order.createdAt,
   }));
-  const last = rows[q.limit - 1]?.order;
-  return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
+  const last = rows[q.limit - 1];
+  return { items, nextCursor: more && last ? encodeCursor(last.createdAtText, last.order.id) : null };
 }
 
 /**
