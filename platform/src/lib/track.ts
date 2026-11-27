@@ -62,11 +62,14 @@ export type EventName =
   | 'market_created'
   | 'market_refused'
   | 'pending_market_cancelled'
-  // the getting-started tutorial: opened, each step first reached, and how it ended
+  // the getting-started tutorial: opened, each step first reached (step 1 included), a step back, and how it
+  // ended: finished ('explore' | 'agent') or closed before that, at which step and after how long
   | 'tutorial_opened'
   | 'tutorial_step'
+  | 'tutorial_back'
   | 'tutorial_finished'
-  // onboarding an agent: the prompt copied
+  | 'tutorial_closed'
+  // onboarding an agent: the prompt copied, and from where (`target`: 'tour' | 'agent_link' | 'account')
   | 'agent_prompt_copied';
 
 export interface EventData {
@@ -84,11 +87,16 @@ export interface EventData {
   /**
    * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'whatsapp' | 'link'; how much a sell was:
    * '10' | '50' | '100' | 'custom'; a sort: 'top' | 'new' | …; a reaction's emoji; a finish step:
-   * 'name' | 'password'; how the tutorial ended: 'explore' | 'agent'; where a comment went: 'comment' | 'reply'.
+   * 'name' | 'password'; how the tutorial ended: 'explore' | 'agent'; a tutorial step's name
+   * ('markets' | 'proof' | 'create' | 'agent' | 'prompt'); where an agent prompt was copied; where a comment went: 'comment' | 'reply'.
    */
   target?: string;
   /** A tutorial step, counted from 1. */
   step?: number;
+  /** Which tutorial (`TOUR_VARIANT`), for comparing versions or A/B arms. */
+  variant?: string;
+  /** Whole seconds spent, capped at an hour (`elapsedSeconds`). */
+  seconds?: number;
 }
 
 type Umami = { track: (name: string, data?: Record<string, unknown>) => void };

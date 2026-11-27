@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { shareHref } from '@/components/ShareDialog';
 import { track } from '@/lib/track';
+import { elapsedSeconds } from '@/lib/tutorial';
 
 const URL_ = 'https://qedmarket.com/problems/twin-primes';
 const TEXT = 'Twin primes solved by 2030?';
@@ -70,5 +71,16 @@ describe('track: Umami events', () => {
       },
     });
     expect(() => track('order_placed', { side: 'buy' })).not.toThrow();
+  });
+});
+
+describe('elapsedSeconds: the tour’s time on screen, for its events', () => {
+  it('rounds to whole seconds', () => {
+    expect(elapsedSeconds(1_000, 13_600)).toBe(13);
+  });
+
+  it('never reports less than 0 or more than an hour', () => {
+    expect(elapsedSeconds(5_000, 1_000)).toBe(0);
+    expect(elapsedSeconds(0, 86_400_000)).toBe(3600);
   });
 });
