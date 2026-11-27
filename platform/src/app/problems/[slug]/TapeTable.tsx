@@ -7,11 +7,16 @@ import { EmptyState, Table, TableBody, TableCaption, Td, Th } from '@/components
 import { ago, clock, CURRENCY, day, money, pct, shares } from '@/lib/format';
 import { tradePath } from '@/lib/paths';
 
+/** A fill, and the label of its market when the table mixes several ("by 27 Nov 2027"). */
+export type TapeFill = FillJson & { market?: string };
+
 /**
  * Ported from acceptodds. The market's last fills as a booktabs table, newest
  * first. A sell is a fill with negative shares; it is shown as a sell of their size.
  * `absolute` shows each fill's UTC date and time instead of how long ago it was.
  * The time links to the fill's own page (`/trades/<id>`), its permalink.
+ * Fills that name their market (a problem's tape with no market picked) get a
+ * Market column.
  */
 export function TapeTable({
   fills,
@@ -19,12 +24,13 @@ export function TapeTable({
   caption,
   absolute = false,
 }: {
-  fills: FillJson[];
+  fills: TapeFill[];
   n: number;
   caption?: React.ReactNode;
   absolute?: boolean;
 }) {
   if (fills.length === 0) return <EmptyState>No trades yet.</EmptyState>;
+  const mixed = fills.some((f) => f.market !== undefined);
   return (
     <Table>
       <TableCaption>
@@ -39,6 +45,7 @@ export function TapeTable({
       <thead>
         <tr>
           <Th>{absolute ? 'Time (UTC)' : 'Ago'}</Th>
+          {mixed && <Th className="max-sm:hidden">Market</Th>}
           <Th>Side</Th>
           <Th numeric>Shares</Th>
           <Th className="max-sm:hidden">Outcome</Th>
@@ -70,10 +77,13 @@ export function TapeTable({
                   )}
                 </Link>
               </Td>
+              {mixed && <Td className="whitespace-nowrap text-subtle max-sm:hidden">{o.market}</Td>}
               <Td className={`whitespace-nowrap ${sell ? 'text-down' : 'text-up'}`}>
                 {sell ? 'sell' : 'buy'}
                 {/* On phones the outcome joins the side, for the width. */}
                 <span className={`sm:hidden ${OUTCOME[o.outcome].text}`}> {o.outcome.toUpperCase()}</span>
+                {/* And the market, under them. */}
+                {mixed && <span className="block text-xs text-subtle sm:hidden">{o.market}</span>}
               </Td>
               <Td numeric>{shares(sell ? o.sharesMicro.slice(1) : o.sharesMicro, 2)}</Td>
               <Td className={`max-sm:hidden ${OUTCOME[o.outcome].text}`}>{o.outcome.toUpperCase()}</Td>
