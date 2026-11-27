@@ -1,0 +1,77 @@
+import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { notFound, redirect } from 'next/navigation';
+import type { MarketJson, PositionJson } from '@/components/market-types';
+import { parametersOf } from '@/lib/contract/parameters';
+import { queryString, submitPath } from '@/lib/paths';
+import { SUBMISSIONS_PAGE, type SubmissionJson } from '@/lib/submissions';
+import { toWire } from '@/server/api/http';
+import { viewerFromHeaders } from '@/server/auth';
+import { accountPositions, findProblem, findVerifier, listSubmissions, presentProblem } from '@/server/views';
+import { SubmitLive, type SubmitInitial } from './SubmitLive';
+
+export const dynamic = 'force-dynamic';
+
+type Props = {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+async function find(params: Props['params']) {
+  try {
+    return await findProblem(decodeURIComponent((await params).slug));
+  } catch {
+    return null;
+  }
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const problem = await find(params);
+  return problem ? { title: `Submit a proof · P${problem.number} · qedmarket` } : {};
+}
+
+/**
+ * Where a problem's proofs are submitted (issue #68): the form, what a pass
+ * would resolve and pay the viewer, and every earlier submission that has not
+ * closed a market. Its canonical path is `/problems/<number>/submit`. All of
+ * it reads and writes through the public API: `GET /problems/{id}/submissions`
+ * and `POST /markets/{id}/submissions`.
+ */
+export default async function SubmitPage({ params, searchParams }: Props) {
+  const found = await find(params);
+  if (!found) notFound();
+  const canonical = submitPath(found);
+  if (`/problems/${(await params).slug}/submit` !== canonical) redirect(canonical + queryString(await searchParams));
+  const problem = await presentProblem(found);
+
+  // The fields each verifier wants of a submission, beside its repository.
+  const fields: SubmitInitial['fields'] = {};
+  for (const id of new Set(problem.markets.map((m) => m.verifier.id))) {
+    const verifier = await findVerifier(id);
+    if (verifier) fields[id] = parametersOf(verifier).submission.fields;
+  }
+
+  const viewer = await viewerFromHeaders(await headers());
+  const account = viewer?.account ?? null;
+  const ids = new Set(problem.markets.map((m) => m.id));
+  const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
+  const submissions = await listSubmissions({ problemId: problem.id, limit: SUBMISSIONS_PAGE });
+
+  const initial: SubmitInitial = {
+    problem: {
+      id: problem.id,
+      number: problem.number,
+      question: problem.question,
+      url: problem.url,
+      markets: toWire(problem.markets) as MarketJson[],
+    },
+    fields,
+    submissions: toWire(submissions) as { items: SubmissionJson[]; nextCursor: string | null },
+    viewer: { signedIn: account !== null, positions: toWire(positions) as PositionJson[] },
+  };
+  return (
+    <main>
+      <SubmitLive initial={initial} />
+    </main>
+  );
+}

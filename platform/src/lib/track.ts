@@ -55,6 +55,9 @@ export type EventName =
   | 'comment_link_copied'
   | 'comments_sorted'
   | 'comments_agents_toggled'
+  // proofs (issue #68): sent, accepted (`on`: an earlier submission of the same commit came back) or refused
+  | 'proof_submitted'
+  | 'proof_refused'
   // the getting-started tutorial: opened, each step first reached, and how it ended
   | 'tutorial_opened'
   | 'tutorial_step'
