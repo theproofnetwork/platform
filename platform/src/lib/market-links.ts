@@ -12,7 +12,7 @@ import { pageOfPath } from './paths';
  * platform's own origin naming a problem's page, a market's page or its trades
  * page (by slug or by id), or a comment's or a trade's page, which
  * `server/links.ts` counts as a link to the problem it is on; with any query or
- * anchor. That is what the API's `url` fields and a comment's "copy link" give.
+ * anchor. That is what the API's `url` fields and a comment's share icon copies.
  * A problem's short id in the text (`P123`, issue #38) is a link to it too, on
  * any origin.
  */
