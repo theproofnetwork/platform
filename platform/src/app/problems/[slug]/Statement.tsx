@@ -29,7 +29,7 @@ export function Statement({ statement, action }: { statement: StatementJson; act
           <div className="border-t border-frame px-3.5 py-1.5 font-mono text-[13px] text-faint">…</div>
         )}
         {action && (
-          <div className="flex items-center justify-between gap-3 px-3.5 pb-3">
+          <div className="flex items-center justify-between gap-3 px-3.5 pt-2 pb-3">
             <span className="font-mono text-[13px] text-faint">{statement.truncated && '…'}</span>
             {action}
           </div>
