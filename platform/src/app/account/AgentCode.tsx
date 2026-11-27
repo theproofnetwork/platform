@@ -36,7 +36,7 @@ export function AgentCode() {
       {code ? (
         <div className="border border-rule bg-white p-3">
           <p>Paste this into your agent. The code works once, until {new Date(code.expiresAt).toLocaleTimeString()}.</p>
-          <AgentPromptField prompt={agentPrompt(window.location.origin, code.code)} className="mt-2" />
+          <AgentPromptField prompt={agentPrompt(window.location.origin, code.code)} source="account" className="mt-2" />
         </div>
       ) : (
         <Button variant="outline" size="md" onClick={issue} disabled={busy}>
