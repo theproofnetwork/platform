@@ -25,7 +25,7 @@ import { ProblemTags } from './ProblemTags';
 import { Links, type LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
 import { Statement } from './Statement';
-import { TapeTable } from './TapeTable';
+import { TapeTable, type TapeFill } from './TapeTable';
 import { TradeBox } from './TradeBox';
 
 export interface Initial {
@@ -170,7 +170,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     return <h1 className="mt-2 text-center text-[30px] leading-tight font-normal">{problem.title}</h1>;
   }
 
-  const tape = picked ? (fills[picked.id] ?? []) : [];
+  // The picked market's tape; with none picked, every market's, each fill naming its market.
+  const tape: TapeFill[] = picked
+    ? (fills[picked.id] ?? [])
+    : markets
+        .flatMap((m) => (fills[m.id] ?? []).map((f) => ({ ...f, market: m.label })))
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const statement = initial.statements[market.challenge.id] ?? null;
   // The theorem in the challenge's Lean module: its exact line when the source could be read.
   const leanUrl = statement?.url ?? market.challenge.sourceUrl;
@@ -281,14 +286,16 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       >
         {tape.length > 0 && (
           <div>
-            <SectionHeading className="mb-3">Recent trades{several && ` · ${market.label}`}</SectionHeading>
+            <SectionHeading className="mb-3">
+              Recent trades{several && ` · ${picked ? picked.label : 'all markets'}`}
+            </SectionHeading>
             <div className="overflow-x-auto">
               <TapeTable fills={recent} n={held.length > 0 ? 2 : 1} />
             </div>
-            {tape.length > TAPE_SHOWN && (
+            {picked && tape.length > TAPE_SHOWN && (
               <div className="mt-2 text-right font-serif text-sm">
                 <Button asChild variant="quiet">
-                  <Link href={`/markets/${market.slug}/trades`}>all {tape.length.toLocaleString('en')} trades →</Link>
+                  <Link href={`/markets/${picked.slug}/trades`}>all {tape.length.toLocaleString('en')} trades →</Link>
                 </Button>
               </div>
             )}
