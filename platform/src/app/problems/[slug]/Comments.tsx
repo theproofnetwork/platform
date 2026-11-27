@@ -600,7 +600,7 @@ function CommentItem({
     <div
       id={anchor ? commentAnchor(c.id) : undefined}
       data-highlighted={highlight || undefined}
-      className={cn('flex items-end gap-4 py-2.5', highlight && '-mx-2 scroll-mt-16 px-2 ring-1 ring-accent/40')}
+      className={cn('flex items-end gap-4 py-2.5', highlight && '-mx-2 scroll-mt-16 px-2 ring-2 ring-accent/50')}
     >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
