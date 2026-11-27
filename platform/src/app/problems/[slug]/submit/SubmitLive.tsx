@@ -137,22 +137,26 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
         </div>
       )}
 
-      <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
-        <SubmitForm
-          key={index}
-          target={target}
-          fields={initial.fields[target.verifierId] ?? {}}
-          signedIn={initial.viewer.signedIn}
-        />
-        <Payout target={target} positions={initial.viewer.positions} signedIn={initial.viewer.signedIn} />
-      </div>
+      {initial.viewer.signedIn ? (
+        <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
+          <SubmitForm key={index} target={target} fields={initial.fields[target.verifierId] ?? {}} />
+          <Payout target={target} positions={initial.viewer.positions} signedIn />
+        </div>
+      ) : (
+        // Signed out: no fields, only the way to sign in.
+        <div className="mt-8 flex flex-col items-center gap-4 text-center">
+          <p className="max-w-[440px] font-sans text-sm leading-relaxed text-subtle">
+            Sign in to submit a proof. You give a public GitHub repository at a commit; if it passes the verifier, the
+            markets it counts for resolve YES.
+          </p>
+          <Button asChild variant="outline" size="md" className="px-6 py-2.5 text-base">
+            <SignInLink>Sign in</SignInLink>
+          </Button>
+        </div>
+      )}
 
       <div className="mt-12">
         <SectionHeading className="mb-1">Submissions</SectionHeading>
-        <Fine className="mt-0">
-          Verifying now, or checked without closing a market. Each links to its own page.
-          {pending && ' Updates by itself.'}
-        </Fine>
         {rest.length === 0 ? (
           <EmptyState>No submission{passed.length ? ' besides the one that passed' : ' yet'}.</EmptyState>
         ) : (
@@ -194,16 +198,15 @@ function Solved({ submission }: { submission: SubmissionJson }) {
 }
 
 /** The form: a repository at a commit, then the verifier's own fields. */
-function SubmitForm({ target, fields, signedIn }: { target: Target; fields: Fields; signedIn: boolean }) {
+function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
   const router = useRouter();
   const market = target.open[0] ?? null;
-  const lead = target.markets[0];
   const [repo, setRepo] = useState('');
   const [commit, setCommit] = useState('');
   const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const disabled = !signedIn || !market || busy;
+  const disabled = !market || busy;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -237,22 +240,9 @@ function SubmitForm({ target, fields, signedIn }: { target: Target; fields: Fiel
     setBusy(false);
   }
 
-  const challenge = lead.challenge;
   return (
     <form onSubmit={submit} aria-label="Submit a proof" className="font-sans text-sm">
       <SectionHeading className="mb-1">Your proof</SectionHeading>
-      <p className="leading-relaxed text-subtle">
-        A public GitHub repository at a commit, checked by <b>{lead.verifier.name}</b> against{' '}
-        {challenge.sourceUrl ? (
-          <a href={challenge.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline">
-            the challenge
-          </a>
-        ) : (
-          'the challenge'
-        )}
-        . The repository is copied when you submit, so it may change or go away afterwards; it must be at most 100 MB as
-        a git bundle, without submodules.
-      </p>
       <Field label="Repository">
         <Input
           name="repository"
@@ -286,15 +276,9 @@ function SubmitForm({ target, fields, signedIn }: { target: Target; fields: Fiel
           disabled={disabled}
         />
       ))}
-      {signedIn ? (
-        <Button type="submit" disabled={disabled} className="mt-4 py-2.5 text-base">
-          {busy ? 'Submitting…' : 'Submit proof'}
-        </Button>
-      ) : (
-        <Button asChild className="mt-4 py-2.5 text-base">
-          <SignInLink>Sign in to submit</SignInLink>
-        </Button>
-      )}
+      <Button type="submit" disabled={disabled} className="mt-4 py-2.5 text-base">
+        {busy ? 'Submitting…' : 'Submit proof'}
+      </Button>
       {!market && (
         <Note ok={false}>
           Every market on this statement is past its due date or resolved: it takes no new submissions.
