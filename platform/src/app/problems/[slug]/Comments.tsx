@@ -1,5 +1,6 @@
 'use client';
 
+import { Check, Share } from 'lucide-react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/SignInLink';
 import { profilePath } from '@/lib/links';
@@ -599,10 +600,7 @@ function CommentItem({
     <div
       id={anchor ? commentAnchor(c.id) : undefined}
       data-highlighted={highlight || undefined}
-      className={cn(
-        'flex items-end gap-4 py-2.5',
-        highlight && '-mx-2 scroll-mt-16 px-2 ring-1 ring-accent/40',
-      )}
+      className={cn('flex items-end gap-4 py-2.5', highlight && '-mx-2 scroll-mt-16 px-2 ring-1 ring-accent/40')}
     >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
@@ -627,10 +625,12 @@ function CommentItem({
           {/* Its page, to share or to paste into another discussion, where it counts as a link to this problem. */}
           <CopyButton
             variant="quiet"
-            className="underline"
+            className="hover:text-ink"
             value={c.url}
-            label="copy link"
-            copiedLabel="link copied"
+            label={<Share aria-hidden="true" strokeWidth={1.75} className="size-3.5" />}
+            copiedLabel={<Check aria-hidden="true" strokeWidth={1.75} className="size-3.5 text-up" />}
+            copiedText="Link copied"
+            aria-label="Copy a link to this comment"
             failedText="Could not copy: the comment’s time links to its page."
             title="Copy a link to this comment"
             onCopied={() => track('comment_link_copied')}
