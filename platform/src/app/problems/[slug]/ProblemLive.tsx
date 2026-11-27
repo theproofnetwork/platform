@@ -318,11 +318,13 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             </div>
           )}
           {/* Proofs close the markets (issue #68): the form and every earlier attempt are on their own page. */}
-          <Button asChild variant="outline" className="mt-4 py-3 text-base">
-            <Link href={submitPath(problem)}>
-              {markets.some((m) => m.status === 'open') ? 'Submit a proof' : 'Proof submissions'}
-            </Link>
-          </Button>
+          <div className="mt-4 flex justify-center">
+            <Button asChild variant="outline" size="md">
+              <Link href={submitPath(problem)}>
+                {markets.some((m) => m.status === 'open') ? 'Submit a proof' : 'Proof submissions'}
+              </Link>
+            </Button>
+          </div>
         </div>
       </div>
 
