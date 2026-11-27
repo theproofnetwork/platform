@@ -3,12 +3,14 @@ import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson } from '@/components/market-types';
 import { COMMENT_PAGE } from '@/lib/comment-limits';
-import { problemPath, queryString, UUID } from '@/lib/paths';
+import { plainPreview } from '@/lib/markdown-tree';
+import { COMMENT_IMAGE, commentImagePath, problemPath, queryString, UUID } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
-import { commentThread, listCommentFeed, listComments } from '@/server/comments';
+import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@/server/comments';
+import { pageUrl } from '@/server/site';
 import {
   accountPositions,
   findChallenge,
@@ -43,9 +45,30 @@ async function find(params: Props['params']) {
   return findProblem(ref);
 }
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
   const problem = await find(params);
-  return problem ? { title: `${(await presentProblem(problem)).question} · P${problem.number} · qedmarket` } : {};
+  if (!problem) return {};
+  const title = `${(await presentProblem(problem)).question} · P${problem.number} · qedmarket`;
+  const linked = (await searchParams).comment;
+  const comment =
+    typeof linked === 'string' && UUID.test(linked.toLowerCase()) ? await getCommentEntry(linked.toLowerCase()) : null;
+  if (!comment || comment.problem.id !== problem.id) return { title };
+  // A comment's link (issue #37) previews as the comment: who wrote it, their stake, what they wrote.
+  const heading = `${comment.author.displayName} on P${problem.number}: ${problem.title}`;
+  const description = plainPreview(comment.body, 200);
+  const image = { url: pageUrl(commentImagePath(comment.id)), ...COMMENT_IMAGE, alt: `${heading}: ${description}` };
+  return {
+    title,
+    openGraph: {
+      type: 'article',
+      siteName: 'qedmarket',
+      url: comment.url,
+      title: heading,
+      description,
+      images: [image],
+    },
+    twitter: { card: 'summary_large_image', title: heading, description, images: [image] },
+  };
 }
 
 /**

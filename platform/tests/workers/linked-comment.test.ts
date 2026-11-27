@@ -102,3 +102,29 @@ describe.skipIf(!base || !chromePath)('a comment’s link', () => {
     expect(s.visible).toBe(true);
   });
 });
+
+describe.skipIf(!base)('a comment’s link preview', () => {
+  it('I37: the page it opens names the comment, its author and an image of it, which renders on Workers', async () => {
+    const deep = (await feed()).find((c) => c.body === 'Only up to a constant.')!;
+    const html = await (await fetch(`${base}/comments/${deep.id}`)).text();
+    const meta = (key: string) =>
+      new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)"`).exec(html)?.[1].replace(/&amp;/g, '&');
+    expect(meta('og:title')).toMatch(/ on P\d+: /);
+    expect(meta('og:description')).toBe('Only up to a constant.');
+    expect(meta('twitter:card')).toBe('summary_large_image');
+    const image = meta('og:image')!;
+    expect(new URL(image).pathname).toBe(`/comments/${deep.id}/image`);
+
+    const res = await fetch(`${base}/comments/${deep.id}/image`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/png');
+    const png = new Uint8Array(await res.arrayBuffer());
+    expect([...png.slice(1, 4)].map((b) => String.fromCharCode(b)).join('')).toBe('PNG');
+    // 1200 × 630, from the header.
+    const view = new DataView(png.buffer);
+    expect([view.getUint32(16), view.getUint32(20)]).toEqual([1200, 630]);
+
+    expect((await fetch(`${base}/comments/00000000-0000-0000-0000-000000000000/image`)).status).toBe(404);
+    expect((await fetch(`${base}/comments/nope/image`)).status).toBe(404);
+  });
+});

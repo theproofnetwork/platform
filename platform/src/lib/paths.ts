@@ -12,6 +12,9 @@ import { problemPath, problemSharePath, profilePath, type ProblemRef } from './l
 export { problemPath, problemSharePath, type ProblemRef };
 export const marketPath = (problem: ProblemRef, marketSlug: string) => problemPath(problem, marketSlug);
 export const commentPath = (id: string) => `/comments/${id}`;
+/** A comment's link preview image, and its size (Open Graph's, X's large card). */
+export const commentImagePath = (id: string) => `/comments/${id}/image`;
+export const COMMENT_IMAGE = { width: 1200, height: 630 } as const;
 /** A comment's anchor on its problem's page (issue #37). */
 export const commentAnchor = (id: string) => `comment-${id}`;
 /**
