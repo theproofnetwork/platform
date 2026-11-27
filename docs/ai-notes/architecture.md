@@ -462,3 +462,23 @@ Worker also puts the policy on the *request*, from which vinext reads the nonce 
 middleware. No `'strict-dynamic'`: the analytics script is added from code, so its origin is listed instead. Styles
 allow `'unsafe-inline'` (React `style` attributes, KaTeX). `/docs` keeps its own policy and loads Scalar with an
 `integrity` hash. Tested against the Workers build (`npm run test:workers`), not `next dev`, which never runs the Worker.
+
+## Problem numbers and URLs (issue #38, 2026-11-27)
+
+A problem's short id is `problems.number`, a Postgres identity column starting at 100 (migration
+`0015_problem_numbers.sql` numbers existing problems by creation, then moves the sequence past them). It is written
+`P<number>`. An identity column, not a counter in code: the database hands out each number once, even when two problems
+are made at the same moment.
+
+- **URLs.** The canonical page is `/problems/<number>`. `/p/<number>` and `/p/<slug>` (the share link) redirect there,
+  and so do the older `/problems/<slug>` and `/problems/<id>`, with their query. This is our reading of Ben's answer;
+  it is logged in spec-questions.md. Every path comes from `lib/links.ts` (`problemPath`, `problemSharePath`), which
+  takes `{ number, slug }`, so making another form canonical is a change in one place. The redirects are temporary
+  (307), so browsers don't cache them while the choice may still change.
+- **Slugs.** A slug never looks like a number (`123`, `p123`): new ones get `-problem` appended, and the migration
+  renames any old one. So a path segment is a number exactly when it is digits, or `P` and digits.
+- **`P123` in text.** It is linked when rendered (`remarkProblemRefs` in `lib/markdown.ts`) and recorded as a link
+  (`problemRefs` in `lib/markdown-tree.ts`, via `linkedPages`). Neither happens in code, maths or a link's text. The
+  rule is a capital `P` and 3 or more digits with no leading zero, standing alone, so "step P1" stays text. The rendered
+  href is built from the digits only. A number with no problem behind it still renders as a link, to a 404, because the
+  renderer does not know which numbers exist; it is never recorded as a link.

@@ -24,18 +24,21 @@ import { siteOrigin } from './site';
  */
 
 /**
- * The existing problems a text links to (`pages`, from `linkedPages`): by slug
- * or id as their pages are, or through a link to a market, a comment or a
+ * The existing problems a text links to (`pages`, from `linkedPages`): by number
+ * (`P123` in the text, issue #38), slug or id as their pages are, or through a link to a market, a comment or a
  * trade on one, except `ownProblemId`, in id order.
  */
 export async function linkedProblems(pages: LinkedPages, ownProblemId: string | null, tx: Executor): Promise<string[]> {
   const { problems: problemRefs, markets: marketRefs, comments: commentIds, trades: tradeIds } = pages;
   if (problemRefs.length + marketRefs.length + commentIds.length + tradeIds.length === 0) return [];
   const problemIds = problemRefs.filter((ref) => UUID.test(ref));
+  // A number (a `P123` in the text, or `/problems/123`), as `pageOfPath` gives it: digits; a slug never is.
+  const problemNumbers = problemRefs.filter((ref) => /^\d+$/.test(ref)).map(Number);
   const marketIds = marketRefs.filter((ref) => UUID.test(ref));
   const named = or(
     problemRefs.length > 0 ? inArray(problems.slug, problemRefs) : undefined,
     problemIds.length > 0 ? inArray(problems.id, problemIds) : undefined,
+    problemNumbers.length > 0 ? inArray(problems.number, problemNumbers) : undefined,
     marketRefs.length > 0
       ? inArray(
           problems.id,

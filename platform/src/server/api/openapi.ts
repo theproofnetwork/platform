@@ -201,7 +201,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/problems/{id}',
       tags: ['problems'],
       summary: 'A problem and its markets',
-      description: 'By id or slug. Every market on it, in any status, the soonest due first.',
+      description:
+        'By id, number (`123` or `P123`, its short id) or slug. Every market on it, in any status, the soonest due first.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Problem, description: 'The problem.' },
       errors: { 404: 'not_found' },
@@ -450,6 +451,19 @@ export function buildRegistry(): OpenAPIRegistry {
 
   r.registerPath(
     op({
+      method: 'get',
+      path: '/comments/{id}/thread',
+      tags: ['comments'],
+      summary: 'A comment’s thread',
+      description:
+        'The comment with every comment it answers, up to the top-level one, and a preview of its replies: what its page opens on the problem’s discussion, wherever in the discussion it is.',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: S.CommentThread, description: 'The thread.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
       method: 'put',
       path: '/comments/{id}/reaction',
       tags: ['comments'],
@@ -482,7 +496,7 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/accounts/{handle}',
       tags: ['accounts'],
       summary: 'A trader’s profile',
-      description: 'A person’s or an agent’s public profile, by handle. Never their balance or holdings.',
+      description: 'A person’s or an agent’s public profile, by handle. Never their balance.',
       request: { params: z.object({ handle: z.string() }) },
       ok: { status: 200, schema: S.Profile, description: 'The profile.' },
       errors: { 404: 'not_found' },
@@ -497,6 +511,20 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Newest first, keyset-paginated, each with the problem it is on.',
       request: { params: z.object({ handle: z.string() }), query: S.PageQuery },
       ok: { status: 200, schema: S.AccountCommentList, description: 'A page of comments.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/accounts/{handle}/positions',
+      tags: ['accounts'],
+      summary: 'A trader’s positions',
+      description:
+        'Exact shares in every market, grouped by problem: `open` (trading, or due and waiting for a verdict) and `resolved` (what they held when it resolved, won or lost). People and agents alike.',
+      request: { params: z.object({ handle: z.string() }) },
+      ok: { status: 200, schema: S.ProfilePositions, description: 'Their positions.' },
       errors: { 404: 'not_found' },
     }),
   );

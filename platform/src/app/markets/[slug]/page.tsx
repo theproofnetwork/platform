@@ -11,5 +11,5 @@ export const dynamic = 'force-dynamic';
 export default async function MarketPage({ params }: { params: Promise<{ slug: string }> }) {
   const market = await findMarket(decodeURIComponent((await params).slug));
   if (!market) notFound();
-  redirect(problemPath(market.problem.slug, market.slug));
+  redirect(problemPath(market.problem, market.slug));
 }

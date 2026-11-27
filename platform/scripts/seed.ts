@@ -29,6 +29,7 @@ import {
   accounts,
   markets,
   problemParticipants,
+  problems,
   outcomes,
   type Account,
   type Challenge,
@@ -36,7 +37,7 @@ import {
 } from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
-import { problemPath } from '@/lib/paths';
+import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
 import { createAccount } from '@/server/accounts';
 import { recordParticipants } from '@/server/participants';
@@ -565,6 +566,24 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
   return count;
 }
 
+/**
+ * A discussion longer than its first page on the first open problem (issue
+ * #37): its oldest new thread, a reply three levels deep, ends up on page 2,
+ * and the last comment links to that reply, so following the link shows the
+ * "Linked comment" block.
+ */
+async function seedLongDiscussion(open: SeededMarket[], traders: Account[]) {
+  const problemId = open[0].problemId;
+  const say = (body: string, parentId?: string) =>
+    postComment({ problemId, accountId: pick(traders).id, body, parentId }, db);
+  let parent = (await say('Where does the usual heuristic for this one break down?')).id;
+  for (const body of ['It assumes independence of the steps.', 'Which fails for small n.', 'Only up to a constant.'])
+    parent = (await say(body, parent)).id;
+  for (let i = 0; i < 22; i++) await say(pick(COMMENTS));
+  await say(`An older point, still the crux: [this reply](${pageUrl(commentPath(parent))}).`);
+  return 4 + 22 + 1;
+}
+
 /** The challenges `seedLinks` adds: a lemma split off Collatz and a challenge reducing Collatz to it. */
 const LINKED = {
   noCycles: {
@@ -605,7 +624,9 @@ end Challenges.CollatzReduction
 async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Account[]) {
   // Links count as absolute URLs on the site's origin (`lib/market-links.ts`); written as Markdown links, they
   // count on any host, `localhost` too (a bare URL counts only on a host with a dot, as GFM links it).
-  const link = (problemId: string) => pageUrl(problemPath(problemId));
+  const problemOf = async (problemId: string) =>
+    (await db.select().from(problems).where(eq(problems.id, problemId)))[0];
+  const link = async (problemId: string) => pageUrl(problemPath(await problemOf(problemId)));
   const on = (slug: string) => all.find((m) => m.challengeSlug === slug && !m.due && m.closedDaysAgo === undefined)!;
   const make = async (seed: (typeof LINKED)[keyof typeof LINKED], description: string) => {
     const { challenge } = await createChallenge(
@@ -637,18 +658,18 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
   const noCycles = await make(
     LINKED.noCycles,
     'The only cycle of the Collatz map is $1 \\to 4 \\to 2 \\to 1$. Half of [the Collatz conjecture](' +
-      link(collatz.problemId) +
+      (await link(collatz.problemId)) +
       ').',
   );
   const reduction = await make(
     LINKED.reduction,
-    `Reduces [the Collatz conjecture](${link(collatz.problemId)}) to bounded orbits: a bounded orbit ends in a cycle, and [the only cycle is the trivial one](${link(noCycles)}).`,
+    `Reduces [the Collatz conjecture](${await link(collatz.problemId)}) to bounded orbits: a bounded orbit ends in a cycle, and [the only cycle is the trivial one](${await link(noCycles)}).`,
   );
   await postComment(
     {
       problemId: collatz.problemId,
       accountId: pick(people).id,
-      body: `Someone split this up: [Collatz from bounded orbits](${link(reduction)}) leaves bounded orbits as the hard part.`,
+      body: `Someone split this up: [Collatz from bounded orbits](${await link(reduction)}) leaves bounded orbits as the hard part.`,
     },
     db,
   );
@@ -656,7 +677,8 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
     {
       problemId: on('twin-primes').problemId,
       accountId: pick(people).id,
-      body: `The sieve bounds behind [Goldbach up to 10⁶](${link(on('goldbach-small').problemId)}) are the ones people use here too.`,
+      // A short id in the text links too (issue #38).
+      body: `The sieve bounds behind P${(await problemOf(on('goldbach-small').problemId)).number} (Goldbach up to 10⁶) are the ones people use here too.`,
     },
     db,
   );
@@ -798,6 +820,8 @@ async function main() {
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);
   const tagged = await seedTags(all);
+  // Last of the random steps, so the ones before draw the same numbers as before it was added.
+  const long = await seedLongDiscussion(open, traders);
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
@@ -815,7 +839,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

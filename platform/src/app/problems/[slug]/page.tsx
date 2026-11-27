@@ -1,13 +1,16 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson } from '@/components/market-types';
 import { COMMENT_PAGE } from '@/lib/comment-limits';
+import { plainPreview } from '@/lib/markdown-tree';
+import { COMMENT_IMAGE, commentImagePath, problemPath, queryString, UUID } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
-import { listCommentFeed, listComments } from '@/server/comments';
+import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@/server/comments';
+import { pageUrl } from '@/server/site';
 import {
   accountPositions,
   findChallenge,
@@ -18,7 +21,7 @@ import {
   marketOrders,
   presentProblem,
 } from '@/server/views';
-import type { CommentListJson } from './Comments';
+import type { CommentListJson, CommentThreadJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
 
 export const dynamic = 'force-dynamic';
@@ -31,9 +34,41 @@ type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const problem = await findProblem(decodeURIComponent((await params).slug));
-  return problem ? { title: `${(await presentProblem(problem)).question} · qedmarket` } : {};
+/** The problem a path segment names: by number (its canonical page), slug or id. */
+async function find(params: Props['params']) {
+  let ref: string;
+  try {
+    ref = decodeURIComponent((await params).slug);
+  } catch {
+    return null;
+  }
+  return findProblem(ref);
+}
+
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
+  const problem = await find(params);
+  if (!problem) return {};
+  const title = `${(await presentProblem(problem)).question} · P${problem.number} · qedmarket`;
+  const linked = (await searchParams).comment;
+  const comment =
+    typeof linked === 'string' && UUID.test(linked.toLowerCase()) ? await getCommentEntry(linked.toLowerCase()) : null;
+  if (!comment || comment.problem.id !== problem.id) return { title };
+  // A comment's link (issue #37) previews as the comment: who wrote it, their stake, what they wrote.
+  const heading = `${comment.author.displayName} on P${problem.number}: ${problem.title}`;
+  const description = plainPreview(comment.body, 200);
+  const image = { url: pageUrl(commentImagePath(comment.id)), ...COMMENT_IMAGE, alt: `${heading}: ${description}` };
+  return {
+    title,
+    openGraph: {
+      type: 'article',
+      siteName: 'qedmarket',
+      url: comment.url,
+      title: heading,
+      description,
+      images: [image],
+    },
+    twitter: { card: 'summary_large_image', title: heading, description, images: [image] },
+  };
 }
 
 /**
@@ -41,13 +76,21 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * box that picks the market, and the problem's discussion. The first render
  * reads what the public API would return (in its wire form); from then on
  * `ProblemLive` polls `/api/v1` itself. `?market=<slug>` picks the market the
- * trade box opens on.
+ * trade box opens on, and `?comment=<id>` a comment to show highlighted with
+ * its thread (where `/comments/<id>` sends a person; issue #37).
+ *
+ * Its canonical path is `/problems/<number>` (`lib/links.ts` `problemPath`,
+ * issue #38); `/problems/<slug>` and `/problems/<id>`, as older links have
+ * them, redirect there with their query.
  */
 export default async function ProblemPage({ params, searchParams }: Props) {
-  const found = await findProblem(decodeURIComponent((await params).slug));
+  const found = await find(params);
   if (!found) notFound();
+  const query = await searchParams;
+  const canonical = problemPath(found);
+  if (`/problems/${(await params).slug}` !== canonical) redirect(canonical + queryString(query));
   const problem = await presentProblem(found);
-  const wanted = (await searchParams).market;
+  const wanted = query.market;
 
   const fills: Record<string, FillJson[]> = {};
   for (const m of problem.markets) fills[m.id] = toWire(await allOrders(m.id)) as FillJson[];
@@ -58,6 +101,10 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
   const following = account ? await isFollowing(account.id, problem.id) : false;
   const comments = await listComments(problem.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
+  // A linked comment, if it is on this problem: anything else is ignored.
+  const linkedId = typeof query.comment === 'string' ? query.comment.toLowerCase() : null;
+  const thread = linkedId && UUID.test(linkedId) ? await commentThread(linkedId, account?.id ?? null) : null;
+  const linked = thread && thread.problemId === problem.id ? thread : null;
 
   // The Lean statement of each challenge the markets are on: usually one.
   const statements: Record<string, StatementJson> = {};
@@ -82,6 +129,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
     statements,
     selected: typeof wanted === 'string' ? wanted : null,
     comments: toWire(comments) as CommentListJson,
+    linked: linked && (toWire(linked) as CommentThreadJson),
     links: {
       outgoing: toWire(outgoing.items) as MarketJson[],
       incoming: toWire(incoming.items) as MarketJson[],

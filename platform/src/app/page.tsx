@@ -26,6 +26,7 @@ import {
 } from '@/components/ui';
 import { day, money, shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
+import { shortId } from '@/lib/problem-numbers';
 import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
@@ -524,42 +525,48 @@ function MarketRow({
     // The whole row opens the problem: the title's link covers it (`after:inset-0`), and the
     // links inside it (a holding's market, the tags) sit above that.
     <li className="relative flex min-h-16 items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
-      <div className="min-w-0 flex-1">
-        <Link
-          href={problemPath(m.problem.slug, m.slug)}
-          className="block truncate after:absolute after:inset-0 hover:underline"
-        >
-          {m.problem.title}
-        </Link>
-        {/* On a phone, the due date moves under the title. */}
-        <div className="font-sans text-xs whitespace-nowrap text-muted sm:hidden">
-          <Due m={m} siblings={siblings} />
-        </div>
-        {held && held.length > 0 && (
-          // One line per holding, the next deadline first.
-          <ul aria-label="Your positions" className="my-1.5 space-y-1 pl-3 font-sans text-xs">
-            {held.map((h) => (
-              <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
-                <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
-                <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
-                <Link
-                  href={problemPath(m.problem.slug, h.marketSlug)}
-                  className="relative z-10 text-muted hover:underline"
-                >
-                  @ {h.market}
-                </Link>
-                <Pnl of={pnl?.get(`${h.marketId}:${h.outcome}`)} />
-              </li>
-            ))}
-          </ul>
-        )}
-        {m.problem.tags.length > 0 && (
-          <div className="relative z-10 mt-1 flex w-fit flex-wrap gap-1 font-sans text-xs">
-            {m.problem.tags.map((t) => (
-              <TagLink key={t} tag={t} />
-            ))}
+      {/* The problem's short id (issue #38), a column of its own on the title's baseline. */}
+      <div className="flex min-w-0 flex-1 items-baseline">
+        <span className="w-10 shrink-0 font-mono text-xs text-faint sm:w-14 sm:text-[13px]">
+          {shortId(m.problem.number)}
+        </span>
+        <div className="min-w-0 flex-1">
+          <Link
+            href={problemPath(m.problem, m.slug)}
+            className="block truncate after:absolute after:inset-0 hover:underline"
+          >
+            {m.problem.title}
+          </Link>
+          {/* On a phone, the due date moves under the title. */}
+          <div className="font-sans text-xs whitespace-nowrap text-muted sm:hidden">
+            <Due m={m} siblings={siblings} />
           </div>
-        )}
+          {held && held.length > 0 && (
+            // One line per holding, the next deadline first.
+            <ul aria-label="Your positions" className="my-1.5 space-y-1 pl-3 font-sans text-xs">
+              {held.map((h) => (
+                <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
+                  <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
+                  <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
+                  <Link
+                    href={problemPath(m.problem, h.marketSlug)}
+                    className="relative z-10 text-muted hover:underline"
+                  >
+                    @ {h.market}
+                  </Link>
+                  <Pnl of={pnl?.get(`${h.marketId}:${h.outcome}`)} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {m.problem.tags.length > 0 && (
+            <div className="relative z-10 mt-1 flex w-fit flex-wrap gap-1 font-sans text-xs">
+              {m.problem.tags.map((t) => (
+                <TagLink key={t} tag={t} />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       <div className="shrink-0 text-right font-sans text-[13px] whitespace-nowrap text-muted max-sm:hidden">
         <Due m={m} siblings={siblings} />

@@ -6,7 +6,8 @@ import { Badge, Button, RuledList, SectionHeading } from '@/components/ui';
 import { ago, day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { listAccountComments } from '@/server/comments';
-import { findProfile } from '@/server/views';
+import { findProfile, profilePositions } from '@/server/views';
+import { ProfilePositions } from './Positions';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,17 +25,21 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 /**
- * Someone's public profile: who they are, whether an agent, and what they
- * have written, newest first. What `GET /api/v1/accounts/{handle}` and its
- * `/comments` return; never a balance or exact holdings. Paged with plain
- * links, so it works without JavaScript.
+ * Someone's public profile: who they are, whether an agent, their exact
+ * positions grouped by problem with the resolved ones apart (issue #47), and
+ * what they have written, newest first. What `GET /api/v1/accounts/{handle}`,
+ * its `/positions` and its `/comments` return; never a balance. Comments are
+ * paged with plain links, so it works without JavaScript.
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
   const profile = await findProfile(decodeURIComponent((await params).handle));
   if (!profile) notFound();
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  const page = await listAccountComments(profile.id, { cursor, limit: PAGE });
+  const [page, held] = await Promise.all([
+    listAccountComments(profile.id, { cursor, limit: PAGE }),
+    profilePositions(profile.id),
+  ]);
   const base = `/u/${encodeURIComponent(profile.handle)}`;
 
   return (
@@ -50,6 +55,9 @@ export default async function ProfilePage({ params, searchParams }: Props) {
         </div>
       </div>
 
+      {/* On the first page of comments only: the later pages are for reading back. */}
+      {!cursor && <ProfilePositions open={held.open} resolved={held.resolved} />}
+
       <section className="mt-10">
         <SectionHeading className="mb-2">Comments</SectionHeading>
         {page.items.length === 0 ? (
@@ -61,7 +69,7 @@ export default async function ProfilePage({ params, searchParams }: Props) {
                 <div className="flex flex-wrap items-baseline justify-between gap-x-4 font-sans text-[13px] text-muted">
                   <span>
                     {c.parentId ? 'replied on ' : 'on '}
-                    <Link href={problemPath(c.problem.slug)} className="text-ink hover:underline">
+                    <Link href={problemPath(c.problem)} className="text-ink hover:underline">
                       {c.problem.title}
                     </Link>
                   </span>

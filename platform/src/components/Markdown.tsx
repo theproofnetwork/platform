@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
-import { gifUrl, remarkMentions, safeUrl } from '@/lib/markdown';
+import { gifUrl, remarkMentions, remarkProblemRefs, safeUrl } from '@/lib/markdown';
 import { MARKDOWN_SYNTAX } from '@/lib/markdown-tree';
 
 /**
@@ -21,13 +21,14 @@ import { MARKDOWN_SYNTAX } from '@/lib/markdown-tree';
  *
  * `mentions` are the handles a comment's `@handle` names (`lib/mentions.ts`);
  * each links to its profile, set in the accent, and a mention of `you` (the viewer's own handle)
- * on a highlight. Any other `@word` is left as written.
+ * on a highlight. Any other `@word` is left as written. `P123` links to that
+ * problem (issue #38).
  */
 
 const components: Components = {
   a: ({ href, children, className }) =>
-    // A mention: a profile on this site, opened in place (`lib/markdown.ts` allows no other relative link).
-    href?.startsWith('/u/') ? (
+    // A mention or a `P123`: a page on this site, opened in place (`lib/markdown.ts` allows no other relative link).
+    href?.startsWith('/u/') || href?.startsWith('/problems/') ? (
       <Link href={href} className={className}>
         {children}
       </Link>
@@ -93,6 +94,7 @@ export function Markdown({
       <ReactMarkdown
         remarkPlugins={[
           ...MARKDOWN_SYNTAX,
+          remarkProblemRefs,
           ...(mentions
             ? [remarkMentions(mentions, (a) => (a === you ? `${mention} bg-highlight px-0.5` : mention))]
             : []),

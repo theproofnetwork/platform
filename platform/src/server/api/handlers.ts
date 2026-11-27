@@ -13,6 +13,7 @@ import {
   listComments,
   listMentions,
   listReplies,
+  commentThread,
   postComment,
   react,
 } from '../comments';
@@ -399,6 +400,14 @@ export const getCommentById = route(async (req, params) => {
   return respond(S.CommentEntry, entry, { principal });
 });
 
+/** A comment's thread: the comments it answers, the comment and a preview of its replies (issue #37). */
+export const getCommentThread = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const thread = await commentThread(parseParam(params.id, S.Id, 'id'), principal?.account.id ?? null);
+  if (!thread) throw new ApiError(404, 'not_found', 'no such comment');
+  return respond(S.CommentThread, thread, { principal });
+});
+
 /** React to a comment, replacing your reaction to it; a `trade`-scope action, like commenting. */
 export const putReaction = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
@@ -436,6 +445,13 @@ export const getProfileComments = route(async (req, params) => {
   const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'));
   const q = parseQuery(req, S.PageQuery);
   return respond(S.AccountCommentList, await listAccountComments(profile.id, q), { principal });
+});
+
+/** Someone's exact positions, grouped by problem, open and resolved (issue #47). */
+export const getProfilePositions = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'));
+  return respond(S.ProfilePositions, await views.profilePositions(profile.id), { principal });
 });
 
 // -- me -----------------------------------------------------------------------

@@ -1,9 +1,10 @@
 'use client';
 
+import { Check, Share } from 'lucide-react';
 import Link from 'next/link';
 import { SignInLink } from '@/components/SignInLink';
 import { profilePath } from '@/lib/links';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
 import { OUTCOME } from '@/components/outcome';
@@ -12,6 +13,7 @@ import {
   Button,
   Checkbox,
   CopyButton,
+  cn,
   Fine,
   HoverPopover,
   Note,
@@ -21,7 +23,7 @@ import {
 import { COMMENT_PAGE, COMMENT_SORTS, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { Reactions, type ReactionsJson } from './Reactions';
 import { ago, shares } from '@/lib/format';
-import { commentPath } from '@/lib/paths';
+import { commentAnchor, commentPath } from '@/lib/paths';
 import { refetchPages } from '@/lib/refetch-pages';
 import { track } from '@/lib/track';
 
@@ -54,6 +56,15 @@ export interface CommentListJson {
   total: number;
 }
 
+/** The wire form of `S.CommentThread`: a linked comment with the comments it answers and its replies. */
+export interface CommentThreadJson {
+  problemId: string;
+  /** From the top-level comment down to its parent. */
+  ancestors: CommentJson[];
+  comment: CommentJson;
+  replies: CommentJson[];
+}
+
 const POLL_MS = 30_000;
 /** Where hiding agents ("Show agents" unchecked) is remembered, per browser. */
 const HUMANS_KEY = 'comments.humans';
@@ -79,15 +90,22 @@ async function errorText(res: Response, fallback: string): Promise<string> {
  * preview of the replies under them (a flat list the tree is built from by
  * `parentId`), and "more replies" on any comment fetches its next
  * {@link REPLY_PAGE}, each with its own preview. The first page is polled.
+ *
+ * A link to a comment (`/comments/<id>`) opens the page with `linked` (issue
+ * #37): the comment is highlighted where it is, or, when it is not on the
+ * first page, shown first in a "Linked comment" block with the comments it
+ * answers and its replies.
  */
 export function Comments({
   problemId,
   initial,
+  linked = null,
   viewer,
   version,
 }: {
   problemId: string;
   initial: CommentListJson;
+  linked?: CommentThreadJson | null;
   viewer: { signedIn: boolean; handle: string | null };
   /** Bumped by the page after a fill: the viewer's stake changed. */
   version: number;
@@ -108,7 +126,19 @@ export function Comments({
     loaded.current = pages.length;
   }, [pages.length]);
   // Replies fetched by "more replies" or posted here, merged with the polled ones (which win: fresher).
-  const [extra, setExtra] = useState<Map<string, CommentJson>>(new Map());
+  // A linked comment's replies start here: they are the first under it, as a preview's are.
+  const [extra, setExtra] = useState<Map<string, CommentJson>>(
+    () => new Map((linked?.replies ?? []).map((c) => [c.id, c])),
+  );
+  const focus = linked?.comment.id ?? null;
+  // Whether the linked comment is in the first page as rendered: then it is highlighted there,
+  // else shown first in a block of its own. Decided once, so the page doesn't jump on a poll.
+  const [inPlace] = useState(
+    () => focus !== null && [...initial.comments, ...initial.replies].some((c) => c.id === focus),
+  );
+  useEffect(() => {
+    if (focus) document.getElementById(commentAnchor(focus))?.scrollIntoView({ block: 'center' });
+  }, [focus]);
   // Replies posted here, which can land past a gap: "more replies" must not continue after one.
   const [posted, setPosted] = useState<Set<string>>(new Set());
   const [loadingMore, setLoadingMore] = useState(false);
@@ -243,6 +273,8 @@ export function Comments({
 
   const tree: Tree = {
     problemId,
+    focus,
+    anchored: inPlace,
     humans,
     canReply: viewer.signedIn,
     you,
@@ -291,6 +323,8 @@ export function Comments({
       </div>
       {sortError && <Note ok={false}>{sortError}</Note>}
 
+      {linked && !inPlace && <LinkedThread linked={linked} tree={{ ...tree, anchored: true }} />}
+
       {viewer.signedIn ? (
         <CommentForm problemId={problemId} you={you} handles={handles} onPosted={afterPosting} />
       ) : (
@@ -328,6 +362,10 @@ export function Comments({
 /** What every comment in the tree needs from the discussion. */
 interface Tree {
   problemId: string;
+  /** The linked comment, highlighted wherever it shows. */
+  focus: string | null;
+  /** Whether this tree holds the linked comment's anchor (only one place on the page does). */
+  anchored: boolean;
   /** Bots' comments are left out: "more replies" asks for people's only too. */
   humans: boolean;
   canReply: boolean;
@@ -376,6 +414,8 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
     <>
       <CommentItem
         c={c}
+        highlight={tree.focus === c.id}
+        anchor={tree.focus === c.id && tree.anchored}
         you={tree.you}
         canReact={tree.canReply}
         onReply={
@@ -514,20 +554,54 @@ function CommentForm({
   );
 }
 
+/**
+ * A linked comment that is not on the discussion's first page, shown above it
+ * (issue #37): the comments it answers, each indented under the last, then
+ * the comment, highlighted, with its replies. The answered comments' other
+ * replies are left to the discussion below.
+ */
+function LinkedThread({ linked, tree }: { linked: CommentThreadJson; tree: Tree }) {
+  const level = (i: number): ReactNode =>
+    i === linked.ancestors.length ? (
+      <Thread c={linked.comment} tree={tree} />
+    ) : (
+      <>
+        <CommentItem c={linked.ancestors[i]} you={tree.you} canReact={tree.canReply} />
+        <div className="mb-2 ml-1.5 border-l-2 border-rule-strong pl-5 max-sm:pl-3">{level(i + 1)}</div>
+      </>
+    );
+  return (
+    <section aria-label="Linked comment" className="mt-3 mb-6">
+      <div className="mb-1 font-sans text-xs text-muted">Linked comment</div>
+      <div className="border-y border-dotted border-rule-strong">{level(0)}</div>
+    </section>
+  );
+}
+
 function CommentItem({
   c,
+  highlight = false,
+  anchor = false,
   you,
   canReact,
   onReply,
 }: {
   c: CommentJson;
+  /** The comment a link opened the page on. */
+  highlight?: boolean;
+  /** Carries the id the link's `#comment-<id>` scrolls to. */
+  anchor?: boolean;
   you: string | null;
   canReact: boolean;
   onReply?: () => void;
 }) {
   return (
     // The time in a column of its own at the bottom right, so it takes no line of its own.
-    <div className="flex items-end gap-4 py-2.5">
+    <div
+      id={anchor ? commentAnchor(c.id) : undefined}
+      data-highlighted={highlight || undefined}
+      className={cn('flex items-end gap-4 py-2.5', highlight && '-mx-2 scroll-mt-16 px-2 ring-2 ring-accent/50')}
+    >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
           {c.author.isBot && <Badge>agent</Badge>}
@@ -551,10 +625,12 @@ function CommentItem({
           {/* Its page, to share or to paste into another discussion, where it counts as a link to this problem. */}
           <CopyButton
             variant="quiet"
-            className="underline"
+            className="hover:text-ink"
             value={c.url}
-            label="copy link"
-            copiedLabel="link copied"
+            label={<Share aria-hidden="true" strokeWidth={1.75} className="size-3.5" />}
+            copiedLabel={<Check aria-hidden="true" strokeWidth={1.75} className="size-3.5 text-up" />}
+            copiedText="Link copied"
+            aria-label="Copy a link to this comment"
             failedText="Could not copy: the comment’s time links to its page."
             title="Copy a link to this comment"
             onCopied={() => track('comment_link_copied')}
