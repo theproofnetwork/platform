@@ -601,7 +601,7 @@ function CommentItem({
       data-highlighted={highlight || undefined}
       className={cn(
         'flex items-end gap-4 py-2.5',
-        highlight && '-mx-2 scroll-mt-16 rounded-sm bg-accent/5 px-2 ring-1 ring-accent/40',
+        highlight && '-mx-2 scroll-mt-16 px-2 ring-1 ring-accent/40',
       )}
     >
       <div className="min-w-0 flex-1">
