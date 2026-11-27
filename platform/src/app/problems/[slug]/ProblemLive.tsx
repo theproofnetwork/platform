@@ -197,6 +197,16 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     .filter((p) => BigInt(p.sharesMicro) > 0n)
     .toSorted((a, b) => (order.get(a.marketId) ?? 0) - (order.get(b.marketId) ?? 0));
 
+  // Proofs close the markets (issue #68): the form and every earlier attempt are on their own page.
+  // Under the Lean statement, inside its frame; under the trade box when the statement could not be read.
+  const submit = (
+    <Button asChild variant="outline" size="md" className="bg-card">
+      <Link href={submitPath(problem)}>
+        {markets.some((m) => m.status === 'open') ? 'Submit a proof' : 'Proof submissions'}
+      </Link>
+    </Button>
+  );
+
   return (
     <>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
@@ -238,7 +248,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         <FollowButton problemId={problemId} initial={initial.viewer.following} signedIn={viewer.signedIn} />
         <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" />
       </div>
-      {statement && <Statement statement={statement} />}
+      {statement && <Statement statement={statement} action={submit} />}
 
       {/* The picked market's odds; with none picked the chart's line ends give every market's. */}
       {picked ? <Odds market={picked} /> : <div className="mt-7" />}
@@ -317,14 +327,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               <MarketContract market={picked} />
             </div>
           )}
-          {/* Proofs close the markets (issue #68): the form and every earlier attempt are on their own page. */}
-          <div className="mt-4 flex justify-center">
-            <Button asChild variant="outline" size="md">
-              <Link href={submitPath(problem)}>
-                {markets.some((m) => m.status === 'open') ? 'Submit a proof' : 'Proof submissions'}
-              </Link>
-            </Button>
-          </div>
+          {!statement && <div className="mt-4 flex justify-center">{submit}</div>}
         </div>
       </div>
 
