@@ -17,6 +17,7 @@ import { background } from './runtime';
  */
 export type EventKind =
   | 'market.created'
+  | 'market.pending'
   | 'market.resolved'
   | 'order.placed'
   | 'account.created'

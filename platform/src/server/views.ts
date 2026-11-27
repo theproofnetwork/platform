@@ -60,6 +60,7 @@ import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db } from './ledger';
 import { recentParticipantsJoin } from './participants';
 import { pageUrl } from './site';
+import { marketCollateralMicro } from './engine';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -189,7 +190,10 @@ export async function findVerifier(ref: string, database: Db = getDb()): Promise
 
 export async function listVerifiers(database: Db = getDb()) {
   const rows = await database.select().from(verifiers).orderBy(desc(verifiers.createdAt), desc(verifiers.id));
-  return { items: await Promise.all(rows.map((v) => presentVerifierDetail(v, database))) };
+  return {
+    items: await Promise.all(rows.map((v) => presentVerifierDetail(v, database))),
+    marketCollateralMicro: marketCollateralMicro(),
+  };
 }
 
 // ---------------------------------------------------------------------------
