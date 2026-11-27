@@ -10,6 +10,5 @@ node_modules/
 __pycache__/
 .wrangler/
 
-# Local copies: CLAUDE.md duplicates AGENTS.md for Claude Code; the specs now live in docs/specs.
-/CLAUDE.md
+# A stale local copy: the specs now live in docs/specs.
 /specs/
