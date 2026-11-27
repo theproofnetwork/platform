@@ -43,6 +43,7 @@ import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costBasis } from '@/lib/cost-basis';
 import { costToMicro, microToFloat } from '@/lib/money';
+import { isCursorTime } from '@/lib/cursor-time';
 import { marketPath, problemPath, problemSharePath, submissionPath, tradePath } from '@/lib/paths';
 import { numberOfRef } from '@/lib/problem-numbers';
 import { prefixTsquery } from '@/lib/search';
@@ -87,18 +88,11 @@ export function encodeCursor(createdAt: Date | string, id: string): string {
   return Buffer.from(`${at}|${id}`).toString('base64url');
 }
 
-const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
-
-/** The cursor's time, as written (it goes to Postgres as text), and id; null for anything else. */
+/** The cursor's time, as written (it goes to Postgres as text: `isCursorTime`), and id; null for anything else. */
 function decodeCursor(cursor: string | undefined): { createdAt: string; id: string } | null {
   if (!cursor) return null;
   const [at, id] = Buffer.from(cursor, 'base64url').toString().split('|');
-  if (!id || !UUID.test(id) || !at || !CURSOR_TIME.test(at)) return null;
-  // A real moment, not one that rolls over (the 30th of February), which Postgres would refuse.
-  const ms = new Date(at.replace(/(\.\d{3})\d+Z$/, '$1Z'));
-  return !Number.isNaN(ms.getTime()) && ms.toISOString().slice(0, 19) === at.slice(0, 19)
-    ? { createdAt: at, id }
-    : null;
+  return id && UUID.test(id) && isCursorTime(at) ? { createdAt: at, id } : null;
 }
 
 function before(col: { createdAt: AnyColumn; id: AnyColumn }, cursor: string | undefined): SQL | undefined {
@@ -112,7 +106,16 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-function page<T extends { createdAt: Date; id: string }, U>(rows: T[], limit: number, map: (r: T) => U): Page<U> {
+/**
+ * A page of `rows` (one more than `limit` was asked for), with a cursor after
+ * its last row. Give `createdAt` as `createdAtText`, not a `Date`, so the cursor
+ * keeps the microseconds.
+ */
+function page<T extends { createdAt: Date | string; id: string }, U>(
+  rows: T[],
+  limit: number,
+  map: (r: T) => U,
+): Page<U> {
   const more = rows.length > limit;
   const items = rows.slice(0, limit);
   const last = items[items.length - 1];
@@ -741,23 +744,20 @@ async function groupedPage(
   const items = await marketsInOrder(ids, q.summary ? 'none' : 'description', database);
   const more = result.rows.length > q.limit;
   const last = result.rows[q.limit - 1];
+  if (!more || !last) return { items, nextCursor: null };
+  if (keys) return { items, nextCursor: encodeOffset(offset + q.limit) };
   // The last row's time to the microsecond, read for it alone: formatting every row before the limit costs a third.
-  const nextCursor =
-    !more || !last
-      ? null
-      : keys
-        ? encodeOffset(offset + q.limit)
-        : encodeCursor(await createdAtOf(last.id, database), last.id);
-  return { items, nextCursor };
+  const at = await createdAtOf(last.id, database);
+  return { items, nextCursor: at ? encodeCursor(at, last.id) : null };
 }
 
-/** A market's `created_at` to the microsecond ({@link createdAtText}). */
-async function createdAtOf(marketId: string, database: Db): Promise<string> {
+/** A market's `created_at` to the microsecond ({@link createdAtText}); markets are never deleted. */
+async function createdAtOf(marketId: string, database: Db): Promise<string | undefined> {
   const [row] = await database
     .select({ at: createdAtText(markets.createdAt) })
     .from(markets)
     .where(eq(markets.id, marketId));
-  return row.at;
+  return row?.at;
 }
 
 /**
@@ -1279,6 +1279,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       problemNumber: problems.number,
       problemSlug: problems.slug,
       problemTitle: problems.title,
+      createdAtText: createdAtText(orders.createdAt),
     })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
@@ -1288,7 +1289,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
     .orderBy(desc(orders.createdAt), desc(orders.id))
     .limit(q.limit + 1);
   return page(
-    rows.map((r) => ({ ...r, createdAt: r.order.createdAt, id: r.order.id })),
+    rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.order.id })),
     q.limit,
     ({ order, label, market, problemNumber, problemSlug, problemTitle }) => ({
       id: order.id,
@@ -1360,7 +1361,12 @@ export async function listSubmissions(
   database: Db = getDb(),
 ) {
   const rows = await database
-    .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
+    .select({
+      submission: submissions,
+      handle: accounts.handle,
+      verifier: verifiers,
+      createdAtText: createdAtText(submissions.createdAt),
+    })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
@@ -1379,7 +1385,7 @@ export async function listSubmissions(
     .orderBy(desc(submissions.createdAt), desc(submissions.id))
     .limit(q.limit + 1);
   return page(
-    rows.map((r) => ({ ...r, createdAt: r.submission.createdAt, id: r.submission.id })),
+    rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.submission.id })),
     q.limit,
     (r) => presentSubmission(r.submission, r.handle, r.verifier),
   );
