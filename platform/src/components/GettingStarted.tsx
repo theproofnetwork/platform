@@ -346,8 +346,8 @@ function MarketSketch({ example }: { example: Example }) {
         <div className="h-6 overflow-hidden text-right font-mono text-xl leading-6">
           <div className="ob-ticker">
             {ticks.map((t) => (
-              <div key={t}>
-                {t}%<span className="ml-1 font-sans text-[10px] text-muted">YES</span>
+              <div key={t} className="h-6">
+                {t}%<span className="ml-1 font-sans text-[10px] leading-none text-muted">YES</span>
               </div>
             ))}
           </div>
