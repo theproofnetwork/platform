@@ -27,17 +27,20 @@ const idParam = z.object({ id: S.Ref });
 function op(
   config: Omit<RouteConfig, 'responses'> & {
     ok: { status: 200 | 201 | 202 | 204; schema?: z.ZodType; description: string };
+    /** A second success, with its own body. */
+    alsoOk?: { status: 200 | 201 | 202; schema: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
     errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429, string>>;
   },
 ): RouteConfig {
-  const { ok, scope, sessionOnly, errors = {}, ...rest } = config;
+  const { ok, alsoOk, scope, sessionOnly, errors = {}, ...rest } = config;
   const responses: RouteConfig['responses'] = {
     [ok.status]: ok.schema
       ? { ...json(ok.schema, ok.description), headers: RATE_LIMIT_HEADERS }
       : { description: ok.description },
   };
+  if (alsoOk) responses[alsoOk.status] = { ...json(alsoOk.schema, alsoOk.description), headers: RATE_LIMIT_HEADERS };
   const all = {
     400: 'validation_error: the request did not match the schema.',
     ...(scope
@@ -173,14 +176,47 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Open a market',
       description:
-        'A `solved_by` market: on an existing challenge, or on a new one given inline, with a due date. You pay the fixed collateral, which sets `b`. It is listed under `problem`, by default the problem of the challenge’s other markets.',
+        'A `solved_by` market: on an existing challenge, or on a new one given inline, with a due date. You pay the fixed collateral (`marketCollateralMicro` in `GET /verifiers`), which sets `b`. It is listed under `problem`, by default the problem of the challenge’s other markets. If the verifier must first check the challenge and has not yet passed it, the answer is `202` with a pending market: it opens by itself once the check passes (you pay the collateral then), or fails with the reason. Follow it with `GET /pending-markets/{id}`; you are also mailed. Asking again for the same one while it is checked returns the same pending market.',
       scope: 'trade',
       request: body(S.CreateMarketRequest),
       ok: { status: 201, schema: S.Market, description: 'The market.' },
+      alsoOk: {
+        status: 202,
+        schema: S.PendingMarket,
+        description: 'Pending: the verifier is checking the challenge; the market opens when it passes.',
+      },
       errors: {
         404: 'not_found: no such challenge, verifier or problem.',
         409: 'insufficient_balance, market_exists or slug_taken.',
+        422: 'challenge_invalid: the verifier can’t use the challenge.',
       },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/pending-markets/{id}',
+      tags: ['markets'],
+      summary: 'A pending market',
+      description:
+        'A market asked for while its challenge is checked: `checking`, then `opened` (with `market`), `failed` or `cancelled`. Public.',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.PendingMarket, description: 'The pending market.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'delete',
+      path: '/pending-markets/{id}',
+      tags: ['markets'],
+      summary: 'Cancel a pending market',
+      description:
+        'Its creator only, while it is `checking`. Once decided it stays as it is, and this returns it unchanged.',
+      scope: 'trade',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.PendingMarket, description: 'The pending market, as it now is.' },
+      errors: { 403: 'forbidden: not its creator.', 404: 'not_found' },
     }),
   );
   r.registerPath(
@@ -609,6 +645,17 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'read',
       request: { query: S.PageQuery },
       ok: { status: 200, schema: S.Orders, description: 'Newest first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/me/pending-markets',
+      tags: ['me'],
+      summary: 'Your pending markets',
+      description: 'The markets you asked for while their challenge was checked, newest first, at most 50.',
+      scope: 'read',
+      ok: { status: 200, schema: S.PendingMarketList, description: 'Newest first.' },
     }),
   );
   r.registerPath(

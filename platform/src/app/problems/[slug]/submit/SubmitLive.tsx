@@ -5,10 +5,10 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { SignInLink } from '@/components/SignInLink';
+import { VerifierInput } from '@/components/VerifierInput';
 import { MarketContract } from '../MarketContract';
 import {
   Button,
-  Checkbox,
   EmptyState,
   Field,
   Fine,
@@ -24,7 +24,7 @@ import {
   Td,
   Th,
 } from '@/components/ui';
-import type { Field as VerifierField, Fields } from '@/lib/contract/parameters';
+import type { Fields } from '@/lib/contract/parameters';
 import { clock, day, money, pct } from '@/lib/format';
 import { submissionPath, userPath } from '@/lib/paths';
 import {
@@ -302,90 +302,6 @@ function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
       </Fine>
     </form>
   );
-}
-
-/** One of the verifier's fields, by its type. */
-function VerifierInput({
-  field,
-  value,
-  onChange,
-  disabled,
-}: {
-  field: VerifierField;
-  value: FieldInput | undefined;
-  onChange: (v: FieldInput) => void;
-  disabled: boolean;
-}) {
-  const label = (
-    <>
-      {field.label}
-      {field.optional && ' (optional)'}
-      {field.description && <span className="block text-xs text-faint">{field.description}</span>}
-    </>
-  );
-  switch (field.type) {
-    case 'boolean':
-      return (
-        <div className="mt-2.5">
-          <Checkbox checked={value === true} onCheckedChange={onChange} disabled={disabled}>
-            {label}
-          </Checkbox>
-        </div>
-      );
-    case 'choice':
-      return (
-        <Field label={label}>
-          <div>
-            <NativeSelect
-              value={typeof value === 'string' ? value : ''}
-              onChange={(e) => onChange(e.target.value)}
-              disabled={disabled}
-            >
-              <option value="">—</option>
-              {field.options.map((o) => (
-                <option key={o}>{o}</option>
-              ))}
-            </NativeSelect>
-          </div>
-        </Field>
-      );
-    case 'choices': {
-      const chosen = Array.isArray(value) ? value : [];
-      return (
-        <fieldset className="mt-2.5 text-[13px] text-muted">
-          <legend>{label}</legend>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-ink">
-            {field.options.map((o) => (
-              <Checkbox
-                key={o}
-                checked={chosen.includes(o)}
-                onCheckedChange={(c) => onChange(c ? [...chosen, o] : chosen.filter((x) => x !== o))}
-                disabled={disabled}
-              >
-                {o}
-              </Checkbox>
-            ))}
-          </div>
-        </fieldset>
-      );
-    }
-    default:
-      return (
-        <Field label={label}>
-          <Input
-            value={typeof value === 'string' ? value : ''}
-            onChange={(e) => onChange(e.target.value)}
-            inputMode={field.type === 'integer' ? 'numeric' : undefined}
-            maxLength={field.type === 'string' ? field.maxLength : undefined}
-            className={field.type === 'string' && field.format !== 'text' ? 'font-mono text-[13px]' : undefined}
-            autoComplete="off"
-            spellCheck={false}
-            required={!field.optional}
-            disabled={disabled}
-          />
-        </Field>
-      );
-  }
 }
 
 /**

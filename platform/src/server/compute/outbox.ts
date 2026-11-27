@@ -6,6 +6,8 @@ import type { RunResult } from '@/lib/runner';
 import type { Db } from '../ledger';
 import type { Alarms } from '../verification/alarms';
 import { afterVerdict, evidenceUrl } from '../verification/outcome';
+import { settlePendingMarkets } from '../pending-markets';
+import { checkOf } from './challenge';
 import { findSubmission, submissionOf } from './submission';
 
 /**
@@ -66,6 +68,9 @@ async function handle(kind: string, run: Run | null, database: Db, alarms: Alarm
     await alarms.raise({ kind: 'queue_stuck', message: 'Work has waited for 15 minutes, and no machine asks for it.' });
   }
   if (!run) return;
+  const checked = checkOf(run.subject);
+  // A check ended: the markets asked for meanwhile open or fail (issue #72).
+  if (checked) await settlePendingMarkets(checked, database);
   const id = submissionOf(run.subject);
   if (!id) return;
   if (kind === 'run.stalled') {

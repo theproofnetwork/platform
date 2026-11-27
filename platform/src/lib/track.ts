@@ -58,6 +58,10 @@ export type EventName =
   // proofs (issue #68): sent, accepted (`on`: an earlier submission of the same commit came back) or refused
   | 'proof_submitted'
   | 'proof_refused'
+  // opening a market (issue #72): opened at once or pending a check (`pending`), or refused
+  | 'market_created'
+  | 'market_refused'
+  | 'pending_market_cancelled'
   // the getting-started tutorial: opened, each step first reached, and how it ended
   | 'tutorial_opened'
   | 'tutorial_step'
@@ -72,6 +76,8 @@ export interface EventData {
   /** The outcome traded. */
   outcome?: 'yes' | 'no';
   following?: boolean;
+  /** A market asked for is pending its statement's check (issue #72). */
+  pending?: boolean;
   signedIn?: boolean;
   /** A toggle's new state. */
   on?: boolean;
