@@ -26,9 +26,6 @@ def read(side, job):
     manifest = px.show(repo, commit, "lake-manifest.json")
     if manifest is None:
         raise px.Bad("there is no lake-manifest.json; run `lake update` and commit it")
-    toolchain = (px.show(repo, commit, "lean-toolchain") or "").strip()
-    if toolchain and toolchain != f"leanprover/lean4:{px.TOOLCHAIN}":
-        print(f"hint: the {side} is made for {toolchain[:100]}, this verifier is Lean {px.TOOLCHAIN}")
     return px.packages(manifest)
 
 

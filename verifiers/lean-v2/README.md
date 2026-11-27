@@ -12,7 +12,8 @@ Mathlib and any dependency that works with its Lean version.
 |---|---|---|
 | `ask` | check | Reads the package without running anything: rules, dependencies, what to export |
 | (fetch `src`) | – | The platform copies the dependencies and locks them by their digests |
-| `plan` | build | Asks Lake which modules of which packages are needed. Untrusted |
+| `plan` | build | Asks Lake which modules of which packages are needed. Untrusted. A repository required under several names is one package, compiled once |
+| `toolchain` | check | Before anything compiles: a package the module imports whose manifest sets `fixedToolchain` and whose `lean-toolchain` names another Lean stops the run as `toolchain_mismatch`; other differences are hints in the log |
 | `deps` | build | Once per package, lowest first: compiles what its archive lacks, with only its own dependencies in reach |
 | `compile` | build | Compiles the module. Its directory is an archive, so a run that ran out of quota goes on later |
 | `build` | build | Exports the theorem with everything it depends on |
@@ -33,8 +34,14 @@ findings, or a rejection by the Lean kernel or eink0rn. nanoda can't reject: it 
     docker build -f Dockerfile --target build -t lean-build ..   # and check; then unpack both
     BUILD_ROOTFS=… CHECK_ROOTFS=… python3 test/test_verifier.py
 
+## Lean versions
+
+A package is made for the Lean its `lean-toolchain` names; versions compare exactly, only `leanprover/lean4:` and a
+missing `v` are evened out. When an imported package fixes its toolchain (`fixedToolchain` in its manifest, as Mathlib
+does) and names another version, nothing is compiled: a challenge is refused (`challenge_invalid`) with the version it needs, a submission
+ends as `couldnt_finish` / `toolchain_mismatch`, never as a rejection. A submission made for another Lean that doesn't
+compile ends as `couldnt_finish` too, as a dependency that doesn't build does. Neither is a security check.
+
 ## Not yet
 
 - Axioms are `propext`, `Quot.sound`, `Classical.choice`, for every challenge.
-- `fixedToolchain` isn't enforced; another toolchain is only a hint in the log.
-- A package that comes twice, under two names, from one repository is compiled twice.
