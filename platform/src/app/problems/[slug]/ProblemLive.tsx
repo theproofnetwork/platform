@@ -1,5 +1,6 @@
 'use client';
 
+import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
@@ -248,9 +249,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         <FollowButton problemId={problemId} initial={initial.viewer.following} signedIn={viewer.signedIn} />
         <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" />
         {/* Another market on its statement, with a new due date (issue #72). */}
-        <Link href={`${createPath}?problem=${problem.number}`} className="text-accent hover:underline">
-          [another due date]
-        </Link>
+        <Button asChild variant="quiet">
+          <Link href={`${createPath}?problem=${problem.number}`} title="Open another market on it, with a new due date">
+            <Plus aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-3.5 -translate-y-px" />
+            add market
+          </Link>
+        </Button>
       </div>
       {statement && <Statement statement={statement} action={submit} />}
 
