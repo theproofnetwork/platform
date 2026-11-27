@@ -26,6 +26,7 @@ import { Links, type LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
 import { Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
+import { MarketContract } from './MarketContract';
 import { TradeBox } from './TradeBox';
 
 export interface Initial {
@@ -310,6 +311,11 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             signedIn={viewer.signedIn}
             onFilled={onFilled}
           />
+          {picked && (
+            <div className="mt-1.5 text-right text-xs text-faint">
+              <MarketContract market={picked} />
+            </div>
+          )}
         </div>
       </div>
 
