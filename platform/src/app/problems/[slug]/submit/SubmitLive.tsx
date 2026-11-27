@@ -149,7 +149,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
             Sign in to submit a proof. You give a public GitHub repository at a commit; if it passes the verifier, the
             markets it counts for resolve YES.
           </p>
-          <Button asChild variant="outline" size="md" className="px-6 py-2.5 text-base">
+          <Button asChild variant="outline" size="md">
             <SignInLink>Sign in</SignInLink>
           </Button>
         </div>
@@ -276,7 +276,7 @@ function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
           disabled={disabled}
         />
       ))}
-      <Button type="submit" disabled={disabled} className="mt-4 py-2.5 text-base">
+      <Button type="submit" disabled={disabled} className="mt-4">
         {busy ? 'Submitting…' : 'Submit proof'}
       </Button>
       {!market && (
