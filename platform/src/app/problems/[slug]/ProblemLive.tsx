@@ -235,7 +235,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         </div>
       )}
       <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">
-        {viewer.signedIn && <FollowButton problemId={problemId} initial={initial.viewer.following} />}
+        <FollowButton problemId={problemId} initial={initial.viewer.following} signedIn={viewer.signedIn} />
         <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" />
       </div>
       {statement && <Statement statement={statement} />}
