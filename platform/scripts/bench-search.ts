@@ -238,8 +238,9 @@ async function main() {
     const linked = await db.execute<{ problem_id: string }>(sql`select problem_id from challenge_links
       group by problem_id order by count(*) desc limit 1`);
     // And the rarest: a problem that one text links to. A query that walked every comment or market until
-    // it had a page would take longest for these (the review of #24).
-    const once = async (query: ReturnType<typeof sql>) => (await db.execute<{ id: string }>(query)).rows[0].id;
+    // it had a page would take longest for these (the review of #24). A small fill may have none.
+    const once = async (query: ReturnType<typeof sql>) =>
+      (await db.execute<{ id: string }>(query)).rows[0]?.id as string | undefined;
     const commentedOnce = await once(
       sql`select problem_id as id from comment_links group by problem_id having count(*) = 1 limit 1`,
     );
@@ -273,11 +274,25 @@ async function main() {
       ],
       ['linkedFrom (what it links to)', () => listMarkets({ linkedFrom: linked.rows[0].problem_id, ...page })],
       ['linksTo (what links to it)', () => listMarkets({ linksTo: linked.rows[0].problem_id, ...page })],
-      ['linksTo, linked from one description', () => listMarkets({ linksTo: linkedOnce, ...page })],
+      ...(linkedOnce
+        ? [
+            ['linksTo, linked from one description', () => listMarkets({ linksTo: linkedOnce, ...page })] as [
+              string,
+              () => Promise<unknown>,
+            ],
+          ]
+        : []),
       ["a user's markets", () => listMarkets({ createdBy: author.rows[0].id, grouped: true, ...page })],
       ['comment feed', () => listCommentFeed({ limit: 20 })],
       ['comment feed, linksTo', () => listCommentFeed({ linksTo: busiest.problem_id, limit: 20 })],
-      ['comment feed, linksTo, linked from one comment', () => listCommentFeed({ linksTo: commentedOnce, limit: 20 })],
+      ...(commentedOnce
+        ? [
+            [
+              'comment feed, linksTo, linked from one comment',
+              () => listCommentFeed({ linksTo: commentedOnce, limit: 20 }),
+            ] as [string, () => Promise<unknown>],
+          ]
+        : []),
       ['comment feed, author', () => listCommentFeed({ authorId: author.rows[0].id, limit: 20 })],
       ['busiest discussion, newest', () => listComments(busiest.problem_id, { limit: 20 })],
       ['busiest discussion, most replies', () => listComments(busiest.problem_id, { limit: 20, sort: 'replies' })],

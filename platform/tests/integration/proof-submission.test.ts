@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { api, personWithToken } from './api-client';
-import { closePool, makeChallenge, makeVerifier, resetDatabase } from './helpers';
+import { sql } from 'drizzle-orm';
+import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
 /**
  * Issue #68: proofs are submitted from their problem's own page, and all of it
@@ -75,6 +76,42 @@ describe('proof submissions (issue #68)', () => {
     expect((await api('GET', `/problems/${elsewhere.problem.id}/submissions`)).body.items).toHaveLength(1);
     expect((await api('GET', '/problems/nope/submissions')).status).toBe(404);
     expect((await api('POST', `/problems/${sooner.problem.id}/submissions`, { token: bob.token })).status).toBe(405);
+  });
+
+  it('pages submissions made in the same millisecond without skipping one', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    await makeVerifier('lean');
+    const twin = await makeChallenge('twin');
+    const on = await market(alice.token, twin.slug, 30);
+    const made: string[] = [];
+    for (const char of ['b', 'c', 'e']) {
+      const res = await api('POST', `/markets/${on.id}/submissions`, {
+        token: bob.token,
+        body: { locator: locator(char) },
+      });
+      expect(res.status).toBe(201);
+      made.push(res.body.id);
+    }
+    // One millisecond, apart only in microseconds, newest first as listed.
+    const newestFirst = made.toReversed();
+    for (const [i, id] of newestFirst.entries()) {
+      await db.execute(
+        sql`update submissions set created_at = ${`2026-11-25T12:00:00.123${900 - i * 100}Z`}::timestamptz where id = ${id}`,
+      );
+    }
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let pages = 0; pages < 10; pages++) {
+      const page = await api(
+        'GET',
+        `/problems/${on.problem.id}/submissions?limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      );
+      seen.push(...page.body.items.map((s: { id: string }) => s.id));
+      cursor = page.body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toEqual(newestFirst);
   });
 
   it('I68-AC3: every submission carries its permalink, and the same commit again returns it', async () => {

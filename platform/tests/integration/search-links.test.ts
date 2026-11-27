@@ -483,22 +483,55 @@ describe('paging newest first', () => {
     for (let i = 0; i < 3; i++) await buy(alice.token, market.id);
     const fills = (await get(`/markets/${market.id}/orders?limit=10`)).items.map((o: Body) => o.id);
     await sameMillisecond('orders', fills);
-    const seen: string[] = [];
-    let after: string | null = null;
-    for (let pages = 0; pages < 10; pages++) {
-      const page: Body = await get(`/markets/${market.id}/orders?limit=1${after ? `&after=${after}` : ''}`);
-      seen.push(...page.items.map((o: Body) => o.id));
-      after = page.nextCursor;
-      if (!after) break;
+    // Oldest first (the API's default) and newest first (the trades page), a fill a page.
+    for (const order of ['asc', 'desc']) {
+      const seen: string[] = [];
+      let after: string | null = null;
+      for (let pages = 0; pages < 10; pages++) {
+        const page: Body = await get(
+          `/markets/${market.id}/orders?order=${order}&limit=1${after ? `&after=${after}` : ''}`,
+        );
+        seen.push(...page.items.map((o: Body) => o.id));
+        after = page.nextCursor;
+        if (!after) break;
+      }
+      expect([...seen].sort(), order).toEqual([...fills].sort());
     }
-    expect([...seen].sort()).toEqual([...fills].sort());
   });
 
-  it('takes a cursor whose time is not a real moment as no cursor', async () => {
-    const bad = Buffer.from(`2026-02-30T00:00:00.000Z|${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`).toString(
-      'base64url',
-    );
-    expect((await api('GET', `/markets?cursor=${bad}`)).status).toBe(200);
+  it('never skips your own trades made in the same millisecond', async () => {
+    const alice = await personWithToken('alice');
+    const market = await open(alice.token, { title: 'Mine' });
+    for (let i = 0; i < 3; i++) await buy(alice.token, market.id);
+    const mine = (await get('/me/orders?limit=10', alice.token)).items.map((o: Body) => o.id);
+    expect(mine).toHaveLength(3);
+    await sameMillisecond('orders', mine);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let pages = 0; pages < 10; pages++) {
+      const page: Body = await get(`/me/orders?limit=1${cursor ? `&cursor=${cursor}` : ''}`, alice.token);
+      seen.push(...page.items.map((o: Body) => o.id));
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toEqual(mine);
+  });
+
+  it('answers a cursor holding a time Postgres refuses as no cursor, or a 400, never a 500', async () => {
+    const alice = await personWithToken('alice');
+    const only = await open(alice.token, { title: 'Only' });
+    const id = `${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`;
+    // A JS Date takes year 0; Postgres has none.
+    const market = Buffer.from(`0000-01-01T00:00:00.000Z|${id}`).toString('base64url');
+    for (const path of [`/markets?cursor=${market}`, `/markets?grouped=true&cursor=${market}`]) {
+      const res = await api('GET', path);
+      expect(res.status, path).toBe(200);
+      expect(titlesOf(res.body)).toEqual(['Only']);
+    }
+    expect((await api('GET', `/markets/${only.id}/orders?after=${market}`)).status).toBe(200);
+    // A comment's cursor is refused outright, as any it can't read.
+    const comment = Buffer.from(JSON.stringify({ t: '2026-02-30T00:00:00.000000Z', id })).toString('base64url');
+    expect((await api('GET', `/comments?cursor=${comment}`)).status).toBe(400);
   });
 });
 

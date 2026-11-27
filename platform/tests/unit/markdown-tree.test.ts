@@ -23,9 +23,7 @@ describe('previews never fail the page that shows them', () => {
     expect(() => parseMarkdown(deep)).toThrow();
     expect(gist(deep)).toBe(deep.slice(0, 200));
     expect(plainPreview(deep, 200).length).toBeLessThanOrEqual(200);
-    expect(plainPreview(`first line\n\n${deep}`, 50)).toBe(
-      'first line >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>…'.slice(0, 50),
-    );
+    expect(plainPreview(`first line\n\n${deep}`, 50)).toBe(`first line ${'>'.repeat(38)}…`);
   });
 });
 
