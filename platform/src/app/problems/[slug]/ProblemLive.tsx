@@ -19,6 +19,7 @@ import {
 import { OUTCOME } from '@/components/outcome';
 import { Button, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
+import { submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
@@ -316,6 +317,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               <MarketContract market={picked} />
             </div>
           )}
+          {/* Proofs close the markets (issue #68): the form and every earlier attempt are on their own page. */}
+          <Button asChild variant="outline" className="mt-4 py-3 text-base">
+            <Link href={submitPath(problem)}>
+              {markets.some((m) => m.status === 'open') ? 'Submit a proof' : 'Proof submissions'}
+            </Link>
+          </Button>
         </div>
       </div>
 
