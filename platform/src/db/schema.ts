@@ -442,6 +442,52 @@ export const follows = pgTable(
   (t) => [primaryKey({ columns: [t.accountId, t.problemId] }), index('follows_problem_id_idx').on(t.problemId)],
 );
 
+/**
+ * A market asked for while its challenge is still being checked by the
+ * verifier (issue #72): it opens by itself when the check passes, or fails
+ * with the check's reason (`server/pending-markets.ts`). The creator pays the
+ * collateral only when it opens.
+ */
+export const pendingMarketStatus = pgEnum('pending_market_status', ['checking', 'opened', 'failed', 'cancelled']);
+
+export const pendingMarkets = pgTable(
+  'pending_markets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => accounts.id),
+    challengeId: uuid('challenge_id')
+      .notNull()
+      .references(() => challenges.id),
+    verifierId: uuid('verifier_id')
+      .notNull()
+      .references(() => verifiers.id),
+    /** As asked: `null` lists it under the challenge's problem, or a new one. */
+    problemId: uuid('problem_id').references(() => problems.id),
+    dueAt: timestamp('due_at', { withTimezone: true, mode: 'date' }).notNull(),
+    slug: text('slug'),
+    status: pendingMarketStatus('status').notNull().default('checking'),
+    /** Once opened. */
+    marketId: uuid('market_id').references(() => markets.id),
+    /** Once failed: an API error code, and what it means here. */
+    reason: text('reason'),
+    message: text('message'),
+    createdAt: createdAt(),
+    decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }),
+  },
+  (t) => [
+    index('pending_markets_checking_idx')
+      .on(t.challengeId, t.verifierId)
+      .where(sql`status = 'checking'`),
+    index('pending_markets_created_by_idx').on(t.createdBy, t.createdAt),
+    // Asking twice while it checks is asking once.
+    uniqueIndex('pending_markets_one_checking_key')
+      .on(t.createdBy, t.challengeId, t.verifierId, t.dueAt)
+      .where(sql`status = 'checking'`),
+  ],
+);
+
 /** Holdings. Signed in the column, but the engine never lets one go below zero. */
 export const positions = pgTable(
   'positions',
@@ -739,6 +785,7 @@ export type Challenge = typeof challenges.$inferSelect;
 export type Verifier = typeof verifiers.$inferSelect;
 export type Problem = typeof problems.$inferSelect;
 export type Market = typeof markets.$inferSelect;
+export type PendingMarket = typeof pendingMarkets.$inferSelect;
 export type Outcome = typeof outcomes.$inferSelect;
 export type Submission = typeof submissions.$inferSelect;
 export type Comment = typeof comments.$inferSelect;

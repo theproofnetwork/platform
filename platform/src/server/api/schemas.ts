@@ -172,7 +172,15 @@ export const VerifierDetail = Verifier.extend({
   parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
 }).meta({ id: 'VerifierDetail' });
 
-export const VerifierList = z.object({ items: z.array(VerifierDetail) }).meta({ id: 'VerifierList' });
+export const VerifierList = z
+  .object({
+    items: z.array(VerifierDetail),
+    marketCollateralMicro: Micro.meta({
+      description:
+        'What opening a market costs its creator: the collateral, the same for every market (`POST /markets`).',
+    }),
+  })
+  .meta({ id: 'VerifierList' });
 
 export const BlockVerifierRequest = z
   .object({
@@ -407,6 +415,31 @@ export const CreateMarketRequest = z
     message: 'give exactly one of challenge, newChallenge',
   })
   .meta({ id: 'CreateMarketRequest' });
+
+export const PendingMarket = z
+  .object({
+    id: Id,
+    url: z.string().meta({ description: 'Its page, absolute.' }),
+    status: z.enum(['checking', 'opened', 'failed', 'cancelled']).meta({
+      description:
+        '`checking`: the verifier checks the challenge, and the market opens by itself when it passes. `opened`: see `market`. `failed`: see `reason` and `message`; nothing was charged. `cancelled`: by its creator.',
+    }),
+    reason: z.string().nullable().meta({ description: 'Once failed: an API error code, such as `challenge_invalid`.' }),
+    message: z.string().nullable(),
+    creator: z.string().meta({ description: 'The creator’s handle.' }),
+    challenge: z.object({ id: Id, slug: z.string(), title: z.string() }),
+    verifier: z.object({ id: Id, slug: z.string(), name: z.string() }),
+    problemId: Id.nullable().meta({ description: 'As asked; `null`: the challenge’s problem, or a new one.' }),
+    dueAt: Timestamp,
+    slug: z.string().nullable(),
+    collateralMicro: Micro.meta({ description: 'What opening it charges the creator, when it opens.' }),
+    market: z.object({ id: Id, slug: z.string(), url: z.string() }).nullable().meta({ description: 'Once opened.' }),
+    createdAt: Timestamp,
+    decidedAt: TimestampOrNull,
+  })
+  .meta({ id: 'PendingMarket' });
+
+export const PendingMarketList = z.object({ items: z.array(PendingMarket) }).meta({ id: 'PendingMarketList' });
 
 /**
  * A trade's size: the market maker prices it as a JS number, so it must be a
