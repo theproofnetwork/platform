@@ -23,6 +23,7 @@ export function PredictionPlot({
   markets,
   height = 64,
   axes = false,
+  scale = 'linear',
   highlight = null,
   onHighlight,
   className,
@@ -31,20 +32,33 @@ export function PredictionPlot({
   markets: PlotMarket[];
   height?: number;
   axes?: boolean;
+  /** The time axis: linear, or a square root, which spreads out the due dates soon after now (being compared, #77). */
+  scale?: 'linear' | 'sqrt';
   /** A market drawn larger, as the one hovered or picked elsewhere on the page. */
   highlight?: string | null;
   onHighlight?: (id: string | null) => void;
   className?: string;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>(280);
-  const pad = { l: axes ? 30 : 2, r: 8, t: 8, b: 18 };
+  // Without axes, room for a whole dot (radius 3.2 and its stroke) at a due date that is about now.
+  const pad = { l: axes ? 30 : 6, r: 8, t: 8, b: 18 };
   const t0 = f.from;
   const t1 = Math.max(f.curve[f.curve.length - 1].at, t0 + 1);
-  const x = (t: number) => pad.l + ((t - t0) / (t1 - t0)) * (width - pad.l - pad.r);
+  const along = (t: number) => {
+    const u = Math.min(1, Math.max(0, (t - t0) / (t1 - t0)));
+    return scale === 'sqrt' ? Math.sqrt(u) : u;
+  };
+  const x = (t: number) => pad.l + along(t) * (width - pad.l - pad.r);
   const y = (p: number) => pad.t + (1 - p) * (height - pad.t - pad.b);
-  const line = curveWithOrigin(f)
-    .map((p, i) => `${i ? 'L' : 'M'}${x(p.at)},${y(p.price)}`)
-    .join('');
+  const path = (points: { at: number; price: number }[]) =>
+    points.map((p, i) => `${i ? 'L' : 'M'}${x(p.at)},${y(p.price)}`).join('');
+  // The line goes through the markets' own prices, so every dot sits on it. Where a later due date is priced
+  // lower, the fit the forecast (and 𝔼) uses pools them; it is drawn faintly behind, dashed (#77).
+  const line = path([
+    { at: t0, price: 0 },
+    ...markets.toSorted((a, b) => a.at - b.at).map((m) => ({ at: m.at, price: m.yes })),
+  ]);
+  const fitted = f.monotone ? null : path(curveWithOrigin(f));
   const e = f.expected;
   // "𝔼 date" under its line, kept off the two end labels.
   const eX = e === null ? null : x(e);
@@ -77,6 +91,7 @@ export function PredictionPlot({
           </g>
         ))}
         {eX !== null && <line x1={eX} x2={eX} y1={pad.t} y2={height - pad.b} className="stroke-accent/40" />}
+        {fitted && <path d={fitted} fill="none" strokeWidth={1} strokeDasharray="3 3" className="stroke-accent/45" />}
         <path d={line} fill="none" strokeWidth={1.5} className="stroke-accent" />
         {markets.map((m) => {
           const big = highlight === m.id;
