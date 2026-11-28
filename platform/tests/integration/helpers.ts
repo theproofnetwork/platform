@@ -4,6 +4,8 @@ import { accounts, challenges, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
 import { images } from '@/db/verify-schema';
 import { createMarket } from '@/server/engine';
+import type { Manifest } from '@/lib/contract';
+import { digestOf, imagesOf } from '@/server/compute/images';
 import { standIn, STAND_IN_IMAGE } from '../../scripts/stand-in';
 
 export const db = getDb();
@@ -75,6 +77,19 @@ export async function makeVerifier(slug = 'lean') {
     .values({ digest: hex('d', 64), name: STAND_IN_IMAGE, status: 'done', createdAt: new Date() })
     .onConflictDoNothing();
   return row;
+}
+
+/**
+ * Marks every image of `manifest` as copied, as `makeVerifier` does for its own: a verifier whose
+ * images aren't copied takes no markets and no submissions (issue #82).
+ */
+export async function imagesCopied(manifest: Manifest): Promise<void> {
+  for (const name of imagesOf(manifest)) {
+    await db
+      .insert(images)
+      .values({ digest: digestOf(name), name, status: 'done', createdAt: new Date() })
+      .onConflictDoUpdate({ target: images.digest, set: { status: 'done', error: null } });
+  }
 }
 
 /** Sum of every balance, makers included. Equals everything ever granted. */

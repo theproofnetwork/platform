@@ -2,12 +2,18 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import type { MarketJson, PositionJson } from '@/components/market-types';
-import { parametersOf } from '@/lib/contract/parameters';
 import { queryString, submitPath } from '@/lib/paths';
 import { SUBMISSIONS_PAGE, type SubmissionJson } from '@/lib/submissions';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { accountPositions, findProblem, findVerifier, listSubmissions, presentProblem } from '@/server/views';
+import {
+  accountPositions,
+  findProblem,
+  findVerifier,
+  listSubmissions,
+  presentProblem,
+  presentVerifierDetail,
+} from '@/server/views';
 import { SubmitLive, type SubmitInitial } from './SubmitLive';
 
 export const dynamic = 'force-dynamic';
@@ -34,8 +40,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * Where a problem's proofs are submitted (issue #68): the form, what a pass
  * would resolve and pay the viewer, and every earlier submission that has not
  * closed a market. Its canonical path is `/problems/<number>/submit`. All of
- * it reads and writes through the public API: `GET /problems/{id}/submissions`
- * and `POST /markets/{id}/submissions`.
+ * it reads and writes through the public API: `GET /problems/{id}/submissions`,
+ * `GET /verifiers/{id}` (whether it takes submissions now, issue #82) and
+ * `POST /markets/{id}/submissions`.
  */
 export default async function SubmitPage({ params, searchParams }: Props) {
   const found = await find(params);
@@ -44,11 +51,15 @@ export default async function SubmitPage({ params, searchParams }: Props) {
   if (`/problems/${(await params).slug}/submit` !== canonical) redirect(canonical + queryString(await searchParams));
   const problem = await presentProblem(found);
 
-  // The fields each verifier wants of a submission, beside its repository.
+  // The fields each verifier wants of a submission, beside its repository, and whether it takes one now.
   const fields: SubmitInitial['fields'] = {};
+  const verifiers: SubmitInitial['verifiers'] = {};
   for (const id of new Set(problem.markets.map((m) => m.verifier.id))) {
     const verifier = await findVerifier(id);
-    if (verifier) fields[id] = parametersOf(verifier).submission.fields;
+    if (!verifier) continue;
+    const detail = await presentVerifierDetail(verifier);
+    fields[id] = detail.parameters.submission.fields;
+    verifiers[id] = { state: detail.state, reason: detail.stateReason };
   }
 
   const viewer = await viewerFromHeaders(await headers());
@@ -66,6 +77,7 @@ export default async function SubmitPage({ params, searchParams }: Props) {
       markets: toWire(problem.markets) as MarketJson[],
     },
     fields,
+    verifiers,
     submissions: toWire(submissions) as { items: SubmissionJson[]; nextCursor: string | null },
     viewer: { signedIn: account !== null, positions: toWire(positions) as PositionJson[] },
   };

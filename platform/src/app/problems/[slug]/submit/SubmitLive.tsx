@@ -42,6 +42,8 @@ import {
   type FieldInput,
   type SubmissionJson,
   type Target,
+  type VerifierStatus,
+  verifierNotice,
 } from '@/lib/submissions';
 import { track } from '@/lib/track';
 
@@ -49,6 +51,8 @@ export interface SubmitInitial {
   problem: { id: string; number: number; question: string; url: string; markets: MarketJson[] };
   /** The fields each verifier wants of a submission, by verifier id. */
   fields: Record<string, Fields>;
+  /** Whether each verifier takes submissions now, by verifier id (issue #82). */
+  verifiers: Record<string, VerifierStatus>;
   submissions: { items: SubmissionJson[]; nextCursor: string | null };
   viewer: { signedIn: boolean; positions: PositionJson[] };
 }
@@ -75,6 +79,8 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
   const passed = list.items.filter((s) => s.status === 'passed');
   const rest = list.items.filter((s) => s.status !== 'passed');
   const pending = list.items.some((s) => isPending(s.status));
+  // A verifier that can't run takes no submissions: the form would only make a run nobody can judge.
+  const notice = verifierNotice(initial.verifiers[target.verifierId]);
 
   const refresh = useCallback(async () => {
     try {
@@ -140,7 +146,14 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
         </div>
       )}
 
-      {initial.viewer.signedIn ? (
+      {notice ? (
+        <Panel role="status" title="No submissions for now" className="mx-auto mt-8 max-w-[640px]">
+          <p className="text-subtle">{notice}</p>
+          <div className="mt-2 text-xs text-faint">
+            <MarketContract market={contracted} />
+          </div>
+        </Panel>
+      ) : initial.viewer.signedIn ? (
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
           <SubmitForm key={index} target={target} fields={initial.fields[target.verifierId] ?? {}} />
           <div>
