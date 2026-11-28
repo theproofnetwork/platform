@@ -23,9 +23,12 @@ function load(): Promise<HighlighterCore> {
 /** Each line's tokens with their colour; `null` if highlighting fails (the page shows plain text). */
 /** Lines longer than this are shown plain: each token costs markup, and a huge line would multiply the page. */
 export const MAX_HIGHLIGHT_LINE = 2000;
+/** And a statement longer than this in all is shown plain too (#78's review): tokens cost several times the text. */
+export const MAX_HIGHLIGHT_TOTAL = 20_000;
 
 export async function highlightLean(code: string): Promise<StatementToken[][] | null> {
-  if (code.split('\n').some((line) => line.length > MAX_HIGHLIGHT_LINE)) return null;
+  if (code.length > MAX_HIGHLIGHT_TOTAL || code.split('\n').some((line) => line.length > MAX_HIGHLIGHT_LINE))
+    return null;
   try {
     const h = await load();
     const { tokens } = h.codeToTokens(code, { lang: 'lean4', theme: 'github-light' });
