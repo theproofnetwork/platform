@@ -39,6 +39,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 - **Out of quota:** the node sends SIGTERM to a `grows` step in time; it saves and the run ends. Submitting again goes on from there. No run waits for quota, and no market waits for it.
 - **How long:** results, and archives that only one submission can use or that were never finished: a day after last use, two after they last grew. Other archives: until 100 GB are reached, then the least recently used.
 - **On a node:** unpacked images, and unpacked directories that steps read (`executor/src/cache.rs`), read-only, while there is room.
+- **Which node** (#23): a node asks for work with the digests of its unpacked images and the hashes of its unpacked directories (at most 64 and 256, the most recently used first). A job counts how many of its images and of the directories it reads from earlier groups a node has. Among the accounts with the fewest jobs running (the fairness order is unchanged), the node gets the job it has most of, then the oldest. For 15 s after it is due, a job is also left to an idle node that has more of it and asked in the last 10 s. A node may lie: it only chooses for itself, and holds a job up 15 s at most, as every input is still checked by its hash. A node that says nothing has nothing, which is the old order. Archives that a job extends aren't kept on a node, so they don't count.
 
 ## Isolation
 - A sandbox per step: no network, read-only image and inputs, limits for CPU, memory, processes, disk and time, as `nobody`. `/out` is a file system of its own. Only plain files are taken from it, never through a link.
@@ -92,4 +93,4 @@ Each Worker names the other, so a new pair is deployed twice. Nodes already runn
 ## Not built
 - A user choosing resources (the queue can), JSON Schemas per output, sharing the cost of dependency builds (#13).
 - Frontend for the new challenge format. Production.
-- Speed: #19 to #22. Scheduling: #23.
+- Speed: #19 to #22. Scheduling (#23) beyond what a node has unpacked: a run's jobs preferring its machine, and the scaler counting jobs a running machine will take soon.
