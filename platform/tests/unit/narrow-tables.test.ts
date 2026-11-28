@@ -56,6 +56,6 @@ describe('the positions table', () => {
       createElement(PositionsTable, { positions: [position('open', '3900000'), position('closed', null)] }),
     );
     expect(html).toContain('sticky right-0');
-    expect(html).toContain('Not for sale: the market has stopped trading. It pays out when it resolves.');
+    expect(html).toContain('Its market has stopped trading; it pays out when it resolves.');
   });
 });

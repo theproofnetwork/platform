@@ -57,7 +57,8 @@ describe('the currency (issue #55)', () => {
     const text = visible(renderToStaticMarkup(createElement(PositionsTable, { positions: [position] })));
     expect(text).toContain('4.00\u202f\\$'); // staked
     expect(text).toContain('10.00\u202f\\$'); // payout
-    expect(text).toContain('percent and \\$.');
+    // The Value switch, `\$` shown as typed (#78).
+    expect(text).toContain('(%/\\$)');
   });
 
   it('I55: never goes through Markdown, where \\$ would lose its backslash; a code span keeps it', () => {

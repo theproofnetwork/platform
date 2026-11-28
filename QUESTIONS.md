@@ -23,3 +23,8 @@ Open questions from working through the edits requested on #78. Answer inline; e
    Default meanwhile: one platform account, the handle `qedmarket`.
 3. **Slogans for the home page:** the title and abstract become short, slogan-like lines over the four onboarding
    steps. I am drafting the wording; please check it on the page once pushed.
+4. **Source line count over the whole repository:** today it counts the challenge's module file. Counting every file
+   needs the snapshot step to report it, and in production snapshots are taken by fetch nodes, so the count would go
+   through the node contract (`contract/`, `executor/`) into a new column on challenges. Which files should count: all
+   of them, or the `.lean` files only? And is changing the node contract for it fine? Not started until answered.
+
