@@ -11,7 +11,17 @@ import { SignInLink } from '@/components/SignInLink';
 import { Button, cn, Input, Note, SegmentedControl } from '@/components/ui';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
-import { orderShares, parseAmount, stageForBelief, stagedPrice, stagedShares, type Stage } from '@/lib/staging';
+import {
+  orderBound,
+  orderShares,
+  parseAmount,
+  stageForBelief,
+  stagedPrice,
+  stagedShares,
+  stageProblem,
+  stageTotals,
+  type Stage,
+} from '@/lib/staging';
 import { track } from '@/lib/track';
 import { MarketContract } from './MarketContract';
 
@@ -59,6 +69,8 @@ export function TradingWidget({
   const router = useRouter();
   const open = markets.filter((m) => m.status === 'open');
   const [stages, setStages] = useState<Stage[]>([]);
+  // Each market's order in flight and its idempotency key, kept across retries (`place`).
+  const keys = useRef(new Map<string, { order: string; key: string }>());
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState<{ ok: boolean; text: string }[]>([]);
   // What is typed in the amount box for the picked market, while it is being typed.
@@ -79,7 +91,7 @@ export function TradingWidget({
 
   if (open.length === 0) return null;
 
-  const total = stages.reduce((sum, s) => sum + s.amountMicro, 0);
+  const { buysMicro, salesMicro } = stageTotals(stages);
   const beliefs = open.map(belief);
   const held = (m: MarketJson, side: 'yes' | 'no') =>
     BigInt(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
@@ -93,48 +105,49 @@ export function TradingWidget({
       const m = open.find((x) => x.id === s.marketId);
       if (!m) continue;
       const label = `${shortDate(m.dueAt)} ${s.side.toUpperCase()}`;
+      const problem = stageProblem(yesOf(m), m.b, s);
       const n = orderShares(yesOf(m), m.b, s);
-      if (n === null) {
-        out.push({ ok: false, text: `${label}: too small to trade.` });
+      if (problem || n === null) {
+        out.push({ ok: false, text: `${label}: ${problem ?? 'too small to trade.'}` });
         continue;
       }
+      // One key per order, kept while it is retried: after a network error the same click again
+      // can't fill twice. A changed stage is a new order with a new key.
+      const order = `${s.side}:${n}:${s.amountMicro}`;
+      const kept = keys.current.get(s.marketId);
+      const key = kept?.order === order ? kept.key : crypto.randomUUID();
+      keys.current.set(s.marketId, { order, key });
       try {
-        // Quoted on the live board, and sent with that quote as its bound, as every order on the site is.
-        const quote = await fetch(`/api/v1/markets/${m.id}/quote`, {
-          method: 'POST',
-          credentials: 'omit',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ outcome: s.side, sharesMicro: n.toString() }),
-        });
-        const q = (await quote.json()) as { costMicro?: string };
-        if (!quote.ok || !q.costMicro) {
-          out.push({ ok: false, text: `${label}: no quote.` });
-          continue;
-        }
         const res = await fetch(`/api/v1/markets/${m.id}/orders`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             outcome: s.side,
             sharesMicro: n.toString(),
-            maxCostMicro: q.costMicro,
-            idempotencyKey: crypto.randomUUID(),
+            // Bounded by the amount shown, not by a fresh quote: if the price moved, the order is refused.
+            maxCostMicro: orderBound(s).toString(),
+            idempotencyKey: key,
           }),
         });
         const body = await res.json();
         if (res.ok) {
           done.push(s.marketId);
+          keys.current.delete(s.marketId);
           track('order_placed', { side: n > 0n ? 'buy' : 'sell', outcome: s.side });
-          out.push({
-            ok: true,
-            text: `${label}: ${n > 0n ? 'bought' : 'sold'} for ${money(BigInt(body.costMicro) < 0n ? -BigInt(body.costMicro) : BigInt(body.costMicro))}.`,
-          });
+          const c = BigInt(body.costMicro);
+          out.push({ ok: true, text: `${label}: ${n > 0n ? 'bought' : 'sold'} for ${money(c < 0n ? -c : c)}.` });
         } else {
           track('order_refused', { reason: String(body.error?.code ?? res.status) });
-          out.push({ ok: false, text: `${label}: ${refusal(res.status, body).result.text}` });
+          const refused = refusal(res.status, body);
+          // A refused order is final: the next try is a new order. Only a rate limit keeps the key.
+          if (!refused.keepKey) keys.current.delete(s.marketId);
+          out.push({ ok: false, text: `${label}: ${refused.result.text}` });
         }
       } catch {
-        out.push({ ok: false, text: `${label}: network error; check your trades.` });
+        out.push({
+          ok: false,
+          text: `${label}: network error. It may or may not have gone through; check your trades, or press Bet again (it can't fill twice).`,
+        });
       }
     }
     setStages((all) => all.filter((s) => !done.includes(s.marketId)));
@@ -228,7 +241,7 @@ export function TradingWidget({
               <div className="mt-2 text-xs text-muted">
                 {sel && sel.amountMicro !== 0 ? (
                   selQ === null ? (
-                    'More than the market can pay for a sale.'
+                    <span className="text-down">{stageProblem(selP, selected.b, sel)}</span>
                   ) : (
                     <>
                       {pct(selP)} → {pct(selQ)} ·{' '}
@@ -303,7 +316,9 @@ export function TradingWidget({
             <div className="mt-3 flex items-center gap-4">
               {selected && <MarketContract market={selected} />}
               <span className="ml-auto font-mono text-[13px] whitespace-nowrap">
-                total {money(BigInt(Math.round(total)), 0)}
+                {salesMicro > 0
+                  ? `buys ${money(BigInt(Math.round(buysMicro)), 0)} · sales ${money(BigInt(Math.round(salesMicro)), 0)}`
+                  : `total ${money(BigInt(Math.round(buysMicro)), 0)}`}
               </span>
               {signedIn ? (
                 <Button

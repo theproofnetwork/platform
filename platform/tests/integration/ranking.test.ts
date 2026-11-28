@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { accounts, orders } from '@/db/schema';
+import { coarseStakeMicro } from '@/lib/stake';
 import { resolve } from '@/server/engine';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeMarket, resetDatabase } from './helpers';
@@ -55,7 +56,8 @@ describe('the ranking', () => {
     const [b] = await db.select().from(accounts).where(eq(accounts.handle, 'bob'));
     const bobOrders = await db.select().from(orders).where(eq(orders.accountId, b.id));
     const wonCost = bobOrders.filter((o) => o.marketId === won.marketId).reduce((s, o) => s + o.costMicro, 0n);
-    expect(BigInt(items[0].profitMicro)).toBe(7_000_000n - wonCost);
+    // To two significant figures, as comment stakes are (lib/stake.ts).
+    expect(BigInt(items[0].profitMicro)).toBe(coarseStakeMicro(7_000_000n - wonCost));
     expect(BigInt(items[1].profitMicro)).toBeLessThan(0n);
     // Never a balance or an open position.
     expect(Object.keys(items[0]).sort()).toEqual([
@@ -93,17 +95,19 @@ describe('the ranking', () => {
     expect(byProfit).toMatchObject({ sort: 'profit', order: 'desc' });
     const bob1 = byProfit.items.find((i: { handle: string }) => i.handle === 'bob');
     expect(bob1).toMatchObject({ markets: 1, winRate: 1, trades: 1, proofs: 0 });
-    expect(bob1.roi).toBeCloseTo(Number(bob1.profitMicro) / Number(bob1.investedMicro), 9);
+    expect(bob1.roi).toBeCloseTo(Number(bob1.profitMicro) / Number(bob1.investedMicro), 1);
+    // Carol's trades in the market still trading don't count: they could be matched against the tape.
     expect(byProfit.items.find((i: { handle: string }) => i.handle === 'carol')).toMatchObject({
       winRate: 0,
-      trades: 4,
+      trades: 1,
     });
 
-    const byTrades = (await api('GET', '/ranking?sort=trades')).body.items;
-    expect(byTrades.map((i: { handle: string }) => i.handle)).toEqual(['carol', 'bob']);
+    // Ties go by handle; the order turns them round.
+    const byTrades = (await api('GET', '/ranking?sort=winRate')).body.items;
+    expect(byTrades.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol']);
     expect(byTrades[0].rank).toBe(1);
-    const fewest = (await api('GET', '/ranking?sort=trades&order=asc')).body.items;
-    expect(fewest.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol']);
+    const fewest = (await api('GET', '/ranking?sort=winRate&order=asc')).body.items;
+    expect(fewest.map((i: { handle: string }) => i.handle)).toEqual(['carol', 'bob']);
     expect((await api('GET', '/ranking?sort=balance')).status).toBe(400);
   });
 });

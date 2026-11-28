@@ -116,6 +116,8 @@ export const postVerifier = route(async (req) => {
   const isAdmin = principal.scopes.includes('admin');
   await requireAuthor(principal.account.id, isAdmin);
   const body = await parseBody(req, S.CreateVerifierRequest);
+  // Official means checked and maintained by the platform: only an admin can say so (#78's review).
+  if (body.official && !isAdmin) throw new ApiError(403, 'forbidden', 'only admins mark a verifier official');
   const verifier = await createVerifier({ ...body, createdBy: principal.account.id });
   return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { status: 201, principal });
 });
