@@ -46,7 +46,7 @@ This repository's checked-in Cloudflare app config currently targets **staging**
    ```
 
    Increase throughput only after checking provider limits and cron duration; there is no unbounded public reindex endpoint.
-3. Test explicit `search=embedding` and `search=hybrid` against the same real queries and filters as BM25. Measure quality, DB latency, inference latency and costs independently. No live Workers AI comparison was run for this BM25-only rollout.
+3. Test explicit `search=embedding` and `search=hybrid` against the same real queries and filters as BM25. Measure quality, DB latency, inference latency and costs independently. A later [offline live-model pilot](search-experiment-results/README.md) is available; independent relevance and production end-to-end validation remain outstanding.
 4. Only after that validation, set `SEARCH_DEFAULT_MODE=hybrid` to change ordinary searches. To revert, set it back to `bm25`; set `SEARCH_EMBEDDINGS_ENABLED=false` to stop **all** inference, including explicit API requests and indexing. Keep derived tables for reuse.
 
 ## Validation and performance
@@ -57,4 +57,4 @@ Focused unit/integration tests cover the BM25 formula, tokenization, source inva
 
 `npm run bench:search -- --database-url postgres://.../<scratch>_bench --index-search` extends the existing synthetic benchmark with BM25 indexing and an explicit FTS/BM25 comparison. It refuses databases whose name does not end in `_bench`, then wipes the selected scratch database, unless `--reuse` is supplied for a latency-only rerun of an existing fixture. It makes no AI calls. Synthetic timings do not measure retrieval relevance or production throughput.
 
-Local Postgres 16/pgvector 0.8.2 benchmark with 100,000 synthetic challenges (five measured runs after warmup): existing keyword search 66.4 ms median, BM25 273.1 ms, BM25 with structured filters 256.4 ms. These modes have different matching/ranking semantics; this is a latency comparison, not evidence of better relevance. BM25 does not yet meet a 100 ms target at this fixture size. No live Workers AI benchmark or production Postgres 19 image validation was performed.
+Local Postgres 16/pgvector 0.8.2 benchmark with 100,000 synthetic challenges (five measured runs after warmup): existing keyword search 66.4 ms median, BM25 273.1 ms, BM25 with structured filters 256.4 ms. These modes have different matching/ranking semantics; this is a latency comparison, not evidence of better relevance. BM25 does not yet meet a 100 ms target at this fixture size. Production Postgres 19 image validation remains outstanding. A later [offline live-model pilot](search-experiment-results/README.md) measures known-source recovery, not production throughput.

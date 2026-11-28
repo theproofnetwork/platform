@@ -1,0 +1,110 @@
+[
+  {
+    "variant": "formal",
+    "system": "qwen",
+    "hit20_delta": 0.4,
+    "ci95": [
+      0.23333333333333334,
+      0.5666666666666667
+    ]
+  },
+  {
+    "variant": "formal",
+    "system": "m3",
+    "hit20_delta": 0.06666666666666667,
+    "ci95": [
+      -0.1,
+      0.26666666666666666
+    ]
+  },
+  {
+    "variant": "formal",
+    "system": "small",
+    "hit20_delta": 0.03333333333333333,
+    "ci95": [
+      -0.13333333333333333,
+      0.2
+    ]
+  },
+  {
+    "variant": "formal",
+    "system": "qwen+bm25",
+    "hit20_delta": 0.36666666666666664,
+    "ci95": [
+      0.2,
+      0.5333333333333333
+    ]
+  },
+  {
+    "variant": "formal",
+    "system": "m3+bm25",
+    "hit20_delta": 0.13333333333333333,
+    "ci95": [
+      0.0,
+      0.3
+    ]
+  },
+  {
+    "variant": "formal",
+    "system": "small+bm25",
+    "hit20_delta": 0.06666666666666667,
+    "ci95": [
+      -0.06666666666666667,
+      0.2
+    ]
+  },
+  {
+    "variant": "authored",
+    "system": "qwen",
+    "hit20_delta": 0.03333333333333333,
+    "ci95": [
+      0.0,
+      0.1
+    ]
+  },
+  {
+    "variant": "authored",
+    "system": "m3",
+    "hit20_delta": 0.0,
+    "ci95": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "variant": "authored",
+    "system": "small",
+    "hit20_delta": 0.0,
+    "ci95": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "variant": "authored",
+    "system": "qwen+bm25",
+    "hit20_delta": 0.03333333333333333,
+    "ci95": [
+      0.0,
+      0.1
+    ]
+  },
+  {
+    "variant": "authored",
+    "system": "m3+bm25",
+    "hit20_delta": 0.0,
+    "ci95": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "variant": "authored",
+    "system": "small+bm25",
+    "hit20_delta": 0.0,
+    "ci95": [
+      0.0,
+      0.0
+    ]
+  }
+]

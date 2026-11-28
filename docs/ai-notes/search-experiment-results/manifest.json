@@ -1,0 +1,13 @@
+{
+  "commit": "02a839bc624a28155c9f37ede1e7945c955633f4",
+  "eligible": 171407,
+  "selected": 10000,
+  "seed": "pilot-v1",
+  "maxUtf8Bytes": 450,
+  "source": "https://github.com/leanprover-community/mathlib4",
+  "sourceLevel": true,
+  "sha256": {
+    "corpus.json": "38a63362ace351b861c66016f7d787934b479aaab722abd5ed81530f9d6e21b1",
+    "queries.json": "2f4688e462b744584d9961dfda9d7ce080f1da6fd6291e06171ef87300ff3c28"
+  }
+}

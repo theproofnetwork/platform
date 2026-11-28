@@ -6,6 +6,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 ## Done
 
+- **#26 live embedding pilot (2026-11-28):** compared BM25, Qwen3-0.6B, BGE-M3, BGE-small and RRF on 10k pinned Mathlib source headers, two text variants and 200 known-source queries. Qwen leads the small paraphrase subset; production remains BM25 with AI off. Approximate total inference cost below $0.20 before allowance, including corpus repair. [Results, limitations and blinded judging pool](search-experiment-results/README.md). Independent relevance judgments and production-scale/end-to-end testing remain pending.
+
 - **#26, BM25-first scope (2026-11-28):** implemented default BM25 over authored market-attached challenge text, mutation-triggered indexing, filtered ranking and bounded pagination. Prepared Workers AI binding, versioned vector storage, leased indexing and hybrid/fallback paths, with inference disabled by default. No generated summaries or live AI benchmark. Migration, backfill and deployment remain operational steps; full semantic-search issue remains open. See [rollout and validation](search-rollout.md).
 
 - **F-003 Runner (Rust, `runner/`):** clippy clean; see "In progress" for the test count.
