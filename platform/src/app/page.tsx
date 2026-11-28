@@ -481,13 +481,14 @@ function MarketList({
   pnl?: Map<string, { change: bigint; basis: bigint }>;
 }) {
   return (
-    <ul className="space-y-3">
+    // Two columns of wide cards (issue #77); one on a phone.
+    <ul className="grid gap-3 md:grid-cols-2">
       {items.map((m) => {
         const card = cards.get(m.id);
         const held = holdings?.get(m.problem.id);
         return (
           card && (
-            <li key={m.id}>
+            <li key={m.id} className="[&>article]:h-full">
               <ProblemCard card={card} size="wide">
                 {held && held.length > 0 && <Holdings m={m} held={held} pnl={pnl} />}
               </ProblemCard>
