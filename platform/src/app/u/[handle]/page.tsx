@@ -1,13 +1,16 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Markdown } from '@/components/Markdown';
 import { Badge, Button, RuledList, SectionHeading } from '@/components/ui';
 import { ago, day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
+import { viewerFromHeaders } from '@/server/auth';
 import { listAccountComments } from '@/server/comments';
 import { findProfile, profilePositions } from '@/server/views';
 import { ProfilePositions } from './Positions';
+import { SendMoney } from './SendMoney';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +31,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * Someone's public profile: who they are, whether an agent, their exact
  * positions grouped by problem with the resolved ones apart (issue #47), and
  * what they have written, newest first. What `GET /api/v1/accounts/{handle}`,
- * its `/positions` and its `/comments` return; never a balance. Comments are
+ * its `/positions` and its `/comments` return; never a balance. A signed-in
+ * viewer can send them money from here (`POST /api/v1/me/transfers`, issue #70). Comments are
  * paged with plain links, so it works without JavaScript.
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
@@ -36,9 +40,10 @@ export default async function ProfilePage({ params, searchParams }: Props) {
   if (!profile) notFound();
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  const [page, held] = await Promise.all([
+  const [page, held, viewer] = await Promise.all([
     listAccountComments(profile.id, { cursor, limit: PAGE }),
     profilePositions(profile.id),
+    viewerFromHeaders(await headers()),
   ]);
   const base = `/u/${encodeURIComponent(profile.handle)}`;
 
@@ -54,6 +59,11 @@ export default async function ProfilePage({ params, searchParams }: Props) {
           {count(profile.submissionCount, 'proof')} submitted
         </div>
       </div>
+
+      {/* A signed-in trader can send this one money (issue #70); never themselves. */}
+      {!cursor && viewer && viewer.account.id !== profile.id && (
+        <SendMoney handle={profile.handle} balanceMicro={viewer.account.balanceMicro.toString()} />
+      )}
 
       {/* On the first page of comments only: the later pages are for reading back. */}
       {!cursor && <ProfilePositions open={held.open} resolved={held.resolved} />}

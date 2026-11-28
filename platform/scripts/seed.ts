@@ -51,6 +51,8 @@ import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
+import { sendTransfer } from '@/server/transfers';
+import { findProfile } from '@/server/views';
 import { mintToken } from '@/server/tokens';
 import { settleDue } from '@/server/verification/outcome';
 import { decide, standIn, type MadeUp } from './stand-in';
@@ -268,7 +270,7 @@ async function reset() {
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
       events, rate_limit_buckets, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
-      ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
+      ledger_entries, transfers, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
   `);
@@ -567,6 +569,31 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
 }
 
 /**
+ * Money sent between traders (issue #70), through `sendTransfer` as the API
+ * sends it: a loan and part of it paid back, a pool, an agent's, and two from
+ * the dev account, so its portfolio lists transfers. Only to traders with a
+ * profile, as the API allows. No random draws, so the steps after it are unchanged.
+ */
+async function seedTransfers(dev: Account, people: Account[], bots: Account[]) {
+  const withProfile: Account[] = [];
+  for (const p of people) if (await findProfile(p.handle, db)) withProfile.push(p);
+  if (withProfile.length < 3) return 0;
+  const [a, b, c] = withProfile;
+  const sends: [Account, Account, number, string | null][] = [
+    [a, b, 120, 'Loan until the Collatz markets resolve'],
+    [b, a, 40, 'First part back, thanks!'],
+    [c, a, 75, 'For our pool on the Goldbach markets'],
+    [bots[0] ?? c, b, 25, null],
+    [dev, a, 50, 'Pooling with you on the open problems'],
+    [dev, c, 10, null],
+  ];
+  for (const [from, to, units, note] of sends) {
+    await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro: unitsToMicro(units), note }, db);
+  }
+  return sends.length;
+}
+
+/**
  * A discussion longer than its first page on the first open problem (issue
  * #37): its oldest new thread, a reply three levels deep, ends up on page 2,
  * and the last comment links to that reply, so following the link shows the
@@ -822,6 +849,7 @@ async function main() {
   const tagged = await seedTags(all);
   // Last of the random steps, so the ones before draw the same numbers as before it was added.
   const long = await seedLongDiscussion(open, traders);
+  const transferCount = await seedTransfers(dev.dev, people, bots);
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
@@ -839,7 +867,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, ${transferCount} transfers
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
