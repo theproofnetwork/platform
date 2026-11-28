@@ -23,7 +23,7 @@ export async function credit(
   accountId: string,
   deltaMicro: bigint,
   reason: LedgerReason,
-  refs: { orderId?: string | null; marketId?: string | null } = {},
+  refs: { orderId?: string | null; marketId?: string | null; transferId?: string | null } = {},
 ): Promise<bigint> {
   const [row] = await tx
     .update(accounts)
@@ -38,6 +38,7 @@ export async function credit(
       reason,
       orderId: refs.orderId ?? null,
       marketId: refs.marketId ?? null,
+      transferId: refs.transferId ?? null,
     });
   }
   return row.balanceMicro;
