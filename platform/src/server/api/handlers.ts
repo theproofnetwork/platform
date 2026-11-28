@@ -341,6 +341,17 @@ export const listTags = route(async (req) => {
   return respond(S.TagList, { items: await views.listTags({ open: q.open === true, limit: q.limit }) }, { principal });
 });
 
+/** Traders by realised profit (issue #77). */
+export const getRanking = route(async (req) => {
+  const principal = await authenticate(req);
+  const q = parseQuery(req, S.RankingQuery);
+  return respond(
+    S.Ranking,
+    { items: await views.ranking({ limit: q.limit, agents: q.agents !== false }) },
+    { principal },
+  );
+});
+
 // -- submissions --------------------------------------------------------------
 
 /** 201 for a new submission, 200 with the live one when the same locator was already submitted. */

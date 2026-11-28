@@ -315,6 +315,18 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/ranking',
+      tags: ['accounts'],
+      summary: 'The traders’ ranking',
+      description:
+        'Traders by profit realised in resolved markets (winning shares paid minus what every order in them cost), the most first. Only accounts with a public profile are listed.',
+      request: { query: S.RankingQuery },
+      ok: { status: 200, schema: S.Ranking, description: 'The ranking.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/markets/{id}/orders',
       tags: ['markets'],
       summary: 'The price tape',

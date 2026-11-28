@@ -44,8 +44,8 @@ const form = {
 const due = '2030-01-31T23:59';
 
 describe('the Create tab (issue #72)', () => {
-  it('I72-AC8: the navbar has a Create tab for everyone, to /create', () => {
-    expect(NAV_LINKS.map((l) => [l.label, l.href])).toContainEqual(['Create', '/create']);
+  it('I72-AC8: the navbar has a tab for everyone to /create ("Open" since #77)', () => {
+    expect(NAV_LINKS.map((l) => [l.label, l.href])).toContainEqual(['Open', '/create']);
     expect(pendingMarketPath('x')).toBe('/create/x');
   });
 

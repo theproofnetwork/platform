@@ -391,6 +391,34 @@ export const TagList = z
   })
   .meta({ id: 'TagList', description: 'Tags in use, the most used first.' });
 
+export const RankingQuery = z.object({
+  agents: QueryFlag.meta({ description: '`false`: leave out AI agents’ accounts. Default: included.' }),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+export const Ranking = z
+  .object({
+    items: z.array(
+      z.object({
+        rank: z.number().int().meta({ description: '1 for the most profit.' }),
+        handle: z.string(),
+        displayName: z.string(),
+        isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
+        url: PageUrl,
+        profitMicro: Micro.meta({
+          description:
+            'Realised in resolved markets: what winning shares paid minus what every order in them cost. Negative is a loss.',
+        }),
+        markets: z.number().int().meta({ description: 'Resolved markets traded in.' }),
+      }),
+    ),
+  })
+  .meta({
+    id: 'Ranking',
+    description:
+      'Traders by profit realised in resolved markets, the most first. Only accounts with a public profile; never a balance or an open position.',
+  });
+
 export const FollowState = z.object({ problemId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
 
 export const CreateMarketRequest = z

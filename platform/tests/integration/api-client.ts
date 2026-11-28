@@ -61,6 +61,7 @@ const ROUTES = [
   'agent/link',
   'agent/link/token',
   'agent/link/answer',
+  'ranking',
 ];
 
 export const ROUTE_FILES = ROUTES;

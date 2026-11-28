@@ -44,7 +44,7 @@ import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costBasis } from '@/lib/cost-basis';
 import { costToMicro, microToFloat } from '@/lib/money';
-import { marketPath, problemPath, problemSharePath, submissionPath, tradePath } from '@/lib/paths';
+import { marketPath, problemPath, problemSharePath, submissionPath, tradePath, userPath } from '@/lib/paths';
 import { numberOfRef } from '@/lib/problem-numbers';
 import { prefixTsquery } from '@/lib/search';
 import {
@@ -1372,4 +1372,54 @@ export async function findEvidence(submissionId: string, database: Db = getDb())
     runs: e.runs,
     decidedAt: e.decidedAt,
   };
+}
+
+/**
+ * The traders' ranking (issue #77): profit realised in resolved markets, what
+ * the winning shares paid minus what every order in those markets cost
+ * (sales count as negative cost). Only accounts with a public profile
+ * (`findProfile`'s rule) are listed, so the ranking never tells whether a
+ * named person has signed up, and it never shows a balance or an open
+ * position. `agents: false` leaves out AI agents' accounts.
+ */
+export async function ranking(q: { limit: number; agents: boolean }, database: Db = getDb()) {
+  const did = (table: AnyTable, account: AnyColumn) =>
+    sql`exists (select 1 from ${table} where ${account} = ${accounts.id})`;
+  const profit = sql<string>`sum(case when ${orders.outcomeId} = ${markets.resolvedOutcomeId} then ${orders.sharesMicro} else 0 end) - sum(${orders.costMicro})`;
+  const rows = await database
+    .select({
+      handle: accounts.handle,
+      displayName: accounts.displayName,
+      isBot: accounts.isBot,
+      profit,
+      markets: sql<number>`count(distinct ${markets.id})::int`,
+    })
+    .from(orders)
+    .innerJoin(markets, eq(markets.id, orders.marketId))
+    .innerJoin(accounts, eq(accounts.id, orders.accountId))
+    .where(
+      and(
+        eq(markets.status, 'resolved'),
+        eq(accounts.isHouse, false),
+        q.agents ? undefined : eq(accounts.isBot, false),
+        or(
+          did(comments, comments.accountId),
+          did(markets, markets.createdBy),
+          did(challenges, challenges.createdBy),
+          did(submissions, submissions.accountId),
+        ),
+      ),
+    )
+    .groupBy(accounts.id)
+    .orderBy(desc(profit), asc(accounts.handle))
+    .limit(q.limit);
+  return rows.map((r, i) => ({
+    rank: i + 1,
+    handle: r.handle,
+    displayName: r.displayName,
+    isBot: r.isBot,
+    url: pageUrl(userPath(r.handle)),
+    profitMicro: BigInt(r.profit),
+    markets: r.markets,
+  }));
 }
