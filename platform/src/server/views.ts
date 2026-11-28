@@ -61,6 +61,7 @@ import type { Db } from './ledger';
 import type { RankingSort } from '@/lib/ranking';
 import { coarseStakeMicro } from '@/lib/stake';
 import { recentParticipantsJoin } from './participants';
+import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 
@@ -550,6 +551,8 @@ interface SortKey {
   direction: 'asc' | 'desc';
   /** Set when the value reads the market's challenge or problem, or its recent participants, which then have to be joined. */
   reads?: 'challenge' | 'participants';
+  /** A join of its own that the value reads, on one key of the sort: the trending counts. */
+  join?: SQL;
   /** In a grouped list, how a problem combines its markets' values; without, the row's own counts. */
   perQuestion?: 'max' | 'sum';
 }
@@ -563,9 +566,11 @@ interface SortKey {
  * is the latest trade on the market or comment on its problem. In a grouped
  * list (one row per problem) `active` ranks a problem by its market that
  * matches the filter and has the latest; `ending` goes by the due date the row
- * shows, the next one.
+ * shows, the next one. Trending is the accounts that moved their position in
+ * an open market lately, then by how much (`server/trending.ts`); it lists
+ * only those markets, and grouped, a problem by its market that moved most.
  */
-function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
+function sortKeys(sort: MarketSort, terms: string[], hours: number = TRENDING_DAY_HOURS): SortKey[] | null {
   const column = (name: string) => (m: SQL) => sql`${m}.${sql.identifier(name)}`;
   switch (sort) {
     case 'relevance': {
@@ -601,6 +606,17 @@ function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
           perQuestion: 'max',
         },
       ];
+    case 'trending':
+      // An inner join: only the markets that moved in the window (`server/trending.ts`).
+      return [
+        {
+          value: () => sql`trending.movers`,
+          direction: 'desc',
+          perQuestion: 'max',
+          join: trendingJoin(markets.id, hours),
+        },
+        { value: () => sql`trending.moved`, direction: 'desc', perQuestion: 'max' },
+      ];
     case 'new':
       return null;
   }
@@ -625,7 +641,9 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
   const parsed = q.q ? parseSearch(q.q) : null;
   const ignored = parsed?.errors ?? [];
   const terms = rankTerms(parsed?.node ?? null);
-  const keys = sortKeys(q.sort ?? (terms.length > 0 ? 'relevance' : 'new'), terms);
+  const sort = q.sort ?? (terms.length > 0 ? 'relevance' : 'new');
+  // Trending's window is decided first, alone: the day's trades, and the week's only when the day had too few.
+  const keys = sortKeys(sort, terms, sort === 'trending' ? await trendingHours(database) : undefined);
   if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored };
   const texts = q.summary ? 'none' : 'description';
 
@@ -728,8 +746,9 @@ async function groupedPage(
 /**
  * `markets`, joined to its problem, challenge and verifier only when something
  * reads them (the search, `q`: its words and its fields; or the relevance and
- * recently active sorts), and to its problem's recent participants only for
- * that sort. A join the planner can't drop costs a fifth of a long list's time.
+ * recently active sorts), to its problem's recent participants only for
+ * that sort, and to its trending counts only for that one. A join the
+ * planner can't drop costs a fifth of a long list's time.
  */
 function marketsFrom(q: { q?: string }, keys: SortKey[] | null = null): SQL {
   const reads = (what: SortKey['reads']) => keys?.some((k) => k.reads === what) ?? false;
@@ -740,7 +759,9 @@ function marketsFrom(q: { q?: string }, keys: SortKey[] | null = null): SQL {
         inner join ${challenges} on ${challenges.id} = ${markets.challengeId}
         inner join ${verifiers} on ${verifiers.id} = ${markets.verifierId}`
       : sql`${markets}`;
-  return reads('participants') ? sql`${from} ${recentParticipantsJoin(markets.problemId)}` : from;
+  const joined = reads('participants') ? sql`${from} ${recentParticipantsJoin(markets.problemId)}` : from;
+  const own = (keys ?? []).flatMap((k) => (k.join ? [k.join] : []));
+  return own.length > 0 ? sql`${joined} ${sql.join(own, sql` `)}` : joined;
 }
 
 /** How many markets match a list's filter (grouped: how many problems), for a section's heading. */
