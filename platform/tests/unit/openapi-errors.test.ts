@@ -19,4 +19,11 @@ describe('error codes in the OpenAPI document (issue #83)', () => {
   it('issue #83 POST /markets still lists challenge_invalid', () => {
     expect(responses('/markets')['422']?.description).toContain('challenge_invalid');
   });
+
+  it.each(['/markets/{id}/quote', '/markets/{id}/orders', '/markets/{id}/pause'])(
+    'issue #16 %s lists 409 market_paused',
+    (path) => {
+      expect(responses(path)['409']?.description).toContain('market_paused');
+    },
+  );
 });
