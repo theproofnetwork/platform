@@ -67,6 +67,14 @@ export const accounts = pgTable(
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),
+    /**
+     * The version of the terms of use (`lib/terms.ts`) this account's person
+     * last agreed to, and when: at sign-up, or later through
+     * `POST /me/terms`. Both `null` if they never agreed (an account made by
+     * a sign-in link or an agent's code, or a bot's).
+     */
+    termsVersion: text('terms_version'),
+    termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true, mode: 'date' }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -74,6 +82,7 @@ export const accounts = pgTable(
     uniqueIndex('accounts_user_id_key')
       .on(t.userId)
       .where(sql`user_id is not null`),
+    check('accounts_terms_together', sql`(${t.termsVersion} is null) = (${t.termsAcceptedAt} is null)`),
   ],
 );
 
