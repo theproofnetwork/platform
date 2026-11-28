@@ -482,3 +482,33 @@ are made at the same moment.
   rule is a capital `P` and 3 or more digits with no leading zero, standing alone, so "step P1" stays text. The rendered
   href is built from the digits only. A number with no problem behind it still renders as a link, to a 404, because the
   renderer does not know which numbers exist; it is never recorded as a link.
+
+## Opening markets: the Create tab and pending markets (issue #72, 2026-11-27)
+
+A Create tab (`/create`, shown signed out too) opens a market on a new statement, or, from a problem's page
+(`[another due date]`, `/create?problem=<number>`), another market on one of its statements. The page uses only the
+public API (`POST /markets`, `GET /verifiers`); `GET /verifiers` now also carries `marketCollateralMicro`, so an agent
+sees the cost before it asks.
+
+**Pending markets (Ben's choice on #72, over "keep the tab open and retry"):** when the verifier must first check the
+challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202` with a pending market instead of
+`503 challenge_being_checked`.
+
+- **Storage:** the `pending_markets` table (migration `0016_pending_markets.sql`): who, which challenge and verifier,
+  the problem, due date and slug as asked, and a status `checking` → `opened` (with `market_id`) / `failed` (with an API
+  error code and message) / `cancelled`. A partial unique index makes asking twice while it checks one row.
+- **Who opens it:** `server/pending-markets.ts` `settlePendingMarkets`, idempotent. The outbox calls it for the pair
+  when a check's run ends (`run.done`/`run.stalled`, recognised by its run subject, `checkOf`), so a market opens
+  right after its check; the web Worker's per-minute cron sweeps all of them too, in case the outbox missed one.
+  The check's state is read by `checkState` in `compute/challenge.ts`, split out of `requireChecked` so both read it
+  the same way; for a pending market any failed check is final (`final`), not retried after a minute.
+- **Opening** locks the pending row (`FOR UPDATE SKIP LOCKED`) and calls `engine.createMarket` inside that
+  transaction (as a savepoint), so a cancel can't race it and two settlers open it once.
+- **Money:** nothing is held while it waits. The balance is checked when asked; the collateral is charged when it
+  opens, and a creator who can no longer pay gets `failed` / `insufficient_balance`. Holding the collateral meanwhile
+  would need a new ledger reason and account; not worth it for a wait of minutes. Only the check's compute is paid at
+  once, from the creator's quota, as before.
+- **Telling the creator:** a mail when it opens or fails (`sendMail`, only to a confirmed address), and its page
+  `/create/<id>` polls `GET /pending-markets/{id}` every 5 s. The creator can cancel while it checks
+  (`DELETE /pending-markets/{id}`); `GET /me/pending-markets` lists theirs.
+

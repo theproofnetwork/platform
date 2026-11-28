@@ -2,39 +2,20 @@
 
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { track } from '@/lib/track';
-import type { MarketJson, OutcomeLabel } from '@/components/market-types';
-import { DueIn } from '@/components/DueIn';
+import type { MarketJson } from '@/components/market-types';
 import { OnboardAgent } from '@/components/OnboardAgent';
 import { OUTCOME } from '@/components/outcome';
-import { sharesForStake } from '@/components/quote';
-import {
-  Button,
-  cn,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogTitle,
-  DialogTrigger,
-  Fine,
-  KeyValue,
-  Panel,
-  RuledList,
-  Table,
-  TableBody,
-  Td,
-  Th,
-} from '@/components/ui';
+import { Button, cn, Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui';
 import { AGENT_GUIDE_PATH } from '@/lib/agent-prompt';
-import { EXPLORED_COOKIE } from '@/lib/tutorial';
-import { CURRENCY, money, payoutReturn, pct, withCurrency } from '@/lib/format';
-import { prices } from '@/lib/lmsr';
-import { formatMicro, microToUnits, unitsToMicro } from '@/lib/money';
+import { EXPLORED_COOKIE, TOUR_VARIANT, elapsedSeconds, type TourStep } from '@/lib/tutorial';
+import { pct } from '@/lib/format';
+import './onboarding.css';
 
-/** Hanson (2007), the market maker's source. */
-const LMSR_PAPER = 'https://mason.gmu.edu/~rhanson/mktscore.pdf';
+/** The market the sketches are drawn from: the busiest open one, else {@link FALLBACK}. */
+type Example = { number?: number; title: string; price: number };
 
-/** The stake the illustrations price. Only the stake is an example: what it pays is the market's own quote. */
-const EXAMPLE_STAKE = unitsToMicro(100);
+/** What the sketches show when no market is open: a well-known open problem at a plausible price. */
+const FALLBACK: Example = { title: 'Twin prime conjecture', price: 0.62 };
 
 const STEP_TITLE = 'font-serif text-2xl font-normal text-ink';
 
@@ -53,98 +34,53 @@ function useNarrow(): boolean {
   );
 }
 
-/** One side of the example market, and the example stake's trade on it, priced by the engine's own maths. */
-type Side = {
-  label: OutcomeLabel;
-  price: number;
-  /** The shares the stake buys, which is also the payout: each pays one unit of the currency if its outcome happens. */
-  payoutMicro: bigint;
-  /** The side's price once the stake is bought. */
-  priceAfter: number;
-};
-
-type Example = { market: MarketJson; yes: Side; no: Side };
-
-function exampleOf(market?: MarketJson): Example | null {
-  if (!market || market.status !== 'open') return null;
-  const q = market.outcomes.map((o) => Number(o.sharesMicro));
-  const side = (label: OutcomeLabel): Side | null => {
-    const i = market.outcomes.findIndex((o) => o.label === label);
-    if (i < 0) return null;
-    const payoutMicro = sharesForStake(market, i, EXAMPLE_STAKE);
-    const after = q.slice();
-    after[i] += Number(payoutMicro);
-    return { label, price: market.outcomes[i].price, payoutMicro, priceAfter: prices(after, market.b)[i] };
-  };
-  const yes = side('yes');
-  const no = side('no');
-  return yes && no ? { market, yes, no } : null;
+function exampleOf(market?: MarketJson): Example {
+  const yes = market?.status === 'open' ? market.outcomes.find((o) => o.label === 'yes') : undefined;
+  // A price near 0 or 1 tells no story of odds moving: the sketches use the fallback instead.
+  if (!market || !yes || yes.price < 0.2 || yes.price > 0.8) return FALLBACK;
+  return { number: market.problem.number, title: market.problem.title, price: yes.price };
 }
 
-type Step = { title: string; art: ReactNode; body: ReactNode; fine?: ReactNode };
+type Step = { key: TourStep; title: string; art: ReactNode; body: ReactNode };
 
 /**
- * After acceptodds' tutorial (itself after Polymarket's): pick a market, place
- * a trade, cash out; then, optionally, an AI agent instead, with one more
- * screen that copies its prompt. The illustrations are drawn from one real
- * open market; without one, the steps are text alone.
+ * The four things to know (issue #67): markets on math problems, a proof closes one, anyone opens one, and an
+ * agent can do it for you. One sentence each; the animated sketch carries the rest.
  */
-function steps(example: Example | null, startingBalance: string, signedIn: boolean): Step[] {
+function steps(example: Example, signedIn: boolean): Step[] {
   return [
     {
-      title: 'Pick a market',
-      art: example && <ListSketch example={example} />,
+      key: 'markets',
+      title: 'Markets on math problems',
+      art: <MarketSketch example={example} />,
       body: (
         <>
-          Each market asks whether a theorem will be formally proved in Lean by its due date. Buy{' '}
-          <b className={OUTCOME.yes.text}>YES</b> or <b className={OUTCOME.no.text}>NO</b> depending on your prediction.
-          Odds shift in real time as other traders weigh in.
-        </>
-      ),
-      fine: (
-        <>
-          Odds are set by Hanson’s logarithmic market scoring rule: see{' '}
-          <a href={LMSR_PAPER} target="_blank" rel="noopener noreferrer" className="underline">
-            the paper
-          </a>
-          .
+          Will this theorem be proved in Lean by the due date? Buy <b className={OUTCOME.yes.text}>YES</b> or{' '}
+          <b className={OUTCOME.no.text}>NO</b>.
         </>
       ),
     },
     {
-      title: 'Place a trade',
-      art: example && <TradeBoxSketch example={example} />,
-      body: (
-        <>
-          {signedIn ? 'Every account starts with' : 'Sign up with your institutional email and get'}{' '}
-          <span className="font-mono whitespace-nowrap text-ink">{withCurrency(startingBalance)}</span>
-          {signedIn ? '. Choose a side and a stake, and you’re trading.' : ', then you’re ready to trade.'}
-        </>
-      ),
-      fine: <>{CURRENCY} is play money, with no cash value. Trading needs an email at a research institution.</>,
+      key: 'proof',
+      title: 'A proof closes the market',
+      art: <ProofSketch example={example} />,
+      body: <>Anyone can submit a proof. If Lean accepts it, the market resolves YES. No judges.</>,
     },
     {
-      title: 'Cash out',
-      art: example && <PositionSketch example={example} />,
-      body: (
-        <>
-          Sell your shares at any time, or wait for the verdict: if a proof submitted by the due date passes the
-          verifier, each YES share pays {money(1_000_000n, 0)}; otherwise each NO share does.{' '}
-          {signedIn
-            ? 'Pick a market and place your first trade.'
-            : 'Create an account and place your first trade in minutes.'}
-        </>
-      ),
+      key: 'create',
+      title: 'Anyone can open a market',
+      art: <CreateSketch />,
+      body: <>Pick a Lean statement and a due date, and trading starts.</>,
     },
     {
+      key: 'agent',
       title: 'Onboard your agent',
-      art: <AgentSketch />,
+      art: <AgentSketch example={example} />,
       body: (
         <>
-          Put your AI agent’s judgement, steered by you, to work on the markets.{' '}
           {signedIn
-            ? 'Paste a prompt into your agent, and it trades for you.'
-            : 'Paste a prompt into your agent: it signs in with a code we email you.'}
+            ? 'Paste one prompt into your AI agent and it trades for you.'
+            : 'Paste one prompt into your AI agent: it signs you in and trades for you.'}
         </>
       ),
     },
@@ -152,10 +88,11 @@ function steps(example: Example | null, startingBalance: string, signedIn: boole
 }
 
 /** The screen after the last step, reached only by "Onboard my agent". Unnumbered: a detour, not a step. */
-function agentPromptStep(): Step {
+function agentPromptStep(example: Example): Step {
   return {
+    key: 'prompt',
     title: 'Paste the prompt into your agent',
-    art: <AgentSketch />,
+    art: <AgentSketch example={example} />,
     body: (
       <>
         Paste it into <b className="font-semibold text-ink">Claude Code</b>,{' '}
@@ -176,12 +113,10 @@ function agentPromptStep(): Step {
  */
 export function GettingStarted({
   example: market,
-  startingBalanceMicro,
   signedIn,
   agentOnly: agentOnlyInitially = false,
 }: {
   example?: MarketJson;
-  startingBalanceMicro: string;
   signedIn: boolean;
   agentOnly?: boolean;
 }) {
@@ -193,12 +128,12 @@ export function GettingStarted({
   const content = useRef<HTMLDialogElement>(null);
   const narrow = useNarrow();
   const example = exampleOf(market);
-  const allSteps = steps(example, microToUnits(BigInt(startingBalanceMicro)).toLocaleString('en'), signedIn);
+  const allSteps = steps(example, signedIn);
   // The agent's card, except in the tutorial on a phone.
   const withAgent = agentOnly || !narrow;
   const tour = withAgent ? allSteps : allSteps.slice(0, -1);
   const last = tour.length - 1;
-  const all = withAgent ? [...tour, agentPromptStep()] : tour;
+  const all = withAgent ? [...tour, agentPromptStep(example)] : tour;
   // Where the dialog opens, and the first step it can go back to: with `agentOnly`, straight to the prompt.
   const first = agentOnly ? all.length - 1 : 0;
 
@@ -211,8 +146,14 @@ export function GettingStarted({
     done.current = true;
   }
 
+  // For the events: when the dialog opened, the furthest step reached, and whether the prompt was copied.
+  const openedAt = useRef(0);
+  const reached = useRef(0);
+  const copied = useRef(false);
+  const seconds = () => elapsedSeconds(openedAt.current, Date.now());
+
   function explored() {
-    track('tutorial_finished', { target: 'explore' });
+    track('tutorial_finished', { variant: TOUR_VARIANT, target: 'explore', seconds: seconds(), signedIn });
     finished();
     setAgentOnly(true);
   }
@@ -222,9 +163,16 @@ export function GettingStarted({
   // The agent's prompt: its own size, not the tour's, which would leave a gap above the prompt.
   const detour = step > last;
 
+  /** The first time a step is reached in this opening: counted from 1, the prompt being the step after the last. */
+  function reach(next: number) {
+    if (next <= reached.current && openedAt.current !== 0) return;
+    reached.current = next;
+    track('tutorial_step', { variant: TOUR_VARIANT, step: next + 1, target: all[next].key, signedIn });
+  }
+
   function go(next: number) {
-    // Counted from 1; the agent's prompt is the step after the tour's last.
-    if (next > step) track('tutorial_step', { step: next + 1 });
+    if (next > step) reach(next);
+    else track('tutorial_back', { variant: TOUR_VARIANT, step: next + 1, target: all[next].key });
     setStep(next);
     content.current?.scrollTo({ top: 0 });
   }
@@ -234,11 +182,27 @@ export function GettingStarted({
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
-        if (!value && done.current) setAgentOnly(true);
         if (value) {
-          track('tutorial_opened', { target: agentOnly ? 'agent' : 'tour', signedIn });
+          track('tutorial_opened', { variant: TOUR_VARIANT, target: agentOnly ? 'agent' : 'tour', signedIn });
+          openedAt.current = 0;
+          copied.current = false;
+          reach(first);
+          openedAt.current = Date.now();
           setStep(first);
+          return;
         }
+        // Closed without finishing (× , Escape, the backdrop), or on the agent's prompt: where, after how long,
+        // and (`on`) whether the prompt was copied. "Explore yourself" and "Start trading" are tutorial_finished.
+        if (!done.current || detour)
+          track('tutorial_closed', {
+            variant: TOUR_VARIANT,
+            step: step + 1,
+            target: current.key,
+            seconds: seconds(),
+            on: copied.current,
+            signedIn,
+          });
+        if (done.current) setAgentOnly(true);
       }}
     >
       <DialogTrigger asChild>
@@ -262,8 +226,8 @@ export function GettingStarted({
             </Button>
           )}
         </div>
-        {/* Always there, empty without an example market, so the text below never moves. */}
-        <Art>{current.art}</Art>
+        {/* Keyed by step, so each sketch's animation starts from its beginning. */}
+        <Art key={step}>{current.art}</Art>
         {/* Every tour step's text in one grid cell, the others invisible, so the dialog is as tall as the longest
             and never changes size between steps. */}
         <div className="mt-4 grid">
@@ -283,7 +247,6 @@ export function GettingStarted({
                   <p className={STEP_TITLE}>{title}</p>
                 )}
                 <p className="mt-3 font-serif text-base leading-relaxed text-subtle">{s.body}</p>
-                {s.fine && <Fine className="mt-4 text-muted">{s.fine}</Fine>}
               </div>
             );
           })}
@@ -291,7 +254,12 @@ export function GettingStarted({
         {/* Tall enough for the last step's two buttons on every step, so the dialog keeps its size. */}
         <div className={cn('mt-6', !detour && 'min-h-[4.25rem]')}>
           {detour ? (
-            <OnboardAgent signedIn={signedIn} className="mt-0" />
+            <OnboardAgent
+              signedIn={signedIn}
+              source={agentOnly ? 'agent_link' : 'tour'}
+              onCopied={() => (copied.current = true)}
+              className="mt-0"
+            />
           ) : step < last ? (
             <Button className="mt-0" data-autofocus onClick={() => go(step + 1)}>
               Next
@@ -307,7 +275,7 @@ export function GettingStarted({
               <Button
                 className="mt-0"
                 onClick={() => {
-                  track('tutorial_finished', { target: 'agent' });
+                  track('tutorial_finished', { variant: TOUR_VARIANT, target: 'agent', seconds: seconds(), signedIn });
                   finished();
                   go(last + 1);
                 }}
@@ -328,11 +296,11 @@ export function GettingStarted({
   );
 }
 
-/** A step's illustration, faded towards the top, as if it rose out of the page. */
+/** A step's animated illustration, at a fixed height so the text below never moves. */
 function Art({ children }: { children: ReactNode }) {
   return (
     <div
-      className="pointer-events-none relative flex h-60 items-center justify-center select-none [mask-image:linear-gradient(to_top,black_45%,transparent)]"
+      className="ob pointer-events-none relative flex h-56 items-center justify-center select-none"
       aria-hidden="true"
       inert
     >
@@ -341,150 +309,162 @@ function Art({ children }: { children: ReactNode }) {
   );
 }
 
-/** Shown at the size the illustrations are set in, and never wider than the dialog. */
-const SKETCH = 'w-80 max-w-full shadow-lg';
+const CARD = 'w-80 max-w-full border border-frame bg-card shadow-lg';
+const LABEL = 'font-sans text-[10px] tracking-wide text-muted uppercase';
 
-/** The home list, as its rows look: the market between two blank rows, with its odds. */
-function ListSketch({ example }: { example: Example }) {
-  const { market, yes } = example;
-  const blank = (
-    <li className="flex items-center gap-3 py-2.5">
-      <span className="flex-1 space-y-1.5">
-        <span className="block h-2.5 w-11/12 bg-rule-soft" />
-        <span className="block h-2 w-1/2 bg-rule-soft" />
-      </span>
-      <span className="block h-2.5 w-8 bg-rule-soft" />
-    </li>
-  );
+/** The problem's number and title, as a home-page row starts. */
+function ProblemLine({ example, className }: { example: Example; className?: string }) {
   return (
-    <div className={cn(SKETCH, '-rotate-2 border border-frame bg-card px-3')}>
-      <RuledList className="border-y-0">
-        {blank}
-        <li className="flex items-center gap-3 py-2">
-          <span className="min-w-0 flex-1 leading-[1.35]">
-            <span className="line-clamp-2 font-serif text-sm">{market.problem.title}</span>
-            <span className="block truncate font-sans text-xs text-muted">
-              <DueIn at={market.dueAt} />
-            </span>
-          </span>
-          <span className="shrink-0 font-mono text-sm">
-            {pct(yes.price)}
-            <span className="ml-1 font-sans text-[10px] text-muted">YES</span>
-          </span>
-        </li>
-        {blank}
-      </RuledList>
+    <p className={cn('flex items-baseline gap-2 font-serif text-sm', className)}>
+      {example.number !== undefined && <span className="font-mono text-xs text-muted">P{example.number}</span>}
+      <span className="truncate">{example.title}</span>
+    </p>
+  );
+}
+
+/** 1. A market: the price line draws itself, the YES price climbs, and YES is tapped. */
+function MarketSketch({ example }: { example: Example }) {
+  // The odometer's three prices, the last the market's own.
+  const end = Math.round(example.price * 100);
+  const ticks = [Math.max(end - 14, 3), Math.max(end - 7, 4), end];
+  return (
+    <div className={cn(CARD, '-rotate-1 px-4 pt-3 pb-4')}>
+      <ProblemLine example={example} />
+      <p className="font-sans text-xs text-muted">proved in Lean by 31 Dec 2027?</p>
+      <div className="mt-2 flex items-end gap-3">
+        <svg viewBox="0 0 200 60" className="h-14 flex-1 overflow-visible" aria-hidden="true">
+          <path
+            className="ob-line"
+            d="M0 48 L25 44 L45 46 L70 36 L95 38 L120 28 L140 30 L165 20 L200 14"
+            fill="none"
+            stroke="var(--color-up)"
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+          />
+          <circle className="ob-dot" cx="200" cy="14" r="4" fill="var(--color-up)" />
+        </svg>
+        <div className="h-6 overflow-hidden text-right font-mono text-xl leading-6">
+          <div className="ob-ticker">
+            {ticks.map((t) => (
+              <div key={t} className="h-6">
+                {t}%<span className="ml-1 font-sans text-[10px] leading-none text-muted">YES</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="mt-3 flex gap-2 font-sans text-sm font-semibold">
+        <span className={cn('ob-tap flex-1 py-1.5 text-center text-white', OUTCOME.yes.strong)}>YES</span>
+        <span className="flex-1 border border-rule bg-white py-1.5 text-center text-down">NO</span>
+      </div>
     </div>
   );
 }
 
-/** The trade box with the example stake on YES: its segments, stake line, quote and button. */
-function TradeBoxSketch({ example }: { example: Example }) {
-  const { yes, no } = example;
-  const ret = payoutReturn(yes.payoutMicro, EXAMPLE_STAKE);
+/** 2. A proof: a Lean file goes to the verifier, which accepts it, and the market resolves YES. */
+function ProofSketch({ example }: { example: Example }) {
   return (
-    <Panel className={cn(SKETCH, 'rotate-1')}>
-      <div className="mb-2 flex gap-1.5">
-        {[yes, no].map((side) => (
-          <span
-            key={side.label}
-            className={cn(
-              'flex-1 border px-1 py-[5px] text-center leading-[normal]',
-              side === yes ? `border-up text-white ${OUTCOME.yes.strong}` : 'border-rule bg-white',
-            )}
-          >
-            {side.label.toUpperCase()} {pct(side.price)}
+    <div className="w-80 max-w-full space-y-3">
+      <div className="flex items-center gap-2">
+        <div className="ob-file shrink-0 border border-frame bg-card px-2.5 py-2 font-mono text-[11px] leading-snug shadow-md">
+          <span className="text-muted">Proof.lean</span>
+          <br />
+          theorem … := by
+          <br />
+          <span className="text-muted">&nbsp;&nbsp;…</span>
+        </div>
+        <div className="relative h-0.5 flex-1 bg-rule">
+          <span className="ob-packet absolute -top-[3px] size-2 rounded-full bg-accent" />
+        </div>
+        <div className="ob-verifier relative flex size-16 shrink-0 flex-col items-center justify-center border-2 bg-card shadow-md">
+          <span className="font-sans text-[10px] text-muted">Lean</span>
+          <span className="ob-spin absolute bottom-2 size-4 rounded-full border-2 border-rule border-t-accent" />
+          <span className="ob-check font-sans text-2xl leading-none font-bold text-up">✓</span>
+        </div>
+      </div>
+      <div className="flex justify-end pr-7">
+        <span className="ob-wire h-5 w-0.5 bg-up" />
+      </div>
+      <div className={cn(CARD, 'flex items-center gap-3 px-3 py-2.5')}>
+        <ProblemLine example={example} className="min-w-0 flex-1" />
+        <span className="grid shrink-0 font-sans text-sm font-semibold">
+          <span className="ob-before [grid-area:1/1] text-right font-mono font-normal">
+            {pct(example.price)} <span className="font-sans text-[10px] text-muted">YES</span>
           </span>
+          <span className={cn('ob-after [grid-area:1/1] px-2 py-0.5 text-white', OUTCOME.yes.strong)}>
+            Resolved YES
+          </span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** 3. A new market: a statement is typed, a due date picked, Open pressed, and the market joins the list. */
+function CreateSketch() {
+  return (
+    <div className="w-80 max-w-full space-y-2">
+      <div className={cn(CARD, 'rotate-1 space-y-2 px-3 py-3')}>
+        <div>
+          <p className={LABEL}>Lean statement</p>
+          <p className="mt-0.5 border-b border-rule-strong pb-0.5 font-mono text-[11px] whitespace-nowrap">
+            <span className="ob-type inline-block overflow-hidden align-bottom">theorem my_conjecture : ∀ n, …</span>
+          </p>
+        </div>
+        <div className="flex items-end gap-3">
+          <div className="flex-1">
+            <p className={LABEL}>Due</p>
+            <p className="mt-0.5 border-b border-rule-strong pb-0.5 font-mono text-[11px]">
+              <span className="ob-due">30 Jun 2027</span>&nbsp;
+            </p>
+          </div>
+          <span className="ob-press bg-ink px-3 py-1 font-sans text-xs font-semibold text-white">Open market</span>
+        </div>
+      </div>
+      <div className={cn(CARD, 'px-3 font-serif text-sm')}>
+        <div className="ob-row flex items-center gap-2 overflow-hidden border-b border-rule-soft">
+          <span className="my-2 bg-accent px-1 font-sans text-[9px] font-bold text-white">NEW</span>
+          <span className="flex-1 truncate">My conjecture</span>
+          <span className="font-mono text-xs">50%</span>
+        </div>
+        {[0].map((i) => (
+          <div key={i} className="flex items-center gap-3 border-b border-rule-soft py-2.5 last:border-0">
+            <span className="block h-2 flex-1 bg-rule-soft" />
+            <span className="block h-2 w-8 bg-rule-soft" />
+          </div>
         ))}
       </div>
-      <div className="my-3 flex items-baseline justify-center gap-2 text-xl font-semibold text-muted">
-        stake
-        <span className="border-b-2 border-dashed border-rule-strong font-mono text-3xl text-accent">
-          {formatMicro(EXAMPLE_STAKE, 0)}
-        </span>
-        <span className="font-mono text-3xl text-accent">{CURRENCY}</span>
-      </div>
-      <KeyValue label="Payout if YES">
-        <b>
-          {money(yes.payoutMicro)}
-          {ret && <span className="ml-1.5 font-normal text-muted">({ret})</span>}
-        </b>
-      </KeyValue>
-      <KeyValue label="Price">
-        <span>
-          {pct(yes.price, true)} → {pct(yes.priceAfter, true)}
-        </span>
-      </KeyValue>
-      <Button asChild className={OUTCOME.yes.strong}>
-        <span>Stake {money(EXAMPLE_STAKE)} on YES</span>
-      </Button>
-    </Panel>
-  );
-}
-
-/** The step-2 trade as the positions table shows it, with its Sell button. */
-function PositionSketch({ example }: { example: Example }) {
-  const { market, yes } = example;
-  // What the position returns if YES wins: the payout against the stake. Never a mark.
-  const gain = yes.payoutMicro - EXAMPLE_STAKE;
-  const gainPct = Math.round((Number(gain < 0n ? -gain : gain) / Number(EXAMPLE_STAKE)) * 100);
-  return (
-    <div className="w-[22rem] max-w-full border border-frame bg-card px-3 pt-2 pb-6 shadow-lg">
-      <span className="line-clamp-1 font-serif text-sm">{market.problem.title}</span>
-      <Table className="text-[13px]">
-        <thead>
-          <tr>
-            <Th>Outcome</Th>
-            <Th numeric>Staked</Th>
-            <Th numeric>Payout</Th>
-            <Th numeric>Return</Th>
-            <Th />
-          </tr>
-        </thead>
-        <TableBody>
-          <tr>
-            <Td className={OUTCOME.yes.text}>YES</Td>
-            <Td numeric>{money(EXAMPLE_STAKE)}</Td>
-            <Td numeric className="font-bold text-up">
-              {money(yes.payoutMicro)}
-            </Td>
-            <Td numeric className={gain < 0n ? 'text-down' : 'text-up'}>
-              {gain < 0n ? '−' : '+'}
-              {gainPct}%
-            </Td>
-            <Td className="text-right">
-              <Button asChild variant="link">
-                <span>Sell</span>
-              </Button>
-            </Td>
-          </tr>
-        </TableBody>
-      </Table>
     </div>
   );
 }
 
-/** The prompt pasted into an agent in a terminal, and the agent starting to sign in through the browser. */
-function AgentSketch() {
+/** 4. The prompt pasted into an agent in a terminal; the agent signs in and places a trade. */
+function AgentSketch({ example }: { example: Example }) {
   return (
-    <div className={cn(SKETCH, '-rotate-1 overflow-hidden rounded-md bg-ink font-mono text-[11px] leading-relaxed')}>
+    <div
+      className={cn(
+        'ob-agent w-80 max-w-full -rotate-1 overflow-hidden rounded-md bg-ink font-mono text-[11px] leading-relaxed shadow-lg',
+      )}
+    >
       <div className="flex items-center gap-1.5 border-b border-white/10 px-3 py-1.5">
         {[0, 1, 2].map((i) => (
           <span key={i} className="size-2 rounded-full bg-white/25" />
         ))}
         <span className="ml-2 text-white/40">~ agent</span>
       </div>
-      <div className="px-3 pt-2 pb-3 text-white/80">
-        <p>
-          <span className="text-white/50">&gt;</span> Follow {AGENT_GUIDE_PATH} and sign in or create an account.
-          <span className="inline-block h-3 w-1.5 translate-y-0.5 bg-white/80" />
+      <div className="space-y-1 px-3 pt-2 pb-3 text-white/80">
+        <p className="ob-say">
+          <span className="text-white/50">&gt;</span> Follow {AGENT_GUIDE_PATH} and sign in.
         </p>
-        <p className="mt-2 text-white/50">
+        <p className="ob-r1 text-white/50">
           <span className="text-green-400">●</span> Read {AGENT_GUIDE_PATH}
         </p>
-        <p>
-          <span className="text-green-400">●</span> I opened a sign-in page in your browser. Approve it there; if it
-          asks for a code, it is K7Q-2MX.
+        <p className="ob-r2">
+          <span className="text-green-400">●</span> Signed in. Reading the open markets…
+        </p>
+        <p className="ob-r3">
+          <span className="text-green-400">●</span> Bought YES on{' '}
+          {example.number !== undefined ? `P${example.number}` : example.title} at {pct(example.price)}.
         </p>
       </div>
     </div>

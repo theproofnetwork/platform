@@ -1,0 +1,333 @@
+import { and, desc, eq } from 'drizzle-orm';
+import { getDb } from '@/db';
+import { user } from '@/db/auth-schema';
+import {
+  accounts,
+  challenges,
+  markets,
+  pendingMarkets,
+  problems,
+  verifiers,
+  type Challenge,
+  type PendingMarket,
+  type Verifier,
+} from '@/db/schema';
+import { renderMail } from '@/lib/mail-html';
+import { marketPath, pendingMarketPath } from '@/lib/paths';
+import { ApiError } from './api/errors';
+import { checkState, requireChecked } from './compute/challenge';
+import { createMarket, marketCollateralMicro } from './engine';
+import { EngineError } from './errors';
+import * as events from './events';
+import type { Db, Executor } from './ledger';
+import { sendMail } from './mail';
+import { pageUrl, siteOrigin } from './site';
+
+/**
+ * Pending markets (issue #72): a market asked for while the verifier still
+ * checks its challenge (`compute/challenge.ts`). Instead of making the creator
+ * wait and ask again, the request is kept and the market opens by itself when
+ * the check passes: right after it, from the outbox (`compute/outbox.ts`), and
+ * at the latest with the next minute's cron. A check that fails, a due date
+ * that passes first, or a creator who can no longer pay ends it as `failed`,
+ * with an API error code and message. The creator is mailed either way.
+ *
+ * Nothing is charged while it waits: the collateral is paid when the market
+ * opens, as for any market. Only the check itself is paid for from the
+ * creator's verification quota, when it starts.
+ */
+
+export interface AskForMarket {
+  creatorId: string;
+  challenge: Challenge;
+  verifier: Verifier;
+  problemId?: string;
+  dueAt: Date;
+  slug?: string;
+}
+
+/**
+ * Keep a market to open once its challenge is checked. What can be refused
+ * now is refused now: a due date in the past, a market that already exists,
+ * a balance below the collateral. Asking again for the same one while it is
+ * checked returns the one already kept.
+ */
+export async function askForMarket(
+  input: AskForMarket,
+  database: Db = getDb(),
+  now: Date = new Date(),
+): Promise<PendingMarket> {
+  if (!(input.dueAt.getTime() > now.getTime())) {
+    throw new EngineError('invalid_due_date', 'the due date must be in the future');
+  }
+  const [existing] = await database
+    .select({ id: markets.id })
+    .from(markets)
+    .where(
+      and(
+        eq(markets.challengeId, input.challenge.id),
+        eq(markets.verifierId, input.verifier.id),
+        eq(markets.dueAt, input.dueAt),
+      ),
+    );
+  if (existing) {
+    throw new EngineError('market_exists', 'a market on this challenge, verifier and due date already exists');
+  }
+  const [creator] = await database.select().from(accounts).where(eq(accounts.id, input.creatorId));
+  const collateral = marketCollateralMicro();
+  if (!creator || creator.balanceMicro < collateral) {
+    throw new EngineError('insufficient_balance', 'your balance is below the collateral a market needs', {
+      collateralMicro: collateral.toString(),
+    });
+  }
+  const values = {
+    createdBy: input.creatorId,
+    challengeId: input.challenge.id,
+    verifierId: input.verifier.id,
+    problemId: input.problemId ?? null,
+    dueAt: input.dueAt,
+    slug: input.slug ?? null,
+    createdAt: now,
+  };
+  const [made] = await database.insert(pendingMarkets).values(values).onConflictDoNothing().returning();
+  if (made) {
+    events.log('market.pending', { accountId: input.creatorId });
+    return made;
+  }
+  const [same] = await database
+    .select()
+    .from(pendingMarkets)
+    .where(
+      and(
+        eq(pendingMarkets.createdBy, input.creatorId),
+        eq(pendingMarkets.challengeId, input.challenge.id),
+        eq(pendingMarkets.verifierId, input.verifier.id),
+        eq(pendingMarkets.dueAt, input.dueAt),
+        eq(pendingMarkets.status, 'checking'),
+      ),
+    );
+  // It ended between the insert and this read: ask again.
+  if (!same) return askForMarket(input, database, now);
+  return same;
+}
+
+/** The creator takes it back while it is checked. Returns it as it now is. */
+export async function cancelPendingMarket(
+  id: string,
+  accountId: string,
+  database: Db = getDb(),
+  now: Date = new Date(),
+): Promise<PendingMarket> {
+  const row = await findPendingMarket(id, database);
+  if (!row) throw new ApiError(404, 'not_found', 'no such pending market');
+  if (row.createdBy !== accountId) throw new ApiError(403, 'forbidden', 'only its creator can cancel it');
+  // Waits for an opening that holds the row, then finds it opened.
+  const [cancelled] = await database
+    .update(pendingMarkets)
+    .set({ status: 'cancelled', decidedAt: now })
+    .where(and(eq(pendingMarkets.id, id), eq(pendingMarkets.status, 'checking')))
+    .returning();
+  if (cancelled) return cancelled;
+  return (await findPendingMarket(id, database))!;
+}
+
+export async function findPendingMarket(id: string, database: Executor = getDb()) {
+  const [row] = await database.select().from(pendingMarkets).where(eq(pendingMarkets.id, id));
+  return row as PendingMarket | undefined;
+}
+
+/** An account's pending markets, newest first: those still checked, and the last ones decided. */
+export async function pendingMarketsOf(accountId: string, limit = 50, database: Executor = getDb()) {
+  return database
+    .select()
+    .from(pendingMarkets)
+    .where(eq(pendingMarkets.createdBy, accountId))
+    .orderBy(desc(pendingMarkets.createdAt))
+    .limit(limit);
+}
+
+type Decided = { row: PendingMarket; how: 'opened' | 'failed' };
+
+/**
+ * Open or fail every pending market whose check has ended (only those on one
+ * challenge and verifier, given `pair`). Idempotent: the outbox calls it when
+ * a check ends, the cron every minute. Returns how many it decided.
+ */
+export async function settlePendingMarkets(
+  pair: { challengeId: string; verifierId: string } | null = null,
+  database: Db = getDb(),
+  now: Date = new Date(),
+): Promise<number> {
+  const waiting = await database
+    .select()
+    .from(pendingMarkets)
+    .where(
+      and(
+        eq(pendingMarkets.status, 'checking'),
+        pair ? eq(pendingMarkets.challengeId, pair.challengeId) : undefined,
+        pair ? eq(pendingMarkets.verifierId, pair.verifierId) : undefined,
+      ),
+    )
+    .orderBy(pendingMarkets.createdAt)
+    .limit(200);
+  const decided: Decided[] = [];
+  for (const row of waiting) {
+    const done = await settleOne(row, database, now);
+    if (done) decided.push(done);
+  }
+  for (const d of decided) await mailCreator(d, database).catch(() => {});
+  return decided.length;
+}
+
+async function settleOne(row: PendingMarket, database: Db, now: Date): Promise<Decided | null> {
+  const [challenge] = await database.select().from(challenges).where(eq(challenges.id, row.challengeId));
+  const [verifier] = await database.select().from(verifiers).where(eq(verifiers.id, row.verifierId));
+  if (!(row.dueAt.getTime() > now.getTime())) {
+    return fail(row, 'invalid_due_date', 'the due date passed before the check ended', database, now);
+  }
+  if (verifier.blockedReason) {
+    return fail(row, 'verifier_unusable', `the verifier was blocked: ${verifier.blockedReason}`, database, now);
+  }
+  const check = await checkState(challenge, verifier, database, now, true);
+  if (check.state === 'running') return null;
+  if (check.state === 'failed') return fail(row, check.error.code, check.error.message, database, now);
+  if (check.state === 'unasked') {
+    // Nothing checks it (its check was never started): start one, as the creator.
+    try {
+      await requireChecked(challenge, verifier, row.createdBy, database, now);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'challenge_being_checked') return null;
+      if (err instanceof ApiError || err instanceof EngineError) {
+        return fail(row, err.code, err.message, database, now);
+      }
+      throw err;
+    }
+  }
+  return open(row, database, now);
+}
+
+/**
+ * Opens it, in one transaction with marking it opened. The row stays locked
+ * meanwhile, so a cancel waits and then sees it opened, and two settlers open
+ * it once.
+ */
+async function open(row: PendingMarket, database: Db, now: Date): Promise<Decided | null> {
+  try {
+    const opened = await database.transaction(async (tx) => {
+      const [locked] = await tx
+        .select()
+        .from(pendingMarkets)
+        .where(and(eq(pendingMarkets.id, row.id), eq(pendingMarkets.status, 'checking')))
+        .for('update', { skipLocked: true });
+      if (!locked) return null;
+      // A transaction can stand in for the database: Drizzle nests the market's own as a savepoint.
+      const market = await createMarket(
+        {
+          problemId: row.problemId ?? undefined,
+          challengeId: row.challengeId,
+          verifierId: row.verifierId,
+          dueAt: row.dueAt,
+          creatorId: row.createdBy,
+          slug: row.slug ?? undefined,
+          now,
+        },
+        tx as unknown as Db,
+      );
+      const [updated] = await tx
+        .update(pendingMarkets)
+        .set({ status: 'opened', marketId: market.marketId, decidedAt: now })
+        .where(eq(pendingMarkets.id, row.id))
+        .returning();
+      return updated;
+    });
+    return opened ? { row: opened, how: 'opened' } : null;
+  } catch (err) {
+    if (err instanceof EngineError) return fail(row, err.code, err.message, database, now);
+    throw err;
+  }
+}
+
+async function fail(
+  row: PendingMarket,
+  reason: string,
+  message: string,
+  database: Db,
+  now: Date,
+): Promise<Decided | null> {
+  const [failed] = await database
+    .update(pendingMarkets)
+    .set({ status: 'failed', reason, message: message.slice(0, 2000), decidedAt: now })
+    .where(and(eq(pendingMarkets.id, row.id), eq(pendingMarkets.status, 'checking')))
+    .returning();
+  return failed ? { row: failed, how: 'failed' } : null;
+}
+
+async function mailCreator({ row, how }: Decided, database: Db): Promise<void> {
+  if (!siteOrigin()) return;
+  const [to] = await database
+    .select({ email: user.email, verified: user.emailVerified })
+    .from(accounts)
+    .innerJoin(user, eq(user.id, accounts.userId))
+    .where(eq(accounts.id, row.createdBy));
+  if (!to?.verified) return;
+  const [challenge] = await database.select().from(challenges).where(eq(challenges.id, row.challengeId));
+  const title = challenge.title.length > 90 ? `${challenge.title.slice(0, 89).trimEnd()}…` : challenge.title;
+  const url = pageUrl(pendingMarketPath(row.id));
+  const opened = how === 'opened';
+  const mail = renderMail({
+    siteUrl: siteOrigin()!,
+    subject: opened ? `Your market on “${title}” is open` : `Your market on “${title}” could not be opened`,
+    title: opened ? 'Your market is open' : 'Your market was not opened',
+    byline: challenge.title,
+    blocks: [
+      {
+        kind: 'p',
+        text: opened
+          ? 'The verifier checked the statement, and your market is open for trading.'
+          : `The market was not opened: ${row.message ?? row.reason ?? 'the check failed'}. Nothing was charged for it.`,
+      },
+      { kind: 'link', label: opened ? 'See the market' : 'See what happened', url },
+    ],
+    notes: ['You get this because you asked for this market on qedmarket.'],
+  });
+  await sendMail({ to: to.email, ...mail });
+}
+
+/** What the API and the page show of one (`PendingMarket` in `api/schemas.ts`). */
+export async function presentPendingMarket(row: PendingMarket, database: Executor = getDb()) {
+  const [challenge] = await database.select().from(challenges).where(eq(challenges.id, row.challengeId));
+  const [verifier] = await database.select().from(verifiers).where(eq(verifiers.id, row.verifierId));
+  const [creator] = await database.select().from(accounts).where(eq(accounts.id, row.createdBy));
+  const [market] = row.marketId
+    ? await database
+        .select({ id: markets.id, slug: markets.slug, number: problems.number, problemSlug: problems.slug })
+        .from(markets)
+        .innerJoin(problems, eq(problems.id, markets.problemId))
+        .where(eq(markets.id, row.marketId))
+    : [];
+  return {
+    id: row.id,
+    url: pageUrl(pendingMarketPath(row.id)),
+    status: row.status,
+    reason: row.reason,
+    message: row.message,
+    creator: creator.handle,
+    challenge: { id: challenge.id, slug: challenge.slug, title: challenge.title },
+    verifier: { id: verifier.id, slug: verifier.slug, name: verifier.name },
+    problemId: row.problemId,
+    dueAt: row.dueAt,
+    slug: row.slug,
+    collateralMicro: marketCollateralMicro(),
+    market: market
+      ? {
+          id: market.id,
+          slug: market.slug,
+          url: pageUrl(marketPath({ number: market.number, slug: market.problemSlug }, market.slug)),
+        }
+      : null,
+    createdAt: row.createdAt,
+    decidedAt: row.decidedAt,
+  };
+}
+
+export type PendingMarketView = Awaited<ReturnType<typeof presentPendingMarket>>;

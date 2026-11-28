@@ -7,7 +7,7 @@
  * Also creates two accounts to test with (`seed-accounts.ts`), a trader and
  * an admin, which sign in at `/sign-in` with their email and password, and
  * prints an API token for each. The password, the same for both, is
- * `SEED_DEV_PASSWORD`, or generated and printed. The admin is one only while
+ * `SEED_DEV_PASSWORD`, or `1234`. The admin is one only while
  * its address is in `ADMIN_EMAILS`.
  *
  * Everything goes through the same server functions the API uses (accounts,
@@ -22,7 +22,7 @@
  * Refuses to run with NODE_ENV=production unless `--allow-production` is given.
  */
 import 'dotenv/config';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
@@ -285,7 +285,7 @@ async function seedAccounts() {
 }
 
 async function seedDevAccounts() {
-  const password = process.env.SEED_DEV_PASSWORD || randomBytes(9).toString('base64url');
+  const password = process.env.SEED_DEV_PASSWORD || '1234';
   const dev = await upsertSeedAccount('dev', password, db);
   const admin = await upsertSeedAccount('admin', password, db);
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;

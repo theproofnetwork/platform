@@ -9,3 +9,6 @@ node_modules/
 
 __pycache__/
 .wrangler/
+
+# A stale local copy: the specs now live in docs/specs.
+/specs/

@@ -16,12 +16,17 @@ export function AgentPromptField({
   prompt,
   caption,
   big = false,
+  source,
+  onCopied,
   className,
 }: {
   prompt: string;
   /** A line above it ("Paste into your AI agent:"). */
   caption?: string;
   big?: boolean;
+  /** Where it is shown, sent with `agent_prompt_copied`: 'tour' | 'agent_link' | 'account'. */
+  source: 'tour' | 'agent_link' | 'account';
+  onCopied?: () => void;
   className?: string;
 }) {
   const [result, setResult] = useState<'copied' | 'failed' | null>(null);
@@ -39,7 +44,10 @@ export function AgentPromptField({
       ok = false;
     }
     // Restart on a repeat click instead of stacking timers.
-    if (ok) track('agent_prompt_copied');
+    if (ok) {
+      track('agent_prompt_copied', { target: source });
+      onCopied?.();
+    }
     clearTimeout(timer.current);
     setResult(ok ? 'copied' : 'failed');
     timer.current = setTimeout(() => setResult(null), ok ? 1500 : 4000);

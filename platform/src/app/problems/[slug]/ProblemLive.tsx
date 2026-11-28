@@ -1,5 +1,6 @@
 'use client';
 
+import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/Markdown';
@@ -19,6 +20,7 @@ import {
 import { OUTCOME } from '@/components/outcome';
 import { Button, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
+import { createPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
@@ -26,6 +28,7 @@ import { Links, type LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
 import { Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
+import { MarketContract } from './MarketContract';
 import { TradeBox } from './TradeBox';
 
 export interface Initial {
@@ -195,6 +198,16 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     .filter((p) => BigInt(p.sharesMicro) > 0n)
     .toSorted((a, b) => (order.get(a.marketId) ?? 0) - (order.get(b.marketId) ?? 0));
 
+  // Proofs close the markets (issue #68): the form and every earlier attempt are on their own page.
+  // Under the Lean statement, inside its frame; under the trade box when the statement could not be read.
+  const submit = (
+    <Button asChild variant="outline" size="md" className="bg-card">
+      <Link href={submitPath(problem)}>
+        {markets.some((m) => m.status === 'open') ? 'Submit a proof' : 'Proof submissions'}
+      </Link>
+    </Button>
+  );
+
   return (
     <>
       <div className="mt-2 text-center font-mono text-[13px] text-muted">
@@ -233,10 +246,17 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         </div>
       )}
       <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">
-        {viewer.signedIn && <FollowButton problemId={problemId} initial={initial.viewer.following} />}
+        <FollowButton problemId={problemId} initial={initial.viewer.following} signedIn={viewer.signedIn} />
         <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" />
+        {/* Another market on its statement, with a new due date (issue #72). */}
+        <Button asChild variant="quiet">
+          <Link href={`${createPath}?problem=${problem.number}`} title="Open another market on it, with a new due date">
+            <Plus aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-3.5 -translate-y-px" />
+            add market
+          </Link>
+        </Button>
       </div>
-      {statement && <Statement statement={statement} />}
+      {statement && <Statement statement={statement} action={submit} />}
 
       {/* The picked market's odds; with none picked the chart's line ends give every market's. */}
       {picked ? <Odds market={picked} /> : <div className="mt-7" />}
@@ -310,6 +330,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             signedIn={viewer.signedIn}
             onFilled={onFilled}
           />
+          {picked && (
+            <div className="mt-1.5 text-right text-xs text-faint">
+              <MarketContract market={picked} />
+            </div>
+          )}
+          {!statement && <div className="mt-4 flex justify-center">{submit}</div>}
         </div>
       </div>
 

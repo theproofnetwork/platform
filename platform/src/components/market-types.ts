@@ -24,8 +24,24 @@ export interface MarketJson {
   /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
   status: 'open' | 'closed' | 'resolved';
   /** `description` is left out of summaries (`view=summary`). */
-  challenge: { id: string; slug: string; title: string; description?: string | null; sourceUrl: string | null };
-  verifier: { id: string; slug: string; name: string };
+  challenge: {
+    id: string;
+    slug: string;
+    title: string;
+    description?: string | null;
+    sourceUrl: string | null;
+    /** What decides: the verifier's field values, and a repository at a commit if it wants one. */
+    locator: { git: { repoUrl: string; commit: string } | null; params: Record<string, unknown> };
+    /** The copy the platform took and every run uses; null for challenges from before snapshots. */
+    snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
+  };
+  verifier: {
+    id: string;
+    slug: string;
+    name: string;
+    /** Pinned: the repository at a commit with its content hash, its folder, and the image by digest. */
+    locator: { git: { repoUrl: string; commit: string; sha256: string }; folder: string; image: string };
+  };
   dueAt: string;
   b: number;
   collateralMicro: string;

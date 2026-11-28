@@ -30,7 +30,6 @@ import { shortId } from '@/lib/problem-numbers';
 import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
-import { startingBalanceMicro } from '@/server/accounts';
 import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
@@ -182,12 +181,7 @@ export default async function Home({
       <h1 className="mb-4 text-center font-serif text-[clamp(1.75rem,5vw,2.25rem)] font-normal">Lean Markets</h1>
       {tutorial && (
         <div className="-mt-2 mb-5 text-center">
-          <GettingStarted
-            example={example}
-            startingBalanceMicro={startingBalanceMicro().toString()}
-            signedIn={me !== undefined}
-            agentOnly={tutorial === 'agent'}
-          />
+          <GettingStarted example={example} signedIn={me !== undefined} agentOnly={tutorial === 'agent'} />
         </div>
       )}
       <Abstract />

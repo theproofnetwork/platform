@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import { Parameters, type Fields } from '@/lib/contract/parameters';
+import {
+  buildAnotherMarket,
+  buildNewMarket,
+  defaultDue,
+  dueFromLocal,
+  pathOf,
+  type CreateVerifier,
+} from '@/lib/create-market';
+import { NAV_LINKS } from '@/lib/nav';
+import { pendingMarketPath } from '@/lib/paths';
+
+/** Issue #72: the Create tab, and the request its form makes for `POST /markets`. */
+
+const NOW = new Date('2026-11-27T12:00:00Z');
+const SHA = 'ab'.repeat(20);
+const FIELDS: Fields = Parameters.parse({
+  challenge: {
+    fields: {
+      module: { type: 'string', label: 'Module', format: 'lean_module' },
+      theorem: { type: 'string', label: 'Theorem', format: 'lean_name' },
+    },
+  },
+}).challenge.fields;
+const lean: CreateVerifier = {
+  id: 'v1',
+  slug: 'lean',
+  name: 'Lean',
+  description: null,
+  source: 'required',
+  fields: FIELDS,
+  checks: true,
+  state: 'ready',
+};
+const form = {
+  title: '  Twin primes  ',
+  description: '',
+  verifier: lean,
+  repo: `https://github.com/me/stmts/commit/${SHA}`,
+  commit: '',
+  inputs: { module: 'Stmts', theorem: 'Stmts.twin' },
+};
+const due = '2030-01-31T23:59';
+
+describe('the Create tab (issue #72)', () => {
+  it('I72-AC8: the navbar has a Create tab for everyone, to /create', () => {
+    expect(NAV_LINKS.map((l) => [l.label, l.href])).toContainEqual(['Create', '/create']);
+    expect(pendingMarketPath('x')).toBe('/create/x');
+  });
+
+  it('I72-AC9: a new statement becomes a newChallenge with its locator, verifier and due date', () => {
+    const built = buildNewMarket(form, due, '', NOW);
+    expect(built).toEqual({
+      body: {
+        newChallenge: {
+          title: 'Twin primes',
+          locator: { git: { repoUrl: 'https://github.com/me/stmts', commit: SHA }, params: form.inputs },
+        },
+        verifier: 'lean',
+        dueAt: new Date(due).toISOString(),
+      },
+    });
+    const described = buildNewMarket({ ...form, description: ' Why. ' }, due, 'twin-2030', NOW);
+    expect(described).toMatchObject({ body: { newChallenge: { description: 'Why.' }, slug: 'twin-2030' } });
+    // A verifier that takes no repository gets only its fields.
+    const none = buildNewMarket({ ...form, repo: '', verifier: { ...lean, source: 'none' } }, due, '', NOW);
+    expect(none).toMatchObject({ body: { newChallenge: { locator: { params: form.inputs } } } });
+    expect('body' in none && none.body.newChallenge!.locator.git).toBeUndefined();
+  });
+
+  it('I72-AC9: what is missing or wrong is said before anything is sent', () => {
+    expect(buildNewMarket({ ...form, title: ' ' }, due, '', NOW)).toEqual({ problem: 'Give the statement a title.' });
+    expect(buildNewMarket({ ...form, repo: '' }, due, '', NOW)).toHaveProperty('problem');
+    expect(buildNewMarket({ ...form, repo: 'https://github.com/me/stmts' }, due, '', NOW)).toHaveProperty('problem');
+    expect(buildNewMarket({ ...form, inputs: { module: 'Stmts' } }, due, '', NOW)).toEqual({
+      problem: 'Enter the Theorem.',
+    });
+    expect(buildNewMarket(form, '2020-01-01T00:00', '', NOW)).toEqual({
+      problem: 'The due date must be in the future.',
+    });
+    expect(buildNewMarket(form, '', '', NOW)).toEqual({ problem: 'Enter the due date and time.' });
+    expect(buildNewMarket(form, due, 'Not A Slug', NOW)).toHaveProperty('problem');
+  });
+
+  it('I72-AC10: another market on a problem’s statement sends only the challenge, the problem and a due date', () => {
+    expect(buildAnotherMarket({ challengeId: 'c1', problemId: 'p1' }, due, '', NOW)).toEqual({
+      body: { challenge: 'c1', problem: 'p1', dueAt: new Date(due).toISOString() },
+    });
+    expect(buildAnotherMarket({ challengeId: 'c1', problemId: 'p1' }, '2026-11-27T11:00', '', NOW)).toHaveProperty(
+      'problem',
+    );
+  });
+
+  it('reads due dates in the browser’s time zone, a year ahead by default', () => {
+    expect(dueFromLocal('2030-01-31T23:59', NOW)).toEqual({ dueAt: new Date('2030-01-31T23:59').toISOString() });
+    const d = new Date(defaultDue(NOW));
+    expect(d.getFullYear()).toBe(NOW.getFullYear() + 1);
+    expect([d.getHours(), d.getMinutes()]).toEqual([23, 59]);
+    expect(pathOf('http://test.local/problems/100?market=a')).toBe('/problems/100?market=a');
+  });
+});
