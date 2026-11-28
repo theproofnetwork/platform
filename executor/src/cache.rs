@@ -211,7 +211,7 @@ fn remove(path: &Path) -> Result<()> {
     }
 }
 
-fn free(dir: &Path) -> Result<u64> {
+pub(crate) fn free(dir: &Path) -> Result<u64> {
     let path = CString::new(dir.as_os_str().as_bytes())?;
     // SAFETY: a valid path, and a struct of the right type, which the call fills in.
     let stat = unsafe {

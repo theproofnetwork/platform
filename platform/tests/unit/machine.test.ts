@@ -5,8 +5,11 @@ import { BASE_GIB, diskGbFor, MACHINE, MAX_DISK_GIB, reservedMb } from '@/verify
 describe('a node’s disk', () => {
   it('reserves what the executor reserves', () => {
     // Read from the executor, so that changing it there breaks this.
-    const job = readFileSync(new URL('../../../executor/src/job.rs', import.meta.url), 'utf8');
-    const [, times, over, plus] = /disk_mb \* (\d+) \/ (\d+) \+ (\d+)\) << 20\)/.exec(job) ?? [];
+    const source = readFileSync(new URL('../../../executor/src/job.rs', import.meta.url), 'utf8');
+    // The code only: an old formula left in a comment must not pass.
+    const job = source.replace(/\/\/.*$/gm, '');
+    const [, times, over, plus] =
+      /let room = \(\(lease\.resources\.disk_mb\s*\*\s*(\d+)\s*\/\s*(\d+)\s*\+\s*(\d+)\)\s*<<\s*20\)/.exec(job) ?? [];
     expect(times, 'the reserve in job.rs').toBeDefined();
     for (const disk of [7, 1000, 20_000, MACHINE.capacity.diskMb])
       expect(reservedMb(disk)).toBe(Math.floor((disk * Number(times)) / Number(over)) + Number(plus));
