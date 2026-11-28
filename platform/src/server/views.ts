@@ -953,6 +953,7 @@ export async function findProfile(handle: string, database: Db = getDb()) {
     handle: a.handle,
     displayName: a.displayName,
     isBot: a.isBot,
+    banned: a.bannedAt !== null,
     commentCount: counts.comments,
     submissionCount: counts.submissions,
     // The day it joined, not the moment (the review of #24).
