@@ -64,6 +64,11 @@ export const accounts = pgTable(
     institution: text('institution'),
     /** Whether a `@` mention in a comment may be mailed (`server/mentions.ts`). On by default. */
     mentionMailOptIn: boolean('mention_mail_opt_in').notNull().default(true),
+    /**
+     * Whether a proof submitted on, or a resolution of, a problem it holds or follows may be mailed
+     * (`server/market-mails.ts`, issue #94). On by default; every such mail has a link that turns it off.
+     */
+    marketMailOptIn: boolean('market_mail_opt_in').notNull().default(true),
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),
@@ -596,6 +601,42 @@ export const submissions = pgTable(
     uniqueIndex('submissions_locator_key')
       .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
       .where(sql`status not in ('couldnt_finish', 'stalled')`),
+  ],
+);
+
+/**
+ * Mail waiting to go to the holders and followers of a problem (`server/market-mails.ts`, issue #94):
+ * written in the transaction that made the submission or resolved the market, so a rollback leaves
+ * nothing to send, and taken (deleted) by whoever sends it, after the commit.
+ *
+ * `holders` are the accounts that held shares of a resolved market when it resolved: resolving zeroes
+ * the positions, so who held them is only known in that transaction. Followers are read when it is sent.
+ */
+export const marketMailKind = pgEnum('market_mail_kind', ['submission', 'resolution']);
+
+export const marketMails = pgTable(
+  'market_mails',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    kind: marketMailKind('kind').notNull(),
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
+    /** For `submission`. A submission refused while its repository is copied is deleted, and its mail with it. */
+    submissionId: uuid('submission_id').references(() => submissions.id, { onDelete: 'cascade' }),
+    /** For `resolution`. */
+    marketId: uuid('market_id').references(() => markets.id, { onDelete: 'cascade' }),
+    holders: uuid('holders')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      'market_mails_subject',
+      sql`(${t.kind} = 'submission' and ${t.submissionId} is not null) or (${t.kind} = 'resolution' and ${t.marketId} is not null)`,
+    ),
   ],
 );
 
