@@ -118,6 +118,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 - **Fourth review of PR #57 (2026-11-28, comment by M1ngXU):** the unpack's free-space test also counts inodes (under 1,024 free is full); a failing `statvfs` no longer hides tar's error, and `NoRoom` is now the context on tar's error rather than replacing it; `machine.test.ts` strips `/* */` comments too; `UNREADABLE`'s doc comment is back on it. The root test of that branch is M1ngXU's (`re8_2_tar_on_a_full_disk_is_no_room` and `re8_2_a_bad_archive_on_a_roomy_disk_is_not_no_room` in `executor/tests/images.rs`); it skips without root and the tools rootfs.
 
+- **"Deploy dev" past a dashboard edit (issue #105, 2026-11-28):** `ADMIN_EMAILS`, set in the dashboard, made the deploy abort; #102 declared it, and the workflow got `overwrite_dashboard` (off by default) for the difference the config can't express. How it works: [backend-redesign.md](backend-redesign.md), "Running it".
+
 ## In progress
 
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.
