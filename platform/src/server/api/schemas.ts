@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Manifest } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
-import { CHECK_MARK_PROBLEM, hasCheckMark } from '@/lib/names';
+import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
@@ -215,7 +215,9 @@ export const CreateVerifierRequest = z
       .min(1)
       .max(200)
       // The official tick is the platform's (issue #77): a name can't draw one of its own.
-      .refine((n) => !hasCheckMark(n), CHECK_MARK_PROBLEM),
+      .refine((n) => verifierNameProblem(n) === null, {
+        error: (iss) => verifierNameProblem(String(iss.input)) ?? 'invalid name',
+      }),
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
@@ -422,7 +424,7 @@ export const RankingQuery = z.object({
   agents: QueryFlag.meta({ description: '`false`: leave out AI agents’ accounts. Default: included.' }),
   sort: z.enum(RANKING_SORTS).default('profit').meta({
     description:
-      'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `markets` (resolved markets traded), `volume` and `trades` (orders in resolved markets, by size and count), `proofs` (submissions that passed). Nothing counts markets still trading.',
+      'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `volume` (orders in resolved markets, by size), `proofs` (submissions that passed). Nothing counts markets still trading, and there is no count of trades or markets: one that grows by one when a market resolves would show who traded in it.',
   }),
   order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -447,19 +449,15 @@ export const Ranking = z
           description: 'What buying in those resolved markets cost, to two significant figures.',
         }),
         roi: z.number().nullable().meta({
-          description: 'Profit over what buying cost, from the exact figures, to 3 decimals; null without any.',
+          description:
+            'Profit over what buying cost, from the exact figures, to two significant figures; null without any.',
         }),
-        winRate: z
-          .number()
-          .min(0)
-          .max(1)
-          .nullable()
-          .meta({ description: 'The share of resolved markets traded that made a profit; null without any.' }),
-        markets: z.number().int().meta({ description: 'Resolved markets traded in.' }),
+        winRate: z.number().min(0).max(1).nullable().meta({
+          description: 'The share of resolved markets traded that made a profit, in tens of percent; null without any.',
+        }),
         volumeMicro: Micro.meta({
           description: 'Its orders in resolved markets, by size (buys and sales alike), to two significant figures.',
         }),
-        trades: z.number().int().meta({ description: 'Its orders in resolved markets.' }),
         proofs: z.number().int().meta({ description: 'Its submissions that passed.' }),
       }),
     ),

@@ -1396,15 +1396,15 @@ export async function findEvidence(submissionId: string, database: Db = getDb())
  *   what every order in those markets cost (sales count as negative cost);
  * - `roi`: that profit over what was spent buying in those markets;
  * - `winRate`: the share of resolved markets traded that made a profit;
- * - `markets`: resolved markets traded;
- * - `volume`, `trades`: its orders in those resolved markets, by size and count;
+ * - `volume`: its orders in those resolved markets, by size;
  * - `proofs`: submissions that passed.
  *
  * Never a balance or an open position, and nothing about markets still
  * trading: exact counts there could be matched against the anonymous tape
  * to tie fills to a handle. For the same reason the amounts are coarsened as
- * comment stakes are (`lib/stake.ts`, two significant figures); ROI and win
- * rate come from the exact figures. `agents: false` leaves out AI agents.
+ * comment stakes are (`lib/stake.ts`, two significant figures), ROI to two
+ * significant figures and the win rate to tens of percent; no count of trades
+ * or markets is published (the user, on #78). `agents: false` leaves out AI agents.
  * Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
  * handle; a trader without the sorted figure (no resolved market for `roi`
  * and `winRate`) comes last.
@@ -1419,9 +1419,7 @@ export async function ranking(
     profit: sql`profit`,
     roi: sql`roi`,
     winRate: sql`win_rate`,
-    markets: sql`markets`,
     volume: sql`volume`,
-    trades: sql`trades`,
     proofs: sql`proofs`,
   }[sort];
   const result = await database.execute<{
@@ -1493,11 +1491,10 @@ export async function ranking(
     url: pageUrl(userPath(r.handle)),
     profitMicro: coarseSigned(BigInt(r.profit)),
     investedMicro: coarseStakeMicro(BigInt(r.invested)),
-    roi: r.roi === null ? null : Math.round(Number(r.roi) * 1000) / 1000,
-    winRate: r.win_rate === null ? null : Number(r.win_rate),
-    markets: Number(r.markets),
+    roi: r.roi === null ? null : twoFigures(Number(r.roi)),
+    // In tens of percent: the exact share changes by one market's worth when a market resolves.
+    winRate: r.win_rate === null ? null : Math.round(Number(r.win_rate) * 10) / 10,
     volumeMicro: coarseStakeMicro(BigInt(r.volume)),
-    trades: Number(r.trades),
     proofs: Number(r.proofs),
   }));
 }
@@ -1610,4 +1607,10 @@ export async function marketsOfProblems(
 /** `coarseStakeMicro` for an amount that may be negative: two significant figures, toward zero. */
 function coarseSigned(v: bigint): bigint {
   return v < 0n ? -coarseStakeMicro(-v) : coarseStakeMicro(v);
+}
+
+/** Two significant figures: 0.3521 → 0.35, −1.234 → −1.2. */
+function twoFigures(v: number): number {
+  if (v === 0 || !Number.isFinite(v)) return v;
+  return Number(v.toPrecision(2));
 }

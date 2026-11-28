@@ -127,6 +127,13 @@
       "when": 1795882054155,
       "tag": "0017_verifier_official",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795888131052,
+      "tag": "0018_verifier_official_reset",
+      "breakpoints": true
     }
   ]
 }

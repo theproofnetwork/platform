@@ -71,6 +71,9 @@ export function TradingWidget({
   const [stages, setStages] = useState<Stage[]>([]);
   // Each market's order in flight and its idempotency key, kept across retries (`place`).
   const keys = useRef(new Map<string, { stage: string; shares: bigint; key: string }>());
+  // Markets whose last try may or may not have filled (no answer came back): their stage is locked until
+  // Bet is pressed again, which asks with the same key, so it can't become a second order (#78's review).
+  const [unresolved, setUnresolved] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState<{ ok: boolean; text: string }[]>([]);
   // What is typed in the amount box for the picked market, while it is being typed.
@@ -82,12 +85,18 @@ export function TradingWidget({
     const s = stageOf(m.id);
     return (s && stagedPrice(yesOf(m), m.b, s)) ?? yesOf(m);
   };
-  const setStage = (marketId: string, s: Pick<Stage, 'side' | 'amountMicro'> | null) =>
+  const setStage = (marketId: string, s: Pick<Stage, 'side' | 'amountMicro'> | null) => {
+    // Locked while Bet is sending, and a "?" stage afterwards: it can only be retried (#78's review), so
+    // neither an edit nor a clear can turn an order that may have filled into a second one.
+    if (busy || unresolved.has(marketId)) return;
+    // A stage removed, or changed, is a new order next time: its old key goes with it.
+    keys.current.delete(marketId);
     setStages((all) => {
       const rest = all.filter((x) => x.marketId !== marketId);
       // Newest first in the list, as the mockup's: the market being worked on on top.
       return s ? [{ marketId, ...s }, ...rest] : rest;
     });
+  };
 
   if (open.length === 0) return null;
 
@@ -101,6 +110,8 @@ export function TradingWidget({
     setNotes([]);
     const out: { ok: boolean; text: string }[] = [];
     const done: string[] = [];
+    const resolved: string[] = [];
+    const lost: string[] = [];
     for (const s of stages.filter((x) => x.amountMicro !== 0)) {
       const m = open.find((x) => x.id === s.marketId);
       if (!m) continue;
@@ -139,12 +150,19 @@ export function TradingWidget({
           }),
         });
         const body = await res.json();
+        resolved.push(s.marketId);
         if (res.ok) {
           done.push(s.marketId);
           keys.current.delete(s.marketId);
           track('order_placed', { side: n > 0n ? 'buy' : 'sell', outcome: s.side });
           const c = BigInt(body.costMicro);
-          out.push({ ok: true, text: `${label}: ${n > 0n ? 'bought' : 'sold'} for ${money(c < 0n ? -c : c)}.` });
+          out.push({
+            ok: true,
+            // A replay is the earlier try's order, which had filled after all: nothing new happened.
+            text: body.replayed
+              ? `${label}: already placed earlier, ${n > 0n ? 'bought' : 'sold'} for ${money(c < 0n ? -c : c)}.`
+              : `${label}: ${n > 0n ? 'bought' : 'sold'} for ${money(c < 0n ? -c : c)}.`,
+          });
         } else {
           track('order_refused', { reason: String(body.error?.code ?? res.status) });
           const refused = refusal(res.status, body);
@@ -153,6 +171,7 @@ export function TradingWidget({
           out.push({ ok: false, text: `${label}: ${refused.result.text}` });
         }
       } catch {
+        lost.push(s.marketId);
         out.push({
           ok: false,
           text: `${label}: network error. It may or may not have gone through; check your trades, or press Bet again (it can't fill twice).`,
@@ -160,6 +179,7 @@ export function TradingWidget({
       }
     }
     setStages((all) => all.filter((s) => !done.includes(s.marketId)));
+    setUnresolved((u) => new Set([...[...u].filter((x) => !resolved.includes(x)), ...lost]));
     setNotes(out);
     setBusy(false);
     if (done.length > 0) {
@@ -193,6 +213,7 @@ export function TradingWidget({
             onHover={onHover}
             onDrag={(m, q) => {
               if (m.id !== pickedId) onPick(m.id);
+              if (busy || unresolved.has(m.id)) return;
               setDraft(null);
               setStage(m.id, stageForBelief(yesOf(m), q, m.b));
             }}
@@ -211,6 +232,7 @@ export function TradingWidget({
               <div className="mt-2 flex flex-wrap items-center gap-3">
                 <span className="font-mono text-[17px]">{shortDate(selected.dueAt)}</span>
                 <SegmentedControl
+                  disabled={busy || unresolved.has(selected.id)}
                   value={side}
                   onValueChange={(v) => {
                     if (sel) setStage(selected.id, { side: v, amountMicro: sel.amountMicro });
@@ -233,6 +255,7 @@ export function TradingWidget({
                 <label className="ml-auto flex items-center gap-1.5 border border-rule-strong px-2 focus-within:border-ink">
                   <span className="sr-only">Amount (+ buys, − sells)</span>
                   <Input
+                    disabled={busy || unresolved.has(selected.id)}
                     inputMode="decimal"
                     value={draft ?? (sel && sel.amountMicro !== 0 ? amountText(sel.amountMicro) : '')}
                     placeholder="+0"
@@ -294,6 +317,14 @@ export function TradingWidget({
                       </button>
                       <span className={s.side === 'yes' ? 'text-up' : 'text-down'}>
                         {s.side === 'yes' ? 'Yes' : 'No'}
+                        {unresolved.has(s.marketId) && (
+                          <span
+                            className="ml-1 font-sans text-[11px] text-muted"
+                            title="No answer came for this order: press Bet to find out whether it filled. It can't fill twice."
+                          >
+                            ?
+                          </span>
+                        )}
                       </span>
                       <span className="flex items-center gap-1.5">
                         <span
@@ -305,6 +336,12 @@ export function TradingWidget({
                       </span>
                       <button
                         type="button"
+                        disabled={busy || unresolved.has(s.marketId)}
+                        title={
+                          unresolved.has(s.marketId)
+                            ? 'No answer came for this order yet: press Bet to find out whether it filled'
+                            : undefined
+                        }
                         aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
                         onClick={() => setStage(s.marketId, null)}
                         className="cursor-pointer text-faint hover:text-ink"

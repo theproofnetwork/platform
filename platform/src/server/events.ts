@@ -24,6 +24,7 @@ export type EventKind =
   | 'challenge.created'
   | 'problem.created'
   | 'verifier.created'
+  | 'verifier.official'
   | 'submission.created'
   | 'submission.decided'
   | 'comment.posted'

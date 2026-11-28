@@ -30,9 +30,7 @@ const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string
     label: 'Win rate',
     title: 'The share of resolved markets traded that made a profit',
   },
-  { sort: 'markets', phrase: 'resolved markets traded', label: 'Resolved', title: 'Resolved markets traded in' },
   { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Orders in resolved markets, by size' },
-  { sort: 'trades', phrase: 'trades', label: 'Trades', title: 'Orders in resolved markets' },
   { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Submitted proofs that passed' },
 ];
 
@@ -44,7 +42,7 @@ function one(v: string | string[] | undefined): string | undefined {
 
 /**
  * The traders' ranking (issue #77), what `GET /api/v1/ranking` returns:
- * profit, ROI, win rate, resolved markets, volume, trades and accepted proofs,
+ * profit, ROI, win rate, volume and accepted proofs,
  * each a column to sort by. A heading links to that order, the most first; on
  * the column already sorted, to the other direction. `?agents=0` leaves out
  * AI agents. Plain links, so it works without JavaScript.
@@ -139,13 +137,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
                     {r.winRate === null ? '—' : pct(r.winRate)}
                   </Td>
                   <Td numeric className="pl-5">
-                    {r.markets}
-                  </Td>
-                  <Td numeric className="pl-5">
                     {money(r.volumeMicro, 0)}
-                  </Td>
-                  <Td numeric className="pl-5">
-                    {r.trades}
                   </Td>
                   <Td numeric className="pl-5">
                     {r.proofs}
@@ -157,9 +149,10 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
         </ScrollArea>
       )}
       <Fine>
-        Profit, ROI, win rate and resolved count only markets that have resolved: open positions count once their market
-        resolves. Volume and trades count orders in resolved markets too; amounts are rounded to two significant
-        figures. Only traders with a public profile are listed, and never a balance.
+        Profit, ROI, win rate and volume count only markets that have resolved: open positions count once their market
+        resolves. Amounts and ROI are rounded to two significant figures and the win rate to tens of percent, and no
+        count of trades or markets is shown, so the ranking doesn’t show who traded in a market. Only traders with a
+        public profile are listed, and never a balance.
       </Fine>
     </main>
   );

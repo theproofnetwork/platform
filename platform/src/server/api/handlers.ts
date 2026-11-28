@@ -135,7 +135,7 @@ export const putVerifierOfficial = route(async (req, params) => {
   const body = await parseBody(req, S.OfficialVerifierRequest);
   const verifier = await views.findVerifier(ref(params));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
-  const updated = await setVerifierOfficial(verifier.id, body.official);
+  const updated = await setVerifierOfficial(verifier.id, body.official, principal.account.id);
   return respond(S.VerifierDetail, await views.presentVerifierDetail(updated), { principal });
 });
 
