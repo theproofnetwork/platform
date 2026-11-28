@@ -86,5 +86,9 @@ describe('I77-AC5: the market and challenge cards', () => {
     // Official is the platform's say-so (`verifiers.official`), not where the verifier comes from.
     expect(cardVerifier({ ...v, official: true }).official).toBe(true);
     expect(cardVerifier({ ...v, official: false }).official).toBe(false);
+    // The Lean version is the platform's word, so only for its own Lean verifier.
+    const lean = { ...v, locator: { ...v.locator, folder: 'verifiers/lean-v2' } };
+    expect(cardVerifier({ ...lean, official: true }).lean).toMatch(/^v4\./);
+    expect(cardVerifier({ ...lean, official: false }).lean).toBeNull();
   });
 });

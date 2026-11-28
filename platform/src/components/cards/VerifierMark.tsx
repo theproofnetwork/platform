@@ -25,9 +25,14 @@ export function VerifierMark({ verifier, className }: { verifier: CardVerifier; 
         trigger={
           <>
             {verifierShortName(verifier.name)}
-            {verifier.official && (
+            {verifier.official ? (
               <span title={OFFICIAL_TITLE} className="inline-flex">
                 <CircleCheck aria-label="official verifier" strokeWidth={1.75} className="size-4 text-accent" />
+              </span>
+            ) : (
+              // Said in the mark itself, not only on hover: a name can't pass for official beside one that is.
+              <span className="text-[11px] text-muted" title="Not maintained by qedmarket: read its source">
+                third-party
               </span>
             )}
           </>

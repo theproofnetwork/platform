@@ -39,7 +39,7 @@ export default async function VerifierPage({ params }: Props) {
       </p>
       {v.description && <p className="mt-4 text-[15px] leading-[1.6]">{v.description}</p>}
       <Panel className="mt-6">
-        {isLeanVerifier(v) && (
+        {v.official && isLeanVerifier(v) && (
           <KeyValue label="Lean" className="py-0.5">
             <span className="font-mono">{LEAN_VERIFIER_LEAN}</span>
           </KeyValue>
