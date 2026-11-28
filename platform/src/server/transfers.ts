@@ -1,11 +1,11 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgErrorCode } from '@/db/errors';
 import { accounts, transfers, type Transfer } from '@/db/schema';
 import { cleanTransferNote, TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { ApiError } from './api/errors';
 import * as events from './events';
-import { credit, type Db, type Executor } from './ledger';
+import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { findProfile, presentTransfer, type TransferView } from './views';
 
 /**
@@ -58,8 +58,8 @@ export async function sendTransfer(input: SendInput, database: Db = getDb()): Pr
         const replay = await findByKey(database, input.fromAccountId, key);
         if (replay) return replayOf(database, replay, input, note);
       }
-      // Two transfers between the same accounts take their locks in one order, but a market's
-      // settlement takes them in another; Postgres then aborts one of the two, which is safe to rerun.
+      // Every write that moves money between accounts locks them in id order (`lockAccounts`), so this
+      // should not happen; if a path ever does deadlock with this one, the rolled-back send is safe to rerun.
       const code = pgErrorCode(err);
       if (code && RETRYABLE.has(code) && attempt < ATTEMPTS) continue;
       throw err;
@@ -82,13 +82,8 @@ async function runTransfer(
     throw new ApiError(400, 'invalid_recipient', 'you cannot send money to yourself');
   }
 
-  // Both rows, in id order: two transfers between the same pair of accounts never deadlock.
-  const locked = await tx
-    .select()
-    .from(accounts)
-    .where(inArray(accounts.id, [input.fromAccountId, recipient.id]))
-    .orderBy(asc(accounts.id))
-    .for('update');
+  // Both rows, in id order, as a trade or a settlement takes them: none of them can deadlock with this.
+  const locked = await lockAccounts(tx, [input.fromAccountId, recipient.id]);
   const sender = locked.find((a) => a.id === input.fromAccountId);
   if (!sender) throw new ApiError(404, 'not_found', 'no such account');
   if (sender.isHouse) throw new ApiError(400, 'invalid_recipient', 'a house account does not send transfers');
