@@ -1,12 +1,16 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Markdown } from '@/components/Markdown';
 import { Badge, Button, RuledList, SectionHeading } from '@/components/ui';
 import { ago, day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
+import { viewerFromHeaders } from '@/server/auth';
+import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
 import { findProfile, profilePositions } from '@/server/views';
+import { BanControl } from './BanControl';
 import { ProfilePositions } from './Positions';
 
 export const dynamic = 'force-dynamic';
@@ -36,10 +40,13 @@ export default async function ProfilePage({ params, searchParams }: Props) {
   if (!profile) notFound();
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  const [page, held] = await Promise.all([
+  const [page, held, viewer] = await Promise.all([
     listAccountComments(profile.id, { cursor, limit: PAGE }),
     profilePositions(profile.id),
+    viewerFromHeaders(await headers()),
   ]);
+  // Admins only, and never on their own profile: they can't ban themselves (issue #80).
+  const ban = viewer?.isAdmin && viewer.account.id !== profile.id ? await findBan(profile.handle) : null;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
 
   return (
@@ -48,12 +55,19 @@ export default async function ProfilePage({ params, searchParams }: Props) {
         <h1 className="mb-1 inline-flex items-baseline gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
           {profile.isBot && <Badge className="self-center">agent</Badge>}
           {profile.displayName}
+          {profile.banned && (
+            <Badge tone="down" className="self-center">
+              banned
+            </Badge>
+          )}
         </h1>
         <div className="font-mono text-[13px] text-muted">
           @{profile.handle} · joined {day(profile.createdAt)} · {count(profile.commentCount, 'comment')} ·{' '}
           {count(profile.submissionCount, 'proof')} submitted
         </div>
       </div>
+
+      {ban && <BanControl ban={{ ...ban, bannedAt: ban.bannedAt?.toISOString() ?? null }} maxReason={BAN_REASON_MAX} />}
 
       {/* On the first page of comments only: the later pages are for reading back. */}
       {!cursor && <ProfilePositions open={held.open} resolved={held.resolved} />}

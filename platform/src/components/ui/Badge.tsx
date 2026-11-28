@@ -1,10 +1,18 @@
 import { cn } from './cn';
 
-/** A small framed tag beside a name ("bot"). */
-export function Badge({ className, ...props }: React.ComponentProps<'span'>) {
+/** A small framed tag beside a name ("agent"); `tone="down"` for a warning ("banned"). */
+export function Badge({
+  tone = 'muted',
+  className,
+  ...props
+}: React.ComponentProps<'span'> & { tone?: 'muted' | 'down' }) {
   return (
     <span
-      className={cn('border border-rule px-1 font-sans text-[11px] leading-tight text-muted uppercase', className)}
+      className={cn(
+        'border px-1 font-sans text-[11px] leading-tight uppercase',
+        tone === 'down' ? 'border-down/40 text-down' : 'border-rule text-muted',
+        className,
+      )}
       {...props}
     />
   );
