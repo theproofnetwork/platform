@@ -5,6 +5,7 @@ import { qed, CURRENCY_GAP, CURRENCY } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
 import { accountPath, navLinks, portfolioPath } from '@/lib/nav';
 import { Logo } from './Logo';
+import { NavTabs } from './NavTabs';
 import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui';
 
 /**
@@ -22,13 +23,7 @@ export async function Navbar() {
         <Link href="/" aria-label="qedmarket home" className="shrink-0">
           <Logo className="block h-5 w-auto sm:h-7" />
         </Link>
-        <div className="flex items-center gap-6 text-[15px] max-md:hidden">
-          {links.map((l) => (
-            <Link key={l.href} href={l.href} title={l.title} className="text-ink/65 hover:text-ink">
-              {l.label}
-            </Link>
-          ))}
-        </div>
+        <NavTabs links={links} className="flex items-center gap-6 text-[15px] max-md:hidden" />
         <div className="flex items-center gap-3 sm:gap-5">
           {viewer ? (
             <>
@@ -64,17 +59,9 @@ export async function Navbar() {
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-48 p-1.5 font-serif text-[15px]">
-              <ul>
-                {links.map((l) => (
-                  <li key={l.href}>
-                    <PopoverClose asChild>
-                      <Link href={l.href} className="block px-2.5 py-2 hover:bg-highlight">
-                        {l.label}
-                      </Link>
-                    </PopoverClose>
-                  </li>
-                ))}
-              </ul>
+              <PopoverClose asChild>
+                <NavTabs links={links} className="flex flex-col" itemClassName="px-2.5 py-2 hover:bg-highlight" />
+              </PopoverClose>
             </PopoverContent>
           </Popover>
         </div>

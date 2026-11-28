@@ -127,7 +127,7 @@ describe.skipIf(!base || !chromePath)('the home page', () => {
       // Focused, as by the keyboard: hovering does the same with a mouse, but Tailwind's `hover:` needs a device
       // that reports `(hover: hover)`, and headless Chrome reports none.
       await page.evaluate(
-        `[...document.querySelector('main li').querySelectorAll('[data-short-id] + a')].find((a) => a.getClientRects().length > 0).focus()`,
+        `[...[...document.querySelectorAll('main li')].find((li) => li.querySelector('[data-short-id]')).querySelectorAll('[data-short-id] + a')].find((a) => a.getClientRects().length > 0).focus()`,
       );
       const after = await rows();
       expect(after[0].shown).toBe(true);
