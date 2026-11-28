@@ -3,7 +3,7 @@ import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { user } from '@/db/auth-schema';
 import { agentLinks, type Account } from '@/db/schema';
-import { ensureAccountForUser } from './accounts';
+import { acceptTerms, ensureAccountForUser, requireCurrentTerms } from './accounts';
 import { agentKeyName } from './agent-codes';
 import { ApiError } from './api/errors';
 import { clientIp } from './api/http';
@@ -195,9 +195,14 @@ const closed = () =>
  * (`req`'s client IP), approving needs the code the agent shows; a wrong one
  * is `invalid_code`, and the {@link CODE_TRIES}th ends the link. Declining
  * never needs it.
+ *
+ * Approving with `termsVersion`, the version of the terms of use the page
+ * showed beside "Allow", is the person agreeing to it: their agent acts in
+ * their name under it (recorded as `agent_link`). It must be the version in
+ * force, checked before anything else.
  */
 export async function answerAgentLink(
-  input: { id: string; approve: boolean; code?: string },
+  input: { id: string; approve: boolean; code?: string; termsVersion?: string },
   account: Account,
   req: Request | null,
   database: Database = getDb(),
@@ -211,6 +216,7 @@ export async function answerAgentLink(
     if (gone.length === 0) throw closed();
     return;
   }
+  if (input.termsVersion !== undefined) requireCurrentTerms(input.termsVersion);
   const [row] = await database.select().from(agentLinks).where(live);
   if (!row) throw closed();
   if (!sameNetwork(row, req && clientIp(req))) {
@@ -247,6 +253,9 @@ export async function answerAgentLink(
     .where(live)
     .returning({ id: agentLinks.id });
   if (done.length === 0) throw closed();
+  if (input.termsVersion !== undefined) {
+    await acceptTerms(account, { version: input.termsVersion, how: 'agent_link' }, database);
+  }
 }
 
 /**

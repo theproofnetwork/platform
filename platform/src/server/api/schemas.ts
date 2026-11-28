@@ -888,7 +888,7 @@ export const AcceptTermsRequest = z
     version: z.string().min(1).max(64).meta({
       description:
         'The version of the terms you read and agree to: `currentVersion` from `GET /me`, also shown at the top of `/terms`.',
-      example: '2026-11-28-draft',
+      example: '2026-11-29',
     }),
   })
   .strict()
@@ -1111,6 +1111,11 @@ export const AgentLinkAnswerRequest = z
     code: z.string().trim().max(20).optional().meta({
       description: 'The code the agent shows; needed to approve from another network than the agent’s.',
       example: 'K7Q-2MX',
+    }),
+    termsVersion: z.string().min(1).max(64).optional().meta({
+      description:
+        'With `approve`: the version of the terms of use the approval page showed. Approving with it is agreeing to that version, recorded as `agent_link`; it must be the version in force (`409 terms_outdated`).',
+      example: '2026-11-29',
     }),
   })
   .strict()

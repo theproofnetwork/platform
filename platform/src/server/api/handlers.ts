@@ -3,7 +3,7 @@ import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
-import { acceptTerms, setDisplayName } from '../accounts';
+import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
 import {
   getComment,
@@ -558,19 +558,19 @@ export const patchMe = route(async (req) => {
 /**
  * Agree to the terms of use in force (`/terms`, issue #103). The version must
  * be the current one, so nobody agrees to a text they were not shown. Agreeing
- * again to the same version keeps the first time. With a session or a key
- * holding `trade`: an agent acts for its person (the terms say so), and an old
- * version never blocks a key.
+ * again to the same version keeps the first time. With a session (the site's
+ * banner) or a key holding `trade` (an agent, at its person's word), recorded
+ * as which. An old version never blocks a key: agents agree through their
+ * person.
  */
 export const postMyTerms = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.AcceptTermsRequest);
-  if (body.version !== TERMS_VERSION) {
-    throw new ApiError(409, 'terms_outdated', `the terms of use in force are version ${TERMS_VERSION}; read /terms`, {
-      currentVersion: TERMS_VERSION,
-    });
-  }
-  const account = await acceptTerms(principal.account, TERMS_VERSION);
+  requireCurrentTerms(body.version);
+  const account = await acceptTerms(principal.account, {
+    version: TERMS_VERSION,
+    how: principal.method === 'session' ? 'banner' : 'api_key',
+  });
   return respond(S.TermsAcceptance, presentTerms(account), { principal });
 });
 
