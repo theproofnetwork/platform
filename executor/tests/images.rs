@@ -25,9 +25,10 @@ impl Sandbox for Nothing {
 
 const IMAGE: &str = "ghcr.io/x/y@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+// `runsc` first: fields drop in order, and it unmounts what would keep `dir` from being removed.
 struct Setup {
-    dir: tempfile::TempDir,
     runsc: Runsc,
+    dir: tempfile::TempDir,
 }
 
 fn setup() -> Option<Setup> {
