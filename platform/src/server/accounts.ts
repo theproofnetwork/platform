@@ -1,15 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { user as authUser } from '@/db/auth-schema';
-import { accounts, type Account } from '@/db/schema';
+import { accounts, termsAcceptanceHow, termsAcceptances, type Account } from '@/db/schema';
 import { unitsToMicro } from '@/lib/money';
 import { cleanDisplayName } from '@/lib/names';
+import { TERMS_VERSION } from '@/lib/terms';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import { institutionForEmail } from './institution-domains';
-import { credit, type Db } from './ledger';
+import { credit, type Db, type Tx } from './ledger';
 
 /**
  * The credits a new trader is granted, in micro-units. A grant is a mint: the one
@@ -30,9 +31,17 @@ export interface CreateAccountInput {
   institution?: string | null;
   /** Defaults to `startingBalanceMicro()`. */
   grantMicro?: bigint;
-  /** The version of the terms of use its person agreed to by signing up (`lib/terms.ts`), recorded with the time. */
-  termsVersion?: string | null;
+  /** The terms of use its person agreed to on the way here (`lib/terms.ts`), and how: recorded with the account. */
+  terms?: TermsAgreement;
 }
+
+/** A version of the terms of use, and how it was agreed to (`terms_acceptances.how`). */
+export interface TermsAgreement {
+  version: string;
+  how: TermsHow;
+}
+
+export type TermsHow = (typeof termsAcceptanceHow.enumValues)[number];
 
 export async function createAccount(input: CreateAccountInput, database: Db = getDb()): Promise<Account> {
   const account = await database.transaction(async (tx) => {
@@ -44,12 +53,12 @@ export async function createAccount(input: CreateAccountInput, database: Db = ge
         userId: input.userId ?? null,
         isBot: input.isBot ?? false,
         institution: input.institution ?? null,
-        ...(input.termsVersion ? { termsVersion: input.termsVersion, termsAcceptedAt: new Date() } : {}),
       })
       .returning();
     const grant = input.grantMicro ?? startingBalanceMicro();
     const balanceMicro = await credit(tx, row.id, grant, 'grant');
-    return { ...row, balanceMicro };
+    const agreed = input.terms ? await recordAgreement(tx, row.id, input.terms) : null;
+    return { ...(agreed ?? row), balanceMicro };
   });
   events.log('account.created', { accountId: account.id });
   return account;
@@ -89,15 +98,16 @@ function randomSuffix(): string {
  * `trader-xxxx` handle, and a real one from the first name it sets
  * (`setDisplayName`).
  *
- * `termsVersion`: the terms of use the person agreed to on the way here,
- * stored if this makes the account. Only email sign-up passes it, since only
- * its form says that signing up is agreeing (`/sign-up`). An account made any
- * other way has none, and its person is asked on the site (`TermsBanner`).
+ * `terms`: the terms of use the person agreed to on the way here, recorded
+ * if this makes the account: confirming a sign-up, or a sign-in link that
+ * makes one, on pages that say so. An account made any other way starts with
+ * none: its person agrees in an agent's flow (`agent-links.ts`,
+ * `agent-codes.ts`, which call `acceptTerms`) or on the site (`TermsBanner`).
  */
 export async function ensureAccountForUser(
   user: { id: string; name: string; email: string },
   database: Db = getDb(),
-  { termsVersion }: { termsVersion?: string } = {},
+  { terms }: { terms?: TermsAgreement } = {},
 ): Promise<Account> {
   const [existing] = await database.select().from(accounts).where(eq(accounts.userId, user.id));
   if (existing) return existing;
@@ -108,7 +118,7 @@ export async function ensureAccountForUser(
     const handle = attempt === 0 && base !== 'trader' ? base : `${base.slice(0, 25)}-${randomSuffix()}`;
     try {
       return await createAccount(
-        { handle, displayName: cleanDisplayName(user.name) || handle, userId: user.id, institution, termsVersion },
+        { handle, displayName: cleanDisplayName(user.name) || handle, userId: user.id, institution, terms },
         database,
       );
     } catch (err) {
@@ -161,20 +171,45 @@ export async function setDisplayName(account: Account, displayName: string, data
 }
 
 /**
- * Record that `account`'s person agreed to `version` of the terms of use
- * (`POST /me/terms`). Agreeing again to the version already recorded keeps
- * the first time. Returns the account as stored.
+ * Record that `account`'s person agreed to a version of the terms of use, and
+ * how: a row of `terms_acceptances` and the cache on `accounts`, in one
+ * transaction. Agreeing again to a version already recorded adds nothing and
+ * keeps the first time. Returns the account as stored.
  */
-export async function acceptTerms(account: Account, version: string, database: Db = getDb()): Promise<Account> {
-  const [updated] = await database
-    .update(accounts)
-    .set({ termsVersion: version, termsAcceptedAt: new Date() })
-    .where(and(eq(accounts.id, account.id), sql`${accounts.termsVersion} is distinct from ${version}`))
-    .returning();
-  if (updated) {
-    events.log('terms.accepted', { accountId: account.id });
-    return updated;
+export async function acceptTerms(account: Account, terms: TermsAgreement, database: Db = getDb()): Promise<Account> {
+  return database.transaction((tx) => recordAgreement(tx, account.id, terms));
+}
+
+/** A 409 `terms_outdated` unless `version` is the version in force: nobody agrees to a text they were not shown. */
+export function requireCurrentTerms(version: string): void {
+  if (version !== TERMS_VERSION) {
+    throw new ApiError(409, 'terms_outdated', `the terms of use in force are version ${TERMS_VERSION}; read /terms`, {
+      currentVersion: TERMS_VERSION,
+    });
   }
-  const [current] = await database.select().from(accounts).where(eq(accounts.id, account.id));
-  return current;
+}
+
+/**
+ * The row, if this version has none yet, and the cache set from the row for
+ * this version, inside the caller's transaction.
+ */
+async function recordAgreement(tx: Tx, accountId: string, { version, how }: TermsAgreement): Promise<Account> {
+  const [added] = await tx
+    .insert(termsAcceptances)
+    .values({ accountId, version, how })
+    .onConflictDoNothing({ target: [termsAcceptances.accountId, termsAcceptances.version] })
+    .returning();
+  const [first] = added
+    ? [added]
+    : await tx
+        .select()
+        .from(termsAcceptances)
+        .where(and(eq(termsAcceptances.accountId, accountId), eq(termsAcceptances.version, version)));
+  const [updated] = await tx
+    .update(accounts)
+    .set({ termsVersion: version, termsAcceptedAt: first.acceptedAt })
+    .where(eq(accounts.id, accountId))
+    .returning();
+  if (added) events.log('terms.accepted', { accountId });
+  return updated;
 }

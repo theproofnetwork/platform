@@ -288,8 +288,16 @@ async function seedAccounts() {
 async function seedDevAccounts() {
   const password = process.env.SEED_DEV_PASSWORD || '1234';
   // The trader agreed to the terms in force; the admin only to an older version, so it is asked again (#103).
-  const dev = await acceptTerms(await upsertSeedAccount('dev', password, db), TERMS_VERSION, db);
-  const admin = await acceptTerms(await upsertSeedAccount('admin', password, db), '2026-01-01-draft', db);
+  const dev = await acceptTerms(
+    await upsertSeedAccount('dev', password, db),
+    { version: TERMS_VERSION, how: 'confirm' },
+    db,
+  );
+  const admin = await acceptTerms(
+    await upsertSeedAccount('admin', password, db),
+    { version: '2026-01-01-draft', how: 'confirm' },
+    db,
+  );
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };
