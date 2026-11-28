@@ -9,7 +9,8 @@ export type AlarmKind =
   | 'node_failing'
   | 'queue_stuck'
   | 'outbox_stuck'
-  | 'settle_failed';
+  | 'settle_failed'
+  | 'market_held';
 
 export interface Alarm {
   kind: AlarmKind;
