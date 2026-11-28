@@ -18,7 +18,9 @@ MISMATCH = (
     "Solution constant is not a theorem", "Solution constant is not a definition",
 )
 # The kernel's own words, at the start of a line. What a prover named comes on the line before.
-LIMIT = re.compile(r"(while replaying declaration '[^\n]*':\n)?\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted)")
+# "the kernel refused" is LEAN_NAT_MAX_SIZE: a numeral, or a `Nat` operation's result, too large (#124).
+LIMIT = re.compile(r"(while replaying declaration '[^\n]*':\n)?\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted"
+                   r"|the kernel refused )")
 CHALLENGE = ("Const not found in challenge", "Challenge constant is not a definition")
 
 
@@ -114,7 +116,9 @@ def nanoda():
 
 
 def eink0rn():
-    code, _, _ = run("/opt/px/eink0rn", "--enforce-mutual-univ", "-j", EXPORT)
+    # One thread: `-j` starts one per core it sees, each with a 1 GB nursery, and the CPU quota leaves every core
+    # in sight. That ran out of the check group's 4096 MB on Mathlib proofs; -j1 needs 1.1-1.6 GB there (#123, measured in #117).
+    code, _, _ = run("/opt/px/eink0rn", "--enforce-mutual-univ", "-j1", EXPORT)
     return {
         0: ("accept", "ok", ""),
         1: ("reject", "kernel_rejected", "eink0rn rejected the proof."),
