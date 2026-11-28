@@ -56,7 +56,7 @@ function Frame({
     <article
       aria-label={title}
       className={cn(
-        'relative border border-rule bg-card px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors hover:border-rule-strong',
+        'group relative border border-rule bg-card px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors hover:border-rule-strong',
         size === 'large' && 'py-4',
       )}
     >
@@ -72,7 +72,11 @@ function Frame({
 function Title({ href, title, size, number }: { href: string; title: string; size: CardSize; number: number }) {
   return (
     <h3 className={cn('min-w-0 truncate font-normal', size === 'large' ? 'text-[19px]' : 'text-[17px]')}>
-      <span data-short-id className="mr-2 font-mono text-xs text-faint">
+      {/* The short id shows only while the card is hovered or focused (issue #77). */}
+      <span
+        data-short-id
+        className="mr-2 hidden font-mono text-xs text-faint group-focus-within:inline group-hover:inline"
+      >
         {shortId(number)}
       </span>
       <Link href={href} className="relative z-10 hover:underline">
@@ -270,8 +274,9 @@ function Layout({
   if (size === 'wide')
     return (
       <div className="@container">
-        <div className="@xl:hidden">{narrow}</div>
-        <div className="hidden items-center gap-5 @xl:flex">
+        {/* Side by side from 28rem, so it keeps its chart in a half-width column (the home page's grid, issue #77). */}
+        <div className="@md:hidden">{narrow}</div>
+        <div className="hidden items-center gap-5 @md:flex">
           <div className="w-[38%] min-w-0 space-y-1.5">
             {title}
             <div className={meta}>
