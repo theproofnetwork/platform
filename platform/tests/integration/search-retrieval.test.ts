@@ -171,3 +171,33 @@ it('I26-input: oversized untrusted tokens stay lexical-only and cannot poison th
   expect(await indexEmbeddings(db)).toBe(0);
   expect(run).not.toHaveBeenCalled();
 });
+
+it('I26-exact: qualified names outrank a closer vector and source renames invalidate exact matches', async () => {
+  const trader = await makeTrader('searcher');
+  const exact = await makeMarket(trader.id, 'exact-name', 'Exact declaration');
+  const near = await makeMarket(trader.id, 'near-name', 'Similar declaration');
+  await db
+    .update(challenges)
+    .set({ params: { theorem: 'Nat.Special' } })
+    .where(eq(challenges.id, exact.challenge.id));
+  await indexSearchDocuments(db);
+  for (const [id, vector] of [
+    [exact.challenge.id, vec(0, 1)],
+    [near.challenge.id, vec(1)],
+  ] as const)
+    await db.execute(
+      sql`update search_documents set embedding = ${JSON.stringify(vector)}::halfvec where challenge_id = ${id}`,
+    );
+  const ranked = await retrieveChallenges({ text: 'nat.special', mode: 'embedding', vector: vec(1), eligible }, db);
+  expect(ranked[0].id).toBe(exact.challenge.id);
+  await db
+    .update(challenges)
+    .set({ params: { theorem: 'Nat.Renamed' } })
+    .where(eq(challenges.id, exact.challenge.id));
+  // Invalidation is immediate, before the next indexing job.
+  expect(await retrieveChallenges({ text: 'Nat.Special', mode: 'bm25', eligible }, db)).toHaveLength(0);
+  await indexSearchDocuments(db);
+  expect((await retrieveChallenges({ text: 'Nat.Renamed', mode: 'bm25', eligible }, db))[0].id).toBe(
+    exact.challenge.id,
+  );
+});
