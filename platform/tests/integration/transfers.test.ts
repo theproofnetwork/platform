@@ -5,8 +5,18 @@ import { createAccount } from '@/server/accounts';
 import { reconcileBalances } from '@/server/ledger';
 import { mintToken } from '@/server/tokens';
 import { sendTransfer } from '@/server/transfers';
+import { resolve, trade } from '@/server/engine';
 import { api, personWithToken } from './api-client';
-import { balanceOf, closePool, db, makeMarket, resetDatabase, STARTING_MICRO, totalBalance } from './helpers';
+import {
+  balanceOf,
+  closePool,
+  db,
+  makeMarket,
+  makeTrader,
+  resetDatabase,
+  STARTING_MICRO,
+  totalBalance,
+} from './helpers';
 
 /**
  * Issue #70: traders send each other play money through the ledger, as a
@@ -250,4 +260,45 @@ describe('sendTransfer under concurrency (issue #70)', () => {
     expect(await totalBalance()).toBe(supply);
     expect(await reconcileBalances(db)).toEqual([]);
   });
+});
+
+describe('transfers during settlement (review of #97)', () => {
+  it('I70: markets settle while their traders send each other money, and no settlement fails', async () => {
+    const traders = await Promise.all(['t0', 't1', 't2', 't3', 't4', 't5'].map((h) => makeTrader(h)));
+    for (let round = 0; round < 4; round += 1) {
+      // Every trader opens a market (and so has a profile) and buys YES in everyone else's: a settlement pays
+      // the winners and then the creator, who holds nothing in it, so its locks are not in id order by themselves.
+      const opened = [];
+      for (const t of traders) opened.push({ creator: t, ...(await makeMarket(t.id, `settle-${round}-${t.handle}`)) });
+      for (const m of opened) {
+        for (const t of traders) {
+          if (t.id !== m.creator.id) await trade(t.id, m.marketId, m.yes, 2_000_000n, 10n ** 12n, null, db);
+        }
+      }
+      const supply = await totalBalance();
+
+      // Senders keep sending, each between two traders the settlements are paying, until every market has settled.
+      let settling = true;
+      const sender = async (k: number) => {
+        let sent = 0;
+        for (let i = k; settling || sent < 3; i += 1) {
+          const from = traders[i % traders.length];
+          const to = traders[(i * 7 + k + 1) % traders.length];
+          if (from.id === to.id) continue;
+          await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro: 10_000n }, db);
+          sent += 1;
+        }
+      };
+      const sending = Array.from({ length: 4 }, (_, k) => sender(k));
+      const settled = await Promise.allSettled(opened.map((m) => resolve(m.marketId, 'yes', null, db)));
+      settling = false;
+      const sent = await Promise.allSettled(sending);
+
+      const failed = [...settled, ...sent].filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+      expect(failed.map((f) => String(f.reason?.cause?.code ?? f.reason?.code ?? f.reason))).toEqual([]);
+      expect(settled.map((r) => (r as PromiseFulfilledResult<boolean>).value)).toEqual(opened.map(() => true));
+      expect(await totalBalance()).toBe(supply);
+    }
+    expect(await reconcileBalances(db)).toEqual([]);
+  }, 180_000);
 });
