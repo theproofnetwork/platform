@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { jobs, nodes, outbox, runs, type Job, type Run, type StoredReport } from '@/db/verify-schema';
 import {
   FetchReport,
+  heldOf,
   ImageReport,
   MAX_IMAGE_BYTES,
   Report,
@@ -45,7 +46,7 @@ import { presign, type StoreCredentials } from './presign';
  * and with a token made for that one lease after that. It reports what
  * happened; the verdict is decided here (`lib/contract/verdict.ts`).
  *
- *   POST /v1/lease                 204, or a Lease
+ *   POST /v1/lease                 204, or a Lease; with what the node has unpacked (LeaseRequest)
  *   POST /v1/jobs/{id}/heartbeat   { paidForMs, affordableMs }, or 409: stop now
  *   POST /v1/jobs/{id}/uploads     where to put logs, and outputs other groups need
  *   POST /v1/jobs/{id}/uploaded    the parts of a large one are there
@@ -119,7 +120,9 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
   const { id: nodeId, bundle } = await nodeOf(req, deps.db, 'compute', now);
   if (outdated(bundle, deps)) return new Response(null, { status: 204 });
-  const leased = await lease(deps.db, nodeId, { ...deps.queue, now });
+  // Only to choose its job, so a body that can't be read is a node that says nothing.
+  const asked = req.body ? await readJson(req).catch(unlessTooLarge) : null;
+  const leased = await lease(deps.db, nodeId, { ...deps.queue, now, held: heldOf(asked) });
   if (!leased) return new Response(null, { status: 204 });
   const { job, run, reports } = leased;
   const entry = planOf(run, reports);
@@ -162,6 +165,11 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
     keep: kept(entry, job.group),
   };
   return json(body);
+}
+
+function unlessTooLarge(err: unknown): null {
+  if (err instanceof HttpError && err.status === 413) throw err;
+  return null;
 }
 
 /** The archive as it was when the job was leased; a later one isn't taken. */

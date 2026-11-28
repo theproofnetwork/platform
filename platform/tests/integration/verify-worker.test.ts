@@ -137,6 +137,44 @@ describe('leasing', () => {
 
   it('answers 204 when there is nothing to do', async () => expect((await post('/v1/lease', token)).status).toBe(204));
 
+  it('keeps what a node says it has unpacked, capped and only hashes (#23)', async () => {
+    const hashes = (n: number, from: number) =>
+      Array.from({ length: n }, (_, i) => (from + i).toString(16).padStart(64, '0'));
+    const images = [...hashes(70, 0), 'x', 7];
+    const trees = [...hashes(300, 1000), '../etc'];
+    expect((await post('/v1/lease', token, { images, trees, more: 'ignored' })).status).toBe(204);
+    const [node] = await db.select().from(nodes);
+    expect(node.heldImages).toEqual(hashes(64, 0));
+    expect(node.heldTrees).toEqual(hashes(256, 1000));
+    expect(node.heldAt).toEqual(now);
+  });
+
+  it('leases as before to a node that says nothing, or nothing that can be read (#23)', async () => {
+    await post('/v1/lease', token, { images: [sha] });
+    for (const body of ['not json', JSON.stringify({ images: 'all' })]) {
+      const res = await handle(
+        new Request('https://verify.test/v1/lease', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+          body,
+        }),
+        deps,
+      );
+      expect(res.status).toBe(204);
+      expect((await db.select().from(nodes))[0]).toMatchObject({ heldImages: [], heldTrees: [] });
+    }
+    await submit();
+    expect((await post('/v1/lease', token)).status).toBe(200);
+  });
+
+  it('gives a node that says it has everything the same inputs to check by hash (#23)', async () => {
+    await submit();
+    const res = await post('/v1/lease', token, { images: [sha], trees: ['c'.repeat(64)] });
+    const lease = Lease.parse(await res.json());
+    expect(at(lease.inputs['job.challenge'])).toMatchObject({ sha256: 'c'.repeat(64), tree: false });
+    expect(lease.images[sha]).toMatchObject({ url: expect.stringContaining('https://') });
+  });
+
   it.each([
     ['no token', async () => null],
     ['a wrong token', async () => `pxn_${'x'.repeat(43)}`],
