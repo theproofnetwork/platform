@@ -68,12 +68,23 @@ export const accounts = pgTable(
       .notNull()
       .default(sql`0`),
     createdAt: createdAt(),
+    /**
+     * Banned by an admin (issue #80, `server/bans.ts`): from then on it may only read. Set together with
+     * `ban_reason` and `banned_by`, and cleared together when the ban is lifted. Its balance and positions
+     * are left as they are.
+     */
+    bannedAt: timestamp('banned_at', { withTimezone: true, mode: 'date' }),
+    /** The admin's account. */
+    bannedBy: uuid('banned_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    /** Why, for the record: shown to admins, never in public. */
+    banReason: text('ban_reason'),
   },
   (t) => [
     uniqueIndex('accounts_handle_key').on(t.handle),
     uniqueIndex('accounts_user_id_key')
       .on(t.userId)
       .where(sql`user_id is not null`),
+    check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
   ],
 );
 
