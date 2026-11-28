@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import {
   cardKind,
   challengeForecasts,
@@ -70,8 +70,28 @@ function Frame({
 
 /** The title, after the problem's short id (issue #38), which people write to link it. */
 function Title({ href, title, size, number }: { href: string; title: string; size: CardSize; number: number }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  // Whether the title is cut off, checked as the pointer enters the card: only then does hovering show it in full, in
+  // a tooltip (`[data-title-full]`, app/globals.css; issue #77).
+  useEffect(() => {
+    const el = ref.current;
+    const card = el?.closest('article');
+    if (!el || !card) return;
+    const enter = () => el.toggleAttribute('data-overflow', el.scrollWidth > el.clientWidth + 1);
+    card.addEventListener('mouseenter', enter);
+    return () => card.removeEventListener('mouseenter', enter);
+  }, []);
   return (
-    <h3 className={cn('min-w-0 truncate font-normal', size === 'large' ? 'text-[19px]' : 'text-[17px]')}>
+    <h3
+      ref={ref}
+      data-card-title
+      className={cn('min-w-0 truncate font-normal', size === 'large' ? 'text-[19px]' : 'text-[17px]')}
+    >
+      {/* The full title, shown above the card on hover when this one is cut off. */}
+      <span data-title-full aria-hidden="true">
+        <span className="mr-2 font-mono text-xs">{shortId(number)}</span>
+        {title}
+      </span>
       {/* The short id shows only while the card is hovered or focused (issue #77). */}
       <span
         data-short-id

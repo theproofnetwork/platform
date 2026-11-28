@@ -1,19 +1,17 @@
 @import 'tailwindcss';
 
 /*
- * The gap between an amount and \$ is a narrow no-break space (U+202F, `CURRENCY_GAP`).
- * Serif and sans fonts draw it narrow already; a monospace font gives it a full cell, as wide
- * as a digit. So, in the monospace stack only, this face draws that one character from a
- * proportional system font, scaled to about two thirds of a digit: slightly narrower than a
- * full space (#77). It covers nothing else (`unicode-range`); without any of these fonts the
- * monospace font draws it as before.
+ * The gap between an amount and \$ is a narrow no-break space (U+202F, `CURRENCY_GAP`). Fonts draw it
+ * anywhere from under 2px (serif, sans) to a whole digit (monospace), and differently on every system.
+ * This face draws that one character, and nothing else (`unicode-range`), as an empty glyph 0.214em
+ * wide: 3px at 14px, in every font stack (#77). Embedded, so it is the same everywhere; 620 bytes,
+ * made with fontTools (FontBuilder: one glyph, advance 214 of 1000 units).
  */
 @font-face {
-  font-family: 'Narrow gap';
-  src: local('Arial'), local('Helvetica'), local('Segoe UI'), local('DejaVu Sans'), local('Liberation Sans');
+  font-family: 'Currency gap';
+  src: url('data:font/ttf;base64,AAEAAAAKAIAAAwAgT1MvMmUO4qEAAAEoAAAAYGNtYXAADCCCAAABkAAAADRnbHlmAAAAAAAAAcwAAAABaGVhZC1315AAAACsAAAANmhoZWEDIgARAAAA5AAAACRobXR4ANYAAAAAAYgAAAAIbG9jYQAAAAAAAAHEAAAABm1heHAAAwACAAABCAAAACBuYW1l8V0lZwAAAdAAAABvcG9zdG9oeN4AAAJAAAAALAABAAAAAQAAtvGq5V8PPPUAAwPoAAAAAOcwy1gAAAAA5zDLWAAAAAAAAAAAAAAAAwACAAAAAAAAAAEAAAMg/zgAAADWAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAACAAEAAAACAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwDWAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAPz8/PwAAIC8gLwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAAAAAAANYAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAgL///AAAgL///39IAAQAAAAAAAAAAAAAAAAAAAAAAAAAEADYAAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAwABBAkAAQAYABMAAwABBAkAAgAOACtDdXJyZW5jeSBnYXBSZWd1bGFyAEMAdQByAHIAZQBuAGMAeQAgAGcAYQBwAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIFbm5ic3A=')
+    format('truetype');
   unicode-range: U+202F;
-  /* Two thirds of a monospace digit: a slightly narrower gap, not none. */
-  size-adjust: 190%;
 }
 
 @theme {
@@ -32,10 +30,10 @@
   --color-up: #1a7f37;
   --color-down: #b31b1b;
 
-  --font-serif: Georgia, 'Times New Roman', serif;
-  /* `Narrow gap` first: it only draws the gap between an amount and \$, see the top of this file. */
-  --font-mono: 'Narrow gap', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-sans: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  /* `Currency gap` first: it only draws the gap between an amount and \$, see the top of this file. */
+  --font-serif: 'Currency gap', Georgia, 'Times New Roman', serif;
+  --font-mono: 'Currency gap', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: 'Currency gap', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
 
   /* The caret in a `CodeInput` box. */
   --animate-caret-blink: caret-blink 1.2s ease-out infinite;
@@ -133,4 +131,32 @@ body *::-webkit-scrollbar-corner {
     linear-gradient(to bottom, rgb(0 0 0 / 0.14), transparent) center top / 100% 14px no-repeat scroll,
     linear-gradient(to top, rgb(0 0 0 / 0.14), transparent) center bottom / 100% 14px no-repeat scroll;
   background-color: var(--shade-bg, var(--color-bg));
+}
+
+/*
+ * A card's title, when cut off, shown in full while the card is hovered: in a dark box above the
+ * card (issue #77). The title (`Cards.tsx` `Title`) marks itself `data-overflow` when it is cut off.
+ */
+[data-card-title] [data-title-full] {
+  display: none;
+}
+article:hover [data-card-title][data-overflow] > [data-title-full] {
+  display: block;
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  /* Positioned against the card: in line with its padding. */
+  left: 1rem;
+  z-index: 30;
+  max-width: 28rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 3px;
+  white-space: normal;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--color-card);
+  background: var(--color-ink);
+  pointer-events: none;
+  & > span {
+    color: var(--color-rule);
+  }
 }
