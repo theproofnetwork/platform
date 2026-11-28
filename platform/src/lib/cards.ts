@@ -30,7 +30,7 @@ export interface CardVerifier {
   commit: string;
   folder: string;
   official: boolean;
-  /** What it checks with at its commit, by tool, e.g. `{ lean: "v4.34.0-rc2" }` (issue #79). */
+  /** What it checks with at its commit, by tool, e.g. `{ lean: "v4.34.0-rc2" }` (issue #79); `{}` unless official. */
   versions: Record<string, string>;
 }
 
@@ -113,8 +113,9 @@ export function cardVerifier(v: {
     commit: v.locator.git.commit,
     folder: v.locator.folder,
     official: v.official,
-    // What it declared at registration, for any verifier; plain version strings only.
-    versions: cleanVersions(v.versions),
+    // What it declared at registration, plain version strings only. Only the official one's are on its
+    // card, as in #78: a third party can't wear "Lean v4.34.0-rc2" beside it (#95's review); its page has them.
+    versions: v.official ? cleanVersions(v.versions) : {},
   };
 }
 

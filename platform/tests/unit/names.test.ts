@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanDisplayName, hasCheckMark, verifierNameProblem } from '@/lib/names';
+import { cleanDisplayName, hasCheckMark, isReservedVerifierSlug, verifierNameProblem } from '@/lib/names';
 
 describe('cleanDisplayName', () => {
   it('drops the bidirectional controls that make a name show as something else', () => {
@@ -75,5 +75,27 @@ describe('I77-AC9: a verifier’s name can’t pass for official', () => {
       'Лин верификатор',
     ])
       expect(verifierNameProblem(name), name).toBeNull();
+  });
+});
+
+describe('#95 review: the platform’s verifier slugs are reserved for admins', () => {
+  it('reserves lean, official, admin and the lean-v<n>, qed and proofexchange families', () => {
+    for (const slug of [
+      'lean',
+      'official',
+      'admin',
+      'lean-v2',
+      'lean-v2-beta',
+      'lean-v3',
+      'qed',
+      'qedmarket',
+      'proofexchange-lean',
+    ])
+      expect(isReservedVerifierSlug(slug), slug).toBe(true);
+  });
+
+  it('leaves other slugs, a community Lean verifier’s among them, to anyone', () => {
+    for (const slug of ['lean-community', 'lean-4-community', 'coq', 'my-lean', 'leanvfy'])
+      expect(isReservedVerifierSlug(slug), slug).toBe(false);
   });
 });

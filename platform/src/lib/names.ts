@@ -105,6 +105,15 @@ export function verifierNameProblem(name: string): string | null {
   return null;
 }
 
+/**
+ * Slugs that would pass for the platform's own verifiers (#95's review): only an admin registers
+ * them. `lean`, `official` and `admin`, and anything starting `lean-v<digit>` (`lean-v2`), `qed` or
+ * `proofexchange`.
+ */
+export function isReservedVerifierSlug(slug: string): boolean {
+  return ['lean', 'official', 'admin'].includes(slug) || /^(?:lean-v[0-9]|qed|proofexchange)/.test(slug);
+}
+
 /** What to say when a name is refused for one. */
 export const CHECK_MARK_PROBLEM = 'a name without check marks (✓ ✔ ☑ ✅): the tick is the platform’s';
 
