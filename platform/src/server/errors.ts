@@ -7,6 +7,8 @@ export type EngineErrorCode =
   | 'market_not_open'
   | 'market_already_resolved'
   | 'market_closed'
+  | 'market_paused'
+  | 'market_not_paused'
   | 'market_exists'
   | 'idempotency_conflict'
   | 'invalid_due_date'
