@@ -8,11 +8,11 @@
  * `POST /api/v1/me/terms`. API keys are never refused for an old version.
  */
 
-/** The version in force. A date, and `-draft` while no lawyer has checked the text. */
-export const TERMS_VERSION = '2026-11-28-draft';
+/** The version in force: the day it took effect. */
+export const TERMS_VERSION = '2026-11-29';
 
 /** The day `TERMS_VERSION` took effect, as shown at the top of `/terms`. */
-export const TERMS_EFFECTIVE = '28 November 2026';
+export const TERMS_EFFECTIVE = '29 November 2026';
 
 /**
  * What a signed-in person must be asked: `first` if they never agreed to any

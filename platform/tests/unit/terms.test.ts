@@ -7,6 +7,11 @@ import { SignUp } from '@/app/sign-up/SignUp';
 import TermsPage from '@/app/terms/page';
 import { Footer } from '@/components/Footer';
 import { TermsBanner } from '@/components/TermsBanner';
+import { Approve } from '@/app/agent/connect/[id]/Approve';
+import SignInLink from '@/app/sign-in/link/page';
+import { SignInForm } from '@/app/sign-in/SignInForm';
+import { CodeForm } from '@/app/verify-email/CodeForm';
+import { agentCodeMail } from '@/lib/auth-mails';
 import { TERMS_EFFECTIVE, TERMS_VERSION, termsPrompt } from '@/lib/terms';
 import { openApiDocument } from '@/server/api/openapi';
 
@@ -29,21 +34,31 @@ const visible = (html: string) =>
 const render = (el: React.ReactElement) => renderToStaticMarkup(el);
 
 describe('the terms of use page (issue #103)', () => {
-  it('I103: renders with the version and the date it took effect at the top, marked as an unchecked draft', () => {
+  it('I103: renders with the version and the date it took effect at the top, and no draft notice', () => {
     const html = render(createElement(TermsPage));
     const text = visible(html);
     expect(text).toContain('Terms of use');
     expect(text).toContain(`Version ${TERMS_VERSION} · in effect from ${TERMS_EFFECTIVE}`);
     expect(text.indexOf(TERMS_VERSION)).toBeLessThan(text.indexOf('Who runs qedmarket'));
-    expect(text).toContain('Draft, not yet checked by a lawyer.');
-    expect(TERMS_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}(-draft)?$/);
+    expect(text).not.toMatch(/draft/i);
+    expect(TERMS_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it('I103: leaves the operator, its address and the governing law as marked placeholders', () => {
+  it('I103: is under Swiss law, and leaves the operator, its address, the courts and our notice period marked', () => {
     const text = visible(render(createElement(TermsPage)));
+    expect(text).toContain('These terms are governed by Swiss law.');
     expect(text).toContain('[operator: legal name, to be filled in]');
     expect(text).toContain('[address: to be filled in]');
-    expect(text).toContain('[governing law: to be filled in]');
+    expect(text).toContain('[place of jurisdiction: to be filled in]');
+    expect(text).toContain('[notice period: to be decided]');
+    expect(text).not.toContain('governing law: to be filled in');
+  });
+
+  it('I103: says agents agree through their person, and that comments stay when an account ends', () => {
+    const text = visible(render(createElement(TermsPage)));
+    expect(text).toContain('Agents agree to these terms through you, not on their own');
+    expect(text).toContain("your agents' keys keep working until you have agreed to the new version");
+    expect(text).toContain('Your submissions, markets, challenges and comments stay public');
   });
 
   it('I103: covers what the issue lists', () => {
@@ -93,6 +108,58 @@ describe('links to the terms (issue #103)', () => {
     expect(html).toMatch(/<a[^>]*href="\/terms"[^>]*>Terms<\/a>/);
     expect(html).toMatch(/<a[^>]*href="\/privacy"[^>]*>Privacy notice<\/a>/);
     expect(html).not.toContain('type="checkbox"');
+  });
+
+  const NOTICE = /you agree to the Terms and the Privacy notice\./;
+  const linksBoth = (html: string) => {
+    expect(html).toMatch(/<a[^>]*href="\/terms"[^>]*>Terms<\/a>/);
+    expect(html).toMatch(/<a[^>]*href="\/privacy"[^>]*>Privacy notice<\/a>/);
+    expect(html).not.toContain('type="checkbox"');
+  };
+
+  it('I103: the pages that confirm an address or follow a mailed link say so, with both links', async () => {
+    const code = render(createElement(CodeForm, { initialEmail: 'ada@ethz.ch', next: '/', resent: false }));
+    expect(visible(code)).toMatch(/If you have no account yet, confirming makes one, and by confirming you agree/);
+    linksBoth(code);
+    for (const [to, lead] of [
+      ['confirm', 'confirming makes one, and by confirming'],
+      ['magic-link', 'continuing makes one, and by continuing'],
+    ]) {
+      const page = await SignInLink({ searchParams: Promise.resolve({ token: 't', to }) });
+      const html = render(page);
+      expect(visible(html)).toContain(`If this address has no account yet, ${lead} you agree`);
+      expect(visible(html)).toMatch(NOTICE);
+      linksBoth(html);
+    }
+  });
+
+  it('I103: the sign-in form says a link that makes an account is agreeing', () => {
+    const html = render(createElement(SignInForm, { next: '/' }));
+    expect(visible(html)).toContain('If the link makes you an account, by using it you agree to the Terms');
+    linksBoth(html);
+  });
+
+  it('I103: approving an agent says the agent acts in your name and that allowing is agreeing', () => {
+    const html = render(
+      createElement(Approve, {
+        id: 'ABCD-EFGH',
+        agent: 'Claude Code',
+        handle: 'ada',
+        approved: false,
+        needsCode: false,
+      }),
+    );
+    expect(visible(html)).toContain('Your agent will act in your name. By allowing it you agree to the Terms');
+    linksBoth(html);
+  });
+
+  it('I103: the agent-code mail says that giving the code is agreeing, with both addresses', () => {
+    for (const newAccount of [true, false]) {
+      const mail = agentCodeMail('ABCD-EFGH-JKMN', 'https://qedmarket.example/', { newAccount });
+      expect(mail.text).toContain(
+        'By giving it this code you agree to the terms of use (https://qedmarket.example/terms) and the privacy notice (https://qedmarket.example/privacy).',
+      );
+    }
   });
 });
 

@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import { ProseLink, ProseList, ProsePage, ProseSection } from '@/components/Prose';
-import { Panel } from '@/components/ui';
 import { CONTACT_EMAIL } from '@/lib/contact';
 import { CURRENCY, money } from '@/lib/format';
 import { TERMS_EFFECTIVE, TERMS_VERSION } from '@/lib/terms';
@@ -23,7 +22,7 @@ function ToFill({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The terms of use (issue #103). A first draft for a lawyer to check. Like
+ * The terms of use (issue #103), not yet checked by a lawyer. Like
  * `/privacy`, it must stay true to the code: a new way to lose or move money,
  * a new restriction, a new kind of public content belongs here too, and a
  * change in substance gets a new `TERMS_VERSION` (`lib/terms.ts`), which asks
@@ -36,16 +35,12 @@ export default function TermsPage() {
         Version <span data-terms-version>{TERMS_VERSION}</span> · in effect from {TERMS_EFFECTIVE}
       </p>
 
-      <Panel className="mt-6 text-[13px] leading-relaxed">
-        <b>Draft, not yet checked by a lawyer.</b> This is a first draft, written to be read and corrected. Parts in
-        square brackets, like <ToFill>operator: to be filled in</ToFill>, are still missing. A checked version will
-        replace it before qedmarket launches, and you will be asked to agree to that version.
-      </Panel>
-
       <p className="mt-6 leading-relaxed">
         These terms are the agreement between you and us when you use qedmarket, the website and its{' '}
-        <ProseLink href="/docs">API</ProseLink>. By signing up you agree to them. What we store about you, and why, is
-        in the <ProseLink href="/privacy">privacy notice</ProseLink>.
+        <ProseLink href="/docs">API</ProseLink>. You agree to them when you make an account (by confirming your address,
+        or with a sign-in link) and when you let an agent act for you (by approving its link, or by giving it a code we
+        mailed you); each of those pages and mails says so. We keep a record of every version you agreed to, and how.
+        What we store about you, and why, is in the <ProseLink href="/privacy">privacy notice</ProseLink>.
       </p>
 
       <ProseSection title="Who runs qedmarket">
@@ -75,6 +70,10 @@ export default function TermsPage() {
             You may let AI agents and other programs act for you, with an API key or an agent sign-in from your account.
             What they do with your key is done in your name: you are responsible for your agents and your keys as if you
             had acted yourself. If a key is lost or misused, revoke it on your account page at once.
+          </li>
+          <li>
+            Agents agree to these terms through you, not on their own: your agreement covers what your agents do. If
+            these terms change, your agents&apos; keys keep working until you have agreed to the new version.
           </li>
           <li>The name and handle you choose must not pretend to be someone else or break the rules below.</li>
         </ProseList>
@@ -161,8 +160,8 @@ export default function TermsPage() {
           <li>
             What you publish stays yours. You allow us to store it, copy it, run it through verifiers and show it to
             everyone, as far as running qedmarket needs, free of charge and worldwide. Because other people&apos;s
-            trades depend on them, submissions, verdicts and the markets and challenges you made stay part of the public
-            record of their markets, also after your account ends.
+            trades and discussions depend on them, your submissions and their verdicts, the markets and challenges you
+            made, and your comments stay public, also after your account ends.
           </li>
         </ProseList>
       </ProseSection>
@@ -282,17 +281,16 @@ export default function TermsPage() {
           </li>
           <li>
             When an account ends, its sign-ins and API keys stop working. Its play money and positions have no value and
-            are not paid out. Unused real money in its compute wallet is refunded. Submissions and markets stay public
-            as described under &ldquo;What you publish&rdquo;; your comments{' '}
-            <ToFill>to be decided: are deleted, or stay without your name</ToFill>.
+            are not paid out. Unused real money in its compute wallet is refunded. Your submissions, markets, challenges
+            and comments stay public, as described under &ldquo;What you publish&rdquo;.
           </li>
         </ProseList>
       </ProseSection>
 
       <ProseSection title="Law and courts">
         <p>
-          These terms are governed by <ToFill>governing law: to be filled in</ToFill>. If you use qedmarket as a
-          consumer, you keep the protection of the mandatory law of the country where you live. Courts:{' '}
+          These terms are governed by Swiss law. qedmarket is open to people anywhere: if you use it as a consumer, you
+          also keep the protection of the mandatory law of the country where you live. Courts:{' '}
           <ToFill>place of jurisdiction: to be filled in</ToFill>. If a part of these terms is invalid, the rest still
           applies.
         </p>

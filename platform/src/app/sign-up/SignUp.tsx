@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { SignUpEmail } from '@/components/SignUpEmail';
+import { TermsNotice } from '@/components/TermsNotice';
 import { Fine } from '@/components/ui';
 import { rememberPending } from '@/lib/pending-confirmation';
 import { authHref, VERIFY_EMAIL } from '@/lib/return-to';
@@ -21,17 +22,7 @@ export function SignUp({ next }: { next: string }) {
       }}
       footer={
         <>
-          <Fine className="text-muted">
-            By signing up you agree to the{' '}
-            <Link href="/terms" className="underline underline-offset-2">
-              Terms
-            </Link>{' '}
-            and the{' '}
-            <Link href="/privacy" className="underline underline-offset-2">
-              Privacy notice
-            </Link>
-            .
-          </Fine>
+          <TermsNotice lead="By signing up" />
           <Fine>
             Already have an account? <Link href={authHref('/sign-in', next)}>Sign in</Link>.
           </Fine>
