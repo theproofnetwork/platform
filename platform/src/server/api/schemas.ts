@@ -12,6 +12,7 @@ import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
+import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -165,6 +166,10 @@ export const Verifier = z
     official: z.boolean().meta({
       description: 'Checked and maintained by the platform (shown with a tick); otherwise third-party.',
     }),
+    versions: z.record(z.string(), z.string()).meta({
+      description:
+        'What it checks with at its pinned commit, by tool, e.g. `{"lean": "v4.34.0-rc2"}`, as its registrant declared it. Never changes. Empty when none was declared.',
+    }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Verifier' });
@@ -224,6 +229,9 @@ export const CreateVerifierRequest = z
     manifest: Manifest.meta({ description: 'How a node runs it.' }),
     official: z.boolean().optional().meta({
       description: 'Checked and maintained by the platform: shown with a tick. Default false; only admins may set it.',
+    }),
+    versions: VerifierVersions.optional().meta({
+      description: `What it checks with at the pinned commit, by tool, e.g. \`{"lean": "v4.34.0-rc2"}\`: at most ${MAX_VERSIONS}, names lower case \`a-z0-9-\`, versions only letters, digits and \`.-+_\` (at most 40). Shown on its card and page; it can't be changed later, so it must be what the commit uses.`,
     }),
   })
   .meta({ id: 'CreateVerifierRequest' });

@@ -32,6 +32,7 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
         image: 'i@sha256:' + '0'.repeat(64),
       },
       official: true,
+      versions: {},
     },
     dueAt: t(100),
     b: 100,

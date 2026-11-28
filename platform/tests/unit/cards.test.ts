@@ -46,6 +46,7 @@ function card(markets: CardMarket[]): CardJson {
       commit: 'abc',
       folder: 'verifiers/lean',
       official: false,
+      versions: {},
     },
     markets,
     focus: markets[0].id,
@@ -82,13 +83,40 @@ describe('I77-AC5: the market and challenge cards', () => {
   it('the volume is every market’s together; the verifier is named short, with the official one marked', () => {
     expect(totalVolumeMicro(card([market('a', 1, 0.5, 0.5), market('b', 2, 0.5, 0.5)]))).toBe(2_000_000n);
     expect(verifierShortName('Lean 4 + Mathlib (leanvfy)')).toBe('Lean 4');
-    const v = { slug: 'v', name: 'V', locator: { git: { repoUrl: 'https://x', commit: 'c' }, folder: 'f' } };
+    const v = {
+      slug: 'v',
+      name: 'V',
+      versions: {},
+      locator: { git: { repoUrl: 'https://x', commit: 'c' }, folder: 'f' },
+    };
     // Official is the platform's say-so (`verifiers.official`), not where the verifier comes from.
     expect(cardVerifier({ ...v, official: true }).official).toBe(true);
     expect(cardVerifier({ ...v, official: false }).official).toBe(false);
-    // The Lean version is the platform's word, so only for its own Lean verifier.
-    const lean = { ...v, locator: { ...v.locator, folder: 'verifiers/lean-v2' } };
-    expect(cardVerifier({ ...lean, official: true }).lean).toMatch(/^v4\./);
-    expect(cardVerifier({ ...lean, official: false }).lean).toBeNull();
+  });
+});
+
+describe('I79: the card shows the versions a verifier declared, for any verifier', () => {
+  const v = {
+    slug: 'v',
+    name: 'V',
+    official: false,
+    locator: { git: { repoUrl: 'https://x', commit: 'c' }, folder: 'verifiers/lean-v2' },
+  };
+
+  it('takes them from the verifier, official or not, and nothing from its folder', () => {
+    expect(cardVerifier({ ...v, versions: { lean: 'v4.34.0-rc2' } }).versions).toEqual({ lean: 'v4.34.0-rc2' });
+    expect(cardVerifier({ ...v, official: true, versions: { lean: 'v4.21.0' } }).versions).toEqual({
+      lean: 'v4.21.0',
+    });
+    // No more version made up from where the verifier lives.
+    expect(cardVerifier({ ...v, official: true, versions: {} }).versions).toEqual({});
+  });
+
+  it('drops anything that isn’t a plain version string', () => {
+    const shown = cardVerifier({
+      ...v,
+      versions: { lean: '<script>alert(1)</script>', coq: 'a b', ok: '8.19.1', 'Bad Key': '1' },
+    }).versions;
+    expect(shown).toEqual({ ok: '8.19.1' });
   });
 });
