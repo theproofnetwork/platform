@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chromePath, openPage, type Page } from './chrome';
 
 /**
- * A problem's "Recent trades" with no market picked (asked for in the review
+ * A problem's trades with no market picked (since #77, its Trades tab) (asked for in the review
  * of #37/#38/#47): every market's fills, newest first, each naming its market,
  * instead of no tape at all. Against the seeded database (`scripts/seed.ts`).
  */
@@ -41,22 +41,23 @@ describe.skipIf(!base || !chromePath)('a problem’s tape', () => {
       await page.send('Page.navigate', { url: `${base}/problems/${p.number}` });
       for (let i = 0; i < 100; i++) {
         const ready = await page
-          .evaluate<boolean>(`document.readyState === 'complete' && !!document.querySelector('table')`)
+          .evaluate<boolean>(
+            `document.readyState === 'complete' && !!document.querySelector('[role=tab]') && ([...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === 'trades')?.click(), !!document.querySelector('[role=tabpanel] table'))`,
+          )
           .catch(() => false);
         if (ready) break;
         await new Promise((r) => setTimeout(r, 100));
       }
       const s = await page.evaluate<{ heading: string; rows: string[]; fits: boolean; width: number }>(`(() => {
-        const h = [...document.querySelectorAll('h3')].find((e) => e.textContent.startsWith('Recent trades'));
-        const table = h?.parentElement.querySelector('table');
+        const table = document.querySelector('[role=tabpanel] table');
         return {
-          heading: h?.textContent ?? '',
+          heading: table?.querySelector('caption')?.textContent ?? '',
           rows: [...(table?.querySelectorAll('tbody tr') ?? [])].map((tr) => tr.innerText),
           fits: !!table && table.scrollWidth <= table.parentElement.clientWidth,
           width: document.documentElement.scrollWidth,
         };
       })()`);
-      expect(s.heading).toBe('Recent trades · all markets');
+      expect(s.heading).toContain('Every market’s trades');
       expect(s.rows.length).toBeGreaterThan(0);
       for (const row of s.rows) expect(p.labels.some((l) => row.includes(l))).toBe(true);
       expect(s.fits).toBe(true);

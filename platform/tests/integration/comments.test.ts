@@ -373,7 +373,9 @@ describe('the discussion’s Relevant order and search (issue #77)', () => {
     const liked = await post(alice.token, market.problemId, 'An older comment people liked');
     const quiet = await post(bob.token, market.problemId, 'A newer comment nobody answered');
     for (const t of [bob.token, carol.token])
-      expect((await api('PUT', `/comments/${liked.id}/reaction`, { token: t, body: { emoji: '👍' } })).status).toBe(200);
+      expect((await api('PUT', `/comments/${liked.id}/reaction`, { token: t, body: { emoji: '👍' } })).status).toBe(
+        200,
+      );
     await post(carol.token, market.problemId, 'A reply with the word zeta in it', liked.id);
 
     const base = `/problems/${market.problemId}/comments`;

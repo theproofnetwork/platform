@@ -580,6 +580,7 @@ function DataSection({
                   fills={tape.slice(0, shown)}
                   n={2}
                   absolute
+                  short
                   colorOf={(label) => {
                     const id = byLabel.get(label);
                     return id ? colorOf(id) : undefined;

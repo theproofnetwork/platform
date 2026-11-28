@@ -579,7 +579,12 @@ async function seedLongDiscussion(open: SeededMarket[], traders: Account[]) {
   let parent = (await say('Where does the usual heuristic for this one break down?')).id;
   for (const body of ['It assumes independence of the steps.', 'Which fails for small n.', 'Only up to a constant.'])
     parent = (await say(body, parent)).id;
-  for (let i = 0; i < 22; i++) await say(pick(COMMENTS));
+  // The fillers draw reactions, so under "Relevant" too (issue #77) the old thread above is past the first page.
+  for (let i = 0; i < 22; i++) {
+    const filler = await say(pick(COMMENTS));
+    for (const trader of traders.slice(0, 3))
+      await react({ commentId: filler.id, accountId: trader.id, emoji: REACTIONS[0] }, db);
+  }
   await say(`An older point, still the crux: [this reply](${pageUrl(commentPath(parent))}).`);
   return 4 + 22 + 1;
 }
