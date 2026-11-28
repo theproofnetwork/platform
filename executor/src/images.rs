@@ -250,13 +250,16 @@ impl Images<'_> {
         // Nor is a disk that filled meanwhile: the node had no room for it. Asked of the file
         // system, not of the log, which is on the same full disk and which the archive's names
         // can put any text in.
+        let failed = || anyhow::anyhow!("unpacking ended with {end:?}: {log}");
         if matches!(end, End::Exited { code: 1..=125 }) {
-            let left = crate::cache::free(&out)?;
-            if left < FULL_BELOW {
-                return Err(crate::cache::NoRoom(format!("unpacking ended with {end:?}, {left} bytes free")).into());
+            // Out of bytes or of inodes. If that can't be asked, tar's own failure is what is told.
+            let (bytes, inodes) = crate::cache::free_of(&out).map_err(|e| failed().context(e))?;
+            if bytes < FULL_BELOW || inodes < FULL_BELOW_INODES {
+                let why = format!("unpacking ended with {end:?}, {bytes} bytes and {inodes} inodes free");
+                return Err(failed().context(crate::cache::NoRoom(why)));
             }
         }
-        ensure!(end == (End::Exited { code: 0 }), "unpacking ended with {end:?}: {log}");
+        ensure!(end == (End::Exited { code: 0 }), failed());
         fs::set_permissions(out.join("root"), Permissions::from_mode(0o755))?;
         fs::rename(out.join("root"), root)?;
         Ok(fs::remove_dir(out)?)
@@ -463,10 +466,11 @@ const UNPACK: &[&str] = &[
     "-C",
 ];
 
-/// What tar says of an archive it can't read.
 /// Less free than this when tar fails, and the disk was full.
 const FULL_BELOW: u64 = 64 << 20;
+const FULL_BELOW_INODES: u64 = 1024;
 
+/// What tar says of an archive it can't read.
 const UNREADABLE: &[&str] = &[
     "This does not look like a tar archive",
     "Skipping to next header",

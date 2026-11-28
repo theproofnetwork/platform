@@ -212,6 +212,11 @@ fn remove(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn free(dir: &Path) -> Result<u64> {
+    Ok(free_of(dir)?.0)
+}
+
+/// Bytes and inodes free to us below `dir`.
+pub(crate) fn free_of(dir: &Path) -> Result<(u64, u64)> {
     let path = CString::new(dir.as_os_str().as_bytes())?;
     // SAFETY: a valid path, and a struct of the right type, which the call fills in.
     let stat = unsafe {
@@ -219,7 +224,7 @@ pub(crate) fn free(dir: &Path) -> Result<u64> {
         (libc::statvfs(path.as_ptr(), &mut stat) == 0).then_some(stat)
     };
     let stat = stat.context("statvfs")?;
-    Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+    Ok((stat.f_bavail as u64 * stat.f_frsize as u64, stat.f_favail as u64))
 }
 
 #[cfg(test)]
@@ -295,6 +300,9 @@ mod tests {
         assert!(no_room_if_full(full).is::<NoRoom>());
         let other = no_room_if_full(anyhow::Error::new(std::io::Error::other("gone")));
         assert!(!other.is::<NoRoom>());
+        // As the context of what failed, which stays in the message.
+        let unpacking = anyhow::anyhow!("tar: x").context(NoRoom("0 bytes free".into()));
+        assert!(unpacking.is::<NoRoom>() && format!("{unpacking:#}").contains("tar: x"));
     }
 
     #[test]
