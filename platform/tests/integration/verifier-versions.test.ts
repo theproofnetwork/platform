@@ -73,6 +73,9 @@ describe('I79: verifiers declare their versions at registration', () => {
       { lean: 'v4.34.0-rс2' }, // a Cyrillic с
       { lean: '' },
       { lean: 'v'.repeat(41) },
+      { lean: 'latest' },
+      { lean: 'Nightly' },
+      { lean: '--help' },
       { lean: 4 },
       { lean: { version: 'v4' } },
       { Lean: 'v4.34.0' },
@@ -129,5 +132,54 @@ describe('I79: verifiers declare their versions at registration', () => {
     expect(after).not.toContain('>Lean<');
     expect(after).toContain('>Mathlib<');
     expect((await api('GET', `/verifiers/${created.body.id}`)).body.versions).toEqual({ mathlib: 'v4.21.0' });
+  });
+
+  it('#95 review: a third party’s page says its versions are its own word', async () => {
+    const { token } = await admin();
+    const created = await api('POST', '/verifiers', {
+      token,
+      body: { ...lean, slug: 'community', versions: { lean: 'v4.21.0' } },
+    });
+    expect(created.body.official).toBe(false);
+    const html = renderToStaticMarkup(await VerifierPage({ params: Promise.resolve({ slug: 'community' }) }));
+    expect(html).toContain('>v4.21.0<');
+    expect(html).toContain('declared by its author');
+  });
+});
+
+describe('#95 review: the platform’s verifier slugs are an admin’s to give', () => {
+  it('refuses lean, lean-v2*, qed*, official and admin to anyone else, also when made from the name', async () => {
+    const before = process.env.VERIFIER_AUTHORS;
+    process.env.VERIFIER_AUTHORS = 'everyone';
+    try {
+      const author = await personWithToken('author');
+      let n = 0;
+      const body = (more: object) => ({
+        ...lean,
+        locator: { ...lean.locator, git: { ...lean.locator.git, commit: String(++n).repeat(40) } },
+        ...more,
+      });
+      for (const slug of ['lean', 'lean-v2', 'lean-v2-next', 'qed', 'qedmarket-lean', 'official', 'admin']) {
+        const res = await api('POST', '/verifiers', { token: author.token, body: body({ slug }) });
+        expect(res.status, slug).toBe(403);
+      }
+      // No slug given: the one made from the name "Lean" is `lean`, refused too.
+      const noSlug: Record<string, unknown> = body({ name: 'Lean' });
+      delete noSlug.slug;
+      expect((await api('POST', '/verifiers', { token: author.token, body: noSlug })).status).toBe(403);
+
+      const community = await api('POST', '/verifiers', {
+        token: author.token,
+        body: body({ slug: 'lean-community' }),
+      });
+      expect(community.status).toBe(201);
+    } finally {
+      if (before === undefined) delete process.env.VERIFIER_AUTHORS;
+      else process.env.VERIFIER_AUTHORS = before;
+    }
+    const { token } = await admin();
+    const ours = await api('POST', '/verifiers', { token, body: { ...lean, slug: 'lean' } });
+    expect(ours.status).toBe(201);
+    expect(ours.body.slug).toBe('lean');
   });
 });

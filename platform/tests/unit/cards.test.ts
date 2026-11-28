@@ -95,27 +95,28 @@ describe('I77-AC5: the market and challenge cards', () => {
   });
 });
 
-describe('I79: the card shows the versions a verifier declared, for any verifier', () => {
+describe('I79: the card shows the versions an official verifier declared', () => {
   const v = {
     slug: 'v',
     name: 'V',
-    official: false,
+    official: true,
     locator: { git: { repoUrl: 'https://x', commit: 'c' }, folder: 'verifiers/lean-v2' },
   };
 
-  it('takes them from the verifier, official or not, and nothing from its folder', () => {
+  it('takes them from what it declared, and nothing from its folder', () => {
     expect(cardVerifier({ ...v, versions: { lean: 'v4.34.0-rc2' } }).versions).toEqual({ lean: 'v4.34.0-rc2' });
-    expect(cardVerifier({ ...v, official: true, versions: { lean: 'v4.21.0' } }).versions).toEqual({
-      lean: 'v4.21.0',
-    });
     // No more version made up from where the verifier lives.
-    expect(cardVerifier({ ...v, official: true, versions: {} }).versions).toEqual({});
+    expect(cardVerifier({ ...v, versions: {} }).versions).toEqual({});
+  });
+
+  it('#95 review: a third party’s card shows no versions, so it can’t look like the official one', () => {
+    expect(cardVerifier({ ...v, official: false, versions: { lean: 'v4.34.0-rc2' } }).versions).toEqual({});
   });
 
   it('drops anything that isn’t a plain version string', () => {
     const shown = cardVerifier({
       ...v,
-      versions: { lean: '<script>alert(1)</script>', coq: 'a b', ok: '8.19.1', 'Bad Key': '1' },
+      versions: { lean: '<script>alert(1)</script>', coq: 'a b', ok: '8.19.1', 'Bad Key': '1', x: 'latest' },
     }).versions;
     expect(shown).toEqual({ ok: '8.19.1' });
   });
