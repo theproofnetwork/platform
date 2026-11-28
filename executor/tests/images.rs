@@ -394,3 +394,63 @@ fn re8_2_a_copy_is_not_blamed_when_the_node_s_disk_is_full() {
     let err = unpacked_on(&Broken(Some(End::Exited { code: 2 }), said));
     assert!(err.downcast_ref::<BadCopy>().is_none(), "{err:#}");
 }
+
+impl Setup {
+    /// What `rootfs` says of an image that unpacks `python`'s archive, here that it can't.
+    fn unpack_fails(&self, python: &str) -> anyhow::Error {
+        let tar = self.archive(python);
+        self.images(&format!("exec cat {}", tar.display()))
+            .rootfs(IMAGE, None, GO)
+            .unwrap_err()
+    }
+}
+
+/// A small tmpfs under the images folder, for real: needs root, else the test skips. Unmounted when dropped.
+struct Small(PathBuf);
+
+impl Small {
+    fn mount(s: &Setup, options: &str) -> Option<Small> {
+        let at = s.dir.path().join("i");
+        let root = fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0);
+        let args = ["-t", "tmpfs", "-o", options, "tmpfs"];
+        let small = (root && Command::new("mount").args(args).arg(&at).status().ok()?.success()).then(|| Small(at))?;
+        let tools = std::env::var_os("EXECUTOR_TEST_GIT_ROOTFS")?;
+        std::os::unix::fs::symlink(tools, small.0.join(digest_of(TOOLS).unwrap())).unwrap();
+        Some(small)
+    }
+}
+
+impl Drop for Small {
+    fn drop(&mut self) {
+        let _ = Command::new("umount").arg(&self.0).status();
+    }
+}
+
+/// RE8-2 on a real disk: the node's disk is what fails tar, so that is `NoRoom`, from bytes or from inodes.
+#[test]
+fn re8_2_tar_on_a_full_disk_is_no_room() {
+    for (disk, python) in [
+        // 2,500 files take 10 MB of pages, from a 2.5 MB archive.
+        ("size=4m", "[f('d/%d'%i) for i in range(2500)]"),
+        // Room for bytes, not for 600 files.
+        ("size=128m,nr_inodes=300", "[f('d/%d'%i,b'') for i in range(600)]"),
+    ] {
+        let s = setup!();
+        let Some(_small) = Small::mount(&s, disk) else {
+            return eprintln!("skipped: no root or tmpfs");
+        };
+        let err = s.unpack_fails(python);
+        assert!(
+            err.is::<executor::cache::NoRoom>() && err.downcast_ref::<BadCopy>().is_none(),
+            "{disk}: {err:#}"
+        );
+    }
+}
+
+/// With room, a failing unpack is the archive's fault, not the node's.
+#[test]
+fn re8_2_a_bad_archive_on_a_roomy_disk_is_not_no_room() {
+    let s = setup!();
+    let err = s.unpack_fails("f('x')\nf('x/y')");
+    assert!(!err.is::<executor::cache::NoRoom>(), "{err:#}");
+}
