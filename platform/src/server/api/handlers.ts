@@ -27,7 +27,7 @@ import { sendTransfer } from '../transfers';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
-import { tradePath } from '@/lib/paths';
+import { tradePath, userPath } from '@/lib/paths';
 import { runningVersion } from '../version';
 import * as views from '../views';
 import { ApiError } from './errors';
@@ -497,6 +497,19 @@ async function profileOr404(handle: string) {
   if (!profile) throw new ApiError(404, 'not_found', `no account @${handle}`);
   return profile;
 }
+
+/**
+ * Traders with a public profile whose handle or name starts with `q`, to pick
+ * whom to send money to (issue #70). Signed in only, so the account's rate limit
+ * bounds it; it shows no one a profile wouldn't (`views.searchProfiles`).
+ */
+export const searchAccounts = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.AccountSearchQuery);
+  const rows = await views.searchProfiles(q.q, q.limit);
+  const items = rows.map((r) => ({ ...r, url: pageUrl(userPath(r.handle)) }));
+  return respond(S.AccountSearch, { items }, { principal });
+});
 
 /** Someone's public profile, by handle. */
 export const getProfile = route(async (req, params) => {

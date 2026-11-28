@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { OUTCOME } from '@/components/outcome';
 import { positionChange, type OutcomeLabel, type PositionJson } from '@/components/market-types';
 import { PositionsTable } from '@/components/PositionsTable';
+import { SendMoney } from '@/components/SendMoney';
 import { Button, EmptyState, Fine, SectionHeading, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
 import { CURRENCY, day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
@@ -256,8 +257,13 @@ export default async function PortfolioPage({
         <SectionHeading className="mb-1">Transfers</SectionHeading>
         <p className="text-[15px] text-subtle">
           Money you sent to other traders and received from them, newest first. Only the two sides of a transfer see it.
-          To send some, open the trader’s profile.
+          Find a trader by handle or name to send them some (or use the form on their profile).
         </p>
+        <SendMoney
+          self={account.handle}
+          balanceMicro={account.balanceMicro.toString()}
+          className="mt-3 mb-4 max-w-sm"
+        />
         {sent.items.length === 0 ? (
           <EmptyState>No transfers yet.</EmptyState>
         ) : (

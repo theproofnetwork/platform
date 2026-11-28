@@ -925,24 +925,25 @@ export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
  * for every account would tell anyone whether a named person has signed up
  * (the review of #24).
  */
-export async function findProfile(handle: string, database: Executor = getDb()) {
+function hasProfile(): SQL {
   const did = (table: AnyTable, account: AnyColumn) =>
     sql`exists (select 1 from ${table} where ${account} = ${accounts.id})`;
+  return and(
+    eq(accounts.isHouse, false),
+    or(
+      did(comments, comments.accountId),
+      did(markets, markets.createdBy),
+      did(challenges, challenges.createdBy),
+      did(submissions, submissions.accountId),
+    ),
+  )!;
+}
+
+export async function findProfile(handle: string, database: Executor = getDb()) {
   const [a] = await database
     .select()
     .from(accounts)
-    .where(
-      and(
-        eq(accounts.handle, handle),
-        eq(accounts.isHouse, false),
-        or(
-          did(comments, comments.accountId),
-          did(markets, markets.createdBy),
-          did(challenges, challenges.createdBy),
-          did(submissions, submissions.accountId),
-        ),
-      ),
-    );
+    .where(and(eq(accounts.handle, handle), hasProfile()));
   if (!a) return null;
   const [counts] = await database
     .select({
@@ -963,6 +964,31 @@ export async function findProfile(handle: string, database: Executor = getDb()) 
 }
 
 export type ProfileView = NonNullable<Awaited<ReturnType<typeof findProfile>>>;
+
+/** `%` and `_` match themselves in a LIKE pattern built from what someone typed. */
+function likePrefix(text: string): string {
+  return `${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/**
+ * Traders whose handle, or a word of whose name, starts with `q`, for picking
+ * whom to send money to (issue #70). Only accounts with a public profile, by
+ * the same rule as `findProfile`, so a search tells no more than the profiles
+ * themselves do: never whether a named person has signed up. Handles that
+ * start with it first, then names; at most `limit`.
+ */
+export async function searchProfiles(q: string, limit: number, database: Executor = getDb()) {
+  const prefix = likePrefix(q.toLowerCase());
+  const handleMatch = sql`${accounts.handle} like ${prefix}`;
+  const nameMatch = sql`lower(${accounts.displayName}) like ${prefix} or lower(${accounts.displayName}) like ${`% ${prefix}`}`;
+  const rows = await database
+    .select({ handle: accounts.handle, displayName: accounts.displayName, isBot: accounts.isBot })
+    .from(accounts)
+    .where(and(or(handleMatch, nameMatch), hasProfile()))
+    .orderBy(sql`(${accounts.handle} = ${q.toLowerCase()}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))
+    .limit(limit);
+  return rows;
+}
 
 export function presentAccount(a: typeof accounts.$inferSelect) {
   return { id: a.id, handle: a.handle, displayName: a.displayName, isBot: a.isBot, balanceMicro: a.balanceMicro };

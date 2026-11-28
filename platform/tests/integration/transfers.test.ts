@@ -218,7 +218,7 @@ describe('POST /me/transfers (issue #70)', () => {
   });
 
   it('I70: allows one sender at most 20 transfers to one recipient in 24 hours (review of #97)', async () => {
-    const { alice, bob } = await pair();
+    const { alice } = await pair();
     const carol = await personWithToken('carol');
     await giveProfile(carol.account.id);
     const body = { to: 'bob', amountMicro: '10000' };
@@ -267,6 +267,58 @@ describe('POST /me/transfers (issue #70)', () => {
       }
     }
     expect(await db.select().from(transfers)).toHaveLength(2);
+  });
+});
+
+describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
+  const find = (token: string | undefined, query: string) => api('GET', `/accounts?${query}`, { token });
+  const handles = (r: { body: { items: { handle: string }[] } }) => r.body.items.map((i) => i.handle);
+
+  it('I70: finds traders with a profile by the start of their handle or of a word of their name', async () => {
+    const { alice } = await pair(); // bob has a profile
+    const ada = await createAccount({ handle: 'ada-l', displayName: 'Ada Lovelace' }, db);
+    await giveProfile(ada.id);
+    const boris = await createAccount({ handle: 'boris', displayName: 'Boris Bot', isBot: true }, db);
+    await giveProfile(boris.id);
+
+    const byHandle = await find(alice.token, 'q=bo');
+    expect(byHandle.status).toBe(200);
+    expect(handles(byHandle)).toEqual(['bob', 'boris']);
+    expect(byHandle.body.items[1]).toMatchObject({ displayName: 'Boris Bot', isBot: true });
+    expect(byHandle.body.items[0].url).toMatch(/\/u\/bob$/);
+    expect(handles(await find(alice.token, 'q=BOB'))).toEqual(['bob']);
+    // A word of the name, not the middle of one.
+    expect(handles(await find(alice.token, 'q=love'))).toEqual(['ada-l']);
+    expect(handles(await find(alice.token, 'q=velace'))).toEqual([]);
+    expect(byHandle.headers.get('x-ratelimit-limit')).toBeTruthy();
+  });
+
+  it('I70: never shows an account without a profile, a house account or a market maker', async () => {
+    const { alice } = await pair();
+    await personWithToken('bobby'); // signed up, nothing public
+    const market = await giveProfile(alice.account.id);
+    expect(handles(await find(alice.token, 'q=bob'))).toEqual(['bob']);
+    expect(handles(await find(alice.token, 'q=market'))).toEqual([]);
+    expect(handles(await find(alice.token, `q=${encodeURIComponent(`market:${market.slug}`)}`))).toEqual([]);
+    expect(handles(await find(alice.token, 'q=maker'))).toEqual([]);
+  });
+
+  it('I70: is bounded: a short query, at most 10 results, wildcards taken literally, signed in only', async () => {
+    const { alice } = await pair();
+    for (let i = 0; i < 12; i += 1) {
+      const a = await createAccount({ handle: `twin-${String(i).padStart(2, '0')}`, displayName: `Twin ${i}` }, db);
+      await giveProfile(a.id);
+    }
+    expect(handles(await find(alice.token, 'q=twin'))).toHaveLength(8);
+    expect(handles(await find(alice.token, 'q=twin&limit=10'))).toHaveLength(10);
+    for (const query of ['q=twin&limit=11', 'q=', 'q=%20%20', `q=${'x'.repeat(31)}`, 'limit=5']) {
+      const r = await find(alice.token, query);
+      expect([query, r.status, r.body.error.code]).toEqual([query, 400, 'validation_error']);
+    }
+    // `%` and `_` would match anything in a LIKE pattern; here they match themselves.
+    expect(handles(await find(alice.token, 'q=%25'))).toEqual([]);
+    expect(handles(await find(alice.token, 'q=t_in'))).toEqual([]);
+    expect((await find(undefined, 'q=twin')).status).toBe(401);
   });
 });
 
