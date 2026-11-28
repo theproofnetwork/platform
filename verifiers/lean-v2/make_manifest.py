@@ -8,6 +8,8 @@ MB = 1_000_000
 BUILD = {"cpus": 2, "memoryMb": 6000, "diskMb": 20000}
 CHECK = {"cpus": 1, "memoryMb": 4096, "diskMb": 4000}
 SMALL = {"cpus": 1, "memoryMb": 2048, "diskMb": 4000}
+# What a challenge may allow a proof to depend on; without its own choice, all of these (#45).
+AXIOMS = ["propext", "Quot.sound", "Classical.choice"]
 
 
 def group(resources, least=None):
@@ -61,6 +63,8 @@ print(json.dumps({
         "challenge": {"source": "required", "fields": {
             "module": {"type": "string", "label": "Module", "format": "lean_module"},
             "theorem": {"type": "string", "label": "Theorem", "format": "lean_name"},
+            "axioms": {"type": "choices", "label": "Allowed axioms", "optional": True, "options": AXIOMS,
+                       "description": "What a proof may depend on. Without a choice, all three. propext and Quot.sound are always needed; leave out Classical.choice for a constructive proof."},
         }},
         "submission": {"fields": {"module": {"type": "string", "label": "Module", "format": "lean_module"}}},
     },

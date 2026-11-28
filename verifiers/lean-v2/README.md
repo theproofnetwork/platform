@@ -42,6 +42,12 @@ does) and names another version, nothing is compiled: a challenge is refused (`c
 ends as `couldnt_finish` / `toolchain_mismatch`, never as a rejection. A submission made for another Lean that doesn't
 compile ends as `couldnt_finish` too, as a dependency that doesn't build does. Neither is a security check.
 
+## Allowed axioms
+
+A challenge may choose what a proof may depend on (its parameter `axioms`): some of `propext`, `Quot.sound` and
+`Classical.choice`, with the first two always included, since Lean's own library rests on them. Leaving out
+`Classical.choice` asks for a constructive proof. Without a choice, all three are allowed. Nothing beyond these can be
+allowed (no `sorryAx`, no `Lean.ofReduceBool`).
+
 ## Not yet
 
-- Axioms are `propext`, `Quot.sound`, `Classical.choice`, for every challenge.

@@ -70,9 +70,10 @@ class Verifier(unittest.TestCase):
         self.sources[(url, commit)] = bundle
         return {"name": name, "url": url, "commit": commit, **more}
 
-    def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal"):
+    def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal", axioms=None):
         challenge = challenge or self.lean("Chal", {"Chal.lean": CHALLENGE})
-        params = {"challenge": {"commit": challenge[0], "params": {"module": c_module, "theorem": theorem}}}
+        params = {"challenge": {"commit": challenge[0], "params": {"module": c_module, "theorem": theorem,
+                                                                   **({"axioms": axioms} if axioms is not None else {})}}}
         done = self.go("check_challenge", {"challenge": challenge[1]}, params)
         if done != ("passed", "ok"):
             return done
@@ -482,6 +483,20 @@ exit 1
         built = [name for name, log in self.run_.logs.items() if name.startswith("deps") and "Built Dep" in log]
         self.assertEqual(len(built), 1, built)
         self.assertEqual(len([r for r in self.run_.ran if r.startswith("deps")]), 2)
+
+    # -- the allowed axioms (#45, part 2) ------------------------------------------------------
+
+    def test_a_challenge_chooses_the_axioms_a_proof_may_use(self):
+        classical = "theorem target : 1 + 1 = 2 := by\n  have _ := Classical.em True\n  rfl\n"
+        self.expect(("passed", "ok"), self.sub(classical))
+        self.expect(("rejected", "disallowed_axiom"), self.sub(classical), axioms=["propext", "Quot.sound"])
+        # A proof on the axioms it allows passes.
+        self.expect(("passed", "ok"), self.sub(PROOF), axioms=["propext", "Quot.sound"])
+
+    def test_a_challenge_can_allow_no_other_axioms(self):
+        # Nor fewer than Lean's own library needs: no statement could be checked without them.
+        for axioms in (["sorryAx"], ["propext", "Lean.ofReduceBool"], "propext", [], ["propext", "Classical.choice"]):
+            self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), axioms=axioms)
 
 
 if __name__ == "__main__":

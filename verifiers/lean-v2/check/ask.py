@@ -29,6 +29,18 @@ def read(side, job):
     return px.packages(manifest)
 
 
+def allowed(chosen):
+    """The axioms a proof may use: the challenge's choice from AXIOMS, or all of them (#45)."""
+    if chosen is None:
+        return AXIOMS
+    if not isinstance(chosen, list) or any(a not in AXIOMS for a in chosen):
+        raise px.Bad("the allowed axioms can only be some of " + ", ".join(AXIOMS))
+    # Lean's own library rests on these two, so without them no statement could be checked.
+    if not {"propext", "Quot.sound"} <= set(chosen):
+        raise px.Bad("the allowed axioms must include propext and Quot.sound, which Lean's own library uses")
+    return [a for a in AXIOMS if a in chosen]
+
+
 def out(name, text):
     (px.OUT / name).write_text(text)
 
@@ -43,6 +55,7 @@ def main(side):
             raise px.Bad("the theorem's name isn't supported")
         if side == "submission" and (s == c or s.startswith(c + ".")):
             raise px.Bad(f"the submission's module may not be the challenge's, {c}, or below it")
+        axioms = allowed(job["challenge"]["params"].get("axioms"))
     except px.Bad as e:
         if side == "challenge":
             return px.verdict("decline", "challenge_invalid", f"The challenge breaks the package rules: {e}.")
@@ -52,7 +65,7 @@ def main(side):
     out("wanted", json.dumps([{"name": f"{i}-{url.rsplit('/', 1)[-1]}"[:200], "url": url, "commit": commit}
                               for i, (url, commit) in enumerate(seen)]))
     out("config", json.dumps({
-        "challenge_module": c, "solution_module": s, "theorem_names": [theorem], "permitted_axioms": AXIOMS,
+        "challenge_module": c, "solution_module": s, "theorem_names": [theorem], "permitted_axioms": axioms,
         "challenge_export": "/in/job.challenge_export", "solution_export": "/in/build.export"}))
     out("targets", subprocess.run(["/opt/px/comparator", "--print-export-targets", str(px.OUT / "config")],
                                   check=True, stdout=subprocess.PIPE, text=True).stdout)
