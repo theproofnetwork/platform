@@ -54,6 +54,8 @@ export const API_ERROR_CODES = [
   'password_already_set',
   'invalid_code',
   'link_closed',
+  // the terms of use (lib/terms.ts)
+  'terms_outdated',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

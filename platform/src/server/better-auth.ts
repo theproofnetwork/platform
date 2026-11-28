@@ -17,6 +17,7 @@ import { consume, type RateLimitConfig } from './ratelimit';
 import { confirmationMail, existingAccountMail, magicLinkMail, passwordMail } from '@/lib/auth-mails';
 import { mailLinkUrl } from '@/lib/links';
 import { VERIFY_EMAIL } from '@/lib/return-to';
+import { TERMS_VERSION } from '@/lib/terms';
 import { sendMail } from './mail';
 
 /**
@@ -301,8 +302,13 @@ export function createAuth(database: Database) {
       beforeEmailVerification: async (user) => {
         if (!user.emailVerified) await revokeUnprovenAccess(user.id, database);
       },
+      // The sign-up form says that signing up is agreeing to the terms of use
+      // and the privacy notice (`/sign-up`), so the account is made with the
+      // version in force. Nothing changes for an account that already exists.
       afterEmailVerification: async (user) => {
-        await ensureAccountForUser({ id: user.id, name: user.name, email: user.email }, database);
+        await ensureAccountForUser({ id: user.id, name: user.name, email: user.email }, database, {
+          termsVersion: TERMS_VERSION,
+        });
       },
     },
 

@@ -868,6 +868,32 @@ export const MentionsQuery = PageQuery.extend({
 // me
 // ---------------------------------------------------------------------------
 
+export const TermsAcceptance = z
+  .object({
+    currentVersion: z.string().meta({ description: 'The version of the terms of use in force (`/terms`).' }),
+    acceptedVersion: z.string().nullable().meta({
+      description:
+        'The version you last agreed to: at sign-up, or with `POST /me/terms`. `null` if you never agreed to any (an account made by a sign-in link or an agent’s code).',
+    }),
+    acceptedAt: TimestampOrNull.meta({ description: 'When you agreed to `acceptedVersion`.' }),
+    current: z.boolean().meta({
+      description:
+        'Whether `acceptedVersion` is `currentVersion`. If not, the website asks the person to agree. API keys keep working either way.',
+    }),
+  })
+  .meta({ id: 'TermsAcceptance' });
+
+export const AcceptTermsRequest = z
+  .object({
+    version: z.string().min(1).max(64).meta({
+      description:
+        'The version of the terms you read and agree to: `currentVersion` from `GET /me`, also shown at the top of `/terms`.',
+      example: '2026-11-28-draft',
+    }),
+  })
+  .strict()
+  .meta({ id: 'AcceptTermsRequest' });
+
 export const Me = z
   .object({
     id: Id,
@@ -883,6 +909,7 @@ export const Me = z
       .boolean()
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
+    terms: TermsAcceptance,
   })
   .meta({ id: 'Me' });
 

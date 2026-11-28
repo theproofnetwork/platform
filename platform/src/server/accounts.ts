@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { user as authUser } from '@/db/auth-schema';
@@ -30,6 +30,8 @@ export interface CreateAccountInput {
   institution?: string | null;
   /** Defaults to `startingBalanceMicro()`. */
   grantMicro?: bigint;
+  /** The version of the terms of use its person agreed to by signing up (`lib/terms.ts`), recorded with the time. */
+  termsVersion?: string | null;
 }
 
 export async function createAccount(input: CreateAccountInput, database: Db = getDb()): Promise<Account> {
@@ -42,6 +44,7 @@ export async function createAccount(input: CreateAccountInput, database: Db = ge
         userId: input.userId ?? null,
         isBot: input.isBot ?? false,
         institution: input.institution ?? null,
+        ...(input.termsVersion ? { termsVersion: input.termsVersion, termsAcceptedAt: new Date() } : {}),
       })
       .returning();
     const grant = input.grantMicro ?? startingBalanceMicro();
@@ -85,10 +88,16 @@ function randomSuffix(): string {
  * A user with no name yet (made by email sign-up or a sign-in link) gets a
  * `trader-xxxx` handle, and a real one from the first name it sets
  * (`setDisplayName`).
+ *
+ * `termsVersion`: the terms of use the person agreed to on the way here,
+ * stored if this makes the account. Only email sign-up passes it, since only
+ * its form says that signing up is agreeing (`/sign-up`). An account made any
+ * other way has none, and its person is asked on the site (`TermsBanner`).
  */
 export async function ensureAccountForUser(
   user: { id: string; name: string; email: string },
   database: Db = getDb(),
+  { termsVersion }: { termsVersion?: string } = {},
 ): Promise<Account> {
   const [existing] = await database.select().from(accounts).where(eq(accounts.userId, user.id));
   if (existing) return existing;
@@ -99,7 +108,7 @@ export async function ensureAccountForUser(
     const handle = attempt === 0 && base !== 'trader' ? base : `${base.slice(0, 25)}-${randomSuffix()}`;
     try {
       return await createAccount(
-        { handle, displayName: cleanDisplayName(user.name) || handle, userId: user.id, institution },
+        { handle, displayName: cleanDisplayName(user.name) || handle, userId: user.id, institution, termsVersion },
         database,
       );
     } catch (err) {
@@ -149,4 +158,23 @@ export async function setDisplayName(account: Account, displayName: string, data
     }
   }
   throw new Error(`could not find a free handle for account ${account.id}`);
+}
+
+/**
+ * Record that `account`'s person agreed to `version` of the terms of use
+ * (`POST /me/terms`). Agreeing again to the version already recorded keeps
+ * the first time. Returns the account as stored.
+ */
+export async function acceptTerms(account: Account, version: string, database: Db = getDb()): Promise<Account> {
+  const [updated] = await database
+    .update(accounts)
+    .set({ termsVersion: version, termsAcceptedAt: new Date() })
+    .where(and(eq(accounts.id, account.id), sql`${accounts.termsVersion} is distinct from ${version}`))
+    .returning();
+  if (updated) {
+    events.log('terms.accepted', { accountId: account.id });
+    return updated;
+  }
+  const [current] = await database.select().from(accounts).where(eq(accounts.id, account.id));
+  return current;
 }
