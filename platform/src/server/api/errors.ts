@@ -54,6 +54,8 @@ export const API_ERROR_CODES = [
   'password_already_set',
   'invalid_code',
   'link_closed',
+  // transfers (issue #70)
+  'invalid_recipient',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

@@ -30,6 +30,7 @@ import {
   positions,
   problems,
   submissions,
+  transfers,
   verificationEvidence,
   verifiers,
   type Challenge,
@@ -37,6 +38,7 @@ import {
   type Outcome,
   type Problem,
   type Submission,
+  type Transfer,
   type Verifier,
 } from '@/db/schema';
 import { sourceUrl, type Verdict } from '@/lib/locators';
@@ -57,7 +59,7 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
-import type { Db } from './ledger';
+import type { Db, Executor } from './ledger';
 import { recentParticipantsJoin } from './participants';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
@@ -923,7 +925,7 @@ export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
  * for every account would tell anyone whether a named person has signed up
  * (the review of #24).
  */
-export async function findProfile(handle: string, database: Db = getDb()) {
+export async function findProfile(handle: string, database: Executor = getDb()) {
   const did = (table: AnyTable, account: AnyColumn) =>
     sql`exists (select 1 from ${table} where ${account} = ${accounts.id})`;
   const [a] = await database
@@ -1269,6 +1271,58 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       priceAfter: order.priceAfter,
       createdAt: order.createdAt,
     }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// transfers (issue #70)
+// ---------------------------------------------------------------------------
+
+/**
+ * A transfer as one of its two sides sees it: whether they sent or received
+ * it, and the other side. The amount is always positive; `direction` says
+ * which way it went.
+ */
+export function presentTransfer(
+  t: Transfer,
+  viewerId: string,
+  counterparty: { handle: string; displayName: string; isBot: boolean },
+) {
+  return {
+    id: t.id,
+    direction: t.fromAccountId === viewerId ? ('sent' as const) : ('received' as const),
+    counterparty: { handle: counterparty.handle, displayName: counterparty.displayName, isBot: counterparty.isBot },
+    amountMicro: t.amountMicro,
+    note: t.note,
+    createdAt: t.createdAt,
+  };
+}
+
+export type TransferView = ReturnType<typeof presentTransfer>;
+
+/** The transfers an account sent and received, newest first: only its own, never anyone else's. */
+export async function accountTransfers(
+  accountId: string,
+  q: { cursor?: string; limit: number },
+  database: Db = getDb(),
+): Promise<Page<TransferView>> {
+  const other = sql`case when ${transfers.fromAccountId} = ${accountId} then ${transfers.toAccountId} else ${transfers.fromAccountId} end`;
+  const rows = await database
+    .select({ transfer: transfers, handle: accounts.handle, displayName: accounts.displayName, isBot: accounts.isBot })
+    .from(transfers)
+    .innerJoin(accounts, eq(accounts.id, other))
+    .where(
+      and(
+        or(eq(transfers.fromAccountId, accountId), eq(transfers.toAccountId, accountId)),
+        before(transfers, q.cursor),
+      ),
+    )
+    .orderBy(desc(transfers.createdAt), desc(transfers.id))
+    .limit(q.limit + 1);
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.transfer.createdAt, id: r.transfer.id })),
+    q.limit,
+    (r) => presentTransfer(r.transfer, accountId, r),
   );
 }
 

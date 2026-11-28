@@ -49,6 +49,7 @@ const ROUTES = [
   'me/mentions',
   'me/positions',
   'me/orders',
+  'me/transfers',
   'me/submissions',
   'me/pending-markets',
   'me/tokens',

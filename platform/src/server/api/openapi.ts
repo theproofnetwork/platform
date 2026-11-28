@@ -650,6 +650,40 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/me/transfers',
+      tags: ['me'],
+      summary: 'Your transfers',
+      description:
+        'The play money you sent to other traders and received from them. Only yours: transfers are private.',
+      scope: 'read',
+      request: { query: S.PageQuery },
+      ok: { status: 200, schema: S.TransferList, description: 'Newest first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/transfers',
+      tags: ['me'],
+      summary: 'Send money to another trader',
+      description:
+        'Moves `amountMicro` of your balance to the trader `to`, at once and for good: only they can send it back. ' +
+        'The recipient needs a public profile (`GET /accounts/{handle}`); house accounts and market makers are not traders. ' +
+        'Send it with a new `idempotencyKey` and retry with the same one: it then goes through at most once. Only the two of you see it.',
+      scope: 'trade',
+      request: body(S.TransferRequest),
+      ok: { status: 201, schema: S.SentTransfer, description: 'Sent. A replayed idempotent retry answers 200.' },
+      errors: {
+        400: 'validation_error (an amount of 0 or less, a note too long), or invalid_recipient: yourself.',
+        404: 'not_found: no trader with that handle.',
+        409: 'insufficient_balance',
+        422: 'idempotency_conflict: the key was used for another transfer.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/me/pending-markets',
       tags: ['me'],
       summary: 'Your pending markets',

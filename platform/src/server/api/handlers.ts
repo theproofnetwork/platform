@@ -23,6 +23,7 @@ import * as events from '../events';
 import { mailMentions } from '../mentions';
 import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
 import { createSubmission } from '../submissions';
+import { sendTransfer } from '../transfers';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
@@ -88,6 +89,21 @@ function outcomeId(market: views.MarketView, label: 'yes' | 'no'): string {
   const outcome = market.outcomes.find((o) => o.label === label);
   if (!outcome) throw new ApiError(409, 'invalid_market', `market ${market.id} has no outcome ${label}`);
   return outcome.id;
+}
+
+/**
+ * A write's idempotency key, from its body or its `Idempotency-Key` header. A header that is there but
+ * empty, or that names another key than the body, is a client's mistake: guessing which key was meant
+ * could trade, or send money, twice (issue #48).
+ */
+function idempotencyKeyOf(req: Request, fromBody: string | undefined): string | null {
+  const raw = req.headers.get('idempotency-key');
+  const header = S.IdempotencyKey.optional().safeParse(raw ?? undefined);
+  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key header is empty or invalid');
+  if (fromBody !== undefined && header.data !== undefined && fromBody !== header.data) {
+    throw new ApiError(400, 'validation_error', 'idempotencyKey and the Idempotency-Key header differ');
+  }
+  return fromBody ?? header.data ?? null;
 }
 
 // -- meta ---------------------------------------------------------------------
@@ -256,15 +272,7 @@ export const postOrder = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.OrderRequest);
-  // A header that is there but empty, or that names another key than the body, is a client's mistake:
-  // guessing which key was meant could trade twice (issue #48).
-  const raw = req.headers.get('idempotency-key');
-  const header = S.IdempotencyKey.optional().safeParse(raw ?? undefined);
-  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key header is empty or invalid');
-  if (body.idempotencyKey !== undefined && header.data !== undefined && body.idempotencyKey !== header.data) {
-    throw new ApiError(400, 'validation_error', 'idempotencyKey and the Idempotency-Key header differ');
-  }
-  const idempotencyKey = body.idempotencyKey ?? header.data ?? null;
+  const idempotencyKey = idempotencyKeyOf(req, body.idempotencyKey);
   const fill = await engine.trade(
     principal.account.id,
     market.id,
@@ -560,6 +568,27 @@ export const getMyOrders = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const q = parseQuery(req, S.PageQuery);
   return respond(S.Orders, await views.accountOrders(principal.account.id, q), { principal });
+});
+
+/** Play money to another trader (issue #70). */
+export const postTransfer = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.TransferRequest);
+  const sent = await sendTransfer({
+    fromAccountId: principal.account.id,
+    to: body.to,
+    amountMicro: body.amountMicro,
+    note: body.note ?? null,
+    idempotencyKey: idempotencyKeyOf(req, body.idempotencyKey),
+  });
+  return respond(S.SentTransfer, sent, { status: sent.replayed ? 200 : 201, principal });
+});
+
+/** The transfers you sent and received, newest first. */
+export const getMyTransfers = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.TransferList, await views.accountTransfers(principal.account.id, q), { principal });
 });
 
 export const getMySubmissions = route(async (req) => {

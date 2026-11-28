@@ -20,6 +20,7 @@ export type EventKind =
   | 'market.pending'
   | 'market.resolved'
   | 'order.placed'
+  | 'transfer.sent'
   | 'account.created'
   | 'challenge.created'
   | 'problem.created'
