@@ -29,16 +29,14 @@ def read(side, job):
     return px.packages(manifest)
 
 
-def allowed(chosen):
-    """The axioms a proof may use: the challenge's choice from AXIOMS, or all of them (#45)."""
-    if chosen is None:
+def allowed(constructive):
+    """The axioms a proof may use: all of AXIOMS, or without Classical.choice for a constructive
+    challenge (#45). propext and Quot.sound always: Lean's own library rests on them."""
+    if constructive is None or constructive is False:
         return AXIOMS
-    if not isinstance(chosen, list) or any(a not in AXIOMS for a in chosen):
-        raise px.Bad("the allowed axioms can only be some of " + ", ".join(AXIOMS))
-    # Lean's own library rests on these two, so without them no statement could be checked.
-    if not {"propext", "Quot.sound"} <= set(chosen):
-        raise px.Bad("the allowed axioms must include propext and Quot.sound, which Lean's own library uses")
-    return [a for a in AXIOMS if a in chosen]
+    if constructive is True:
+        return [a for a in AXIOMS if a != "Classical.choice"]
+    raise px.Bad("the parameter constructive is true or false")
 
 
 def out(name, text):
@@ -55,12 +53,20 @@ def main(side):
             raise px.Bad("the theorem's name isn't supported")
         if side == "submission" and (s == c or s.startswith(c + ".")):
             raise px.Bad(f"the submission's module may not be the challenge's, {c}, or below it")
-        axioms = allowed(job["challenge"]["params"].get("axioms"))
+        constructive = job["challenge"]["params"].get("constructive")
+        if side == "challenge":
+            axioms = allowed(constructive)
     except px.Bad as e:
         if side == "challenge":
             return px.verdict("decline", "challenge_invalid", f"The challenge breaks the package rules: {e}.")
         return px.verdict("reject", "invalid_package", f"The submission breaks the package rules: {e}.")
 
+    if side == "submission":
+        try:
+            axioms = allowed(constructive)
+        except px.Bad as e:
+            # The challenge was checked with it, so this is ours, never the submitter's.
+            px.fault(f"the challenge's parameters can't be read: {e}")
     seen = dict.fromkeys((p["url"], p["commit"]) for p in packages)
     out("wanted", json.dumps([{"name": f"{i}-{url.rsplit('/', 1)[-1]}"[:200], "url": url, "commit": commit}
                               for i, (url, commit) in enumerate(seen)]))
