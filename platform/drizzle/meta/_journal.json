@@ -134,6 +134,13 @@
       "when": 1795888131052,
       "tag": "0018_verifier_official_reset",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795900480853,
+      "tag": "0019_verifier_versions",
+      "breakpoints": true
     }
   ]
 }

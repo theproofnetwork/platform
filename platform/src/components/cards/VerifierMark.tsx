@@ -4,6 +4,7 @@ import { BadgeCheck, CircleCheck } from 'lucide-react';
 import Link from 'next/link';
 import { verifierShortName, type CardVerifier } from '@/lib/cards';
 import { verifierPath } from '@/lib/paths';
+import { toolLabel } from '@/lib/verifier-versions';
 import { HoverPopover } from '@/components/ui';
 
 /** What the tick means: hovering it says so (issue #77). */
@@ -12,8 +13,8 @@ export const OFFICIAL_TITLE =
 
 /**
  * A market's verifier, short ("Lean 4"), with a tick when it is the official
- * one; hovering (or tapping) shows the verifier card: its full name, the
- * commit and folder it is pinned to, who publishes it, and a link to its page
+ * one; hovering (or tapping) shows the verifier card: its full name, what it
+ * checks with (its versions, issue #79), the commit and folder it is pinned to, who publishes it, and a link to its page
  * (issue #77).
  */
 export function VerifierMark({ verifier, className }: { verifier: CardVerifier; className?: string }) {
@@ -56,9 +57,11 @@ export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
           </span>
         )}
       </div>
-      {verifier.lean && (
-        <div className="mt-1 font-mono text-xs text-subtle" title="The Lean version it checks with">
-          Lean {verifier.lean}
+      {Object.keys(verifier.versions).length > 0 && (
+        <div className="mt-1 font-mono text-xs text-subtle" title="What it checks with, at the commit it is pinned to">
+          {Object.entries(verifier.versions)
+            .map(([tool, version]) => `${toolLabel(tool)} ${version}`)
+            .join(' · ')}
         </div>
       )}
       <div className="mt-1 font-mono text-xs text-muted">

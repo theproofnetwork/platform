@@ -4,7 +4,7 @@
  * assembles it in `server/cards.ts`.
  */
 import { forecast, type Forecast } from './forecast';
-import { isLeanVerifier, LEAN_VERIFIER_LEAN } from './lean-verifier';
+import { cleanVersions } from './verifier-versions';
 
 export interface CardMarket {
   id: string;
@@ -30,8 +30,8 @@ export interface CardVerifier {
   commit: string;
   folder: string;
   official: boolean;
-  /** The Lean version it checks with (the Lean verifier only, `lib/lean-verifier.ts`). */
-  lean?: string | null;
+  /** What it checks with at its commit, by tool, e.g. `{ lean: "v4.34.0-rc2" }` (issue #79). */
+  versions: Record<string, string>;
 }
 
 export interface CardJson {
@@ -103,6 +103,7 @@ export function cardVerifier(v: {
   slug: string;
   name: string;
   official: boolean;
+  versions: Record<string, string>;
   locator: { git: { repoUrl: string; commit: string }; folder: string };
 }): CardVerifier {
   return {
@@ -112,8 +113,8 @@ export function cardVerifier(v: {
     commit: v.locator.git.commit,
     folder: v.locator.folder,
     official: v.official,
-    // Only the platform's own Lean verifier: a third party's in the same folder says nothing (#78's review).
-    lean: v.official && isLeanVerifier(v) ? LEAN_VERIFIER_LEAN : null,
+    // What it declared at registration, for any verifier; plain version strings only.
+    versions: cleanVersions(v.versions),
   };
 }
 
