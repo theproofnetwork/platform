@@ -25,8 +25,9 @@ export function FollowButton({
 }) {
   const [following, setFollowing] = useState(initial);
   const [busy, setBusy] = useState(false);
-  // Our own follow moves the count at once; the next poll brings everyone else's.
-  const shown = count === undefined ? undefined : count + (following === initial ? 0 : following ? 1 : -1);
+  // Our own follow moves the count at once, until a poll brings a count that has it (#78's review).
+  const [own, setOwn] = useState<OwnFollow | null>(null);
+  const shown = count === undefined ? undefined : followCountShown(count, own);
 
   async function toggle() {
     setBusy(true);
@@ -34,6 +35,7 @@ export function FollowButton({
       const res = await fetch(`/api/v1/problems/${problemId}/follow`, { method: following ? 'DELETE' : 'PUT' });
       if (res.ok) {
         const now = ((await res.json()) as { following: boolean }).following;
+        if (count !== undefined && now !== following) setOwn((o) => ownFollow(count, o, now));
         setFollowing(now);
         track('follow_toggled', { following: now });
       }
@@ -111,6 +113,26 @@ function StarIcon({ filled }: { filled: boolean }) {
       className={`mr-1 inline-block size-3.5 -translate-y-px ${filled ? 'fill-current' : ''}`}
     />
   );
+}
+
+/** The viewer's own follows and unfollows since `base` was the count the page had: `delta` is what they add. */
+export interface OwnFollow {
+  base: number;
+  delta: number;
+}
+
+/**
+ * The follower count to show: the page's `count`, plus the viewer's own change while the page's count is still
+ * the one from before it. A poll's count that differs already has it, so it isn't added twice.
+ */
+export function followCountShown(count: number, own: OwnFollow | null): number {
+  return own && own.base === count ? Math.max(0, count + own.delta) : count;
+}
+
+/** `own` after the viewer follows (`following`) or stops, with the page's count at `count`. */
+export function ownFollow(count: number, own: OwnFollow | null, following: boolean): OwnFollow {
+  const delta = own && own.base === count ? own.delta : 0;
+  return { base: count, delta: delta + (following ? 1 : -1) };
 }
 
 /** 1234 → "1.2k". */
