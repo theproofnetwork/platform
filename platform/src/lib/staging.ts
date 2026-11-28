@@ -98,6 +98,45 @@ export function stageTotals(stages: Pick<Stage, 'amountMicro'>[]): { buysMicro: 
  * with no amount yet (Yes or No picked, nothing typed) isn't a trade, and one whose market closed while it
  * was staged can't become an order (#78's review: both used to count in the total, the second unseen).
  */
-export function placeable<S extends Pick<Stage, 'marketId' | 'amountMicro'>>(stages: S[], openIds: string[]): S[] {
-  return stages.filter((s) => s.amountMicro !== 0 && openIds.includes(s.marketId));
+export function placeable<S extends Pick<Stage, 'marketId' | 'amountMicro'>>(
+  stages: S[],
+  openIds: string[],
+  /**
+   * Markets whose last try got no answer (a "?" stage): kept even once their market closed, since Bet
+   * replays the same order by its key, which tells whether it filled (#98's review).
+   */
+  unresolvedIds: string[] = [],
+): S[] {
+  return stages.filter(
+    (s) => s.amountMicro !== 0 && (openIds.includes(s.marketId) || unresolvedIds.includes(s.marketId)),
+  );
+}
+
+/**
+ * Why Bet is disabled, when nothing can be placed (#98's review); null when something can. Signed-in
+ * viewers only: signed out, Bet is a sign-in link.
+ */
+export function betBlocked(
+  stages: Pick<Stage, 'marketId' | 'amountMicro'>[],
+  openIds: string[],
+  unresolvedIds: string[] = [],
+): string | null {
+  if (placeable(stages, openIds, unresolvedIds).length > 0) return null;
+  if (stages.some((s) => s.amountMicro !== 0)) return 'Its market has closed: nothing left to place.';
+  if (stages.length > 0) return 'Type an amount to bet.';
+  return 'Nothing staged yet: drag a market’s dot, or pick one and type an amount.';
+}
+
+/**
+ * The note under Bet on how each order is bounded, as `orderBound` bounds it: a buy costs at most its
+ * amount staged plus the tolerance, a sale pays at least its amount less it.
+ */
+export function boundNote(stages: Pick<Stage, 'amountMicro'>[]): string {
+  const cents = ORDER_TOLERANCE_MICRO / CENT_MICRO;
+  const tolerance = `${cents} ${cents === 1 ? 'cent' : 'cents'}`;
+  const buys = stages.some((s) => s.amountMicro > 0);
+  const sales = stages.some((s) => s.amountMicro < 0);
+  const buy = `no buy costs more than its amount staged plus ${tolerance}`;
+  const sale = `no sale pays less than its amount staged minus ${tolerance}`;
+  return `One order per market: ${buys && sales ? `${buy}, and ${sale}` : sales ? sale : buy}.`;
 }

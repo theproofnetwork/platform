@@ -14,6 +14,8 @@ import { CURRENCY, money, pct } from '@/lib/format';
 import {
   orderBound,
   orderShares,
+  betBlocked,
+  boundNote,
   parseAmount,
   placeable,
   stageForBelief,
@@ -102,13 +104,12 @@ export function TradingWidget({
     });
   };
 
-  if (open.length === 0) return null;
-
-  // What is listed, totalled and placed: stages with an amount, on a market still open.
-  const staged = placeable(
-    stages,
-    open.map((m) => m.id),
-  );
+  const openIds = open.map((m) => m.id);
+  // What is listed, totalled and placed: stages with an amount, on a market still open, and "?" stages
+  // even on a market that has closed since, until Bet resolves them (#98's review).
+  const staged = placeable(stages, openIds, [...unresolved]);
+  if (open.length === 0 && staged.length === 0) return null;
+  const blocked = signedIn && !busy ? betBlocked(stages, openIds, [...unresolved]) : null;
   const { buysMicro, salesMicro } = stageTotals(staged);
   const beliefs = open.map(belief);
   const held = (m: MarketJson, side: 'yes' | 'no') =>
@@ -122,7 +123,7 @@ export function TradingWidget({
     const resolved: string[] = [];
     const lost: string[] = [];
     for (const s of staged) {
-      const m = open.find((x) => x.id === s.marketId)!;
+      const m = markets.find((x) => x.id === s.marketId)!;
       const label = `${shortDate(m.dueAt)} ${s.side.toUpperCase()}`;
       // One order per stage, sized and keyed at its first try and kept until it fills or is refused:
       // a retry after a network error is the same order (same shares, same key), so it can't fill twice,
@@ -186,7 +187,13 @@ export function TradingWidget({
           }
           // A refused order is final: the next try is a new order. Only a rate limit keeps the key.
           if (!refused.keepKey) keys.current.delete(s.marketId);
-          out.push({ ok: false, text: `${label}: ${refused.result.text}` });
+          // A replay is answered before the market's state is checked, so a closed market here means the
+          // earlier try never filled.
+          const closed = refused.result.code === 'market_not_open' || refused.result.code === 'market_closed';
+          out.push({
+            ok: false,
+            text: `${label}: ${closed ? 'its market closed before this order filled; nothing was spent.' : refused.result.text}`,
+          });
         }
       } catch {
         lost.push(s.marketId);
@@ -222,22 +229,27 @@ export function TradingWidget({
     <section aria-label="Trading widget" className="border border-rule bg-card">
       <div className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div className="border-rule p-4 max-lg:border-b lg:border-r">
-          <BeliefPlot
-            markets={open}
-            beliefs={beliefs}
-            colorOf={colorOf}
-            pickedId={selected?.id ?? null}
-            focusId={focusId}
-            onHover={onHover}
-            range={range}
-            staged={new Set(stages.map((s) => s.marketId))}
-            onDrag={(m, q) => {
-              if (m.id !== pickedId) onPick(m.id);
-              if (busy || unresolved.has(m.id)) return;
-              setDraft(null);
-              setStage(m.id, stageForBelief(yesOf(m), q, m.b));
-            }}
-          />
+          {open.length === 0 ? (
+            // Only "?" stages are left, on markets that have closed since: Bet resolves them.
+            <p className="py-10 text-center font-sans text-sm text-muted">No market is open any more.</p>
+          ) : (
+            <BeliefPlot
+              markets={open}
+              beliefs={beliefs}
+              colorOf={colorOf}
+              pickedId={selected?.id ?? null}
+              focusId={focusId}
+              onHover={onHover}
+              range={range}
+              staged={new Set(stages.map((s) => s.marketId))}
+              onDrag={(m, q) => {
+                if (m.id !== pickedId) onPick(m.id);
+                if (busy || unresolved.has(m.id)) return;
+                setDraft(null);
+                setStage(m.id, stageForBelief(yesOf(m), q, m.b));
+              }}
+            />
+          )}
           {incoherent(beliefs) && (
             <p className="mt-2 font-sans text-xs text-subtle">
               Your belief falls with a later date somewhere: a proof can’t be less likely by a later date. Each market
@@ -320,7 +332,8 @@ export function TradingWidget({
           ) : (
             <ul className="mt-1">
               {staged.map((s) => {
-                const m = open.find((x) => x.id === s.marketId)!;
+                const m = markets.find((x) => x.id === s.marketId)!;
+                const closed = m.status !== 'open';
                 return (
                   <li
                     key={s.marketId}
@@ -351,6 +364,14 @@ export function TradingWidget({
                     <span className="flex items-center gap-1.5">
                       <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(m.id) }} />
                       {shortDate(m.dueAt)}
+                      {closed && (
+                        <span
+                          className="font-sans text-[11px] text-muted"
+                          title="Its market has closed. Press Bet to find out whether this order filled before it did."
+                        >
+                          market closed
+                        </span>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -390,6 +411,7 @@ export function TradingWidget({
                   size="md"
                   className="bg-accent px-6"
                   disabled={busy || staged.length === 0}
+                  aria-describedby={blocked ? 'bet-blocked' : undefined}
                   onClick={place}
                 >
                   {busy ? 'Placing…' : 'Bet'}
@@ -400,11 +422,12 @@ export function TradingWidget({
                 </Button>
               )}
             </div>
-            {staged.length > 1 && (
-              <p className="mt-1.5 text-right text-[11px] text-faint">
-                One order per market, none for more than its amount staged.
+            {blocked && (
+              <p id="bet-blocked" className="mt-1.5 text-right text-xs text-muted">
+                {blocked}
               </p>
             )}
+            {staged.length > 1 && <p className="mt-1.5 text-right text-[11px] text-faint">{boundNote(staged)}</p>}
             {notes.map((n, i) => (
               <Note key={i} ok={n.ok}>
                 {n.text}
