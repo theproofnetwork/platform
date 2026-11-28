@@ -27,6 +27,7 @@ export const API_ERROR_CODES = [
   'unauthorized',
   'forbidden',
   'session_required',
+  'account_banned',
   'rate_limited',
   'locator_conflict',
   'invalid_job',
