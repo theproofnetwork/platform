@@ -57,11 +57,14 @@ const SORT_LABELS: Record<MarketSort, string> = {
   participants: 'Most participants this week',
   ending: 'Ending soon',
   active: 'Recently active',
+  trending: 'Trending',
 };
 
 /** Markets per page in the main list, and in each section pinned above it. */
 const PAGE = 50;
 const SECTION_PAGE = 10;
+/** How many trending problems the home page shows in place of the full list (issue #76). */
+const TRENDING_SHOWN = 10;
 /** The most used tags shown above the list, and how many "more" opens; `GET /api/v1/tags` has them all. */
 const TAGS_SHOWN = 3;
 const TAGS_MORE = 50;
@@ -86,7 +89,11 @@ async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, curso
  * The home page, after acceptodds': a search, a status filter, the most used
  * tags, and, for a signed-in viewer who is not searching, the markets they
  * hold shares in and then the problems they follow, pinned above the rest.
- * A problem is listed in one section only: held beats followed beats all.
+ * Below them, until the viewer searches, filters, sorts or asks for all
+ * markets (`?list=all`), the top {@link TRENDING_SHOWN} trending problems
+ * (`sort=trending`, issue #76) stand in for the full list, with a link to it;
+ * when nothing trends, the full list shows as before.
+ * A problem is listed in one section only: held beats followed beats the rest.
  * Every section has one row per problem; "My positions" names each market held on it.
  */
 export default async function Home({
@@ -107,15 +114,22 @@ export default async function Home({
   // The menu offers the default as "" (no `sort`), so a new search goes back to best match.
   const words = rankTerms(parsed?.node ?? null).length > 0;
   const defaultSort: MarketSort = words ? 'relevance' : 'new';
-  const sorts = MARKET_SORTS.filter((s) => (s !== 'relevance' || words) && s !== defaultSort);
+  // Trending is a section of its own, not an order of the full list.
+  const sorts = MARKET_SORTS.filter((s) => (s !== 'relevance' || words) && s !== defaultSort && s !== 'trending');
   const sort = sorts.find((s) => s === one(sp.sort));
   // The tag searched for alone, to mark it in the tag list.
   const tagFilter = parsed?.node?.kind === 'tag' && parsed.node.op === '=' ? parsed.node.value : undefined;
   const account = (await viewerFromHeaders(await headers()))?.account;
   const me = account?.id;
   const pins = me !== undefined && !q;
+  // `?list=all` asks for the full list, which trending otherwise stands in for.
+  const listAll = one(sp.list) === 'all';
+  // Not searching, filtering or sorting: where trending stands in for the full list.
+  const browsingAll = !q && status === 'open' && sort === undefined;
+  const browsing = browsingAll && one(sp.cursor) === undefined && !listAll;
+  const except = { exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined };
 
-  const [held, followed, all, tags] = await Promise.all([
+  const [held, followed, all, trending, tags] = await Promise.all([
     // One row per problem, like the other lists; the row lists every market held on it.
     pins ? section({ status, heldBy: me, grouped: true }, one(sp.hcursor), SECTION_PAGE) : null,
     // Grouped, `exceptHeldBy` leaves out every problem with a market in "My positions".
@@ -125,17 +139,32 @@ export default async function Home({
       {
         status: statusFilter,
         q,
-        exceptHeldBy: pins ? me : undefined,
-        exceptFollowedBy: pins ? me : undefined,
+        ...except,
         grouped: true,
         sort,
       },
       one(sp.cursor),
       PAGE,
     ),
+    // The same list as `GET /api/v1/markets?sort=trending&status=open&grouped=true&limit=10`.
+    browsing
+      ? listMarkets({
+          status: 'open',
+          ...except,
+          grouped: true,
+          sort: 'trending',
+          summary: true,
+          limit: TRENDING_SHOWN,
+        })
+      : null,
     listTags({ limit: TAGS_MORE }),
   ]);
-  const cardList = await cardsFor([...(held?.items ?? []), ...(followed?.items ?? []), ...all.items]);
+  const showTrending = trending !== null && trending.items.length > 0;
+  const cardList = await cardsFor([
+    ...(held?.items ?? []),
+    ...(followed?.items ?? []),
+    ...(showTrending ? trending.items : all.items),
+  ]);
   const cards = new Map(cardList.map((c) => [c.focus, c]));
   const holdings =
     held && me
@@ -166,7 +195,8 @@ export default async function Home({
   // a section's "more" link keeps the others' pages.
   const href = (patch: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries({ status, q, sort, ...patch })) if (v) params.set(k, v);
+    for (const [k, v] of Object.entries({ status, q, sort, list: listAll ? 'all' : undefined, ...patch }))
+      if (v) params.set(k, v);
     if (params.get('status') === 'open') params.delete('status');
     if (params.get('sort') === defaultSort) params.delete('sort');
     const s = params.toString();
@@ -314,17 +344,40 @@ export default async function Home({
         </Collapsible>
       )}
 
-      {all.total > 0 && (
+      {showTrending && (
+        <section id="trending">
+          <div className="mt-7 mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+            <SectionHeading as="h2">Trending</SectionHeading>
+            <Button asChild variant="quiet" className="font-serif text-sm">
+              <Link href={`${href({ list: 'all' })}#all`}>All markets ({all.total.toLocaleString('en')}) →</Link>
+            </Button>
+          </div>
+          <MarketList items={trending.items} cards={cards} />
+        </section>
+      )}
+
+      {!showTrending && all.total > 0 && (
         <section id="all">
-          {pinnedCount > 0 ? (
-            <SectionHeading as="h2" className="mt-7 mb-2">
-              All markets <span className="font-normal">({all.total.toLocaleString('en')})</span>
-            </SectionHeading>
+          {pinnedCount > 0 || listAll ? (
+            <div className="mt-7 mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+              <SectionHeading as="h2">
+                All markets <span className="font-normal">({all.total.toLocaleString('en')})</span>
+              </SectionHeading>
+              {listAll && browsingAll && (
+                <Button asChild variant="quiet" className="font-serif text-sm">
+                  <Link href={href({ list: undefined })}>← Trending</Link>
+                </Button>
+              )}
+            </div>
           ) : (
             <div className="h-3.5" />
           )}
           <MarketList items={all.items} cards={cards} />
-          <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', pinnedCount > 0 ? '#all' : '')} />
+          <More
+            paged={all.paged}
+            next={all.nextCursor}
+            href={pageHref('cursor', pinnedCount > 0 || listAll ? '#all' : '')}
+          />
         </section>
       )}
     </main>
