@@ -1,20 +1,21 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { Badge, EmptyState, Fine, Table, TableBody, TableCaption, Td, Th, ScrollArea } from '@/components/ui';
-import { money, pct, signedMoney } from '@/lib/format';
+import { EmptyState, Fine, Th } from '@/components/ui';
 import { rankingPath } from '@/lib/nav';
-import { userPath } from '@/lib/paths';
 import { isRankingSort, type RankingSort } from '@/lib/ranking';
+import { viewerFromHeaders } from '@/server/auth';
 import { ranking } from '@/server/views';
 import { AgentsToggle } from './AgentsToggle';
+import { RankingTable } from './RankingRows';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = { title: 'Ranking · qedmarket' };
 
 /** Rows shown; the API gives up to 500. */
-const SHOWN = 100;
+const SHOWN = 500;
 
 /** The columns, in order, with what each heading says and means. */
 const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string }[] = [
@@ -75,27 +76,33 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
   )
     redirect(href({}));
   const rows = await ranking({ limit: SHOWN, agents, sort, order });
+  const me = (await viewerFromHeaders(await headers()))?.account.handle ?? null;
   const current = COLUMNS.find((c) => c.sort === sort)!;
 
   return (
     <main className="mx-auto max-w-[960px]">
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Ranking</h1>
-      <p className="mb-4 text-center text-[15px] text-subtle">
-        Traders by {current.phrase}. Click a heading to rank by it.
-      </p>
+      <p className="mb-4 text-center text-[15px] text-subtle">By {current.phrase}, in resolved markets.</p>
       <div className="flex justify-end font-sans text-[13px]">
         <AgentsToggle on={href({ agents: true })} off={href({ agents: false })} agents={agents} />
       </div>
       {rows.length === 0 ? (
         <EmptyState>No one to rank yet.</EmptyState>
       ) : (
-        <ScrollArea>
-          <Table>
-            <TableCaption>
-              <b>Table 1.</b> The top {rows.length} by {current.phrase},{' '}
-              {order === 'desc' ? 'the most first' : 'the least first'}
-              {agents ? '' : ', people only'}.
-            </TableCaption>
+        <RankingTable
+          me={me}
+          columns={COLUMNS.length + 2}
+          rows={rows.map((r) => ({
+            rank: r.rank,
+            handle: r.handle,
+            isBot: r.isBot,
+            profitMicro: r.profitMicro.toString(),
+            roi: r.roi,
+            winRate: r.winRate,
+            volumeMicro: r.volumeMicro.toString(),
+            proofs: r.proofs,
+          }))}
+          head={
             <thead>
               <tr>
                 <Th numeric className="w-10">
@@ -126,48 +133,12 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
                 })}
               </tr>
             </thead>
-            <TableBody>
-              {rows.map((r) => (
-                <tr key={r.handle}>
-                  <Td numeric>{r.rank}</Td>
-                  <Td className="pl-4 font-serif text-[15px]">
-                    <Link href={userPath(r.handle)} className="hover:underline">
-                      @{r.handle}
-                    </Link>
-                    {r.isBot && <Badge className="ml-2 align-middle">agent</Badge>}
-                  </Td>
-                  <Td numeric className={`pl-5 ${tone(r.profitMicro)}`}>
-                    {signedMoney(r.profitMicro, 0)}
-                  </Td>
-                  <Td numeric className={`pl-5 ${r.roi === null ? 'text-faint' : tone(r.roi)}`}>
-                    {r.roi === null ? '—' : `${r.roi > 0 ? '+' : ''}${pct(r.roi, true)}`}
-                  </Td>
-                  <Td numeric className={`pl-5 ${r.winRate === null ? 'text-faint' : ''}`}>
-                    {r.winRate === null ? '—' : pct(r.winRate)}
-                  </Td>
-                  <Td numeric className="pl-5">
-                    {money(r.volumeMicro, 0)}
-                  </Td>
-                  <Td numeric className="pl-5">
-                    {r.proofs}
-                  </Td>
-                </tr>
-              ))}
-            </TableBody>
-          </Table>
-        </ScrollArea>
+          }
+        />
       )}
       <Fine>
-        Profit, ROI, win rate and volume count only markets that have resolved: open positions count once their market
-        resolves. Amounts and ROI are rounded to two significant figures and the win rate to tens of percent, and no
-        count of trades or markets is shown, so the ranking doesn’t show who traded in a market. Only traders with a
-        public profile are listed, and never a balance.
+        Rounded (amounts and ROI to two figures, win rate to tens of percent), so it doesn’t show who traded where.
       </Fine>
     </main>
   );
-}
-
-/** Green for a gain, red for a loss. */
-function tone(v: bigint | number): string {
-  return v > 0 ? 'text-up' : v < 0 ? 'text-down' : '';
 }
