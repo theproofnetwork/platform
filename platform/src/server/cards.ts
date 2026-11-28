@@ -49,7 +49,11 @@ export async function cardsFor(rows: MarketView[], now = new Date()): Promise<Ca
  */
 export async function problemForecast(problemId: string, now = new Date()) {
   const list = (await marketsOfProblems([problemId])).get(problemId) ?? [];
-  const open = list.filter((m) => m.status === 'open');
+  const yesNow = (m: MarketView) => m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+  // In the fit's own order (due date, then price), so `fitted` lines up with each market.
+  const open = list
+    .filter((m) => m.status === 'open')
+    .toSorted((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || yesNow(a) - yesNow(b));
   const dayAgo = await pricesAt(
     open.map((m) => m.id),
     new Date(now.getTime() - CHANGE_WINDOW_MS),

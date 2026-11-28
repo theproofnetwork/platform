@@ -42,7 +42,7 @@ describe.skipIf(!base || !chromePath)('a problem’s tape', () => {
       for (let i = 0; i < 100; i++) {
         const ready = await page
           .evaluate<boolean>(
-            `document.readyState === 'complete' && !!document.querySelector('[role=tab]') && ([...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === 'trades')?.click(), !!document.querySelector('[role=tabpanel] table'))`,
+            `document.readyState === 'complete' && !!document.querySelector('[role=tab]') && ([...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === 'trades')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })), !!document.querySelector('[role=tabpanel] table'))`,
           )
           .catch(() => false);
         if (ready) break;

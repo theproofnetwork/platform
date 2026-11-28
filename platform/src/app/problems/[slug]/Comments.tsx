@@ -439,6 +439,8 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
   const [busy, setBusy] = useState(false);
   const [replying, setReplying] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  // Folded by its thread line, as on Reddit (issue #77): the replies under it hide.
+  const [folded, setFolded] = useState(false);
 
   const replies = tree.children(c.id);
   const remaining = Math.max(0, c.replyCount - replies.length);
@@ -477,8 +479,32 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
             : undefined
         }
       />
-      {(replies.length > 0 || replying || remaining > 0 || note) && (
-        <div className="mb-2 ml-1.5 border-l-2 border-rule-strong pl-5 max-sm:pl-3">
+      {folded && (
+        <Button
+          variant="quiet"
+          className="mb-2 ml-1.5 py-1 font-sans text-xs"
+          aria-expanded={false}
+          onClick={() => setFolded(false)}
+        >
+          [+] {c.replyCount === 1 ? '1 reply' : `${c.replyCount} replies`} hidden
+        </Button>
+      )}
+      {!folded && (replies.length > 0 || replying || remaining > 0 || note) && (
+        <div className="relative mb-2 ml-1.5 pl-5 max-sm:pl-3">
+          {/* The thread line: a click folds the replies under this comment. */}
+          <button
+            type="button"
+            aria-expanded={true}
+            aria-label={`Hide the replies to @${c.author.handle}`}
+            title="Hide these replies"
+            onClick={() => {
+              setFolded(true);
+              track('thread_folded');
+            }}
+            className="group absolute inset-y-0 -left-1.5 w-3.5 cursor-pointer focus-visible:outline-1 focus-visible:outline-ink"
+          >
+            <span className="absolute inset-y-0 left-1.5 w-0.5 bg-rule-strong group-hover:bg-ink" />
+          </button>
           {replies.map((r) => (
             <Thread key={r.id} c={r} tree={tree} />
           ))}

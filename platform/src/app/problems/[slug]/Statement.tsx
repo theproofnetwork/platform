@@ -42,7 +42,7 @@ export function Statement({ statement, action }: { statement: StatementJson; act
           <span className="font-mono">{statement.commit.slice(0, 7)}</span>
         </span>
         <a href={statement.url} target="_blank" rel="noopener noreferrer" className="text-ink hover:underline">
-          View more on GitHub →
+          → view full source
         </a>
       </figcaption>
     </figure>
