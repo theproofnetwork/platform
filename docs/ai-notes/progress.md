@@ -121,6 +121,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 - **"Deploy dev" past a dashboard edit (issue #105, 2026-11-28):** `ADMIN_EMAILS`, set in the dashboard, made the deploy abort; #102 declared it, and the workflow got `overwrite_dashboard` (off by default) for the difference the config can't express. How it works: [backend-redesign.md](backend-redesign.md), "Running it".
 
+- **Admins pause and void markets (issue #16, 2026-11-28):** `POST /api/v1/markets/{id}/pause`, `/resume` and `/void`, admins only, each with a public reason; OpenAPI entries; migration `0017_market_pause_void.sql`. A paused market takes no quotes or orders (`409 market_paused`), holds its submissions (stored, copied, run on resume) and doesn't settle; resume restores trading and settles it if its verdicts decide it. A void refunds each account its net from the maker and gives the rest to the creator (pro rata if the maker can't cover it all; spec-questions.md, "#16"), cancels held submissions without a run, and ends the market as `voided`. Every action is in `market_admin_events`. Banner and admin controls on the problem page; the seed pauses one market (with a held submission) and voids another. Tests: `platform/tests/integration/market-admin.test.ts` (19) and a unit test of the chart. How it works: architecture.md, "Pausing and voiding markets".
+
 ## In progress
 
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.

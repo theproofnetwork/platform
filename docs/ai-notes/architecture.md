@@ -512,3 +512,34 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
   `/create/<id>` polls `GET /pending-markets/{id}` every 5 s. The creator can cancel while it checks
   (`DELETE /pending-markets/{id}`); `GET /me/pending-markets` lists theirs.
 
+## Pausing and voiding markets (issue #16, 2026-11-28)
+
+An admin's remedies for a broken market, on any market (decided on #16; pen-test PF-04). Admins only
+(`requireAuth(req, 'admin')`): `POST /markets/{id}/pause`, `/resume` and `/void`, each with a public `reason`.
+
+- **State:** `markets.paused_at`/`paused_by`/`pause_reason` while paused; status `voided` (a new value of
+  `market_status`) with `voided_at`/`voided_by`/`void_reason` once voided (migration `0017_market_pause_void.sql`).
+  Every pause, resume and void is also a row of `market_admin_events` (admin, action, reason), because `events`
+  carries no payload; the same choice as #96's `account_ban_events`. `events` gets `market.paused`, `market.resumed`
+  and `market.voided`.
+- **Pause:** `requireTradable` refuses quotes and orders with `409 market_paused`; `engine.resolve` returns `false`
+  for a paused market, under its lock, and `settleDue` and a verdict's `resolvePassed` skip paused markets. Resuming
+  calls `settleMarket` for it, which decides it as the verdicts so far would have.
+- **Held submissions:** submissions are per (challenge, verifier) pair, not per market, so "held" is decided per
+  submission (`submissions.ts`, `fateOf`): its run waits while every open market it counts for (on its pair, due at
+  or after it was made) is paused; it runs if one of them isn't. A held submission is `queued` with `held_at` set and
+  no run in the compute queue at all; `releaseHeld` starts its run when that changes (on resume, and every minute
+  from `finishSnapshots` for those that waited for room). If every market it counts for was voided, it ends as
+  `couldnt_finish` with reason `market_voided`, without a run. A held submission takes one of its account's ten
+  places for open runs. Runs that started before a pause go on; their verdicts are stored and applied on resume.
+  A pause or resume and the start of a submission's run take the same advisory lock of the pair (`engine.lockPair`),
+  so neither can miss the other.
+- **Void:** from the market's maker only: each account gets back its net (the sum of its orders' costs, buys minus
+  sells) if positive, and the creator what the maker has left; positions are zeroed. The thread assumed the maker
+  always covers the refunds. It doesn't always: one trader's realised profit can come from another trader's loss, so
+  the net sellers' profits can exceed the collateral. Then the maker's balance is shared out pro rata to what each is
+  owed, rounded down, the creator gets the rounding dust, and nothing comes from the treasury
+  ([spec-questions.md](spec-questions.md), "#16"). Lock order: market, positions in account order, then the accounts
+  it pays and the maker in id order.
+- **UI:** a banner with the reason on the problem page for each paused or voided market, the trade box says so, and
+  admins get Pause/Resume and Void (with `ConfirmDialog`) under the trade box (`MarketAdmin.tsx`).
