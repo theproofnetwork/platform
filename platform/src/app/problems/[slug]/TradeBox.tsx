@@ -67,6 +67,10 @@ export function TradeBox({
       {!market ? (
         // Nothing picked: the form as it will be, disabled, on a market it does not trade.
         <StakeForm market={markets[0]} disabled {...rest} />
+      ) : market.pause ? (
+        <div className="text-muted">
+          <b className="text-ink">Paused by an admin</b>, no trading until it is resumed. Why: {market.pause.reason}
+        </div>
       ) : market.status === 'open' ? (
         // Keyed by market: a new pick starts with a fresh stake and quote.
         <StakeForm key={market.id} market={market} {...rest} />
@@ -83,6 +87,10 @@ function MarketOption({ market }: { market: MarketJson }) {
   const status =
     market.status === 'resolved' && market.resolvedOutcome ? (
       <span className={OUTCOME[market.resolvedOutcome].text}>{market.resolvedOutcome.toUpperCase()} ✓</span>
+    ) : market.status === 'voided' ? (
+      <span className="text-muted">voided</span>
+    ) : market.pause ? (
+      <span className="text-muted">paused</span>
     ) : market.status === 'closed' ? (
       <span className="text-muted">closed</span>
     ) : (
@@ -123,6 +131,15 @@ function useSubmissions(marketId: string): SubmissionJson[] | null {
 /** Where a market that no longer trades stands. */
 function Verdict({ market }: { market: MarketJson }) {
   const submissions = useSubmissions(market.id);
+  if (market.status === 'voided') {
+    return (
+      <div className="text-muted">
+        <b className="text-ink">Voided by an admin</b>
+        {market.voided && ` on ${day(market.voided.at)}`}: it ended without an outcome, and its traders were refunded.
+        {market.voided && ` Why: ${market.voided.reason}`}
+      </div>
+    );
+  }
   if (market.status === 'resolved') {
     const proof = market.solution && submissions?.find((s) => s.id === market.solution!.submissionId);
     return (

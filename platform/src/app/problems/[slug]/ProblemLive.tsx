@@ -23,6 +23,7 @@ import { day, pct } from '@/lib/format';
 import { createPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
+import { MarketAdmin } from './MarketAdmin';
 import { ProblemTags } from './ProblemTags';
 import { Links, type LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
@@ -53,6 +54,8 @@ export interface Initial {
     positions: PositionJson[];
     /** May change the problem's tags: its creator, or an admin. */
     canTag: boolean;
+    /** Sees the admin's controls: pause, resume and void a market (issue #16). The API checks again. */
+    isAdmin: boolean;
   };
 }
 
@@ -114,15 +117,15 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   // Bumped after the viewer trades, so the discussion re-reads their stake.
   const [version, setVersion] = useState(0);
   const filled = useCallback(() => setVersion((v) => v + 1), []);
-  // Markets whose final tape is loaded: resolved ones never trade again.
-  const final = useRef(new Set(initial.problem.markets.filter((m) => m.status === 'resolved').map((m) => m.id)));
+  // Markets whose final tape is loaded: resolved and voided ones never trade again.
+  const final = useRef(new Set(initial.problem.markets.filter((m) => ended(m)).map((m) => m.id)));
 
   const refresh = useCallback(async () => {
     try {
       const p = await json<ProblemJson>(`/api/v1/problems/${problemId}`);
       const live = p.markets.filter((m) => !final.current.has(m.id));
       const tapes = await Promise.all(live.map((m) => allFills(m.id)));
-      for (const m of live) if (m.status === 'resolved') final.current.add(m.id);
+      for (const m of live) if (ended(m)) final.current.add(m.id);
       setProblem(p);
       setFills((f) => ({ ...f, ...Object.fromEntries(live.map((m, i) => [m.id, tapes[i]])) }));
       if (initial.viewer.signedIn) {
@@ -145,7 +148,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const markets = problem.markets;
   const picked = pickedMarket(markets, selectedId);
   const market = picked ?? leadMarket(markets);
-  const live = markets.some((m) => m.status !== 'resolved');
+  const live = markets.some((m) => !ended(m));
   const traded = markets.some((m) => m.orderCount > 0);
   usePoll(refresh, live ? (traded ? 5_000 : 15_000) : 0);
 
@@ -256,6 +259,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           </Link>
         </Button>
       </div>
+      {markets.map((m) => (
+        <AdminNotice key={m.id} market={m} several={several} />
+      ))}
       {statement && <Statement statement={statement} action={submit} />}
 
       {/* The picked market's odds; with none picked the chart's line ends give every market's. */}
@@ -336,6 +342,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             </div>
           )}
           {!statement && <div className="mt-4 flex justify-center">{submit}</div>}
+          {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
         </div>
       </div>
 
@@ -374,8 +381,48 @@ function Odds({ market }: { market: MarketJson }) {
 
 function statusLine(m: MarketJson): string {
   if (m.status === 'resolved') return `resolved ${m.resolvedAt ? day(m.resolvedAt) : ''}`;
+  if (m.status === 'voided') return `voided ${m.voided ? day(m.voided.at) : ''}`;
+  if (m.pause) return `paused since ${day(m.pause.since)}`;
   if (m.status === 'open') return `open since ${day(m.createdAt)}`;
   return `closed ${day(m.dueAt)}, verifying`;
+}
+
+/** It trades no more and its tape is final. */
+function ended(m: MarketJson): boolean {
+  return m.status === 'resolved' || m.status === 'voided';
+}
+
+/**
+ * A banner for a market an admin paused or voided (issue #16), with the
+ * admin's reason, under the problem's head where everybody sees it.
+ */
+function AdminNotice({ market, several }: { market: MarketJson; several: boolean }) {
+  if (!market.pause && !market.voided) return null;
+  const which = several ? `The market ${market.label}` : 'This market';
+  return (
+    <div
+      role="status"
+      className="mx-auto mt-4 max-w-[640px] border border-rule-strong bg-card px-4 py-3 text-center font-sans text-sm"
+    >
+      {market.pause ? (
+        <>
+          <b>{which} is paused by an admin</b> since {day(market.pause.since)}: {market.pause.reason}
+          <div className="mt-1 text-muted">
+            No trading until it is resumed. Proofs can still be submitted: they are kept and verified once it is
+            resumed, and it is not decided until then. Its due date stays.
+          </div>
+        </>
+      ) : (
+        <>
+          <b>{which} was voided by an admin</b> on {day(market.voided!.at)}: {market.voided!.reason}
+          <div className="mt-1 text-muted">
+            It ended without an outcome. Each trader got back what they paid in net, and its creator the rest of the
+            collateral.
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 /**

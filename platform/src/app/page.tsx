@@ -616,8 +616,9 @@ function Due({ m, siblings }: { m: MarketView; siblings: number }) {
 }
 
 function statusText(m: MarketView): React.ReactNode {
-  if (m.status === 'open') return <DueIn at={m.dueAt.toISOString()} />;
-  if (m.status === 'closed') return `closed ${day(m.dueAt)}, verifying`;
+  if (m.status === 'open') return m.pause ? 'paused' : <DueIn at={m.dueAt.toISOString()} />;
+  if (m.status === 'closed') return m.pause ? `closed ${day(m.dueAt)}, paused` : `closed ${day(m.dueAt)}, verifying`;
+  if (m.status === 'voided') return m.voided ? `voided ${day(m.voided.at)}` : 'voided';
   return m.resolvedAt ? `resolved ${day(m.resolvedAt)}` : 'resolved';
 }
 
