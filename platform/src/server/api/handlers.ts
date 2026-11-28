@@ -21,6 +21,8 @@ import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
+import { sendMarketMails } from '../market-mails';
+import { accountOfUnsubscribeToken } from '../unsubscribe';
 import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
 import { createSubmission } from '../submissions';
 import { setFirstPassword, startOnboarding } from '../onboarding';
@@ -353,6 +355,8 @@ export const postSubmission = route(async (req, params) => {
     accountId: principal.account.id,
     locator: body.locator,
   });
+  // Its holders and followers hear of it (issue #94); not awaited, as a mail failure must not fail it.
+  if (created) background('market mail', () => sendMarketMails());
   const view = await views.findSubmission(submission.id);
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
 });
@@ -518,6 +522,7 @@ function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<strin
     ...views.presentAccount(account),
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
+    marketMailOptIn: account.marketMailOptIn,
     scopes: [...scopes],
   };
 }
@@ -528,7 +533,7 @@ export const getMe = route(async (req) => {
   return respond(S.Me, presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings: `mentionMailOptIn`, and the name shown for them. */
+/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, and the name shown for them. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
@@ -540,8 +545,33 @@ export const patchMe = route(async (req) => {
       .set({ mentionMailOptIn: body.mentionMailOptIn })
       .where(eq(accounts.id, principal.account.id));
   }
+  if (body.marketMailOptIn !== undefined) {
+    await db
+      .update(accounts)
+      .set({ marketMailOptIn: body.marketMailOptIn })
+      .where(eq(accounts.id, principal.account.id));
+  }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
   return respond(S.Me, presentMe(account, principal.scopes), { principal });
+});
+
+/**
+ * The unsubscribe link in a market mail (issue #94): turns that mail off for the token's account,
+ * without signing in. Anonymous; the token is the authority (`server/unsubscribe.ts`). A POST, so
+ * a mail scanner that opens links can't do it: the link opens `/unsubscribe`, whose button sends
+ * this, and a mail client's one-click unsubscribe (RFC 8058) posts here directly. The body is ignored.
+ */
+export const postUnsubscribe = route(async (req) => {
+  const { token } = parseQuery(req, S.UnsubscribeQuery);
+  const accountId = await accountOfUnsubscribeToken(token);
+  if (!accountId) throw new ApiError(400, 'invalid_code', 'this unsubscribe link is not valid');
+  const [row] = await getDb()
+    .update(accounts)
+    .set({ marketMailOptIn: false })
+    .where(eq(accounts.id, accountId))
+    .returning({ id: accounts.id });
+  if (!row) throw new ApiError(404, 'not_found', 'this account no longer exists');
+  return respond(S.Unsubscribed, { marketMailOptIn: false }, { principal: null });
 });
 
 /** The comments that `@`-mention the caller, newest first: what an agent checks for what it missed. */
