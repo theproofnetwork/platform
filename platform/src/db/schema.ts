@@ -287,7 +287,8 @@ export const problems = pgTable(
   ],
 );
 
-export const marketStatus = pgEnum('market_status', ['open', 'resolved']);
+/** `voided`: ended by an admin without an outcome, its traders refunded (issue #16, `engine.voidMarket`). */
+export const marketStatus = pgEnum('market_status', ['open', 'resolved', 'voided']);
 
 /**
  * A market: one question about a problem, of a kind (`lib/market-kinds.ts`).
@@ -341,6 +342,19 @@ export const markets = pgTable(
     createdBy: uuid('created_by')
       .notNull()
       .references(() => accounts.id),
+    /**
+     * Paused by an admin (issue #16, `engine.pauseMarket`): no quotes or orders, submissions are held
+     * (`submissions.held_at`) and it doesn't resolve until it is resumed. Set together with `pause_reason`,
+     * cleared together. The reason is public: the market shows it.
+     */
+    pausedAt: timestamp('paused_at', { withTimezone: true, mode: 'date' }),
+    /** The admin's account. */
+    pausedBy: uuid('paused_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    pauseReason: text('pause_reason'),
+    /** Voided by an admin (issue #16, `engine.voidMarket`), with status `voided`. The reason is public. */
+    voidedAt: timestamp('voided_at', { withTimezone: true, mode: 'date' }),
+    voidedBy: uuid('voided_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    voidReason: text('void_reason'),
     /** Caches of the fills, for sorting lists: written in the fill's own transaction. */
     volumeMicro: money('volume_micro')
       .notNull()
@@ -360,6 +374,8 @@ export const markets = pgTable(
     index('markets_created_idx').on(t.createdAt, t.id),
     // A user's page lists the markets they created.
     index('markets_created_by_idx').on(t.createdBy),
+    check('markets_pause_has_reason', sql`(${t.pausedAt} is null) = (${t.pauseReason} is null)`),
+    check('markets_void_has_reason', sql`(${t.voidedAt} is null) = (${t.voidReason} is null)`),
   ],
 );
 
@@ -505,7 +521,15 @@ export const positions = pgTable(
   (t) => [primaryKey({ columns: [t.accountId, t.outcomeId] }), index('positions_outcome_id_idx').on(t.outcomeId)],
 );
 
-export const ledgerReason = pgEnum('ledger_reason', ['grant', 'trade', 'collateral', 'settlement', 'adjustment']);
+/** `refund`: what a voided market gives back, to its traders and its creator (issue #16). */
+export const ledgerReason = pgEnum('ledger_reason', [
+  'grant',
+  'trade',
+  'collateral',
+  'settlement',
+  'adjustment',
+  'refund',
+]);
 
 /**
  * The ledger, the source of truth; `accounts.balance_micro` caches its sum per
@@ -585,9 +609,18 @@ export const submissions = pgTable(
     /** Why it stalled: `retries_exhausted`. */
     stalledReason: text('stalled_reason'),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }),
+    /**
+     * Held (issue #16): stored, its repository copied, but its run not started, because every open market it
+     * counts for is paused. Cleared when its run starts, or when it ends without one (`server/submissions.ts`,
+     * `releaseHeld`). Status `queued` meanwhile, so the markets it counts for wait for it.
+     */
+    heldAt: timestamp('held_at', { withTimezone: true, mode: 'date' }),
   },
   (t) => [
     index('submissions_pair_created_idx').on(t.challengeId, t.verifierId, t.createdAt),
+    index('submissions_held_idx')
+      .on(t.challengeId, t.verifierId)
+      .where(sql`held_at is not null`),
     index('submissions_queue_idx')
       .on(t.createdAt, t.id)
       .where(sql`status in ('queued', 'verifying')`),
@@ -613,6 +646,30 @@ export const events = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('events_kind_created_idx').on(t.kind, t.createdAt)],
+);
+
+/**
+ * Every pause, resume and void of a market, for the record (issue #16, `engine.ts`): who did it and why.
+ * `markets.pause_reason` holds only the pause in force; this keeps all of them. A table of its own, not
+ * `events`, which never carries a payload. Written in the action's own transaction, never changed.
+ */
+export const marketAdminEvents = pgTable(
+  'market_admin_events',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id),
+    action: text('action', { enum: ['paused', 'resumed', 'voided'] }).notNull(),
+    /** The admin's account. */
+    actorId: uuid('actor_id').references(() => accounts.id, { onDelete: 'set null' }),
+    reason: text('reason').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('market_admin_events_market_idx').on(t.marketId, t.createdAt),
+    check('market_admin_events_action', sql`${t.action} in ('paused', 'resumed', 'voided')`),
+  ],
 );
 
 /**
