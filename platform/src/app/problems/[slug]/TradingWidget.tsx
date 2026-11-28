@@ -166,6 +166,16 @@ export function TradingWidget({
         } else {
           track('order_refused', { reason: String(body.error?.code ?? res.status) });
           const refused = refusal(res.status, body);
+          if (refused.unknown) {
+            // A 5xx can come from a gateway after the order committed: as after a network error, the
+            // stage stays locked with its key, and Bet again resolves it.
+            lost.push(s.marketId);
+            out.push({
+              ok: false,
+              text: `${label}: the server failed. It may or may not have gone through; check your trades, or press Bet again (it can't fill twice).`,
+            });
+            continue;
+          }
           // A refused order is final: the next try is a new order. Only a rate limit keeps the key.
           if (!refused.keepKey) keys.current.delete(s.marketId);
           out.push({ ok: false, text: `${label}: ${refused.result.text}` });

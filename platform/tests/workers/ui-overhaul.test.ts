@@ -80,4 +80,13 @@ describe.skipIf(!base || !chromePath)('issue #77', () => {
     const label = `by ${Number(dd)} ${months[Number(mm) - 1]}`;
     for (const r of rows) expect(r.shaded).toBe(r.text.includes(label));
   });
+
+  it('I78: a ranking address with a sort the page lacks goes to the order shown', async () => {
+    page = await openPage('about:blank');
+    await load(page, '/ranking?sort=trades&order=asc', 1280, `document.querySelector('main table')`);
+    expect(await page.evaluate<string>(`location.pathname + location.search`)).toBe('/ranking?order=asc');
+    expect(await page.evaluate<string>(`document.querySelector('th[aria-sort]')?.textContent ?? ''`)).toContain(
+      'Profit',
+    );
+  });
 });

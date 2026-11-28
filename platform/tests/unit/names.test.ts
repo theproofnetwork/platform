@@ -46,10 +46,34 @@ describe('I77-AC9: a verifier’s name can’t pass for official', () => {
       'qed-market Lean',
       'qed_market',
       'ProofXchange',
-      'Verified Lean',
-      'Lean admin',
+      'Lean off.icial',
+      'proof x change',
+    ])
+      expect(verifierNameProblem(name), name).not.toBeNull();
+    // Cyrillic, Greek and small-capital look-alikes are read as the Latin letters they pass for.
+    for (const name of [
+      'Lean \u043Efficial', // Cyrillic о
+      'Lean \u039F\u0493\u0493\u0456\u0441\u0456\u0430\u029F', // Greek Ο, Cyrillic ғ і с а, small-capital ʟ
+      '\u1D0F\uA730\uA730\u026A\u1D04\u026A\u1D00\u029F Lean', // small capitals
+      'q\u0435d m\u0430rket', // Cyrillic е, а
     ])
       expect(verifierNameProblem(name), name).not.toBeNull();
     expect(verifierNameProblem('Lean 4 + Mathlib (leanvfy)')).toBeNull();
+  });
+
+  it('matches whole words only, so ordinary names pass', () => {
+    for (const name of [
+      'Administration Lean',
+      'Badminton Lean',
+      'Marcel Verified-Proofs',
+      'Unverified Lean',
+      'Verified Lean',
+      'Lean admin',
+      'Officials League',
+      'Proof Exchanger',
+      'Ελληνικά Lean',
+      'Лин верификатор',
+    ])
+      expect(verifierNameProblem(name), name).toBeNull();
   });
 });

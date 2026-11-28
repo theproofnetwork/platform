@@ -18,32 +18,89 @@ export function hasCheckMark(name: string): boolean {
 }
 
 /**
- * A verifier's name may also not look like the platform's own mark or word (#78's review): other
- * tick-like signs (√ ⍻ ⓥ 🆗), "official", or the platform's names. The tick and "official" are
+ * A verifier's name may also not look like the platform's own mark (#78's review): other
+ * tick-like signs (√ ⍻ ⓥ 🆗). Nor may it say "official" or the platform's names (`VERIFIER_WORDS`). The tick and "official" are
  * the platform's to give (`verifiers.official`).
  */
-const VERIFIER_LOOKALIKES = /[\u221A\u237B\u24E5\u{1F197}]|official|qed\s*market|proof\s*exchange/iu;
+const TICK_LOOKALIKES = /[\u221A\u237B\u24E5\u{1F197}]/u;
 
 /**
- * A name as it reads, for matching look-alikes (#78's review): compatibility forms folded (fullwidth
- * letters, ligatures), invisible and combining characters dropped, digits that pass for letters read as
- * them, and everything that separates words removed, in lower case. Never stored or shown.
+ * Letters from other scripts that read as a Latin letter: Cyrillic, Greek, small capitals and a few
+ * more, after lower-casing. A hand-picked subset of the Unicode confusables table (UTS #39), covering
+ * a–z, so a name can't spell a refused word in look-alikes (#78's review).
  */
-export function readAs(name: string): string {
+const CONFUSABLES: Record<string, string> = Object.fromEntries(
+  Object.entries({
+    a: 'аɑαᴀ',
+    b: 'ьвʙ',
+    c: 'сϲᴄ',
+    d: 'ԁᴅ',
+    e: 'еεҽᴇ',
+    f: 'ғϝꜰ',
+    g: 'ɡɢԍ',
+    h: 'һнʜ',
+    i: 'іιɪıӏ',
+    j: 'јᴊ',
+    k: 'кκᴋ',
+    l: 'ʟ',
+    m: 'мᴍ',
+    n: 'пηɴ',
+    o: 'оοσᴏօ',
+    p: 'рρᴘ',
+    q: 'ԛ',
+    r: 'гʀᴦ',
+    s: 'ѕꜱ',
+    t: 'тτᴛ',
+    u: 'υսᴜ',
+    v: 'νѵᴠ',
+    w: 'ԝѡωᴡ',
+    x: 'хχ×',
+    y: 'уγʏ',
+    z: 'ᴢ',
+  }).flatMap(([latin, alikes]) => [...alikes].map((c) => [c, latin])),
+);
+
+/** Digits that pass for letters. */
+const DIGIT_LETTERS: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '8': 'b' };
+
+/**
+ * A name as it reads, as words, for matching look-alikes (#78's review): compatibility forms folded
+ * (fullwidth letters, ligatures), invisible and combining characters dropped, in lower case, letters
+ * from other scripts and digits that pass for Latin letters read as them, split into words at
+ * everything else. Never stored or shown.
+ */
+export function readAs(name: string): string[] {
   return name
     .normalize('NFKD')
     .replace(/[\p{M}\p{Cf}]/gu, '')
     .toLowerCase()
-    .replace(/[0134578]/g, (d) => ({ '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '8': 'b' })[d]!)
-    .replace(/[^\p{L}\p{N}]/gu, '');
+    .replace(/./gu, (c) => CONFUSABLES[c] ?? DIGIT_LETTERS[c] ?? c)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
 }
 
-/** Words a verifier's name may not read as, after `readAs`. */
-const VERIFIER_WORDS = /official|verified|admin|qedmarket|proofexchange|proofxchange/;
+/**
+ * Words a verifier's name may not hold, after `readAs`. Whole words only, so "Badminton" or
+ * "Unverified" pass, but a word split by separators ("qed-market", "off.icial") counts as one.
+ */
+const VERIFIER_WORDS = new Set(['official', 'qedmarket', 'proofexchange', 'proofxchange']);
+const LONGEST_WORD = Math.max(...[...VERIFIER_WORDS].map((w) => w.length));
+
+/** Whether some run of consecutive words in `words` spells one of `VERIFIER_WORDS`. */
+function spellsVerifierWord(words: string[]): boolean {
+  for (let i = 0; i < words.length; i++) {
+    let run = '';
+    for (let j = i; j < words.length && run.length < LONGEST_WORD; j++) {
+      run += words[j];
+      if (VERIFIER_WORDS.has(run)) return true;
+    }
+  }
+  return false;
+}
 
 /** Why a verifier's name is refused, or null. */
 export function verifierNameProblem(name: string): string | null {
-  if (hasCheckMark(name) || VERIFIER_LOOKALIKES.test(name) || VERIFIER_WORDS.test(readAs(name)))
+  if (hasCheckMark(name) || TICK_LOOKALIKES.test(name) || spellsVerifierWord(readAs(name)))
     return 'a name without check marks, “official” or the platform’s name: whether a verifier is official is the platform’s to say';
   return null;
 }
