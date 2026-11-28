@@ -144,7 +144,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
   const verifier = <VerifierMark verifier={card.verifier} className="text-subtle" />;
   const volume = <Volume micro={BigInt(m.volumeMicro)} />;
   const price = <Price m={m} />;
-  const plot = <Sparkline points={m.history} now={card.now} height={size === 'large' ? 120 : 52} />;
+  const plot = <Sparkline points={m.history} now={card.now} height={size === 'large' ? 120 : 66} />;
   return (
     <Frame href={href} title={card.problem.title} size={size} extra={children}>
       <Layout
@@ -205,7 +205,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
     <PredictionPlot
       f={now}
       markets={open.map((m) => ({ id: m.id, at: Date.parse(m.dueAt), yes: m.yes }))}
-      height={size === 'large' ? 130 : 52}
+      height={size === 'large' ? 130 : 66}
       axes={size === 'large'}
     />
   ) : null;
@@ -288,7 +288,7 @@ function Layout({
             </div>
           </div>
           <div className="min-w-0 flex-1">{plot}</div>
-          <div className="flex w-24 shrink-0 flex-col items-end gap-1.5">
+          <div className="flex w-20 shrink-0 flex-col items-end gap-1.5">
             {volume}
             {value}
           </div>
