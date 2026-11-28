@@ -829,6 +829,15 @@ describe('permalinks and profiles', () => {
     expect((await get(`/markets/${market.id}`)).id).toBe(market.id);
   });
 
+  it('I77-AC9: refuses a name with a check mark, which could pass for the official tick', async () => {
+    const alice = await personWithToken('alice');
+    await open(alice.token, { title: 'Ticked' });
+    const ticked = await api('PATCH', '/me', { token: alice.token, body: { displayName: 'Alice ✔' } });
+    expect(ticked.status).toBe(400);
+    expect(JSON.stringify(ticked.body)).toMatch(/check marks/);
+    expect((await get('/accounts/alice')).displayName).not.toContain('✔');
+  });
+
   it('I18-AC8: an account has a profile only once it has done something in public', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');

@@ -93,7 +93,10 @@ function Volume({ micro, className }: { micro: bigint; className?: string }) {
 /** ▲ green or ▼ red. */
 function Arrow({ up }: { up: boolean }) {
   return (
-    <span aria-hidden="true" className={cn('mr-1 text-[10px]', up ? 'text-up' : 'text-down')}>
+    <span
+      aria-hidden="true"
+      className={cn('mr-1 inline-block align-[0.05em] text-[13px] leading-none', up ? 'text-up' : 'text-down')}
+    >
       {up ? '▲' : '▼'}
     </span>
   );

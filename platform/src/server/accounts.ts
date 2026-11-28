@@ -5,7 +5,7 @@ import { isUniqueViolation } from '@/db/errors';
 import { user as authUser } from '@/db/auth-schema';
 import { accounts, type Account } from '@/db/schema';
 import { unitsToMicro } from '@/lib/money';
-import { cleanDisplayName } from '@/lib/names';
+import { CHECK_MARK_PROBLEM, cleanDisplayName, hasCheckMark } from '@/lib/names';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import { institutionForEmail } from './institution-domains';
@@ -119,6 +119,7 @@ export async function ensureAccountForUser(
  * `trader-xxxx` handle is then made from it, once.
  */
 export async function setDisplayName(account: Account, displayName: string, database: Db = getDb()): Promise<Account> {
+  if (hasCheckMark(displayName)) throw new ApiError(400, 'validation_error', CHECK_MARK_PROBLEM);
   const name = cleanDisplayName(displayName);
   if (!name) throw new ApiError(400, 'validation_error', 'a name needs at least one visible character');
   const [before] = account.userId
