@@ -1,14 +1,14 @@
-import { and, count, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgErrorCode } from '@/db/errors';
-import { accounts, transfers, type Transfer } from '@/db/schema';
+import { accounts, ledgerEntries, transfers, type Transfer } from '@/db/schema';
 import { money } from '@/lib/format';
-import { TRANSFER_MIN_MICRO, TRANSFERS_PER_RECIPIENT_PER_DAY } from '@/lib/transfer-limits';
+import { sendableOf, TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { cleanTransferNote, TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
-import { findProfile, presentTransfer, type TransferView } from './views';
+import { presentTransfer, type TransferView } from './views';
 
 /**
  * Sending play money to another trader (issue #70): to pool it, lend it, pay
@@ -17,14 +17,17 @@ import { findProfile, presentTransfer, type TransferView } from './views';
  * `transfers` row and both balance caches in one transaction. It moves money
  * and makes none, so the total supply never changes.
  *
- * The recipient is named by handle, and must have a public profile
- * (`views.findProfile`): an account that has done nothing public, a house
- * account or a market maker is "no such trader", exactly as its profile is a
- * 404, so a transfer can't tell anyone whether a named person has signed up.
- *
- * Against flooding a recipient (review of #97): a transfer is at least
- * `TRANSFER_MIN_MICRO`, and one sender sends one recipient at most
- * `TRANSFERS_PER_RECIPIENT_PER_DAY` in any 24 hours.
+ * Decided on #97:
+ * - **Anyone with an account can receive**, named by handle. A house account
+ *   or a market maker is "no trader", the same 404 as a handle nobody has; the
+ *   answer never says more about an account than that its handle exists (no
+ *   email, institution or sign-up state).
+ * - **Only earned money can be sent** (`sendableMicro`): the balance less the
+ *   grants the account was given, so free sign-up grants can't be pooled into
+ *   one account. Money received in a transfer is the sender's earnings, so it
+ *   counts as earned for the recipient too.
+ * - A transfer is at least `TRANSFER_MIN_MICRO` (0.01), against flooding a
+ *   recipient with dust; how often is bounded by the account's rate limit.
  */
 
 export interface SendInput {
@@ -45,6 +48,23 @@ export interface Sent extends TransferView {
 /** Deadlock (40P01) and serialization failure (40001): the transaction was rolled back and may run again. */
 const RETRYABLE = new Set(['40P01', '40001']);
 const ATTEMPTS = 3;
+
+/** Everything the account was ever granted: the sum of its `grant` ledger rows. */
+export async function grantedMicro(ex: Executor, accountId: string): Promise<bigint> {
+  const [row] = await ex
+    .select({ sum: sql<string>`coalesce(sum(${ledgerEntries.deltaMicro}), 0)` })
+    .from(ledgerEntries)
+    .where(and(eq(ledgerEntries.accountId, accountId), eq(ledgerEntries.reason, 'grant')));
+  return BigInt(row.sum);
+}
+
+/** What the account may send now: its balance less what it was granted, never below 0. */
+export async function sendableMicro(
+  account: { id: string; balanceMicro: bigint },
+  ex: Executor = getDb(),
+): Promise<bigint> {
+  return sendableOf(account.balanceMicro, await grantedMicro(ex, account.id));
+}
 
 export async function sendTransfer(input: SendInput, database: Db = getDb()): Promise<Sent> {
   if (input.amountMicro <= 0n) throw new ApiError(400, 'validation_error', 'a transfer must be more than 0');
@@ -87,7 +107,10 @@ async function runTransfer(
     if (replay) return replayOf(tx, replay, input, input.note);
   }
 
-  const recipient = await findProfile(input.to, tx);
+  const [recipient] = await tx
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.handle, input.to), eq(accounts.isHouse, false)));
   if (!recipient) throw new ApiError(404, 'not_found', `no trader @${input.to}`);
   if (recipient.id === input.fromAccountId) {
     throw new ApiError(400, 'invalid_recipient', 'you cannot send money to yourself');
@@ -98,32 +121,18 @@ async function runTransfer(
   const sender = locked.find((a) => a.id === input.fromAccountId);
   if (!sender) throw new ApiError(404, 'not_found', 'no such account');
   if (sender.isHouse) throw new ApiError(400, 'invalid_recipient', 'a house account does not send transfers');
-  if (sender.balanceMicro < input.amountMicro) {
-    throw new ApiError(409, 'insufficient_balance', 'not enough money', {
-      amountMicro: input.amountMicro.toString(),
-      balanceMicro: sender.balanceMicro.toString(),
-    });
-  }
-  // Counted under the sender's lock, so two sends at once can't both take the last place.
-  const [recent] = await tx
-    .select({ n: count(), oldest: sql<Date>`min(${transfers.createdAt})` })
-    .from(transfers)
-    .where(
-      and(
-        eq(transfers.fromAccountId, sender.id),
-        eq(transfers.toAccountId, recipient.id),
-        gt(transfers.createdAt, sql`clock_timestamp() - interval '1 day'`),
-      ),
-    );
-  if (recent.n >= TRANSFERS_PER_RECIPIENT_PER_DAY) {
-    const freeAt = new Date(recent.oldest).getTime() + 86_400_000;
-    const retryAfterSeconds = Math.max(1, Math.ceil((freeAt - Date.now()) / 1000));
+  // Read under the sender's lock: two sends at once can't both spend the same earnings.
+  const sendable = await sendableMicro(sender, tx);
+  if (input.amountMicro > sendable) {
     throw new ApiError(
-      429,
-      'too_many_transfers',
-      `at most ${TRANSFERS_PER_RECIPIENT_PER_DAY} transfers to @${recipient.handle} in 24 hours`,
-      { limit: TRANSFERS_PER_RECIPIENT_PER_DAY, retryAfterSeconds },
-      { 'Retry-After': String(retryAfterSeconds) },
+      409,
+      'exceeds_sendable',
+      `you can send up to ${money(sendable)}: what you earned, not the grants you were given`,
+      {
+        amountMicro: input.amountMicro.toString(),
+        sendableMicro: sendable.toString(),
+        balanceMicro: sender.balanceMicro.toString(),
+      },
     );
   }
 

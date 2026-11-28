@@ -10,6 +10,7 @@ import { Button, EmptyState, Fine, SectionHeading, Table, TableBody, TableCaptio
 import { CURRENCY, day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
+import { sendableMicro } from '@/server/transfers';
 import { accountOrders, accountPositions, accountTransfers } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
@@ -55,10 +56,11 @@ export default async function PortfolioPage({
     const qs = next.toString();
     return qs ? `/portfolio?${qs}` : '/portfolio';
   };
-  const [held, trades, sent] = await Promise.all([
+  const [held, trades, sent, sendable] = await Promise.all([
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
     accountTransfers(account.id, { cursor: transfersCursor, limit: TRANSFERS_PAGE }),
+    sendableMicro(account),
   ]);
   // The API's wire form: what the client table reads.
   const positions: PositionJson[] = JSON.parse(
@@ -259,11 +261,7 @@ export default async function PortfolioPage({
           Money you sent to other traders and received from them, newest first. Only the two sides of a transfer see it.
           Find a trader by handle or name to send them some (or use the form on their profile).
         </p>
-        <SendMoney
-          self={account.handle}
-          balanceMicro={account.balanceMicro.toString()}
-          className="mt-3 mb-4 max-w-sm"
-        />
+        <SendMoney self={account.handle} sendableMicro={sendable.toString()} className="mt-3 mb-4 max-w-sm" />
         {sent.items.length === 0 ? (
           <EmptyState>No transfers yet.</EmptyState>
         ) : (

@@ -972,19 +972,19 @@ function likePrefix(text: string): string {
 
 /**
  * Traders whose handle, or a word of whose name, starts with `q`, for picking
- * whom to send money to (issue #70). Only accounts with a public profile, by
- * the same rule as `findProfile`, so a search tells no more than the profiles
- * themselves do: never whether a named person has signed up. Handles that
+ * whom to send money to (issue #70). Any account but the house's (decided on
+ * #97: anyone can receive), and only its handle, name and whether an agent:
+ * never an email, an institution or whether an address signed up. Handles that
  * start with it first, then names; at most `limit`.
  */
-export async function searchProfiles(q: string, limit: number, database: Executor = getDb()) {
+export async function searchTraders(q: string, limit: number, database: Executor = getDb()) {
   const prefix = likePrefix(q.toLowerCase());
   const handleMatch = sql`${accounts.handle} like ${prefix}`;
   const nameMatch = sql`lower(${accounts.displayName}) like ${prefix} or lower(${accounts.displayName}) like ${`% ${prefix}`}`;
   const rows = await database
     .select({ handle: accounts.handle, displayName: accounts.displayName, isBot: accounts.isBot })
     .from(accounts)
-    .where(and(or(handleMatch, nameMatch), hasProfile()))
+    .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false)))
     .orderBy(sql`(${accounts.handle} = ${q.toLowerCase()}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))
     .limit(limit);
   return rows;

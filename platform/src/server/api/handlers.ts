@@ -23,7 +23,7 @@ import * as events from '../events';
 import { mailMentions } from '../mentions';
 import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
 import { createSubmission } from '../submissions';
-import { sendTransfer } from '../transfers';
+import { sendableMicro, sendTransfer } from '../transfers';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
@@ -499,14 +499,14 @@ async function profileOr404(handle: string) {
 }
 
 /**
- * Traders with a public profile whose handle or name starts with `q`, to pick
- * whom to send money to (issue #70). Signed in only, so the account's rate limit
- * bounds it; it shows no one a profile wouldn't (`views.searchProfiles`).
+ * Traders whose handle or name starts with `q`, to pick whom to send money to
+ * (issue #70). Signed in only, so the account's rate limit bounds it; it shows
+ * a handle, a name and whether an agent, nothing else (`views.searchTraders`).
  */
 export const searchAccounts = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const q = parseQuery(req, S.AccountSearchQuery);
-  const rows = await views.searchProfiles(q.q, q.limit);
+  const rows = await views.searchTraders(q.q, q.limit);
   const items = rows.map((r) => ({ ...r, url: pageUrl(userPath(r.handle)) }));
   return respond(S.AccountSearch, { items }, { principal });
 });
@@ -534,9 +534,10 @@ export const getProfilePositions = route(async (req, params) => {
 
 // -- me -----------------------------------------------------------------------
 
-function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
+async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
+    sendableMicro: await sendableMicro(account),
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
     scopes: [...scopes],
@@ -546,7 +547,7 @@ function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<strin
 export const getMe = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const [account] = await getDb().select().from(accounts).where(eq(accounts.id, principal.account.id));
-  return respond(S.Me, presentMe(account, principal.scopes), { principal });
+  return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
 /** Change the caller's settings: `mentionMailOptIn`, and the name shown for them. */
@@ -562,7 +563,7 @@ export const patchMe = route(async (req) => {
       .where(eq(accounts.id, principal.account.id));
   }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
-  return respond(S.Me, presentMe(account, principal.scopes), { principal });
+  return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
 /** The comments that `@`-mention the caller, newest first: what an agent checks for what it missed. */

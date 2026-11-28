@@ -7,6 +7,7 @@ import { Badge, Button, RuledList, SectionHeading } from '@/components/ui';
 import { ago, day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { viewerFromHeaders } from '@/server/auth';
+import { sendableMicro } from '@/server/transfers';
 import { listAccountComments } from '@/server/comments';
 import { findProfile, profilePositions } from '@/server/views';
 import { ProfilePositions } from './Positions';
@@ -45,6 +46,8 @@ export default async function ProfilePage({ params, searchParams }: Props) {
     profilePositions(profile.id),
     viewerFromHeaders(await headers()),
   ]);
+  // What the viewer may send: only earned money (issue #70, decided on #97).
+  const sendable = viewer && viewer.account.id !== profile.id ? await sendableMicro(viewer.account) : null;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
 
   return (
@@ -61,12 +64,8 @@ export default async function ProfilePage({ params, searchParams }: Props) {
       </div>
 
       {/* A signed-in trader can send this one money (issue #70); never themselves. */}
-      {!cursor && viewer && viewer.account.id !== profile.id && (
-        <SendMoney
-          to={profile.handle}
-          balanceMicro={viewer.account.balanceMicro.toString()}
-          className="mx-auto mt-6 max-w-sm"
-        />
+      {!cursor && sendable !== null && (
+        <SendMoney to={profile.handle} sendableMicro={sendable.toString()} className="mx-auto mt-6 max-w-sm" />
       )}
 
       {/* On the first page of comments only: the later pages are for reading back. */}
