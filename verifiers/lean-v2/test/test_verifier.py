@@ -238,6 +238,11 @@ class Verifier(unittest.TestCase):
         real, fake = "/usr/bin/nohup", self.root / "comparator"
         for message, want in (("while replaying declaration 'f':\n(kernel) deep recursion detected", ("couldnt_finish", "kernel_unsupported")),
                               ("(kernel) excessive memory consumption", ("couldnt_finish", "kernel_unsupported")),
+                              # LEAN_NAT_MAX_SIZE (#124)
+                              ("(kernel) the kernel refused a `Nat` numeral because its size exceeds the maximum; increase "
+                               "the LEAN_NAT_MAX_SIZE environment variable to allow it", ("couldnt_finish", "kernel_unsupported")),
+                              ("while replaying declaration 'f':\n(kernel) the kernel refused to evaluate `Nat.shiftLeft` because "
+                               "its second argument does not fit in a 32-bit unsigned integer", ("couldnt_finish", "kernel_unsupported")),
                               ("while replaying declaration 'f':\n(kernel) declaration type mismatch", ("rejected", "kernel_rejected")),
                               # A name that looks like a limit.
                               ("while replaying declaration '«x': (kernel) deep recursion»':\n(kernel) declaration type mismatch", ("rejected", "kernel_rejected"))):
@@ -253,6 +258,44 @@ exit 1
             fake.chmod(0o755)
             self.binds = {CHECK: [(Path(ROOTFS[CHECK]) / "opt/px/comparator", real), (fake, "/opt/px/comparator")]}
             self.expect(want, self.sub(PROOF))
+
+    def unchecked(self, statement, value):
+        """A true theorem added without the kernel's check, so only the kernels of the check steps compute it."""
+        chal = self.lean("Chal", {"Chal.lean": f"theorem target : {statement} := sorry\n"})
+        return chal, self.sub(
+            "import Lean\nopen Lean Meta Elab Command\nrun_cmd liftTermElabM do\n"
+            f"  let type ← instantiateMVars (← Term.elabTermAndSynthesize (← `({statement})) none)\n"
+            f"  let value ← mkEqRefl (mkNatLit {value})\n"
+            "  withOptions (debug.skipKernelTC.set · true) do\n"
+            "    addDecl (.thmDecl { name := `target, levelParams := [], type, value })\n")
+
+    def test_a_number_too_large_for_the_lean_kernel_is_a_limit(self):
+        # #124: the Lean kernel refuses to compute a power above LEAN_NAT_MAX_SIZE, which isn't a rejection.
+        chal, sub = self.unchecked("2 ^ 33554432 % 3 = 1", 1)
+        # eink0rn rejects such powers too, wrongly (#124); what to make of that is #31's question.
+        fake = self.root / "eink0rn"
+        fake.write_text("#!/bin/sh\nexit 0\n")
+        fake.chmod(0o755)
+        self.binds = {CHECK: [(fake, "/opt/px/eink0rn")]}
+        self.expect(("couldnt_finish", "kernel_unsupported"), sub, challenge=chal)
+        self.assertEqual(self.run_.verdicts["lean"], ("decline", "kernel_unsupported"))
+        self.assertIn("the kernel refused to evaluate `Nat.pow`", self.run_.logs["lean"])
+
+    def test_a_stack_overflow_of_nanoda_is_no_rejection(self):
+        # #124: a valid `rfl` 100,000 deep, which Lean's kernel and eink0rn accept and nanoda can't.
+        chal, sub = self.unchecked("(List.replicate 100000 0).length = 100000", 100000)
+        self.expect(("couldnt_finish", "verifier_error"), sub, challenge=chal)
+        self.assertEqual([self.run_.verdicts[k] for k in ("lean", "nanoda", "eink0rn")],
+                         [("accept", "ok"), ("fault", "verifier_error"), ("accept", "ok")])
+
+    def test_runs_eink0rn_on_one_thread(self):
+        # #123: with `-j` it starts a thread with a 1 GB nursery per core it sees, and ran out of the check
+        # group's 4096 MB on Mathlib proofs (measured in #117). A Mathlib-sized export is too big for this suite.
+        real, fake = "/usr/bin/nohup", self.root / "eink0rn"
+        fake.write_text(f'#!/bin/sh\ncase " $* " in *" -j1 "*) exec {real} "$@";; esac\nexit 3\n')
+        fake.chmod(0o755)
+        self.binds = {CHECK: [(Path(ROOTFS[CHECK]) / "opt/px/eink0rn", real), (fake, "/opt/px/eink0rn")]}
+        self.expect(("passed", "ok"), self.sub(PROOF))
 
     def test_a_list_of_all_of_mathlib_fits(self):
         # 9,000 modules with names as long as Mathlib's.
