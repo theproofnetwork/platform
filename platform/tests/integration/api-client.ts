@@ -55,6 +55,7 @@ const ROUTES = [
   'me/tokens/[id]',
   'me/password',
   'me/agent-code',
+  'mail/unsubscribe',
   'onboarding',
   'agent/code',
   'agent/token',
