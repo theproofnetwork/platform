@@ -507,6 +507,27 @@ exit 1
         for value in ("yes", 1, ["propext"]):
             self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), constructive=value)
 
+    def test_a_constructive_statement_on_classical_choice_is_invalid(self):
+        # M1ngXU's review of #66: no proof of it could pass, so the challenge check says so.
+        text = "noncomputable def pick : Nat := Classical.choice ⟨0⟩\n"
+        chal = self.lean("Chal", {"Chal.lean": text + "theorem target : pick = pick := sorry\n"})
+        sub = self.sub(text + "theorem target : pick = pick := rfl\n")
+        self.expect(("couldnt_finish", "challenge_invalid"), sub, challenge=chal, constructive=True)
+        verdict, log = self.challenge_check()
+        self.assertEqual(verdict, ("decline", "challenge_invalid"))
+        self.assertIn("The statement depends on Classical.choice, so it can't be constructive", log)
+        # Not constructive, it passes; and a constructive statement without it too.
+        self.expect(("passed", "ok"), sub, challenge=chal)
+        self.expect(("passed", "ok"), self.sub(PROOF), constructive=True)
+
+    def test_a_statement_on_sorry_is_invalid(self):
+        # Every proof of it would end as disallowed_axiom.
+        chal = self.lean("Chal", {"Chal.lean": "def P : Prop := sorry\ntheorem target : P := sorry\n"})
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub("def P : Prop := sorry\ntheorem target : P := sorry\n"), challenge=chal)
+        verdict, log = self.challenge_check()
+        self.assertEqual(verdict, ("decline", "challenge_invalid"))
+        self.assertIn("The statement depends on an axiom that isn't allowed, so no proof of it can pass: sorryAx", log)
+
     # -- the challenge's axioms are Lean's own (#111) -------------------------------------------
 
     # Without Init.Core, which declares propext: Lean's Nat, Eq, Quot and Classical.choice are in

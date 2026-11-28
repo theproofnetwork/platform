@@ -70,6 +70,68 @@ def own_private_names(export, module):
     return False
 
 
+EXPR_PARTS = ("fn", "arg", "type", "body", "value", "struct", "expr")
+
+
+def statement_axioms(export, theorem):
+    """The axioms the theorem's statement stands on: its type and all that reaches, walked as comparator
+    walks a submission, but not the challenge's own proof. None when the export can't say: then the
+    comparison with itself does."""
+    want = tuple(theorem.split("."))
+    names, exprs, decls, axioms = {0: ()}, {}, {}, set()
+    try:
+        with open(export) as f:
+            for line in f:
+                entry = json.loads(line)
+                if "in" in entry:
+                    part = entry.get("str") or entry.get("num")
+                    names[entry["in"]] = (*names.get(part["pre"], ()), str(part.get("str", part.get("i"))))
+                elif "ie" in entry:
+                    (kind, e), = ((k, v) for k, v in entry.items() if k != "ie")
+                    parts = [e[k] for k in EXPR_PARTS if k in e] if isinstance(e, dict) else []
+                    exprs[entry["ie"]] = (e["name"] if kind == "const" else None, parts)
+                elif "inductive" in entry:
+                    d = entry["inductive"]
+                    for t in d["types"]:
+                        decls[t["name"]] = ([t["type"]], t["ctors"] + t["all"])
+                    for c in d["ctors"]:
+                        decls[c["name"]] = ([c["type"]], [c["induct"]])
+                    for r in d["recs"]:
+                        decls[r["name"]] = ([r["type"]] + [x["rhs"] for x in r["rules"]], [x["ctor"] for x in r["rules"]])
+                elif len(entry) == 1 and next(iter(entry)) in ("def", "thm", "opaque", "axiom", "quot"):
+                    (kind, d), = entry.items()
+                    decls[d["name"]] = ([d["type"]] + ([d["value"]] if "value" in d else []), [])
+                    if kind == "axiom":
+                        axioms.add(d["name"])
+        target = next((i for i, n in names.items() if n == want), None)
+        if target not in decls:
+            return None
+        found, seen, done = set(), {target}, set()
+        todo, names_todo = [decls[target][0][0]], []
+        while todo or names_todo:
+            if todo:
+                i = todo.pop()
+                if i in done or i not in exprs:
+                    continue
+                done.add(i)
+                const, parts = exprs[i]
+                todo += parts
+                names_todo += [] if const is None or const in seen else [const]
+                seen.add(const)
+            else:
+                n = names_todo.pop()
+                if n in axioms:
+                    found.add(".".join(names.get(n, ("?",))))
+                es, more = decls.get(n, ([], []))
+                todo += es
+                names_todo += [m for m in more if m not in seen]
+                seen.update(more)
+        return found
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as e:
+        print(f"the export can't be read here: {e!r}"[:300])
+        return None
+
+
 def lean_own(config):
     """Whether the allowed axioms of the challenge's export are Lean's own (#111). comparator holds a
     submission's axioms to the challenge's, and the challenge's build is untrusted: with `prelude` it
@@ -98,6 +160,14 @@ def challenge():
     Then its allowed axioms are compared with Lean's own."""
     config = json.loads(open("/in/ask.config").read())
     config["challenge_export"] = config["solution_export"]
+    # A statement on an axiom no proof may use can never be passed (M1ngXU's review of #66).
+    beyond = sorted((statement_axioms(EXPORT, config["theorem_names"][0]) or set()) - set(config["permitted_axioms"]))
+    if "Classical.choice" in beyond:
+        return ("decline", "challenge_invalid", "The statement depends on Classical.choice, so it can't be constructive: "
+                "no proof of it can pass.")
+    if beyond:
+        return ("decline", "challenge_invalid", "The statement depends on an axiom that isn't allowed, so no proof of it "
+                f"can pass: {', '.join(beyond)[:2000]}")
     for sorry in ([], ["sorryAx"]):
         with open("/tmp/config.json", "w") as f:
             json.dump({**config, "permitted_axioms": config["permitted_axioms"] + sorry}, f)
