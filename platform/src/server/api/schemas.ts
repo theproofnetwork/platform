@@ -419,6 +419,48 @@ export const Ranking = z
       'Traders by profit realised in resolved markets, the most first. Only accounts with a public profile; never a balance or an open position.',
   });
 
+export const HistoryQuery = z.object({
+  points: z.coerce.number().int().min(2).max(500).default(100),
+});
+
+export const PriceHistory = z
+  .object({
+    items: z.array(z.object({ at: Timestamp, yes: Price })),
+  })
+  .meta({
+    id: 'PriceHistory',
+    description:
+      'A market’s YES price over time, oldest first: the price it opened at, then the last fill in each of `points` equal slices of time from its first fill to now. Empty before any fill.',
+  });
+
+export const ProblemForecast = z
+  .object({
+    now: Timestamp,
+    markets: z.array(
+      z.object({
+        id: Id,
+        slug: z.string(),
+        dueAt: Timestamp,
+        yes: Price.meta({ description: 'YES now: the market’s P(solved by `dueAt`).' }),
+        yesDayAgo: Price.nullable().meta({ description: 'YES a day ago; null if it has never traded.' }),
+        fitted: Price.meta({
+          description: 'The non-decreasing fit to the YES prices (isotonic regression) at this due date.',
+        }),
+      }),
+    ),
+    expectedAt: TimestampOrNull.meta({
+      description:
+        '𝔼: the expected solve date given a solve by the last due date, from the fit, linear between due dates from 0 now.',
+    }),
+    expectedDayAgoAt: TimestampOrNull.meta({ description: '𝔼 from the prices a day ago.' }),
+    solvedByLast: Price.nullable().meta({ description: 'P(solved by the last due date) under the fit.' }),
+    monotone: z.boolean().meta({ description: 'Whether the YES prices already rise with the due date.' }),
+  })
+  .meta({
+    id: 'ProblemForecast',
+    description: 'What a problem’s open markets say together about when it gets solved (issue #77).',
+  });
+
 export const FollowState = z.object({ problemId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
 
 export const CreateMarketRequest = z

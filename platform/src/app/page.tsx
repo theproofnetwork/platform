@@ -2,13 +2,14 @@ import { Funnel } from 'lucide-react';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
-import type { OutcomeLabel } from '@/components/market-types';
-import { DueIn } from '@/components/DueIn';
 import { GettingStarted } from '@/components/GettingStarted';
 import { HoldingPnl } from '@/components/HoldingPnl';
 import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
+import { ProblemCard } from '@/components/cards/Cards';
+import type { CardJson } from '@/lib/cards';
+import { cardsFor } from '@/server/cards';
 import {
   BoxHeading,
   Button,
@@ -19,14 +20,12 @@ import {
   PopoverClose,
   PopoverContent,
   PopoverTrigger,
-  RuledList,
   SearchInput,
   SectionHeading,
   SortSelect,
 } from '@/components/ui';
-import { day, money, shares } from '@/lib/format';
+import { shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
-import { shortId } from '@/lib/problem-numbers';
 import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
@@ -39,7 +38,6 @@ import {
   heldShares,
   listMarkets,
   listTags,
-  problemMarketCounts,
   type HeldShares,
   type MarketListFilter,
   type MarketView,
@@ -136,7 +134,8 @@ export default async function Home({
     ),
     listTags({ limit: TAGS_MORE }),
   ]);
-  const marketCounts = await problemMarketCounts([...all.items, ...(followed?.items ?? [])]);
+  const cardList = await cardsFor([...(held?.items ?? []), ...(followed?.items ?? []), ...all.items]);
+  const cards = new Map(cardList.map((c) => [c.focus, c]));
   const holdings =
     held && me
       ? await heldShares(
@@ -293,7 +292,7 @@ export default async function Home({
             </>
           }
         >
-          <MarketList items={held.items} holdings={holdings} pnl={pnl} />
+          <MarketList items={held.items} cards={cards} holdings={holdings} pnl={pnl} />
           <More paged={held.paged} next={held.nextCursor} href={pageHref('hcursor', '#positions')} />
         </Collapsible>
       )}
@@ -309,7 +308,7 @@ export default async function Home({
             </>
           }
         >
-          <MarketList items={followed.items} marketCounts={marketCounts} />
+          <MarketList items={followed.items} cards={cards} />
           <More paged={followed.paged} next={followed.nextCursor} href={pageHref('fcursor', '#following')} />
         </Collapsible>
       )}
@@ -323,7 +322,7 @@ export default async function Home({
           ) : (
             <div className="h-3.5" />
           )}
-          <MarketList items={all.items} marketCounts={marketCounts} />
+          <MarketList items={all.items} cards={cards} />
           <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', pinnedCount > 0 ? '#all' : '')} />
         </section>
       )}
@@ -469,124 +468,60 @@ function More({ paged, next, href }: { paged: boolean; next: string | null; href
 
 function MarketList({
   items,
-  marketCounts,
+  cards,
   holdings,
   pnl,
 }: {
   items: MarketView[];
-  marketCounts?: Map<string, number>;
+  /** Each row's card, by the row's market id (`cardsFor`). */
+  cards: Map<string, CardJson>;
   /** The viewer's shares on each problem, for "My positions". */
   holdings?: Map<string, HeldShares[]>;
   /** Their P/L, by `marketId:outcome`. */
   pnl?: Map<string, { change: bigint; basis: bigint }>;
 }) {
   return (
-    <RuledList className="border-t-0">
-      {items.map((m) => (
-        <MarketRow
-          key={m.id}
-          m={m}
-          siblings={marketCounts?.get(m.id) ?? 1}
-          held={holdings?.get(m.problem.id)}
-          pnl={pnl}
-        />
-      ))}
-    </RuledList>
+    <ul className="space-y-3">
+      {items.map((m) => {
+        const card = cards.get(m.id);
+        const held = holdings?.get(m.problem.id);
+        return (
+          card && (
+            <li key={m.id}>
+              <ProblemCard card={card} size="wide">
+                {held && held.length > 0 && <Holdings m={m} held={held} pnl={pnl} />}
+              </ProblemCard>
+            </li>
+          )
+        );
+      })}
+    </ul>
   );
 }
 
-/**
- * A market, under its problem's title, linking to the problem's page with it
- * picked. `siblings` above 1 says its problem has that many markets, and the
- * due date says "(+n more)".
- */
-function MarketRow({
+/** Under a card in "My positions": one line per holding, the next deadline first. */
+function Holdings({
   m,
-  siblings,
   held,
   pnl,
 }: {
   m: MarketView;
-  siblings: number;
-  held?: HeldShares[];
+  held: HeldShares[];
   pnl?: Map<string, { change: bigint; basis: bigint }>;
 }) {
-  const yes = m.outcomes.find((o) => o.label === 'yes') ?? m.outcomes[0];
-  const resolved = m.status === 'resolved' ? (m.resolvedOutcome as OutcomeLabel | null) : null;
-  const traded = /[1-9]/.test(money(m.volumeMicro, 0));
   return (
-    // A faint highlight on hover, carried 8px past each side by a shadow so the text doesn't move.
-    // The whole row opens the problem: the title's link covers it (`after:inset-0`), and the
-    // links inside it (a holding's market, the tags) sit above that.
-    <li className="relative flex min-h-16 items-center justify-between gap-4 py-3 transition-[background-color,box-shadow] hover:bg-highlight/60 hover:shadow-[-8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent),8px_0_0_color-mix(in_srgb,var(--color-highlight)_60%,transparent)]">
-      {/* The problem's short id (issue #38), a column of its own on the title's baseline. */}
-      <div className="flex min-w-0 flex-1 items-baseline">
-        <span className="w-10 shrink-0 font-mono text-xs text-faint sm:w-14 sm:text-[13px]">
-          {shortId(m.problem.number)}
-        </span>
-        <div className="min-w-0 flex-1">
-          <Link
-            href={problemPath(m.problem, m.slug)}
-            className="block truncate after:absolute after:inset-0 hover:underline"
-          >
-            {m.problem.title}
+    <ul aria-label="Your positions" className="mt-2 space-y-1 border-t border-rule-soft pt-2 font-sans text-xs">
+      {held.map((h) => (
+        <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
+          <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
+          <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
+          <Link href={problemPath(m.problem, h.marketSlug)} className="relative z-10 text-muted hover:underline">
+            @ {h.market}
           </Link>
-          {/* On a phone, the due date moves under the title. */}
-          <div className="font-sans text-xs whitespace-nowrap text-muted sm:hidden">
-            <Due m={m} siblings={siblings} />
-          </div>
-          {held && held.length > 0 && (
-            // One line per holding, the next deadline first.
-            <ul aria-label="Your positions" className="my-1.5 space-y-1 pl-3 font-sans text-xs">
-              {held.map((h) => (
-                <li key={`${h.marketId}:${h.outcome}`} className="whitespace-nowrap">
-                  <span className="font-mono">{shares(h.sharesMicro, 2)}</span>{' '}
-                  <span className={OUTCOME[h.outcome].text}>{h.outcome.toUpperCase()}</span>{' '}
-                  <Link
-                    href={problemPath(m.problem, h.marketSlug)}
-                    className="relative z-10 text-muted hover:underline"
-                  >
-                    @ {h.market}
-                  </Link>
-                  <Pnl of={pnl?.get(`${h.marketId}:${h.outcome}`)} />
-                </li>
-              ))}
-            </ul>
-          )}
-          {m.problem.tags.length > 0 && (
-            <div className="relative z-10 mt-1 flex w-fit flex-wrap gap-1 font-sans text-xs">
-              {m.problem.tags.map((t) => (
-                <TagLink key={t} tag={t} />
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="shrink-0 text-right font-sans text-[13px] whitespace-nowrap text-muted max-sm:hidden">
-        <Due m={m} siblings={siblings} />
-      </div>
-      {/* The odds (or the outcome), centred like the rest; the volume at the foot of the row, level with the tags. */}
-      <div className="flex w-24 shrink-0 flex-col self-stretch text-right">
-        <div className="flex flex-1 items-center justify-end">
-          {resolved ? (
-            <span className={`font-mono text-lg ${OUTCOME[resolved].text}`}>{resolved.toUpperCase()} ✓</span>
-          ) : (
-            yes && (
-              <span className="font-mono text-lg">
-                {Math.round(yes.price * 100)}%
-                <span className="ml-1 font-sans text-xs text-muted">{yes.label.toUpperCase()}</span>
-              </span>
-            )
-          )}
-        </div>
-        {/* Left out while nothing (that shows as more than \$0) has traded. */}
-        {traded && (
-          <div className="pb-0.5 font-sans text-[11px] whitespace-nowrap text-muted">
-            volume {money(m.volumeMicro, 0)}
-          </div>
-        )}
-      </div>
-    </li>
+          <Pnl of={pnl?.get(`${h.marketId}:${h.outcome}`)} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -596,29 +531,11 @@ function Pnl({ of }: { of?: { change: bigint; basis: bigint } }) {
   return (
     <>
       {' '}
-      <HoldingPnl changeMicro={of.change.toString()} basisMicro={of.basis.toString()} />
+      <span className="relative z-10">
+        <HoldingPnl changeMicro={of.change.toString()} basisMicro={of.basis.toString()} />
+      </span>
     </>
   );
-}
-
-/**
- * The row's due date (or how it ended), and "(+2 more)" when its problem has
- * other markets: the row shows the one with the next deadline, and the problem's
- * page has the rest.
- */
-function Due({ m, siblings }: { m: MarketView; siblings: number }) {
-  return (
-    <>
-      {statusText(m)}
-      {siblings > 1 && <span className="ml-1 text-faint">(+{siblings - 1} more)</span>}
-    </>
-  );
-}
-
-function statusText(m: MarketView): React.ReactNode {
-  if (m.status === 'open') return <DueIn at={m.dueAt.toISOString()} />;
-  if (m.status === 'closed') return `closed ${day(m.dueAt)}, verifying`;
-  return m.resolvedAt ? `resolved ${day(m.resolvedAt)}` : 'resolved';
 }
 
 /** The platform's source; private until launch, so the link 404s for visitors until then. */

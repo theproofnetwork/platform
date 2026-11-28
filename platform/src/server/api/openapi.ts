@@ -315,6 +315,32 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/problems/{id}/forecast',
+      tags: ['problems'],
+      summary: 'When it gets solved',
+      description:
+        'Its open markets read together: each due date’s YES price is P(solved by then). The prices are fitted to rise with the due date, linear in between from 0 now, and give 𝔼, the expected solve date given a solve by the last due date; also as it was a day ago.',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.ProblemForecast, description: 'The forecast.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/markets/{id}/history',
+      tags: ['markets'],
+      summary: 'YES price history, sampled',
+      description:
+        'At most `points` + 1 points, however many fills: for sparklines. Every fill: `GET /markets/{id}/orders`.',
+      request: { params: idParam, query: S.HistoryQuery },
+      ok: { status: 200, schema: S.PriceHistory, description: 'The history.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/ranking',
       tags: ['accounts'],
       summary: 'The traders’ ranking',

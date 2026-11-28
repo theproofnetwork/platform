@@ -1423,3 +1423,108 @@ export async function ranking(q: { limit: number; agents: boolean }, database: D
     markets: r.markets,
   }));
 }
+
+/** A point of a market's YES price history. */
+export interface YesPoint {
+  at: Date;
+  yes: number;
+}
+
+/**
+ * Each market's YES price history, at most `points` points from its first
+ * fill to `now`: the last fill in each of `points` equal slices of that span
+ * (so a sparkline of a busy market costs the same as a quiet one's), after
+ * the price it opened at. A market without fills has none. For the market
+ * cards (issue #77) and `GET /markets/{id}/history`.
+ */
+export async function priceHistories(
+  marketIds: string[],
+  points: number,
+  now = new Date(),
+  database: Db = getDb(),
+): Promise<Map<string, YesPoint[]>> {
+  const out = new Map<string, YesPoint[]>(marketIds.map((id) => [id, []]));
+  if (marketIds.length === 0) return out;
+  const yes = (after: boolean) =>
+    sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
+  // The first fill of each market: the price it opened at, and where the span starts.
+  const firsts = await database
+    .selectDistinctOn([orders.marketId], { marketId: orders.marketId, at: orders.createdAt, yes: yes(false) })
+    .from(orders)
+    .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+    .where(inArray(orders.marketId, marketIds))
+    .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id));
+  if (firsts.length === 0) return out;
+  const ids = firsts.map((f) => f.marketId);
+  // The last fill in each of `points` equal slices from the market's first fill to `now`.
+  const result = await database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
+    select market_id, at, yes from (
+      select o.market_id, o.created_at as at,
+        case when oc.label = 'yes' then o.price_after else 1 - o.price_after end as yes,
+        row_number() over (
+          partition by o.market_id,
+            width_bucket(extract(epoch from o.created_at), extract(epoch from s.t0), extract(epoch from ${now.toISOString()}::timestamptz) + 1, ${points})
+          order by o.created_at desc, o.id desc
+        ) as rn
+      from ${orders} o
+      join ${outcomes} oc on oc.id = o.outcome_id
+      join (select market_id, min(created_at) as t0 from ${orders} where market_id in (${sql.join(
+        ids.map((id) => sql`${id}`),
+        sql`, `,
+      )}) group by market_id) s on s.market_id = o.market_id
+      where o.created_at <= ${now.toISOString()}::timestamptz
+    ) x where rn = 1`);
+  const rows = result.rows.map((r) => ({ marketId: r.market_id, at: new Date(r.at), yes: Number(r.yes) }));
+  for (const f of firsts) out.set(f.marketId, [{ at: f.at, yes: f.yes }]);
+  for (const r of rows) out.get(r.marketId)!.push({ at: r.at, yes: r.yes });
+  for (const list of out.values()) list.sort((a, b) => a.at.getTime() - b.at.getTime());
+  return out;
+}
+
+/**
+ * Each market's YES price at `at`: the last fill's at or before it, else the
+ * price it opened at (its first fill's, before it). `null` for a market
+ * without fills (its price has never moved). The cards' recent change
+ * (issue #77) is the price now against this a day ago.
+ */
+export async function pricesAt(
+  marketIds: string[],
+  at: Date,
+  database: Db = getDb(),
+): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>(marketIds.map((id) => [id, null]));
+  if (marketIds.length === 0) return out;
+  const yes = (after: boolean) =>
+    sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
+  const [opened, before] = await Promise.all([
+    database
+      .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(false) })
+      .from(orders)
+      .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+      .where(inArray(orders.marketId, marketIds))
+      .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id)),
+    database
+      .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(true) })
+      .from(orders)
+      .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+      .where(and(inArray(orders.marketId, marketIds), lte(orders.createdAt, at)))
+      .orderBy(orders.marketId, desc(orders.createdAt), desc(orders.id)),
+  ]);
+  for (const r of opened) out.set(r.marketId, r.yes);
+  for (const r of before) out.set(r.marketId, r.yes);
+  return out;
+}
+
+/** Every market on each of `problemIds`, the soonest due first, without challenge texts (the cards, issue #77). */
+export async function marketsOfProblems(
+  problemIds: string[],
+  database: Db = getDb(),
+): Promise<Map<string, MarketView[]>> {
+  const out = new Map<string, MarketView[]>(problemIds.map((id) => [id, []]));
+  if (problemIds.length === 0) return out;
+  const rows = await marketQuery(database, 'none')
+    .where(inArray(markets.problemId, problemIds))
+    .orderBy(asc(markets.dueAt), asc(markets.id));
+  for (const m of await hydrate(rows, database, 'none')) out.get(m.problem.id)!.push(m);
+  return out;
+}

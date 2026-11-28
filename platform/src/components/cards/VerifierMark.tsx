@@ -1,0 +1,59 @@
+'use client';
+
+import { BadgeCheck, CircleCheck } from 'lucide-react';
+import Link from 'next/link';
+import { verifierShortName, type CardVerifier } from '@/lib/cards';
+import { verifierPath } from '@/lib/paths';
+import { HoverPopover } from '@/components/ui';
+
+/**
+ * A market's verifier, short ("Lean 4"), with a tick when it is the official
+ * one; hovering (or tapping) shows the verifier card: its full name, the
+ * commit and folder it is pinned to, who publishes it, and a link to its page
+ * (issue #77).
+ */
+export function VerifierMark({ verifier, className }: { verifier: CardVerifier; className?: string }) {
+  return (
+    <span className={className}>
+      <HoverPopover
+        align="center"
+        triggerClassName="relative z-10 inline-flex items-center gap-1 whitespace-nowrap hover:text-ink"
+        trigger={
+          <>
+            {verifierShortName(verifier.name)}
+            {verifier.official && (
+              <CircleCheck aria-label="official verifier" strokeWidth={1.75} className="size-4 text-accent" />
+            )}
+          </>
+        }
+      >
+        <VerifierCard verifier={verifier} />
+      </HoverPopover>
+    </span>
+  );
+}
+
+/** The verifier card: the box the mark opens, and the one on a problem's page. */
+export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
+  return (
+    <Link href={verifierPath(verifier.slug)} className="block min-w-56 font-sans text-[13px] no-underline">
+      <div className="flex items-center gap-1.5 font-serif text-[15px] text-ink">
+        {verifierShortName(verifier.name)}
+        {verifier.official && <CircleCheck aria-hidden="true" strokeWidth={1.75} className="size-4 text-accent" />}
+      </div>
+      <div className="mt-1 font-mono text-xs text-muted">
+        {verifier.folder} · {verifier.commit.slice(0, 7)}
+      </div>
+      <div className="mt-1.5 flex items-center justify-between gap-4 text-xs text-muted">
+        {verifier.official ? (
+          <span className="inline-flex items-center gap-1" title="Built from qedmarket’s own repository">
+            by qedmarket <BadgeCheck aria-hidden="true" strokeWidth={1.5} className="size-3.5 text-accent" />
+          </span>
+        ) : (
+          <span title="Not built from qedmarket’s repository: read its source">third-party</span>
+        )}
+        <span className="text-accent">details ›</span>
+      </div>
+    </Link>
+  );
+}
