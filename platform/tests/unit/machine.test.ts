@@ -4,7 +4,12 @@ import { BASE_GIB, diskGbFor, MACHINE, MAX_DISK_GIB, reservedMb } from '@/verify
 
 describe('a node’s disk', () => {
   it('reserves what the executor reserves', () => {
-    // executor/src/job.rs: (disk_mb * 33 / 8 + 64) MiB
+    // Read from the executor, so that changing it there breaks this.
+    const job = readFileSync(new URL('../../../executor/src/job.rs', import.meta.url), 'utf8');
+    const [, times, over, plus] = /disk_mb \* (\d+) \/ (\d+) \+ (\d+)\) << 20\)/.exec(job) ?? [];
+    expect(times, 'the reserve in job.rs').toBeDefined();
+    for (const disk of [7, 1000, 20_000, MACHINE.capacity.diskMb])
+      expect(reservedMb(disk)).toBe(Math.floor((disk * Number(times)) / Number(over)) + Number(plus));
     expect(reservedMb(20_000)).toBe(82_564);
     expect(reservedMb(7)).toBe(28 + 64);
   });
@@ -21,7 +26,7 @@ describe('a node’s disk', () => {
 
   it('takes every group of the Lean verifier', () => {
     const script = readFileSync(new URL('../../../verifiers/lean-v2/make_manifest.py', import.meta.url), 'utf8');
-    const disks = [...script.matchAll(/"diskMb":\s*(\d+)/g)].map((m) => Number(m[1]));
+    const disks = [...script.matchAll(/"diskMb":\s*([\d_]+)/g)].map((m) => Number(m[1].replaceAll('_', '')));
     expect(disks.length).toBeGreaterThan(0);
     for (const disk of disks) expect(disk).toBeLessThanOrEqual(MACHINE.capacity.diskMb);
   });

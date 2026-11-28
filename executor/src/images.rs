@@ -247,6 +247,10 @@ impl Images<'_> {
         if matches!(end, End::Exited { code: 1..=125 }) && UNREADABLE.iter().any(|said| log.contains(said)) {
             return Err(NoArchive(format!("unpacking ended with {end:?}: {log}")).into());
         }
+        // Nor is a disk that filled meanwhile: the node had no room for it.
+        if matches!(end, End::Exited { code: 1..=125 }) && log.contains("No space left on device") {
+            return Err(crate::cache::NoRoom(format!("unpacking ended with {end:?}: {log}")).into());
+        }
         ensure!(end == (End::Exited { code: 0 }), "unpacking ended with {end:?}: {log}");
         fs::set_permissions(out.join("root"), Permissions::from_mode(0o755))?;
         fs::rename(out.join("root"), root)?;

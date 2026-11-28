@@ -728,6 +728,28 @@ describe('groups', () => {
     }
   });
 
+  it('keeps a minute at the price of what ran, not of a dearer group cancelled before it started', async () => {
+    const SMALL: Resources = { cpus: 1, memoryMb: 2048, diskMb: 1000 };
+    const mixed = makeManifest(
+      [
+        step('left', 'b', ['job.submission'], { check: true }),
+        step('right', 'c', ['job.submission'], { check: true }),
+      ],
+      { b: FOUR, c: SMALL },
+    );
+    const { account, run } = await begin(mixed);
+    // The dear one waits, and never starts.
+    const made = await jobsOf(run.id);
+    await db.update(jobs).set({ retryAt: at(3_600_000) }).where(eq(jobs.id, made.b.id));
+    const cheap = (await lease(db, 'n0', { now: T0 }))!;
+    expect(cheap.group).toBe('c');
+    await report(db, cheap.id, 1, [accepted('right', 'reject')], { now: at(150) });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+    expect((await jobsOf(run.id)).b.startedAt).toBeNull();
+    expect(FREE_CAP_MICRO - (await balance(account))).toBe(priceOf(MIN_PAID_MS, pricePerHour(SMALL)));
+    await expectBooksBalance();
+  });
+
   it('refuses reports of another group, missing steps and outputs it may not have', async () => {
     const { run } = await begin();
     vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -108,8 +108,9 @@ impl Cache {
         // caches and fail anyway. Counted only when something must go; an image is walked for it.
         let now = free()?;
         if now < wanted {
+            let mut seen = BTreeSet::new();
             let evictable = others.iter().fold(0u64, |sum, (_, path)| {
-                sum.saturating_add(bytes_of(path).unwrap_or_else(|| files::usage(path, u64::MAX)))
+                sum.saturating_add(bytes_of(path).unwrap_or_else(|| freeable(path, &mut seen)))
             });
             ensure!(
                 now.saturating_add(evictable) >= wanted,
@@ -142,6 +143,46 @@ impl std::fmt::Display for NoRoom {
 }
 
 impl std::error::Error for NoRoom {}
+
+/// `NoRoom` for an error that came of a full disk, as when writing an image the job needs: the
+/// reserve didn't hold, which is the node's lack and none of the job's.
+pub fn no_room_if_full(e: anyhow::Error) -> anyhow::Error {
+    let full = e
+        .chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|io| io.kind() == std::io::ErrorKind::StorageFull);
+    if full && !e.is::<NoRoom>() {
+        anyhow::Error::new(NoRoom(format!("{e:#}")))
+    } else {
+        e
+    }
+}
+
+/// What removing `dir` would give back, at most: its blocks, a file with several links counted once
+/// (`seen`, across directories), and what can't be read as nothing. Unlike `files::usage`, which
+/// counts what a copy would take and errs high, this errs low, so that nothing goes for a job that
+/// can't fit.
+fn freeable(dir: &Path, seen: &mut BTreeSet<(u64, u64)>) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut total = 0u64;
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(d) = open.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for entry in entries.flatten() {
+            // Never through a link.
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if seen.insert((meta.dev(), meta.ino())) {
+                total = total.saturating_add(meta.blocks() * 512);
+            }
+            if meta.is_dir() {
+                open.push(entry.path());
+            }
+        }
+    }
+    total
+}
 
 fn marker(entry: &Path) -> PathBuf {
     entry.with_extension("bytes")
@@ -224,6 +265,36 @@ mod tests {
         assert!(cache.make_room_in(1000, &reads, Vec::new(), &free).is_err());
         assert!(old.exists() && newest.exists());
         assert!(super::free(d.path()).unwrap() > 0);
+    }
+
+    #[test]
+    fn counts_what_eviction_gives_back_low() {
+        let d = tempfile::tempdir().unwrap();
+        let (one, two) = (d.path().join("one"), d.path().join("two"));
+        fs::create_dir_all(one.join("sub")).unwrap();
+        fs::create_dir(&two).unwrap();
+        fs::write(one.join("sub/data"), vec![1u8; 1 << 20]).unwrap();
+        // The same file, linked in both, and a sparse file of a gigabyte.
+        for (i, at) in [one.join("link"), two.join("link")].iter().enumerate() {
+            fs::hard_link(one.join("sub/data"), at).unwrap();
+            std::os::unix::fs::symlink(one.join("sub/data"), two.join(format!("sym{i}"))).unwrap();
+        }
+        fs::File::create(two.join("sparse")).unwrap().set_len(1 << 30).unwrap();
+        let mut seen = BTreeSet::new();
+        let bytes = freeable(&one, &mut seen) + freeable(&two, &mut seen);
+        // A megabyte of data, and the blocks of three directories, the links and the sparse file.
+        assert!((1 << 20..(1 << 20) + (1 << 18)).contains(&bytes), "{bytes}");
+        assert!(files::usage(&two, u64::MAX) > 1 << 30);
+        // Gone meanwhile: nothing to give back.
+        assert_eq!(freeable(&d.path().join("gone"), &mut BTreeSet::new()), 0);
+    }
+
+    #[test]
+    fn a_full_disk_is_no_room() {
+        let full = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::StorageFull)).context("fetching x");
+        assert!(no_room_if_full(full).is::<NoRoom>());
+        let other = no_room_if_full(anyhow::Error::new(std::io::Error::other("gone")));
+        assert!(!other.is::<NoRoom>());
     }
 
     #[test]
