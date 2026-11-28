@@ -750,6 +750,26 @@ describe('groups', () => {
     await expectBooksBalance();
   });
 
+  it('keeps a minute at the price of what ran, not of a dearer group given back in full for no room', async () => {
+    const SMALL: Resources = { cpus: 1, memoryMb: 2048, diskMb: 1000 };
+    const mixed = makeManifest(
+      [
+        step('left', 'b', ['job.submission'], { check: true }),
+        step('right', 'c', ['job.submission'], { check: true }),
+      ],
+      { b: FOUR, c: SMALL },
+    );
+    const { account, run } = await begin(mixed);
+    const held = [(await lease(db, 'n0', { now: T0 }))!, (await lease(db, 'n1', { now: T0 }))!];
+    const dear = held.find((j) => j.group === 'b')!;
+    const cheap = held.find((j) => j.group === 'c')!;
+    expect(await failed(db, dear.id, 1, { now: at(100), cause: 'no_room' })).toBe(true);
+    await report(db, cheap.id, 1, [accepted('right', 'reject')], { now: at(150) });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+    expect(FREE_CAP_MICRO - (await balance(account))).toBe(priceOf(MIN_PAID_MS, pricePerHour(SMALL)));
+    await expectBooksBalance();
+  });
+
   it('refuses reports of another group, missing steps and outputs it may not have', async () => {
     const { run } = await begin();
     vi.spyOn(console, 'error').mockImplementation(() => {});

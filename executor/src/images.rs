@@ -247,9 +247,14 @@ impl Images<'_> {
         if matches!(end, End::Exited { code: 1..=125 }) && UNREADABLE.iter().any(|said| log.contains(said)) {
             return Err(NoArchive(format!("unpacking ended with {end:?}: {log}")).into());
         }
-        // Nor is a disk that filled meanwhile: the node had no room for it.
-        if matches!(end, End::Exited { code: 1..=125 }) && log.contains("No space left on device") {
-            return Err(crate::cache::NoRoom(format!("unpacking ended with {end:?}: {log}")).into());
+        // Nor is a disk that filled meanwhile: the node had no room for it. Asked of the file
+        // system, not of the log, which is on the same full disk and which the archive's names
+        // can put any text in.
+        if matches!(end, End::Exited { code: 1..=125 }) {
+            let left = crate::cache::free(&out)?;
+            if left < FULL_BELOW {
+                return Err(crate::cache::NoRoom(format!("unpacking ended with {end:?}, {left} bytes free")).into());
+            }
         }
         ensure!(end == (End::Exited { code: 0 }), "unpacking ended with {end:?}: {log}");
         fs::set_permissions(out.join("root"), Permissions::from_mode(0o755))?;
@@ -459,6 +464,9 @@ const UNPACK: &[&str] = &[
 ];
 
 /// What tar says of an archive it can't read.
+/// Less free than this when tar fails, and the disk was full.
+const FULL_BELOW: u64 = 64 << 20;
+
 const UNREADABLE: &[&str] = &[
     "This does not look like a tar archive",
     "Skipping to next header",

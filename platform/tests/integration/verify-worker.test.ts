@@ -275,7 +275,7 @@ describe('a leased job', () => {
     expect(logged()?.cause).toBe('error');
   });
 
-  it('charges nothing for a node without room, holds it against no node, and stalls when it repeats', async () => {
+  it('charges nothing for a node without room, counts the node as for any failure, and stalls when it repeats', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await submit();
     await db.update(nodes).set({ expiresAt: new Date(now.getTime() + 86_400_000) });
@@ -288,7 +288,8 @@ describe('a leased job', () => {
       await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: n, cause: 'no_room' });
       // All of it back, or as much as fits under the cap the wallet refilled to meanwhile.
       expect(await balance(), `try ${n}`).toBeGreaterThanOrEqual(before);
-      expect((await job()).failedOn).toEqual([]);
+      // Counted against it only if the job ends well elsewhere.
+      expect((await job()).failedOn).toEqual(['node-1']);
       now = new Date(now.getTime() + 3_600_000);
     }
     expect((await job()).status).toBe('stalled');
