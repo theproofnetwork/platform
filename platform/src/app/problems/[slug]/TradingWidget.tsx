@@ -70,7 +70,7 @@ export function TradingWidget({
   const open = markets.filter((m) => m.status === 'open');
   const [stages, setStages] = useState<Stage[]>([]);
   // Each market's order in flight and its idempotency key, kept across retries (`place`).
-  const keys = useRef(new Map<string, { order: string; key: string }>());
+  const keys = useRef(new Map<string, { stage: string; shares: bigint; key: string }>());
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState<{ ok: boolean; text: string }[]>([]);
   // What is typed in the amount box for the picked market, while it is being typed.
@@ -105,18 +105,27 @@ export function TradingWidget({
       const m = open.find((x) => x.id === s.marketId);
       if (!m) continue;
       const label = `${shortDate(m.dueAt)} ${s.side.toUpperCase()}`;
-      const problem = stageProblem(yesOf(m), m.b, s);
-      const n = orderShares(yesOf(m), m.b, s);
-      if (problem || n === null) {
-        out.push({ ok: false, text: `${label}: ${problem ?? 'too small to trade.'}` });
-        continue;
-      }
-      // One key per order, kept while it is retried: after a network error the same click again
-      // can't fill twice. A changed stage is a new order with a new key.
-      const order = `${s.side}:${n}:${s.amountMicro}`;
+      // One order per stage, sized and keyed at its first try and kept until it fills or is refused:
+      // a retry after a network error is the same order (same shares, same key), so it can't fill twice,
+      // even when a poll in between has moved the price, by our own fill or anyone's.
+      const stage = `${s.side}:${s.amountMicro}`;
       const kept = keys.current.get(s.marketId);
-      const key = kept?.order === order ? kept.key : crypto.randomUUID();
-      keys.current.set(s.marketId, { order, key });
+      let n: bigint;
+      let key: string;
+      if (kept?.stage === stage) {
+        n = kept.shares;
+        key = kept.key;
+      } else {
+        const problem = stageProblem(yesOf(m), m.b, s);
+        const sized = orderShares(yesOf(m), m.b, s);
+        if (problem || sized === null) {
+          out.push({ ok: false, text: `${label}: ${problem ?? 'too small to trade.'}` });
+          continue;
+        }
+        n = sized;
+        key = crypto.randomUUID();
+        keys.current.set(s.marketId, { stage, shares: n, key });
+      }
       try {
         const res = await fetch(`/api/v1/markets/${m.id}/orders`, {
           method: 'POST',

@@ -144,6 +144,19 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'put',
+      path: '/verifiers/{id}/official',
+      tags: ['verifiers'],
+      summary: 'Mark a verifier official',
+      description: 'Admins only. Official: checked and maintained by the platform, shown with a tick.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.OfficialVerifierRequest) },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'put',
       path: '/verifiers/{id}/block',
       tags: ['verifiers'],
       summary: 'Block a verifier',

@@ -74,7 +74,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
   - Fixes from the review on #78 (an AI reviewer's comment):
     - **Bet limit:** each order's limit is now the amount shown when the bet was staged, plus a cent for rounding. Before, the limit came from a fresh quote at click time. If the price moved, the order is refused rather than charged more.
     - **Retries:** a retried Bet keeps its idempotency key until the order fills or is refused, so it can't fill twice.
-    - **`official`:** only an admin may set it.
+    - **`official`:** only an admin may set it, at registration or afterwards (`PUT /verifiers/{id}/official`). Migration 0017 no longer marks any verifier: GitHub serves a fork's commits under the parent repository's URL, so the repository proves nothing. **After deploying, an admin marks the Lean verifier official.** A verifier's name may not contain check marks.
+    - **A retried Bet is the same order:** its shares and key are fixed at the first try, so a poll moving the price in between can't make the retry a second fill.
     - **Ranking:** volume and trades count resolved markets only, and the amounts are rounded to two significant figures, as comment stakes are, so they can't be matched against the anonymous tape.
     - **Widget wording:** clearer messages for impossible stages; buys and sales are totalled apart.
   - Second review (same day):
