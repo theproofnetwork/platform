@@ -602,13 +602,14 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Ban an account',
       description:
-        'Admins only, for malicious activity. From then on its sessions and API keys can read, but every write is refused with `403 account_banned`, and no new API keys are minted for it. Its comments stay, marked `banned`; its balance, positions and markets are not touched. Banning a banned account records the new reason. You can’t ban your own account.',
+        'Admins only, for malicious activity. From then on its sessions and API keys can read, but every write is refused with `403 account_banned`, and no new API keys are minted for it. Its comments stay, marked `banned`; its balance, positions and markets are not touched. Banning a banned account records the new reason; `history` keeps the old one. The person is mailed the reason and how to object. You can’t ban your own account.',
       scope: 'admin',
       request: { params: handleParam, ...body(S.BanRequest) },
       ok: { status: 200, schema: S.AccountBan, description: 'The ban.' },
       errors: {
         400: 'validation_error: the request did not match the schema, or it is your own account.',
         404: 'not_found',
+        409: 'forbidden: the ban would leave no admin who isn’t banned.',
       },
     }),
   );

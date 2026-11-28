@@ -529,7 +529,7 @@ export const postBan = route(async (req, params) => {
 /** Lift an account's ban. Admins only; idempotent. */
 export const deleteBan = route(async (req, params) => {
   const principal = await requireAuth(req, 'admin');
-  const ban = await liftBan(parseParam(params.handle, S.Ref, 'handle'));
+  const ban = await liftBan({ handle: parseParam(params.handle, S.Ref, 'handle'), by: principal.account });
   return respond(S.AccountBan, ban, { principal });
 });
 

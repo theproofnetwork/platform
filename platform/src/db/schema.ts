@@ -627,6 +627,37 @@ export const events = pgTable(
 );
 
 /**
+ * Every ban and every lifted ban, for the record (issue #80, `server/bans.ts`):
+ * who did it, why, and the reason it replaced. `accounts.ban_reason` holds
+ * only the ban in force; this keeps what it was before, a ban given again
+ * included. A table of its own, not `events`, which never carries a payload.
+ * Written in the ban's own transaction, never changed.
+ */
+export const accountBanEvents = pgTable(
+  'account_ban_events',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    /** `banned`: a ban set, or given again with a new reason; `unbanned`: lifted. */
+    action: text('action', { enum: ['banned', 'unbanned'] }).notNull(),
+    /** The admin's account. */
+    actorId: uuid('actor_id').references(() => accounts.id, { onDelete: 'set null' }),
+    /** The reason given; `null` when lifted. */
+    reason: text('reason'),
+    /** The reason of the ban in force before, if there was one. */
+    previousReason: text('previous_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('account_ban_events_account_idx').on(t.accountId, t.createdAt),
+    check('account_ban_events_action', sql`${t.action} in ('banned', 'unbanned')`),
+    check('account_ban_events_reason', sql`(${t.action} = 'banned') = (${t.reason} is not null)`),
+  ],
+);
+
+/**
  * A problem's discussion, ported from acceptodds without its pseudonyms or
  * backings: a comment is text attached to a problem by an account, shown
  * under the author's handle and their positions in the problem's markets
