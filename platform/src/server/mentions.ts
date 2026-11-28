@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { user } from '@/db/auth-schema';
 import { accounts, commentMentions, comments, problems } from '@/db/schema';
@@ -14,7 +14,8 @@ import { siteUrl } from './site';
  * `comment_mentions` rows (`server/comments.ts`), to the login address.
  *
  * Not to the author mentioning themself (never recorded), a bot, an account
- * that turned `mention_mail_opt_in` off, or one whose address is unverified.
+ * that turned `mention_mail_opt_in` off, a banned one (issue #80), or one whose
+ * address is unverified.
  * Each recipient has a budget, `mention-mail:<account>`,
  * {@link MENTION_MAIL_BUDGET}: over it the mention still shows on the page
  * and in `GET /me/mentions`, and nothing is sent. Without it anyone could
@@ -53,6 +54,7 @@ export async function mailMentions(commentId: string, database: Database = getDb
         eq(accounts.mentionMailOptIn, true),
         eq(accounts.isBot, false),
         eq(accounts.isHouse, false),
+        isNull(accounts.bannedAt),
         eq(user.emailVerified, true),
       ),
     );
