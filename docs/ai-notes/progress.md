@@ -71,6 +71,20 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
   - **Seed:** the long discussion's filler comments get reactions.
   - **Tests:** `I77-AC1` (header) in `tests/unit/header-bar.test.ts`; `AC2` (ranking) in `tests/integration/ranking.test.ts`; `AC3` (forecast, 𝔼) in `tests/unit/forecast.test.ts` and `tests/integration/forecast.test.ts`; `AC4` (belief ↔ bets) in `tests/unit/forecast.test.ts`; `AC5` (cards) in `tests/unit/cards.test.ts`; `AC6` (staging) in `tests/unit/staging.test.ts`; `AC7` (Relevant, search) in `tests/integration/comments.test.ts`. `tests/workers` follow the new layout. All pass: 846 unit and integration tests, 20 browser tests.
   - Checked in a browser at 1280 and 390 px wide, including a bet placed from the widget.
+  - Fixes from the review on #78 (an AI reviewer's comment):
+    - **Bet limit:** each order's limit is now the amount shown when the bet was staged, plus a cent for rounding. Before, the limit came from a fresh quote at click time. If the price moved, the order is refused rather than charged more.
+    - **Retries:** a retried Bet keeps its idempotency key until the order fills or is refused, so it can't fill twice.
+    - **`official`:** only an admin may set it, at registration or afterwards (`PUT /verifiers/{id}/official`). Migration 0017 no longer marks any verifier: GitHub serves a fork's commits under the parent repository's URL, so the repository proves nothing. **After deploying, an admin marks the Lean verifier official.** A verifier's name may not contain check marks.
+    - **A retried Bet is the same order:** its shares and key are fixed at the first try, so a poll moving the price in between can't make the retry a second fill.
+    - **Ranking:** volume and trades count resolved markets only, and the amounts are rounded to two significant figures, as comment stakes are, so they can't be matched against the anonymous tape.
+    - **Widget wording:** clearer messages for impossible stages; buys and sales are totalled apart.
+  - Second review (same day):
+    - The Lean statement is highlighted (Shiki, Lean 4 grammar, on the server).
+    - The History chart follows the mockup: axis fixed at 0, 0.5 and 1, regular date markers, line-end dots, dates as `dd.mm`.
+    - The picked or hovered market is brought forward in every tab, and its rows are shaded in Trades (`I77-AC12`).
+    - Everything that scrolls shades the edge with more content (`ui/ScrollArea`, the `scroll-shade-x`/`-y` utilities; `I77-AC11`).
+    - The Lean verifier's card shows its Lean version (`I77-AC10`). It is hardcoded; follow-up #79 generalises it through tags or GitHub releases. Mathlib is not shown: each challenge brings its own.
+    - Emoji reactions count as votes; no separate voting (the user).
   - After review (same day):
     - "→ view full source (N lines)": the line count is from the module file the platform keeps (`I77-AC8`).
     - The ranking has profit, ROI, win rate, resolved markets, volume, trades and proofs, each a sortable column (`I77-AC2`).

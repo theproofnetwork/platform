@@ -59,6 +59,7 @@ import {
 import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db } from './ledger';
 import type { RankingSort } from '@/lib/ranking';
+import { coarseStakeMicro } from '@/lib/stake';
 import { recentParticipantsJoin } from './participants';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
@@ -1396,10 +1397,14 @@ export async function findEvidence(submissionId: string, database: Db = getDb())
  * - `roi`: that profit over what was spent buying in those markets;
  * - `winRate`: the share of resolved markets traded that made a profit;
  * - `markets`: resolved markets traded;
- * - `volume`, `trades`: all orders, in any market, by size and count;
+ * - `volume`, `trades`: its orders in those resolved markets, by size and count;
  * - `proofs`: submissions that passed.
  *
- * Never a balance or an open position. `agents: false` leaves out AI agents.
+ * Never a balance or an open position, and nothing about markets still
+ * trading: exact counts there could be matched against the anonymous tape
+ * to tie fills to a handle. For the same reason the amounts are coarsened as
+ * comment stakes are (`lib/stake.ts`, two significant figures); ROI and win
+ * rate come from the exact figures. `agents: false` leaves out AI agents.
  * Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
  * handle; a trader without the sorted figure (no resolved market for `roi`
  * and `winRate`) comes last.
@@ -1454,8 +1459,10 @@ export async function ranking(
       from per_market group by account_id
     ),
     activity as (
-      select account_id, sum(abs(cost_micro)) as volume, count(*)::int as trades
-      from ${orders} where account_id in (select id from public_accounts) group by account_id
+      select o.account_id, sum(abs(o.cost_micro)) as volume, count(*)::int as trades
+      from ${orders} o join ${markets} m on m.id = o.market_id
+      where m.status = 'resolved' and o.account_id in (select id from public_accounts)
+      group by o.account_id
     ),
     proofs as (
       select account_id, count(*)::int as proofs from ${submissions}
@@ -1484,12 +1491,12 @@ export async function ranking(
     displayName: r.display_name,
     isBot: r.is_bot,
     url: pageUrl(userPath(r.handle)),
-    profitMicro: BigInt(r.profit),
-    investedMicro: BigInt(r.invested),
-    roi: r.roi === null ? null : Number(r.roi),
+    profitMicro: coarseSigned(BigInt(r.profit)),
+    investedMicro: coarseStakeMicro(BigInt(r.invested)),
+    roi: r.roi === null ? null : Math.round(Number(r.roi) * 1000) / 1000,
     winRate: r.win_rate === null ? null : Number(r.win_rate),
     markets: Number(r.markets),
-    volumeMicro: BigInt(r.volume),
+    volumeMicro: coarseStakeMicro(BigInt(r.volume)),
     trades: Number(r.trades),
     proofs: Number(r.proofs),
   }));
@@ -1598,4 +1605,9 @@ export async function marketsOfProblems(
     .orderBy(asc(markets.dueAt), asc(markets.id));
   for (const m of await hydrate(rows, database, 'none')) out.get(m.problem.id)!.push(m);
   return out;
+}
+
+/** `coarseStakeMicro` for an amount that may be negative: two significant figures, toward zero. */
+function coarseSigned(v: bigint): bigint {
+  return v < 0n ? -coarseStakeMicro(-v) : coarseStakeMicro(v);
 }

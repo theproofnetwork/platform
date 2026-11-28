@@ -20,6 +20,7 @@ import {
   TableBody,
   Td,
   Th,
+  ScrollArea,
 } from '@/components/ui';
 import {
   buildAnotherMarket,
@@ -457,7 +458,7 @@ function PendingTable({ items }: { items: PendingMarketJson[] }) {
   return (
     <div className="mt-12">
       <SectionHeading className="mb-1">Your pending markets</SectionHeading>
-      <div className="overflow-x-auto">
+      <ScrollArea>
         <Table>
           <thead>
             <tr>
@@ -496,7 +497,7 @@ function PendingTable({ items }: { items: PendingMarketJson[] }) {
             ))}
           </TableBody>
         </Table>
-      </div>
+      </ScrollArea>
     </div>
   );
 }

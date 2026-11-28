@@ -22,6 +22,7 @@ const ROUTES = [
   'verifiers',
   'verifiers/[id]',
   'verifiers/[id]/block',
+  'verifiers/[id]/official',
   'markets',
   'markets/[id]',
   'markets/[id]/quote',

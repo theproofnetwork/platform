@@ -58,3 +58,37 @@ export function orderShares(p: number, b: number, s: Pick<Stage, 'side' | 'amoun
   const n = d >= 0 ? Math.floor(d) : -Math.floor(-d);
   return n === 0 ? null : BigInt(n);
 }
+
+/** What an order may exceed its staged amount by: a cent, for the rounding of shares and of the cost. */
+export const ORDER_TOLERANCE_MICRO = CENT_MICRO;
+
+/**
+ * The order's `maxCostMicro`: the amount staged at the price the person saw,
+ * plus `ORDER_TOLERANCE_MICRO`, signed like the engine's cost (a sale's is
+ * negative: it must pay at least the staged proceeds, less the tolerance).
+ * If the market has moved against the stage since, the engine refuses the
+ * order (`slippage_exceeded`) rather than charge more than was shown.
+ */
+export function orderBound(s: Pick<Stage, 'amountMicro'>): bigint {
+  return BigInt(Math.round(s.amountMicro)) + BigInt(ORDER_TOLERANCE_MICRO);
+}
+
+/** Why a stage can't become an order, in words; null when it can. */
+export function stageProblem(p: number, b: number, s: Pick<Stage, 'side' | 'amountMicro'>): string | null {
+  if (stagedPrice(p, b, s) === null)
+    return s.amountMicro > 0
+      ? 'too large for this market: no price is that far.'
+      : 'more than the market can pay back for these shares.';
+  return orderShares(p, b, s) === null ? 'too small to trade.' : null;
+}
+
+/** What a list of stages spends on buys and takes in from sales, both as positive amounts. */
+export function stageTotals(stages: Pick<Stage, 'amountMicro'>[]): { buysMicro: number; salesMicro: number } {
+  let buysMicro = 0;
+  let salesMicro = 0;
+  for (const s of stages) {
+    if (s.amountMicro > 0) buysMicro += s.amountMicro;
+    else salesMicro -= s.amountMicro;
+  }
+  return { buysMicro, salesMicro };
+}

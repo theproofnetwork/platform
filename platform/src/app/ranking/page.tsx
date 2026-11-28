@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Badge, EmptyState, Fine, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
+import { Badge, EmptyState, Fine, Table, TableBody, TableCaption, Td, Th, ScrollArea } from '@/components/ui';
 import { money, pct, signedMoney } from '@/lib/format';
 import { rankingPath } from '@/lib/nav';
 import { userPath } from '@/lib/paths';
@@ -31,8 +31,8 @@ const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string
     title: 'The share of resolved markets traded that made a profit',
   },
   { sort: 'markets', phrase: 'resolved markets traded', label: 'Resolved', title: 'Resolved markets traded in' },
-  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'All orders, in any market, by size' },
-  { sort: 'trades', phrase: 'trades', label: 'Trades', title: 'All orders, in any market' },
+  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Orders in resolved markets, by size' },
+  { sort: 'trades', phrase: 'trades', label: 'Trades', title: 'Orders in resolved markets' },
   { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Submitted proofs that passed' },
 ];
 
@@ -82,7 +82,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
       {rows.length === 0 ? (
         <EmptyState>No one to rank yet.</EmptyState>
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollArea>
           <Table>
             <TableCaption>
               <b>Table 1.</b> The top {rows.length} by {current.phrase},{' '}
@@ -154,12 +154,12 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
               ))}
             </TableBody>
           </Table>
-        </div>
+        </ScrollArea>
       )}
       <Fine>
         Profit, ROI, win rate and resolved count only markets that have resolved: open positions count once their market
-        resolves. Volume and trades count every order. Only traders with a public profile are listed, and never a
-        balance.
+        resolves. Volume and trades count orders in resolved markets too; amounts are rounded to two significant
+        figures. Only traders with a public profile are listed, and never a balance.
       </Fine>
     </main>
   );

@@ -4,6 +4,7 @@
  * assembles it in `server/cards.ts`.
  */
 import { forecast, type Forecast } from './forecast';
+import { isLeanVerifier, LEAN_VERIFIER_LEAN } from './lean-verifier';
 
 export interface CardMarket {
   id: string;
@@ -29,6 +30,8 @@ export interface CardVerifier {
   commit: string;
   folder: string;
   official: boolean;
+  /** The Lean version it checks with (the Lean verifier only, `lib/lean-verifier.ts`). */
+  lean?: string | null;
 }
 
 export interface CardJson {
@@ -109,6 +112,7 @@ export function cardVerifier(v: {
     commit: v.locator.git.commit,
     folder: v.locator.folder,
     official: v.official,
+    lean: isLeanVerifier(v) ? LEAN_VERIFIER_LEAN : null,
   };
 }
 

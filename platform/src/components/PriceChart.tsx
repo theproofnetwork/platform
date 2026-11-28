@@ -86,9 +86,9 @@ export function PriceChart({
   const t0 = linear && points.length > 1 ? times[1] - Math.max((tEnd - times[1]) * 0.1, 60_000) : times[0];
   const t1 = Math.max(tEnd, t0 + 1);
   const last = Math.max(points.length - 1, 1);
-  const all = points.flatMap((p) => lines.map((i) => p.prices[i])).filter((v): v is number => v !== null);
-  const lo = Math.max(0, Math.min(...all) - 0.08);
-  const hi = Math.min(1, Math.max(...all) + 0.08);
+  // The whole of 0..1 (issue #77): a price is a probability, and lines are compared at a glance.
+  const lo = 0;
+  const hi = 1;
   // The right margin holds each line's latest price.
   const pad = { l: 36, r: 44, t: 8, b: 20 };
   const span = width - pad.l - pad.r;
@@ -143,13 +143,21 @@ export function PriceChart({
   const lead = focus ?? strong;
   const weight = (i: number) => (lead === i ? 2.6 : 1.8);
 
-  const ticks = [0.25, 0.5, 0.75].filter((v) => v > lo && v < hi);
+  const ticks = [0, 0.5, 1];
   // Days for a long history, clock times for one that fits in a day — with the
   // day too when it is not today, else 16:52 yesterday reads as before 11:05 today.
   const short = t1 - t0 < 86_400_000;
   const today = day(new Date());
   const when = (ms: number) => `${dayMonth(ms)}, ${clock(ms)} UTC`;
-  const date = (ms: number) => (!short ? dayMonth(ms) : day(new Date(ms)) === today ? `${clock(ms)} UTC` : when(ms));
+  // Days as the markers write them ("08.11"); clock times within a day.
+  const date = (ms: number) => (!short ? dayDot(ms) : day(new Date(ms)) === today ? `${clock(ms)} UTC` : when(ms));
+
+  const endsToday = day(new Date(t1)) === today;
+  // Regular markers between the two ends, kept clear of their labels: by time, whole days at a
+  // step that gives about five; by trade, every so many fills.
+  const marks = dateMarks(width, pad, linear, times, t0, t1, xk).filter(
+    (m) => m.x - pad.l > 48 && width - pad.r - m.x > 48,
+  );
 
   // Even: the pointer snaps to the nearest fill. Linear: it reads the price in force.
   const [hoverPx, setHoverPx] = useState<number | null>(null);
@@ -188,9 +196,25 @@ export function PriceChart({
         >
           {ticks.map((v) => (
             <g key={v}>
-              <line x1={pad.l} x2={width - pad.r} y1={y(v)} y2={y(v)} strokeDasharray="3 4" className="stroke-rule" />
-              <text x={0} y={y(v) + 4} className="fill-muted font-mono text-[11px]">
-                {pct(v)}
+              <line
+                x1={pad.l}
+                x2={width - pad.r}
+                y1={y(v)}
+                y2={y(v)}
+                strokeDasharray={v === 0.5 ? '3 4' : undefined}
+                className={v === 0.5 ? 'stroke-rule' : 'stroke-rule-soft'}
+              />
+              <text x={pad.l - 8} y={y(v) + 4} textAnchor="end" className="fill-muted font-mono text-[11px]">
+                {v === 0.5 ? '0.5' : v}
+              </text>
+            </g>
+          ))}
+          {/* Regular date markers (issue #77): calendar steps by time, every so many fills by trade. */}
+          {marks.map((m) => (
+            <g key={m.x}>
+              <line x1={m.x} x2={m.x} y1={pad.t} y2={height - pad.b} className="stroke-rule-soft" />
+              <text x={m.x} y={height - 4} textAnchor="middle" className="fill-muted font-mono text-[11px]">
+                {m.label}
               </text>
             </g>
           ))}
@@ -265,8 +289,26 @@ export function PriceChart({
             {date(t0)}
           </text>
           <text x={width - pad.r} y={height - 4} textAnchor="end" className="fill-muted font-mono text-[11px]">
-            {date(t1)}
+            {endsToday ? 'today' : date(t1)}
           </text>
+          {/* A dot where each line ends, as in the mockup. */}
+          {lines.map((i) => {
+            const k = lastOf(i);
+            const v = k >= 0 ? points[k].prices[i] : null;
+            if (v === null) return null;
+            const ex = k === points.length - 1 ? width - pad.r : xk(k);
+            return (
+              <circle
+                key={`end${i}`}
+                cx={ex}
+                cy={y(v)}
+                r={lead === i ? 4 : 3}
+                fill={colorOf(i)}
+                opacity={faded(i) ? dim : 1}
+                className="transition-opacity"
+              />
+            );
+          })}
         </svg>
         {hoverX !== null && hoverMs !== null && at && (
           <div
@@ -321,4 +363,45 @@ export function PriceChart({
       </Caption>
     </div>
   );
+}
+
+const DAY = 86_400_000;
+
+/** "16.10", UTC. */
+function dayDot(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * The chart's date markers: about five, at round days when spaced by time (1,
+ * 2, 7, 14 or 30 days apart), or at evenly spaced fills when spaced by trade,
+ * each labelled with its day.
+ */
+export function dateMarks(
+  width: number,
+  pad: { l: number; r: number },
+  linear: boolean,
+  times: number[],
+  t0: number,
+  t1: number,
+  xk: (k: number) => number,
+): { x: number; label: string }[] {
+  const want = Math.max(2, Math.floor((width - pad.l - pad.r) / 120));
+  if (linear) {
+    const span = t1 - t0;
+    const step = [1, 2, 7, 14, 30, 61, 91].map((d) => d * DAY).find((s) => span / s <= want) ?? 182 * DAY;
+    const out: { x: number; label: string }[] = [];
+    for (let t = Math.ceil(t0 / step) * step; t < t1; t += step) {
+      out.push({ x: pad.l + ((t - t0) / Math.max(span, 1)) * (width - pad.l - pad.r), label: dayDot(t) });
+    }
+    return out;
+  }
+  if (times.length < 3) return [];
+  const out: { x: number; label: string }[] = [];
+  for (let i = 1; i < want; i++) {
+    const k = Math.round((i * (times.length - 1)) / want);
+    out.push({ x: xk(k), label: dayDot(times[k]) });
+  }
+  return out;
 }

@@ -6,7 +6,7 @@ import { positionChange, type PositionJson } from './market-types';
 import { useOrder, type OrderResult } from './orders';
 import { OUTCOME } from './outcome';
 import { SellDialog } from './SellDialog';
-import { Badge, Fine, Note, Table, TableBody, TableCaption, Td, Th } from './ui';
+import { Badge, Fine, Note, Table, TableBody, TableCaption, Td, Th, ScrollArea } from './ui';
 import { CURRENCY, money, pct, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath } from '@/lib/paths';
 
@@ -51,7 +51,7 @@ export function PositionsTable({
   const [note, setNote] = useState<OrderResult | null>(null);
   return (
     <>
-      <div className="overflow-x-auto">
+      <ScrollArea>
         <Table>
           {caption && <TableCaption>{caption}</TableCaption>}
           <thead>
@@ -93,7 +93,7 @@ export function PositionsTable({
             ))}
           </TableBody>
         </Table>
-      </div>
+      </ScrollArea>
       <Fine>
         <sup>a</sup> Average price paid per share. <sup>b</sup> Profit or loss if sold now, against what it cost. Click
         the heading to switch between percent and {CURRENCY}.

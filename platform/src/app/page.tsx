@@ -20,6 +20,7 @@ import {
   PopoverClose,
   PopoverContent,
   PopoverTrigger,
+  ScrollArea,
   SearchInput,
   SectionHeading,
   SortSelect,
@@ -402,21 +403,23 @@ function Filters({ sorts, statuses, active }: { sorts: FilterChoice[]; statuses:
           {active && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-accent" />}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto font-sans text-[13px]">
-        <div>
-          <BoxHeading>Sort</BoxHeading>
-          {choices(sorts)}
-        </div>
-        <div>
-          <BoxHeading>Status</BoxHeading>
-          {choices(statuses)}
-        </div>
-        <details className="border-t border-rule pt-2.5">
-          <summary className="cursor-pointer text-ink">Search syntax</summary>
-          <div className="mt-2 text-xs leading-normal text-muted">
-            <SearchSyntax />
+      <PopoverContent align="end" className="p-0 font-sans text-[13px]">
+        <ScrollArea axis="y" scrollClassName="flex max-h-[70vh] flex-col gap-3 p-3.5">
+          <div>
+            <BoxHeading>Sort</BoxHeading>
+            {choices(sorts)}
           </div>
-        </details>
+          <div>
+            <BoxHeading>Status</BoxHeading>
+            {choices(statuses)}
+          </div>
+          <details className="border-t border-rule pt-2.5">
+            <summary className="cursor-pointer text-ink">Search syntax</summary>
+            <div className="mt-2 text-xs leading-normal text-muted">
+              <SearchSyntax />
+            </div>
+          </details>
+        </ScrollArea>
       </PopoverContent>
     </Popover>
   );
@@ -435,11 +438,11 @@ function MoreTags({ tags, current }: { tags: { tag: string; problems: number }[]
         <p className="mb-2 font-sans text-xs text-muted">
           {tags.length === TAGS_MORE ? `The ${TAGS_MORE} most used tags` : 'Every tag'}, most used first
         </p>
-        <div className="flex max-h-[60vh] flex-wrap gap-1.5 overflow-y-auto font-sans text-xs">
+        <ScrollArea axis="y" scrollClassName="flex max-h-[60vh] flex-wrap gap-1.5 font-sans text-xs">
           {tags.map((t) => (
             <TagLink key={t.tag} tag={t.tag} current={current === t.tag} count={t.problems} />
           ))}
-        </div>
+        </ScrollArea>
       </PopoverContent>
     </Popover>
   );
