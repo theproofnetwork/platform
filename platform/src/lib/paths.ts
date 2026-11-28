@@ -24,7 +24,14 @@ export const commentAnchor = (id: string) => `comment-${id}`;
 export const commentOnProblemPath = (problem: ProblemRef, id: string) =>
   `${problemPath(problem)}?comment=${id}#${commentAnchor(id)}`;
 export const tradePath = (id: string) => `/trades/${id}`;
+/** A submission's page, its permalink (issue #68). */
+export const submissionPath = (id: string) => `/submissions/${id}`;
+/** Where a problem's proofs are submitted and listed (issue #68). */
+export const submitPath = (problem: ProblemRef) => `${problemPath(problem)}/submit`;
 export const userPath = profilePath;
+/** A market asked for while its challenge is checked (issue #72), and where markets are opened. */
+export const createPath = '/create';
+export const pendingMarketPath = (id: string) => `/create/${id}`;
 
 /** A person's handle, as `accounts.handleFrom` makes them (house accounts' differ, and have no page). */
 export const HANDLE = /^[a-z0-9-]{1,100}$/;

@@ -1,0 +1,370 @@
+/*
+ * The getting-started tour's animated sketches (`GettingStarted.tsx`). Each scene loops on one clock; every element's
+ * resting style is the scene's last frame, so with reduced motion the sketch shows how the story ends.
+ */
+
+.ob {
+  --ob-loop: 7s;
+}
+.ob * {
+  animation-duration: var(--ob-loop);
+  animation-iteration-count: infinite;
+  animation-timing-function: ease-in-out;
+}
+
+/* 1. A market: its price line draws itself, the price climbs, and a trader taps YES. */
+.ob-line {
+  stroke-dasharray: 400;
+  animation-name: ob-draw;
+}
+@keyframes ob-draw {
+  0% {
+    stroke-dashoffset: 400;
+  }
+  60%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+.ob-dot {
+  animation-name: ob-dot;
+}
+@keyframes ob-dot {
+  0%,
+  55% {
+    opacity: 0;
+  }
+  62%,
+  100% {
+    opacity: 1;
+  }
+}
+/* An odometer: the column of prices slides up one at a time. Each row is 1.5rem tall. */
+.ob-ticker {
+  transform: translateY(-3rem);
+  animation-name: ob-ticker;
+}
+@keyframes ob-ticker {
+  0%,
+  20% {
+    transform: translateY(0);
+  }
+  30%,
+  45% {
+    transform: translateY(-1.5rem);
+  }
+  55%,
+  100% {
+    transform: translateY(-3rem);
+  }
+}
+.ob-tap {
+  animation-name: ob-tap;
+}
+@keyframes ob-tap {
+  0%,
+  68%,
+  80%,
+  100% {
+    transform: scale(1);
+    box-shadow: none;
+  }
+  72% {
+    transform: scale(0.94);
+    box-shadow: 0 0 0 6px rgb(26 127 55 / 0.2);
+  }
+}
+
+/* 2. A proof: the file travels to the verifier, which checks it, and the market resolves YES. */
+.ob-file {
+  animation-name: ob-file;
+}
+@keyframes ob-file {
+  0% {
+    opacity: 0;
+    transform: translateX(-1.5rem);
+  }
+  12%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.ob-packet {
+  opacity: 0;
+  animation-name: ob-packet;
+}
+@keyframes ob-packet {
+  0%,
+  15% {
+    opacity: 0;
+    left: 0;
+  }
+  18% {
+    opacity: 1;
+    left: 0;
+  }
+  32% {
+    opacity: 1;
+    left: calc(100% - 0.5rem);
+  }
+  35%,
+  100% {
+    opacity: 0;
+    left: calc(100% - 0.5rem);
+  }
+}
+.ob-spin {
+  opacity: 0;
+  animation-name: ob-spin;
+  animation-timing-function: linear;
+}
+@keyframes ob-spin {
+  0%,
+  33% {
+    opacity: 0;
+    transform: rotate(0);
+  }
+  35% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(720deg);
+  }
+  52%,
+  100% {
+    opacity: 0;
+    transform: rotate(720deg);
+  }
+}
+.ob-check {
+  animation-name: ob-pop;
+}
+@keyframes ob-pop {
+  0%,
+  51% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  56% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+  60%,
+  92% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.ob-verifier {
+  border-color: var(--color-up);
+  animation-name: ob-verifier;
+}
+@keyframes ob-verifier {
+  0%,
+  51% {
+    border-color: var(--color-rule-strong);
+  }
+  56%,
+  92% {
+    border-color: var(--color-up);
+  }
+  100% {
+    border-color: var(--color-rule-strong);
+  }
+}
+.ob-wire {
+  animation-name: ob-wire;
+}
+@keyframes ob-wire {
+  0%,
+  56% {
+    opacity: 0.25;
+  }
+  62%,
+  92% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.25;
+  }
+}
+.ob-before {
+  opacity: 0;
+  animation-name: ob-before;
+}
+@keyframes ob-before {
+  0%,
+  62% {
+    opacity: 1;
+  }
+  66%,
+  96% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+.ob-after {
+  animation-name: ob-after;
+}
+@keyframes ob-after {
+  0%,
+  62% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  67% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  70%,
+  96% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 3. A new market: the statement is typed, a due date picked, Open pressed, and a new row joins the list. */
+.ob-type {
+  width: 100%;
+  animation-name: ob-type;
+  animation-timing-function: steps(22, end);
+}
+@keyframes ob-type {
+  0%,
+  5% {
+    width: 0;
+  }
+  32%,
+  100% {
+    width: 100%;
+  }
+}
+.ob-due {
+  animation-name: ob-due;
+}
+@keyframes ob-due {
+  0%,
+  36% {
+    opacity: 0;
+  }
+  40%,
+  100% {
+    opacity: 1;
+  }
+}
+.ob-press {
+  animation-name: ob-press;
+}
+@keyframes ob-press {
+  0%,
+  46%,
+  54%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(0.92);
+  }
+}
+.ob-row {
+  animation-name: ob-row;
+}
+@keyframes ob-row {
+  0%,
+  54% {
+    opacity: 0;
+    max-height: 0;
+    transform: translateY(-0.5rem);
+  }
+  64%,
+  94% {
+    opacity: 1;
+    max-height: 3rem;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    max-height: 3rem;
+  }
+}
+
+/* 4. An agent: the prompt is typed, and the agent's replies come in one after another. */
+.ob-agent {
+  --ob-loop: 8s;
+}
+.ob-say {
+  animation-name: ob-say;
+  animation-timing-function: steps(30, end);
+}
+@keyframes ob-say {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  25%,
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+.ob-r1 {
+  animation-name: ob-r1;
+}
+.ob-r2 {
+  animation-name: ob-r2;
+}
+.ob-r3 {
+  animation-name: ob-r3;
+}
+@keyframes ob-r1 {
+  0%,
+  32% {
+    opacity: 0;
+  }
+  36%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes ob-r2 {
+  0%,
+  48% {
+    opacity: 0;
+  }
+  52%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes ob-r3 {
+  0%,
+  66% {
+    opacity: 0;
+  }
+  70%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob * {
+    animation: none !important;
+  }
+  .ob-packet,
+  .ob-spin,
+  .ob-before {
+    opacity: 0;
+  }
+}

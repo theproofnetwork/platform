@@ -22,6 +22,49 @@ const FAILED_FOR_MS = 60_000;
 
 export type CheckedInputs = RunPayload['inputs'];
 
+/**
+ * Where the verifier's check of a challenge stands: `none` needs none (or no
+ * check has been asked for, or the last ended without a verdict long enough
+ * ago to ask again), `passed` and `running` are what they say, and an error
+ * is why it can't have a market now.
+ */
+export type CheckState = { state: 'none' | 'passed' | 'running' | 'unasked' } | { state: 'failed'; error: ApiError };
+
+export async function checkState(
+  challenge: Challenge,
+  verifier: Verifier,
+  database: Executor,
+  now: Date = new Date(),
+  /** Pending markets wait for no retry: any failure is final for them. */
+  final = false,
+): Promise<CheckState & { count: number }> {
+  if (!verifier.manifest.entrypoints[CHECK_CHALLENGE]) return { state: 'none', count: 0 };
+  const checks = await checksOf(challenge.id, verifier.id, database);
+  const count = checks.length;
+  const last = checks[0] as Run | undefined;
+  if (last?.status === 'running') return { state: 'running', count };
+  if (checks.some(passed)) return { state: 'passed', count };
+  const recent = final || (last?.endedAt && now.getTime() - last.endedAt.getTime() < FAILED_FOR_MS);
+  if (last && recent && last.status === 'stalled') {
+    return { state: 'failed', error: notChecked('too many failures on our side'), count };
+  }
+  if (last && recent && last.result?.outcome === 'ran') {
+    const { verdict, reason } = last.result;
+    const message = (last.result.message || reason).slice(0, 1000);
+    // Only what the verifier says about the challenge itself is the challenge's fault.
+    if (verdict !== 'rejected' && reason !== 'challenge_invalid') {
+      return { state: 'failed', error: notChecked(message), count };
+    }
+    const error = new ApiError(422, 'challenge_invalid', `the verifier can't use this challenge: ${message}`);
+    return { state: 'failed', error, count };
+  }
+  if (last && final && last.status === 'done') {
+    const error = new ApiError(402, 'quota_exhausted', 'the verification quota ran out before the check ended');
+    return { state: 'failed', error, count };
+  }
+  return { state: 'unasked', count };
+}
+
 /** Throws unless the verifier found the challenge fit, and starts looking if nobody has asked yet. */
 export async function requireChecked(
   challenge: Challenge,
@@ -31,20 +74,10 @@ export async function requireChecked(
   now: Date = new Date(),
 ): Promise<void> {
   const manifest = verifier.manifest;
-  if (!manifest.entrypoints[CHECK_CHALLENGE]) return;
-  const checks = await checksOf(challenge.id, verifier.id, database);
-  const last = checks[0] as Run | undefined;
-  if (last?.status === 'running') throw beingChecked();
-  if (checks.some(passed)) return;
-  const recent = last?.endedAt && now.getTime() - last.endedAt.getTime() < FAILED_FOR_MS;
-  if (recent && last.status === 'stalled') throw notChecked('too many failures on our side');
-  if (recent && last.result?.outcome === 'ran') {
-    const { verdict, reason } = last.result;
-    const message = (last.result.message || reason).slice(0, 1000);
-    // Only what the verifier says about the challenge itself is the challenge's fault.
-    if (verdict !== 'rejected' && reason !== 'challenge_invalid') throw notChecked(message);
-    throw new ApiError(422, 'challenge_invalid', `the verifier can't use this challenge: ${message}`);
-  }
+  const check = await checkState(challenge, verifier, database, now);
+  if (check.state === 'none' || check.state === 'passed') return;
+  if (check.state === 'running') throw beingChecked();
+  if (check.state === 'failed') throw check.error;
   if (challenge.repoUrl && !challenge.bundleSha256) {
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot');
   }
@@ -52,7 +85,7 @@ export async function requireChecked(
   const run = {
     accountId,
     // Two at once start the same one.
-    subject: `${prefix(challenge.id, verifier.id)}${checks.length}`,
+    subject: `${prefix(challenge.id, verifier.id)}${check.count}`,
     entrypoint: CHECK_CHALLENGE,
     payload: {
       manifest,
@@ -112,6 +145,12 @@ export async function checkedInputs(
 
 function prefix(challengeId: string, verifierId: string): string {
   return `challenge:${challengeId}:${verifierId}:`;
+}
+
+/** The challenge and verifier a check's run subject names, or `null` for another run. */
+export function checkOf(subject: string): { challengeId: string; verifierId: string } | null {
+  const m = /^challenge:([0-9a-f-]{36}):([0-9a-f-]{36}):[0-9]+$/.exec(subject);
+  return m ? { challengeId: m[1], verifierId: m[2] } : null;
 }
 
 /** The newest first. */

@@ -44,7 +44,7 @@ import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costBasis } from '@/lib/cost-basis';
 import { costToMicro, microToFloat } from '@/lib/money';
-import { marketPath, problemPath, problemSharePath, tradePath } from '@/lib/paths';
+import { marketPath, problemPath, problemSharePath, submissionPath, tradePath } from '@/lib/paths';
 import { numberOfRef } from '@/lib/problem-numbers';
 import { prefixTsquery } from '@/lib/search';
 import {
@@ -60,6 +60,7 @@ import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db } from './ledger';
 import { recentParticipantsJoin } from './participants';
 import { pageUrl } from './site';
+import { marketCollateralMicro } from './engine';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -189,7 +190,10 @@ export async function findVerifier(ref: string, database: Db = getDb()): Promise
 
 export async function listVerifiers(database: Db = getDb()) {
   const rows = await database.select().from(verifiers).orderBy(desc(verifiers.createdAt), desc(verifiers.id));
-  return { items: await Promise.all(rows.map((v) => presentVerifierDetail(v, database))) };
+  return {
+    items: await Promise.all(rows.map((v) => presentVerifierDetail(v, database))),
+    marketCollateralMicro: marketCollateralMicro(),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -304,6 +308,17 @@ export async function findMarket(
   const rows = await marketQuery(database, texts).where(byRef(markets.id, markets.slug, ref));
   const [view] = await hydrate(rows, database, texts);
   return view ?? null;
+}
+
+/** Every market on a (challenge, verifier) pair, the soonest due first: what its submissions can count for. */
+export async function marketsOnPair(
+  pair: { challengeId: string; verifierId: string },
+  database: Db = getDb(),
+): Promise<MarketView[]> {
+  const rows = await marketQuery(database, 'none')
+    .where(and(eq(markets.challengeId, pair.challengeId), eq(markets.verifierId, pair.verifierId)))
+    .orderBy(asc(markets.dueAt), asc(markets.id));
+  return hydrate(rows, database, 'none');
 }
 
 /** A market list's status filter: one phase (`marketPhase`), or every market. */
@@ -1265,6 +1280,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
 export function presentSubmission(s: Submission, handle: string, v: Verifier) {
   return {
     id: s.id,
+    url: pageUrl(submissionPath(s.id)),
     challengeId: s.challengeId,
     verifierId: s.verifierId,
     submitter: handle,
@@ -1297,6 +1313,8 @@ export async function listSubmissions(
   q: {
     challengeId?: string;
     verifierId?: string;
+    /** Those on any (challenge, verifier) pair one of the problem's markets is on. */
+    problemId?: string;
     accountId?: string;
     status?: Submission['status'];
     cursor?: string;
@@ -1314,6 +1332,9 @@ export async function listSubmissions(
         q.challengeId ? eq(submissions.challengeId, q.challengeId) : undefined,
         q.verifierId ? eq(submissions.verifierId, q.verifierId) : undefined,
         q.accountId ? eq(submissions.accountId, q.accountId) : undefined,
+        q.problemId
+          ? sql`exists (select 1 from ${markets} m where m.problem_id = ${q.problemId} and m.challenge_id = ${submissions.challengeId} and m.verifier_id = ${submissions.verifierId})`
+          : undefined,
         q.status ? eq(submissions.status, q.status) : undefined,
         before(submissions, q.cursor),
       ),

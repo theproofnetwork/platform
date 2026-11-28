@@ -1,0 +1,502 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useState, useSyncExternalStore } from 'react';
+import { MarkdownEditor } from '@/components/MarkdownEditor';
+import { SignInLink } from '@/components/SignInLink';
+import { VerifierInput } from '@/components/VerifierInput';
+import {
+  Button,
+  Field,
+  Fine,
+  Input,
+  KeyValue,
+  NativeSelect,
+  Note,
+  Panel,
+  SectionHeading,
+  Table,
+  TableBody,
+  Td,
+  Th,
+} from '@/components/ui';
+import {
+  buildAnotherMarket,
+  buildNewMarket,
+  CREATE_MESSAGES,
+  defaultDue,
+  dueFromLocal,
+  pathOf,
+  PENDING_LABEL,
+  type Built,
+  type CreateVerifier,
+  type PendingMarketJson,
+} from '@/lib/create-market';
+import { clock, day, money } from '@/lib/format';
+import { pendingMarketPath } from '@/lib/paths';
+import type { FieldInput } from '@/lib/submissions';
+import { track } from '@/lib/track';
+
+/** One statement a problem's markets are on: another market on it needs only a due date. */
+export interface AnotherTarget {
+  challengeId: string;
+  title: string;
+  verifier: string;
+  /** Whether its verifier takes new markets. */
+  ready: boolean;
+  checks: boolean;
+  /** Its markets' due dates. */
+  dues: string[];
+}
+
+export interface CreateInitial {
+  verifiers: CreateVerifier[];
+  /** From a problem's page: another market on one of its statements. */
+  another: {
+    problem: { id: string; number: number; title: string; url: string };
+    targets: AnotherTarget[];
+  } | null;
+  collateralMicro: string;
+  viewer: { signedIn: boolean; balanceMicro: string | null };
+  pending: PendingMarketJson[];
+}
+
+/**
+ * The Create tab (issue #72): the form, what opening costs, and the viewer's
+ * markets still being checked. Posts to `POST /markets`: a `201` goes to the
+ * market, a `202` to its pending page.
+ */
+export function CreateLive({ initial }: { initial: CreateInitial }) {
+  const { another, viewer } = initial;
+  const short = viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < BigInt(initial.collateralMicro);
+  return (
+    <>
+      {another && (
+        <div className="mt-2 text-left font-mono text-[13px] text-muted">
+          <Link href={pathOf(another.problem.url)} className="hover:underline">
+            ← P{another.problem.number}
+          </Link>
+        </div>
+      )}
+      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
+        {another ? 'Another due date' : 'Open a market'}
+      </h1>
+      <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
+        {another
+          ? `${another.problem.title}: a new market on the same statement asks whether it is proved by another date.`
+          : 'A market asks whether a formal statement gets a proof that passes its verifier by the due date. Anyone can then trade on it, and anyone can submit a proof.'}
+      </p>
+
+      {viewer.signedIn ? (
+        <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
+          {another ? (
+            <AnotherForm problem={another.problem} targets={another.targets} disabled={short} />
+          ) : (
+            <NewForm verifiers={initial.verifiers} disabled={short} />
+          )}
+          <Cost collateralMicro={initial.collateralMicro} balanceMicro={viewer.balanceMicro} short={short} />
+        </div>
+      ) : (
+        <div className="mt-8 flex flex-col items-center gap-4 text-center">
+          <p className="max-w-[440px] font-sans text-sm leading-relaxed text-subtle">
+            Sign in to open a market. You give a statement (for Lean: a theorem stated with <code>sorry</code> in a
+            public GitHub repository) and a due date, and pay the collateral of {money(initial.collateralMicro)}.
+          </p>
+          <Button asChild variant="outline" size="md">
+            <SignInLink>Sign in</SignInLink>
+          </Button>
+        </div>
+      )}
+
+      {initial.pending.length > 0 && <PendingTable items={initial.pending} />}
+    </>
+  );
+}
+
+/** What opening costs, and what comes back. */
+function Cost({
+  collateralMicro,
+  balanceMicro,
+  short,
+}: {
+  collateralMicro: string;
+  balanceMicro: string | null;
+  short: boolean;
+}) {
+  return (
+    <Panel title="What it costs" className="self-start">
+      <KeyValue label="Collateral">
+        <b>{money(collateralMicro)}</b>
+      </KeyValue>
+      {balanceMicro !== null && (
+        <KeyValue label="Your balance" className="mt-1">
+          <span>{money(balanceMicro)}</span>
+        </KeyValue>
+      )}
+      {short && <Note ok={false}>Your balance is below the collateral.</Note>}
+      <Fine>
+        The collateral is the market maker’s most it can lose; it is the same for every market. When the market
+        resolves, whatever the market maker has left after paying the winning shares comes back to you.
+      </Fine>
+      <Fine>
+        If the verifier first checks the statement, the market is pending until it passes, and you pay only when it
+        opens. The check itself counts against your verification quota.
+      </Fine>
+    </Panel>
+  );
+}
+
+/** Posts the request and goes where the answer says; returns a message when it was refused. */
+function useCreate() {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function send(built: Built, copying: boolean) {
+    if ('problem' in built) {
+      setNote({ ok: false, text: built.problem });
+      return;
+    }
+    setBusy(true);
+    setNote(copying ? { ok: true, text: 'Copying your repository. This can take a minute.' } : null);
+    try {
+      const res = await fetch('/api/v1/markets', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(built.body),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 201) {
+        track('market_created', { pending: false });
+        router.push(pathOf(body.url));
+        return;
+      }
+      if (res.status === 202) {
+        track('market_created', { pending: true });
+        router.push(pendingMarketPath(body.id));
+        return;
+      }
+      const code: string | undefined = body?.error?.code ?? (res.status === 401 ? 'unauthorized' : undefined);
+      track('market_refused', { reason: code ?? String(res.status) });
+      setNote({ ok: false, text: (code && CREATE_MESSAGES[code]) || body?.error?.message || 'Something went wrong.' });
+      if (res.status === 401) router.refresh();
+    } catch {
+      setNote({ ok: false, text: 'The request failed. Check your connection and try again.' });
+    }
+    setBusy(false);
+  }
+  return { busy, note, send };
+}
+
+/** The due date, in the viewer's time zone, with UTC beside it. Empty until mounted: the zone is the browser's. */
+function DueField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled: boolean }) {
+  const due = value ? dueFromLocal(value) : null;
+  return (
+    <Field label="Due date (your time zone)">
+      <Input
+        type="datetime-local"
+        name="dueAt"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        required
+      />
+      <span className="mt-1 block text-xs text-faint">
+        {due && 'dueAt' in due
+          ? `${day(due.dueAt)}, ${clock(due.dueAt)} UTC. A proof submitted by then resolves the market YES.`
+          : 'A proof submitted by then resolves the market YES.'}
+      </span>
+    </Field>
+  );
+}
+
+function SlugField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled: boolean }) {
+  return (
+    <details className="mt-3 text-[13px] text-muted">
+      <summary className="cursor-pointer select-none hover:text-ink">More options</summary>
+      <Field label="Slug (optional; by default the statement’s and the due date)">
+        <Input
+          name="slug"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="twin-primes-2030"
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono text-[13px]"
+          disabled={disabled}
+        />
+      </Field>
+    </details>
+  );
+}
+
+const noSubscribe = () => () => {};
+
+/** The due date typed, or by default a year from now in the browser's time zone (none on the server). */
+function useDefaultDue(): [string, (v: string) => void] {
+  const fallback = useSyncExternalStore(noSubscribe, defaultDue, () => '');
+  const [typed, setTyped] = useState<string | null>(null);
+  return [typed ?? fallback, setTyped];
+}
+
+/** A market on a new statement. */
+function NewForm({ verifiers, disabled: short }: { verifiers: CreateVerifier[]; disabled: boolean }) {
+  const [index, setIndex] = useState(0);
+  const verifier = verifiers[index] as CreateVerifier | undefined;
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [preview, setPreview] = useState(false);
+  const [repo, setRepo] = useState('');
+  const [commit, setCommit] = useState('');
+  const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
+  const [due, setDue] = useDefaultDue();
+  const [slug, setSlug] = useState('');
+  const { busy, note, send } = useCreate();
+  const disabled = !verifier || busy || short;
+  // Its fields can be filled in while it is prepared; it opens nothing until ready.
+  const unready = verifier?.state !== 'ready';
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!verifier) return;
+    void send(
+      buildNewMarket({ title, description, verifier, repo, commit, inputs }, due, slug),
+      verifier.source === 'required',
+    );
+  }
+
+  return (
+    <form onSubmit={submit} aria-label="Open a market" className="font-sans text-sm">
+      <SectionHeading className="mb-1">The statement</SectionHeading>
+      <Field label="Title">
+        <Input
+          name="title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="There are infinitely many twin primes"
+          maxLength={300}
+          disabled={disabled}
+          required
+        />
+      </Field>
+      <div className="mt-2.5 font-sans text-[13px] text-muted">
+        <div className="flex items-baseline justify-between">
+          <span>Description (optional, Markdown)</span>
+          <Button type="button" variant="quiet" onClick={() => setPreview((p) => !p)}>
+            {preview ? 'Edit' : 'Preview'}
+          </Button>
+        </div>
+        <MarkdownEditor
+          value={description}
+          onChange={setDescription}
+          preview={preview}
+          placeholder="What it says in words, where it comes from, why it is stated this way."
+        />
+      </div>
+
+      {verifiers.length === 0 ? (
+        <Note ok={false}>No verifier takes new markets right now.</Note>
+      ) : (
+        <>
+          {verifiers.length > 1 ? (
+            <Field label="Verifier">
+              <div>
+                <NativeSelect
+                  value={index}
+                  onChange={(e) => {
+                    setIndex(Number(e.target.value));
+                    setInputs({});
+                  }}
+                  disabled={busy}
+                >
+                  {verifiers.map((v, i) => (
+                    <option key={v.id} value={i}>
+                      {v.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+            </Field>
+          ) : (
+            <p className="mt-2.5 text-[13px] text-muted">
+              Verifier: <span className="text-ink">{verifier!.name}</span>
+            </p>
+          )}
+          {verifier?.description && <Fine>{verifier.description}</Fine>}
+          {verifier?.state === 'preparing' && (
+            <Note ok={false}>This verifier is being prepared and takes markets in a few minutes.</Note>
+          )}
+          {verifier?.source === 'required' && (
+            <>
+              <Field label="Repository (public, on github.com)">
+                <Input
+                  name="repository"
+                  value={repo}
+                  onChange={(e) => setRepo(e.target.value)}
+                  placeholder="https://github.com/you/statements"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={disabled}
+                  required
+                />
+              </Field>
+              <Field label="Commit (full hash; a commit link above fills it)">
+                <Input
+                  name="commit"
+                  value={commit}
+                  onChange={(e) => setCommit(e.target.value)}
+                  placeholder="40 hex characters"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono text-[13px]"
+                  disabled={disabled}
+                />
+              </Field>
+            </>
+          )}
+          {verifier &&
+            Object.entries(verifier.fields).map(([name, field]) => (
+              <VerifierInput
+                key={`${verifier.id}:${name}`}
+                field={field}
+                value={inputs[name]}
+                onChange={(v) => setInputs((x) => ({ ...x, [name]: v }))}
+                disabled={disabled}
+              />
+            ))}
+        </>
+      )}
+
+      <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
+      <DueField value={due} onChange={setDue} disabled={disabled} />
+      <SlugField value={slug} onChange={setSlug} disabled={disabled} />
+      <Button type="submit" disabled={disabled || unready} className="mt-4">
+        {busy ? 'Opening…' : 'Open market'}
+      </Button>
+      {note && <Note ok={note.ok}>{note.text}</Note>}
+      <Fine>
+        {verifier?.checks
+          ? `${verifier.name} checks a new statement before its first market: the market is pending until the check passes, and opens by itself. We email you either way.`
+          : 'The market opens at once and is public.'}{' '}
+        The statement can’t be changed afterwards.
+      </Fine>
+    </form>
+  );
+}
+
+/** Another market on one of a problem's statements: only a due date. */
+function AnotherForm({
+  problem,
+  targets,
+  disabled: short,
+}: {
+  problem: { id: string; number: number };
+  targets: AnotherTarget[];
+  disabled: boolean;
+}) {
+  const [index, setIndex] = useState(() =>
+    Math.max(
+      0,
+      targets.findIndex((t) => t.ready),
+    ),
+  );
+  const target = targets[index] as AnotherTarget | undefined;
+  const [due, setDue] = useDefaultDue();
+  const [slug, setSlug] = useState('');
+  const { busy, note, send } = useCreate();
+  const disabled = !target?.ready || busy || short;
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!target) return;
+    void send(buildAnotherMarket({ challengeId: target.challengeId, problemId: problem.id }, due, slug), false);
+  }
+
+  return (
+    <form onSubmit={submit} aria-label="Open another market" className="font-sans text-sm">
+      <SectionHeading className="mb-1">The statement</SectionHeading>
+      {targets.length > 1 ? (
+        <Field label="Statement">
+          <div>
+            <NativeSelect value={index} onChange={(e) => setIndex(Number(e.target.value))} disabled={busy}>
+              {targets.map((t, i) => (
+                <option key={`${t.challengeId}:${t.verifier}`} value={i}>
+                  {t.title} · {t.verifier}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+        </Field>
+      ) : (
+        target && (
+          <p className="mt-2.5 text-[13px] text-muted">
+            <span className="text-ink">{target.title}</span> · {target.verifier}
+          </p>
+        )
+      )}
+      {target && (
+        <Fine>Its markets are due {target.dues.map((d) => day(d)).join(', ')}. A new one needs another due date.</Fine>
+      )}
+      {target && !target.ready && <Note ok={false}>Its verifier takes no new markets right now.</Note>}
+
+      <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
+      <DueField value={due} onChange={setDue} disabled={disabled} />
+      <SlugField value={slug} onChange={setSlug} disabled={disabled} />
+      <Button type="submit" disabled={disabled} className="mt-4">
+        {busy ? 'Opening…' : 'Open market'}
+      </Button>
+      {note && <Note ok={note.ok}>{note.text}</Note>}
+      <Fine>It is listed under P{problem.number}, beside the statement’s other markets.</Fine>
+    </form>
+  );
+}
+
+/** The viewer's markets still being checked, and the last ones decided. */
+function PendingTable({ items }: { items: PendingMarketJson[] }) {
+  return (
+    <div className="mt-12">
+      <SectionHeading className="mb-1">Your pending markets</SectionHeading>
+      <div className="overflow-x-auto">
+        <Table>
+          <thead>
+            <tr>
+              <Th>Statement</Th>
+              <Th>Due</Th>
+              <Th>Status</Th>
+              <Th>Asked</Th>
+            </tr>
+          </thead>
+          <TableBody>
+            {items.map((p) => (
+              <tr key={p.id}>
+                <Td>
+                  <Link href={pendingMarketPath(p.id)} className="hover:underline">
+                    {p.challenge.title}
+                  </Link>
+                </Td>
+                <Td className="whitespace-nowrap">{day(p.dueAt)}</Td>
+                <Td className="whitespace-nowrap">
+                  {p.status === 'opened' && p.market ? (
+                    <Link href={pathOf(p.market.url)} className="text-up hover:underline">
+                      {PENDING_LABEL.opened} →
+                    </Link>
+                  ) : (
+                    <span
+                      className={
+                        p.status === 'failed' ? 'text-down' : p.status === 'checking' ? 'text-ink' : 'text-muted'
+                      }
+                    >
+                      {PENDING_LABEL[p.status]}
+                    </span>
+                  )}
+                </Td>
+                <Td className="whitespace-nowrap text-muted">{day(p.createdAt)}</Td>
+              </tr>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
