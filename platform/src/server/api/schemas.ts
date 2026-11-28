@@ -186,6 +186,13 @@ export const VerifierList = z
   })
   .meta({ id: 'VerifierList' });
 
+export const OfficialVerifierRequest = z
+  .object({
+    official: z.boolean().meta({ description: '`true`: checked and maintained by the platform, shown with a tick.' }),
+  })
+  .strict()
+  .meta({ id: 'OfficialVerifierRequest' });
+
 export const BlockVerifierRequest = z
   .object({
     reason: z
@@ -199,9 +206,18 @@ export const BlockVerifierRequest = z
   })
   .meta({ id: 'BlockVerifierRequest' });
 
+/** Check marks a verifier's name could use to pass for official. */
+const TICKS = /[\u2713\u2714\u2611\u2705\u{1F5F8}\u{1F5F9}]/u;
+
 export const CreateVerifierRequest = z
   .object({
-    name: z.string().trim().min(1).max(200),
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      // The official tick is the platform's (issue #77): a name can't draw one of its own.
+      .refine((n) => !TICKS.test(n), 'a name without check marks (✓ ✔ ☑ ✅): the tick is the platform’s'),
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),

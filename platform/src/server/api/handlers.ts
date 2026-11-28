@@ -21,7 +21,14 @@ import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
-import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
+import {
+  blockVerifier,
+  createChallenge,
+  createVerifier,
+  requireAuthor,
+  requireReady,
+  setVerifierOfficial,
+} from '../challenges';
 import { createSubmission } from '../submissions';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
@@ -120,6 +127,16 @@ export const postVerifier = route(async (req) => {
   if (body.official && !isAdmin) throw new ApiError(403, 'forbidden', 'only admins mark a verifier official');
   const verifier = await createVerifier({ ...body, createdBy: principal.account.id });
   return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { status: 201, principal });
+});
+
+/** Marks a verifier official (checked and maintained by the platform), or not; admins only (issue #77). */
+export const putVerifierOfficial = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.OfficialVerifierRequest);
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  const updated = await setVerifierOfficial(verifier.id, body.official);
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(updated), { principal });
 });
 
 /** Blocks a verifier for new markets, or allows it again. */
