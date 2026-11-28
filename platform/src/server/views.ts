@@ -1531,7 +1531,12 @@ export async function priceHistories(
     .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id));
   if (firsts.length === 0) return out;
   const ids = firsts.map((f) => f.marketId);
-  // The last fill in each of `points` equal slices from the market's first fill to `now`.
+  const idList = sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  // The last fill in each of `points` equal slices from the market's first fill to `now`. Both scans of
+  // `orders` name the markets, so each reads only their fills (`orders_market_created_idx`), never the table.
   const result = await database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
     select market_id, at, yes from (
       select o.market_id, o.created_at as at,
@@ -1543,11 +1548,9 @@ export async function priceHistories(
         ) as rn
       from ${orders} o
       join ${outcomes} oc on oc.id = o.outcome_id
-      join (select market_id, min(created_at) as t0 from ${orders} where market_id in (${sql.join(
-        ids.map((id) => sql`${id}`),
-        sql`, `,
-      )}) group by market_id) s on s.market_id = o.market_id
-      where o.created_at <= ${now.toISOString()}::timestamptz
+      join (select market_id, min(created_at) as t0 from ${orders} where market_id in (${idList}) group by market_id) s
+        on s.market_id = o.market_id
+      where o.market_id in (${idList}) and o.created_at <= ${now.toISOString()}::timestamptz
     ) x where rn = 1`);
   const rows = result.rows.map((r) => ({ marketId: r.market_id, at: new Date(r.at), yes: Number(r.yes) }));
   for (const f of firsts) out.set(f.marketId, [{ at: f.at, yes: f.yes }]);
