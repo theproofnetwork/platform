@@ -39,6 +39,8 @@ import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
+import { images } from '@/db/verify-schema';
+import { digestOf, imagesOf } from '@/server/compute/images';
 import { createAccount } from '@/server/accounts';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
@@ -50,6 +52,7 @@ import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
+import { pause, voidIt } from '@/server/market-admin';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { settleDue } from '@/server/verification/outcome';
@@ -295,7 +298,7 @@ async function seedDevAccounts() {
 
 async function seedVerifier(admin: Account): Promise<Verifier> {
   const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
-  return createVerifier(
+  const verifier = await createVerifier(
     {
       name: 'Lean 4 + Mathlib (leanvfy)',
       slug: 'lean',
@@ -311,6 +314,14 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     },
     db,
   );
+  // Its images count as copied, as nothing is fetched here: a verifier without them takes no submissions (#82).
+  for (const name of imagesOf(standIn)) {
+    await db
+      .insert(images)
+      .values({ digest: digestOf(name), name, status: 'done', createdAt: new Date() })
+      .onConflictDoUpdate({ target: images.digest, set: { status: 'done', error: null } });
+  }
+  return verifier;
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
@@ -539,6 +550,28 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
       await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
   }
   return plan.length;
+}
+
+/**
+ * An admin's remedies (issue #16): one market paused, with a proof submitted since that is held until it is
+ * resumed, and one voided, its traders refunded. Each shows the admin's reason.
+ */
+async function pauseAndVoid(open: SeededMarket[], admin: Account, prover: Account) {
+  const paused = open.find((m) => m.challengeSlug === 'lonely-runner-8')!;
+  await pause(
+    paused.id,
+    admin.id,
+    'Its verifier may accept proofs it should not; trading waits until that is checked.',
+    db,
+  );
+  const locator: SubmissionLocator = {
+    git: { repoUrl: `https://github.com/${prover.handle}/proofs`, commit: sha1(`submission:${prover.handle}:held`) },
+    params: { module: 'Proofs.Main' },
+  };
+  await createSubmission({ marketId: paused.id, accountId: prover.id, locator }, db);
+  const voided = open.filter((m) => m.challengeSlug === 'collatz')[1];
+  await voidIt(voided.id, admin.id, 'The challenge states an easier theorem than the conjecture.', db);
+  return 2;
 }
 
 /** A discussion on every problem, longer where it has more markets. */
@@ -827,6 +860,7 @@ async function main() {
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
   await expireMarkets(expired);
+  const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
   await recordParticipants(db);
@@ -839,7 +873,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, ${remedied} markets paused or voided
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
