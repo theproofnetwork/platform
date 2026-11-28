@@ -6,6 +6,7 @@ import {
   orderBound,
   orderShares,
   parseAmount,
+  placeable,
   stageForBelief,
   stagedPrice,
   stagedShares,
@@ -94,5 +95,20 @@ describe('I77-AC6: a Bet never costs more than was shown (review of #78)', () =>
       buysMicro: 500,
       salesMicro: 100,
     });
+  });
+});
+
+describe('I78: the widget lists, totals and places only stages that can be orders', () => {
+  it('leaves out a stage with no amount and one whose market is no longer open', () => {
+    const stages = [
+      { marketId: 'a', side: 'yes' as const, amountMicro: 5_000_000 },
+      { marketId: 'b', side: 'no' as const, amountMicro: 0 },
+      { marketId: 'closed', side: 'yes' as const, amountMicro: 9_000_000 },
+      { marketId: 'c', side: 'yes' as const, amountMicro: -2_000_000 },
+    ];
+    const shown = placeable(stages, ['a', 'b', 'c']);
+    expect(shown.map((s) => s.marketId)).toEqual(['a', 'c']);
+    expect(stageTotals(shown)).toEqual({ buysMicro: 5_000_000, salesMicro: 2_000_000 });
+    expect(placeable([{ marketId: 'b', side: 'yes' as const, amountMicro: 0 }], ['b'])).toEqual([]);
   });
 });
