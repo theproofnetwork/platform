@@ -25,15 +25,15 @@ const visible = (html: string) =>
 describe('the currency (issue #55)', () => {
   it('I55: is a backslash and a dollar, after the amount and a no-break space', () => {
     expect([...CURRENCY]).toEqual(['\\', '$']);
-    expect(money(12_500_000n)).toBe('12.50\u00a0\\$');
-    expect(money('1184200000')).toBe('1,184.20\u00a0\\$');
-    expect(money(-3_000_000n)).toBe('−3.00\u00a0\\$');
-    expect(money(100_000_000n, 0)).toBe('100\u00a0\\$');
-    expect(signedMoney(12_300_000n)).toBe('+12.30\u00a0\\$');
-    expect(signedMoney(-3_000_000n)).toBe('−3.00\u00a0\\$');
-    expect(signedMoney(0n)).toBe('0.00\u00a0\\$');
-    expect(balance(797_540_000n)).toBe('797.54\u00a0\\$');
-    expect(stakeProblem('0.001')).toBe('The smallest stake is 0.01\u00a0\\$.');
+    expect(money(12_500_000n)).toBe('12.50\u202f\\$');
+    expect(money('1184200000')).toBe('1,184.20\u202f\\$');
+    expect(money(-3_000_000n)).toBe('−3.00\u202f\\$');
+    expect(money(100_000_000n, 0)).toBe('100\u202f\\$');
+    expect(signedMoney(12_300_000n)).toBe('+12.30\u202f\\$');
+    expect(signedMoney(-3_000_000n)).toBe('−3.00\u202f\\$');
+    expect(signedMoney(0n)).toBe('0.00\u202f\\$');
+    expect(balance(797_540_000n)).toBe('797.54\u202f\\$');
+    expect(stakeProblem('0.001')).toBe('The smallest stake is 0.01\u202f\\$.');
     expect(payoutReturn(2_000_000n, 1_000_000n)).toBe('×2.00');
   });
 
@@ -55,8 +55,8 @@ describe('the currency (issue #55)', () => {
       saleValueMicro: '3900000',
     };
     const text = visible(renderToStaticMarkup(createElement(PositionsTable, { positions: [position] })));
-    expect(text).toContain('4.00\u00a0\\$'); // staked
-    expect(text).toContain('10.00\u00a0\\$'); // payout
+    expect(text).toContain('4.00\u202f\\$'); // staked
+    expect(text).toContain('10.00\u202f\\$'); // payout
     expect(text).toContain('percent and \\$.');
   });
 
