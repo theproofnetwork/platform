@@ -33,6 +33,7 @@ import {
   isPending,
   repoName,
   shortCommit,
+  HELD_TEXT,
   STATUS_LABEL,
   statusClass,
   SUBMIT_MESSAGES,
@@ -408,6 +409,12 @@ function SubmissionsTable({
                 </Td>
                 <Td className={statusClass(s.status)} title={s.message ?? undefined}>
                   {STATUS_LABEL[s.status]}
+                  {s.held && (
+                    <span className="text-faint" title={HELD_TEXT}>
+                      {' '}
+                      (held)
+                    </span>
+                  )}
                   {s.reason && !isPending(s.status) && <span className="text-faint"> ({s.reason})</span>}
                 </Td>
                 {several && (

@@ -142,6 +142,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
       following,
       positions: toWire(positions) as PositionJson[],
       canTag: viewer !== null && (viewer.isAdmin || found.createdBy === viewer.account.id),
+      isAdmin: viewer?.isAdmin ?? false,
     },
   };
 

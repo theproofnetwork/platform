@@ -21,8 +21,8 @@ export interface MarketJson {
   label: string;
   /** The market as a question on its own. */
   question: string;
-  /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
-  status: 'open' | 'closed' | 'resolved';
+  /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. `voided`: ended by an admin. */
+  status: 'open' | 'closed' | 'resolved' | 'voided';
   /** `description` is left out of summaries (`view=summary`). */
   challenge: {
     id: string;
@@ -52,6 +52,10 @@ export interface MarketJson {
   resolvedOutcome: OutcomeLabel | null;
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
+  /** Paused by an admin, and why (issue #16): no trading, submissions held, no verdict until resumed. */
+  pause: { since: string; reason: string } | null;
+  /** Voided by an admin, and why: ended without an outcome, traders refunded. */
+  voided: { at: string; reason: string } | null;
   createdAt: string;
 }
 
@@ -160,9 +164,11 @@ export function dueDateHistory(series: { market: MarketJson; fills: FillJson[] }
     const end =
       market.status === 'resolved' && market.resolvedAt
         ? Date.parse(market.resolvedAt)
-        : market.status === 'closed'
-          ? Date.parse(market.dueAt)
-          : null;
+        : market.status === 'voided' && market.voided
+          ? Date.parse(market.voided.at)
+          : market.status === 'closed'
+            ? Date.parse(market.dueAt)
+            : null;
     if (end !== null)
       events.push([end, market.status === 'resolved' ? (market.resolvedOutcome === 'yes' ? 1 : 0) : last]);
     return { events, start: events[0][0], end };

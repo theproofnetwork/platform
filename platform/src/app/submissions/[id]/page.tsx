@@ -11,6 +11,7 @@ import {
   isPending,
   isPlainHttps,
   repoName,
+  HELD_TEXT,
   STATUS_LABEL,
   STATUS_TEXT,
   statusClass,
@@ -82,7 +83,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           <b className={statusClass(s.status)}>{STATUS_LABEL[s.status]}</b>
         </KeyValue>
         <p className="mt-1 mb-2 text-[13px] text-muted">
-          {STATUS_TEXT[s.status]}
+          {s.held ? HELD_TEXT : STATUS_TEXT[s.status]}
           {s.message && !pending && <span className="block text-ink">{s.message}</span>}
         </p>
         {s.reason && (
