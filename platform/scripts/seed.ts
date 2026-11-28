@@ -39,7 +39,8 @@ import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
-import { createAccount } from '@/server/accounts';
+import { TERMS_VERSION } from '@/lib/terms';
+import { acceptTerms, createAccount } from '@/server/accounts';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
@@ -286,8 +287,9 @@ async function seedAccounts() {
 
 async function seedDevAccounts() {
   const password = process.env.SEED_DEV_PASSWORD || '1234';
-  const dev = await upsertSeedAccount('dev', password, db);
-  const admin = await upsertSeedAccount('admin', password, db);
+  // The trader agreed to the terms in force; the admin only to an older version, so it is asked again (#103).
+  const dev = await acceptTerms(await upsertSeedAccount('dev', password, db), TERMS_VERSION, db);
+  const admin = await acceptTerms(await upsertSeedAccount('admin', password, db), '2026-01-01-draft', db);
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };
