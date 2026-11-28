@@ -168,11 +168,21 @@ describe('leasing', () => {
   });
 
   it('gives a node that says it has everything the same inputs to check by hash (#23)', async () => {
-    await submit();
-    const res = await post('/v1/lease', token, { images: [sha], trees: ['c'.repeat(64)] });
-    const lease = Lease.parse(await res.json());
-    expect(at(lease.inputs['job.challenge'])).toMatchObject({ sha256: 'c'.repeat(64), tree: false });
-    expect(lease.images[sha]).toMatchObject({ url: expect.stringContaining('https://') });
+    await submit(1);
+    await submit(2);
+    const other = await registerNode(db, 'node-2', new Date(now.getTime() + 3_600_000), FOUR);
+    const said = Lease.parse(await (await post('/v1/lease', token, { images: [sha], trees: ['c'.repeat(64)] })).json());
+    const silent = Lease.parse(await (await post('/v1/lease', other)).json());
+    expect(said.jobId).not.toBe(silent.jobId);
+    // What is given with a hash is checked by the node, whatever it said it has.
+    const hashes = (l: Lease) => [
+      Object.keys(l.inputs).sort(),
+      at(l.inputs['job.challenge']).sha256,
+      at(l.inputs['job.challenge']).tree,
+      l.images,
+    ];
+    expect(hashes(said)).toEqual(hashes(silent));
+    expect(at(said.inputs['job.challenge']).sha256).toBe('c'.repeat(64));
   });
 
   it.each([
