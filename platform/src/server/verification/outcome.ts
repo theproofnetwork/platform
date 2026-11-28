@@ -1,6 +1,7 @@
-import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, lte, notInArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { markets, submissions, type Market, type Submission } from '@/db/schema';
+import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { resolve } from '../engine';
 import * as events from '../events';
 import type { Db } from '../ledger';
@@ -13,6 +14,13 @@ import type { Alarms } from './alarms';
  *   - NO once the due date has passed and every submission made by then has a
  *     verdict, none of them `passed`. A `stalled` submission has no verdict
  *     yet, so it holds the market open until operators act.
+ *
+ * A `couldnt_finish` says nothing about the proof (often our limits did it), so
+ * it is no verdict for NO either (issue #85; `docs/ai-notes/market-lifecycle.md`,
+ * problem 2): one made by the due date holds the market for `RESUBMIT_WINDOW_MS`
+ * after its result, and its author may submit the same code again meanwhile,
+ * also past the due date. That submission counts as made when the first one was
+ * (`countsAt`). After the window it counts as not verified.
  */
 
 /** After a verdict: resolve what it decides. Idempotent. */
@@ -32,7 +40,7 @@ async function resolvePassed(submission: Submission, database: Db): Promise<void
         eq(markets.challengeId, submission.challengeId),
         eq(markets.verifierId, submission.verifierId),
         eq(markets.status, 'open'),
-        gte(markets.dueAt, submission.createdAt),
+        gte(markets.dueAt, submission.countsAt),
       ),
     );
   for (const m of open) await resolve(m.id, 'yes', submission.id, database);
@@ -70,7 +78,7 @@ export async function settleDue(
   const resolved: string[] = [];
   for (const market of due) {
     try {
-      if (await settleOne(market, database)) resolved.push(market.id);
+      if (await settleOne(market, database, now)) resolved.push(market.id);
     } catch (err) {
       console.error(
         JSON.stringify({ level: 'error', msg: 'market not settled', marketId: market.id, error: String(err) }),
@@ -86,17 +94,17 @@ export async function settleDue(
 }
 
 /** Resolves one due market if its outcome is certain. Returns whether it did. */
-async function settleOne(market: Market, database: Db): Promise<boolean> {
+async function settleOne(market: Market, database: Db, now: Date): Promise<boolean> {
   const counted = and(
     eq(submissions.challengeId, market.challengeId),
     eq(submissions.verifierId, market.verifierId),
-    lte(submissions.createdAt, market.dueAt),
+    lte(submissions.countsAt, market.dueAt),
   );
   const [passed] = await database
     .select()
     .from(submissions)
     .where(and(counted, eq(submissions.status, 'passed')))
-    .orderBy(asc(submissions.createdAt))
+    .orderBy(asc(submissions.countsAt), asc(submissions.createdAt))
     .limit(1);
   if (passed) return resolve(market.id, 'yes', passed.id, database);
   const [pending] = await database
@@ -104,7 +112,51 @@ async function settleOne(market: Market, database: Db): Promise<boolean> {
     .from(submissions)
     .where(and(counted, inArray(submissions.status, ['snapshotting', 'queued', 'verifying', 'stalled'])));
   if (pending.n > 0) return false;
+  if ((await resubmitWindows([market.id], database, now)).has(market.id)) return false;
   return resolve(market.id, 'no', null, database);
+}
+
+/**
+ * Until when each of these markets waits for a `couldnt_finish` to be submitted again (issue #85), for
+ * those that are past their due date, unresolved, and held. Only a submission made by the due date holds
+ * a market, from its own result: one submitted again after the due date doesn't start a new window. Nor
+ * does one whose code has since been rejected, nor one never started for its account's own limits
+ * (`NO_RESUBMIT_WINDOW`). The market page shows it (`MarketView.resubmitUntil`).
+ */
+export async function resubmitWindows(
+  marketIds: readonly string[],
+  database: Db,
+  now: Date = new Date(),
+): Promise<Map<string, Date>> {
+  if (marketIds.length === 0) return new Map();
+  const since = new Date(now.getTime() - RESUBMIT_WINDOW_MS);
+  const rows = await database
+    .select({ marketId: markets.id, decidedAt: sql<string>`max(${submissions.decidedAt})` })
+    .from(markets)
+    .innerJoin(
+      submissions,
+      and(
+        eq(submissions.challengeId, markets.challengeId),
+        eq(submissions.verifierId, markets.verifierId),
+        lte(submissions.createdAt, markets.dueAt),
+      ),
+    )
+    .where(
+      and(
+        inArray(markets.id, [...marketIds]),
+        eq(markets.status, 'open'),
+        lte(markets.dueAt, now),
+        eq(submissions.status, 'couldnt_finish'),
+        gt(submissions.decidedAt, since),
+        notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
+        sql`not exists (select 1 from ${submissions} later where later.challenge_id = ${submissions.challengeId}
+          and later.verifier_id = ${submissions.verifierId} and later.repo_url = ${submissions.repoUrl}
+          and later.commit = ${submissions.commit} and later.params = ${submissions.params}
+          and later.status in ('passed', 'rejected'))`,
+      ),
+    )
+    .groupBy(markets.id);
+  return new Map(rows.map((r) => [r.marketId, new Date(new Date(r.decidedAt).getTime() + RESUBMIT_WINDOW_MS)]));
 }
 
 /** The permanent URL of a verdict's evidence (F-005-AC6). */

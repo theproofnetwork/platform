@@ -12,7 +12,7 @@ import { CURRENCY, day, money, payoutReturn, pct, withCurrency } from '@/lib/for
 import { formatMicro, MICRO_PER_UNIT, parseAmount } from '@/lib/money';
 import { userPath } from '@/lib/paths';
 import { stakeInput, stakeProblem } from '@/lib/stake';
-import { submissionSummary, type SubmissionStatus } from '@/lib/submission-summary';
+import { resubmitNote, submissionSummary, type SubmissionStatus } from '@/lib/submission-summary';
 
 /** The stake the box opens with, unless the balance is smaller (`defaultStake`). */
 const DEFAULT_STAKE_MICRO = 100n * MICRO_PER_UNIT;
@@ -158,6 +158,7 @@ function Verdict({ market }: { market: MarketJson }) {
     <div className="text-muted">
       Past its due date: trading has stopped.{' '}
       {submissions ? submissionSummary(submissions.map((s) => s.status)) : 'Submissions are being verified.'}
+      {market.resubmitUntil && <> {resubmitNote(market.resubmitUntil)}</>}
     </div>
   );
 }

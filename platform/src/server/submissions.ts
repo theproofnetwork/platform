@@ -1,10 +1,11 @@
-import { and, asc, count, eq, inArray, lt, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gt, inArray, lt, notInArray, or, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { fetches, runs } from '@/db/verify-schema';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
 import { canonical, SubmissionLocator } from '@/lib/locators';
+import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { ApiError } from './api/errors';
 import { requireReady } from './challenges';
 import { OPEN_RUNS, requireQuota, requireRoom } from './compute/quota';
@@ -28,7 +29,8 @@ import { afterVerdict } from './verification/outcome';
  * one: a stored `passed` or `rejected` verdict is reused without a new run, a
  * queued or running one is not run twice. After `couldnt_finish` it queues a
  * new one (F-005-AC2), and after `stalled`, which was our fault. Only submissions made by a market's due date count
- * for it.
+ * for it, and the same code submitted again by its author within 7 days of a `couldnt_finish`, also past the due
+ * date: it counts as made when the first one was (issue #85).
  */
 export async function createSubmission(
   input: { marketId: string; accountId: string; locator: SubmissionLocator; now?: Date },
@@ -89,7 +91,27 @@ export async function createSubmission(
   if (existing && existing.status !== 'snapshotting') return { submission: existing, created: false };
   if (existing) return { submission: await finishSnapshot(existing, database), created: false };
   if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
-  if (now.getTime() >= market.dueAt.getTime()) {
+  // The same code again after it couldn't finish: it keeps the time of the first (issue #85).
+  const [again] = await database
+    .select({ createdAt: submissions.createdAt })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, market.challengeId),
+        eq(submissions.verifierId, market.verifierId),
+        eq(submissions.accountId, input.accountId),
+        eq(submissions.repoUrl, git.repoUrl),
+        eq(submissions.commit, git.commit),
+        eq(submissions.params, params),
+        eq(submissions.status, 'couldnt_finish'),
+        gt(submissions.decidedAt, new Date(now.getTime() - RESUBMIT_WINDOW_MS)),
+        notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
+      ),
+    )
+    .orderBy(asc(submissions.createdAt))
+    .limit(1);
+  const countsAt = again?.createdAt ?? now;
+  if (again ? countsAt.getTime() > market.dueAt.getTime() : now.getTime() >= market.dueAt.getTime()) {
     throw new EngineError('market_closed', `market ${market.id} is past its due date`);
   }
   if (pair.challenge.repoUrl && !pair.challenge.bundleSha256) {
@@ -131,6 +153,7 @@ export async function createSubmission(
           params,
           status: 'snapshotting',
           createdAt: now,
+          countsAt,
         })
         .returning();
       return row;

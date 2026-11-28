@@ -578,8 +578,16 @@ export const submissions = pgTable(
     message: text('message'),
     /** The verdict's permanent evidence (F-005-AC6): `GET /api/v1/submissions/{id}/evidence`. */
     evidenceUrl: text('evidence_url'),
-    /** The submission time that counts against a market's due date. */
+    /** When it was made. */
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    /**
+     * The submission time that counts against a market's due date: its `createdAt`, except for the
+     * same code submitted again after a `couldnt_finish`, within 7 days of that result, which keeps
+     * the earlier one's (issue #85, `server/verification/outcome.ts`).
+     */
+    countsAt: timestamp('counts_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
     /** Why it stalled: `retries_exhausted`. */

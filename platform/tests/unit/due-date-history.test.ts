@@ -42,6 +42,7 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
     resolvedOutcome: null,
     resolvedAt: null,
     solution: null,
+    resubmitUntil: null,
     createdAt: t(0),
     ...over,
   };
