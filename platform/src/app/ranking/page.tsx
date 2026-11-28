@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { Badge, EmptyState, Fine, Table, TableBody, TableCaption, Td, Th, ScrollArea } from '@/components/ui';
 import { money, pct, signedMoney } from '@/lib/format';
 import { rankingPath } from '@/lib/nav';
@@ -53,8 +54,8 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
   const agents = agentsParam !== '0' && agentsParam !== 'false';
   const sortParam = one(sp.sort);
   const sort: RankingSort = isRankingSort(sortParam) ? sortParam : 'profit';
-  const order = one(sp.order) === 'asc' ? 'asc' : 'desc';
-  const rows = await ranking({ limit: SHOWN, agents, sort, order });
+  const orderParam = one(sp.order);
+  const order = orderParam === 'asc' ? 'asc' : 'desc';
 
   const href = (patch: { sort?: RankingSort; order?: 'asc' | 'desc'; agents?: boolean }) => {
     const p = new URLSearchParams();
@@ -66,6 +67,14 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
     const q = p.toString();
     return q ? `${rankingPath}?${q}` : rankingPath;
   };
+  // A sort or order the ranking doesn't have (an old `sort=trades` link) goes to the address of the order
+  // shown, so the address never names a column the page isn't sorted by.
+  if (
+    (sortParam !== undefined && !isRankingSort(sortParam)) ||
+    (orderParam !== undefined && orderParam !== 'asc' && orderParam !== 'desc')
+  )
+    redirect(href({}));
+  const rows = await ranking({ limit: SHOWN, agents, sort, order });
   const current = COLUMNS.find((c) => c.sort === sort)!;
 
   return (
