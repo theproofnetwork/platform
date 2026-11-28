@@ -57,7 +57,7 @@ export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
           </span>
         )}
       </div>
-      {Object.keys(verifier.versions).length > 0 && (
+      {verifier.official && Object.keys(verifier.versions).length > 0 && (
         <div className="mt-1 font-mono text-xs text-subtle" title="What it checks with, at the commit it is pinned to">
           {Object.entries(verifier.versions)
             .map(([tool, version]) => `${toolLabel(tool)} ${version}`)

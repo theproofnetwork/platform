@@ -12,19 +12,34 @@ import { z } from 'zod';
 
 /** A tool's name: lower case `a-z0-9-`, starting with a letter, e.g. `lean`. */
 const TOOL = /^[a-z][a-z0-9-]{0,23}$/;
-/** A version or revision: letters, digits and `.-+_`, at most 40 characters, e.g. `v4.34.0-rc2`. */
-const VERSION = /^[A-Za-z0-9._+-]{1,40}$/;
+/**
+ * A version or revision: letters, digits and `.-+_`, at most 40 characters, not starting with `-`
+ * (it would read as a command-line flag, `--help`), e.g. `v4.34.0-rc2`.
+ */
+const VERSION = /^[A-Za-z0-9._+][A-Za-z0-9._+-]{0,39}$/;
+/**
+ * Words that name a moving target, not a version: a verifier pinned to a commit
+ * can't check with "latest" (#95's review). Compared ignoring case.
+ */
+export const RESERVED_VERSIONS = ['latest', 'stable', 'nightly', 'main', 'master', 'head', 'any', 'none'];
 export const MAX_VERSIONS = 5;
+
+function isReserved(v: string): boolean {
+  return RESERVED_VERSIONS.includes(v.toLowerCase());
+}
 
 /** A version as shown, else null. */
 export function cleanVersion(v: unknown): string | null {
-  return typeof v === 'string' && VERSION.test(v) ? v : null;
+  return typeof v === 'string' && VERSION.test(v) && !isReserved(v) ? v : null;
 }
 
 export const VerifierVersions = z
   .record(
     z.string().regex(TOOL, 'a tool’s name: lower case a-z, 0-9 and -, starting with a letter, at most 24'),
-    z.string().regex(VERSION, 'a plain version: letters, digits and . - + _, at most 40 characters'),
+    z
+      .string()
+      .regex(VERSION, 'a plain version: letters, digits and . - + _, not starting with -, at most 40 characters')
+      .refine((v) => !isReserved(v), `a version, not ${RESERVED_VERSIONS.join(', ')}`),
   )
   .refine((v) => Object.keys(v).length <= MAX_VERSIONS, `at most ${MAX_VERSIONS} versions`);
 

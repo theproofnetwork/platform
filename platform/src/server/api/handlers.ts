@@ -42,6 +42,8 @@ import { parseBody, parseParam, parseQuery, respond, route, toIso } from './http
 import { openApiDocument } from './openapi';
 import * as S from './schemas';
 import { normalizeSearch } from '@/lib/search';
+import { isReservedVerifierSlug } from '@/lib/names';
+import { slugify } from '@/lib/slug';
 import { follow, unfollow } from '../follows';
 import { setProblemTags } from '../problems';
 import { normalizeTag, normalizeTags } from '@/lib/tags';
@@ -125,6 +127,11 @@ export const postVerifier = route(async (req) => {
   const body = await parseBody(req, S.CreateVerifierRequest);
   // Official means checked and maintained by the platform: only an admin can say so (#78's review).
   if (body.official && !isAdmin) throw new ApiError(403, 'forbidden', 'only admins mark a verifier official');
+  // The platform's own slugs, `lean` among them, are an admin's to give (#95's review), also when made from the name.
+  const slug = body.slug ?? slugify(body.name, 'verifier');
+  if (!isAdmin && isReservedVerifierSlug(slug)) {
+    throw new ApiError(403, 'forbidden', `the slug "${slug}" is reserved for the platform's verifiers: choose another`);
+  }
   const verifier = await createVerifier({ ...body, createdBy: principal.account.id });
   return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { status: 201, principal });
 });
