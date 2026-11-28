@@ -507,5 +507,43 @@ exit 1
         for value in ("yes", 1, ["propext"]):
             self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), constructive=value)
 
+    # -- the challenge's axioms are Lean's own (#111) -------------------------------------------
+
+    # Without Init.Core, which declares propext: Lean's Nat, Eq, Quot and Classical.choice are in
+    # Init.Prelude. comparator needs the kernel's built-in constants in every export; those that come
+    # after Init.Prelude are stand-ins here.
+    PRELUDE = ("prelude\nimport Init.Prelude\nuniverse u\n"
+               "def eagerReduce {α : Sort u} (a : α) : α := a\n"
+               "abbrev autoParam (α : Sort u) (_ : Lean.Syntax) : Sort u := α\n"
+               "def String.mk (data : List Char) : String := String.ofList data\n"
+               + "".join(f"def Nat.{op} (m _ : Nat) : Nat := m\n" for op in ("gcd", "land", "lor", "xor", "shiftLeft", "shiftRight")))
+
+    def challenge_check(self):
+        """What the challenge check of the last run said, and its message."""
+        return self.run_.verdicts.get("challenge"), self.run_.logs.get("challenge", "")
+
+    def test_a_challenge_that_redefines_an_axiom_of_lean_is_invalid(self):
+        # M1ngXU's review of #66, point 2: the fake propext was "allowed" and identical to the
+        # challenge's, so a proof of False from it passed.
+        fake = self.PRELUDE + "axiom propext : False\n"
+        chal = self.lean("Chal", {"Chal.lean": fake + "theorem target : False := sorry\n"})
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(fake + "theorem target : False := propext\n"), challenge=chal)
+        verdict, log = self.challenge_check()
+        self.assertEqual(verdict, ("decline", "challenge_invalid"))
+        self.assertIn("redefines Lean's axiom propext", log)
+
+    def test_a_challenge_that_changes_what_an_axiom_of_lean_stands_on_is_invalid(self):
+        # propext stated as Lean states it, on an Iff that only goes one way: False = True.
+        fake = self.PRELUDE + ("structure Iff (a b : Prop) : Prop where\n  intro ::\n  mp : a → b\n"
+                               "axiom propext {a b : Prop} : Iff a b → Eq a b\n")
+        chal = self.lean("Chal", {"Chal.lean": fake + "theorem target : False := sorry\n"})
+        proof = ("theorem target : False :=\n  (@Eq.subst Prop (fun p => p → False) False True\n"
+                 "    (@propext False True (Iff.intro (fun _ => True.intro))) (fun x => x)) True.intro\n")
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(fake + proof), challenge=chal)
+        verdict, log = self.challenge_check()
+        self.assertEqual(verdict, ("decline", "challenge_invalid"))
+        self.assertRegex(log, r"The challenge's Iff(\.intro)? isn't Lean's own")
+
+
 if __name__ == "__main__":
     unittest.main()
