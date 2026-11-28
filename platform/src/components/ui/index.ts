@@ -24,6 +24,7 @@ export { Field, Input, Textarea } from './Input';
 export { Note } from './Note';
 export { KeyValue, Panel } from './Panel';
 export { HoverPopover, Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
+export { Tip } from './Tip';
 export { RuledList } from './RuledList';
 export { ScrollArea } from './ScrollArea';
 export { NativeSelect, SortSelect } from './NativeSelect';

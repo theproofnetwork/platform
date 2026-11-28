@@ -46,6 +46,7 @@ export function HoverPopover({
   className,
   triggerClassName,
   align = 'start',
+  asChild = false,
 }: {
   /** The trigger's content; it is rendered in a button. */
   trigger: React.ReactNode;
@@ -54,6 +55,8 @@ export function HoverPopover({
   /** Replaces the trigger's dotted underline, for a trigger that is a mark of its own (a verifier's tick). */
   triggerClassName?: string;
   align?: React.ComponentProps<typeof P.Content>['align'];
+  /** The trigger is one element of its own (a `Button`), used as is instead of being put in a button. */
+  asChild?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -80,6 +83,7 @@ export function HoverPopover({
     >
       <P.Trigger
         type="button"
+        asChild={asChild}
         onPointerEnter={hover(true)}
         onPointerLeave={hover(false)}
         onClick={(e) => {
@@ -89,10 +93,14 @@ export function HoverPopover({
             byHover.current = false;
           }
         }}
-        className={cn(
-          'cursor-pointer text-left focus-visible:outline-1 focus-visible:outline-ink',
-          triggerClassName ?? 'border-b border-dotted border-rule-strong hover:border-ink',
-        )}
+        className={
+          asChild
+            ? undefined
+            : cn(
+                'cursor-pointer text-left focus-visible:outline-1 focus-visible:outline-ink',
+                triggerClassName ?? 'border-b border-dotted border-rule-strong hover:border-ink',
+              )
+        }
       >
         {trigger}
       </P.Trigger>

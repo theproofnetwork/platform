@@ -2,6 +2,7 @@
 
 import { Plus, UserRound } from 'lucide-react';
 import Link from 'next/link';
+import { HoverCard } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ProblemCard } from '@/components/cards/Cards';
 import { CommentEntryList } from '@/components/LinkLists';
@@ -35,6 +36,7 @@ import {
   TabsList,
   TabsTrigger,
   ScrollArea,
+  Tip,
 } from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
@@ -155,6 +157,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   );
   // The market under the pointer, anywhere on the page.
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  // The Prediction tab's zoom, which the trading widget's timeline follows (#77).
+  const [ahead, setAhead] = useState<[number, number] | null>(null);
   // Bumped after the viewer trades, so the discussion re-reads their stake.
   const [version, setVersion] = useState(0);
   const filled = useCallback(() => setVersion((v) => v + 1), []);
@@ -255,13 +259,14 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             signedIn={viewer.signedIn}
             count={problem.followerCount}
           />
-          <span
-            className="inline-flex items-center gap-1 px-1 font-mono text-[13px] text-subtle"
-            title={`${problem.traderCount} ${problem.traderCount === 1 ? 'trader has' : 'traders have'} traded on it`}
+          <Tip
+            content={`${problem.traderCount} ${problem.traderCount === 1 ? 'trader has' : 'traders have'} traded on it`}
           >
-            <UserRound aria-hidden="true" strokeWidth={1.5} className="size-4" />
-            {problem.traderCount}
-          </span>
+            <span tabIndex={0} className="inline-flex items-center gap-1 px-1 font-mono text-[13px] text-subtle">
+              <UserRound aria-hidden="true" strokeWidth={1.5} className="size-4" />
+              {problem.traderCount}
+            </span>
+          </Tip>
         </div>
         <div className="pt-6 max-sm:pt-0">
           <Button asChild variant="outline" size="md" className="font-serif text-[15px] whitespace-nowrap">
@@ -323,6 +328,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         onHover={setHoveredId}
         onPick={(id) => select(id === picked?.id && several ? null : id)}
         createHref={`${createPath}?problem=${problem.number}`}
+        ahead={ahead}
+        onAhead={setAhead}
       />
 
       <div className="mt-8">
@@ -336,6 +343,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           signedIn={viewer.signedIn}
           positions={viewer.positions}
           onFilled={onFilled}
+          range={ahead}
         />
       </div>
 
@@ -436,6 +444,8 @@ function DataSection({
   onHover,
   onPick,
   createHref,
+  ahead,
+  onAhead,
 }: {
   markets: MarketJson[];
   fills: Record<string, FillJson[]>;
@@ -445,6 +455,9 @@ function DataSection({
   onHover: (id: string | null) => void;
   onPick: (id: string) => void;
   createHref: string;
+  /** The zoom of the Prediction tab, from now on, shared with the trading widget (#77); `null` is all of it. */
+  ahead: [number, number] | null;
+  onAhead: (v: [number, number]) => void;
 }) {
   const [tab, setTab] = useState<Tab>('history');
   const [linear, setLinear] = useState(false);
@@ -527,12 +540,7 @@ function DataSection({
                 colors={markets.map((m) => colorOf(m.id))}
                 linear={linear}
                 onFocusLine={(i) => onHover(i === null ? null : (markets[i]?.id ?? null))}
-                caption={
-                  <>
-                    <b>Figure 1.</b> YES price of {several ? 'each market' : 'the market'}: the probability of a proof
-                    by its due date.
-                  </>
-                }
+                legend={false}
               />
               {points.length > 2 && (
                 <div className="mt-3">
@@ -546,7 +554,7 @@ function DataSection({
         </TabsContent>
         <TabsContent value="prediction" className="pt-4">
           {f ? (
-            <figure>
+            <>
               <PredictionPlot
                 f={f}
                 markets={open.map((m) => ({
@@ -559,26 +567,27 @@ function DataSection({
                 axes
                 highlight={focusId}
                 onHighlight={onHover}
+                range={ahead ?? undefined}
               />
-              <figcaption className="mt-2 font-sans text-[13px] text-subtle">
-                {f.expected !== null ? (
-                  <>
-                    Expected date among solves by {day(new Date(f.curve[f.curve.length - 1].at))}:{' '}
-                    <b className="text-accent">{day(new Date(f.expected))}</b>; {pct(1 - f.solvedByLast)} say not solved
-                    by then.
-                  </>
-                ) : (
-                  'The markets give no chance of a proof by their due dates.'
-                )}
-                {!f.monotone && (
-                  <>
-                    {' '}
-                    A dot off the line is a market priced above a later one: it can’t be more likely to be solved by an
-                    earlier date, so the line is the closest rising fit.
-                  </>
-                )}
-              </figcaption>
-            </figure>
+              {f.expected === null && (
+                <p className="mt-2 font-sans text-[13px] text-subtle">
+                  The markets give no chance of a proof by their due dates.
+                </p>
+              )}
+              {/* The same zoom as the trading widget's timeline (#77). */}
+              {open.length > 1 && (
+                <div className="mt-3">
+                  <RangeBrush
+                    start={f.from}
+                    end={f.curve[f.curve.length - 1].at}
+                    value={ahead ?? [f.from, f.curve[f.curve.length - 1].at]}
+                    onChange={onAhead}
+                    line={f.curve.map((p) => ({ at: p.at, v: p.price }))}
+                    startLabel="now"
+                  />
+                </div>
+              )}
+            </>
           ) : (
             <p className="py-10 text-center text-muted">No open market to predict from.</p>
           )}
@@ -632,14 +641,21 @@ function DataSection({
   );
 }
 
-/** The chart's points from `a` to `b`: those inside, after the price in force at `a`. */
+/**
+ * The chart's points from `a` to `b`: those inside, between the prices in force at `a` and at `b`, so the lines run
+ * across the whole window even where it holds a few trades or none (a window of hours, #77).
+ */
 function zoomPoints<T extends { at: string }>(points: T[], [a, b]: [number, number]): T[] {
   const before = points.findLast((p) => Date.parse(p.at) < a);
   const inside = points.filter((p) => {
     const t = Date.parse(p.at);
     return t >= a && t <= b;
   });
-  return before ? [{ ...before, at: new Date(a).toISOString() }, ...inside] : inside;
+  const out = before ? [{ ...before, at: new Date(a).toISOString() }, ...inside] : inside;
+  const last = out[out.length - 1];
+  const after = points.some((p) => Date.parse(p.at) > b);
+  if (last && after && Date.parse(last.at) < b) out.push({ ...last, at: new Date(b).toISOString() });
+  return out;
 }
 
 /**
@@ -678,55 +694,71 @@ function SolvedBy({
           const arrow = change !== null && Math.abs(change) >= 0.005;
           return (
             <li key={m.id}>
-              <button
-                type="button"
-                onPointerEnter={() => onHover(m.id)}
-                onPointerLeave={() => onHover(null)}
-                onFocus={() => onHover(m.id)}
-                onBlur={() => onHover(null)}
-                onClick={() => onPick(m.id)}
-                aria-pressed={pickedId === m.id}
-                title={marketDetails(m, pickedId === m.id)}
-                className={cn(
-                  'grid w-full cursor-pointer grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-3 px-2 py-2 text-left font-mono text-[13px]',
-                  focusId === m.id && 'bg-highlight',
-                  pickedId === m.id && 'outline outline-1 outline-rule-strong',
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className="size-2.5 self-center rounded-full"
-                  style={{ background: colorOf(m.id) }}
-                />
-                <span className="text-ink">{shortDay(m.dueAt)}</span>
-                <span className="text-muted">{money(m.volumeMicro, 0)}</span>
-                <span className="min-w-14 text-right whitespace-nowrap">
-                  {m.status === 'resolved' && m.resolvedOutcome ? (
-                    <span className={m.resolvedOutcome === 'yes' ? 'text-up' : 'text-down'}>
-                      {m.resolvedOutcome.toUpperCase()} ✓
-                    </span>
-                  ) : m.status === 'closed' ? (
-                    <span className="text-xs text-muted" title="Past its due date: waiting for a verdict">
-                      verifying
-                    </span>
-                  ) : (
-                    <>
-                      {arrow && (
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'mr-1 inline-block align-[0.05em] text-[13px] leading-none',
-                            change! > 0 ? 'text-up' : 'text-down',
-                          )}
-                        >
-                          {change! > 0 ? '▲' : '▼'}
+              {/* The market's details in a card at once on hover (#77), beside the list. */}
+              <HoverCard.Root openDelay={0} closeDelay={80}>
+                <HoverCard.Trigger asChild>
+                  <button
+                    type="button"
+                    onPointerEnter={() => onHover(m.id)}
+                    onPointerLeave={() => onHover(null)}
+                    onFocus={() => onHover(m.id)}
+                    onBlur={() => onHover(null)}
+                    onClick={() => onPick(m.id)}
+                    aria-pressed={pickedId === m.id}
+                    className={cn(
+                      'grid w-full cursor-pointer grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-3 px-2 py-2 text-left font-mono text-[13px]',
+                      focusId === m.id && 'bg-highlight',
+                      pickedId === m.id && 'outline outline-1 outline-rule-strong',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="size-2.5 self-center rounded-full"
+                      style={{ background: colorOf(m.id) }}
+                    />
+                    <span className="sr-only">{marketDetails(m, pickedId === m.id)}</span>
+                    <span className="text-ink">{shortDay(m.dueAt)}</span>
+                    <span className="text-muted">{money(m.volumeMicro, 0)}</span>
+                    <span className="min-w-14 text-right whitespace-nowrap">
+                      {m.status === 'resolved' && m.resolvedOutcome ? (
+                        <span className={m.resolvedOutcome === 'yes' ? 'text-up' : 'text-down'}>
+                          {m.resolvedOutcome.toUpperCase()} ✓
                         </span>
+                      ) : m.status === 'closed' ? (
+                        <Tip content="Past its due date: waiting for a verdict">
+                          <span className="text-xs text-muted">verifying</span>
+                        </Tip>
+                      ) : (
+                        <>
+                          {arrow && (
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'mr-1 inline-block align-[0.05em] text-[13px] leading-none',
+                                change! > 0 ? 'text-up' : 'text-down',
+                              )}
+                            >
+                              {change! > 0 ? '▲' : '▼'}
+                            </span>
+                          )}
+                          {pct(yes)}
+                        </>
                       )}
-                      {pct(yes)}
-                    </>
-                  )}
-                </span>
-              </button>
+                    </span>
+                  </button>
+                </HoverCard.Trigger>
+                <HoverCard.Portal>
+                  <HoverCard.Content
+                    side="left"
+                    align="start"
+                    sideOffset={10}
+                    collisionPadding={16}
+                    className="z-50 w-72 border border-frame bg-card p-3 font-sans text-[13px] shadow-sm"
+                  >
+                    <MarketDetails m={m} picked={pickedId === m.id} color={colorOf(m.id)} />
+                  </HoverCard.Content>
+                </HoverCard.Portal>
+              </HoverCard.Root>
             </li>
           );
         })}
@@ -787,6 +819,34 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
 }
 
 /** What hovering a market in "Solved by …?" tells (issue #77): its question, creation, liquidity and trades. */
+/** The "Solved by" card for a market: its question, dates, liquidity and trading. */
+function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; color: string }) {
+  return (
+    <>
+      <p className="flex items-baseline gap-2 font-serif text-[15px] leading-snug text-ink">
+        <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />
+        {m.question}
+      </p>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <dt className="text-muted">created</dt>
+        <dd className="font-mono">{day(m.createdAt)}</dd>
+        <dt className="text-muted">due</dt>
+        <dd className="font-mono">{day(m.dueAt)}</dd>
+        <dt className="text-muted">liquidity b</dt>
+        <dd className="font-mono">{money(BigInt(Math.round(m.b)), 0)}</dd>
+        <dt className="text-muted">collateral</dt>
+        <dd className="font-mono">{money(m.collateralMicro, 0)}</dd>
+        <dt className="text-muted">trades</dt>
+        <dd className="font-mono">{m.orderCount}</dd>
+        <dt className="text-muted">volume</dt>
+        <dd className="font-mono">{money(m.volumeMicro, 0)}</dd>
+      </dl>
+      <p className="mt-2 text-xs text-muted">{picked ? 'Click to unpick it.' : 'Click to trade it in the widget.'}</p>
+    </>
+  );
+}
+
+/** The same, read out to a screen reader. */
 function marketDetails(m: MarketJson, picked: boolean): string {
   return [
     m.question,

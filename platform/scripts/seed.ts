@@ -34,6 +34,7 @@ import {
   type Account,
   type Challenge,
   type Verifier,
+  verifiers,
 } from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
@@ -53,6 +54,8 @@ import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { settleDue } from '@/server/verification/outcome';
+import { images } from '@/db/verify-schema';
+import { digestOf, imagesOf } from '@/server/compute/images';
 import { decide, standIn, type MadeUp } from './stand-in';
 
 const db = getDb();
@@ -1082,6 +1085,23 @@ async function expireMarkets(expired: SeededMarket[]) {
   return expired.length;
 }
 
+/**
+ * Marks every seeded verifier's images as copied, as a verification node would once it had fetched them, so the
+ * verifiers are `ready` and the dev build can open new markets (#78: "why can't I open a new deadline?"). Nothing is
+ * fetched: the fake runner decides every run.
+ */
+async function markImagesCopied() {
+  const now = new Date();
+  for (const v of await db.select({ manifest: verifiers.manifest }).from(verifiers)) {
+    for (const name of imagesOf(v.manifest)) {
+      await db
+        .insert(images)
+        .values({ digest: digestOf(name), name, status: 'done', createdAt: now, endedAt: now })
+        .onConflictDoUpdate({ target: images.digest, set: { status: 'done', endedAt: now } });
+    }
+  }
+}
+
 // -- main ------------------------------------------------------------------------
 
 async function main() {
@@ -1115,6 +1135,7 @@ async function main() {
   // Last of the random steps, so the ones before draw the same numbers as before it was added.
   const long = await seedLongDiscussion(open, traders);
   const variety = await seedVariety(verifier, dev.admin, people, traders);
+  await markImagesCopied();
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();

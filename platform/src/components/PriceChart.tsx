@@ -43,10 +43,12 @@ export function PriceChart({
   colors,
   linear: linearProp,
   onFocusLine,
+  legend = true,
 }: {
   points: ChartPoint[];
   labels: string[];
-  caption: ReactNode;
+  /** Under the chart; none when left out. */
+  caption?: ReactNode;
   /** The two outcomes of one market: draw the first only, the other is its complement. */
   binary?: boolean;
   /** The line in front while no legend entry is focused: drawn heavier, the others faded (the picked market). */
@@ -59,6 +61,8 @@ export function PriceChart({
   linear?: boolean;
   /** Told when a legend entry is focused (`null` when left), so the page can bring the same market forward elsewhere. */
   onFocusLine?: (i: number | null) => void;
+  /** The legend under the chart; leave it out where the page lists the lines itself (the challenge page's "Solved by"). */
+  legend?: boolean;
 }) {
   const colorOf = (i: number) => colors?.[i] ?? defaultColorOf(i);
   const box = useRef<HTMLDivElement>(null);
@@ -155,7 +159,7 @@ export function PriceChart({
   const endsToday = day(new Date(t1)) === today;
   // Regular markers between the two ends, kept clear of their labels: by time, whole days at a
   // step that gives about five; by trade, every so many fills.
-  const marks = dateMarks(width, pad, linear, times, t0, t1, xk).filter(
+  const marks = dateMarks(width, pad, linear, times, t0, t1, xk, short).filter(
     (m) => m.x - pad.l > 48 && width - pad.r - m.x > 48,
   );
 
@@ -205,7 +209,7 @@ export function PriceChart({
                 className={v === 0.5 ? 'stroke-rule' : 'stroke-rule-soft'}
               />
               <text x={pad.l - 8} y={y(v) + 4} textAnchor="end" className="fill-muted font-mono text-[11px]">
-                {v === 0.5 ? '0.5' : v}
+                {Math.round(v * 100)}%
               </text>
             </g>
           ))}
@@ -289,7 +293,7 @@ export function PriceChart({
             {date(t0)}
           </text>
           <text x={width - pad.r} y={height - 4} textAnchor="end" className="fill-muted font-mono text-[11px]">
-            {endsToday ? 'today' : date(t1)}
+            {endsToday ? 'now' : date(t1)}
           </text>
           {/* A dot where each line ends, as in the mockup. */}
           {lines.map((i) => {
@@ -329,7 +333,7 @@ export function PriceChart({
           </div>
         )}
       </div>
-      {lines.length > 1 && (
+      {legend && lines.length > 1 && (
         <Caption className="text-right">
           {lines.map((i) => (
             <span
@@ -346,21 +350,23 @@ export function PriceChart({
           ))}
         </Caption>
       )}
-      <Caption>
-        {caption}{' '}
-        {linearProp === undefined && (
-          <Button
-            type="button"
-            variant="quiet"
-            onClick={() => {
-              setLinear(!linear);
-              track('chart_axis_toggled', { on: !linear });
-            }}
-          >
-            {linear ? 'space by trade' : 'space by time'}
-          </Button>
-        )}
-      </Caption>
+      {(caption || linearProp === undefined) && (
+        <Caption>
+          {caption}{' '}
+          {linearProp === undefined && (
+            <Button
+              type="button"
+              variant="quiet"
+              onClick={() => {
+                setLinear(!linear);
+                track('chart_axis_toggled', { on: !linear });
+              }}
+            >
+              {linear ? 'space by trade' : 'space by time'}
+            </Button>
+          )}
+        </Caption>
+      )}
     </div>
   );
 }
@@ -373,10 +379,19 @@ function dayDot(ms: number): string {
   return `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+const HOUR = 3_600_000;
+
+/** "14:00", UTC. */
+function hourDot(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+}
+
 /**
- * The chart's date markers: about five, at round days when spaced by time (1,
- * 2, 7, 14 or 30 days apart), or at evenly spaced fills when spaced by trade,
- * each labelled with its day.
+ * The chart's date markers: about five, at round times when spaced by time (1,
+ * 2, 3, 6 or 12 hours, or 1, 2, 7, 14 or 30 days apart), or at evenly spaced
+ * fills when spaced by trade, each labelled with its day, or its time of day
+ * over a span shorter than a day (`short`).
  */
 export function dateMarks(
   width: number,
@@ -386,14 +401,20 @@ export function dateMarks(
   t0: number,
   t1: number,
   xk: (k: number) => number,
+  short = false,
 ): { x: number; label: string }[] {
   const want = Math.max(2, Math.floor((width - pad.l - pad.r) / 120));
+  const label = (t: number) => (short ? hourDot(t) : dayDot(t));
   if (linear) {
     const span = t1 - t0;
-    const step = [1, 2, 7, 14, 30, 61, 91].map((d) => d * DAY).find((s) => span / s <= want) ?? 182 * DAY;
+    const steps = [...[1, 2, 3, 6, 12].map((h) => h * HOUR), ...[1, 2, 7, 14, 30, 61, 91].map((d) => d * DAY)];
+    const step = steps.find((s) => span / s <= want) ?? 182 * DAY;
     const out: { x: number; label: string }[] = [];
     for (let t = Math.ceil(t0 / step) * step; t < t1; t += step) {
-      out.push({ x: pad.l + ((t - t0) / Math.max(span, 1)) * (width - pad.l - pad.r), label: dayDot(t) });
+      out.push({
+        x: pad.l + ((t - t0) / Math.max(span, 1)) * (width - pad.l - pad.r),
+        label: step < DAY ? hourDot(t) : dayDot(t),
+      });
     }
     return out;
   }
@@ -401,7 +422,7 @@ export function dateMarks(
   const out: { x: number; label: string }[] = [];
   for (let i = 1; i < want; i++) {
     const k = Math.round((i * (times.length - 1)) / want);
-    out.push({ x: xk(k), label: dayDot(times[k]) });
+    out.push({ x: xk(k), label: label(times[k]) });
   }
   return out;
 }
