@@ -48,6 +48,3 @@ A challenge may choose what a proof may depend on (its parameter `axioms`): some
 `Classical.choice`, with the first two always included, since Lean's own library rests on them. Leaving out
 `Classical.choice` asks for a constructive proof. Without a choice, all three are allowed. Nothing beyond these can be
 allowed (no `sorryAx`, no `Lean.ofReduceBool`).
-
-## Not yet
-
