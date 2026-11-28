@@ -196,6 +196,7 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
     await wantImages(database, images);
     wakeMachines();
     events.log('verifier.created', { accountId: input.createdBy });
+    if (verifier.official) auditOfficial(verifier, false, input.createdBy);
     return verifier;
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -236,9 +237,36 @@ export async function blockVerifier(id: string, reason: string | null, database:
 }
 
 /** Marks a verifier official (checked and maintained by the platform), or not (issue #77). */
-export async function setVerifierOfficial(id: string, official: boolean, database: Db = getDb()): Promise<Verifier> {
+export async function setVerifierOfficial(
+  id: string,
+  official: boolean,
+  by: string,
+  database: Db = getDb(),
+): Promise<Verifier> {
+  const [before] = await database.select({ official: verifiers.official }).from(verifiers).where(eq(verifiers.id, id));
   const [row] = await database.update(verifiers).set({ official }).where(eq(verifiers.id, id)).returning();
+  auditOfficial(row, before?.official ?? null, by);
   return row;
+}
+
+/**
+ * Who made a verifier official, or not, and when (#78's review): an event, and a JSON line in the
+ * logs with the verifier and its old and new value, which the events table has no column for.
+ */
+export function auditOfficial(v: Verifier, before: boolean | null, by: string): void {
+  if (before === v.official) return;
+  events.log('verifier.official', { accountId: by });
+  console.info(
+    JSON.stringify({
+      level: 'info',
+      msg: 'verifier official',
+      verifier: v.slug,
+      id: v.id,
+      before,
+      after: v.official,
+      by,
+    }),
+  );
 }
 
 /** Verifiers an account may register per day, when not only admins may. */

@@ -112,7 +112,8 @@ export function cardVerifier(v: {
     commit: v.locator.git.commit,
     folder: v.locator.folder,
     official: v.official,
-    lean: isLeanVerifier(v) ? LEAN_VERIFIER_LEAN : null,
+    // Only the platform's own Lean verifier: a third party's in the same folder says nothing (#78's review).
+    lean: v.official && isLeanVerifier(v) ? LEAN_VERIFIER_LEAN : null,
   };
 }
 

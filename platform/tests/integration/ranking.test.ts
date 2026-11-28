@@ -49,9 +49,9 @@ describe('the ranking', () => {
 
     const res = await api('GET', '/ranking');
     expect(res.status).toBe(200);
-    const items = res.body.items as { rank: number; handle: string; profitMicro: string; markets: number }[];
+    const items = res.body.items as { rank: number; handle: string; profitMicro: string }[];
     expect(items.map((i) => i.handle)).toEqual(['bob', 'carol']);
-    expect(items[0]).toMatchObject({ rank: 1, markets: 1 });
+    expect(items[0]).toMatchObject({ rank: 1 });
     // Bob: 7 winning shares minus what his order in the resolved market cost (not the open one).
     const [b] = await db.select().from(accounts).where(eq(accounts.handle, 'bob'));
     const bobOrders = await db.select().from(orders).where(eq(orders.accountId, b.id));
@@ -59,25 +59,23 @@ describe('the ranking', () => {
     // To two significant figures, as comment stakes are (lib/stake.ts).
     expect(BigInt(items[0].profitMicro)).toBe(coarseStakeMicro(7_000_000n - wonCost));
     expect(BigInt(items[1].profitMicro)).toBeLessThan(0n);
-    // Never a balance or an open position.
+    // Never a balance, an open position, or a count of trades or markets (the user, on #78).
     expect(Object.keys(items[0]).sort()).toEqual([
       'displayName',
       'handle',
       'investedMicro',
       'isBot',
-      'markets',
       'profitMicro',
       'proofs',
       'rank',
       'roi',
-      'trades',
       'url',
       'volumeMicro',
       'winRate',
     ]);
   });
 
-  it('I77-AC2: has ROI, win rate, volume, trades and proofs, and sorts by any of them either way', async () => {
+  it('I77-AC2: has ROI, win rate, volume and proofs, and sorts by any of them either way', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const carol = await personWithToken('carol');
@@ -85,7 +83,7 @@ describe('the ranking', () => {
     const open = await makeMarket(alice.account.id, 'open', 'Still open');
     await buy(bob.token, won.marketId, 'no', '7000000');
     await buy(carol.token, won.marketId, 'yes', '3000000');
-    // Carol trades more, in the open market: volume and trades, not profit.
+    // Carol also trades in a market still trading: none of it counts until it resolves.
     for (let i = 0; i < 3; i++) await buy(carol.token, open.marketId, 'yes', '1000000');
     await comment(bob.token, won.marketId);
     await comment(carol.token, won.marketId);
@@ -94,18 +92,21 @@ describe('the ranking', () => {
     const byProfit = (await api('GET', '/ranking')).body;
     expect(byProfit).toMatchObject({ sort: 'profit', order: 'desc' });
     const bob1 = byProfit.items.find((i: { handle: string }) => i.handle === 'bob');
-    expect(bob1).toMatchObject({ markets: 1, winRate: 1, trades: 1, proofs: 0 });
+    expect(bob1).toMatchObject({ winRate: 1, proofs: 0 });
     expect(bob1.roi).toBeCloseTo(Number(bob1.profitMicro) / Number(bob1.investedMicro), 1);
+    // ROI to two significant figures.
+    expect(String(Math.abs(bob1.roi)).replace(/^0\.0*|\./g, '').length).toBeLessThanOrEqual(2);
     // Carol's trades in the market still trading don't count: they could be matched against the tape.
-    expect(byProfit.items.find((i: { handle: string }) => i.handle === 'carol')).toMatchObject({
-      winRate: 0,
-      trades: 1,
-    });
+    const carol1 = byProfit.items.find((i: { handle: string }) => i.handle === 'carol');
+    expect(carol1).toMatchObject({ winRate: 0 });
+    // Her volume is her one order in the resolved market, rounded: the three open ones are left out.
+    expect(BigInt(carol1.volumeMicro)).toBe(BigInt(carol1.investedMicro));
+    expect((await api('GET', '/ranking?sort=trades')).status).toBe(400);
 
     // Ties go by handle; the order turns them round.
-    const byTrades = (await api('GET', '/ranking?sort=winRate')).body.items;
-    expect(byTrades.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol']);
-    expect(byTrades[0].rank).toBe(1);
+    const byWins = (await api('GET', '/ranking?sort=winRate')).body.items;
+    expect(byWins.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol']);
+    expect(byWins[0].rank).toBe(1);
     const fewest = (await api('GET', '/ranking?sort=winRate&order=asc')).body.items;
     expect(fewest.map((i: { handle: string }) => i.handle)).toEqual(['carol', 'bob']);
     expect((await api('GET', '/ranking?sort=balance')).status).toBe(400);
