@@ -43,7 +43,7 @@ import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
 import { day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
-import { createPath, submitPath } from '@/lib/paths';
+import { createPath, problemPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
@@ -823,14 +823,28 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
             <ul className="flex w-max gap-3">
               {cards.map((c) => (
                 <li key={c.problem.id} className="shrink-0">
-                  <HoverPopover
-                    align="start"
-                    triggerClassName="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
-                    trigger={c.problem.title}
-                    className="w-[min(420px,calc(100vw-32px))] p-0"
-                  >
-                    <ProblemCard card={c} size="narrow" />
-                  </HoverPopover>
+                  {/* A link that opens the problem; resting on it (or focusing it) shows its large card (#78). */}
+                  <HoverCard.Root openDelay={80} closeDelay={60}>
+                    <HoverCard.Trigger asChild>
+                      <Link
+                        href={problemPath(c.problem)}
+                        className="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
+                      >
+                        {c.problem.title}
+                      </Link>
+                    </HoverCard.Trigger>
+                    <HoverCard.Portal>
+                      <HoverCard.Content
+                        side="top"
+                        align="start"
+                        sideOffset={8}
+                        collisionPadding={16}
+                        className="z-50 w-[min(640px,calc(100vw-32px))] shadow-md"
+                      >
+                        <ProblemCard card={c} size="large" />
+                      </HoverCard.Content>
+                    </HoverCard.Portal>
+                  </HoverCard.Root>
                 </li>
               ))}
             </ul>
@@ -849,7 +863,6 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
   );
 }
 
-/** What hovering a market in "Solved by …?" tells (issue #77): its question, creation, liquidity and trades. */
 /** The "Solved by" card for a market: its question, dates, liquidity and trading. */
 function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; color: string }) {
   return (

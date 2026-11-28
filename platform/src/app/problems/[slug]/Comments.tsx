@@ -22,6 +22,7 @@ import {
   SortSelect,
 } from '@/components/ui';
 import { COMMENT_PAGE, COMMENT_SEARCH_MAX, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
+import { byOrder } from '@/lib/comment-order';
 import { Reactions, type ReactionsJson } from './Reactions';
 import { ago, shares } from '@/lib/format';
 import { commentAnchor, commentPath } from '@/lib/paths';
@@ -272,7 +273,8 @@ export function Comments({
   for (const c of known.values()) {
     if (c.parentId) children.set(c.parentId, [...(children.get(c.parentId) ?? []), c]);
   }
-  for (const list of children.values()) list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  // Replies in the order the discussion is sorted by, at every level (#78), as the server orders the top level.
+  for (const list of children.values()) list.sort(byOrder(sort));
   const add = (cs: CommentJson[]) =>
     setExtra((m) => {
       const next = new Map(m);
