@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { bm25, searchTokens } from '../../src/lib/search-ranking';
 const out = process.argv[2];
 type Doc = { id: string; name: string; statement: string; description: string; tokens: Record<string, string[]> };
@@ -37,6 +38,18 @@ for (const category of ['identifier', 'formal_fragment']) {
   }
 }
 fs.writeFileSync(path.join(out, 'queries.json'), JSON.stringify(queries, null, 2));
+const manifestPath = path.join(out, 'manifest.json');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+manifest.sha256 = Object.fromEntries(
+  ['corpus.json', 'queries.json'].map((name) => [
+    name,
+    createHash('sha256')
+      .update(fs.readFileSync(path.join(out, name)))
+      .digest('hex'),
+  ]),
+);
+fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+
 for (const variant of ['formal', 'authored']) {
   const postings = new Map<string, Map<number, number>>();
   const lengths: number[] = [];

@@ -18,7 +18,7 @@ x-logging: &logging
 
 x-postgres: &postgres
   build: .
-  image: proofexchange-postgres:19.0-vector0.8.2
+  image: proofexchange-postgres:19.0-vector0.8.7
   restart: unless-stopped
   logging: *logging
   entrypoint: ['/bin/sh', '/start.sh']

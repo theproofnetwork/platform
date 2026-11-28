@@ -27,7 +27,7 @@ for variant in ['formal','authored']:
    p=positions[[i for i,q in enumerate(queries)if category=='all'or q['category']==category]]
    rows.append({'variant':variant,'system':system,'category':category,'n':len(p),'hit1':float(np.mean(p<=1)),'hit10':float(np.mean(p<=10)),'hit20':float(np.mean(p<=20)),'mrr100':float(np.mean(np.where(p<=100,1/p,0))),'ndcg10':float(np.mean(np.where(p<=10,1/np.log2(p+1),0)))})
 with (out/'metrics.csv').open('w')as f:
- w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+ w=csv.DictWriter(f,fieldnames=list(rows[0]),lineterminator="\n");w.writeheader();w.writerows(rows)
 # Paired bootstrap on the small exploratory paraphrase set, not a tuned holdout.
 indices=[i for i,q in enumerate(queries)if q['category']=='paraphrase'];rng=np.random.default_rng(26);samples=rng.integers(0,len(indices),(10000,len(indices)));comparisons=[]
 for variant in ['formal','authored']:
@@ -37,7 +37,7 @@ for variant in ['formal','authored']:
 (out/'bootstrap.json').write_text(json.dumps(comparisons,indent=2))
 # Blind system identity, retain source IDs so a reviewer can inspect assumptions/context.
 with (out/'judging-pool.csv').open('w')as f:
- w=csv.writer(f);w.writerow(['query_id','query','candidate_id','statement','authored_description','relevance_0_to_3'])
+ w=csv.writer(f,lineterminator="\n");w.writerow(['query_id','query','candidate_id','statement','authored_description','relevance_0_to_3'])
  for qi in indices:
   pool={ids[queries[qi]['target']]}
   for ranks in rankings.values():pool.update(ranks[qi][:5])

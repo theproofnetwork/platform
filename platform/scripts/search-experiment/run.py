@@ -5,6 +5,7 @@ UTF-8 byte token upper bound at published rates, including every attempted retry
 import concurrent.futures, hashlib, json, math, os, pathlib, sys, threading, time
 import urllib.request, urllib.error
 import numpy as np
+from zipfile import BadZipFile
 OUT = pathlib.Path(sys.argv[1]); SMOKE = '--smoke' in sys.argv
 ACCOUNT = os.environ['CLOUDFLARE_ACCOUNT_ID']; TOKEN = os.environ['CLOUDFLARE_API_TOKEN']
 MODELS = {'qwen':('@cf/qwen/qwen3-embedding-0.6b',1024,.012), 'm3':('@cf/baai/bge-m3',1024,.012), 'small':('@cf/baai/bge-small-en-v1.5',384,.0203)}
@@ -21,7 +22,7 @@ def embedding(model,texts,query=False):
  if target.exists():
   try:
    with np.load(target) as cached:return cached['vectors']
-  except (OSError, ValueError):target.unlink(missing_ok=True)
+  except (OSError, ValueError, BadZipFile):target.unlink(missing_ok=True)
  bound=(sum(len(t.encode())+32 for t in texts)+len(INSTRUCTION)*len(texts) if query else sum(len(t.encode())+32 for t in texts))*rate/1e6
  for attempt in range(3):
   with lock:
