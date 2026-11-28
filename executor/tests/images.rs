@@ -409,7 +409,18 @@ impl Setup {
 struct Small(PathBuf);
 
 impl Small {
+    /// `None` skips the test, except where CI says it runs as root (`EXECUTOR_TEST_REQUIRE_ROOT`):
+    /// there a skip would pass unseen, so it fails instead.
     fn mount(s: &Setup, options: &str) -> Option<Small> {
+        let small = Self::try_mount(s, options);
+        assert!(
+            small.is_some() || std::env::var_os("EXECUTOR_TEST_REQUIRE_ROOT").is_none(),
+            "EXECUTOR_TEST_REQUIRE_ROOT is set, but no tmpfs ({options}) or no EXECUTOR_TEST_GIT_ROOTFS"
+        );
+        small
+    }
+
+    fn try_mount(s: &Setup, options: &str) -> Option<Small> {
         let at = s.dir.path().join("i");
         let root = fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0);
         let args = ["-t", "tmpfs", "-o", options, "tmpfs"];
