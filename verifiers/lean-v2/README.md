@@ -49,3 +49,11 @@ Proofs may use `propext`, `Quot.sound` and `Classical.choice`. A challenge can b
 statement about real numbers or using Mathlib's classical instances can't be constructive. `propext` and `Quot.sound`
 are always allowed, since Lean's own library rests on them. Nothing beyond these can be allowed (no `sorryAx`, no
 `Lean.ofReduceBool`).
+
+comparator holds a submission's axioms to the challenge's, so the challenge's must be Lean's own: a challenge written
+with `prelude` could declare `axiom propext : False`, and a "proof" from it would pass (#111). The check image has an
+export of Lean's own axioms and of the kernel's built-in constants (`Nat.add`, `eagerReduce`, ...), made from `Init`
+by the toolchain's lean4export when the image is built. The `challenge` check compares the challenge's allowed axioms
+with it, by comparator: name, universe parameters and type, and everything they and the built-in constants stand on
+(`Eq`, `Iff`, `Nat`, ...). Any difference makes the challenge `challenge_invalid`. `Quot.lift` and `Quot.ind` are
+checked by the Lean kernel, which replaces the export's `Quot` constants with its own and compares them.
