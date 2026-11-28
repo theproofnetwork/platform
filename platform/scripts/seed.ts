@@ -36,6 +36,8 @@ import {
   type Challenge,
   type Verifier,
 } from '@/db/schema';
+import { images } from '@/db/verify-schema';
+import { digestOf, imagesOf } from '@/server/compute/images';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
@@ -297,7 +299,7 @@ async function seedDevAccounts() {
 
 async function seedVerifier(admin: Account): Promise<Verifier> {
   const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
-  return createVerifier(
+  const verifier = await createVerifier(
     {
       name: 'Lean 4 + Mathlib (leanvfy)',
       slug: 'lean',
@@ -313,6 +315,14 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     },
     db,
   );
+  // The stand-in runs locally. Mark its fake image ready so submission seeding never needs a copy node.
+  for (const name of imagesOf(verifier.manifest)) {
+    await db
+      .insert(images)
+      .values({ digest: digestOf(name), name, status: 'done', createdAt: new Date() })
+      .onConflictDoUpdate({ target: images.digest, set: { status: 'done', error: null } });
+  }
+  return verifier;
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
