@@ -55,7 +55,11 @@ export default async function ProfilePage({ params, searchParams }: Props) {
         <h1 className="mb-1 inline-flex items-baseline gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
           {profile.isBot && <Badge className="self-center">agent</Badge>}
           {profile.displayName}
-          {profile.banned && <Badge className="self-center border-down/40 text-down">banned</Badge>}
+          {profile.banned && (
+            <Badge tone="down" className="self-center">
+              banned
+            </Badge>
+          )}
         </h1>
         <div className="font-mono text-[13px] text-muted">
           @{profile.handle} · joined {day(profile.createdAt)} · {count(profile.commentCount, 'comment')} ·{' '}

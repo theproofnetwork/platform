@@ -568,13 +568,24 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
 }
 
 /**
- * A banned account (issue #80): it posted spam on the first open problem, and
- * the admin banned it. Its comment stays, marked as from a banned account.
+ * A banned account (issue #80): it posted spam on the first open problem and
+ * opened a market on the second, and the admin banned it. Its comment stays,
+ * marked as from a banned account, and its market shows "creator banned".
  */
 async function seedBan(open: SeededMarket[], admin: Account) {
   const spammer = await createAccount({ handle: 'cheap-qed', displayName: 'Cheap QED' }, db);
   await postComment(
     { problemId: open[0].problemId, accountId: spammer.id, body: 'Buy QED cheap, message me for a deal!!!' },
+    db,
+  );
+  const [on] = await db.select().from(markets).where(eq(markets.id, open[1].id));
+  await createMarket(
+    {
+      challengeId: on.challengeId,
+      verifierId: on.verifierId,
+      creatorId: spammer.id,
+      dueAt: new Date(on.dueAt.getTime() + 200 * 86_400_000),
+    },
     db,
   );
   await banAccount({ handle: spammer.handle, reason: 'Spam in the comments.', by: admin }, db);

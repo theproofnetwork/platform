@@ -122,6 +122,7 @@ export const Challenge = z
     id: Id,
     slug: z.string(),
     title: z.string(),
+    creatorBanned: z.boolean().meta({ description: 'Whoever made it is banned by an admin (issue #80).' }),
     description: z.string().nullable().optional().meta({
       description: 'Markdown with TeX math. Never decides anything. Left out of summaries (`view=summary`).',
     }),
@@ -242,6 +243,10 @@ export const Market = z
     }),
     question: z.string().meta({ description: 'The market as a question on its own.' }),
     status: MarketStatus,
+    creatorBanned: z.boolean().meta({
+      description:
+        'Whoever opened it is banned by an admin (issue #80). It trades and resolves as any market; see also `challenge.creatorBanned`.',
+    }),
     challenge: Challenge,
     verifier: Verifier,
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
@@ -917,6 +922,17 @@ export const AccountBan = z
     bannedAt: TimestampOrNull,
     bannedBy: z.string().nullable().meta({ description: 'The admin who banned it, by handle.' }),
     reason: z.string().nullable(),
+    history: z
+      .array(
+        z.object({
+          action: z.enum(['banned', 'unbanned']).meta({ description: '`banned` also when a ban was given again.' }),
+          by: z.string().nullable().meta({ description: 'The admin, by handle.' }),
+          reason: z.string().nullable().meta({ description: 'The reason given; `null` when lifted.' }),
+          previousReason: z.string().nullable().meta({ description: 'The reason of the ban in force before.' }),
+          at: Timestamp,
+        }),
+      )
+      .meta({ description: 'Every ban and lift, the latest first (at most 50).' }),
   })
   .meta({
     id: 'AccountBan',
