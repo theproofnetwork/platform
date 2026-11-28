@@ -1,4 +1,4 @@
-import { CHANGE_WINDOW_MS, isOfficialVerifier, type CardJson } from '@/lib/cards';
+import { cardVerifier, CHANGE_WINDOW_MS, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
 import { marketsOfProblems, priceHistories, pricesAt, type MarketView } from './views';
 
@@ -21,14 +21,7 @@ export async function cardsFor(rows: MarketView[], now = new Date()): Promise<Ca
     const v = row.verifier;
     return {
       problem: { id: row.problem.id, number: row.problem.number, slug: row.problem.slug, title: row.problem.title },
-      verifier: {
-        slug: v.slug,
-        name: v.name,
-        repoUrl: v.locator.git.repoUrl,
-        commit: v.locator.git.commit,
-        folder: v.locator.folder,
-        official: isOfficialVerifier(v.locator.git.repoUrl),
-      },
+      verifier: cardVerifier(v),
       markets: (byProblem.get(row.problem.id) ?? [row]).map((m) => {
         const yes = m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
         return {

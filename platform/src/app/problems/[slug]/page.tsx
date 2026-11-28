@@ -10,6 +10,7 @@ import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
 import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@/server/comments';
+import { cardsFor } from '@/server/cards';
 import { pageUrl } from '@/server/site';
 import {
   accountPositions,
@@ -116,12 +117,19 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   }
 
   // How the problem links to others (`server/links.ts`): one market per problem.
-  const related = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
+  const linkFilter = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
   const [outgoing, incoming, mentionedIn] = await Promise.all([
-    listMarkets({ ...related, linkedFrom: problem.id }),
-    listMarkets({ ...related, linksTo: problem.id }),
+    listMarkets({ ...linkFilter, linkedFrom: problem.id }),
+    listMarkets({ ...linkFilter, linksTo: problem.id }),
     listCommentFeed({ linksTo: problem.id, limit: LINKS_SHOWN }),
   ]);
+
+  // Related problems as cards: what it links to, then what links to it, each once.
+  const seen = new Set<string>([problem.id]);
+  const relatedRows = [...outgoing.items, ...incoming.items].filter(
+    (m) => !seen.has(m.problem.id) && (seen.add(m.problem.id), true),
+  );
+  const related = await cardsFor(relatedRows);
 
   const initial: Initial = {
     problem: toWire(problem) as ProblemJson,
@@ -130,6 +138,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
     selected: typeof wanted === 'string' ? wanted : null,
     comments: toWire(comments) as CommentListJson,
     linked: linked && (toWire(linked) as CommentThreadJson),
+    related,
     links: {
       outgoing: toWire(outgoing.items) as MarketJson[],
       incoming: toWire(incoming.items) as MarketJson[],

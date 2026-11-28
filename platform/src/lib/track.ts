@@ -35,6 +35,8 @@ export type EventName =
   | 'finish_left'
   // trading
   | 'market_picked'
+  // a problem page's data tab (issue #77): history, prediction or trades
+  | 'problem_tab'
   | 'order_placed'
   | 'order_refused'
   | 'sell_opened'
@@ -84,6 +86,8 @@ export interface EventData {
   signedIn?: boolean;
   /** A toggle's new state. */
   on?: boolean;
+  /** A problem page's data tab (issue #77). */
+  tab?: 'history' | 'prediction' | 'trades';
   /**
    * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'whatsapp' | 'link'; how much a sell was:
    * '10' | '50' | '100' | 'custom'; a sort: 'top' | 'new' | …; a reaction's emoji; a finish step:

@@ -790,6 +790,13 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
     .where(eq(markets.problemId, p.id))
     .orderBy(asc(markets.dueAt), asc(markets.id));
   const items = await hydrate(rows, database, 'description');
+  const [counts] = await database
+    .select({
+      followers: sql<number>`(select count(*)::int from ${follows} where ${follows.problemId} = ${p.id})`,
+      traders: sql<number>`(select count(distinct o.account_id)::int from ${orders} o join ${markets} m on m.id = o.market_id where m.problem_id = ${p.id})`,
+      creator: sql<string | null>`(select handle from ${accounts} where id = ${p.createdBy} and not is_house)`,
+    })
+    .from(sql`(select 1) one`);
   return {
     id: p.id,
     number: p.number,
@@ -805,6 +812,9 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
       items.map((m) => m.kind as MarketKind),
     ),
     markets: items,
+    followerCount: counts.followers,
+    traderCount: counts.traders,
+    creator: counts.creator ? { handle: counts.creator, url: pageUrl(userPath(counts.creator)) } : null,
     createdAt: p.createdAt,
   };
 }

@@ -16,6 +16,10 @@ const COLORS = ['#1d1d1d', '#b31b1b', '#2f6db3', '#8a6d1f', '#5b8a3a', '#7a4b9a'
 
 /** The colour of a chart's line `i`, for a legend kept outside the chart. */
 export function colorOf(i: number): string {
+  return defaultColorOf(i);
+}
+
+function defaultColorOf(i: number): string {
   return COLORS[i % COLORS.length];
 }
 
@@ -36,6 +40,9 @@ export function PriceChart({
   binary = labels.length === 2,
   strong = null,
   endings = [],
+  colors,
+  linear: linearProp,
+  onFocusLine,
 }: {
   points: ChartPoint[];
   labels: string[];
@@ -46,7 +53,14 @@ export function PriceChart({
   strong?: number | null;
   /** What to write where a line ends instead of its last price, such as a resolved market's outcome ("NO"). */
   endings?: (string | null)[];
+  /** Each line's colour, instead of the chart's own. */
+  colors?: string[];
+  /** Spaced by time (`true`) or by trade; given, the caller switches it and the chart shows no switch. */
+  linear?: boolean;
+  /** Told when a legend entry is focused (`null` when left), so the page can bring the same market forward elsewhere. */
+  onFocusLine?: (i: number | null) => void;
 }) {
+  const colorOf = (i: number) => colors?.[i] ?? defaultColorOf(i);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(820);
   useEffect(() => {
@@ -66,7 +80,8 @@ export function PriceChart({
   // sheer cliffs. The clock then shows at the two ends and in the hover readout.
   // The linear one is true to time, and starts just before the first fill so the
   // stretch before anyone traded does not squeeze the history.
-  const [linear, setLinear] = useState(false);
+  const [linearState, setLinear] = useState(false);
+  const linear = linearProp ?? linearState;
   const tEnd = times[times.length - 1];
   const t0 = linear && points.length > 1 ? times[1] - Math.max((tEnd - times[1]) * 0.1, 60_000) : times[0];
   const t1 = Math.max(tEnd, t0 + 1);
@@ -279,10 +294,10 @@ export function PriceChart({
               key={i}
               tabIndex={0}
               className={`ml-3.5 cursor-default transition-opacity ${faded(i) ? 'opacity-40' : ''} ${lead === i ? 'text-ink' : ''}`}
-              onPointerEnter={() => setFocus(i)}
-              onPointerLeave={() => setFocus(null)}
-              onFocus={() => setFocus(i)}
-              onBlur={() => setFocus(null)}
+              onPointerEnter={() => (setFocus(i), onFocusLine?.(i))}
+              onPointerLeave={() => (setFocus(null), onFocusLine?.(null))}
+              onFocus={() => (setFocus(i), onFocusLine?.(i))}
+              onBlur={() => (setFocus(null), onFocusLine?.(null))}
             >
               <span style={{ color: colorOf(i) }}>━</span> {labels[i]}
             </span>
@@ -291,16 +306,18 @@ export function PriceChart({
       )}
       <Caption>
         {caption}{' '}
-        <Button
-          type="button"
-          variant="quiet"
-          onClick={() => {
-            setLinear(!linear);
-            track('chart_axis_toggled', { on: !linear });
-          }}
-        >
-          {linear ? 'space by trade' : 'space by time'}
-        </Button>
+        {linearProp === undefined && (
+          <Button
+            type="button"
+            variant="quiet"
+            onClick={() => {
+              setLinear(!linear);
+              track('chart_axis_toggled', { on: !linear });
+            }}
+          >
+            {linear ? 'space by trade' : 'space by time'}
+          </Button>
+        )}
       </Caption>
     </div>
   );

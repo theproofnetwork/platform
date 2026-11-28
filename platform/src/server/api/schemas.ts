@@ -352,6 +352,12 @@ export const Problem = z
       description:
         'Every market on it, in any status, the soonest due first; their challenges without the Lean statement.',
     }),
+    followerCount: z.number().int().meta({ description: 'Accounts following it.' }),
+    traderCount: z.number().int().meta({ description: 'Accounts that have traded in any of its markets.' }),
+    creator: z
+      .object({ handle: z.string(), url: PageUrl })
+      .nullable()
+      .meta({ description: 'Who opened it; null for one the platform opened.' }),
     createdAt: Timestamp,
   })
   .meta({

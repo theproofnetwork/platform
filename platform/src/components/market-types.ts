@@ -92,6 +92,10 @@ export interface ProblemJson {
   /** What its markets ask together: "Twin primes solved by …?". */
   question: string;
   markets: MarketJson[];
+  followerCount: number;
+  traderCount: number;
+  /** Who opened it; null for the platform. */
+  creator: { handle: string; url: string } | null;
   createdAt: string;
 }
 

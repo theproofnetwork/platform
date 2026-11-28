@@ -1,0 +1,537 @@
+'use client';
+
+import { TriangleAlert, X } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useRef, useState, type PointerEvent } from 'react';
+import { shortDate, useWidth } from '@/components/cards/useWidth';
+import type { MarketJson, PositionJson } from '@/components/market-types';
+import { refusal } from '@/components/orders';
+import { SignInLink } from '@/components/SignInLink';
+import { Button, cn, Input, Note, SegmentedControl } from '@/components/ui';
+import { incoherent } from '@/lib/forecast';
+import { CURRENCY, money, pct } from '@/lib/format';
+import { orderShares, parseAmount, stageForBelief, stagedPrice, stagedShares, type Stage } from '@/lib/staging';
+import { track } from '@/lib/track';
+import { MarketContract } from './MarketContract';
+
+function yesOf(m: MarketJson): number {
+  return m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+}
+
+/** Micro-units as a typed amount: 300000000 → "+300", −12500000 → "-12.5". */
+function amountText(micro: number): string {
+  const v = micro / 1e6;
+  return `${v > 0 ? '+' : ''}${Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, '')}`;
+}
+
+/**
+ * The trading widget (issue #77): bet on several of a problem's markets at
+ * once. The plot shows each open market's due date and YES price (the
+ * dashed "market" line) and the viewer's belief (the solid line), which
+ * starts at the market. Dragging anywhere moves the closest market's dot,
+ * which stages the bet that moves that market's price to the belief
+ * (`lib/staging.ts`); a click picks a market, and its amount can be typed
+ * (+ buys, − sells) with Yes or No. "Bet" places every staged trade, one
+ * order per market, each at the price it was quoted or better.
+ */
+export function TradingWidget({
+  markets,
+  colorOf,
+  pickedId,
+  focusId,
+  onPick,
+  onHover,
+  signedIn,
+  positions,
+  onFilled,
+}: {
+  markets: MarketJson[];
+  colorOf: (id: string) => string;
+  pickedId: string | null;
+  focusId: string | null;
+  onPick: (id: string) => void;
+  onHover: (id: string | null) => void;
+  signedIn: boolean;
+  positions: PositionJson[];
+  onFilled: () => void;
+}) {
+  const router = useRouter();
+  const open = markets.filter((m) => m.status === 'open');
+  const [stages, setStages] = useState<Stage[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [notes, setNotes] = useState<{ ok: boolean; text: string }[]>([]);
+  // What is typed in the amount box for the picked market, while it is being typed.
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const selected = open.find((m) => m.id === pickedId) ?? null;
+  const stageOf = (id: string) => stages.find((s) => s.marketId === id);
+  const belief = (m: MarketJson) => {
+    const s = stageOf(m.id);
+    return (s && stagedPrice(yesOf(m), m.b, s)) ?? yesOf(m);
+  };
+  const setStage = (marketId: string, s: Pick<Stage, 'side' | 'amountMicro'> | null) =>
+    setStages((all) => {
+      const rest = all.filter((x) => x.marketId !== marketId);
+      // Newest first in the list, as the mockup's: the market being worked on on top.
+      return s ? [{ marketId, ...s }, ...rest] : rest;
+    });
+
+  if (open.length === 0) return null;
+
+  const total = stages.reduce((sum, s) => sum + s.amountMicro, 0);
+  const beliefs = open.map(belief);
+  const held = (m: MarketJson, side: 'yes' | 'no') =>
+    BigInt(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
+
+  async function place() {
+    setBusy(true);
+    setNotes([]);
+    const out: { ok: boolean; text: string }[] = [];
+    const done: string[] = [];
+    for (const s of stages.filter((x) => x.amountMicro !== 0)) {
+      const m = open.find((x) => x.id === s.marketId);
+      if (!m) continue;
+      const label = `${shortDate(m.dueAt)} ${s.side.toUpperCase()}`;
+      const n = orderShares(yesOf(m), m.b, s);
+      if (n === null) {
+        out.push({ ok: false, text: `${label}: too small to trade.` });
+        continue;
+      }
+      try {
+        // Quoted on the live board, and sent with that quote as its bound, as every order on the site is.
+        const quote = await fetch(`/api/v1/markets/${m.id}/quote`, {
+          method: 'POST',
+          credentials: 'omit',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ outcome: s.side, sharesMicro: n.toString() }),
+        });
+        const q = (await quote.json()) as { costMicro?: string };
+        if (!quote.ok || !q.costMicro) {
+          out.push({ ok: false, text: `${label}: no quote.` });
+          continue;
+        }
+        const res = await fetch(`/api/v1/markets/${m.id}/orders`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            outcome: s.side,
+            sharesMicro: n.toString(),
+            maxCostMicro: q.costMicro,
+            idempotencyKey: crypto.randomUUID(),
+          }),
+        });
+        const body = await res.json();
+        if (res.ok) {
+          done.push(s.marketId);
+          track('order_placed', { side: n > 0n ? 'buy' : 'sell', outcome: s.side });
+          out.push({
+            ok: true,
+            text: `${label}: ${n > 0n ? 'bought' : 'sold'} for ${money(BigInt(body.costMicro) < 0n ? -BigInt(body.costMicro) : BigInt(body.costMicro))}.`,
+          });
+        } else {
+          track('order_refused', { reason: String(body.error?.code ?? res.status) });
+          out.push({ ok: false, text: `${label}: ${refusal(res.status, body).result.text}` });
+        }
+      } catch {
+        out.push({ ok: false, text: `${label}: network error; check your trades.` });
+      }
+    }
+    setStages((all) => all.filter((s) => !done.includes(s.marketId)));
+    setNotes(out);
+    setBusy(false);
+    if (done.length > 0) {
+      onFilled();
+      router.refresh(); // the balance in the header
+    }
+  }
+
+  const sel = selected && (stageOf(selected.id) ?? null);
+  const side = sel?.side ?? 'yes';
+  const selP = selected ? yesOf(selected) : 0;
+  const selQ = selected && sel ? stagedPrice(selP, selected.b, sel) : null;
+  const selShares = selected && sel ? stagedShares(selP, selected.b, sel) : null;
+  const overSell =
+    selected &&
+    sel &&
+    sel.amountMicro < 0 &&
+    selShares !== null &&
+    BigInt(Math.floor(-selShares)) > held(selected, sel.side);
+
+  return (
+    <section aria-label="Trading widget" className="border border-rule bg-card">
+      <div className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        <div className="border-rule p-4 max-lg:border-b lg:border-r">
+          <BeliefPlot
+            markets={open}
+            beliefs={beliefs}
+            colorOf={colorOf}
+            pickedId={selected?.id ?? null}
+            focusId={focusId}
+            onHover={onHover}
+            onDrag={(m, q) => {
+              if (m.id !== pickedId) onPick(m.id);
+              setDraft(null);
+              setStage(m.id, stageForBelief(yesOf(m), q, m.b));
+            }}
+          />
+          {incoherent(beliefs) && (
+            <p className="mt-2 font-sans text-xs text-subtle">
+              Your belief falls with a later date somewhere: a proof can’t be less likely by a later date. Each market
+              is traded on its own, so it can be staged, but it is a bet against yourself.
+            </p>
+          )}
+        </div>
+        <div className="flex flex-col p-4 font-sans text-sm">
+          <div className="text-[11px] tracking-wider text-muted uppercase">Selected market</div>
+          {selected ? (
+            <>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <span className="font-mono text-[17px]">{shortDate(selected.dueAt)}</span>
+                <SegmentedControl
+                  value={side}
+                  onValueChange={(v) => {
+                    if (sel) setStage(selected.id, { side: v, amountMicro: sel.amountMicro });
+                    else setStage(selected.id, { side: v, amountMicro: 0 });
+                  }}
+                  options={[
+                    {
+                      value: 'yes',
+                      label: 'Yes',
+                      selectedClassName: 'data-[state=on]:border-up data-[state=on]:bg-up',
+                    },
+                    {
+                      value: 'no',
+                      label: 'No',
+                      selectedClassName: 'data-[state=on]:border-down data-[state=on]:bg-down',
+                    },
+                  ]}
+                  aria-label="Yes or No"
+                />
+                <label className="ml-auto flex items-center gap-1.5 border border-rule-strong px-2 focus-within:border-ink">
+                  <span className="sr-only">Amount (+ buys, − sells)</span>
+                  <Input
+                    inputMode="decimal"
+                    value={draft ?? (sel && sel.amountMicro !== 0 ? amountText(sel.amountMicro) : '')}
+                    placeholder="+0"
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      const v = parseAmount(e.target.value);
+                      setStage(selected.id, v === null ? null : { side, amountMicro: v });
+                    }}
+                    onBlur={() => setDraft(null)}
+                    className="w-20 border-0 px-0 py-1 font-mono focus:outline-none"
+                  />
+                  <span className="font-mono text-muted">{CURRENCY}</span>
+                </label>
+              </div>
+              <div className="mt-2 text-xs text-muted">
+                {sel && sel.amountMicro !== 0 ? (
+                  selQ === null ? (
+                    'More than the market can pay for a sale.'
+                  ) : (
+                    <>
+                      {pct(selP)} → {pct(selQ)} ·{' '}
+                      {sel.amountMicro > 0 && selShares !== null
+                        ? `pays ${money(BigInt(Math.floor(selShares)), 0)} if ${side === 'yes' ? 'solved' : 'not solved'} by then`
+                        : `sells ${money(BigInt(Math.floor(-(selShares ?? 0))), 0)} of ${side.toUpperCase()} shares`}
+                      {overSell && <span className="text-down"> — more than you hold</span>}
+                    </>
+                  )
+                ) : (
+                  <>YES at {pct(selP)}. Drag its dot to your belief, or type an amount: + buys, − sells.</>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="mt-2 text-xs text-muted">Click a market’s dot, or drag anywhere in the plot.</p>
+          )}
+
+          <div className="mt-4 border-t border-rule-soft pt-3 text-[11px] tracking-wider text-muted uppercase">
+            Staged trades
+          </div>
+          {stages.length === 0 ? (
+            <p className="mt-2 text-xs text-faint">None yet.</p>
+          ) : (
+            <ul className="mt-1">
+              {stages
+                .filter((s) => s.amountMicro !== 0)
+                .map((s) => {
+                  const m = open.find((x) => x.id === s.marketId);
+                  if (!m) return null;
+                  return (
+                    <li
+                      key={s.marketId}
+                      className={cn(
+                        'grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px]',
+                        s.marketId === pickedId && 'bg-highlight',
+                      )}
+                    >
+                      <button type="button" className="cursor-pointer text-left" onClick={() => onPick(s.marketId)}>
+                        {amountText(s.amountMicro)}
+                      </button>
+                      <span className={s.side === 'yes' ? 'text-up' : 'text-down'}>
+                        {s.side === 'yes' ? 'Yes' : 'No'}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="size-2 rounded-full"
+                          style={{ background: colorOf(m.id) }}
+                        />
+                        {shortDate(m.dueAt)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
+                        onClick={() => setStage(s.marketId, null)}
+                        className="cursor-pointer text-faint hover:text-ink"
+                      >
+                        <X aria-hidden="true" className="size-3.5" />
+                      </button>
+                    </li>
+                  );
+                })}
+            </ul>
+          )}
+
+          <div className="mt-auto pt-4">
+            <p className="flex items-center gap-1.5 border border-[#e8d9b0] bg-[#fdf6e3] px-2.5 py-1.5 text-xs text-[#7a5b12]">
+              <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+              User content — read the full source first.
+            </p>
+            <div className="mt-3 flex items-center gap-4">
+              {selected && <MarketContract market={selected} />}
+              <span className="ml-auto font-mono text-[13px] whitespace-nowrap">
+                total {money(BigInt(Math.round(total)), 0)}
+              </span>
+              {signedIn ? (
+                <Button
+                  type="button"
+                  size="md"
+                  className="bg-accent px-6"
+                  disabled={busy || stages.every((s) => s.amountMicro === 0)}
+                  onClick={place}
+                >
+                  {busy ? 'Placing…' : 'Bet'}
+                </Button>
+              ) : (
+                <Button asChild size="md" className="bg-accent px-4">
+                  <SignInLink>Sign in to bet</SignInLink>
+                </Button>
+              )}
+            </div>
+            {stages.length > 1 && (
+              <p className="mt-1.5 text-right text-[11px] text-faint">
+                One order per market, each at its quote or better.
+              </p>
+            )}
+            {notes.map((n, i) => (
+              <Note key={i} ok={n.ok}>
+                {n.text}
+              </Note>
+            ))}
+            {!signedIn && (
+              <p className="mt-2 text-right text-xs text-muted">
+                New here?{' '}
+                <Link href="/sign-up" className="underline">
+                  Sign up
+                </Link>{' '}
+                for play money.
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The widget's plot: x from today to the last due date, y the probability.
+ * Each market has a dashed vertical line at its due date, labelled at the
+ * top; the dashed line joins the market prices, the solid one the beliefs,
+ * and a bar between the two shows each staged move (green up, red down).
+ */
+function BeliefPlot({
+  markets,
+  beliefs,
+  colorOf,
+  pickedId,
+  focusId,
+  onHover,
+  onDrag,
+}: {
+  markets: MarketJson[];
+  beliefs: number[];
+  colorOf: (id: string) => string;
+  pickedId: string | null;
+  focusId: string | null;
+  onHover: (id: string | null) => void;
+  onDrag: (m: MarketJson, q: number) => void;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>(520);
+  const height = 260;
+  const pad = { l: 28, r: 14, t: 34, b: 24 };
+  const [now] = useState(() => Date.now());
+  const dues = markets.map((m) => Date.parse(m.dueAt));
+  const t1 = Math.max(...dues);
+  const span = Math.max(t1 - now, 1);
+  const tEnd = t1 + span * 0.04;
+  const x = (t: number) => pad.l + ((t - now) / (tEnd - now)) * (width - pad.l - pad.r);
+  const y = (p: number) => pad.t + (1 - p) * (height - pad.t - pad.b);
+  const pOf = (py: number) => Math.min(0.99, Math.max(0.01, 1 - (py - pad.t) / (height - pad.t - pad.b)));
+  const dragging = useRef<MarketJson | null>(null);
+
+  const toSvg = (e: PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { px: ((e.clientX - r.left) / r.width) * width, py: ((e.clientY - r.top) / r.height) * height };
+  };
+  const nearest = (px: number) =>
+    markets.reduce((best, m, i) => (Math.abs(x(dues[i]) - px) < Math.abs(x(Date.parse(best.dueAt)) - px) ? m : best));
+
+  // Month ticks, none so close to "today" that the labels would collide.
+  const ticks = monthTicks(now, tEnd).filter((t) => x(t) - pad.l > 44);
+  const marketLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(yesOf(m))}`).join('');
+  const beliefLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(beliefs[i])}`).join('');
+
+  return (
+    <div ref={ref}>
+      <div className="mb-1 flex gap-5 font-sans text-xs text-subtle">
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block h-0.5 w-5 bg-accent" /> your belief
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-5 border-t-2 border-dashed border-faint" /> market
+        </span>
+      </div>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        width="100%"
+        height={height}
+        role="img"
+        aria-label="Your belief against the market: drag to set the probability of a proof by each due date"
+        className="block cursor-ns-resize touch-none select-none"
+        onPointerDown={(e) => {
+          const { px, py } = toSvg(e);
+          const m = nearest(px);
+          dragging.current = m;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onDrag(m, pOf(py));
+        }}
+        onPointerMove={(e) => {
+          const { px, py } = toSvg(e);
+          if (dragging.current) onDrag(dragging.current, pOf(py));
+          else onHover(nearest(px).id);
+        }}
+        onPointerUp={() => (dragging.current = null)}
+        onPointerLeave={() => !dragging.current && onHover(null)}
+      >
+        {[0, 0.5, 1].map((v) => (
+          <g key={v}>
+            <line
+              x1={pad.l}
+              x2={width - pad.r}
+              y1={y(v)}
+              y2={y(v)}
+              strokeDasharray={v === 0.5 ? '3 3' : undefined}
+              className={v === 0.5 ? 'stroke-rule' : 'stroke-rule-soft'}
+            />
+            <text x={pad.l - 8} y={y(v) + 3} textAnchor="end" className="fill-faint font-mono text-[10px]">
+              {v === 0.5 ? '0.5' : v}
+            </text>
+          </g>
+        ))}
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={x(t)} x2={x(t)} y1={pad.t} y2={y(0)} className="stroke-rule-soft" />
+            <text x={x(t)} y={height - 6} textAnchor="middle" className="fill-faint font-mono text-[10px]">
+              {monthLabel(t)}
+            </text>
+          </g>
+        ))}
+        <text x={pad.l} y={height - 6} className="fill-faint font-mono text-[10px]">
+          today
+        </text>
+        {markets.map((m, i) => {
+          const strong = m.id === pickedId || m.id === focusId;
+          return (
+            <g key={m.id}>
+              <line
+                x1={x(dues[i])}
+                x2={x(dues[i])}
+                y1={pad.t - 6}
+                y2={y(0)}
+                strokeDasharray="3 3"
+                stroke={colorOf(m.id)}
+                strokeOpacity={strong ? 0.9 : 0.4}
+              />
+              <text
+                x={x(dues[i])}
+                y={pad.t - 12}
+                textAnchor="middle"
+                className={cn('font-mono text-[10px]', strong ? 'font-bold' : '')}
+                fill={strong ? colorOf(m.id) : 'var(--color-muted)'}
+              >
+                {shortDate(m.dueAt).slice(0, 5)}
+              </text>
+            </g>
+          );
+        })}
+        <path d={marketLine} fill="none" strokeDasharray="5 4" strokeWidth={1.25} className="stroke-faint" />
+        {markets.map((m, i) => {
+          const p = yesOf(m);
+          const q = beliefs[i];
+          if (Math.abs(q - p) < 0.002) return null;
+          return (
+            <line
+              key={m.id}
+              x1={x(dues[i])}
+              x2={x(dues[i])}
+              y1={y(p)}
+              y2={y(q)}
+              strokeWidth={6}
+              strokeOpacity={0.3}
+              className={q > p ? 'stroke-up' : 'stroke-down'}
+            />
+          );
+        })}
+        <path d={beliefLine} fill="none" strokeWidth={2} className="stroke-accent" />
+        {markets.map((m, i) => (
+          <g key={m.id}>
+            <circle cx={x(dues[i])} cy={y(yesOf(m))} r={2.5} className="fill-faint" />
+            <circle
+              cx={x(dues[i])}
+              cy={y(beliefs[i])}
+              r={m.id === pickedId ? 6.5 : 4.5}
+              strokeWidth={m.id === pickedId ? 2.5 : 1.5}
+              className={m.id === pickedId ? 'fill-card stroke-accent' : 'fill-accent stroke-card'}
+            />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+/** First days of months between `a` and `b`, at most five, evenly thinned. */
+function monthTicks(a: number, b: number): number[] {
+  const out: number[] = [];
+  const d = new Date(a);
+  let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+  while (t < b) {
+    out.push(t);
+    const n = new Date(t);
+    t = Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 1);
+  }
+  const step = Math.ceil(out.length / 5);
+  return out.filter((_, i) => i % step === 0);
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "May 27": a month tick, UTC. */
+function monthLabel(t: number): string {
+  const d = new Date(t);
+  return `${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear() % 100).padStart(2, '0')}`;
+}

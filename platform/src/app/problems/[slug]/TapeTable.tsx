@@ -23,12 +23,21 @@ export function TapeTable({
   n,
   caption,
   absolute = false,
+  colorOf,
 }: {
   fills: TapeFill[];
   n: number;
   caption?: React.ReactNode;
   absolute?: boolean;
+  /** A dot of the market's colour before its label (issue #77). */
+  colorOf?: (market: string) => string | undefined;
 }) {
+  const dot = (market: string | undefined) => {
+    const c = market && colorOf?.(market);
+    return c ? (
+      <span aria-hidden="true" className="mr-1.5 inline-block size-2 rounded-full" style={{ background: c }} />
+    ) : null;
+  };
   if (fills.length === 0) return <EmptyState>No trades yet.</EmptyState>;
   const mixed = fills.some((f) => f.market !== undefined);
   return (
@@ -77,13 +86,23 @@ export function TapeTable({
                   )}
                 </Link>
               </Td>
-              {mixed && <Td className="whitespace-nowrap text-subtle max-sm:hidden">{o.market}</Td>}
+              {mixed && (
+                <Td className="whitespace-nowrap text-subtle max-sm:hidden">
+                  {dot(o.market)}
+                  {o.market}
+                </Td>
+              )}
               <Td className={`whitespace-nowrap ${sell ? 'text-down' : 'text-up'}`}>
                 {sell ? 'sell' : 'buy'}
                 {/* On phones the outcome joins the side, for the width. */}
                 <span className={`sm:hidden ${OUTCOME[o.outcome].text}`}> {o.outcome.toUpperCase()}</span>
                 {/* And the market, under them. */}
-                {mixed && <span className="block text-xs text-subtle sm:hidden">{o.market}</span>}
+                {mixed && (
+                  <span className="block text-xs text-subtle sm:hidden">
+                    {dot(o.market)}
+                    {o.market}
+                  </span>
+                )}
               </Td>
               <Td numeric>{shares(sell ? o.sharesMicro.slice(1) : o.sharesMicro, 2)}</Td>
               <Td className={`max-sm:hidden ${OUTCOME[o.outcome].text}`}>{o.outcome.toUpperCase()}</Td>
