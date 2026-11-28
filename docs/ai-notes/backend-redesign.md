@@ -60,7 +60,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 ## Running it
 
-**Deploy dev** (`deploy-dev.yml` does the same from GitHub; token in the secret `CLOUDFLARE_DEV_TOKEN`), in `platform/`:
+**Deploy dev**, in `platform/`. `deploy-dev.yml` does **only the Worker deploys** from GitHub (token in the secret `CLOUDFLARE_DEV_TOKEN`): after a change in `executor/`, the node bundle has to be built, published and named in `wrangler.verify.jsonc` by hand, or the machines keep running the old executor. Migrations are by hand too.
 ```sh
 scripts/dev-db.sh npm run db:migrate              # through pg-dev.qedmarket.com, behind Access
 ../executor/bundle.sh node.tgz                    # what nodes run. Wait for CI first: only it tests as root
@@ -68,6 +68,8 @@ npx tsx --env-file=.env scripts/publish-node-bundle.ts node.tgz   # its name goe
 npx vinext-cloudflare deploy                      # with .env moved away
 rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
 ```
+**Don't set anything on the web Worker in the dashboard** (#105): put it into `platform/cloudflare.config.ts`, or make it a secret. After a dashboard edit the deploy compares the live Worker with the config and aborts if it would remove or change something, which includes `environment: "production"` on `VERIFY`, added by Cloudflare and not expressible in the config. Run "Deploy dev" with `overwrite_dashboard` once, after moving what should stay into the config. It is off by default, so that a setting nobody wrote down stops the deploy instead of being deleted.
+
 `0005` and `0006` were edited while only tests had run them: a database must be at the old `0020` (dev is), or new. One that ran them at `dd58585` lacks `outbox.tries` and a `CHECK`: make it anew.
 
 Each Worker names the other, so a new pair is deployed twice. Nodes already running keep their version until they end.

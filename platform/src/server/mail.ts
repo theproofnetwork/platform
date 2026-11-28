@@ -16,6 +16,8 @@ export interface Mail {
   text: string;
   /** Made with the text by `lib/mail-html.ts` `renderMail`, never without it. */
   html: string;
+  /** Where a reply goes, when not to `MAIL_FROM`. */
+  replyTo?: string;
 }
 
 const outbox: Mail[] = [];
@@ -54,6 +56,7 @@ export async function sendMail(mail: Mail): Promise<void> {
     subject: mail.subject,
     text: mail.text,
     html: mail.html,
+    ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
   });
   if (error) throw new Error(`resend: ${error.message}`);
 }

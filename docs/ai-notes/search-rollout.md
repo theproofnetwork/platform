@@ -13,7 +13,7 @@ Scope agreed 2026-11-28: ship BM25 first; prepare Cloudflare embeddings for a la
 
 ## Index lifecycle
 
-`0017_search_retrieval` adds pgvector, the derived search documents, term postings and dirty queue. It also adds the GIN index for protected exact matches and a covering index for corpus statistics. Trigger invalidation covers challenge creation and changes to slug, title, description, parameters or a late-arriving statement. Stale postings/vectors are removed in the source write's transaction; the next job rebuilds them. Foreign keys cascade deletions. Migrations enqueue existing challenges without calling AI.
+`0019_search_retrieval` adds pgvector, the derived search documents, term postings and dirty queue. It also adds the GIN index for protected exact matches and a covering index for corpus statistics. Trigger invalidation covers challenge creation and changes to slug, title, description, parameters or a late-arriving statement. Stale postings/vectors are removed in the source write's transaction; the next job rebuilds them. Foreign keys cascade deletions. Migrations enqueue existing challenges without calling AI.
 
 The web Worker's existing minute cron processes 100 lexical documents then, only when enabled, up to 10 embedding documents. New records can take a minute plus backlog to enter BM25. The original keyword path is immediately available. `npm run search:index` drains/rechecks the lexical queue without source fetching or paid inference. The existing seed and `search:backfill` also fill lexical documents.
 

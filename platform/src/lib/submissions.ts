@@ -205,4 +205,25 @@ export const SUBMIT_MESSAGES: Record<string, string> = {
   too_many_snapshots: 'You have too many repositories being copied. Wait for one to finish.',
   unauthorized: 'You are signed out: your session has ended.',
   rate_limited: 'Too many requests. Wait a moment.',
+  verifier_not_ready: 'The verifier is being prepared. Try again in a few minutes.',
+  verifier_unusable: 'The verifier can’t run right now, so it takes no submissions.',
 };
+
+/** What `GET /verifiers/{id}` says of a verifier: whether it can take markets and submissions. */
+export interface VerifierStatus {
+  state: 'ready' | 'preparing' | 'failed' | 'blocked';
+  reason: string | null;
+}
+
+/** Why a statement's verifier takes no submissions now, to a person; null when it takes them (issue #82). */
+export function verifierNotice(status: VerifierStatus | undefined): string | null {
+  if (!status || status.state === 'ready') return null;
+  if (status.state === 'preparing') {
+    return 'The verifier for this statement is being prepared. Submissions open in a few minutes.';
+  }
+  const why = status.reason ? ` (${status.reason})` : '';
+  if (status.state === 'blocked') {
+    return `The verifier for this statement was blocked by the operators${why}. It takes no submissions for now.`;
+  }
+  return `The verifier for this statement can’t run right now${why}. It takes no submissions until the operators fix it.`;
+}

@@ -71,7 +71,7 @@ const worker = {
       }
       await isolated('outbox', () => processOutbox(db, operators()));
       await startWhatWasCopied(db);
-      await isolated('due markets', () => settleDue(null, db));
+      await isolated('due markets', () => settleDue(null, db, new Date(), operators()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
       await isolated('search documents', () => indexSearchDocuments(db));
       await isolated('search embeddings', () => indexEmbeddings(db));

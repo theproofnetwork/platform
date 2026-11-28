@@ -432,7 +432,7 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 
 | Finding | Answer |
 |---|---|
-| A node with a fuller disk than the reserve | **Fixed:** `make_room` fails when it can't free the room, so the node fails the job before its steps. Unpacked images of other verifiers may be evicted too, least recently used first. The reserve is 4 × `diskMb` plus 64 MB and the logs |
+| A node with a fuller disk than the reserve | **Fixed:** `make_room` fails when it can't free the room, so the node fails the job before its steps. Unpacked images of other verifiers may be evicted too, least recently used first. The reserve is 33/8 × `diskMb` (4.125) plus 64 MiB and the logs. Since the review of 2026-11-26 it gives up before evicting anything when even all of the cache and the unused images wouldn't make room, and the machine's volume is sized from the reserve (`platform/src/verify-worker/machine.ts`) |
 | The run's minute after a rejection | **Fixed:** what is given back never takes a run below its minute, also when its other jobs are cancelled |
 | A late unusable report counted twice | **Fixed:** not counted again |
 | An outbox event that always fails | **Fixed:** one alarm at its 10th try |
