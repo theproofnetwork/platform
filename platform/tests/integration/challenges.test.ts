@@ -8,7 +8,7 @@ import { createMarket } from '@/server/engine';
 import { createChallenge } from '@/server/challenges';
 import { createSubmission } from '@/server/submissions';
 import { api, personWithToken } from './api-client';
-import { closePool, db, makeTrader, makeVerifier, resetDatabase } from './helpers';
+import { closePool, db, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
 const small = { cpus: 1, memoryMb: 128, diskMb: 16 };
 const raw = (source: string, inputs: string[]) => ({
@@ -53,6 +53,7 @@ const verifier = async (slug: string, source: 'required' | 'none') => {
   const made = await makeVerifier(slug);
   const manifest = Manifest.parse(raw(source, source === 'none' ? ['submission'] : ['challenge', 'submission']));
   await db.update(verifiers).set({ manifest }).where(eq(verifiers.id, made.id));
+  await imagesCopied(manifest);
   return made.id;
 };
 const git = { repoUrl: 'https://github.com/x/y', commit: '1'.repeat(40) };
