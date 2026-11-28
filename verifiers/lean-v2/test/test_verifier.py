@@ -484,6 +484,15 @@ exit 1
         self.assertEqual(len(built), 1, built)
         self.assertEqual(len([r for r in self.run_.ran if r.startswith("deps")]), 2)
 
+    def test_a_package_that_requires_the_other_name_finds_it(self):
+        # Max's review of #66: the dependency built under one name must also be found by a package
+        # that requires it under the other. "Alias" sorts first, and High requires it as "Dep".
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
+        alias = {**dep, "name": "Alias"}
+        high = self.dependency("High", {"High.lean": "import Dep\ndef high := two\n"}, [dep])
+        sub = self.sub("import High\nimport Dep\n" + PROOF, requires=[high, alias, {**dep, "inherited": True}])
+        self.expect(("passed", "ok"), sub)
+
     # -- the allowed axioms (#45, part 2) ------------------------------------------------------
 
     def test_a_challenge_chooses_the_axioms_a_proof_may_use(self):
