@@ -8,7 +8,7 @@ import { HoverPopover } from '@/components/ui';
 
 /** What the tick means: hovering it says so (issue #77). */
 export const OFFICIAL_TITLE =
-  'Official verifier: built by qedmarket from its own repository, at the commit and image shown. Others are third-party: read their source.';
+  'Official verifier: checked and maintained by qedmarket. Others are third-party: read their source.';
 
 /**
  * A market's verifier, short ("Lean 4"), with a tick when it is the official
@@ -56,11 +56,11 @@ export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
       </div>
       <div className="mt-1.5 flex items-center justify-between gap-4 text-xs text-muted">
         {verifier.official ? (
-          <span className="inline-flex items-center gap-1" title="Built from qedmarket’s own repository">
+          <span className="inline-flex items-center gap-1" title="Checked and maintained by qedmarket">
             by qedmarket <BadgeCheck aria-hidden="true" strokeWidth={1.5} className="size-3.5 text-accent" />
           </span>
         ) : (
-          <span title="Not built from qedmarket’s repository: read its source">third-party</span>
+          <span title="Not maintained by qedmarket: read its source">third-party</span>
         )}
         <span className="text-accent">details ›</span>
       </div>

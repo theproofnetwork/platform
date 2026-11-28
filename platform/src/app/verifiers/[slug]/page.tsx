@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { BadgeCheck } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { KeyValue, Panel } from '@/components/ui';
-import { isOfficialVerifier, verifierShortName } from '@/lib/cards';
+import { verifierShortName } from '@/lib/cards';
 import { day } from '@/lib/format';
 import { findVerifier, presentVerifierDetail } from '@/server/views';
 
@@ -24,7 +24,7 @@ export default async function VerifierPage({ params }: Props) {
   const found = await findVerifier(decodeURIComponent((await params).slug));
   if (!found) notFound();
   const v = await presentVerifierDetail(found);
-  const official = isOfficialVerifier(v.locator.git.repoUrl);
+  const official = v.official;
   const tree = `${v.locator.git.repoUrl}/tree/${v.locator.git.commit}/${v.locator.folder}`;
   return (
     <main className="mx-auto max-w-[760px]">

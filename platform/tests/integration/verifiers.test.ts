@@ -53,6 +53,23 @@ describe('verifiers', () => {
     expect((await api('GET', '/verifiers/nope')).status).toBe(404);
   });
 
+  it('I77-AC9: are official only when an admin says the platform checks and maintains them', async () => {
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    // Where it comes from doesn't make it official: this one is from the platform's own repository.
+    const plain = await api('POST', '/verifiers', { token: admin.token, body: lean });
+    expect(plain.body.official).toBe(false);
+    const other = {
+      ...lean,
+      slug: 'lean-official',
+      locator: { ...lean.locator, git: { ...lean.locator.git, commit: '2'.repeat(40) } },
+      official: true,
+    };
+    const official = await api('POST', '/verifiers', { token: admin.token, body: other });
+    expect(official.status).toBe(201);
+    expect(official.body.official).toBe(true);
+    expect((await api('GET', '/verifiers/lean-official')).body.official).toBe(true);
+  });
+
   it('need a manifest', async () => {
     const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
     const res = await api('POST', '/verifiers', { token: admin.token, body: { ...lean, manifest: undefined } });

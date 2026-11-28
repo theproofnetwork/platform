@@ -98,11 +98,11 @@ Choices made where Ben's answers left something open. Each is easy to change; sa
 Choices made where the mockups leave something open. Each is easy to change; say if one is wrong.
 1. **The hand-sketch PDF was not read.** The issue calls it the source of truth, but its link could not be opened from the session (the session's GitHub access serves only repository paths). The six SVG mockups were read through signed links the user pasted. Where the sketches differ from the SVGs, the build follows the SVGs.
 2. **No spec or roadmap entry covers #77.** The user said to treat the issue as the guidance; the acceptance criteria `I77-AC1`…`AC7` are the AI's, in progress.md.
-3. **Ranking metric:** profit realised in resolved markets, public profiles only. The mockup only says "user ranking". A net-worth ranking would expose balances, which profiles never show (#24).
+3. **Ranking metric:** ~~profit only~~ Answered (the user, 2026-11-28: "add more useful columns and allow sorting by them"): profit, ROI, win rate, resolved markets, volume, trades and accepted proofs, each sortable either way; public profiles only, never a balance (#24). Open: per-trader volume and trade counts are new public aggregates; say if they should stay private.
 4. **Trades tab without a Trader column:** the mockup has one, but the tape stays anonymous until #39 decides otherwise.
 5. **Report** is a prefilled email to `contracts@qedmarket.com`, as the market contract's "report a problem" (#62). There is no report queue.
-6. **"Official verifier"** means built from this repository. There is no flag; say if official should mean something else (e.g. chosen by an admin).
-7. **Colour of 𝔼's change:** ▲ green when 𝔼 moves later, as in the mockup, which also colours a rising price green. A later expected solve date is arguably bad news; say if it should be red.
+6. **"Official verifier":** answered (the user, 2026-11-28): checked and maintained by the platform. Now `verifiers.official`, set by an admin when registering (`POST /verifiers`, `official: true`); migration 0017 marks the verifiers from this repository official. There is no way yet to change it after registering.
+7. **Colour of 𝔼's change:** answered (the user, 2026-11-28): later means the prices sank, so ▼ red; earlier ▲ green.
 8. **Cards keep the short id (`P123`)** before the title. The mockups have none, but #38's review asked for it on every row.
 9. **Tags are not on the cards** (the mockups have none); the tag row on the home page still filters.
 10. **The widget stages an incoherent belief** (lower by a later date) with a warning instead of refusing it, since each market trades on its own. It does not optimise under a budget (forecast.md).

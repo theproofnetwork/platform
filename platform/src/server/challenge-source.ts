@@ -2,7 +2,7 @@ import { and, asc, eq, gt, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { parametersOf, valueOf } from '@/lib/contract/parameters';
-import { blobUrl, excerptDeclaration, fullStatement, rawSourceUrl, type Statement } from '@/lib/statement';
+import { blobUrl, excerptDeclaration, fullStatement, lineCount, rawSourceUrl, type Statement } from '@/lib/statement';
 import type { Db } from './ledger';
 
 /** A module file larger than this is cut; only the excerpt is ever shown. */
@@ -52,7 +52,7 @@ export async function challengeStatement(
 
   const excerpt = excerptDeclaration(source, theorem);
   const url = blobUrl(git, moduleName, { start: excerpt.startLine, end: excerpt.endLine });
-  return url ? { ...excerpt, url, module: moduleName, commit } : null;
+  return url ? { ...excerpt, url, module: moduleName, commit, totalLines: lineCount(source) } : null;
 }
 
 /**

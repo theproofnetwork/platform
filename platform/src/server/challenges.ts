@@ -160,6 +160,8 @@ export interface CreateVerifierInput {
   manifest: Manifest;
   createdBy: string;
   slug?: string;
+  /** Checked and maintained by the platform (issue #77). */
+  official?: boolean;
 }
 
 /** Register a verifier. Who may, the route checks (`requireAuthor`). */
@@ -186,6 +188,7 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
           image,
           manifest: input.manifest,
           createdBy: input.createdBy,
+          official: input.official ?? false,
         })
         .returning();
       return row;

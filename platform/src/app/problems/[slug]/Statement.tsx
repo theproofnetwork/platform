@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Statement as StatementJson } from '@/lib/statement';
+import { linesLabel, type Statement as StatementJson } from '@/lib/statement';
 
 /**
  * The exact statement the market is checked against: the theorem's
@@ -42,7 +42,7 @@ export function Statement({ statement, action }: { statement: StatementJson; act
           <span className="font-mono">{statement.commit.slice(0, 7)}</span>
         </span>
         <a href={statement.url} target="_blank" rel="noopener noreferrer" className="text-ink hover:underline">
-          → view full source
+          → view full source{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}
         </a>
       </figcaption>
     </figure>

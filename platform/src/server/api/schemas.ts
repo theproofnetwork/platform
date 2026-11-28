@@ -3,6 +3,7 @@ import { Manifest } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { MARKET_SORTS } from '@/lib/query';
+import { RANKING_SORTS } from '@/lib/ranking';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
@@ -160,6 +161,9 @@ export const Verifier = z
     name: z.string(),
     description: z.string().nullable(),
     locator: VerifierLocator,
+    official: z.boolean().meta({
+      description: 'Checked and maintained by the platform (shown with a tick); otherwise third-party.',
+    }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Verifier' });
@@ -202,6 +206,9 @@ export const CreateVerifierRequest = z
     locator: VerifierLocator,
     slug: Slug.optional(),
     manifest: Manifest.meta({ description: 'How a node runs it.' }),
+    official: z.boolean().optional().meta({
+      description: 'Checked and maintained by the platform: shown with a tick. Default false.',
+    }),
   })
   .meta({ id: 'CreateVerifierRequest' });
 
@@ -399,14 +406,21 @@ export const TagList = z
 
 export const RankingQuery = z.object({
   agents: QueryFlag.meta({ description: '`false`: leave out AI agents’ accounts. Default: included.' }),
+  sort: z.enum(RANKING_SORTS).default('profit').meta({
+    description:
+      'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `markets` (resolved markets traded), `volume` (all orders, by size), `trades` (all orders, by count), `proofs` (submissions that passed).',
+  }),
+  order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
 
 export const Ranking = z
   .object({
+    sort: z.enum(RANKING_SORTS),
+    order: z.enum(['desc', 'asc']),
     items: z.array(
       z.object({
-        rank: z.number().int().meta({ description: '1 for the most profit.' }),
+        rank: z.number().int().meta({ description: 'Its place under `sort` and `order`, from 1.' }),
         handle: z.string(),
         displayName: z.string(),
         isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
@@ -415,14 +429,25 @@ export const Ranking = z
           description:
             'Realised in resolved markets: what winning shares paid minus what every order in them cost. Negative is a loss.',
         }),
+        investedMicro: Micro.meta({ description: 'What buying in those resolved markets cost.' }),
+        roi: z.number().nullable().meta({ description: '`profitMicro / investedMicro`; null without any.' }),
+        winRate: z
+          .number()
+          .min(0)
+          .max(1)
+          .nullable()
+          .meta({ description: 'The share of resolved markets traded that made a profit; null without any.' }),
         markets: z.number().int().meta({ description: 'Resolved markets traded in.' }),
+        volumeMicro: Micro.meta({ description: 'All its orders, in any market, by size (buys and sales alike).' }),
+        trades: z.number().int().meta({ description: 'All its orders, in any market.' }),
+        proofs: z.number().int().meta({ description: 'Its submissions that passed.' }),
       }),
     ),
   })
   .meta({
     id: 'Ranking',
     description:
-      'Traders by profit realised in resolved markets, the most first. Only accounts with a public profile; never a balance or an open position.',
+      'Traders with a public profile who have traded or had a proof accepted, ranked by `sort`. Never a balance or an open position.',
   });
 
 export const HistoryQuery = z.object({

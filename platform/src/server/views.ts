@@ -58,6 +58,7 @@ import {
 } from '@/lib/query';
 import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db } from './ledger';
+import type { RankingSort } from '@/lib/ranking';
 import { recentParticipantsJoin } from './participants';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
@@ -158,6 +159,7 @@ export function presentVerifier(v: Verifier) {
       folder: v.folder,
       image: v.image,
     },
+    official: v.official,
     createdAt: v.createdAt,
   };
 }
@@ -1385,52 +1387,111 @@ export async function findEvidence(submissionId: string, database: Db = getDb())
 }
 
 /**
- * The traders' ranking (issue #77): profit realised in resolved markets, what
- * the winning shares paid minus what every order in those markets cost
- * (sales count as negative cost). Only accounts with a public profile
- * (`findProfile`'s rule) are listed, so the ranking never tells whether a
- * named person has signed up, and it never shows a balance or an open
- * position. `agents: false` leaves out AI agents' accounts.
+ * The traders' ranking (issue #77). For each account with a public profile
+ * (`findProfile`'s rule, so the ranking never tells whether a named person has
+ * signed up) that has traded or had a proof accepted:
+ *
+ * - `profit`: realised in resolved markets, what the winning shares paid minus
+ *   what every order in those markets cost (sales count as negative cost);
+ * - `roi`: that profit over what was spent buying in those markets;
+ * - `winRate`: the share of resolved markets traded that made a profit;
+ * - `markets`: resolved markets traded;
+ * - `volume`, `trades`: all orders, in any market, by size and count;
+ * - `proofs`: submissions that passed.
+ *
+ * Never a balance or an open position. `agents: false` leaves out AI agents.
+ * Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
+ * handle; a trader without the sorted figure (no resolved market for `roi`
+ * and `winRate`) comes last.
  */
-export async function ranking(q: { limit: number; agents: boolean }, database: Db = getDb()) {
-  const did = (table: AnyTable, account: AnyColumn) =>
-    sql`exists (select 1 from ${table} where ${account} = ${accounts.id})`;
-  const profit = sql<string>`sum(case when ${orders.outcomeId} = ${markets.resolvedOutcomeId} then ${orders.sharesMicro} else 0 end) - sum(${orders.costMicro})`;
-  const rows = await database
-    .select({
-      handle: accounts.handle,
-      displayName: accounts.displayName,
-      isBot: accounts.isBot,
-      profit,
-      markets: sql<number>`count(distinct ${markets.id})::int`,
-    })
-    .from(orders)
-    .innerJoin(markets, eq(markets.id, orders.marketId))
-    .innerJoin(accounts, eq(accounts.id, orders.accountId))
-    .where(
-      and(
-        eq(markets.status, 'resolved'),
-        eq(accounts.isHouse, false),
-        q.agents ? undefined : eq(accounts.isBot, false),
-        or(
-          did(comments, comments.accountId),
-          did(markets, markets.createdBy),
-          did(challenges, challenges.createdBy),
-          did(submissions, submissions.accountId),
-        ),
-      ),
+export async function ranking(
+  q: { limit: number; agents: boolean; sort?: RankingSort; order?: 'asc' | 'desc' },
+  database: Db = getDb(),
+) {
+  const sort = q.sort ?? 'profit';
+  const dir = q.order === 'asc' ? sql`asc` : sql`desc`;
+  const column = {
+    profit: sql`profit`,
+    roi: sql`roi`,
+    winRate: sql`win_rate`,
+    markets: sql`markets`,
+    volume: sql`volume`,
+    trades: sql`trades`,
+    proofs: sql`proofs`,
+  }[sort];
+  const result = await database.execute<{
+    handle: string;
+    display_name: string;
+    is_bot: boolean;
+    profit: string;
+    invested: string;
+    roi: number | null;
+    win_rate: number | null;
+    markets: number;
+    volume: string;
+    trades: number;
+    proofs: number;
+  }>(sql`
+    with public_accounts as (
+      select a.id, a.handle, a.display_name, a.is_bot from ${accounts} a
+      where not a.is_house ${q.agents ? sql`` : sql`and not a.is_bot`}
+        and (exists (select 1 from ${comments} c where c.account_id = a.id)
+          or exists (select 1 from ${markets} m where m.created_by = a.id)
+          or exists (select 1 from ${challenges} ch where ch.created_by = a.id)
+          or exists (select 1 from ${submissions} s where s.account_id = a.id))
+    ),
+    per_market as (
+      select o.account_id, o.market_id,
+        sum(case when o.outcome_id = m.resolved_outcome_id then o.shares_micro else 0 end) - sum(o.cost_micro) as profit,
+        sum(greatest(o.cost_micro, 0)) as invested
+      from ${orders} o join ${markets} m on m.id = o.market_id
+      where m.status = 'resolved' and o.account_id in (select id from public_accounts)
+      group by o.account_id, o.market_id
+    ),
+    resolved as (
+      select account_id, sum(profit) as profit, sum(invested) as invested, count(*)::int as markets,
+        count(*) filter (where profit > 0)::int as wins
+      from per_market group by account_id
+    ),
+    activity as (
+      select account_id, sum(abs(cost_micro)) as volume, count(*)::int as trades
+      from ${orders} where account_id in (select id from public_accounts) group by account_id
+    ),
+    proofs as (
+      select account_id, count(*)::int as proofs from ${submissions}
+      where status = 'passed' and account_id in (select id from public_accounts) group by account_id
+    ),
+    rows as (
+      select p.handle, p.display_name, p.is_bot,
+        coalesce(r.profit, 0) as profit,
+        coalesce(r.invested, 0) as invested,
+        case when coalesce(r.invested, 0) > 0 then r.profit::float8 / r.invested::float8 end as roi,
+        case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
+        coalesce(r.markets, 0) as markets,
+        coalesce(act.volume, 0) as volume,
+        coalesce(act.trades, 0) as trades,
+        coalesce(pr.proofs, 0) as proofs
+      from public_accounts p
+      left join resolved r on r.account_id = p.id
+      left join activity act on act.account_id = p.id
+      left join proofs pr on pr.account_id = p.id
+      where act.trades is not null or pr.proofs is not null
     )
-    .groupBy(accounts.id)
-    .orderBy(desc(profit), asc(accounts.handle))
-    .limit(q.limit);
-  return rows.map((r, i) => ({
+    select * from rows order by ${column} ${dir} nulls last, handle asc limit ${q.limit}`);
+  return result.rows.map((r, i) => ({
     rank: i + 1,
     handle: r.handle,
-    displayName: r.displayName,
-    isBot: r.isBot,
+    displayName: r.display_name,
+    isBot: r.is_bot,
     url: pageUrl(userPath(r.handle)),
     profitMicro: BigInt(r.profit),
-    markets: r.markets,
+    investedMicro: BigInt(r.invested),
+    roi: r.roi === null ? null : Number(r.roi),
+    winRate: r.win_rate === null ? null : Number(r.win_rate),
+    markets: Number(r.markets),
+    volumeMicro: BigInt(r.volume),
+    trades: Number(r.trades),
+    proofs: Number(r.proofs),
   }));
 }
 

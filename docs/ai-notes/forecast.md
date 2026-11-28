@@ -18,7 +18,7 @@ Market `i` pays YES iff `T ≤ tᵢ`, so its price estimates `F(tᵢ)`.
 3. **𝔼, the expected solve date** shown on the challenge card and the Prediction tab, is the expectation of `T` given a solve by the last due date:
    `𝔼 = E[T | T ≤ tₙ] = Σᵢ mᵢ · (tᵢ₋₁ + tᵢ)/2 / F̂ₙ`, defined iff `F̂ₙ > 0`.
    The unconditional mean is infinite whenever `F̂ₙ < 1`, so the conditional one is the only finite summary. The caption states the condition ("Expected date among solves by …; x % say not solved by then").
-4. **The change of 𝔼** on a card is `𝔼(now) − 𝔼(prices a day ago, from a day ago)`, in whole days. Later is ▲, as in the mockup (green, like a rising price; see spec-questions.md).
+4. **The change of 𝔼** on a card is `𝔼(now) − 𝔼(prices a day ago, from a day ago)`, in whole days. Later is ▼ red, earlier ▲ green: a later 𝔼 means the prices sank (the user, 2026-11-28).
 
 The prediction plot draws the raw prices as dots and `F̂` as the line, so a market priced above a later one appears as a dot off the line.
 
