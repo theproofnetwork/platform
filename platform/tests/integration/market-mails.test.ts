@@ -1,11 +1,11 @@
 /**
- * Issue #94: mail to the holders and followers of a problem when a proof is
- * submitted on it or its markets resolve. Against a real Postgres; verdicts
- * are made up (`scripts/stand-in.ts`).
+ * Issue #94: mail to the holders and followers of a problem when its markets
+ * resolve, and none when a proof is merely submitted. Against a real
+ * Postgres; verdicts are made up (`scripts/stand-in.ts`).
  */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { accounts, marketMails, markets, submissions } from '@/db/schema';
+import { accounts, marketMails, markets } from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { createMarket, resolve } from '@/server/engine';
 import type { Db } from '@/server/ledger';
@@ -71,65 +71,48 @@ const locator = (): SubmissionLocator => ({
 });
 const submit = async (market = marketId) =>
   (await createSubmission({ marketId: market, accountId: prover.account.id, locator: locator() })).submission;
+const laterMarket = async () =>
+  (
+    await createMarket({
+      challengeId,
+      verifierId,
+      creatorId: alice.account.id,
+      dueAt: new Date(Date.now() + 60 * DAY_MS),
+    })
+  ).marketId;
 
 const recipients = () => devOutbox().map((m) => m.to);
 const mailTo = (who: string) => devOutbox().filter((m) => m.to === `${who}@example.org`);
 
-describe('#94 who is mailed when a proof is submitted', () => {
-  it('#94 mails holders and followers, never the submitter, a bot, the opted-out or the uninvolved', async () => {
+describe('#94 who is mailed', () => {
+  it('#94 a submitted proof mails nobody before its verdict', async () => {
     await submit();
-    expect(await sendMarketMails(db)).toBe(2);
-    expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org']);
-    const [mail] = mailTo('bob');
-    expect(mail.subject).toBe('A proof was submitted on “The Collatz conjecture”');
-    expect(mail.text).toContain('prover (@prover) submitted a proof of P100');
-    expect(mail.text).toContain('http://test.local/submissions/');
+    expect(await db.select().from(marketMails)).toEqual([]);
+    expect(await sendMarketMails(db)).toBe(0);
+    expect(devOutbox()).toEqual([]);
+  });
+
+  it('#94 a market resolving mails its holders and followers, never a bot, the opted-out or the uninvolved', async () => {
+    await db.update(markets).set({ dueAt: new Date() }).where(eq(markets.id, marketId));
+    expect(await settleDue(null, db)).toEqual([marketId]);
+    expect(await sendMarketMails(db)).toBe(3);
+    expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org', 'prover@example.org']);
+    const [mail] = mailTo('carol');
+    expect(mail.subject).toMatch(/^“The Collatz conjecture” by \d+ \w{3} \d{4} resolved NO$/);
+    expect(mail.text).toContain('http://test.local/problems/100');
     // Sent once only.
     expect(await sendMarketMails(db)).toBe(0);
   });
 
-  it('#94 sends one mail to an account however many markets of the problem it holds', async () => {
-    const later = await createMarket({
-      challengeId,
-      verifierId,
-      creatorId: alice.account.id,
-      dueAt: new Date(Date.now() + 60 * DAY_MS),
-    });
-    await buy(bob, later.marketId, 'no');
-    await submit();
-    await sendMarketMails(db);
-    expect(mailTo('bob')).toHaveLength(1);
-  });
-
-  it('#94 the mail button on the account page turns it back on', async () => {
-    const on = await api('PATCH', '/me', { token: dave.token, body: { marketMailOptIn: true } });
-    expect(on.body.marketMailOptIn).toBe(true);
-    expect((await api('GET', '/me', { token: dave.token })).body.marketMailOptIn).toBe(true);
-    await submit();
-    await sendMarketMails(db);
-    expect(recipients()).toContain('dave@example.org');
-  });
-});
-
-describe('#94 who is mailed when markets resolve', () => {
   it('#94 a pass resolving several markets of the problem is one mail per account', async () => {
-    const later = await createMarket({
-      challengeId,
-      verifierId,
-      creatorId: alice.account.id,
-      dueAt: new Date(Date.now() + 60 * DAY_MS),
-    });
-    await buy(bob, later.marketId);
-    await buy(erin, later.marketId, 'no');
+    const later = await laterMarket();
+    await buy(bob, later);
+    await buy(erin, later, 'no');
     const s = await submit();
-    await sendMarketMails(db);
-    clearDevOutbox();
-
     await decide(db, s.id, { verdict: 'passed', reason: 'ok' });
     expect((await db.select().from(markets)).every((m) => m.status === 'resolved')).toBe(true);
     await sendMarketMails(db);
-    // The holders as they were before resolving zeroed their positions, and the follower. The prover
-    // holds too: the resolution is not "about their own submission".
+    // The holders as they were before resolving zeroed their positions, and the follower.
     expect(recipients().sort()).toEqual([
       'bob@example.org',
       'carol@example.org',
@@ -141,12 +124,13 @@ describe('#94 who is mailed when markets resolve', () => {
     expect(mail.text).toMatch(/by \d+ \w{3} \d{4}: YES\n {2}by \d+ \w{3} \d{4}: YES/);
   });
 
-  it('#94 a market resolving NO at its due date is mailed to its holders and followers', async () => {
-    await db.update(markets).set({ dueAt: new Date() }).where(eq(markets.id, marketId));
-    expect(await settleDue(null, db)).toEqual([marketId]);
+  it('#94 the setting turns back on through PATCH /me', async () => {
+    const on = await api('PATCH', '/me', { token: dave.token, body: { marketMailOptIn: true } });
+    expect(on.body.marketMailOptIn).toBe(true);
+    expect((await api('GET', '/me', { token: dave.token })).body.marketMailOptIn).toBe(true);
+    await resolve(marketId, 'no', null, db);
     await sendMarketMails(db);
-    expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org', 'prover@example.org']);
-    expect(mailTo('carol')[0].subject).toMatch(/^“The Collatz conjecture” by \d+ \w{3} \d{4} resolved NO$/);
+    expect(recipients()).toContain('dave@example.org');
   });
 
   it('#94 nothing is sent before the commit, and nothing after a rollback', async () => {
@@ -161,13 +145,6 @@ describe('#94 who is mailed when markets resolve', () => {
     expect(await sendMarketMails(db)).toBe(0);
     expect(devOutbox()).toEqual([]);
   });
-
-  it('#94 a submission refused while its repository is copied takes its mail with it', async () => {
-    const s = await submit();
-    // As createSubmission does when the copy is refused: it was never a submission.
-    await db.delete(submissions).where(eq(submissions.id, s.id));
-    expect(await db.select().from(marketMails)).toEqual([]);
-  });
 });
 
 describe('#94 budget', () => {
@@ -175,9 +152,9 @@ describe('#94 budget', () => {
     for (let i = 0; i < MARKET_MAIL_BUDGET.burst; i++) {
       await consume(`market-mail:${bob.account.id}`, MARKET_MAIL_BUDGET);
     }
-    await submit();
-    expect(await sendMarketMails(db)).toBe(1);
-    expect(recipients()).toEqual(['carol@example.org']);
+    await resolve(marketId, 'no', null, db);
+    expect(await sendMarketMails(db)).toBe(2);
+    expect(recipients().sort()).toEqual(['carol@example.org', 'prover@example.org']);
   });
 });
 
@@ -189,7 +166,9 @@ describe('#94 unsubscribe link', () => {
   };
 
   it('#94 the link in each mail turns the mail off without signing in', async () => {
-    await submit();
+    const later = await laterMarket();
+    await buy(bob, later);
+    await resolve(marketId, 'no', null, db);
     await sendMarketMails(db);
     const [mail] = mailTo('bob');
     const token = tokenOf(mail.text);
@@ -209,7 +188,7 @@ describe('#94 unsubscribe link', () => {
     expect(me.body.mentionMailOptIn).toBe(true);
 
     clearDevOutbox();
-    await submit();
+    await resolve(later, 'no', null, db);
     await sendMarketMails(db);
     expect(recipients()).toEqual(['carol@example.org']);
   });

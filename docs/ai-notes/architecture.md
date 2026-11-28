@@ -539,21 +539,21 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
 
 ## Mail to holders and followers (issue #94, 2026-11-28)
 
-- **What:** a mail when a proof is submitted on a problem, and when markets of a problem resolve, to the accounts that
-  hold shares in one of its markets or follow it. Never to the submitter about their own proof, a bot, the house, an
-  unconfirmed address, or an account with `accounts.market_mail_opt_in` off (default on). One mail per account per
-  event, however many markets of the problem it holds. Per-recipient budget `market-mail:<account>` (20, refilled over a
-  day), like the mention mails.
+- **What:** a mail when markets of a problem resolve, to the accounts that held shares in one of them or follow the
+  problem. Never to a bot, the house, an unconfirmed address, or an account with `accounts.market_mail_opt_in` off
+  (default on). One mail per account per problem for the markets that resolved together, however many of them it held.
+  Per-recipient budget `market-mail:<account>` (20, refilled over a day), like the mention mails.
+- **No mail when a proof is submitted** (decided on PR #116): it would let junk submissions mail every holder, and it
+  tips traders off before the verdict. A proof that passes resolves its markets, and that mail carries the news.
 - **After the commit, through a queue table:** `market_mails` (migration `0017`) gets a row in the transaction that
-  inserts the submission or resolves the market, so a rollback leaves nothing to send. `server/market-mails.ts`
-  `sendMarketMails` takes rows by deleting them (`for update skip locked`, so the cron and a request never send one
+  resolves the market (`engine.resolve`), so a rollback leaves nothing to send. `server/market-mails.ts`
+  `sendMarketMails` takes rows by deleting them (`for update skip locked`, so the cron and a verdict never send one
   twice) and sends after. At most once: a failed send is logged, not retried. Chosen over the mention mails' "send in
   `background` after the call": resolution runs in the cron and in the `Verdicts` entry point, where nothing may outlive
   the call, and a resolution zeroes positions, so who held the market is only known inside its transaction (the row
   keeps those `holders`; followers are read when it is sent). The engine only records holders; it never reads follows.
-- **When it is sent:** after `POST /markets/{id}/submissions` (in `background`), at the end of each cron tick and of
-  `Verdicts.arrived`. Markets resolved in one tick or by one verdict go in one mail per problem. A submission's mail
-  waits while its repository is copied (`snapshotting`); a refused copy deletes the submission and, by cascade, its mail.
+- **When it is sent:** at the end of each cron tick and of `Verdicts.arrived`, so markets resolved in one tick or by
+  one verdict go in one mail per problem.
 - **Unsubscribe without signing in:** each mail links `/unsubscribe?token=…`; the token is the account id and an
   HMAC-SHA256 of it under `BETTER_AUTH_SECRET` (`server/unsubscribe.ts`, Web Crypto). Opening the page changes
   nothing (mail scanners open links); its button posts to `POST /api/v1/mail/unsubscribe?token=…`. The mail also

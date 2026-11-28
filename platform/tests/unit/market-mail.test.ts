@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { renderResolutionMail, renderSubmissionMail } from '@/lib/market-mail';
+import { renderResolutionMail } from '@/lib/market-mail';
 import { accountOfUnsubscribeToken, unsubscribeToken } from '@/server/unsubscribe';
 
 const footer = {
@@ -8,23 +8,6 @@ const footer = {
 };
 
 describe('#94 market mails', () => {
-  it('#94 the submission mail names the submitter, links the submission and says how to stop it', () => {
-    const { subject, text, html } = renderSubmissionMail({
-      ...footer,
-      title: 'The Collatz <conjecture>',
-      problemId: 'P123',
-      by: { displayName: 'Ada', handle: 'ada' },
-      url: 'https://proofexchange.org/submissions/s1',
-    });
-    expect(subject).toBe('A proof was submitted on “The Collatz <conjecture>”');
-    expect(text).toContain('Ada (@ada) submitted a proof of P123');
-    expect(text).toContain('https://proofexchange.org/submissions/s1');
-    expect(text).toContain(footer.unsubscribeUrl);
-    expect(text).toContain(footer.settingsUrl);
-    expect(html).toContain('href="https://proofexchange.org/submissions/s1"');
-    expect(html).not.toContain('<conjecture>');
-  });
-
   it('#94 the resolution mail lists every market that resolved, in one mail', () => {
     const one = renderResolutionMail({
       ...footer,
@@ -50,14 +33,27 @@ describe('#94 market mails', () => {
   });
 
   it('#94 cuts a long title in the subject', () => {
-    const { subject } = renderSubmissionMail({
+    const { subject } = renderResolutionMail({
       ...footer,
       title: 't'.repeat(300),
       problemId: 'P1',
-      by: { displayName: 'Ada', handle: 'ada' },
-      url: 'https://proofexchange.org/submissions/s1',
+      markets: [{ label: 'by 31 Jan 2027', outcome: 'yes' }],
+      url: 'https://proofexchange.org/problems/1',
     });
-    expect(subject.length).toBeLessThan(140);
+    expect(subject.length).toBeLessThan(160);
+  });
+
+  it('#94 escapes the title in the HTML part and says how to stop the mail', () => {
+    const { text, html } = renderResolutionMail({
+      ...footer,
+      title: 'The Collatz <conjecture>',
+      problemId: 'P123',
+      markets: [{ label: 'by 31 Jan 2027', outcome: 'yes' }],
+      url: 'https://proofexchange.org/problems/123',
+    });
+    expect(html).not.toContain('<conjecture>');
+    expect(html).toContain('href="https://proofexchange.org/problems/123"');
+    expect(text).toContain(footer.settingsUrl);
   });
 });
 

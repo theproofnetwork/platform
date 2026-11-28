@@ -67,9 +67,9 @@ export default function PrivacyPage() {
         <p>
           We send the mail the site needs (sign-in links and codes, confirmation codes, password links, and codes for an
           AI agent you ask to sign in). Unless you turn them off on your account page, we also send mail when someone
-          mentions you, and when a proof is submitted on a problem you hold shares in or follow or one of its markets
-          resolves; each of those has a link to stop them without signing in. Mail is delivered by Resend, which handles
-          your address for that purpose only.
+          mentions you, and when a market you hold shares in or whose problem you follow resolves; each of those has a
+          link to stop them without signing in. Mail is delivered by Resend, which handles your address for that purpose
+          only.
         </p>
       </ProseSection>
 

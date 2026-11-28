@@ -1,5 +1,5 @@
 {
-  "id": "e115f430-8eba-46f2-bd4a-3e5aec8d93e2",
+  "id": "c6c3f55b-bebf-46b2-b2fb-9fab1ce0a7f1",
   "prevId": "19532a52-df81-4bca-ab35-533f2bff25af",
   "version": "7",
   "dialect": "postgresql",
@@ -1326,30 +1326,17 @@
           "primaryKey": true,
           "notNull": true
         },
-        "kind": {
-          "name": "kind",
-          "type": "market_mail_kind",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
         "problem_id": {
           "name": "problem_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "submission_id": {
-          "name": "submission_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "market_id": {
           "name": "market_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "holders": {
           "name": "holders",
@@ -1381,19 +1368,6 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "market_mails_submission_id_submissions_id_fk": {
-          "name": "market_mails_submission_id_submissions_id_fk",
-          "tableFrom": "market_mails",
-          "tableTo": "submissions",
-          "columnsFrom": [
-            "submission_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "market_mails_market_id_markets_id_fk": {
           "name": "market_mails_market_id_markets_id_fk",
           "tableFrom": "market_mails",
@@ -1411,12 +1385,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "market_mails_subject": {
-          "name": "market_mails_subject",
-          "value": "(\"market_mails\".\"kind\" = 'submission' and \"market_mails\".\"submission_id\" is not null) or (\"market_mails\".\"kind\" = 'resolution' and \"market_mails\".\"market_id\" is not null)"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.markets": {
@@ -5085,14 +5054,6 @@
         "collateral",
         "settlement",
         "adjustment"
-      ]
-    },
-    "public.market_mail_kind": {
-      "name": "market_mail_kind",
-      "schema": "public",
-      "values": [
-        "submission",
-        "resolution"
       ]
     },
     "public.market_status": {

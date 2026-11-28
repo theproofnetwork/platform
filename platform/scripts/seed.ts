@@ -834,8 +834,8 @@ async function main() {
   await db.execute(
     sql`update problems p set last_comment_at = (select max(c.created_at) from comments c where c.problem_id = p.id)`,
   );
-  // The submissions and resolutions above queued mail to their holders and followers (issue #94): these
-  // are made-up people, so none of it is sent.
+  // The resolutions above queued mail to their holders and followers (issue #94): these are made-up
+  // people, so none of it is sent.
   await db.delete(marketMails);
 
   const [resolved] = await db
