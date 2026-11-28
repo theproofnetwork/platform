@@ -193,13 +193,10 @@ impl Api {
         ended(res.status().as_u16())
     }
 
-    /// `bad_copy`: why, if it was a copy of an image.
-    pub fn failed(&self, lease: &Lease, bad_copy: Option<&BadCopy>) -> Result<bool> {
-        let body = match bad_copy {
-            Some(b) => serde_json::json!({ "badCopy": { "digest": b.digest, "sha256": b.sha256 } }),
-            None => serde_json::json!({}),
-        };
-        self.end(lease, "failed", body)
+    /// Says why, as far as the platform needs to know: a bad copy of an image, no room on this
+    /// node, or anything else (which stays in the node's log).
+    pub fn failed(&self, lease: &Lease, why: &anyhow::Error) -> Result<bool> {
+        self.end(lease, "failed", failed_body(why))
     }
 
     fn end(&self, lease: &Lease, action: &str, body: serde_json::Value) -> Result<bool> {
@@ -559,5 +556,31 @@ fn ended(code: u16) -> Result<bool> {
         200 => Ok(true),
         401 | 409 => Ok(false),
         code => bail!("the Worker answered {code}"),
+    }
+}
+
+/// The body of `/failed`.
+fn failed_body(why: &anyhow::Error) -> serde_json::Value {
+    if let Some(b) = why.downcast_ref::<BadCopy>() {
+        serde_json::json!({ "cause": "bad_copy", "badCopy": { "digest": b.digest, "sha256": b.sha256 } })
+    } else if why.is::<crate::cache::NoRoom>() {
+        serde_json::json!({ "cause": "no_room" })
+    } else {
+        serde_json::json!({ "cause": "error" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_why_a_job_failed() {
+        let no_room = anyhow::Error::new(crate::cache::NoRoom("1 byte free of 2".into())).context("making room");
+        assert_eq!(failed_body(&no_room), serde_json::json!({ "cause": "no_room" }));
+        assert_eq!(
+            failed_body(&anyhow!("/var/lib/x: gone")),
+            serde_json::json!({ "cause": "error" })
+        );
     }
 }

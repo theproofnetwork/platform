@@ -262,6 +262,43 @@ describe('a leased job', () => {
     expect(before - (await balance()) > 3_900n).toBe(true);
   });
 
+  it('logs why a node failed a job, as a word from its list', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const logged = () => warn.mock.calls.map(([line]) => JSON.parse(String(line)) as { cause?: string }).at(-1);
+    await submit();
+    let lease = await leased();
+    await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: 1, cause: 'no_room' });
+    expect(logged()).toMatchObject({ msg: 'job failed on its node', jobId: lease.jobId, cause: 'no_room' });
+    now = new Date(now.getTime() + 900_000);
+    lease = await leased();
+    await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: 2, cause: '<script>' });
+    expect(logged()?.cause).toBe('error');
+  });
+
+  it('charges nothing for a node without room, counts the node as for any failure, and stalls when it repeats', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await submit();
+    await db.update(nodes).set({ expiresAt: new Date(now.getTime() + 86_400_000) });
+    const balance = async () => (await db.select().from(wallets))[0].freeMicro;
+    for (let n = 1; n <= MAX_RETRIES + 1; n++) {
+      const before = await balance();
+      const lease = await leased();
+      // A minute ran: a node's failure after the first would be charged for it (some 1,900 µ).
+      now = new Date(now.getTime() + 60_000);
+      await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: n, cause: 'no_room' });
+      // All of it back, or as much as fits under the cap the wallet refilled to meanwhile.
+      expect(await balance(), `try ${n}`).toBeGreaterThanOrEqual(before);
+      // Counted against it only if the job ends well elsewhere.
+      expect((await job()).failedOn).toEqual(['node-1']);
+      now = new Date(now.getTime() + 3_600_000);
+    }
+    expect((await job()).status).toBe('stalled');
+    const fresh = new MemoryAlarms();
+    await processOutbox(db, fresh);
+    expect((await submission()).status).toBe('stalled');
+    expect(fresh.raised).toContainEqual(expect.objectContaining({ kind: 'retries_exhausted' }));
+  });
+
   it.each([
     ['no body', undefined],
     ['no lease number', {}],
@@ -406,6 +443,25 @@ describe('from submission to outcome', () => {
     expect(await processOutbox(db, alarms, 1)).toBe(1);
     // Operators hear of it once.
     for (let i = 0; i < 12; i++) await processOutbox(db, alarms);
+    expect(alarms.raised.filter((a) => a.kind === 'outbox_stuck')).toHaveLength(1);
+  });
+
+  it('counts every try of an event handled twice at once, and alarms once', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const alarms = new MemoryAlarms();
+    await submit();
+    await finish('accept');
+    await processOutbox(db, alarms);
+    const [good] = await db.select().from(runs);
+    const [bad] = await db
+      .insert(runs)
+      .values({ ...good, id: undefined, subject: `submission:${randomUUID()}`, result: null })
+      .returning();
+    await db.insert(outbox).values({ kind: 'run.done', runId: bad.id, createdAt: now });
+    // The cron and a verdict, side by side.
+    for (let i = 0; i < 6; i++) await Promise.all([processOutbox(db, alarms), processOutbox(db, alarms)]);
+    const [row] = await db.select().from(outbox).where(eq(outbox.runId, bad.id));
+    expect(row.tries).toBe(12);
     expect(alarms.raised.filter((a) => a.kind === 'outbox_stuck')).toHaveLength(1);
   });
 

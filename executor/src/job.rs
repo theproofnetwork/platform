@@ -114,7 +114,7 @@ impl Runner<'_> {
     }
 
     fn give_up(&self, lease: &Lease, why: anyhow::Error) -> Result<()> {
-        if let Err(e) = self.api.failed(lease, why.downcast_ref()) {
+        if let Err(e) = self.api.failed(lease, &why) {
             eprintln!("telling of it: {e:#}");
         }
         Err(why)
@@ -205,6 +205,8 @@ impl Runner<'_> {
         }
         took.mark("inputs");
         let mut reports = Vec::new();
+        // Whether a step ran in this lease: what it used is paid for, whatever comes after.
+        let mut ran = false;
         for step in &lease.steps {
             if !step.inputs.iter().all(|i| have.contains_key(&i.from)) {
                 continue;
@@ -218,7 +220,7 @@ impl Runner<'_> {
                 continue;
             }
             let out = dir.join(OUT).join(&step.name);
-            let held = OutDir::create(&out, lease.resources.disk_mb)?;
+            let held = OutDir::create(&out, lease.resources.disk_mb).map_err(|e| after_a_step(ran, e))?;
             let out = held.path.clone();
             let added = match growing {
                 Some(output) => Some(self.archive(lease, step, output, dir, &held, stop)?),
@@ -241,7 +243,9 @@ impl Runner<'_> {
             }
             let run = Run {
                 name: step.name.clone(),
-                rootfs: self.rootfs(lease, &step.image, stop)?,
+                rootfs: self
+                    .rootfs(lease, &step.image, stop)
+                    .map_err(|e| after_a_step(ran, e))?,
                 command: step.command.clone(),
                 inputs,
                 out: out.clone(),
@@ -270,6 +274,7 @@ impl Runner<'_> {
                 asked.set(paid.ends_within(SAVE_TIME + Duration::from_secs(bytes / SAVE_BYTES_PER_SECOND)));
                 asked.get()
             };
+            ran = true;
             let started = Instant::now();
             let Some(mut end) = self.sandbox.run_saving(&run, stop, &save) else {
                 return Ok(None);
@@ -375,7 +380,9 @@ impl Runner<'_> {
 
     fn rootfs(&self, lease: &Lease, image: &str, stop: &dyn Fn() -> bool) -> Result<PathBuf> {
         let copy = lease.images.get(crate::images::digest_of(image)?);
-        self.images.rootfs(image, copy.map(|c| (c, self.api)), stop)
+        self.images
+            .rootfs(image, copy.map(|c| (c, self.api)), stop)
+            .map_err(crate::cache::no_room_if_full)
     }
 
     /// A packed directory, unpacked.
@@ -669,4 +676,27 @@ fn readable(dir: &Path) {
         .args(["-R", "u+rwX"])
         .arg(dir)
         .status();
+}
+
+/// `NoRoom` makes a lease free (`/failed`), so only before any of its steps ran. After that it is
+/// an ordinary failure of the node, which pays for what ran.
+fn after_a_step(ran: bool, e: anyhow::Error) -> anyhow::Error {
+    if ran && e.is::<crate::cache::NoRoom>() {
+        anyhow::anyhow!("after a step: {e:#}")
+    } else {
+        e
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_room_after_a_step_is_an_ordinary_failure() {
+        let no_room = || anyhow::Error::new(crate::cache::NoRoom("0 bytes free".into())).context("an image");
+        assert!(after_a_step(false, no_room()).is::<crate::cache::NoRoom>());
+        let later = after_a_step(true, no_room());
+        assert!(!later.is::<crate::cache::NoRoom>() && later.to_string().contains("no room"));
+    }
 }
