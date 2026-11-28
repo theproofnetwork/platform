@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Manifest } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import { CHECK_MARK_PROBLEM, hasCheckMark } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
@@ -206,9 +207,6 @@ export const BlockVerifierRequest = z
   })
   .meta({ id: 'BlockVerifierRequest' });
 
-/** Check marks a verifier's name could use to pass for official. */
-const TICKS = /[\u2713\u2714\u2611\u2705\u{1F5F8}\u{1F5F9}]/u;
-
 export const CreateVerifierRequest = z
   .object({
     name: z
@@ -217,7 +215,7 @@ export const CreateVerifierRequest = z
       .min(1)
       .max(200)
       // The official tick is the platform's (issue #77): a name can't draw one of its own.
-      .refine((n) => !TICKS.test(n), 'a name without check marks (✓ ✔ ☑ ✅): the tick is the platform’s'),
+      .refine((n) => !hasCheckMark(n), CHECK_MARK_PROBLEM),
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
@@ -1016,10 +1014,17 @@ export const Me = z
 export const UpdateMeRequest = z
   .object({
     mentionMailOptIn: z.boolean().optional(),
-    displayName: z.string().trim().min(1).max(100).optional().meta({
-      description:
-        'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle.',
-    }),
+    displayName: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .refine((n) => !hasCheckMark(n), CHECK_MARK_PROBLEM)
+      .optional()
+      .meta({
+        description:
+          'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle.',
+      }),
   })
   .strict()
   .meta({ id: 'UpdateMeRequest' });

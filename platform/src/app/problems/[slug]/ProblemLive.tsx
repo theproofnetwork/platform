@@ -714,7 +714,10 @@ function SolvedBy({
                       {arrow && (
                         <span
                           aria-hidden="true"
-                          className={cn('mr-1 text-[10px]', change! > 0 ? 'text-up' : 'text-down')}
+                          className={cn(
+                            'mr-1 inline-block align-[0.05em] text-[13px] leading-none',
+                            change! > 0 ? 'text-up' : 'text-down',
+                          )}
                         >
                           {change! > 0 ? '▲' : '▼'}
                         </span>
