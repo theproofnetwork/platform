@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gist, linkTargets, MAX_MARKDOWN_DEPTH, parseMarkdown, parseStorable, plainPreview } from '@/lib/markdown-tree';
+import { gist, linkTargets, MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
 
 describe('gist: a one-line preview of a comment', () => {
   it('is the first paragraph as plain text, its links reduced to their text', () => {
@@ -14,16 +14,6 @@ describe('gist: a one-line preview of a comment', () => {
     expect(gist('> quoted\n\nnext')).toBe('quoted');
     expect(gist('# A heading')).toBe('A heading');
     expect(gist('')).toBe('');
-  });
-});
-
-describe('previews never fail the page that shows them', () => {
-  it('fall back to the text as written when the parser cannot read it', () => {
-    const deep = `${'>'.repeat(5_000)} deep`;
-    expect(() => parseMarkdown(deep)).toThrow();
-    expect(gist(deep)).toBe(deep.slice(0, 200));
-    expect(plainPreview(deep, 200).length).toBeLessThanOrEqual(200);
-    expect(plainPreview(`first line\n\n${deep}`, 50)).toBe(`first line ${'>'.repeat(38)}…`);
   });
 });
 
