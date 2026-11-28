@@ -69,9 +69,9 @@ export const accounts = pgTable(
       .default(sql`0`),
     /**
      * The version of the terms of use (`lib/terms.ts`) this account's person
-     * last agreed to, and when: at sign-up, or later through
-     * `POST /me/terms`. Both `null` if they never agreed (an account made by
-     * a sign-in link or an agent's code, or a bot's).
+     * last agreed to, and when: a cache of the newest row of
+     * `terms_acceptances`, written in the same transaction
+     * (`server/accounts.ts` `acceptTerms`). Both `null` if they never agreed.
      */
     termsVersion: text('terms_version'),
     termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true, mode: 'date' }),
@@ -84,6 +84,46 @@ export const accounts = pgTable(
       .where(sql`user_id is not null`),
     check('accounts_terms_together', sql`(${t.termsVersion} is null) = (${t.termsAcceptedAt} is null)`),
   ],
+);
+
+/**
+ * How a person agreed to a version of the terms of use (issue #103):
+ *
+ * - `confirm`: confirming a sign-up by the mailed code or link, on a page that says so;
+ * - `sign_in_link`: a mailed sign-in link that made the account, on a page that says so;
+ * - `banner`: "I agree" on the site (`POST /me/terms` with a session);
+ * - `api_key`: `POST /me/terms` with an API key, an agent at its person's word;
+ * - `agent_link`: approving an agent's link (`/agent/connect/<id>`);
+ * - `agent_code`: giving an agent a code we mailed, whose mail says so.
+ */
+export const termsAcceptanceHow = pgEnum('terms_acceptance_how', [
+  'confirm',
+  'sign_in_link',
+  'banner',
+  'api_key',
+  'agent_link',
+  'agent_code',
+]);
+
+/**
+ * Every agreement to the terms of use, append-only: a trigger refuses
+ * updates and deletes, so a new version never erases the proof of an
+ * earlier one. One row per account and version, the first; agreeing again
+ * adds nothing. Written only by `acceptTerms` (`server/accounts.ts`), which
+ * also updates the cache on `accounts`.
+ */
+export const termsAcceptances = pgTable(
+  'terms_acceptances',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    version: text('version').notNull(),
+    how: termsAcceptanceHow('how').notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('terms_acceptances_account_version_key').on(t.accountId, t.version)],
 );
 
 /**
