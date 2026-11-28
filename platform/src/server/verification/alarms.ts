@@ -3,12 +3,19 @@ import { sendMail } from '../mail';
 
 /** Alarms to the operators (F-005-AC4, F-005-AC5): anything verification can't settle on its own. */
 export type AlarmKind =
-  'retries_exhausted' | 'half_of_cap_spent' | 'bad_image_copy' | 'node_failing' | 'queue_stuck' | 'outbox_stuck';
+  | 'retries_exhausted'
+  | 'half_of_cap_spent'
+  | 'bad_image_copy'
+  | 'node_failing'
+  | 'queue_stuck'
+  | 'outbox_stuck'
+  | 'settle_failed';
 
 export interface Alarm {
   kind: AlarmKind;
   message: string;
   submissionId?: string;
+  marketId?: string;
 }
 
 export interface Alarms {
@@ -42,6 +49,7 @@ export class OperatorAlarms implements Alarms {
       blocks: [
         { kind: 'p', text: alarm.message },
         ...(alarm.submissionId ? [{ kind: 'p' as const, text: `Submission ${alarm.submissionId}` }] : []),
+        ...(alarm.marketId ? [{ kind: 'p' as const, text: `Market ${alarm.marketId}` }] : []),
       ],
     });
     for (const to of this.recipients) {

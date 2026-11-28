@@ -393,6 +393,8 @@ function uploadHeaders(file: { sha256: string; bytes: number }): Record<string, 
 }
 
 const LeaseNo = z.number().int().min(1);
+/** Why a node couldn't run a job (`/failed`): a bad copy of an image, no disk for it, or else. */
+const FailureCause = z.enum(['bad_copy', 'no_room', 'error']);
 
 async function onJob(req: Request, deps: Deps, jobId: string, action: string): Promise<Response> {
   const now = deps.now?.() ?? new Date();
@@ -413,11 +415,13 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     });
   }
   if (action === 'failed') {
-    const badCopy = z
-      .strictObject({ digest: Sha256, sha256: Sha256 })
-      .safeParse((body as { badCopy?: unknown } | null)?.badCopy);
-    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data })))
+    const given = body as { badCopy?: unknown; cause?: unknown } | null;
+    const badCopy = z.strictObject({ digest: Sha256, sha256: Sha256 }).safeParse(given?.badCopy);
+    // Only a word from a list: what else a node knows of it stays in its own log.
+    const cause = FailureCause.catch('error').parse(given?.cause);
+    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data, cause })))
       throw new HttpError(409, 'lease_lost');
+    console.warn(JSON.stringify({ level: 'warn', msg: 'job failed on its node', jobId, cause }));
     return json({});
   }
   if (action === 'report') {

@@ -104,6 +104,21 @@ impl Cache {
         }
         others.sort();
         let wanted = needed.saturating_sub(there);
+        // Nothing goes when the job can't fit even with all of it gone: it would empty the node's
+        // caches and fail anyway. Counted only when something must go; an image is walked for it.
+        let now = free()?;
+        if now < wanted {
+            let mut seen = BTreeSet::new();
+            let evictable = others.iter().fold(0u64, |sum, (_, path)| {
+                sum.saturating_add(bytes_of(path).unwrap_or_else(|| freeable(path, &mut seen)))
+            });
+            ensure!(
+                now.saturating_add(evictable) >= wanted,
+                NoRoom(format!(
+                    "{now} bytes free of {wanted}, and {evictable} could be made free"
+                ))
+            );
+        }
         for (_, path) in others {
             if free()? >= wanted {
                 break;
@@ -112,9 +127,61 @@ impl Cache {
             remove(&path)?;
         }
         let left = free()?;
-        ensure!(left >= wanted, "no room for the job: {left} bytes free of {wanted}");
+        ensure!(left >= wanted, NoRoom(format!("{left} bytes free of {wanted}")));
         Ok(())
     }
+}
+
+/// The node hasn't the disk for a job, whatever it gives up: another node may have.
+#[derive(Debug)]
+pub struct NoRoom(pub String);
+
+impl std::fmt::Display for NoRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "no room for the job: {}", self.0)
+    }
+}
+
+impl std::error::Error for NoRoom {}
+
+/// `NoRoom` for an error that came of a full disk, as when writing an image the job needs: the
+/// reserve didn't hold, which is the node's lack and none of the job's.
+pub fn no_room_if_full(e: anyhow::Error) -> anyhow::Error {
+    let full = e
+        .chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|io| io.kind() == std::io::ErrorKind::StorageFull);
+    if full && !e.is::<NoRoom>() {
+        anyhow::Error::new(NoRoom(format!("{e:#}")))
+    } else {
+        e
+    }
+}
+
+/// What removing `dir` would give back, at most: its blocks, a file with several links counted once
+/// (`seen`, across directories), and what can't be read as nothing. Unlike `files::usage`, which
+/// counts what a copy would take and errs high, this errs low, so that nothing goes for a job that
+/// can't fit.
+fn freeable(dir: &Path, seen: &mut BTreeSet<(u64, u64)>) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut total = 0u64;
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(d) = open.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for entry in entries.flatten() {
+            // Never through a link.
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if seen.insert((meta.dev(), meta.ino())) {
+                total = total.saturating_add(meta.blocks() * 512);
+            }
+            if meta.is_dir() {
+                open.push(entry.path());
+            }
+        }
+    }
+    total
 }
 
 fn marker(entry: &Path) -> PathBuf {
@@ -144,7 +211,12 @@ fn remove(path: &Path) -> Result<()> {
     }
 }
 
-fn free(dir: &Path) -> Result<u64> {
+pub(crate) fn free(dir: &Path) -> Result<u64> {
+    Ok(free_of(dir)?.0)
+}
+
+/// Bytes and inodes free to us below `dir`.
+pub(crate) fn free_of(dir: &Path) -> Result<(u64, u64)> {
     let path = CString::new(dir.as_os_str().as_bytes())?;
     // SAFETY: a valid path, and a struct of the right type, which the call fills in.
     let stat = unsafe {
@@ -152,7 +224,7 @@ fn free(dir: &Path) -> Result<u64> {
         (libc::statvfs(path.as_ptr(), &mut stat) == 0).then_some(stat)
     };
     let stat = stat.context("statvfs")?;
-    Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+    Ok((stat.f_bavail as u64 * stat.f_frsize as u64, stat.f_favail as u64))
 }
 
 #[cfg(test)]
@@ -194,10 +266,64 @@ mod tests {
         );
         cache.make_room_in(25, &reads, Vec::new(), &free).unwrap();
         assert!(old.exists() && !newer.exists() && newest.exists());
-        // Not enough, whatever goes: the node can't run the job.
+        // Not enough, whatever goes: the node can't run the job, and keeps what it has.
         assert!(cache.make_room_in(1000, &reads, Vec::new(), &free).is_err());
-        assert!(old.exists() && !newest.exists());
+        assert!(old.exists() && newest.exists());
         assert!(super::free(d.path()).unwrap() > 0);
+    }
+
+    #[test]
+    fn counts_what_eviction_gives_back_low() {
+        let d = tempfile::tempdir().unwrap();
+        let (one, two) = (d.path().join("one"), d.path().join("two"));
+        fs::create_dir_all(one.join("sub")).unwrap();
+        fs::create_dir(&two).unwrap();
+        fs::write(one.join("sub/data"), vec![1u8; 1 << 20]).unwrap();
+        // The same file, linked in both, and a sparse file of a gigabyte.
+        for (i, at) in [one.join("link"), two.join("link")].iter().enumerate() {
+            fs::hard_link(one.join("sub/data"), at).unwrap();
+            std::os::unix::fs::symlink(one.join("sub/data"), two.join(format!("sym{i}"))).unwrap();
+        }
+        fs::File::create(two.join("sparse")).unwrap().set_len(1 << 30).unwrap();
+        let mut seen = BTreeSet::new();
+        let bytes = freeable(&one, &mut seen) + freeable(&two, &mut seen);
+        // A megabyte of data, and the blocks of three directories, the links and the sparse file.
+        assert!((1 << 20..(1 << 20) + (1 << 18)).contains(&bytes), "{bytes}");
+        assert!(files::usage(&two, u64::MAX) > 1 << 30);
+        // Gone meanwhile: nothing to give back.
+        assert_eq!(freeable(&d.path().join("gone"), &mut BTreeSet::new()), 0);
+    }
+
+    #[test]
+    fn a_full_disk_is_no_room() {
+        let full = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::StorageFull)).context("fetching x");
+        assert!(no_room_if_full(full).is::<NoRoom>());
+        let other = no_room_if_full(anyhow::Error::new(std::io::Error::other("gone")));
+        assert!(!other.is::<NoRoom>());
+        // As the context of what failed, which stays in the message.
+        let unpacking = anyhow::anyhow!("tar: x").context(NoRoom("0 bytes free".into()));
+        assert!(unpacking.is::<NoRoom>() && format!("{unpacking:#}").contains("tar: x"));
+    }
+
+    #[test]
+    fn evicts_nothing_for_a_job_that_cannot_fit() {
+        let d = tempfile::tempdir().unwrap();
+        let cache = Cache::open(d.path().join("c")).unwrap();
+        let (a, b) = (entry(&cache, "a", 10, 20), entry(&cache, "b", 10, 10));
+        let image = d.path().join("image");
+        fs::create_dir(&image).unwrap();
+        fs::write(image.join("f"), [0u8; 4096]).unwrap();
+        let more = || vec![(SystemTime::UNIX_EPOCH, image.clone())];
+        let free = || Ok(5 + [&a, &b, &image].iter().filter(|p| !p.exists()).count() as u64 * 10);
+        // 5 free, 20 in entries, and the image: still short of a million.
+        let err = cache
+            .make_room_in(1_000_000, &BTreeSet::new(), more(), &free)
+            .unwrap_err();
+        assert!(err.is::<NoRoom>() && err.to_string().contains("no room for the job"));
+        assert!(a.exists() && b.exists() && image.exists());
+        // When it fits with them gone, they go, the least recently used first.
+        cache.make_room_in(25, &BTreeSet::new(), more(), &free).unwrap();
+        assert!(!image.exists() && !a.exists() && b.exists());
     }
 
     #[test]
