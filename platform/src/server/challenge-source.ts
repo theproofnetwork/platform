@@ -42,12 +42,12 @@ export async function challengeStatement(
     if (source === null) return null;
     await database
       .update(challenges)
-      .set({ source, statement: fullStatement(source, theorem) })
+      .set({ source, statement: fullStatement(source, theorem) ?? '' })
       .where(eq(challenges.id, challenge.id));
   } else if (challenge.statement === null) {
-    // Kept from before statements were (migration 0013): filled the first time it can be.
-    const statement = fullStatement(source, theorem);
-    if (statement !== null) await database.update(challenges).set({ statement }).where(eq(challenges.id, challenge.id));
+    // Kept from before statements were (migration 0013): worked out once, `''` if the file doesn't declare it.
+    const statement = fullStatement(source, theorem) ?? '';
+    await database.update(challenges).set({ statement }).where(eq(challenges.id, challenge.id));
   }
 
   const excerpt = excerptDeclaration(source, theorem);

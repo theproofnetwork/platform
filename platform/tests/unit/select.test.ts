@@ -40,6 +40,17 @@ describe('Select: when a sort menu submits', () => {
     expect(tracker.change()).toBe(true);
   });
 
+  it('counts a waiting change as made when focus leaves, once', () => {
+    const { tracker, nextTask } = tracked();
+    expect(tracker.blur()).toBe(false);
+    tracker.keydown('ArrowDown');
+    expect(tracker.change()).toBe(false);
+    nextTask();
+    expect(tracker.blur()).toBe(true);
+    expect(tracker.blur()).toBe(false);
+    expect(tracker.keydown('Enter')).toBe(false);
+  });
+
   it('forgets a waiting change once a choice is made with the pointer', () => {
     const { tracker, nextTask } = tracked();
     tracker.keydown('ArrowDown');

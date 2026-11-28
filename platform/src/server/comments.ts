@@ -12,6 +12,7 @@ import {
   problems,
 } from '@/db/schema';
 import { MAX_COMMENT_LENGTH, type CommentSort } from '@/lib/comment-limits';
+import { isCursorTime } from '@/lib/cursor-time';
 import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
 import { linkedPages } from '@/lib/market-links';
 import { marketLabel } from '@/lib/market-kinds';
@@ -184,7 +185,8 @@ function decodeCursor(cursor: string | undefined): { t: string; id: string } | n
   if (cursor === undefined) return null;
   try {
     const key = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (PG_TS.test(key?.t) && UUID.test(key?.id)) return { t: key.t, id: key.id };
+    // A real moment, too: Postgres refuses the 30th of February, which would fail the query (a 500).
+    if (PG_TS.test(key?.t) && isCursorTime(key.t) && UUID.test(key?.id)) return { t: key.t, id: key.id };
   } catch {
     /* fall through */
   }
