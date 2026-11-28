@@ -6,6 +6,7 @@ import { refusal } from '@/components/orders';
 import { Button, ConfirmDialog, Field, Fine, Input, KeyValue, Note, Panel } from '@/components/ui';
 import { CURRENCY, money } from '@/lib/format';
 import { parseAmount } from '@/lib/money';
+import { TRANSFER_MIN_MICRO, TRANSFERS_PER_RECIPIENT_PER_DAY } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 
 type Result = { ok: boolean; text: string };
@@ -15,6 +16,8 @@ const MESSAGES: Record<string, string> = {
   insufficient_balance: 'You don’t have that much.',
   not_found: 'This trader can’t receive money.',
   invalid_recipient: 'You can’t send money to yourself.',
+  amount_too_small: `A transfer is at least ${money(TRANSFER_MIN_MICRO)}.`,
+  too_many_transfers: `You can send one trader at most ${TRANSFERS_PER_RECIPIENT_PER_DAY} transfers a day. Try again tomorrow.`,
 };
 
 /**
@@ -38,8 +41,8 @@ export function SendMoney({ handle, balanceMicro }: { handle: string; balanceMic
   const problem =
     parsed && 'problem' in parsed
       ? parsed.problem
-      : micro === 0n
-        ? 'Enter more than 0.'
+      : micro !== null && micro < TRANSFER_MIN_MICRO
+        ? `At least ${money(TRANSFER_MIN_MICRO)}.`
         : micro !== null && micro > balance
           ? `You have ${money(balance)}.`
           : null;
