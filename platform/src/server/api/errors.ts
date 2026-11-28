@@ -99,6 +99,7 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   insufficient_shares: 409,
   slippage_exceeded: 409,
   invalid_market: 409,
+  account_banned: 403,
 };
 
 export function fromEngineError(err: EngineError): ApiError {
