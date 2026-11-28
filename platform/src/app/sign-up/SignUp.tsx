@@ -20,9 +20,15 @@ export function SignUp({ next }: { next: string }) {
         router.push(authHref(VERIFY_EMAIL, next, { email: address }));
       }}
       footer={
-        <Fine>
-          Already have an account? <Link href={authHref('/sign-in', next)}>Sign in</Link>.
-        </Fine>
+        <>
+          <Fine>
+            By signing up you agree to the <Link href="/terms">Terms</Link> and the{' '}
+            <Link href="/privacy">Privacy notice</Link>.
+          </Fine>
+          <Fine>
+            Already have an account? <Link href={authHref('/sign-in', next)}>Sign in</Link>.
+          </Fine>
+        </>
       }
     />
   );

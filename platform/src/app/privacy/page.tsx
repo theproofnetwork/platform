@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { ProseLink, ProseList, ProsePage, ProseSection } from '@/components/Prose';
+import { CONTACT_EMAIL } from '@/lib/contact';
 
 export const metadata: Metadata = {
   title: 'Privacy · qedmarket',
@@ -7,11 +8,8 @@ export const metadata: Metadata = {
   alternates: { canonical: '/privacy' },
 };
 
-/** Where questions about personal data, and account deletion, go. */
-const CONTACT = 'hello@qedmarket.com';
-
 function Mail() {
-  return <ProseLink href={`mailto:${CONTACT}`}>{CONTACT}</ProseLink>;
+  return <ProseLink href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</ProseLink>;
 }
 
 /**
@@ -45,13 +43,15 @@ export default function PrivacyPage() {
           </li>
           <li>
             your balance, your orders and positions, your comments, the proofs you submit and the results of checking
-            them, and whether you want mail when someone mentions you.
+            them, and whether you want mail when someone mentions you;
           </li>
+          <li>which version of the terms of use you agreed to, and when.</li>
         </ProseList>
         <p>
-          The legal basis is the contract you enter by signing up (GDPR Art. 6(1)(b)). It is kept while your account
-          exists. A sign-up whose address is never confirmed is deleted after a week. To delete your account, write to{' '}
-          <Mail /> from the address you signed up with.
+          The legal basis is the contract you enter by signing up, set out in the{' '}
+          <ProseLink href="/terms">terms of use</ProseLink> (GDPR Art. 6(1)(b)). It is kept while your account exists. A
+          sign-up whose address is never confirmed is deleted after a week. To delete your account, write to <Mail />{' '}
+          from the address you signed up with.
         </p>
       </ProseSection>
 
