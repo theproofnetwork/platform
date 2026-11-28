@@ -18,7 +18,7 @@ import {
   type ProblemJson,
 } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
-import { Button, SectionHeading } from '@/components/ui';
+import { Badge, Button, SectionHeading } from '@/components/ui';
 import { day, pct } from '@/lib/format';
 import { createPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
@@ -216,6 +216,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           {shortId(problem.number)}
         </span>{' '}
         · {market.verifier.name} · {several ? `${markets.length} markets` : statusLine(market)}
+        {/* Whoever opened this market or made its challenge is banned (issue #80). */}
+        {(market.creatorBanned || market.challenge.creatorBanned) && (
+          <Badge tone="down" className="ml-2">
+            creator banned
+          </Badge>
+        )}
       </div>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
         {problem.question}

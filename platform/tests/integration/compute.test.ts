@@ -704,6 +704,72 @@ describe('groups', () => {
     await expectBooksBalance();
   });
 
+  it('keeps a minute at the run’s highest price, whichever group ends it', async () => {
+    const SMALL: Resources = { cpus: 1, memoryMb: 2048, diskMb: 1000 };
+    expect(pricePerHour(SMALL)).toBeLessThan(PRICE);
+    for (const [ender, group] of [
+      ['left', 'b'],
+      ['right', 'c'],
+    ] as const) {
+      const mixed = makeManifest(
+        [
+          step('left', 'b', ['job.submission'], { check: true }),
+          step('right', 'c', ['job.submission'], { check: true }),
+        ],
+        { b: FOUR, c: SMALL },
+      );
+      const { account, run } = await begin(mixed);
+      const held = [(await lease(db, 'n0', { now: T0 }))!, (await lease(db, 'n1', { now: T0 }))!];
+      const ends = held.find((j) => j.group === group)!;
+      await report(db, ends.id, 1, [accepted(ender, 'reject')], { now: at(150) });
+      expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+      expect(FREE_CAP_MICRO - (await balance(account)), ender).toBe(priceOf(MIN_PAID_MS, PRICE));
+      await expectBooksBalance();
+    }
+  });
+
+  it('keeps a minute at the price of what ran, not of a dearer group cancelled before it started', async () => {
+    const SMALL: Resources = { cpus: 1, memoryMb: 2048, diskMb: 1000 };
+    const mixed = makeManifest(
+      [
+        step('left', 'b', ['job.submission'], { check: true }),
+        step('right', 'c', ['job.submission'], { check: true }),
+      ],
+      { b: FOUR, c: SMALL },
+    );
+    const { account, run } = await begin(mixed);
+    // The dear one waits, and never starts.
+    const made = await jobsOf(run.id);
+    await db.update(jobs).set({ retryAt: at(3_600_000) }).where(eq(jobs.id, made.b.id));
+    const cheap = (await lease(db, 'n0', { now: T0 }))!;
+    expect(cheap.group).toBe('c');
+    await report(db, cheap.id, 1, [accepted('right', 'reject')], { now: at(150) });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+    expect((await jobsOf(run.id)).b.startedAt).toBeNull();
+    expect(FREE_CAP_MICRO - (await balance(account))).toBe(priceOf(MIN_PAID_MS, pricePerHour(SMALL)));
+    await expectBooksBalance();
+  });
+
+  it('keeps a minute at the price of what ran, not of a dearer group given back in full for no room', async () => {
+    const SMALL: Resources = { cpus: 1, memoryMb: 2048, diskMb: 1000 };
+    const mixed = makeManifest(
+      [
+        step('left', 'b', ['job.submission'], { check: true }),
+        step('right', 'c', ['job.submission'], { check: true }),
+      ],
+      { b: FOUR, c: SMALL },
+    );
+    const { account, run } = await begin(mixed);
+    const held = [(await lease(db, 'n0', { now: T0 }))!, (await lease(db, 'n1', { now: T0 }))!];
+    const dear = held.find((j) => j.group === 'b')!;
+    const cheap = held.find((j) => j.group === 'c')!;
+    expect(await failed(db, dear.id, 1, { now: at(100), cause: 'no_room' })).toBe(true);
+    await report(db, cheap.id, 1, [accepted('right', 'reject')], { now: at(150) });
+    expect((await getRun(run.id)).result).toMatchObject({ verdict: 'rejected' });
+    expect(FREE_CAP_MICRO - (await balance(account))).toBe(priceOf(MIN_PAID_MS, pricePerHour(SMALL)));
+    await expectBooksBalance();
+  });
+
   it('refuses reports of another group, missing steps and outputs it may not have', async () => {
     const { run } = await begin();
     vi.spyOn(console, 'error').mockImplementation(() => {});

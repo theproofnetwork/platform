@@ -37,6 +37,9 @@ export default defineConfig({
       // The shared login in front of the site (server/site-gate.ts). No password: public.
       SITE_USER: bindings.text('qed'),
       SITE_PASSWORD: bindings.secret(),
+      // Who gets the admin scope on staging (server/auth.ts). Declared here, not in the dashboard:
+      // a value set only there makes "Deploy dev" abort, as it would be overwritten. Test accounts only.
+      ADMIN_EMAILS: bindings.text('admin@proofexchange.test'),
       // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.
       VERIFY: bindings.worker({ worker: 'proofexchange-verify-dev', exportName: 'Machines' }),
       // proofexchange-dev-app: the role `app` on pg-dev, through the tunnel pg-dev.
