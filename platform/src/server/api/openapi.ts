@@ -722,6 +722,23 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'post',
+      path: '/me/terms',
+      tags: ['me'],
+      summary: 'Agree to the terms of use',
+      description:
+        'Records that you agree to the version of the terms of use in force (`/terms`), with the time. ' +
+        '`GET /me` says which version that is (`terms.currentVersion`) and which one you last agreed to. ' +
+        'Agreeing again to the same version keeps the first time. ' +
+        'An agent should call this only when its person asks it to. API keys keep working while an account has agreed only to an older version.',
+      scope: 'trade',
+      request: body(S.AcceptTermsRequest),
+      ok: { status: 200, schema: S.TermsAcceptance, description: 'What you have agreed to now.' },
+      errors: { 409: 'terms_outdated: `version` is not the version in force; read /terms again.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
       path: '/me/agent-code',
       tags: ['me'],
       summary: 'A code for your agent',

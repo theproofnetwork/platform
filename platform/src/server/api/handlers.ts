@@ -3,7 +3,7 @@ import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
-import { setDisplayName } from '../accounts';
+import { acceptTerms, setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
 import {
   getComment,
@@ -30,7 +30,8 @@ import { tradePath } from '@/lib/paths';
 import { runningVersion } from '../version';
 import * as views from '../views';
 import { ApiError } from './errors';
-import { parseBody, parseParam, parseQuery, respond, route, toIso } from './http';
+import { parseBody, parseParam, parseQuery, respond, route, toIso, toIsoOrNull } from './http';
+import { TERMS_VERSION, termsPrompt } from '@/lib/terms';
 import { openApiDocument } from './openapi';
 import * as S from './schemas';
 import { normalizeSearch } from '@/lib/search';
@@ -513,12 +514,22 @@ export const getProfilePositions = route(async (req, params) => {
 
 // -- me -----------------------------------------------------------------------
 
+function presentTerms(account: typeof accounts.$inferSelect) {
+  return {
+    currentVersion: TERMS_VERSION,
+    acceptedVersion: account.termsVersion,
+    acceptedAt: toIsoOrNull(account.termsAcceptedAt),
+    current: termsPrompt(account.termsVersion) === null,
+  };
+}
+
 function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
     scopes: [...scopes],
+    terms: presentTerms(account),
   };
 }
 
@@ -542,6 +553,25 @@ export const patchMe = route(async (req) => {
   }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
   return respond(S.Me, presentMe(account, principal.scopes), { principal });
+});
+
+/**
+ * Agree to the terms of use in force (`/terms`, issue #103). The version must
+ * be the current one, so nobody agrees to a text they were not shown. Agreeing
+ * again to the same version keeps the first time. With a session or a key
+ * holding `trade`: an agent acts for its person (the terms say so), and an old
+ * version never blocks a key.
+ */
+export const postMyTerms = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.AcceptTermsRequest);
+  if (body.version !== TERMS_VERSION) {
+    throw new ApiError(409, 'terms_outdated', `the terms of use in force are version ${TERMS_VERSION}; read /terms`, {
+      currentVersion: TERMS_VERSION,
+    });
+  }
+  const account = await acceptTerms(principal.account, TERMS_VERSION);
+  return respond(S.TermsAcceptance, presentTerms(account), { principal });
 });
 
 /** The comments that `@`-mention the caller, newest first: what an agent checks for what it missed. */
