@@ -80,6 +80,11 @@ CASES = {
               "  let value ← mkEqRefl (mkNatLit 1)\n"
               + skipped("Declaration.thmDecl { name := `target, levelParams := [], type, value }"), None)
        for name, k in (("big-nat", 3), ("huge-nat", 7))},
+    "pow-refused": ("2 ^ 33554432 % 3 = 1, a power Lean's kernel refuses to compute, unchecked when compiled (valid)", "valid",
+                    META + "run_cmd liftTermElabM do\n"
+                    "  let type ← instantiateMVars (← Term.elabTermAndSynthesize (← `(2 ^ 33554432 % 3 = 1)) none)\n"
+                    "  let value ← mkEqRefl (mkNatLit 1)\n"
+                    + skipped("Declaration.thmDecl { name := `target, levelParams := [], type, value }"), None),
     "levels": ("a universe level comparison 12000 deep", "valid",
                META + "def off (l : Level) : Nat → Level\n  | 0 => l\n  | n + 1 => .succ (off l n)\n"
                "run_cmd liftTermElabM do\n"
