@@ -120,6 +120,13 @@
       "when": 1795778015531,
       "tag": "0016_pending_markets",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795905096565,
+      "tag": "0017_market_mails",
+      "breakpoints": true
     }
   ]
 }
