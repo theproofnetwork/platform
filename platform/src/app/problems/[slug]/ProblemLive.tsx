@@ -27,6 +27,7 @@ import {
 import {
   Badge,
   Button,
+  Clamp,
   cn,
   HoverPopover,
   SectionHeading,
@@ -81,7 +82,7 @@ export interface Initial {
 }
 
 /** Fills shown in the Trades tab, and how many more each "Show older trades" adds. */
-const TAPE_SHOWN = 8;
+const TAPE_SHOWN = 30;
 
 const DAY = 86_400_000;
 
@@ -291,7 +292,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 </h2>
                 <Untrusted />
               </div>
-              <Markdown className="max-w-[75ch] text-[15px] leading-[1.6]">{problem.description}</Markdown>
+              <Clamp>
+                <Markdown className="max-w-[75ch] text-[15px] leading-[1.6]">{problem.description}</Markdown>
+              </Clamp>
             </section>
           )}
           {statement ? (
@@ -489,8 +492,9 @@ function DataSection({
     now,
   );
 
-  // Every market's fills, newest first, each naming its market.
-  const tape: TapeFill[] = markets
+  // Every market's fills, newest first, each naming its market; the picked market's only, once one is picked.
+  const picked = markets.find((m) => m.id === pickedId) ?? null;
+  const tape: TapeFill[] = (picked ? [picked] : markets)
     .flatMap((m) => (fills[m.id] ?? []).map((x) => ({ ...x, market: m.label })))
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
   const byLabel = new Map(markets.map((m) => [m.label, m.id]));
@@ -593,7 +597,18 @@ function DataSection({
           )}
         </TabsContent>
         <TabsContent value="trades" className="pt-4">
-          <ScrollArea>
+          {/* Picking a due date in "Solved by" shows its trades only (#78). */}
+          {picked && several && (
+            <p className="mb-2 flex items-center gap-2 font-sans text-[13px] text-muted">
+              <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(picked.id) }} />
+              Trades {picked.label}
+              <Button type="button" variant="link" onClick={() => onPick(picked.id)}>
+                show all
+              </Button>
+            </p>
+          )}
+          {/* A box of its own height that loads older trades as it is scrolled to the end (#78). */}
+          <ScrollArea axis="y" scrollClassName="max-h-[22rem] overflow-x-auto">
             <TapeTable
               fills={tape.slice(0, shown)}
               n={2}
@@ -607,14 +622,9 @@ function DataSection({
               onHover={(label) => onHover(label ? (byLabel.get(label) ?? null) : null)}
               caption={<>Every market’s trades, newest first.</>}
             />
+            {tape.length > shown && <LoadMore onVisible={() => setShown((n) => n + 30)} />}
           </ScrollArea>
-          {tape.length > shown && (
-            <div className="mt-2 text-center font-sans text-[13px]">
-              <Button type="button" variant="link" onClick={() => setShown((n) => n + 20)}>
-                Show older trades
-              </Button>
-            </div>
-          )}
+          {tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
         </TabsContent>
       </Tabs>
       <div>
@@ -638,6 +648,27 @@ function DataSection({
         </div>
       </div>
     </section>
+  );
+}
+
+/** Calls `onVisible` when it scrolls into view: put it after a list that loads more at its end. */
+function LoadMore({ onVisible }: { onVisible: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const call = useRef(onVisible);
+  useEffect(() => {
+    call.current = onVisible;
+  });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => e.isIntersecting && call.current());
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="py-2 text-center font-sans text-xs text-muted">
+      Loading older trades…
+    </div>
   );
 }
 

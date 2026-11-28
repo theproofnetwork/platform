@@ -15,9 +15,18 @@ export function ScrollArea({
   axis = 'x',
   className,
   scrollClassName,
+  bare = false,
   children,
   ...props
-}: Omit<React.ComponentProps<'div'>, 'ref'> & { axis?: 'x' | 'y'; scrollClassName?: string }) {
+}: Omit<React.ComponentProps<'div'>, 'ref'> & {
+  axis?: 'x' | 'y';
+  scrollClassName?: string;
+  /**
+   * A row of its own (tags): no scrollbar, the shading shows there is more, and the mouse wheel scrolls it sideways
+   * while it can go further that way (#78).
+   */
+  bare?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: false, end: false });
   const measure = useCallback(() => {
@@ -37,6 +46,20 @@ export function ScrollArea({
     for (const child of el.children) ro.observe(child);
     return () => ro.disconnect();
   }, [measure]);
+  // A vertical wheel turn scrolls a bare row sideways, until it reaches its end; then the page scrolls.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !bare || axis !== 'x') return;
+    const wheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if ((e.deltaY > 0 && el.scrollLeft >= max - 1) || (e.deltaY < 0 && el.scrollLeft <= 0)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, [bare, axis]);
 
   const shade = 'pointer-events-none absolute z-10 from-ink/15 to-transparent transition-opacity';
   return (
@@ -44,7 +67,11 @@ export function ScrollArea({
       <div
         ref={ref}
         onScroll={measure}
-        className={cn(axis === 'x' ? 'overflow-x-auto' : 'overflow-y-auto', scrollClassName)}
+        className={cn(
+          axis === 'x' ? 'overflow-x-auto' : 'overflow-y-auto',
+          bare && '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          scrollClassName,
+        )}
       >
         {children}
       </div>
