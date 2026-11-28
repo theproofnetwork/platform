@@ -68,6 +68,26 @@ describe('verifiers', () => {
     expect(official.status).toBe(201);
     expect(official.body.official).toBe(true);
     expect((await api('GET', '/verifiers/lean-official')).body.official).toBe(true);
+
+    // Anyone else may register verifiers only once VERIFIER_AUTHORS allows it, and never an official one.
+    const before = process.env.VERIFIER_AUTHORS;
+    process.env.VERIFIER_AUTHORS = 'everyone';
+    try {
+      const author = await personWithToken('author');
+      const third = {
+        ...lean,
+        slug: 'lean-third',
+        locator: { ...lean.locator, git: { ...lean.locator.git, commit: '3'.repeat(40) } },
+      };
+      const refused = await api('POST', '/verifiers', { token: author.token, body: { ...third, official: true } });
+      expect(refused.status).toBe(403);
+      const plainToo = await api('POST', '/verifiers', { token: author.token, body: third });
+      expect(plainToo.status).toBe(201);
+      expect(plainToo.body.official).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.VERIFIER_AUTHORS;
+      else process.env.VERIFIER_AUTHORS = before;
+    }
   });
 
   it('need a manifest', async () => {

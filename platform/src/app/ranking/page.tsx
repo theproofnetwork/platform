@@ -31,8 +31,8 @@ const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string
     title: 'The share of resolved markets traded that made a profit',
   },
   { sort: 'markets', phrase: 'resolved markets traded', label: 'Resolved', title: 'Resolved markets traded in' },
-  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'All orders, in any market, by size' },
-  { sort: 'trades', phrase: 'trades', label: 'Trades', title: 'All orders, in any market' },
+  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Orders in resolved markets, by size' },
+  { sort: 'trades', phrase: 'trades', label: 'Trades', title: 'Orders in resolved markets' },
   { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Submitted proofs that passed' },
 ];
 
@@ -158,8 +158,8 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
       )}
       <Fine>
         Profit, ROI, win rate and resolved count only markets that have resolved: open positions count once their market
-        resolves. Volume and trades count every order. Only traders with a public profile are listed, and never a
-        balance.
+        resolves. Volume and trades count orders in resolved markets too; amounts are rounded to two significant
+        figures. Only traders with a public profile are listed, and never a balance.
       </Fine>
     </main>
   );
