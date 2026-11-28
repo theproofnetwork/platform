@@ -20,25 +20,25 @@ Maintained by the AI. Record the tech stack and each significant technical choic
 
 ## Stack (from acceptodds)
 
-| Layer                          | Choice                                                                                                                                                     |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Runtime                        | Node 26, TypeScript strict                                                                                                                                 |
-| Framework                      | Next.js 16 (App Router, server-rendered), React 19, `output: 'standalone'`                                                                                 |
-| Database                       | PostgreSQL 19 in its own container, no published port (acceptodds: 16, see Versions)                                                                                                     |
-| Data access                    | Drizzle ORM + drizzle-kit, plain `pg` driver: real transactions, so `SELECT … FOR UPDATE` works                                                            |
-| Market maker                   | LMSR, as in acceptodds' `lib/lmsr.ts`. A YES/NO market is a market with two outcomes. **One difference** (Tobias, 2026-11-21): every market gets the same fixed collateral, i.e. a constant `b`. **The market's creator pays it** (`b · ln 2`), not a house account, and gets back what the market maker has left at resolution. acceptodds instead derives `b` per market from the expected number of traders. As in acceptodds, `b` never changes after creation. |
-| Auth                           | Better Auth with the API-key plugin (scopes `read`, `trade`, `admin`). Institution-email signup with codes. Agents sign in by a code mailed to the person. |
-| Email                          | Resend                                                                                                                                                     |
-| Validation and API description | Zod, one schema per boundary. OpenAPI 3.1 is generated from it, served at `/api/v1/openapi.json`, with docs at `/docs` (Scalar).                           |
-| Agents                         | `/llms.txt`, `/agent/start`, `/agent/updates`, idempotency keys, stable error codes                                                                        |
+| Layer                          | Choice                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runtime                        | Node 26, TypeScript strict                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Framework                      | Next.js 16 (App Router, server-rendered), React 19, `output: 'standalone'`                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Database                       | PostgreSQL 19 in its own container, no published port (acceptodds: 16, see Versions)                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Data access                    | Drizzle ORM + drizzle-kit, plain `pg` driver: real transactions, so `SELECT … FOR UPDATE` works                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Market maker                   | LMSR, as in acceptodds' `lib/lmsr.ts`. A YES/NO market is a market with two outcomes. **One difference** (Tobias, 2026-11-21): every market gets the same fixed collateral, i.e. a constant `b`. **The market's creator pays it** (`b · ln 2`), not a house account, and gets back what the market maker has left at resolution. acceptodds instead derives `b` per market from the expected number of traders. As in acceptodds, `b` never changes after creation.                                                                    |
+| Auth                           | Better Auth with the API-key plugin (scopes `read`, `trade`, `admin`). Institution-email signup with codes. Agents sign in by a code mailed to the person.                                                                                                                                                                                                                                                                                                                                                                             |
+| Email                          | Resend                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Validation and API description | Zod, one schema per boundary. OpenAPI 3.1 is generated from it, served at `/api/v1/openapi.json`, with docs at `/docs` (Scalar).                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Agents                         | `/llms.txt`, `/agent/start`, `/agent/updates`, idempotency keys, stable error codes                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | UI                             | Tailwind v4. A shared kit in `platform/src/components/ui/` built on Radix (`radix-ui`), so every control has the same look and correct keyboard, focus and screen-reader behaviour (2026-11-21). Exception (2026-11-23): `Dialog` and `ConfirmDialog` are the native `<dialog>` with `showModal()`, because Radix's dialog locks scrolling with `overflow: hidden` on `body`, which shifts the layout; the browser now gives the focus trap, Escape and focus return, and `overscroll-behavior` in `globals.css` keeps the page still. |
-| Icons                          | Lucide (`lucide-react`, ISC) from 2026-11-26: one simple, consistent stroke set, imported per icon so only those used are bundled. It replaced text glyphs (☆/★, which look different in every font) and hand-drawn SVGs. acceptodds draws its own inline SVGs (`components/icons.tsx`); a standard set saves drawing each new one. |
-| Live prices                    | SWR polling                                                                                                                                                |
-| Jobs and backups               | An `ops` sidecar: cron calls the app's job routes and runs a nightly `pg_dump`, kept 14 days                                                               |
-| Tests                          | Vitest + fast-check (property-based), plus integration tests against a real Postgres                                                                       |
-| Errors and uptime              | Sentry free tier; uptime check on `/healthz`, which checks the database                                                                                    |
-| Edge                           | Cloudflare (Origin CA, no caching of `/api/*`) → Traefik (rate limit keyed on `Cf-Connecting-Ip`) → app                                                    |
-| Deploy                         | Multi-stage Dockerfile, Docker Compose (`postgres`, `app`, `ops`). Migrations run as a separate step, never when the app starts.                           |
+| Icons                          | Lucide (`lucide-react`, ISC) from 2026-11-26: one simple, consistent stroke set, imported per icon so only those used are bundled. It replaced text glyphs (☆/★, which look different in every font) and hand-drawn SVGs. acceptodds draws its own inline SVGs (`components/icons.tsx`); a standard set saves drawing each new one.                                                                                                                                                                                                    |
+| Live prices                    | SWR polling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Jobs and backups               | An `ops` sidecar: cron calls the app's job routes and runs a nightly `pg_dump`, kept 14 days                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Tests                          | Vitest + fast-check (property-based), plus integration tests against a real Postgres                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Errors and uptime              | Sentry free tier; uptime check on `/healthz`, which checks the database                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Edge                           | Cloudflare (Origin CA, no caching of `/api/*`) → Traefik (rate limit keyed on `Cf-Connecting-Ip`) → app                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Deploy                         | Multi-stage Dockerfile, Docker Compose (`postgres`, `app`, `ops`). Migrations run as a separate step, never when the app starts.                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 The rules that matter most are taken over unchanged:
 
@@ -52,24 +52,25 @@ The rules that matter most are taken over unchanged:
 ### Versions (checked 2026-11-21)
 
 Tobias asked for the newest versions of what acceptodds uses. The rule:
+
 - **The newest release within the same major version as acceptodds,** so its code and notes still apply.
 - **A newer major version only where the step is low-risk.**
 
-| Package | acceptodds | We use | Note |
-|---|---|---|---|
-| Node | 26 | 26.13 (LTS "Lithium") | |
-| Next.js / eslint-config-next | 16.4.6 | 16.4.6 | already the newest |
-| React | 19.3.0 | 19.3.1 | |
-| PostgreSQL | 16 | **19** (19.0) | Tobias's choice. A new major version, but it only affects the database server; the app talks plain SQL. Update to 19.1 as soon as it's out. Since version 18, the official image expects its volume at `/var/lib/postgresql`, not `/var/lib/postgresql/data`. |
-| drizzle-orm / drizzle-kit | 0.45.3 / 0.31.11 | 0.45.4 / 0.31.11 | |
-| better-auth (+ api-key plugin) | 1.7.6 | 1.7.27 | |
-| zod / zod-to-openapi | 4.6.5 / 9.1.0 | 4.6.7 / 9.1.0 | |
-| Tailwind | 4 | 4.3.5 | |
-| Vitest / fast-check | 5.0.3 / 4.10.2 | 5.1.1 / 4.10.3 | |
-| Resend / SWR / pg | 6.31 / 2.5.1 / 8.23 | 6.39 / 2.5.1 / 8.23.1 | |
-| TypeScript | 7 (native) for type checks, 6 for tools | same | the same split as acceptodds |
-| ESLint | 9.39 | **stays on 9** | ESLint 10 exists, but Next.js's ESLint config still uses plugins (`eslint-plugin-import` 2.x, `eslint-plugin-react` 7.x) without confirmed ESLint 10 support |
-| Prettier | 3.9.9 | 3.10.1 | |
+| Package                        | acceptodds                              | We use                | Note                                                                                                                                                                                                                                                          |
+| ------------------------------ | --------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node                           | 26                                      | 26.13 (LTS "Lithium") |                                                                                                                                                                                                                                                               |
+| Next.js / eslint-config-next   | 16.4.6                                  | 16.4.6                | already the newest                                                                                                                                                                                                                                            |
+| React                          | 19.3.0                                  | 19.3.1                |                                                                                                                                                                                                                                                               |
+| PostgreSQL                     | 16                                      | **19** (19.0)         | Tobias's choice. A new major version, but it only affects the database server; the app talks plain SQL. Update to 19.1 as soon as it's out. Since version 18, the official image expects its volume at `/var/lib/postgresql`, not `/var/lib/postgresql/data`. |
+| drizzle-orm / drizzle-kit      | 0.45.3 / 0.31.11                        | 0.45.4 / 0.31.11      |                                                                                                                                                                                                                                                               |
+| better-auth (+ api-key plugin) | 1.7.6                                   | 1.7.27                |                                                                                                                                                                                                                                                               |
+| zod / zod-to-openapi           | 4.6.5 / 9.1.0                           | 4.6.7 / 9.1.0         |                                                                                                                                                                                                                                                               |
+| Tailwind                       | 4                                       | 4.3.5                 |                                                                                                                                                                                                                                                               |
+| Vitest / fast-check            | 5.0.3 / 4.10.2                          | 5.1.1 / 4.10.3        |                                                                                                                                                                                                                                                               |
+| Resend / SWR / pg              | 6.31 / 2.5.1 / 8.23                     | 6.39 / 2.5.1 / 8.23.1 |                                                                                                                                                                                                                                                               |
+| TypeScript                     | 7 (native) for type checks, 6 for tools | same                  | the same split as acceptodds                                                                                                                                                                                                                                  |
+| ESLint                         | 9.39                                    | **stays on 9**        | ESLint 10 exists, but Next.js's ESLint config still uses plugins (`eslint-plugin-import` 2.x, `eslint-plugin-react` 7.x) without confirmed ESLint 10 support                                                                                                  |
+| Prettier                       | 3.9.9                                   | 3.10.1                |                                                                                                                                                                                                                                                               |
 
 ### Search: Postgres full-text search (2026-11-21)
 
@@ -91,6 +92,7 @@ Phase 1 of issue #18, asked for directly. The design, its acceptance criteria an
 - **Links point at problems** (2026-11-26, after main moved comments, follows and reactions onto problems): `challenge_links` and `comment_links` hold a `problem_id`; a link to a market, trade or comment counts for its problem. A comment locks only its own problem row (`FOR NO KEY UPDATE`), never a market, so it cannot deadlock with a trade; linked problems are resolved without locks.
 
 ## Code layout (2026-11-21)
+
 **Ownership (Tobias, 2026-11-21):** our part is the runner and the Lean verifier; the platform team builds everything else. The two parts share no code.
 
 - **`runner/`** (F-003): the Rust runner. See "Runner in Rust" below.
@@ -107,32 +109,33 @@ Phase 1 of issue #18, asked for directly. The design, its acceptance criteria an
 
 > **Superseded (2026-11-25):** the backend redesign (#8, #10, PR #11; see "Backend redesign" below and [backend-redesign.md](backend-redesign.md)) replaced this runner and the old Lean verifier, and removed their code (`dd58585`). Kept as the record of what was decided and why.
 
-
 **Decision (Tobias):** the runner is a small Rust service behind its own HTTP API. Only the platform calls it.
 
 **Reason:**
+
 - It has one task (run a verifier safely), so it's small and self-contained.
 - The API and the published JSON Schemas make its language independent of the TypeScript platform.
 - Rust checks at compile time that every run state and verdict is handled, and ships as one static binary.
 
 **Stack:**
 
-| Part | Choice | Why |
-|---|---|---|
-| Toolchain | Rust stable (1.100, installed with rustup on the dev machine), edition 2024 | |
-| Async runtime and HTTP | tokio, axum | standard, small |
-| Data and contract | serde/serde_json, schemars for the JSON Schemas of job, result and `verdict.json` | the schemas are generated from the same types the code uses, so they can't drift |
-| API description | OpenAPI 3.1, put together in `src/schemas.rs` from the same schemars schemas | one source for schemas and API description |
-| Run state | SQLite via sqlx | minimal: no database server, and the runner never shares a database with the platform |
-| Local adapter | the docker CLI through `tokio::process`, with the same arguments as the published re-run command | re-run parity (F-003) |
-| AWS adapter | aws-sdk-ec2, plus OpenSSH for running the steps on the VM | as planned in "Runner, independent of the provider" |
-| Tests | `cargo test`, proptest; test names carry the criterion (`f003_ac4_…`) | |
+| Part                   | Choice                                                                                           | Why                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Toolchain              | Rust stable (1.100, installed with rustup on the dev machine), edition 2024                      |                                                                                       |
+| Async runtime and HTTP | tokio, axum                                                                                      | standard, small                                                                       |
+| Data and contract      | serde/serde_json, schemars for the JSON Schemas of job, result and `verdict.json`                | the schemas are generated from the same types the code uses, so they can't drift      |
+| API description        | OpenAPI 3.1, put together in `src/schemas.rs` from the same schemars schemas                     | one source for schemas and API description                                            |
+| Run state              | SQLite via sqlx                                                                                  | minimal: no database server, and the runner never shares a database with the platform |
+| Local adapter          | the docker CLI through `tokio::process`, with the same arguments as the published re-run command | re-run parity (F-003)                                                                 |
+| AWS adapter            | aws-sdk-ec2, plus OpenSSH for running the steps on the VM                                        | as planned in "Runner, independent of the provider"                                   |
+| Tests                  | `cargo test`, proptest; test names carry the criterion (`f003_ac4_…`)                            |                                                                                       |
 
 **History:** the runner started in TypeScript. Its run core was replaced by this Rust crate and deleted; its F-005 parts went to the platform team (see "Code layout").
 
 **Tests that need Docker** skip themselves when no Docker daemon is reachable (e.g. in a command sandbox).
 
 **Trust rules** (from the pen-test, `pen-test/REPLIES.md`):
+
 - **The runner runs `job.verifier.image` exactly as given.** The platform must guarantee that it's the market's pinned verifier:
   - fixed when the market is created;
   - built by us from `verifiers/<name>` at that commit, and published by digest;
@@ -145,7 +148,7 @@ Phase 1 of issue #18, asked for directly. The design, its acceptance criteria an
   - On AWS, the disk limit is the run's own 150 GB volume.
 - **No fetching during a run (2026-11-22, the challenge as a snapshot again):** the challenge and the submission are both git bundles the platform stored in S3 (`snapshots/<bundleSha256>.bundle`, named by the sha256 of the bundle file). The job carries `challenge = { snapshot, module, theorem }` and `submission = { snapshot, module }`, each `snapshot = { commit, sha256, bundleSha256 }`, where `sha256` is the commit's tree digest (what the verifier recomputes and `sources.json` reports). The runner reads both bundles before a machine starts, refuses bytes that don't hash to `bundleSha256` (pen-test round 5, F1; `runner/src/snapshots.rs`) and puts them into the machine's `/in` (`challenge.bundle`, `submission.bundle`, plus `job.json`). Both steps run with `--network none`, and the machine's security group allows nothing out once the image is pulled. Submissions may depend only on the image's Mathlib. The only URL left in a job is the verifier's source, for information.
 - **The platform takes the snapshots (2026-11-23, issue #4, done by the runner side with Tobias's agreement):** `platform/src/server/snapshots/`, when a challenge or a submission is created, in the web app's request.
-  - **How:** a git fetch of the commit *with its history* into a fresh bare repository (a shallow fetch's bundle lacks the parent commits, and the verifier's `index-pack --strict` refuses it), the tree digest exactly as `tree-digest.sh`, `git bundle create`, then `PutObject` with `If-None-Match: *` and a SHA256 checksum (Object Lock needs one). Tests and development use a `dir:` folder, the runner's `RUNNER_SNAPSHOTS=dir:`.
+  - **How:** a git fetch of the commit _with its history_ into a fresh bare repository (a shallow fetch's bundle lacks the parent commits, and the verifier's `index-pack --strict` refuses it), the tree digest exactly as `tree-digest.sh`, `git bundle create`, then `PutObject` with `If-None-Match: *` and a SHA256 checksum (Object Lock needs one). Tests and development use a `dir:` folder, the runner's `RUNNER_SNAPSHOTS=dir:`.
   - **Untrusted repositories:** https and github.com only (`GIT_ALLOW_PROTOCOL=https`), no system or user git config, no hooks, credentials or prompts, `fsckObjects` on, nothing checked out (so no filters, LFS or submodules); 120 s, 300 MB while fetching, the verifier's tree limits, the runner's 100 MB bundle limit; at most 2 snapshots at once and 16 waiting. Only the module's file is read back, for the statement on the market page.
   - **Why in the web app, not a separate service:** it runs no repository code, only git on bytes, under the limits above; a separate snapshot service is the step if abuse or load shows up (with issue #2's per-user limits).
   - **Users never send a hash.** Locators are `{ repoUrl, commit }`; the platform computes `sha256` and `bundleSha256` and stores them (`bundle_sha256` columns). Challenges and submissions from before have none and can't be run.
@@ -159,12 +162,11 @@ Phase 1 of issue #18, asked for directly. The design, its acceptance criteria an
 
 > **Superseded (2026-11-25):** the backend redesign (#8, #10, PR #11; see "Backend redesign" below and [backend-redesign.md](backend-redesign.md)) replaced this runner and the old Lean verifier, and removed their code (`dd58585`). Kept as the record of what was decided and why.
 
-
 ### Verification service (F-005, 2026-11-21)
 
 **Choice (Benedict's platform side):** F-005 is a worker process inside the platform app, `platform/src/server/verification/`, run as `npm run verification` and in production as the compose service `verification` (profile `verification`, on the tools image). It talks to the runner only through the runner's HTTP API, and it reads and writes the platform's Postgres directly.
 
-- **State is on the `submissions` row:** `queued` → `verifying` (a run is at the runner) → `passed` / `rejected` / `couldnt_finish`, or `stalled` (operators alarmed; not a verdict, so it holds a market open). Each run's idempotency key is `<submission id>:<attempt>`; it is stored with the reserved budget *before* the request is sent, so a restart repeats exactly what was in flight (F-005-AC7).
+- **State is on the `submissions` row:** `queued` → `verifying` (a run is at the runner) → `passed` / `rejected` / `couldnt_finish`, or `stalled` (operators alarmed; not a verdict, so it holds a market open). Each run's idempotency key is `<submission id>:<attempt>`; it is stored with the reserved budget _before_ the request is sent, so a restart repeats exactly what was in flight (F-005-AC7).
 - **Reuse (AC2)** is the existing rule in `submissions.ts`: the same locators on the same pair return the existing submission; after `couldnt_finish` a new one is queued.
 - **The job is checked against `runner/schemas/job.schema.json`** (ajv) before anything is queued (AC8). The schema is copied into `platform/` because the image is built from `platform/` alone; a unit test fails when the copy drifts.
 - **Budget (AC3):** the `verification_budget` table, one row per UTC month, reserved by a single conditional `UPDATE`. Real money, no link to the play-money ledger (AGENTS.md invariant 5).
@@ -235,75 +237,85 @@ Phase 1 of issue #18, asked for directly. The design, its acceptance criteria an
 
 **Question (2026-11-21 session):** should we add a queue and worker model, so that the statement of a new market is checked for compile errors (without a proof), paid for by the user? Is there a good way to do it on AWS? Is a scheduler that can dispatch to other workers worth having?
 
-**Short answer:** the queue and the worker already exist. Add a second *job kind* to them; don't add AWS queue services.
+**Short answer:** the queue and the worker already exist. Add a second _job kind_ to them; don't add AWS queue services.
 
 ### What exists
+
 - **Queue:** the `submissions` table. **Worker:** the F-005 verification worker (one at a time, under a Postgres advisory lock). **Executor:** the runner, through `POST /v1/runs`, on a throwaway VM. **Budget:** `verification_budget`. No broker.
 
 ### Why a statement check isn't a light job
+
 - Compiling a Lean file **runs code in it** (macros, `#eval`, `run_cmd`, a `lakefile.lean`). A statement is as untrusted as a proof, so it needs the same isolation: a throwaway VM, no network after `prepare`. That rules out the app process, a Lambda and a shared-kernel container.
 
 ### What would have to change
+
 1. **Runner job:** `submission` is required in [`runner/schemas/job.schema.json`](../../runner/schemas/job.schema.json). Make it optional or add a job kind.
 2. **Runner limits:** `GET /v1/limits` announces one fixed machine (4 vCPU, 16 GB, 150 GB, 6 h). A statement check needs a short limit and a small `maxCostCents`. That is the postponed "tiers" ([F-003](../specs/features/F-003-runner.md), out of scope) in its smallest form: a resource class per job kind.
-3. **Verifier:** a statement mode in [F-004](../specs/features/F-004-lean-verifier.md). It checks that the file compiles on the pinned Mathlib, that the named theorem exists and is a proposition, and that what the statement depends on has no `sorry` and no axiom outside the allowed list (open question F-003 AC1). It can't say whether the statement is *faithful*. Modules like formal-conjectures' contain `sorry` in sibling theorems, so it checks the one declaration's dependencies, not the whole module.
+3. **Verifier:** a statement mode in [F-004](../specs/features/F-004-lean-verifier.md). It checks that the file compiles on the pinned Mathlib, that the named theorem exists and is a proposition, and that what the statement depends on has no `sorry` and no axiom outside the allowed list (open question F-003 AC1). It can't say whether the statement is _faithful_. Modules like formal-conjectures' contain `sorry` in sibling theorems, so it checks the one declaration's dependencies, not the whole module.
 4. **Platform:** a `statement_checks` table next to `submissions`, with the same pattern (`queued` → `verifying` → `passed`, `rejected` or `couldnt_finish`; attempts; the stored run key; who paid), the same worker, retries and budget reservation (F-005). A market may be created only on a challenge with a `passed` check. A stored verdict is reused for the same locator, as in F-005-AC2.
 
 ### Cost and latency (estimates, not measured)
+
 - **Money isn't the issue.** At ~$0.20/h, billed per second, a 3-minute run on `m7i.xlarge` is about a cent. **Abuse is:** thousands of statements, each allowed to run to the limit. So: a short time limit (say 10 minutes), a small `maxCostCents`, and the monthly budget as the cap.
 - **Latency** is the VM boot, the pull of the verifier image (it carries a prebuilt Mathlib, several GB; I haven't measured ours) and the compile of the challenge's own dependencies. For the pull, **bake an AMI with the image already on disk.** That's safe: the image is pinned by digest, and every run still starts a fresh VM from the AMI. Don't keep warm stopped instances: their disks would survive between runs and break "a fresh machine every run".
 
 ### Who pays
+
 Play money is the platform's currency; verification costs real money from a separate budget (AGENTS.md invariant 5: no link to the ledger).
 
-| | What | For | Against |
-|---|---|---|---|
-| **A** | a play-money fee to the house account (a new ledger reason) | deters spam; keeps invariant 5; the conservation test still holds | doesn't recover the real cost |
-| **B** | a free daily quota per account, then A | friendly to new users; Tobias's [notes](../specs/notes/general.md) want market creation encouraged | |
-| **C** | real money (for example Stripe) | recovers the cost | breaks invariant 5; payment and legal burden; the platform team's draft lists "Payments" as open |
+|       | What                                                        | For                                                                                                | Against                                                                                          |
+| ----- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **A** | a play-money fee to the house account (a new ledger reason) | deters spam; keeps invariant 5; the conservation test still holds                                  | doesn't recover the real cost                                                                    |
+| **B** | a free daily quota per account, then A                      | friendly to new users; Tobias's [notes](../specs/notes/general.md) want market creation encouraged |                                                                                                  |
+| **C** | real money (for example Stripe)                             | recovers the cost                                                                                  | breaks invariant 5; payment and legal burden; the platform team's draft lists "Payments" as open |
 
 **Recommendation:** B, capped by the monthly verification budget, with the fee refunded when the run ends in `infrastructure_error` (our failure, never the creator's, as in F-005). **To confirm:** does "pay" mean play money or real money?
 
 ### AWS options
 
-| Option | Verdict | Notes |
-|---|---|---|
-| **EC2 per run through the runner** (as now) | **recommended** | add the pre-built AMI; about a cent per check |
-| **Fargate** as a second runner adapter | possible later | each task gets its own Firecracker microVM, so its own kernel (AWS docs); up to 200 GiB ephemeral storage; no hard time limit. **Unverified here:** whether leanvfy's sandboxes (user namespaces, Landlock) work inside, and the image pull time |
-| **Lambda** | no | per AWS's decision guide: 15 minutes, and a 10 GB image limit. Lean plus Mathlib probably doesn't fit. "Lambda MicroVMs" (June 2026) appear only in third-party reports |
-| **AWS Batch** | no, already judged | ties us to one cloud; containers on EC2 share the host kernel |
-| **SQS, Step Functions** | no | Postgres is already the queue, with the idempotency and the budget logic next to the data |
+| Option                                      | Verdict            | Notes                                                                                                                                                                                                                                            |
+| ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **EC2 per run through the runner** (as now) | **recommended**    | add the pre-built AMI; about a cent per check                                                                                                                                                                                                    |
+| **Fargate** as a second runner adapter      | possible later     | each task gets its own Firecracker microVM, so its own kernel (AWS docs); up to 200 GiB ephemeral storage; no hard time limit. **Unverified here:** whether leanvfy's sandboxes (user namespaces, Landlock) work inside, and the image pull time |
+| **Lambda**                                  | no                 | per AWS's decision guide: 15 minutes, and a 10 GB image limit. Lean plus Mathlib probably doesn't fit. "Lambda MicroVMs" (June 2026) appear only in third-party reports                                                                          |
+| **AWS Batch**                               | no, already judged | ties us to one cloud; containers on EC2 share the host kernel                                                                                                                                                                                    |
+| **SQS, Step Functions**                     | no                 | Postgres is already the queue, with the idempotency and the budget logic next to the data                                                                                                                                                        |
 
 ### A scheduler that dispatches to other workers?
-- **Two levels exist already:** the platform decides *when* and *how much* (queue, budget); the runner decides *where* (adapters, concurrency).
+
+- **Two levels exist already:** the platform decides _when_ and _how much_ (queue, budget); the runner decides _where_ (adapters, concurrency).
 - **Cheapest next step:** the platform keeps a list of runner endpoints and picks one by what `GET /v1/limits` announces (machine, price, job kinds). It pays off when the AWS credits end and a second cloud joins; when a verifier needs a different machine (a GPU); or when statement checks want a small machine. A general scheduler isn't worth it: Nomad and Kubernetes were rejected above.
 - **Workers we don't operate can't be trusted with a verdict.** The two-run rule on different machines (F-005-AC5) only helps if the machines have different operators. Community workers are a later, separate question.
 
 ### When
+
 Before users, rather than admins, can create challenges. Until then, only admins create them, or an admin runs the check by hand.
 
 ## What we use, and how stable the contracts are (checked in the code, 2026-11-21)
 
 ### The stack, with the Python names
-| Concern | What the code uses | Python counterpart |
-|---|---|---|
-| Language, runtime | TypeScript on Node 26 | |
-| Web and API | Next.js 16 route handlers under `platform/src/app/api/v1/` | FastAPI or Flask |
-| Database | PostgreSQL | same |
-| ORM and table definitions | **Drizzle ORM**; tables are TypeScript in [`platform/src/db/schema.ts`](../../platform/src/db/schema.ts) | SQLAlchemy / SQLModel |
-| Migrations | **drizzle-kit**: `drizzle-kit generate` writes SQL files into `platform/drizzle/`; `npm run db:migrate` applies them as a separate step, never at app start | Alembic |
-| API contract | **Zod** schemas in `server/api/schemas.ts`, used to parse requests, to validate every response on the way out, and to generate the **OpenAPI 3.1** document | Pydantic plus FastAPI's OpenAPI |
-| Auth | Better Auth (sessions, API keys with scopes) | |
-| Runner | Rust: axum, **sqlx with SQLite** (one `CREATE TABLE IF NOT EXISTS runs`), schemars for the JSON Schemas and the OpenAPI document | |
+
+| Concern                   | What the code uses                                                                                                                                          | Python counterpart              |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Language, runtime         | TypeScript on Node 26                                                                                                                                       |                                 |
+| Web and API               | Next.js 16 route handlers under `platform/src/app/api/v1/`                                                                                                  | FastAPI or Flask                |
+| Database                  | PostgreSQL                                                                                                                                                  | same                            |
+| ORM and table definitions | **Drizzle ORM**; tables are TypeScript in [`platform/src/db/schema.ts`](../../platform/src/db/schema.ts)                                                    | SQLAlchemy / SQLModel           |
+| Migrations                | **drizzle-kit**: `drizzle-kit generate` writes SQL files into `platform/drizzle/`; `npm run db:migrate` applies them as a separate step, never at app start | Alembic                         |
+| API contract              | **Zod** schemas in `server/api/schemas.ts`, used to parse requests, to validate every response on the way out, and to generate the **OpenAPI 3.1** document | Pydantic plus FastAPI's OpenAPI |
+| Auth                      | Better Auth (sessions, API keys with scopes)                                                                                                                |                                 |
+| Runner                    | Rust: axum, **sqlx with SQLite** (one `CREATE TABLE IF NOT EXISTS runs`), schemars for the JSON Schemas and the OpenAPI document                            |                                 |
 
 The API shapes (Zod) are separate from the table definitions (Drizzle), with mapping functions in between (`present*` in `server/views.ts`). A column can change without changing the API, and the other way round.
 
 ### How stable is it?
+
 - **Data model: young.** Every platform and runner commit is from 2026-11-21. `schema.ts` has 7 commits and 17 table definitions (plus Better Auth's). There are four migration files: `0000_init.sql` was regenerated from the schema and edited in place, and the later changes (email sign-up, the challenge source, search and follows) are separate, appended migrations 0001 to 0003, which is the practice the freeze rule below asks for. But **no database with real data exists yet, so no migration has ever run against data.** Names have settled (the "problem to challenge" rename has landed, and sign-in now matches F-001's institution email), but everything is still one day old.
 - **Platform API: a good start, no written policy.** The path is `/api/v1`, and `API_ERROR_CODES` carries a comment that renaming or removing a code is a breaking change and adding one is not. A test checks that every route file has an OpenAPI operation. But nothing says what else counts as breaking, and the OpenAPI document isn't committed as a file, so a breaking change doesn't show up in a code review.
 - **Runner API: the most disciplined.** The JSON Schemas under `runner/schemas/` are generated from the Rust types and tests check that the committed files equal the code (F-003-AC13). The platform keeps a copy of the job schema and a drift test (`runner-contract.test.ts`). Two planned changes would break today's clients, though: an optional `submission` or job kinds, and limits per job kind ([the statement-check proposal](#proposal-statement-checks-and-more-job-kinds-not-decided-2026-11-21)). They'd need to be additive, or a `/v2`.
 
 ### Before the first real data
+
 1. **A freeze rule for `/api/v1`:** additive only (new optional fields, endpoints and error codes are fine; renaming, removing or tightening is `/v2`). Write it into `platform/AGENTS.md` and [F-002](../specs/features/F-002-agents.md), which only promises stable error codes today.
 2. **Commit the generated OpenAPI file** (or a snapshot test) and run an OpenAPI diff tool in CI (oasdiff is one) so breaking changes get flagged.
 3. **Migrations from the first deployment on:** append-only, never edit or regenerate `0000`; a CI check that `drizzle-kit generate` produces nothing new; renames in two steps (add the new, migrate, then drop the old); try each migration on a copy of real data.
@@ -316,34 +328,40 @@ These also matter for the decoupling below: a separate web app is generated from
 **Direction (2026-11-21 session):** in the mid term, separate the website from the backend and runner side. It isn't scheduled and hasn't been discussed with the platform team, who own `platform/` ([Code layout](#code-layout-2026-11-21)) and built it on the "same stack, same deployment" principle at the top of this file. So it is a deliberate departure and needs their agreement. Diagram: [diagrams/01-services.md](diagrams/01-services.md#3-mid-term-shape-the-website-decoupled-from-the-backend-proposed).
 
 ### Where we are (checked in the code)
+
 - **Already separate:** the runner (own service, API, published schemas), the verifier images, the verification worker (its own process and compose profile; it talks to Postgres directly), `ops`, and the planned agent discovery service ([a2a.md](a2a.md)).
 - **Together:** one Next.js app in `platform/` serves the UI, `/api/v1` and Better Auth, and holds the engine and the database access: one image, one deploy.
 - **The seam exists in principle.** The invariant "everything the UI does goes through the public `/api/v1`, no private endpoints for the UI" ([`platform/AGENTS.md`](../../platform/AGENTS.md)) holds for the client components (trading, comments, the live market view), which call the API over HTTP.
 - **Where it leaks:** the server-rendered pages read data in-process. `app/page.tsx` and `markets/[slug]/page.tsx` import `@/server/views` (and the market page `@/server/comments`), and `account/page.tsx`, `sign-in/page.tsx` and the market page check the session through `@/server/auth`. These are the same read models and session checks the API handlers use, not extra endpoints, but they bypass HTTP. A separate web app would have to call the API instead, and validate sessions against it.
 
 ### Target shape
+
 - **`web`:** UI only, server-rendered, no database access. **`api`:** engine, ledger, auth, `/api/v1`, the OpenAPI description. **`worker`**, **`runner`**, **`ops`** as now, plus the planned agent **`board`**.
 - **Route by path at the edge** (Traefik): `/api/*` to `api`, the rest to `web`. One origin, so cookie sessions and Better Auth keep working without CORS.
 - `api` stays TypeScript and the same code. It doesn't have to stay inside Next.
 
 ### Why it fits this project
+
 - The [vision](../specs/vision.md) wants an open foundation others build on, and the invariant says the API is the product. A website that is only one client makes community frontends, a CLI, MCP and the benchmark's agents equal citizens.
 - **Different threat profiles:** the web tier is public, rendered and cacheable; the API tier handles money. Only `api` and `worker` hold database credentials.
 - **Independent deploys, rollbacks and scaling.** Today a UI tweak redeploys the engine, and migrations ride along.
 
 ### Costs and risks
+
 - More services for a small team, and a second hop (`web` to `api`) for each server-rendered page.
 - **Server rendering must stay.** AgentReady READ-01 (a MUST) wants the answer in the initial HTML ([agentready.md](agentready.md)), so a client-only app is out; the web tier renders on the server and calls the API from there.
 - It needs a typed client generated from the OpenAPI description, which depends on that description being complete (F-002-AC1: every call the website makes is in it).
 - It departs from "same deployment as acceptodds", so it needs Benedict's agreement; it is his code and deployment.
 
 ### Cheap steps that keep the option open now
+
 1. A lint rule (`no-restricted-imports`) that forbids `@/server` and `@/db` in `app/**` pages and in `components/`, so no new leaks appear.
 2. Move the pages' reads from `@/server/views` into one small API-client module typed from the OpenAPI description: in-process today, over HTTP later, same call sites.
 3. Keep auth on same-origin cookies, and path routing in mind when choosing hosts.
 4. Keep the worker out of the web image (it is already a compose profile).
 
 ### Triggers for the real split
+
 A second frontend (mobile or community), web traffic that needs its own scaling or CDN, a team or release-cadence split, or a stack change on the web side.
 
 ## Direction: controlled copies of the whole stack (2026-11-21)
@@ -360,29 +378,29 @@ A second frontend (mobile or community), web traffic that needs its own scaling 
 
 **Chosen by the AI under the project rules ("you choose the tech stack"); the platform team can veto.** Evidence (stars, licences, release dates, provider versions, survey figures with their sources) and the comparison: [infrastructure.md](infrastructure.md#tool-decisions-2026-11-21).
 
-| Job | Choice | Reason |
-|---|---|---|
-| Declare cloud, edge, DNS, buckets, IAM | **OpenTofu** (pin 1.13.x) | MPL-2.0 under the CNCF; runs the same providers as Terraform, all current on its registry (aws, cloudflare, hcloud, tailscale, github); Terraform is BSL-licensed and owned by IBM; Pulumi is the runner-up, a good tool run by one company whose paid tiers moved this year |
-| State | an **AWS S3 bucket** with `use_lockfile`, plus OpenTofu state encryption | native locking needs no extra table; R2's conditional-write support is unconfirmed |
-| Machine image | stock Ubuntu plus cloud-init now; **Packer** when measured boot time hurts | no measured need yet |
-| Host configuration | **cloud-init** plus docker compose | Ansible only if the existing hand-managed host stays; Kamal later for a plain VM |
-| Secrets in git | **SOPS with age** | small team, no service to run |
-| CI and deploy | **GitHub Actions** with **OIDC** to AWS; Tailscale for the host (already used) | no long-lived cloud keys in CI |
-| Image registry | **GHCR** | verifier images should be public and pinned by digest anyway |
+| Job                                    | Choice                                                                         | Reason                                                                                                                                                                                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Declare cloud, edge, DNS, buckets, IAM | **OpenTofu** (pin 1.13.x)                                                      | MPL-2.0 under the CNCF; runs the same providers as Terraform, all current on its registry (aws, cloudflare, hcloud, tailscale, github); Terraform is BSL-licensed and owned by IBM; Pulumi is the runner-up, a good tool run by one company whose paid tiers moved this year |
+| State                                  | an **AWS S3 bucket** with `use_lockfile`, plus OpenTofu state encryption       | native locking needs no extra table; R2's conditional-write support is unconfirmed                                                                                                                                                                                           |
+| Machine image                          | stock Ubuntu plus cloud-init now; **Packer** when measured boot time hurts     | no measured need yet                                                                                                                                                                                                                                                         |
+| Host configuration                     | **cloud-init** plus docker compose                                             | Ansible only if the existing hand-managed host stays; Kamal later for a plain VM                                                                                                                                                                                             |
+| Secrets in git                         | **SOPS with age**                                                              | small team, no service to run                                                                                                                                                                                                                                                |
+| CI and deploy                          | **GitHub Actions** with **OIDC** to AWS; Tailscale for the host (already used) | no long-lived cloud keys in CI                                                                                                                                                                                                                                               |
+| Image registry                         | **GHCR**                                                                       | verifier images should be public and pinned by digest anyway                                                                                                                                                                                                                 |
 
 **Boundary:** OpenTofu manages what lives for months; the runner keeps creating and destroying the per-run VMs and firewalls ("Terraform per job" stays rejected above), inside guardrails OpenTofu sets. Not chosen: Terraform Cloud and similar control planes, Crossplane and Kubernetes, AWS CDK (AWS only).
 
 ## Infrastructure (2026-11-21)
 
-| Need                                      | Choice                                                                                       | Cost at the start                                           |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| App, database, jobs, verification service | One VM with Docker Compose, as acceptodds. **Open:** our own Hetzner VM, or Benedict's host? | ~€5–15/month for our own VM                                 |
+| Need                                      | Choice                                                                                                | Cost at the start                                       |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| App, database, jobs, verification service | One VM with Docker Compose, as acceptodds. **Open:** our own Hetzner VM, or Benedict's host?          | ~€5–15/month for our own VM                             |
 | Verification runs                         | AWS EC2 `m7i.xlarge` through the `Runner`, paid for by free credits; later Google Cloud, then Hetzner | $0 while the credits last (~$0.20/h, billed per second) |
-| Email                                     | Resend, with SPF/DKIM/DMARC on our domain                                                    | $0 (max 100/day), then $20/month                            |
-| DNS, TLS, CDN                             | Cloudflare free plan, with acceptodds' settings                                              | $0                                                          |
-| Evidence storage                          | Cloudflare R2                                                                                | $0 up to 10 GB                                              |
-| Errors, uptime                            | Sentry free tier, uptime check on `/healthz`                                                 | $0                                                          |
-| CI                                        | GitHub Actions: lint, unit tests, integration tests with a Postgres service container        | $0                                                          |
+| Email                                     | Resend, with SPF/DKIM/DMARC on our domain                                                             | $0 (max 100/day), then $20/month                        |
+| DNS, TLS, CDN                             | Cloudflare free plan, with acceptodds' settings                                                       | $0                                                      |
+| Evidence storage                          | Cloudflare R2                                                                                         | $0 up to 10 GB                                          |
+| Errors, uptime                            | Sentry free tier, uptime check on `/healthz`                                                          | $0                                                      |
+| CI                                        | GitHub Actions: lint, unit tests, integration tests with a Postgres service container                 | $0                                                      |
 
 This replaces two earlier choices from the same day:
 
@@ -400,6 +418,7 @@ This replaces two earlier choices from the same day:
 Phase 1 is the runner ([F-003](../specs/features/F-003-runner.md)), the part Tobias called the most important. The app, built on acceptodds, comes after it.
 
 ### Step 1: decisions and accounts (humans)
+
 1. **Finish F-003 and put it on the roadmap.**
    - F-003 still mentions "the tier" (input list, "of the chosen tier", AC4), although tiers were postponed. Remove these, and add the 150 GB disk.
    - Put `- F-003 Runner` under Phase 1 in [specs/roadmap.md](../specs/roadmap.md). Until then the AI may not build anything.
@@ -410,6 +429,7 @@ Phase 1 is the runner ([F-003](../specs/features/F-003-runner.md)), the part Tob
    - his existing attack cases as test repositories
 
    The runner is built and tested with a fake verifier image until this exists.
+
 4. **Tobias: an AWS account,** once step 2 below starts, so the 6 months aren't wasted.
    - Upgrade to the paid plan, and set budget alarms at e.g. $20 and $100.
    - Create a user with only these permissions: start and terminate EC2 instances, manage security groups, read and write the evidence bucket.
@@ -420,7 +440,9 @@ Phase 1 is the runner ([F-003](../specs/features/F-003-runner.md)), the part Tob
    - where alarms go (AC6), e.g. an email address
 
 ### Step 2: build the runner (AI)
+
 Each step comes with its acceptance tests, named after the criteria in F-003.
+
 1. **Repository skeleton for the `verifier` service** in the acceptodds stack: Node 26, TypeScript strict, Vitest + fast-check, Postgres 19 for the queue. It's a plain service with a small command line to submit locators. The platform API comes later with the app.
 2. **The `Runner` interface and the local VM adapter.** CI runs it on GitHub's Linux runners, which provide KVM.
 3. **A fake verifier image** that follows the contract and can be told to pass, reject, time out, crash or disagree. With it come the tests for AC4, AC5, AC6, AC8, AC9, AC10 and AC11, all without Lean and without a cloud account.
@@ -433,12 +455,15 @@ Each step comes with its acceptance tests, named after the criteria in F-003.
 6. **The real leanvfy image** from Yannick: AC1, AC2, AC3 and AC7, with known-correct, known-wrong and hostile test repositories.
 
 ### Step 3: then
+
 - **The app on the acceptodds stack** (after Benedict's OK). The verification service then talks to it through the API.
 - **The Google Cloud and Hetzner adapters,** when the AWS credits run out.
 - **Tiers** (larger machines).
 
 ## Backend redesign (issues #8 and #10, branch `backend-redesign`)
+
 Design, reasons and decisions are in [backend-redesign.md](backend-redesign.md). In short: Cloudflare Workers with vinext and Hyperdrive to our own Postgres; a verification Worker with its own database role; Rust executors with gVisor on machines that exist only while there is work; a prepaid compute wallet per account. It replaces the runner service, its SQLite database and the two-run rule at the cutover. Choices of the Lean part:
+
 - **One manifest, no expressions.** Steps, groups, fetches and fan-outs are data; all logic is in the verifier's containers.
 - **Archives by a key over everything a step can read,** computed by the platform, instead of a key a verifier names: no verifier or submission can reach another's archive.
 - **Optimistic pointers plus one builder at a time,** so a lost node costs time and never an archive.
@@ -458,7 +483,7 @@ set them, so the list of tags can't be flooded by anyone with an account.
 
 `src/worker.ts` sets the Content-Security-Policy and the other security headers (`server/security-headers.ts`) on every
 response, because `next.config.ts`'s `headers()` never reached pages on Workers. Each request gets a fresh nonce; the
-Worker also puts the policy on the *request*, from which vinext reads the nonce for its own scripts, as Next does from
+Worker also puts the policy on the _request_, from which vinext reads the nonce for its own scripts, as Next does from
 middleware. No `'strict-dynamic'`: the analytics script is added from code, so its origin is listed instead. Styles
 allow `'unsafe-inline'` (React `style` attributes, KaTeX). `/docs` keeps its own policy and loads Scalar with an
 `integrity` hash. Tested against the Workers build (`npm run test:workers`), not `next dev`, which never runs the Worker.
@@ -512,3 +537,25 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
   `/create/<id>` polls `GET /pending-markets/{id}` every 5 s. The creator can cancel while it checks
   (`DELETE /pending-markets/{id}`); `GET /me/pending-markets` lists theirs.
 
+## Mail to holders and followers (issue #94, 2026-11-28)
+
+- **What:** a mail when a proof is submitted on a problem, and when markets of a problem resolve, to the accounts that
+  hold shares in one of its markets or follow it. Never to the submitter about their own proof, a bot, the house, an
+  unconfirmed address, or an account with `accounts.market_mail_opt_in` off (default on). One mail per account per
+  event, however many markets of the problem it holds. Per-recipient budget `market-mail:<account>` (20, refilled over a
+  day), like the mention mails.
+- **After the commit, through a queue table:** `market_mails` (migration `0017`) gets a row in the transaction that
+  inserts the submission or resolves the market, so a rollback leaves nothing to send. `server/market-mails.ts`
+  `sendMarketMails` takes rows by deleting them (`for update skip locked`, so the cron and a request never send one
+  twice) and sends after. At most once: a failed send is logged, not retried. Chosen over the mention mails' "send in
+  `background` after the call": resolution runs in the cron and in the `Verdicts` entry point, where nothing may outlive
+  the call, and a resolution zeroes positions, so who held the market is only known inside its transaction (the row
+  keeps those `holders`; followers are read when it is sent). The engine only records holders; it never reads follows.
+- **When it is sent:** after `POST /markets/{id}/submissions` (in `background`), at the end of each cron tick and of
+  `Verdicts.arrived`. Markets resolved in one tick or by one verdict go in one mail per problem. A submission's mail
+  waits while its repository is copied (`snapshotting`); a refused copy deletes the submission and, by cascade, its mail.
+- **Unsubscribe without signing in:** each mail links `/unsubscribe?token=…`; the token is the account id and an
+  HMAC-SHA256 of it under `BETTER_AUTH_SECRET` (`server/unsubscribe.ts`, Web Crypto). Opening the page changes
+  nothing (mail scanners open links); its button posts to `POST /api/v1/mail/unsubscribe?token=…`. The mail also
+  carries `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), pointing at that
+  endpoint, so a mail client's own unsubscribe button works in one click.
