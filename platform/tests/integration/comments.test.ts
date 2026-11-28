@@ -363,3 +363,32 @@ describe('profiles', () => {
     expect(res.body[0].emoji).toBe('🧮');
   });
 });
+
+describe('the discussion’s Relevant order and search (issue #77)', () => {
+  it('I77-AC7: Relevant ranks reactions and replies over recency; a search finds comments at any depth', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const carol = await personWithToken('carol');
+    const market = await openMarket(alice.token);
+    const liked = await post(alice.token, market.problemId, 'An older comment people liked');
+    const quiet = await post(bob.token, market.problemId, 'A newer comment nobody answered');
+    for (const t of [bob.token, carol.token])
+      expect((await api('PUT', `/comments/${liked.id}/reaction`, { token: t, body: { emoji: '👍' } })).status).toBe(200);
+    await post(carol.token, market.problemId, 'A reply with the word zeta in it', liked.id);
+
+    const base = `/problems/${market.problemId}/comments`;
+    const relevant = await api('GET', `${base}?sort=relevant`);
+    expect(relevant.status).toBe(200);
+    expect(relevant.body.comments.map((c: { id: string }) => c.id)).toEqual([liked.id, quiet.id]);
+    const newest = await api('GET', `${base}?sort=new`);
+    expect(newest.body.comments.map((c: { id: string }) => c.id)).toEqual([quiet.id, liked.id]);
+
+    const found = await api('GET', `${base}?q=ZETA`);
+    expect(found.status).toBe(200);
+    expect(found.body.total).toBe(1);
+    expect(found.body.comments[0].body).toContain('zeta');
+    expect(found.body.replies).toEqual([]);
+    // LIKE's wildcards are only text.
+    expect((await api('GET', `${base}?q=%25`)).body.total).toBe(0);
+  });
+});

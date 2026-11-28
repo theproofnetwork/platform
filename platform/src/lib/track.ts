@@ -37,6 +37,8 @@ export type EventName =
   | 'market_picked'
   // a problem page's data tab (issue #77): history, prediction or trades
   | 'problem_tab'
+  // a discussion searched (issue #77)
+  | 'comments_searched'
   | 'order_placed'
   | 'order_refused'
   | 'sell_opened'
