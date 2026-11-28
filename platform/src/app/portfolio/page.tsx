@@ -5,7 +5,18 @@ import { redirect } from 'next/navigation';
 import { OUTCOME } from '@/components/outcome';
 import { positionChange, type OutcomeLabel, type PositionJson } from '@/components/market-types';
 import { PositionsTable } from '@/components/PositionsTable';
-import { Button, EmptyState, Fine, SectionHeading, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
+import {
+  Button,
+  EmptyState,
+  Fine,
+  SectionHeading,
+  Table,
+  TableBody,
+  TableCaption,
+  Td,
+  Th,
+  ScrollArea,
+} from '@/components/ui';
 import { CURRENCY, day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
@@ -67,7 +78,7 @@ export default async function PortfolioPage({
         <p className="text-[15px] text-subtle">
           Your cash, what your positions in open markets would sell for now, and how they stand against what they cost.
         </p>
-        <div className="overflow-x-auto">
+        <ScrollArea>
           <Table>
             <TableCaption>
               <b>Table 1.</b> Your holdings now, in {CURRENCY}.
@@ -104,7 +115,7 @@ export default async function PortfolioPage({
               </tr>
             </TableBody>
           </Table>
-        </div>
+        </ScrollArea>
         <Fine>
           <sup>a</sup> What selling every position in an open market would pay now, slippage included; not the
           positions’ mark.
@@ -148,7 +159,7 @@ export default async function PortfolioPage({
           <EmptyState>No trades yet.</EmptyState>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <ScrollArea>
               <Table>
                 <TableCaption>
                   <b>Table 3.</b> Your trades{cursor ? ', older' : ''}.
@@ -208,7 +219,7 @@ export default async function PortfolioPage({
                   })}
                 </TableBody>
               </Table>
-            </div>
+            </ScrollArea>
             <Fine>
               <sup>c</sup> Average price per share of the trade. <sup>d</sup> What it did to your cash, in {CURRENCY}: a
               buy spends, a sale pays.

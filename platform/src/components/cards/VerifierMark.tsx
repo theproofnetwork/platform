@@ -51,6 +51,11 @@ export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
           </span>
         )}
       </div>
+      {verifier.lean && (
+        <div className="mt-1 font-mono text-xs text-subtle" title="The Lean version it checks with">
+          Lean {verifier.lean}
+        </div>
+      )}
       <div className="mt-1 font-mono text-xs text-muted">
         {verifier.folder} · {verifier.commit.slice(0, 7)}
       </div>

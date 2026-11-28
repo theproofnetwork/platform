@@ -11,6 +11,7 @@ import { viewerFromHeaders } from '@/server/auth';
 import { challengeStatement } from '@/server/challenge-source';
 import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@/server/comments';
 import { cardsFor } from '@/server/cards';
+import { highlightLean } from '@/server/highlight';
 import { pageUrl } from '@/server/site';
 import {
   accountPositions,
@@ -117,7 +118,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
     const challenge = await findChallenge(challengeId);
     const verifier = challenge && (await findVerifier(challenge.verifierId));
     const statement = challenge && verifier ? await challengeStatement(challenge, verifier) : null;
-    if (statement) statements[challengeId] = statement;
+    if (statement) statements[challengeId] = { ...statement, tokens: await highlightLean(statement.code) };
   }
 
   // How the problem links to others (`server/links.ts`): one market per problem.

@@ -92,3 +92,28 @@ body *::-webkit-scrollbar-track {
 body *::-webkit-scrollbar-corner {
   background: var(--scrollbar-track);
 }
+
+/*
+ * Shading at the edges of a box that scrolls sideways, where more content lies (issue #77), for boxes
+ * whose markup we don't write: code and display maths in rendered Markdown, code blocks. CSS only:
+ * covers that move with the content (`local`) hide shadows fixed to the box (`scroll`) at the ends.
+ * `--shade-bg` is the box's own background (the page's when unset). Boxes we write use `ui/ScrollArea` instead.
+ */
+@utility scroll-shade-x {
+  background:
+    linear-gradient(to right, var(--shade-bg, var(--color-bg)) 40%, transparent) left center / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--shade-bg, var(--color-bg)) 40%, transparent) right center / 28px 100% no-repeat local,
+    linear-gradient(to right, rgb(0 0 0 / 0.14), transparent) left center / 14px 100% no-repeat scroll,
+    linear-gradient(to left, rgb(0 0 0 / 0.14), transparent) right center / 14px 100% no-repeat scroll;
+  background-color: var(--shade-bg, var(--color-bg));
+}
+
+/* The same, for a box that scrolls up and down (a long dialog). */
+@utility scroll-shade-y {
+  background:
+    linear-gradient(to bottom, var(--shade-bg, var(--color-bg)) 40%, transparent) center top / 100% 28px no-repeat local,
+    linear-gradient(to top, var(--shade-bg, var(--color-bg)) 40%, transparent) center bottom / 100% 28px no-repeat local,
+    linear-gradient(to bottom, rgb(0 0 0 / 0.14), transparent) center top / 100% 14px no-repeat scroll,
+    linear-gradient(to top, rgb(0 0 0 / 0.14), transparent) center bottom / 100% 14px no-repeat scroll;
+  background-color: var(--shade-bg, var(--color-bg));
+}

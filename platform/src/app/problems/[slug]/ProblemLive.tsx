@@ -34,6 +34,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  ScrollArea,
 } from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
@@ -583,7 +584,7 @@ function DataSection({
           )}
         </TabsContent>
         <TabsContent value="trades" className="pt-4">
-          <div className="overflow-x-auto">
+          <ScrollArea>
             <TapeTable
               fills={tape.slice(0, shown)}
               n={2}
@@ -593,9 +594,11 @@ function DataSection({
                 const id = byLabel.get(label);
                 return id ? colorOf(id) : undefined;
               }}
+              highlight={(label) => !!label && !!focusId && byLabel.get(label) === focusId}
+              onHover={(label) => onHover(label ? (byLabel.get(label) ?? null) : null)}
               caption={<>Every market’s trades, newest first.</>}
             />
-          </div>
+          </ScrollArea>
           {tape.length > shown && (
             <div className="mt-2 text-center font-sans text-[13px]">
               <Button type="button" variant="link" onClick={() => setShown((n) => n + 20)}>
@@ -750,20 +753,22 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
           <h2 id="related" className="shrink-0 text-[20px] font-normal">
             Related
           </h2>
-          <ul className="flex min-w-0 gap-3 overflow-x-auto pb-1">
-            {cards.map((c) => (
-              <li key={c.problem.id} className="shrink-0">
-                <HoverPopover
-                  align="start"
-                  triggerClassName="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
-                  trigger={c.problem.title}
-                  className="w-[min(420px,calc(100vw-32px))] p-0"
-                >
-                  <ProblemCard card={c} size="narrow" />
-                </HoverPopover>
-              </li>
-            ))}
-          </ul>
+          <ScrollArea className="flex-1" scrollClassName="pb-1">
+            <ul className="flex w-max gap-3">
+              {cards.map((c) => (
+                <li key={c.problem.id} className="shrink-0">
+                  <HoverPopover
+                    align="start"
+                    triggerClassName="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
+                    trigger={c.problem.title}
+                    className="w-[min(420px,calc(100vw-32px))] p-0"
+                  >
+                    <ProblemCard card={c} size="narrow" />
+                  </HoverPopover>
+                </li>
+              ))}
+            </ul>
+          </ScrollArea>
         </section>
       )}
       {mentionedIn.length > 0 && (

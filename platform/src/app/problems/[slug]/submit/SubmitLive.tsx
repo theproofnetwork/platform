@@ -23,6 +23,7 @@ import {
   TableCaption,
   Td,
   Th,
+  ScrollArea,
 } from '@/components/ui';
 import type { Fields } from '@/lib/contract/parameters';
 import { clock, day, money, pct } from '@/lib/format';
@@ -354,7 +355,7 @@ function SubmissionsTable({
   several: boolean;
 }) {
   return (
-    <div className="overflow-x-auto">
+    <ScrollArea>
       <Table>
         <TableCaption>
           <b>Table 1.</b> Submissions, newest first. Times in UTC.
@@ -409,6 +410,6 @@ function SubmissionsTable({
           })}
         </TableBody>
       </Table>
-    </div>
+    </ScrollArea>
   );
 }
