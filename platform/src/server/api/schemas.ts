@@ -225,7 +225,10 @@ export const CreateVerifierRequest = z
       }),
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
-    slug: Slug.optional(),
+    slug: Slug.optional().meta({
+      description:
+        'Lower case `a-z0-9-`. Defaults to one made from the name. Only admins may use `lean`, `official`, `admin` or one starting `lean-v<digit>`, `qed` or `proofexchange`.',
+    }),
     manifest: Manifest.meta({ description: 'How a node runs it.' }),
     official: z.boolean().optional().meta({
       description: 'Checked and maintained by the platform: shown with a tick. Default false; only admins may set it.',

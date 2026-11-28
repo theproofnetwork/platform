@@ -39,10 +39,16 @@ export default async function VerifierPage({ params }: Props) {
       </p>
       {v.description && <p className="mt-4 text-[15px] leading-[1.6]">{v.description}</p>}
       <Panel className="mt-6">
-        {/* What it checks with at its commit, as declared when it was registered (issue #79). */}
+        {/*
+          What it checks with at its commit, as declared when it was registered (issue #79). A third
+          party's are its own word, and said so: only the official look is the platform's (#95's review).
+        */}
         {Object.entries(v.versions).map(([tool, version]) => (
           <KeyValue key={tool} label={toolLabel(tool)} className="py-0.5">
-            <span className="font-mono">{version}</span>
+            <span className="text-right">
+              <span className="font-mono">{version}</span>
+              {!official && <span className="ml-2 font-sans text-xs text-muted">declared by its author</span>}
+            </span>
           </KeyValue>
         ))}
         <KeyValue label="Repository" className="py-0.5">
