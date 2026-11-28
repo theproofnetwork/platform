@@ -3,7 +3,17 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { contractSchemas } from '../../scripts/contract-schemas';
-import { Lease, Manifest, Report, type Resources, type StepReport } from '@/lib/contract';
+import {
+  heldOf,
+  Lease,
+  LeaseRequest,
+  Manifest,
+  MAX_HELD_IMAGES,
+  MAX_HELD_TREES,
+  Report,
+  type Resources,
+  type StepReport,
+} from '@/lib/contract';
 import { plan } from '@/lib/contract/expand';
 import { decide, nextGroups, problem } from '@/lib/contract/verdict';
 
@@ -252,6 +262,7 @@ describe('published schemas', () => {
     const example = (name: string) => JSON.parse(readFileSync(`../contract/examples/${name}.json`, 'utf8'));
     expect(() => Lease.parse(example('lease'))).not.toThrow();
     expect(() => Report.parse(example('report'))).not.toThrow();
+    expect(heldOf(LeaseRequest.parse(example('lease-request')))).toEqual(example('lease-request'));
   });
 
   it.each(Object.entries(contractSchemas()))('%s is up to date', (name, text) =>
@@ -405,5 +416,31 @@ describe('fan-out', () => {
       }),
       { numRuns: 500 },
     );
+  });
+});
+
+describe('what a node says it has (#23)', () => {
+  const hash = (i: number) => i.toString(16).padStart(64, '0');
+
+  it('is nothing when it says nothing, or nothing that can be read', () => {
+    for (const body of [null, undefined, {}, 'x', [], { images: 'all', trees: { a: 1 } }]) {
+      expect(heldOf(body)).toEqual({ images: [], trees: [] });
+    }
+  });
+
+  it('keeps hashes only, each once, in its order, and at most so many', () => {
+    const images = [hash(2), 'A'.repeat(64), hash(1), 3, hash(2), '../x'];
+    expect(heldOf({ images }).images).toEqual([hash(2), hash(1)]);
+    const many = Array.from({ length: 1000 }, (_, i) => hash(i));
+    expect(heldOf({ images: many, trees: many })).toEqual({
+      images: many.slice(0, MAX_HELD_IMAGES),
+      trees: many.slice(0, MAX_HELD_TREES),
+    });
+  });
+
+  it('publishes the same limits the Worker keeps', () => {
+    const many = Array.from({ length: MAX_HELD_IMAGES + 1 }, (_, i) => hash(i));
+    expect(LeaseRequest.safeParse({ images: many }).success).toBe(false);
+    expect(LeaseRequest.safeParse({ images: many.slice(1), trees: [] }).success).toBe(true);
   });
 });

@@ -350,6 +350,33 @@ export const Lease = z.strictObject({
 });
 export type Lease = z.infer<typeof Lease>;
 
+/** At most so many of each, the most recently used first. */
+export const MAX_HELD_IMAGES = 64;
+export const MAX_HELD_TREES = 256;
+
+/**
+ * What a node asks for work with: what it has unpacked, so that it gets a job that needs it. Both
+ * are optional; a node that sends neither is served as one that has nothing. It may lie, and then
+ * only chooses worse for itself: every input is still checked by its hash.
+ */
+export const LeaseRequest = z.object({
+  /** Images by digest. */
+  images: z.array(Sha256).max(MAX_HELD_IMAGES).optional(),
+  /** Directories a step reads (`tree` inputs, such as archives), by the hash of what was downloaded. */
+  trees: z.array(Sha256).max(MAX_HELD_TREES).optional(),
+});
+
+/** What a node has, as far as it can be used: what isn't a hash is dropped, and the rest capped. */
+export function heldOf(body: unknown): { images: string[]; trees: string[] } {
+  const field = (name: 'images' | 'trees', max: number): string[] => {
+    const list = (body as Record<string, unknown> | null)?.[name];
+    if (!Array.isArray(list)) return [];
+    const hashes = list.filter((h): h is string => Sha256.safeParse(h).success);
+    return [...new Set(hashes)].slice(0, max);
+  };
+  return { images: field('images', MAX_HELD_IMAGES), trees: field('trees', MAX_HELD_TREES) };
+}
+
 /** What a check says. `decline`: it can't judge this. `fault`: it broke. */
 export const CheckVerdict = z.strictObject({
   status: z.enum(['accept', 'reject', 'decline', 'fault']),

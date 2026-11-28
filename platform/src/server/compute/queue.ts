@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gt, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import {
   archives,
   cloudSpend,
@@ -15,8 +15,8 @@ import {
   type RunResultRow,
   type StoredReport,
 } from '@/db/verify-schema';
-import { AGAIN, atLeast, fetchGroup, type Resources, type StepReport } from '@/lib/contract';
-import { baseGroup, plan, type Plan } from '@/lib/contract/expand';
+import { AGAIN, atLeast, fetchGroup, heldOf, type Resources, type StepReport } from '@/lib/contract';
+import { baseGroup, plan, type Plan, type PlannedStep } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
 import { archiveKey, archiveOf, groupKey, growArchive, isShared, keepResults, resultsOf } from './archive';
@@ -92,6 +92,15 @@ export function sick(now: Date) {
 /** How many waiting jobs a node looks at in one go. */
 const CANDIDATES = 50;
 
+/**
+ * For this long after it is due, a job waits for an idle node that has more of what it needs
+ * unpacked, rather than go to one that has to fetch it: that takes minutes for a large image or
+ * archive (#23). Then any node takes it.
+ */
+export const WARM_WAIT_MS = 15_000;
+/** What a node said it has counts for this long. An idle one asks every few seconds. */
+export const HELD_FRESH_MS = 10_000;
+
 /** A unit is one CPU with 4 GB. The dearer of the two counts. */
 const UNIT_PER_HOUR_MICRO = 60_000n;
 const UNIT_MEMORY_MB = 4096;
@@ -103,6 +112,12 @@ export function pricePerHour(r: Resources): bigint {
 export interface QueueOptions {
   platformCapMicro?: bigint;
   now?: Date;
+}
+
+/** What a node has unpacked: images by digest, and directories that steps read by their hash. */
+export interface Held {
+  images?: string[];
+  trees?: string[];
 }
 
 export interface NewRun {
@@ -165,6 +180,8 @@ async function queueGroups(
     }
     const growing = own.find((s) => s.outputs.some((o) => o.grows));
     const resources = run.payload.resources[baseGroup(group)];
+    const names = new Set(own.map((s) => s.name));
+    const reads = own.flatMap((s) => s.inputs).flatMap((ref) => treeOf(ref, names, entry, reports) ?? []);
     const [job] = await tx
       .insert(jobs)
       .values({
@@ -174,11 +191,29 @@ async function queueGroups(
         resources,
         pricePerHourMicro: pricePerHour(resources),
         archiveKey: growing ? archiveKey(run, entry, growing, reports) : null,
+        images: [...new Set(own.map((s) => digestOf(s.image)))],
+        reads: [...new Set(reads)],
         createdAt: now,
       })
       .returning({ id: jobs.id });
     await tx.insert(steps).values(own.map((s) => ({ runId: run.id, name: s.name, jobId: job.id })));
   }
+}
+
+/** The hash of a directory from an earlier group that a step reads, as the node gets it: what it keeps unpacked. */
+function treeOf(ref: string, own: Set<string>, entry: Plan, reports: StepReport[]): string | null {
+  const [from, name] = ref.split('.');
+  if (from === 'job' || own.has(from)) return null;
+  const step: PlannedStep | undefined = entry.steps.find((s) => s.name === from);
+  const output = step?.outputs.find((o) => o.name === name);
+  const made = reports.find((r) => r.step === from)?.outputs.find((o) => o.name === name);
+  if (!step || !output || !made || (step.fetch && name === 'lock')) return null;
+  return output.tree || output.grows ? made.sha256 : null;
+}
+
+/** How many of a job's images and the directories it reads a node has, by what it said. */
+function warmth(images: SQL, trees: SQL): SQL {
+  return sql`((select count(*) from unnest(${jobs.images}) i where i = any(${images})) + (select count(*) from unnest(${jobs.reads}) r where r = any(${trees})))`;
 }
 
 /** A leased job with what its node needs to know. */
@@ -192,10 +227,30 @@ export interface Leased {
  * Leases the oldest job that fits a node and charges its first slice. A run
  * whose account can't pay for one ends as out of quota. Null when nothing fits
  * or the platform's monthly cap is reached.
+ *
+ * What the node has unpacked (`held`) counts only among the accounts with the
+ * fewest jobs running: of their jobs, the one it has most of goes first. And a
+ * job waits up to `WARM_WAIT_MS` for an idle node that has more of it. A node
+ * that says nothing has nothing, which is the order without either.
  */
-export async function lease(database: Db, nodeId: string, options: QueueOptions = {}): Promise<Leased | null> {
+export async function lease(
+  database: Db,
+  nodeId: string,
+  options: QueueOptions & { held?: Held } = {},
+): Promise<Leased | null> {
   const now = options.now ?? new Date();
   const cap = options.platformCapMicro ?? PLATFORM_CAP_MICRO;
+  // Capped again: whatever it says, it costs the queue little.
+  const held = heldOf(options.held);
+  await database
+    .update(nodes)
+    .set({ heldImages: held.images, heldTrees: held.trees, heldAt: now })
+    .where(eq(nodes.id, nodeId));
+  const mine = warmth(sql`${nodes.heldImages}`, sql`${nodes.heldTrees}`);
+  const theirs = warmth(sql.raw('other.held_images'), sql.raw('other.held_trees'));
+  const waitsSince = new Date(now.getTime() - WARM_WAIT_MS);
+  const freshSince = new Date(now.getTime() - HELD_FRESH_MS);
+  const sickSince = new Date(now.getTime() - SICK_MS);
   for (;;) {
     const found = await database.transaction(async (tx) => {
       const [spend] = await tx
@@ -219,11 +274,24 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
             sql`(${jobs.resources}->>'diskMb')::int <= ${nodes.diskMb}`,
             // One job at a time adds to an archive; the next one then has less to do.
             sql`not exists (select 1 from ${jobs} other where other.archive_key = ${jobs.archiveKey} and other.status = 'leased')`,
+            // Not yet, if an idle node that could take it has more of it.
+            sql`not (coalesce(${jobs.retryAt}, ${jobs.createdAt}) > ${waitsSince} and exists (
+              select 1 from ${nodes} other
+              where other.id <> ${nodeId} and other.pool = 'compute' and other.revoked_at is null
+                and other.expires_at > ${now} and other.held_at > ${freshSince}
+                and not (other.failures >= ${SICK_FAILURES} and other.failed_at > ${sickSince})
+                and (${jobs.resources}->>'cpus')::int <= other.cpus
+                and (${jobs.resources}->>'memoryMb')::int <= other.memory_mb
+                and (${jobs.resources}->>'diskMb')::int <= other.disk_mb
+                and (${jobs.retryAt} is null or other.id is distinct from ${jobs.nodeId})
+                and not exists (select 1 from ${jobs} busy where busy.node_id = other.id and busy.status = 'leased')
+                and ${theirs} > ${mine}))`,
           ),
         )
-        // Whoever has the least running goes first; the oldest of those.
+        // Whoever has the least running goes first; of those, what this node has most of; the oldest of those.
         .orderBy(
           sql`(select count(*) from ${jobs} busy where busy.account_id = ${jobs.accountId} and busy.status = 'leased')`,
+          sql`${mine} desc`,
           asc(jobs.seq),
         )
         .limit(CANDIDATES);
