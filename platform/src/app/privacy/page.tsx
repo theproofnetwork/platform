@@ -45,7 +45,7 @@ export default function PrivacyPage() {
           </li>
           <li>
             your balance, your orders and positions, your comments, the proofs you submit and the results of checking
-            them, and whether you want mail when someone mentions you.
+            them, the problems you follow, and which of the mails below you want.
           </li>
         </ProseList>
         <p>
@@ -66,8 +66,10 @@ export default function PrivacyPage() {
       <ProseSection title="Email">
         <p>
           We send the mail the site needs (sign-in links and codes, confirmation codes, password links, and codes for an
-          AI agent you ask to sign in) and, unless you turn it off on your account page, mail when someone mentions you.
-          Mail is delivered by Resend, which handles your address for that purpose only.
+          AI agent you ask to sign in). Unless you turn them off on your account page, we also send mail when someone
+          mentions you, and when a proof is submitted on a problem you hold shares in or follow or one of its markets
+          resolves; each of those has a link to stop them without signing in. Mail is delivered by Resend, which handles
+          your address for that purpose only.
         </p>
       </ProseSection>
 
