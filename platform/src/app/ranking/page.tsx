@@ -16,18 +16,24 @@ export const metadata: Metadata = { title: 'Ranking · qedmarket' };
 const SHOWN = 100;
 
 /** The columns, in order, with what each heading says and means. */
-const COLUMNS: { sort: RankingSort; label: string; title: string }[] = [
+const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string }[] = [
   {
     sort: 'profit',
+    phrase: 'profit',
     label: 'Profit',
     title: 'Realised in resolved markets: winning shares paid minus what it all cost',
   },
-  { sort: 'roi', label: 'ROI', title: 'Profit over what buying in those resolved markets cost' },
-  { sort: 'winRate', label: 'Win rate', title: 'The share of resolved markets traded that made a profit' },
-  { sort: 'markets', label: 'Resolved', title: 'Resolved markets traded in' },
-  { sort: 'volume', label: 'Volume', title: 'All orders, in any market, by size' },
-  { sort: 'trades', label: 'Trades', title: 'All orders, in any market' },
-  { sort: 'proofs', label: 'Proofs', title: 'Submitted proofs that passed' },
+  { sort: 'roi', phrase: 'ROI', label: 'ROI', title: 'Profit over what buying in those resolved markets cost' },
+  {
+    sort: 'winRate',
+    phrase: 'win rate',
+    label: 'Win rate',
+    title: 'The share of resolved markets traded that made a profit',
+  },
+  { sort: 'markets', phrase: 'resolved markets traded', label: 'Resolved', title: 'Resolved markets traded in' },
+  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'All orders, in any market, by size' },
+  { sort: 'trades', phrase: 'trades', label: 'Trades', title: 'All orders, in any market' },
+  { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Submitted proofs that passed' },
 ];
 
 type Search = Record<string, string | string[] | undefined>;
@@ -68,7 +74,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
     <main className="mx-auto max-w-[960px]">
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Ranking</h1>
       <p className="mb-4 text-center text-[15px] text-subtle">
-        Traders by {current.label.toLowerCase()}. Click a heading to rank by it.
+        Traders by {current.phrase}. Click a heading to rank by it.
       </p>
       <div className="flex justify-end font-sans text-[13px]">
         <AgentsToggle on={href({ agents: true })} off={href({ agents: false })} agents={agents} />
@@ -79,7 +85,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
         <div className="overflow-x-auto">
           <Table>
             <TableCaption>
-              <b>Table 1.</b> The top {rows.length} by {current.label.toLowerCase()},{' '}
+              <b>Table 1.</b> The top {rows.length} by {current.phrase},{' '}
               {order === 'desc' ? 'the most first' : 'the least first'}
               {agents ? '' : ', people only'}.
             </TableCaption>
