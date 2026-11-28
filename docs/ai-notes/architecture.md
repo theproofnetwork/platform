@@ -512,3 +512,16 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
   `/create/<id>` polls `GET /pending-markets/{id}` every 5 s. The creator can cancel while it checks
   (`DELETE /pending-markets/{id}`); `GET /me/pending-markets` lists theirs.
 
+
+## UI overhaul, issue #77 (2026-11-28)
+
+Asked for directly; the issue's six SVG mockups are the requirement ("specs aren't very relevant anymore, use gh issues as guidance", the user, 2026-11-28). The hand-sketch PDF, which the issue calls the source of truth, could not be read in this session (see spec-questions.md). The choices, all inside the stack above:
+
+- **The maths in one pure module.** `lib/forecast.ts` turns a problem's markets into a distribution of the solve time (an isotonic fit, linear between due dates) and 𝔼, and converts between beliefs and LMSR bets. `lib/staging.ts` sizes the trading widget's bets. Derivation: [forecast.md](forecast.md).
+- **Cards are fed by three queries per list** (`server/cards.ts`): every market of the listed problems, each market's price a day ago (`pricesAt`), and a history sampled to 40 points (`priceHistories`: the last fill in each of 40 equal time slices, a window function). Each sparkline costs the same whatever the number of fills. The public equivalents are `GET /markets/{id}/history?points=` and `GET /problems/{id}/forecast` (invariant 1).
+- **The ranking is realised profit in resolved markets, public profiles only** (`GET /ranking`). Balances and open positions stay private, as on profiles (#24, #47).
+- **"Official verifier"** means built from this repository (`lib/cards.ts`, `OFFICIAL_VERIFIER_REPO`). There is no flag in the database.
+- **The trading widget sends one order per market**, each quoted on the live board and bounded by that quote, like every other order on the site. There is no atomic multi-market order: the engine locks one market row per trade, and a batch endpoint would need its own design.
+- **Comment relevance** is `(1 + reactions + 2·replies) / (hours + 2)^1.5`, computed in the query and paged by offset like "Most replies". The search is an `ILIKE` with the wildcards escaped. It is fine at a problem's size; full-text search can come later.
+- **One colour per market** (`lib/market-colors.ts`), the same in the chart, "Solved by …?", the plot, the widget and the trades table.
+- `TradeBox` is gone: the widget buys and sells. `PositionsTable` keeps "sell".
