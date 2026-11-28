@@ -83,6 +83,7 @@ describe.skipIf(!base || !chromePath)('the home page', () => {
   });
 
   for (const width of [390, 1280]) {
+    // Since #77 each row is a card; its title still starts with the short id.
     it(`I38: each row starts with its problem's short id, level with the title (${width}px)`, async () => {
       page = await openPage('about:blank');
       await page.send('Emulation.setDeviceMetricsOverride', {
@@ -102,9 +103,9 @@ describe.skipIf(!base || !chromePath)('the home page', () => {
         await new Promise((r) => setTimeout(r, 100));
       }
       const rows = await page.evaluate<{ id: string; href: string; drop: number }[]>(`
-        [...document.querySelectorAll('main li')].filter((li) => li.querySelector(':scope > div > span')).map((li) => {
-          const id = li.querySelector(':scope > div > span');
-          const a = li.querySelector('a[href^="/problems/"]');
+        [...document.querySelectorAll('main li')].filter((li) => li.querySelector('[data-short-id]')).map((li) => {
+          const id = li.querySelector('[data-short-id]');
+          const a = id.parentElement.querySelector('a[href^="/problems/"]');
           return { id: id.textContent, href: a.getAttribute('href'), drop: Math.abs(id.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom) };
         })`);
       expect(rows.length).toBeGreaterThan(0);

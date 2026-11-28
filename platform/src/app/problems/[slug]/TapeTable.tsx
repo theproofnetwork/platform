@@ -23,12 +23,15 @@ export function TapeTable({
   n,
   caption,
   absolute = false,
+  short = false,
   colorOf,
 }: {
   fills: TapeFill[];
   n: number;
   caption?: React.ReactNode;
   absolute?: boolean;
+  /** With `absolute`, the time as "18.11 14:02" (issue #77's Trades tab), which fits a phone. */
+  short?: boolean;
   /** A dot of the market's colour before its label (issue #77). */
   colorOf?: (market: string) => string | undefined;
 }) {
@@ -75,7 +78,13 @@ export function TapeTable({
                   title="This trade’s own page"
                   suppressHydrationWarning
                 >
-                  {absolute ? (
+                  {absolute && short ? (
+                    <>
+                      {/* Day over time on phones, for the width. */}
+                      {shortStamp(o.createdAt).split(' ')[0]}
+                      <br className="sm:hidden" /> {clock(o.createdAt)}
+                    </>
+                  ) : absolute ? (
                     <>
                       {/* Date over time on phones: on one line the table was wider than a 390 px screen. */}
                       {day(o.createdAt)}
@@ -117,4 +126,11 @@ export function TapeTable({
       </TableBody>
     </Table>
   );
+}
+
+/** "18.11 14:02", UTC. */
+function shortStamp(iso: string): string {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getUTCDate())}.${two(d.getUTCMonth() + 1)} ${clock(iso)}`;
 }

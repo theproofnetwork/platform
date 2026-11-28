@@ -15,6 +15,7 @@ import {
 import { expectedShiftDays } from '@/lib/forecast';
 import { day, money, pct } from '@/lib/format';
 import { problemPath } from '@/lib/links';
+import { shortId } from '@/lib/problem-numbers';
 import { cn } from '@/components/ui';
 import { PredictionPlot } from './PredictionPlot';
 import { Sparkline } from './Sparkline';
@@ -66,9 +67,13 @@ function Frame({
   );
 }
 
-function Title({ href, title, size }: { href: string; title: string; size: CardSize }) {
+/** The title, after the problem's short id (issue #38), which people write to link it. */
+function Title({ href, title, size, number }: { href: string; title: string; size: CardSize; number: number }) {
   return (
     <h3 className={cn('min-w-0 truncate font-normal', size === 'large' ? 'text-[19px]' : 'text-[17px]')}>
+      <span data-short-id className="mr-2 font-mono text-xs text-faint">
+        {shortId(number)}
+      </span>
       <Link href={href} className="relative z-10 hover:underline">
         {title}
       </Link>
@@ -136,7 +141,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
     <Frame href={href} title={card.problem.title} size={size} extra={children}>
       <Layout
         size={size}
-        title={<Title href={href} title={card.problem.title} size={size} />}
+        title={<Title href={href} title={card.problem.title} size={size} number={card.problem.number} />}
         a={due}
         b={verifier}
         volume={volume}
@@ -200,7 +205,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
     <Frame href={href} title={card.problem.title} size={size} extra={children}>
       <Layout
         size={size}
-        title={<Title href={href} title={card.problem.title} size={size} />}
+        title={<Title href={href} title={card.problem.title} size={size} number={card.problem.number} />}
         a={a}
         b={<VerifierMark verifier={card.verifier} className="text-subtle" />}
         volume={<Volume micro={totalVolumeMicro(card)} />}
