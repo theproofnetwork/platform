@@ -21,9 +21,16 @@ export function SignUp({ next }: { next: string }) {
       }}
       footer={
         <>
-          <Fine>
-            By signing up you agree to the <Link href="/terms">Terms</Link> and the{' '}
-            <Link href="/privacy">Privacy notice</Link>.
+          <Fine className="text-muted">
+            By signing up you agree to the{' '}
+            <Link href="/terms" className="underline underline-offset-2">
+              Terms
+            </Link>{' '}
+            and the{' '}
+            <Link href="/privacy" className="underline underline-offset-2">
+              Privacy notice
+            </Link>
+            .
           </Fine>
           <Fine>
             Already have an account? <Link href={authHref('/sign-in', next)}>Sign in</Link>.
