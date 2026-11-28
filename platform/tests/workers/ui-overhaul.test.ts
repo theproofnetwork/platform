@@ -59,7 +59,13 @@ describe.skipIf(!base || !chromePath)('issue #77', () => {
     }
     expect(number).not.toBeNull();
     page = await openPage('about:blank');
-    await load(page, `/problems/${number}`, 1280, `document.querySelector('[aria-pressed]')`);
+    // Hydrated: a click on server-rendered markup before then does nothing.
+    await load(
+      page,
+      `/problems/${number}`,
+      1280,
+      `Object.keys(document.querySelector('[aria-pressed]') ?? {}).some((k) => k.startsWith('__reactProps'))`,
+    );
     const picked = await page.evaluate<string>(`(() => {
       const b = [...document.querySelectorAll('button[aria-pressed]')].find((x) => /\\d\\d\\.\\d\\d\\.\\d\\d/.test(x.textContent));
       b.click();
@@ -79,6 +85,48 @@ describe.skipIf(!base || !chromePath)('issue #77', () => {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const label = `by ${Number(dd)} ${months[Number(mm) - 1]}`;
     for (const r of rows) expect(r.shaded).toBe(r.text.includes(label));
+  });
+
+  // A card's verifier mark on the home page: a hover card with a link to the verifier's page.
+  const mark = `[...document.querySelectorAll('main article button')].find((b) => b.offsetParent && /Lean/.test(b.textContent))`;
+  const inCard = `!!document.activeElement?.closest('[data-radix-popper-content-wrapper]')`;
+  const cardOpen = `!!document.querySelector('[data-radix-popper-content-wrapper]')`;
+  // The mark once React has hydrated it: before then it is inert markup.
+  const hydrated = `(() => { const b = ${mark}; return !!b && Object.keys(b).some((k) => k.startsWith('__reactProps')); })()`;
+  const press = async (p: Page, key: string, code: string, keyCode: number, text: string) => {
+    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, text });
+    await p.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
+    await new Promise((r) => setTimeout(r, 300));
+  };
+
+  it('I78: a hover card opened from the keyboard takes the focus, so Tab reaches its links', async () => {
+    page = await openPage('about:blank');
+    await load(page, '/', 1280, hydrated);
+    await page.evaluate(`${mark}.focus()`);
+    await press(page, 'Enter', 'Enter', 13, '\r');
+    expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
+    // Radix focuses the card itself (it skips links on opening); Tab goes on to the card's link.
+    expect(await page.evaluate<boolean>(inCard)).toBe(true);
+    await press(page, 'Tab', 'Tab', 9, '\t');
+    expect(await page.evaluate<boolean>(inCard)).toBe(true);
+    expect(await page.evaluate<string>(`document.activeElement.getAttribute('href')`)).toMatch(/^\/verifiers\//);
+  });
+
+  it('I78: a hover card opened by the mouse leaves the focus, and a click keeps it open', async () => {
+    page = await openPage('about:blank');
+    await load(page, '/', 1280, hydrated);
+    const [x, y] = await page.evaluate<[number, number]>(
+      `(() => { const r = ${mark}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`,
+    );
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x - 30, y: y - 30 });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
+    expect(await page.evaluate<boolean>(inCard)).toBe(false);
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
   });
 
   it('I78: a ranking address with a sort the page lacks goes to the order shown', async () => {

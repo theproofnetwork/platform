@@ -92,3 +92,12 @@ export function stageTotals(stages: Pick<Stage, 'amountMicro'>[]): { buysMicro: 
   }
   return { buysMicro, salesMicro };
 }
+
+/**
+ * The stages the widget lists, totals and places: those with an amount, on a market still open. A stage
+ * with no amount yet (Yes or No picked, nothing typed) isn't a trade, and one whose market closed while it
+ * was staged can't become an order (#78's review: both used to count in the total, the second unseen).
+ */
+export function placeable<S extends Pick<Stage, 'marketId' | 'amountMicro'>>(stages: S[], openIds: string[]): S[] {
+  return stages.filter((s) => s.amountMicro !== 0 && openIds.includes(s.marketId));
+}

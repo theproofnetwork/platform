@@ -57,20 +57,38 @@ export function HoverPopover({
 }) {
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Opened by the mouse resting on it, not by a click, a tap or the keyboard: then it leaves the focus where
+  // it is and closes when the pointer leaves.
+  const byHover = useRef(false);
   const hover = (next: boolean) => (e: React.PointerEvent) => {
     if (e.pointerType !== 'mouse') return;
     if (timer.current) clearTimeout(timer.current);
     // Opens at once (PR #78's review: tooltips show immediately on hover); a short delay closing, so the
     // pointer can cross the gap into the card.
-    if (next) setOpen(true);
-    else timer.current = setTimeout(() => setOpen(false), 200);
+    if (next) {
+      if (!open) byHover.current = true;
+      setOpen(true);
+    } else if (byHover.current) timer.current = setTimeout(() => setOpen(false), 200);
   };
   return (
-    <P.Root open={open} onOpenChange={setOpen}>
+    <P.Root
+      open={open}
+      onOpenChange={(next) => {
+        byHover.current = false;
+        setOpen(next);
+      }}
+    >
       <P.Trigger
         type="button"
         onPointerEnter={hover(true)}
         onPointerLeave={hover(false)}
+        onClick={(e) => {
+          // A click on a card the mouse already opened keeps it open, as clicked open (it used to close it).
+          if (open && byHover.current) {
+            e.preventDefault();
+            byHover.current = false;
+          }
+        }}
         className={cn(
           'cursor-pointer text-left focus-visible:outline-1 focus-visible:outline-ink',
           triggerClassName ?? 'border-b border-dotted border-rule-strong hover:border-ink',
@@ -82,8 +100,9 @@ export function HoverPopover({
         align={align}
         onPointerEnter={hover(true)}
         onPointerLeave={hover(false)}
-        // Opened by hover, it must not take the focus from where the reader is.
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        // Opened by hover, it must not take the focus from where the reader is. Opened by a click or the
+        // keyboard it does, so its links can be reached with Tab (#78's review).
+        onOpenAutoFocus={(e) => byHover.current && e.preventDefault()}
         className={cn('w-auto max-w-[calc(100vw-32px)]', className)}
       >
         {children}

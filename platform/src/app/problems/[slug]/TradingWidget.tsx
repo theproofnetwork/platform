@@ -15,6 +15,7 @@ import {
   orderBound,
   orderShares,
   parseAmount,
+  placeable,
   stageForBelief,
   stagedPrice,
   stagedShares,
@@ -100,7 +101,12 @@ export function TradingWidget({
 
   if (open.length === 0) return null;
 
-  const { buysMicro, salesMicro } = stageTotals(stages);
+  // What is listed, totalled and placed: stages with an amount, on a market still open.
+  const staged = placeable(
+    stages,
+    open.map((m) => m.id),
+  );
+  const { buysMicro, salesMicro } = stageTotals(staged);
   const beliefs = open.map(belief);
   const held = (m: MarketJson, side: 'yes' | 'no') =>
     BigInt(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
@@ -112,9 +118,8 @@ export function TradingWidget({
     const done: string[] = [];
     const resolved: string[] = [];
     const lost: string[] = [];
-    for (const s of stages.filter((x) => x.amountMicro !== 0)) {
-      const m = open.find((x) => x.id === s.marketId);
-      if (!m) continue;
+    for (const s of staged) {
+      const m = open.find((x) => x.id === s.marketId)!;
       const label = `${shortDate(m.dueAt)} ${s.side.toUpperCase()}`;
       // One order per stage, sized and keyed at its first try and kept until it fills or is refused:
       // a retry after a network error is the same order (same shares, same key), so it can't fill twice,
@@ -305,62 +310,55 @@ export function TradingWidget({
           <div className="mt-4 border-t border-rule-soft pt-3 text-[11px] tracking-wider text-muted uppercase">
             Staged trades
           </div>
-          {stages.length === 0 ? (
+          {staged.length === 0 ? (
             <p className="mt-2 text-xs text-faint">None yet.</p>
           ) : (
             <ul className="mt-1">
-              {stages
-                .filter((s) => s.amountMicro !== 0)
-                .map((s) => {
-                  const m = open.find((x) => x.id === s.marketId);
-                  if (!m) return null;
-                  return (
-                    <li
-                      key={s.marketId}
-                      className={cn(
-                        'grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px]',
-                        s.marketId === pickedId && 'bg-highlight',
-                      )}
-                    >
-                      <button type="button" className="cursor-pointer text-left" onClick={() => onPick(s.marketId)}>
-                        {amountText(s.amountMicro)}
-                      </button>
-                      <span className={s.side === 'yes' ? 'text-up' : 'text-down'}>
-                        {s.side === 'yes' ? 'Yes' : 'No'}
-                        {unresolved.has(s.marketId) && (
-                          <span
-                            className="ml-1 font-sans text-[11px] text-muted"
-                            title="No answer came for this order: press Bet to find out whether it filled. It can't fill twice."
-                          >
-                            ?
-                          </span>
-                        )}
-                      </span>
-                      <span className="flex items-center gap-1.5">
+              {staged.map((s) => {
+                const m = open.find((x) => x.id === s.marketId)!;
+                return (
+                  <li
+                    key={s.marketId}
+                    className={cn(
+                      'grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px]',
+                      s.marketId === pickedId && 'bg-highlight',
+                    )}
+                  >
+                    <button type="button" className="cursor-pointer text-left" onClick={() => onPick(s.marketId)}>
+                      {amountText(s.amountMicro)}
+                    </button>
+                    <span className={s.side === 'yes' ? 'text-up' : 'text-down'}>
+                      {s.side === 'yes' ? 'Yes' : 'No'}
+                      {unresolved.has(s.marketId) && (
                         <span
-                          aria-hidden="true"
-                          className="size-2 rounded-full"
-                          style={{ background: colorOf(m.id) }}
-                        />
-                        {shortDate(m.dueAt)}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={busy || unresolved.has(s.marketId)}
-                        title={
-                          unresolved.has(s.marketId)
-                            ? 'No answer came for this order yet: press Bet to find out whether it filled'
-                            : undefined
-                        }
-                        aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
-                        onClick={() => setStage(s.marketId, null)}
-                        className="cursor-pointer text-faint hover:text-ink"
-                      >
-                        <X aria-hidden="true" className="size-3.5" />
-                      </button>
-                    </li>
-                  );
-                })}
+                          className="ml-1 font-sans text-[11px] text-muted"
+                          title="No answer came for this order: press Bet to find out whether it filled. It can't fill twice."
+                        >
+                          ?
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(m.id) }} />
+                      {shortDate(m.dueAt)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy || unresolved.has(s.marketId)}
+                      title={
+                        unresolved.has(s.marketId)
+                          ? 'No answer came for this order yet: press Bet to find out whether it filled'
+                          : undefined
+                      }
+                      aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
+                      onClick={() => setStage(s.marketId, null)}
+                      className="cursor-pointer text-faint hover:text-ink"
+                    >
+                      <X aria-hidden="true" className="size-3.5" />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
 
@@ -381,7 +379,7 @@ export function TradingWidget({
                   type="button"
                   size="md"
                   className="bg-accent px-6"
-                  disabled={busy || stages.every((s) => s.amountMicro === 0)}
+                  disabled={busy || staged.length === 0}
                   onClick={place}
                 >
                   {busy ? 'Placing…' : 'Bet'}
@@ -392,9 +390,9 @@ export function TradingWidget({
                 </Button>
               )}
             </div>
-            {stages.length > 1 && (
+            {staged.length > 1 && (
               <p className="mt-1.5 text-right text-[11px] text-faint">
-                One order per market, each at its quote or better.
+                One order per market, none for more than its amount staged.
               </p>
             )}
             {notes.map((n, i) => (
