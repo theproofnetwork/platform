@@ -71,6 +71,14 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
   - **Seed:** the long discussion's filler comments get reactions.
   - **Tests:** `I77-AC1` (header) in `tests/unit/header-bar.test.ts`; `AC2` (ranking) in `tests/integration/ranking.test.ts`; `AC3` (forecast, 𝔼) in `tests/unit/forecast.test.ts` and `tests/integration/forecast.test.ts`; `AC4` (belief ↔ bets) in `tests/unit/forecast.test.ts`; `AC5` (cards) in `tests/unit/cards.test.ts`; `AC6` (staging) in `tests/unit/staging.test.ts`; `AC7` (Relevant, search) in `tests/integration/comments.test.ts`. `tests/workers` follow the new layout. All pass: 846 unit and integration tests, 20 browser tests.
   - Checked in a browser at 1280 and 390 px wide, including a bet placed from the widget.
+  - Polish pass (same day):
+    - `ui/Tabs` on Radix for the data tabs.
+    - Discussion threads fold by their line, as on Reddit.
+    - Hover details: the official tick says what it means; "Solved by …?" shows creation, liquidity, collateral, trades and volume.
+    - The widget enlarges the dot of a market hovered anywhere on the page.
+    - "→ view full source".
+    - The agent guide (`/agent.md`) points to the forecast and history endpoints.
+    - The `next dev` reload loop seen while editing is not in the code: two navigations per page at the branch head, one or two on the base commit.
 - **Bug fixes #27, #25, #48, #40, #55, #58, #59, #60, #61, #63 (platform, 2026-11-26, branch `bug-fixes`, asked for directly):**
   - **#27:** a lost race on creating a challenge returns the existing one (`pgConstraint` reads the constraint through Drizzle's wrapper).
   - **#25 (F-002-AC6):** the API rate limit is one bucket per account (`account:<id>`), shared by the session and every token; admin credentials keep a larger one.
