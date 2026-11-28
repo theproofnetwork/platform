@@ -419,7 +419,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     const badCopy = z.strictObject({ digest: Sha256, sha256: Sha256 }).safeParse(given?.badCopy);
     // Only a word from a list: what else a node knows of it stays in its own log.
     const cause = FailureCause.catch('error').parse(given?.cause);
-    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data })))
+    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data, cause })))
       throw new HttpError(409, 'lease_lost');
     console.warn(JSON.stringify({ level: 'warn', msg: 'job failed on its node', jobId, cause }));
     return json({});

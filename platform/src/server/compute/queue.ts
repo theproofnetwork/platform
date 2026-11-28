@@ -580,12 +580,19 @@ export async function settleFetches(database: Db, now: Date = new Date(), jobId?
   return went;
 }
 
-/** The node couldn't run the job: tried again, and free the first time. */
+/** Why a node couldn't run a job, as it says (`/failed`). */
+export type FailureCause = 'bad_copy' | 'no_room' | 'error';
+
+/**
+ * The node couldn't run the job: tried again, and free the first time. A node without the disk for
+ * it (`no_room`) found that before anything of the job ran, so that is ours alone: nothing of the
+ * lease is charged, and the node isn't held against it. Repeated, it stalls the run like any other.
+ */
 export async function failed(
   database: Db,
   jobId: string,
   leaseNo: number,
-  options: QueueOptions & { badCopy?: { digest: string; sha256: string } } = {},
+  options: QueueOptions & { badCopy?: { digest: string; sha256: string }; cause?: FailureCause } = {},
 ): Promise<boolean> {
   const now = options.now ?? new Date();
   return database.transaction(async (tx) => {
@@ -600,7 +607,7 @@ export async function failed(
       await ourFailure(tx, run, job, now, 'at_once');
       return true;
     }
-    await ourFailure(tx, run, job, now, 'node');
+    await ourFailure(tx, run, job, now, options.cause === 'no_room' ? 'no_room' : 'node');
     return true;
   });
 }
@@ -748,13 +755,14 @@ async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<bi
 
 /**
  * Gives back up to `amount` of a job, but never so much that its run costs less than its minute:
- * a minute at the run's highest price, whichever of its jobs ends first.
+ * a minute at the highest price of its jobs that started, whichever of them ends first.
  */
 async function giveBackAbove(tx: Tx, run: Run, job: Job, amount: bigint, now: Date): Promise<void> {
   const [all] = await tx
     .select({
       micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)`,
-      price: sql<string>`coalesce(max(${jobs.pricePerHourMicro}), 0)`,
+      // Of the jobs that ran: one cancelled before it started cost nothing.
+      price: sql<string>`coalesce(max(${jobs.pricePerHourMicro}) filter (where ${jobs.startedAt} is not null), 0)`,
     })
     .from(jobs)
     .where(eq(jobs.runId, run.id));
@@ -763,8 +771,8 @@ async function giveBackAbove(tx: Tx, run: Run, job: Job, amount: bigint, now: Da
   if (most > 0n) await giveBack(tx, job, amount < most ? amount : most, now);
 }
 
-/** The node failed the job, or a copy it was given was bad, or its lease ran out. */
-type Failure = 'node' | 'at_once' | 'expired';
+/** The node failed the job, or a copy it was given was bad, or it had no room for it, or its lease ran out. */
+type Failure = 'node' | 'at_once' | 'no_room' | 'expired';
 
 /**
  * A submission can make its own sandbox, or even its node, fail. So only the
@@ -781,7 +789,8 @@ async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure): 
   const free = job.failures === 0 && recent.n < FREE_FAILURES_PER_DAY;
   const most = priceOf(FREE_FAILURE_MS, job.pricePerHourMicro) + unusedWorth(job, now);
   const all = chargedSum(job);
-  const back = await giveBack(tx, job, free ? (all < most ? all : most) : unusedWorth(job, now), now);
+  const owed = how === 'no_room' ? all : free ? (all < most ? all : most) : unusedWorth(job, now);
+  const back = await giveBack(tx, job, owed, now);
   // Of a lost node nothing was left unused: what came back was for what ran.
   await retry(tx, run, job, now, how, how === 'expired' ? back : 0n);
 }
@@ -815,7 +824,8 @@ async function countFailure(tx: Tx, nodeId: string, now: Date): Promise<void> {
 async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure, refundedMicro: bigint): Promise<void> {
   const failures = job.failures + 1;
   const stalled = failures > MAX_RETRIES;
-  const failedOn = how !== 'at_once' && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
+  const blamed = how === 'node' || how === 'expired';
+  const failedOn = blamed && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
   // A copy that was bad isn't used again: any node can go on at once.
   const retryAt = how === 'at_once' ? null : new Date(now.getTime() + RETRY_MS * 2 ** (failures - 1));
   await tx

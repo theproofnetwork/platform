@@ -7,7 +7,11 @@ export function reservedMb(diskMb: number): number {
   return Math.floor((diskMb * 33) / 8) + 64;
 }
 
-/** Beside a job: the system, the tools image, the job's own image and the logs of its steps. */
+/**
+ * Beside a job: the system, the tools image, the job's own image and the logs of its steps. Not all
+ * of it is there to use: on ext4 with its defaults, about 7 GiB of a 99 GiB volume goes to the file
+ * system itself (measured in the review of PR #57), so this is no spare room.
+ */
 export const BASE_GIB = 18;
 
 /** The most a node's volume may have: the IAM policy's limit (`infra/aws/runner-nodes.yaml`). */
@@ -16,7 +20,7 @@ export const MAX_DISK_GIB = 150;
 /** The volume a machine needs so that a job of its advertised `diskMb` fits on it. */
 export function diskGbFor(diskMb: number): number {
   const gib = Math.ceil(reservedMb(diskMb) / 1024) + BASE_GIB;
-  if (gib > MAX_DISK_GIB) throw new Error(`a job of ${diskMb} MB needs ${gib} GiB, more than ${MAX_DISK_GIB}`);
+  if (gib > MAX_DISK_GIB) throw new Error(`a job of ${diskMb} MiB needs ${gib} GiB, more than ${MAX_DISK_GIB}`);
   return gib;
 }
 

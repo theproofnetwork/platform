@@ -375,7 +375,9 @@ impl Runner<'_> {
 
     fn rootfs(&self, lease: &Lease, image: &str, stop: &dyn Fn() -> bool) -> Result<PathBuf> {
         let copy = lease.images.get(crate::images::digest_of(image)?);
-        self.images.rootfs(image, copy.map(|c| (c, self.api)), stop)
+        self.images
+            .rootfs(image, copy.map(|c| (c, self.api)), stop)
+            .map_err(crate::cache::no_room_if_full)
     }
 
     /// A packed directory, unpacked.
