@@ -6,6 +6,7 @@ import { reconcileBalances } from '@/server/ledger';
 import { mintToken } from '@/server/tokens';
 import { sendTransfer } from '@/server/transfers';
 import { resolve, trade } from '@/server/engine';
+import { TRANSFER_MIN_MICRO, TRANSFERS_PER_RECIPIENT_PER_DAY } from '@/lib/transfer-limits';
 import { api, personWithToken } from './api-client';
 import {
   balanceOf,
@@ -170,28 +171,28 @@ describe('POST /me/transfers (issue #70)', () => {
     const { alice } = await pair();
     const tidy = await send(alice.token, {
       to: 'bob',
-      amountMicro: '1',
+      amountMicro: '10000',
       note: '  pay\nme‮back \t <b>soon</b>  ',
     });
     expect(tidy.body.note).toBe('pay me back <b>soon</b>');
-    const blank = await send(alice.token, { to: 'bob', amountMicro: '1', note: ' \n ' });
+    const blank = await send(alice.token, { to: 'bob', amountMicro: '10000', note: ' \n ' });
     expect(blank.body.note).toBeNull();
-    const long = await send(alice.token, { to: 'bob', amountMicro: '1', note: 'x'.repeat(201) });
+    const long = await send(alice.token, { to: 'bob', amountMicro: '10000', note: 'x'.repeat(201) });
     expect([long.status, long.body.error.code]).toEqual([400, 'validation_error']);
-    expect((await send(alice.token, { to: 'bob', amountMicro: '1', note: 'x'.repeat(200) })).status).toBe(201);
-    const nul = await send(alice.token, { to: 'bob', amountMicro: '1', note: 'a\u0000' });
+    expect((await send(alice.token, { to: 'bob', amountMicro: '10000', note: 'x'.repeat(200) })).status).toBe(201);
+    const nul = await send(alice.token, { to: 'bob', amountMicro: '10000', note: 'a\u0000' });
     expect(nul.status).toBe(400);
-    const extra = await send(alice.token, { to: 'bob', amountMicro: '1', from: 'carol' });
+    const extra = await send(alice.token, { to: 'bob', amountMicro: '10000', from: 'carol' });
     expect([extra.status, extra.body.error.code]).toEqual([400, 'validation_error']);
   });
 
   it('I70: needs the trade scope, and a credential', async () => {
     await pair();
     const reader = await personWithToken('reader', ['read']);
-    const r = await send(reader.token, { to: 'bob', amountMicro: '1' });
+    const r = await send(reader.token, { to: 'bob', amountMicro: '10000' });
     expect([r.status, r.body.error.code]).toEqual([403, 'forbidden']);
     expect((await api('GET', '/me/transfers', { token: reader.token })).status).toBe(200);
-    const anon = await api('POST', '/me/transfers', { body: { to: 'bob', amountMicro: '1' } });
+    const anon = await api('POST', '/me/transfers', { body: { to: 'bob', amountMicro: '10000' } });
     expect(anon.status).toBe(401);
   });
 
@@ -205,6 +206,46 @@ describe('POST /me/transfers (issue #70)', () => {
     expect((await send(token, { to: 'bob', amountMicro: '1000000' })).status).toBe(201);
   });
 
+  it('I70: refuses a transfer under 0.01, so dust can’t flood a recipient (review of #97)', async () => {
+    const { alice, bob, bobStart } = await pair();
+    for (const amountMicro of ['1', '9999']) {
+      const r = await send(alice.token, { to: 'bob', amountMicro });
+      expect([amountMicro, r.status, r.body.error.code]).toEqual([amountMicro, 400, 'amount_too_small']);
+      expect(r.body.error.details.minMicro).toBe(TRANSFER_MIN_MICRO.toString());
+    }
+    expect((await send(alice.token, { to: 'bob', amountMicro: TRANSFER_MIN_MICRO.toString() })).status).toBe(201);
+    expect(await balanceOf(bob.account.id)).toBe(bobStart + TRANSFER_MIN_MICRO);
+  });
+
+  it('I70: allows one sender at most 20 transfers to one recipient in 24 hours (review of #97)', async () => {
+    const { alice, bob } = await pair();
+    const carol = await personWithToken('carol');
+    await giveProfile(carol.account.id);
+    const body = { to: 'bob', amountMicro: '10000' };
+    // Sent at once: counted under the sender's lock, so exactly the limit gets through.
+    const burst = await Promise.all(
+      Array.from({ length: TRANSFERS_PER_RECIPIENT_PER_DAY + 5 }, () =>
+        sendTransfer({ fromAccountId: alice.account.id, to: 'bob', amountMicro: 10_000n }, db).then(
+          () => 'sent',
+          (e) => e.code,
+        ),
+      ),
+    );
+    expect(burst.filter((r) => r === 'sent')).toHaveLength(TRANSFERS_PER_RECIPIENT_PER_DAY);
+    expect(new Set(burst.filter((r) => r !== 'sent'))).toEqual(new Set(['too_many_transfers']));
+
+    const over = await send(alice.token, body);
+    expect([over.status, over.body.error.code]).toEqual([429, 'too_many_transfers']);
+    expect(over.body.error.details.retryAfterSeconds).toBeGreaterThan(86_000);
+    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(86_000);
+    // Another recipient, and another sender, have their own count.
+    expect((await send(alice.token, { ...body, to: 'carol' })).status).toBe(201);
+    expect((await send(carol.token, body)).status).toBe(201);
+    // A day later the oldest have left the window.
+    await db.execute(sql`update transfers set created_at = created_at - interval '25 hours'`);
+    expect((await send(alice.token, body)).status).toBe(201);
+  });
+
   it('I70: is rate-limited like every other write', async () => {
     const { alice } = await pair();
     const saved = { burst: process.env.API_RATE_LIMIT_BURST, perSecond: process.env.API_RATE_LIMIT_PER_SECOND };
@@ -212,9 +253,9 @@ describe('POST /me/transfers (issue #70)', () => {
     process.env.API_RATE_LIMIT_PER_SECOND = '0.01';
     try {
       await db.execute(sql`delete from rate_limit_buckets`);
-      expect((await send(alice.token, { to: 'bob', amountMicro: '1' })).status).toBe(201);
-      expect((await send(alice.token, { to: 'bob', amountMicro: '1' })).status).toBe(201);
-      const limited = await send(alice.token, { to: 'bob', amountMicro: '1' });
+      expect((await send(alice.token, { to: 'bob', amountMicro: '10000' })).status).toBe(201);
+      expect((await send(alice.token, { to: 'bob', amountMicro: '10000' })).status).toBe(201);
+      const limited = await send(alice.token, { to: 'bob', amountMicro: '10000' });
       expect([limited.status, limited.body.error.code]).toEqual([429, 'rate_limited']);
     } finally {
       for (const [name, value] of [
@@ -266,6 +307,8 @@ describe('transfers during settlement (review of #97)', () => {
   it('I70: markets settle while their traders send each other money, and no settlement fails', async () => {
     const traders = await Promise.all(['t0', 't1', 't2', 't3', 't4', 't5'].map((h) => makeTrader(h)));
     for (let round = 0; round < 4; round += 1) {
+      // Each round sends the same pairs often: move earlier rounds' transfers out of the 24-hour limit.
+      await db.execute(sql`update transfers set created_at = created_at - interval '2 days'`);
       // Every trader opens a market (and so has a profile) and buys YES in everyone else's: a settlement pays
       // the winners and then the creator, who holds nothing in it, so its locks are not in id order by themselves.
       const opened = [];

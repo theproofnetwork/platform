@@ -1,7 +1,9 @@
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq, gt, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgErrorCode } from '@/db/errors';
 import { accounts, transfers, type Transfer } from '@/db/schema';
+import { money } from '@/lib/format';
+import { TRANSFER_MIN_MICRO, TRANSFERS_PER_RECIPIENT_PER_DAY } from '@/lib/transfer-limits';
 import { cleanTransferNote, TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { ApiError } from './api/errors';
 import * as events from './events';
@@ -19,6 +21,10 @@ import { findProfile, presentTransfer, type TransferView } from './views';
  * (`views.findProfile`): an account that has done nothing public, a house
  * account or a market maker is "no such trader", exactly as its profile is a
  * 404, so a transfer can't tell anyone whether a named person has signed up.
+ *
+ * Against flooding a recipient (review of #97): a transfer is at least
+ * `TRANSFER_MIN_MICRO`, and one sender sends one recipient at most
+ * `TRANSFERS_PER_RECIPIENT_PER_DAY` in any 24 hours.
  */
 
 export interface SendInput {
@@ -42,6 +48,11 @@ const ATTEMPTS = 3;
 
 export async function sendTransfer(input: SendInput, database: Db = getDb()): Promise<Sent> {
   if (input.amountMicro <= 0n) throw new ApiError(400, 'validation_error', 'a transfer must be more than 0');
+  if (input.amountMicro < TRANSFER_MIN_MICRO) {
+    throw new ApiError(400, 'amount_too_small', `a transfer is at least ${money(TRANSFER_MIN_MICRO)}`, {
+      minMicro: TRANSFER_MIN_MICRO.toString(),
+    });
+  }
   const note = cleanTransferNote(input.note);
   if (note !== null && note.length > TRANSFER_NOTE_MAX) {
     throw new ApiError(400, 'validation_error', `a note is at most ${TRANSFER_NOTE_MAX} characters`);
@@ -92,6 +103,28 @@ async function runTransfer(
       amountMicro: input.amountMicro.toString(),
       balanceMicro: sender.balanceMicro.toString(),
     });
+  }
+  // Counted under the sender's lock, so two sends at once can't both take the last place.
+  const [recent] = await tx
+    .select({ n: count(), oldest: sql<Date>`min(${transfers.createdAt})` })
+    .from(transfers)
+    .where(
+      and(
+        eq(transfers.fromAccountId, sender.id),
+        eq(transfers.toAccountId, recipient.id),
+        gt(transfers.createdAt, sql`clock_timestamp() - interval '1 day'`),
+      ),
+    );
+  if (recent.n >= TRANSFERS_PER_RECIPIENT_PER_DAY) {
+    const freeAt = new Date(recent.oldest).getTime() + 86_400_000;
+    const retryAfterSeconds = Math.max(1, Math.ceil((freeAt - Date.now()) / 1000));
+    throw new ApiError(
+      429,
+      'too_many_transfers',
+      `at most ${TRANSFERS_PER_RECIPIENT_PER_DAY} transfers to @${recipient.handle} in 24 hours`,
+      { limit: TRANSFERS_PER_RECIPIENT_PER_DAY, retryAfterSeconds },
+      { 'Retry-After': String(retryAfterSeconds) },
+    );
   }
 
   const [transfer] = await tx
