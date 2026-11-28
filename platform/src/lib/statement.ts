@@ -56,6 +56,20 @@ export interface Statement extends Excerpt {
   url: string;
   module: string;
   commit: string;
+  /** How many lines the whole module file has (issue #77: "view full source (5k lines)"). */
+  totalLines: number;
+}
+
+/** How many lines a file has; a final newline ends the last line, it doesn't start another. */
+export function lineCount(source: string): number {
+  const text = source.replace(/\r\n?/g, '\n').replace(/\n$/, '');
+  return text === '' ? 0 : text.split('\n').length;
+}
+
+/** "843 lines", "5.2k lines", "1 line". */
+export function linesLabel(n: number): string {
+  const count = n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`;
+  return `${count} ${n === 1 ? 'line' : 'lines'}`;
 }
 
 /** The longest statement kept for search and the API; a longer declaration is cut. */

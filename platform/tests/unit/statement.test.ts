@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { blobUrl, excerptDeclaration, fullStatement, rawSourceUrl, STATEMENT_MAX_CHARS } from '@/lib/statement';
+import {
+  blobUrl,
+  excerptDeclaration,
+  fullStatement,
+  lineCount,
+  linesLabel,
+  rawSourceUrl,
+  STATEMENT_MAX_CHARS,
+} from '@/lib/statement';
 
 const git = { repoUrl: 'https://github.com/leanprover-community/mathlib4', commit: 'a'.repeat(40) };
 
@@ -106,5 +114,17 @@ describe('I18-AC2: fullStatement', () => {
     const cut = fullStatement(wide, 'k')!;
     expect(cut).toHaveLength(STATEMENT_MAX_CHARS - 1);
     expect(cut.endsWith('x')).toBe(true);
+  });
+});
+
+describe('I77-AC8: "view full source" says how long the module is', () => {
+  it('counts the file’s lines, a final newline ending the last one, and says it short', () => {
+    expect(lineCount('a\nb\n')).toBe(2);
+    expect(lineCount('a\r\nb\r\nc')).toBe(3);
+    expect(lineCount('')).toBe(0);
+    expect(linesLabel(1)).toBe('1 line');
+    expect(linesLabel(843)).toBe('843 lines');
+    expect(linesLabel(5234)).toBe('5.2k lines');
+    expect(linesLabel(12000)).toBe('12k lines');
   });
 });

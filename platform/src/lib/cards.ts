@@ -5,9 +5,6 @@
  */
 import { forecast, type Forecast } from './forecast';
 
-/** The platform's own repository: a verifier built from it is the official one. */
-export const OFFICIAL_VERIFIER_REPO = 'https://github.com/theproofnetwork/proofexchange.org';
-
 export interface CardMarket {
   id: string;
   slug: string;
@@ -56,10 +53,6 @@ export function verifierShortName(name: string): string {
   return name.split(/\s+[+(]/)[0].trim() || name;
 }
 
-export function isOfficialVerifier(repoUrl: string): boolean {
-  return repoUrl.replace(/\.git$/, '').replace(/\/$/, '') === OFFICIAL_VERIFIER_REPO;
-}
-
 /** The open markets, which the forecast reads. */
 export function openMarkets(card: CardJson): CardMarket[] {
   return card.markets.filter((m) => m.status === 'open');
@@ -106,6 +99,7 @@ export function totalVolumeMicro(card: CardJson): bigint {
 export function cardVerifier(v: {
   slug: string;
   name: string;
+  official: boolean;
   locator: { git: { repoUrl: string; commit: string }; folder: string };
 }): CardVerifier {
   return {
@@ -114,6 +108,15 @@ export function cardVerifier(v: {
     repoUrl: v.locator.git.repoUrl,
     commit: v.locator.git.commit,
     folder: v.locator.folder,
-    official: isOfficialVerifier(v.locator.git.repoUrl),
+    official: v.official,
   };
+}
+
+/**
+ * How a challenge card shows 𝔼's move (`shift` days, later positive): later is
+ * ▼ red, since a later expected solve date means the prices sank; earlier ▲
+ * green (the user, on #77).
+ */
+export function shiftArrow(shift: number): 'up' | 'down' | null {
+  return shift > 0 ? 'down' : shift < 0 ? 'up' : null;
 }

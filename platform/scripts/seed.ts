@@ -308,6 +308,8 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
       },
       manifest: standIn,
       createdBy: admin.id,
+      // Ours, checked and maintained by the platform (issue #77).
+      official: true,
     },
     db,
   );

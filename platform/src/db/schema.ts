@@ -233,6 +233,11 @@ export const verifiers = pgTable(
     createdAt: createdAt(),
     /** No new markets on it. Those there are go on: people bet on them. */
     blockedReason: text('blocked_reason'),
+    /**
+     * Checked and maintained by the platform (issue #77): shown with a tick. Set by an admin when
+     * registering it; nothing else about the verifier changes with it.
+     */
+    official: boolean('official').notNull().default(false),
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),

@@ -41,6 +41,8 @@ export interface MarketJson {
     name: string;
     /** Pinned: the repository at a commit with its content hash, its folder, and the image by digest. */
     locator: { git: { repoUrl: string; commit: string; sha256: string }; folder: string; image: string };
+    /** Checked and maintained by the platform. */
+    official: boolean;
   };
   dueAt: string;
   b: number;

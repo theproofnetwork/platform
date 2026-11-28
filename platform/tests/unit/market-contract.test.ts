@@ -40,6 +40,7 @@ const market: MarketJson = {
       folder: 'verifiers/lean',
       image: IMAGE,
     },
+    official: true,
   },
   dueAt: '2027-01-31T23:59:59.000Z',
   b: 144269504,

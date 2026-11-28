@@ -57,15 +57,53 @@ describe('the ranking', () => {
     const wonCost = bobOrders.filter((o) => o.marketId === won.marketId).reduce((s, o) => s + o.costMicro, 0n);
     expect(BigInt(items[0].profitMicro)).toBe(7_000_000n - wonCost);
     expect(BigInt(items[1].profitMicro)).toBeLessThan(0n);
-    // Never a balance.
+    // Never a balance or an open position.
     expect(Object.keys(items[0]).sort()).toEqual([
       'displayName',
       'handle',
+      'investedMicro',
       'isBot',
       'markets',
       'profitMicro',
+      'proofs',
       'rank',
+      'roi',
+      'trades',
       'url',
+      'volumeMicro',
+      'winRate',
     ]);
+  });
+
+  it('I77-AC2: has ROI, win rate, volume, trades and proofs, and sorts by any of them either way', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const carol = await personWithToken('carol');
+    const won = await makeMarket(alice.account.id, 'won', 'Won one');
+    const open = await makeMarket(alice.account.id, 'open', 'Still open');
+    await buy(bob.token, won.marketId, 'no', '7000000');
+    await buy(carol.token, won.marketId, 'yes', '3000000');
+    // Carol trades more, in the open market: volume and trades, not profit.
+    for (let i = 0; i < 3; i++) await buy(carol.token, open.marketId, 'yes', '1000000');
+    await comment(bob.token, won.marketId);
+    await comment(carol.token, won.marketId);
+    await resolve(won.marketId, 'no', null, db);
+
+    const byProfit = (await api('GET', '/ranking')).body;
+    expect(byProfit).toMatchObject({ sort: 'profit', order: 'desc' });
+    const bob1 = byProfit.items.find((i: { handle: string }) => i.handle === 'bob');
+    expect(bob1).toMatchObject({ markets: 1, winRate: 1, trades: 1, proofs: 0 });
+    expect(bob1.roi).toBeCloseTo(Number(bob1.profitMicro) / Number(bob1.investedMicro), 9);
+    expect(byProfit.items.find((i: { handle: string }) => i.handle === 'carol')).toMatchObject({
+      winRate: 0,
+      trades: 4,
+    });
+
+    const byTrades = (await api('GET', '/ranking?sort=trades')).body.items;
+    expect(byTrades.map((i: { handle: string }) => i.handle)).toEqual(['carol', 'bob']);
+    expect(byTrades[0].rank).toBe(1);
+    const fewest = (await api('GET', '/ranking?sort=trades&order=asc')).body.items;
+    expect(fewest.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol']);
+    expect((await api('GET', '/ranking?sort=balance')).status).toBe(400);
   });
 });

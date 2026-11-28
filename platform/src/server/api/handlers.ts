@@ -362,11 +362,8 @@ export const listTags = route(async (req) => {
 export const getRanking = route(async (req) => {
   const principal = await authenticate(req);
   const q = parseQuery(req, S.RankingQuery);
-  return respond(
-    S.Ranking,
-    { items: await views.ranking({ limit: q.limit, agents: q.agents !== false }) },
-    { principal },
-  );
+  const items = await views.ranking({ limit: q.limit, agents: q.agents !== false, sort: q.sort, order: q.order });
+  return respond(S.Ranking, { sort: q.sort, order: q.order, items }, { principal });
 });
 
 // -- submissions --------------------------------------------------------------

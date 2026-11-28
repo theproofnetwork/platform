@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   cardKind,
+  cardVerifier,
   challengeForecasts,
-  isOfficialVerifier,
   priceChange,
+  shiftArrow,
   totalVolumeMicro,
   verifierShortName,
   type CardJson,
@@ -66,6 +67,12 @@ describe('I77-AC5: the market and challenge cards', () => {
     expect(expectedShiftDays(now, dayAgo)!).toBeGreaterThan(0);
   });
 
+  it('𝔼 moving later shows ▼ red (the prices sank), earlier ▲ green', () => {
+    expect(shiftArrow(5)).toBe('down');
+    expect(shiftArrow(-3)).toBe('up');
+    expect(shiftArrow(0)).toBeNull();
+  });
+
   it('the market card shows a price change of half a point or more, and none for a market never traded', () => {
     expect(priceChange(market('a', 1, 0.7, 0.6))).toBeCloseTo(0.1, 12);
     expect(priceChange(market('a', 1, 0.7, 0.698))).toBeNull();
@@ -75,7 +82,9 @@ describe('I77-AC5: the market and challenge cards', () => {
   it('the volume is every market’s together; the verifier is named short, with the official one marked', () => {
     expect(totalVolumeMicro(card([market('a', 1, 0.5, 0.5), market('b', 2, 0.5, 0.5)]))).toBe(2_000_000n);
     expect(verifierShortName('Lean 4 + Mathlib (leanvfy)')).toBe('Lean 4');
-    expect(isOfficialVerifier('https://github.com/theproofnetwork/proofexchange.org')).toBe(true);
-    expect(isOfficialVerifier('https://github.com/someone/fork')).toBe(false);
+    const v = { slug: 'v', name: 'V', locator: { git: { repoUrl: 'https://x', commit: 'c' }, folder: 'f' } };
+    // Official is the platform's say-so (`verifiers.official`), not where the verifier comes from.
+    expect(cardVerifier({ ...v, official: true }).official).toBe(true);
+    expect(cardVerifier({ ...v, official: false }).official).toBe(false);
   });
 });
