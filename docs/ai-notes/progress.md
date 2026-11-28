@@ -100,7 +100,7 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
     - The History chart follows the mockup: axis fixed at 0, 0.5 and 1, regular date markers, line-end dots, dates as `dd.mm`.
     - The picked or hovered market is brought forward in every tab, and its rows are shaded in Trades (`I77-AC12`).
     - Everything that scrolls shades the edge with more content (`ui/ScrollArea`, the `scroll-shade-x`/`-y` utilities; `I77-AC11`).
-    - The Lean verifier's card shows its Lean version (`I77-AC10`). It is hardcoded; follow-up #79 generalises it through tags or GitHub releases. Mathlib is not shown: each challenge brings its own.
+    - The Lean verifier's card shows its Lean version (`I77-AC10`). It was hardcoded; #79 replaced that with the versions a verifier declares at registration (`versions` on `POST /verifiers`, migration 0019, tests `I79` in `tests/integration/verifier-versions.test.ts` and `tests/unit/verifier-versions.test.ts`). Mathlib is not shown: each challenge brings its own.
     - Emoji reactions count as votes; no separate voting (the user).
   - After review (same day):
     - "→ view full source (N lines)": the line count is from the module file the platform keeps (`I77-AC8`).
