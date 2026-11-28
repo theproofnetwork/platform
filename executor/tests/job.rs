@@ -15,6 +15,36 @@ use std::time::{Duration, Instant};
 type Calls = Arc<Mutex<Vec<(String, String)>>>;
 
 /// Answers every request with what `answer` says, and remembers it.
+/// A whole request, head and body, and where its body starts: `None` if it ended before its head did.
+/// All of it is read before answering, or closing with some of it unread resets the connection.
+fn read_request(stream: &mut impl Read) -> Option<(Vec<u8>, usize)> {
+    let mut data = Vec::new();
+    let mut buffer = [0; 4096];
+    let body_at = loop {
+        let n = stream.read(&mut buffer).unwrap_or(0);
+        if n == 0 {
+            return None;
+        }
+        data.extend_from_slice(&buffer[..n]);
+        if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&data[..body_at]).to_lowercase();
+    let length = head
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length: "))
+        .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+    while data.len() < body_at + length {
+        let n = stream.read(&mut buffer).unwrap();
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&buffer[..n]);
+    }
+    Some((data, body_at))
+}
+
 fn worker(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, Calls) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -24,28 +54,10 @@ fn worker(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, C
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
-            let mut data = Vec::new();
-            let mut buffer = [0; 4096];
-            let body_at = loop {
-                let n = stream.read(&mut buffer).unwrap_or(0);
-                if n == 0 {
-                    break None;
-                }
-                data.extend_from_slice(&buffer[..n]);
-                if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break Some(i + 4);
-                }
+            let Some((data, body_at)) = read_request(&mut stream) else {
+                continue;
             };
-            let Some(body_at) = body_at else { continue };
             let head = String::from_utf8_lossy(&data[..body_at]).to_lowercase();
-            let length = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length: "))
-                .map_or(0, |v| v.trim().parse::<usize>().unwrap());
-            while data.len() < body_at + length {
-                let n = stream.read(&mut buffer).unwrap();
-                data.extend_from_slice(&buffer[..n]);
-            }
             let path = head.split(' ').nth(1).unwrap().to_string();
             let (code, body) = answer(&path);
             let body = body.replace("{url}", &base);
@@ -860,11 +872,10 @@ fn passes_access_at_the_worker_and_nowhere_else() {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
-            let mut data = vec![0; 8192];
-            let n = stream.read(&mut data).unwrap();
-            seen.lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&data[..n]).to_lowercase());
+            let Some((data, _)) = read_request(&mut stream) else {
+                continue;
+            };
+            seen.lock().unwrap().push(String::from_utf8_lossy(&data).to_lowercase());
             let _ = write!(
                 stream,
                 "HTTP/1.1 {} x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
