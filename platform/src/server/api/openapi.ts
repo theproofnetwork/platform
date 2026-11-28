@@ -605,7 +605,7 @@ export function buildRegistry(): OpenAPIRegistry {
       method: 'post',
       path: '/mail/unsubscribe',
       tags: ['me'],
-      summary: 'Stop mail about markets you hold or follow',
+      summary: 'Stop mail when markets you hold or follow resolve',
       description:
         'The unsubscribe link in that mail: sets `marketMailOptIn` to false for the account the token was made for, without signing in. A mail client’s one-click unsubscribe (RFC 8058) posts here; the body is ignored. Turn it back on with PATCH /me.',
       request: { query: S.UnsubscribeQuery },

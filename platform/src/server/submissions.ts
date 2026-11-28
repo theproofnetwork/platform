@@ -13,7 +13,6 @@ import { wakeMachines } from './compute/wake';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db } from './ledger';
-import { queueSubmissionMail } from './market-mails';
 import { snapshot } from './snapshots';
 import type { Alarms } from './verification/alarms';
 import { afterVerdict } from './verification/outcome';
@@ -134,8 +133,6 @@ export async function createSubmission(
           createdAt: now,
         })
         .returning();
-      // Mailed to its problem's holders and followers once it is committed and its copy is done (issue #94).
-      await queueSubmissionMail(tx, market.problemId, row.id);
       return row;
     });
   } catch (err) {

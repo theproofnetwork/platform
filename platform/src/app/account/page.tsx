@@ -45,7 +45,7 @@ export default async function AccountPage() {
         <MailSetting
           field="marketMailOptIn"
           initial={account.marketMailOptIn}
-          label="Mail me about markets I hold or follow"
+          label="Mail me when markets I hold or follow resolve"
         />
       </section>
 

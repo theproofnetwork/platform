@@ -884,7 +884,7 @@ export const Me = z
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
     marketMailOptIn: z.boolean().meta({
       description:
-        'Whether you are emailed when a proof is submitted on, or a market resolves of, a problem you hold shares in or follow.',
+        'Whether you are emailed when a market you hold shares in, or one of a problem you follow, resolves.',
     }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
   })
@@ -910,7 +910,7 @@ export const UnsubscribeQuery = z
 
 export const Unsubscribed = z
   .object({ marketMailOptIn: z.literal(false) })
-  .meta({ id: 'Unsubscribed', description: 'The mail about markets you hold or follow is off.' });
+  .meta({ id: 'Unsubscribed', description: 'The mail when markets you hold or follow resolve is off.' });
 
 export const Positions = z
   .object({

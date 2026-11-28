@@ -70,8 +70,8 @@ const worker = {
       await startWhatWasCopied(db);
       await isolated('due markets', () => settleDue(null, db, new Date(), operators()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
-      // What this run resolved, and what a request queued and didn't send, such as a proof whose copy
-      // finished since (issue #94). Last, so markets resolved together go in one mail.
+      // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
+      // together go in one mail.
       await isolated('market mail', () => sendMarketMails(db));
     } finally {
       await pool.end();

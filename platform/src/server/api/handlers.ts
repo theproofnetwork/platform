@@ -21,7 +21,6 @@ import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
-import { sendMarketMails } from '../market-mails';
 import { accountOfUnsubscribeToken } from '../unsubscribe';
 import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
 import { createSubmission } from '../submissions';
@@ -355,8 +354,6 @@ export const postSubmission = route(async (req, params) => {
     accountId: principal.account.id,
     locator: body.locator,
   });
-  // Its holders and followers hear of it (issue #94); not awaited, as a mail failure must not fail it.
-  if (created) background('market mail', () => sendMarketMails());
   const view = await views.findSubmission(submission.id);
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
 });

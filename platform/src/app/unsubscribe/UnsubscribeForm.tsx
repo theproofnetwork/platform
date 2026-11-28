@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Button, Note } from '@/components/ui';
 
-/** The one button that turns off mail about markets you hold or follow, with the token from the link. */
+/** The one button that turns off the mail when markets you hold or follow resolve, with the token from the link. */
 export function UnsubscribeForm({ token }: { token: string | null }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -23,7 +23,7 @@ export function UnsubscribeForm({ token }: { token: string | null }) {
   if (done) {
     return (
       <p className="mt-3">
-        Done: you get no more mail about markets you hold or follow. You can turn it back on on your{' '}
+        Done: you get no more mail when markets you hold or follow resolve. You can turn it back on on your{' '}
         <Link href="/account">account page</Link>.
       </p>
     );
@@ -31,8 +31,7 @@ export function UnsubscribeForm({ token }: { token: string | null }) {
   return (
     <>
       <p className="mt-3 mb-4">
-        Stop the mail about proofs submitted on, and markets resolving of, problems you hold shares in or follow?
-        Sign-in mails and mentions are not affected.
+        Stop the mail when markets you hold or follow resolve? Sign-in mails and mentions are not affected.
       </p>
       <Button type="button" disabled={busy || !token} onClick={() => void unsubscribe()}>
         Stop these emails
