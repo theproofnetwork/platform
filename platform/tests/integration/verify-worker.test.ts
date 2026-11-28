@@ -18,7 +18,7 @@ import { MemoryAlarms } from '@/server/verification/alarms';
 import { findEvidence } from '@/server/views';
 import { handle, leaseToken, registerNode, type Deps } from '@/verify-worker/app';
 import { presign } from '@/verify-worker/presign';
-import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
+import { closePool, db, makeChallenge, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
 const sha = 'a'.repeat(64);
 const FOUR = { cpus: 4, memoryMb: 16_384, diskMb: 1000 };
@@ -70,6 +70,7 @@ beforeEach(async () => {
   await db.update((await import('@/db/schema')).challenges).set({ bundleSha256: 'c'.repeat(64) });
   const verifier = await makeVerifier();
   await db.update(verifiers).set({ manifest }).where(eq(verifiers.id, verifier.id));
+  await imagesCopied(manifest);
   const creator = await makeTrader('creator');
   proverId = (await makeTrader('prover')).id;
   const market = await createMarket({
@@ -324,7 +325,10 @@ describe('a leased job', () => {
 });
 
 describe('two groups', () => {
-  beforeEach(() => db.update(verifiers).set({ manifest: twoGroups }));
+  beforeEach(async () => {
+    await db.update(verifiers).set({ manifest: twoGroups });
+    await imagesCopied(twoGroups);
+  });
   const built = {
     step: 'build',
     end: { kind: 'exited', code: 0 },
@@ -766,6 +770,7 @@ describe('what ended', () => {
     const arrived = vi.fn();
     deps.arrived = arrived;
     await db.update(verifiers).set({ manifest: twoGroups });
+    await imagesCopied(twoGroups);
     await submit();
     const first = await leased();
     const built = {
@@ -823,6 +828,7 @@ describe('a large upload', () => {
   };
   const lease = async () => {
     await db.update(verifiers).set({ manifest: large });
+    await imagesCopied(large);
     await submit();
     return leased();
   };
