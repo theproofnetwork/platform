@@ -1,3 +1,6 @@
+import { defaultSearchMode } from '@/lib/search-ranking';
+import { Fine } from '@/components/ui';
+import { searchBudget } from '@/server/search-budget';
 import { Funnel } from 'lucide-react';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
@@ -80,7 +83,7 @@ async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, curso
     listMarkets({ ...filter, summary: true, cursor, limit }),
     countMarkets(filter),
   ]);
-  return { ...page, total, paged: cursor !== undefined };
+  return { ...page, total: page.candidateCount ?? total, paged: cursor !== undefined };
 }
 
 /**
@@ -114,6 +117,10 @@ export default async function Home({
   const tagFilter = parsed?.node?.kind === 'tag' && parsed.node.op === '=' ? parsed.node.value : undefined;
   const account = (await viewerFromHeaders(await headers()))?.account;
   const me = account?.id;
+  const semanticAllowed =
+    q && ['embedding', 'hybrid'].includes(defaultSearchMode())
+      ? await searchBudget(new Request('https://search.local', { headers: await headers() }), me)
+      : false;
   const pins = me !== undefined && !q;
 
   const [held, followed, all, tags] = await Promise.all([
@@ -126,6 +133,7 @@ export default async function Home({
       {
         status: statusFilter,
         q,
+        semanticAllowed,
         exceptHeldBy: pins ? me : undefined,
         exceptFollowedBy: pins ? me : undefined,
         grouped: true,
@@ -199,6 +207,11 @@ export default async function Home({
           Search
         </Button>
         <SearchHelp />
+        {q && (
+          <Fine>
+            {all.semantic ? 'Top matches' : all.candidateCount !== undefined ? 'Top keyword matches' : 'Keyword search'}
+          </Fine>
+        )}
         {/* On a phone the sort and status fold into this one menu, with the search syntax. */}
         <Filters
           sorts={[undefined, ...sorts].map((s) => ({
@@ -216,6 +229,7 @@ export default async function Home({
       <div className="mt-2 mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
         {q && (
           <span>
+            {all.candidateCount !== undefined && 'Top '}
             {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
             {statusFilter !== 'all' && `, ${statusFilter}`}.{' '}
             <Button asChild variant="link">

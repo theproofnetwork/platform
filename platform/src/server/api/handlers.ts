@@ -1,3 +1,5 @@
+import { defaultSearchMode } from '@/lib/search-ranking';
+import { searchBudget } from '../search-budget';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
@@ -140,7 +142,10 @@ export const listMarkets = route(async (req) => {
       'WWW-Authenticate': 'Bearer',
     });
   }
+  const mode = rest.search ?? defaultSearchMode();
+  const semanticAllowed = q && (mode === 'embedding' || mode === 'hybrid') ? await searchBudget(req, me) : false;
   const page = await views.listMarkets({
+    semanticAllowed,
     ...rest,
     q: normalizeSearch(q) ?? undefined,
     followedBy: following === true ? me : undefined,

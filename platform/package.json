@@ -27,7 +27,8 @@
     "build:workers": "vite build",
     "preview:workers": "vite preview",
     "deploy:workers": "vinext-cloudflare deploy",
-    "contract:build": "tsx scripts/build-contract.ts"
+    "contract:build": "tsx scripts/build-contract.ts",
+    "search:index": "tsx scripts/index-search.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",
