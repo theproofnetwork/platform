@@ -5,12 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { refusal } from '@/components/orders';
 import { Badge, Button, ConfirmDialog, Field, Fine, Input, KeyValue, Note, Panel } from '@/components/ui';
 import { CURRENCY, money } from '@/lib/format';
-import {
-  recipientQuery,
-  TRANSFER_MIN_MICRO,
-  TRANSFERS_PER_RECIPIENT_PER_DAY,
-  transferAmount,
-} from '@/lib/transfer-limits';
+import { recipientQuery, TRANSFER_MIN_MICRO, transferAmount } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 
 type Result = { ok: boolean; text: string };
@@ -24,11 +19,10 @@ export interface Recipient {
 
 /** What the transfer endpoint's refusals mean, to a person. */
 const MESSAGES: Record<string, string> = {
-  insufficient_balance: 'You don’t have that much.',
-  not_found: 'This trader can’t receive money.',
+  exceeds_sendable: 'That is more than you can send: only money you earned, not your grants.',
+  not_found: 'There is no trader with that handle.',
   invalid_recipient: 'You can’t send money to yourself.',
   amount_too_small: `A transfer is at least ${money(TRANSFER_MIN_MICRO)}.`,
-  too_many_transfers: `You can send one trader at most ${TRANSFERS_PER_RECIPIENT_PER_DAY} transfers a day. Try again tomorrow.`,
 };
 
 /** Results shown under the recipient field. */
@@ -49,14 +43,15 @@ const DEBOUNCE_MS = 200;
 export function SendMoney({
   to,
   self,
-  balanceMicro,
+  sendableMicro,
   className,
 }: {
   /** The recipient's handle, fixed; without it the form asks whom to send to. */
   to?: string;
   /** The viewer's own handle, left out of the search. */
   self?: string;
-  balanceMicro: string;
+  /** What the viewer may send: their balance less their grants (`sendableMicro` on `GET /api/v1/me`). */
+  sendableMicro: string;
   className?: string;
 }) {
   const router = useRouter();
@@ -68,8 +63,8 @@ export function SendMoney({
   const key = useRef<{ transfer: string; key: string } | null>(null);
 
   const handle = to ?? picked?.handle ?? null;
-  const balance = BigInt(balanceMicro);
-  const { micro, problem } = transferAmount(amount, balance);
+  const sendable = BigInt(sendableMicro);
+  const { micro, problem } = transferAmount(amount, sendable);
   const ready = handle !== null && micro !== null && problem === null && !busy;
 
   async function send() {
@@ -108,8 +103,8 @@ export function SendMoney({
 
   return (
     <Panel title={to ? `Send ${CURRENCY} to @${to}` : `Send ${CURRENCY}`} className={className}>
-      <KeyValue label="You have">
-        <span className="font-mono">{money(balance)}</span>
+      <KeyValue label="You can send up to">
+        <span className="font-mono">{money(sendable)}</span>
       </KeyValue>
       {!to && (
         <RecipientPicker
@@ -143,7 +138,10 @@ export function SendMoney({
           {busy ? '…' : micro !== null && problem === null ? `Send ${money(micro)}` : 'Send'}
         </Button>
       </ConfirmDialog>
-      <Fine as="div">Only the two of you see it, under Transfers on your portfolios.</Fine>
+      <Fine as="div">
+        Only money you earned can be sent, not the grants you were given. Only the two of you see it, under Transfers on
+        your portfolios.
+      </Fine>
       {result && <Note ok={result.ok}>{result.text}</Note>}
     </Panel>
   );
@@ -238,7 +236,7 @@ function RecipientPicker({
         ))}
       </ul>
       {q !== null && found?.q === q && shown.length === 0 && (
-        <Fine as="div">No trader found. Only traders who have done something in public can receive money.</Fine>
+        <Fine as="div">No trader found with that handle or name.</Fine>
       )}
       {q !== null && failed && <Note ok={false}>The search failed. Try again.</Note>}
     </>

@@ -57,7 +57,7 @@ export const API_ERROR_CODES = [
   // transfers (issue #70)
   'invalid_recipient',
   'amount_too_small',
-  'too_many_transfers',
+  'exceeds_sendable',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

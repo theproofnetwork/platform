@@ -51,8 +51,8 @@ import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
-import { sendTransfer } from '@/server/transfers';
-import { findProfile } from '@/server/views';
+import { sendableMicro, sendTransfer } from '@/server/transfers';
+import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { settleDue } from '@/server/verification/outcome';
 import { decide, standIn, type MadeUp } from './stand-in';
@@ -569,28 +569,47 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
 }
 
 /**
- * Money sent between traders (issue #70), through `sendTransfer` as the API
- * sends it: a loan and part of it paid back, a pool, an agent's, and two from
- * the dev account, so its portfolio lists transfers. Only to traders with a
- * profile, as the API allows. No random draws, so the steps after it are unchanged.
+ * Winnings to send (issue #70): only earned money can be sent, and every seeded
+ * trader still has most of their money in open positions. So the two test
+ * accounts each buy YES in a market that one of `seedSubmissions`' passing
+ * proofs then resolves YES: `dev` in `sqrt-two-irrational`, `admin` in
+ * `sum-of-odds`, at the opening price, before anyone else trades; no random draws.
  */
-async function seedTransfers(dev: Account, people: Account[], bots: Account[]) {
-  const withProfile: Account[] = [];
-  for (const p of people) if (await findProfile(p.handle, db)) withProfile.push(p);
-  if (withProfile.length < 3) return 0;
-  const [a, b, c] = withProfile;
-  const sends: [Account, Account, number, string | null][] = [
-    [a, b, 120, 'Loan until the Collatz markets resolve'],
-    [b, a, 40, 'First part back, thanks!'],
-    [c, a, 75, 'For our pool on the Goldbach markets'],
-    [bots[0] ?? c, b, 25, null],
-    [dev, a, 50, 'Pooling with you on the open problems'],
-    [dev, c, 10, null],
-  ];
-  for (const [from, to, units, note] of sends) {
-    await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro: unitsToMicro(units), note }, db);
+async function seedWinnings(open: SeededMarket[], dev: Account, admin: Account) {
+  for (const [who, slug] of [
+    [dev, 'sqrt-two-irrational'],
+    [admin, 'sum-of-odds'],
+  ] as const) {
+    const market = open.find((m) => m.challengeSlug === slug);
+    if (market) await trade(who.id, market.id, market.yesId, unitsToMicro(150), unitsToMicro(1000), null, db, 'web');
   }
-  return sends.length;
+}
+
+/**
+ * Money sent between traders (issue #70), through `sendTransfer` as the API
+ * sends it, after the markets have settled: out of `seedWinnings`, the admin
+ * pays the dev account back and lends a trader some, and the dev account pools
+ * with two traders, so its portfolio lists transfers both ways. Never more
+ * than the sender earned. No random draws.
+ */
+async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
+  const [emmy, sophie, kurt] = people;
+  const sends: [Account, Account, number, string | null][] = [
+    [admin, dev, 15, 'Paying you back for the Collatz pool'],
+    [admin, emmy, 20, 'Loan until the Goldbach markets resolve'],
+    [dev, sophie, 25, 'Pooling with you on the open problems'],
+    [dev, kurt, 10, null],
+  ];
+  let sent = 0;
+  for (const [from, to, units, note] of sends) {
+    const [now] = await db.select().from(accounts).where(eq(accounts.id, from.id));
+    const sendable = await sendableMicro(now, db);
+    const amountMicro = unitsToMicro(units) < sendable ? unitsToMicro(units) : (sendable / 10_000n) * 10_000n;
+    if (amountMicro < TRANSFER_MIN_MICRO) continue;
+    await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro, note }, db);
+    sent += 1;
+  }
+  return sent;
 }
 
 /**
@@ -841,6 +860,7 @@ async function main() {
   const open = all.filter((m) => !m.due);
   const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);
   const expired = all.filter((m) => m.expired);
+  await seedWinnings(open, dev.dev, dev.admin);
   const trades = await seedTrades(open, traders);
   const submissions = await seedSubmissions(open, people, bots);
   const followCount = await seedFollows(open, dev.dev, traders);
@@ -849,12 +869,12 @@ async function main() {
   const tagged = await seedTags(all);
   // Last of the random steps, so the ones before draw the same numbers as before it was added.
   const long = await seedLongDiscussion(open, traders);
-  const transferCount = await seedTransfers(dev.dev, people, bots);
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
   await expireMarkets(expired);
+  const transferCount = await seedTransfers(dev.dev, dev.admin, people);
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
   await recordParticipants(db);

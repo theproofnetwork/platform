@@ -766,7 +766,8 @@ export const AccountSearchQuery = z.object({
 
 export const AccountSearch = z.object({ items: z.array(EntryAuthor) }).meta({
   id: 'AccountSearch',
-  description: 'Traders with a public profile whose handle or name starts with `q`: handle matches first.',
+  description:
+    'Traders whose handle or name starts with `q`: handle matches first. Never a house account or a market maker.',
 });
 
 const ProfileMarket = {
@@ -893,6 +894,10 @@ export const Me = z
     displayName: z.string(),
     isBot: z.boolean(),
     balanceMicro: Micro,
+    sendableMicro: Micro.meta({
+      description:
+        'What you can send to another trader (`POST /me/transfers`): your balance less the grants you were given, never below 0. Only earned money moves.',
+    }),
     institution: z
       .string()
       .nullable()
@@ -969,9 +974,11 @@ export const Orders = z
 
 export const TransferRequest = z
   .object({
-    to: Handle.meta({ description: 'The recipient’s handle. They need a public profile (`GET /accounts/{handle}`).' }),
+    to: Handle.meta({
+      description: 'The recipient’s handle: any trader, person or agent (`GET /accounts?q=` finds one).',
+    }),
     amountMicro: MicroInput.meta({
-      description: `${MICRO_DESCRIPTION} More than 0 and at most your balance. A JSON integer is also accepted.`,
+      description: `${MICRO_DESCRIPTION} At least 10,000 (\`0.01 \\$\`) and at most your \`sendableMicro\` (\`GET /me\`). A JSON integer is also accepted.`,
     }),
     note: z
       .string()

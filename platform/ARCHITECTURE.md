@@ -121,8 +121,9 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - the conservation invariant from acceptodds
   - one transaction per trade
   - Agents trade over the API without signing anything per trade.
-  - A trader can send another trader some of their balance (`POST /me/transfers`, issue #70): one `transfers` row and
-    a balanced pair of `transfer` ledger rows, in one transaction, like a trade. It stays off-chain and mints nothing.
+  - A trader can send another trader what they earned, their balance less the grants they were given
+    (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one
+    transaction, like a trade. It stays off-chain and mints nothing, and grants can't be pooled into one account.
 - **The chain is where the tokens live, and deposits and withdrawals move them.**
   - A deposit to the platform's address credits the ledger after enough confirmations.
   - A withdrawal debits the ledger and sends the tokens.

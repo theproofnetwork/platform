@@ -1,12 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { ledgerEntries, transfers } from '@/db/schema';
+import { accounts, ledgerEntries, transfers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
-import { reconcileBalances } from '@/server/ledger';
+import { credit, reconcileBalances } from '@/server/ledger';
 import { mintToken } from '@/server/tokens';
 import { sendTransfer } from '@/server/transfers';
 import { resolve, trade } from '@/server/engine';
-import { TRANSFER_MIN_MICRO, TRANSFERS_PER_RECIPIENT_PER_DAY } from '@/lib/transfer-limits';
+import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { api, personWithToken } from './api-client';
 import {
   balanceOf,
@@ -21,7 +21,9 @@ import {
 
 /**
  * Issue #70: traders send each other play money through the ledger, as a
- * balanced pair of rows, so the total supply never moves.
+ * balanced pair of rows, so the total supply never moves. Decided on #97: any
+ * trader can receive, only earned money can be sent (the balance less the
+ * grants), and a transfer is at least 0.01.
  */
 
 beforeEach(async () => {
@@ -34,27 +36,38 @@ afterAll(async () => {
 
 const $ = (units: number) => BigInt(units) * 1_000_000n;
 
-let slugs = 0;
-/** A public profile for the account: it opened a market (so its balance drops by the collateral). */
-async function giveProfile(accountId: string) {
-  slugs += 1;
-  return makeMarket(accountId, `profile-${slugs}`);
+let banks = 0;
+/**
+ * Money the account earned, standing in for market winnings: a balanced pair of
+ * `settlement` rows from a house account made for it (whose grant is what it
+ * pays out), so it is not a grant and the supply stays what was granted.
+ */
+async function earn(accountId: string, micro: bigint) {
+  banks += 1;
+  const bank = await createAccount({ handle: `bank-${banks}`, displayName: 'Bank', grantMicro: micro }, db);
+  await db.update(accounts).set({ isHouse: true }).where(eq(accounts.id, bank.id));
+  await db.transaction(async (tx) => {
+    await credit(tx, bank.id, -micro, 'settlement');
+    await credit(tx, accountId, micro, 'settlement');
+  });
 }
 
-/** Alice, who sends, and Bob, who has a profile and so can receive. */
+/** Alice, who earned 100 and so can send up to that, and Bob, who has only his grant. */
 async function pair() {
   const alice = await personWithToken('alice');
   const bob = await personWithToken('bob');
-  const market = await giveProfile(bob.account.id);
-  return { alice, bob, bobStart: STARTING_MICRO - market.collateralMicro };
+  await earn(alice.account.id, $(100));
+  return { alice, bob, aliceStart: STARTING_MICRO + $(100), bobStart: STARTING_MICRO };
 }
 
 const send = (token: string, body: Record<string, unknown>, headers?: Record<string, string>) =>
   api('POST', '/me/transfers', { token, body, headers });
 
+const sendableOf = async (token: string) => BigInt((await api('GET', '/me', { token })).body.sendableMicro);
+
 describe('POST /me/transfers (issue #70)', () => {
   it('I70: moves the amount from the sender to the recipient as two transfer rows, and conserves the supply', async () => {
-    const { alice, bob, bobStart } = await pair();
+    const { alice, bob, aliceStart, bobStart } = await pair();
     const supply = await totalBalance();
 
     const sent = await send(alice.token, { to: 'bob', amountMicro: $(25).toString(), note: 'for the P101 pool' });
@@ -64,12 +77,12 @@ describe('POST /me/transfers (issue #70)', () => {
       counterparty: { handle: 'bob', displayName: 'bob', isBot: false },
       amountMicro: $(25).toString(),
       note: 'for the P101 pool',
-      balanceAfterMicro: (STARTING_MICRO - $(25)).toString(),
+      balanceAfterMicro: (aliceStart - $(25)).toString(),
       replayed: false,
     });
     expect(sent.headers.get('x-ratelimit-limit')).toBeTruthy();
 
-    expect(await balanceOf(alice.account.id)).toBe(STARTING_MICRO - $(25));
+    expect(await balanceOf(alice.account.id)).toBe(aliceStart - $(25));
     expect(await balanceOf(bob.account.id)).toBe(bobStart + $(25));
     expect(await totalBalance()).toBe(supply);
     expect(await reconcileBalances(db)).toEqual([]);
@@ -86,7 +99,7 @@ describe('POST /me/transfers (issue #70)', () => {
   it('I70: lists a transfer as sent for the sender and received for the recipient, to them only', async () => {
     const { alice, bob } = await pair();
     const carol = await personWithToken('carol');
-    await giveProfile(carol.account.id);
+    await earn(bob.account.id, $(10));
     await send(alice.token, { to: 'bob', amountMicro: '1000000' });
     await send(bob.token, { to: 'carol', amountMicro: '2000000', note: 'loan' });
 
@@ -138,33 +151,45 @@ describe('POST /me/transfers (issue #70)', () => {
     expect(await db.select().from(transfers)).toHaveLength(2);
   });
 
-  it('I70: refuses an unknown trader, one without a profile, a market maker and oneself, alike', async () => {
+  it('I70: lets anyone with an account receive, profile or not, and refuses an unknown handle, a market maker and oneself', async () => {
     const { alice } = await pair();
-    await personWithToken('dora'); // signed up, but nothing public: no profile
-    const market = await giveProfile(alice.account.id);
+    const dora = await personWithToken('dora'); // signed up, nothing public: no profile
+    const maker = await makeMarket((await makeTrader('carol')).id, 'm');
 
-    for (const to of ['nobody', 'dora', `market:${market.slug}`]) {
+    const toDora = await send(alice.token, { to: 'dora', amountMicro: '1000000' });
+    expect(toDora.status).toBe(201);
+    expect(await balanceOf(dora.account.id)).toBe(STARTING_MICRO + 1_000_000n);
+
+    // An unknown handle and a house account answer alike, and say nothing about who signed up.
+    for (const to of ['nobody', `market:${maker.slug}`]) {
       const r = await send(alice.token, { to, amountMicro: '1000000' });
-      expect([to, r.status, r.body.error.code]).toEqual([to, 404, 'not_found']);
-      expect(r.body.error.message).toBe(`no trader @${to}`);
+      expect([to, r.status, r.body.error]).toEqual([to, 404, { code: 'not_found', message: `no trader @${to}` }]);
     }
     const self = await send(alice.token, { to: 'alice', amountMicro: '1000000' });
     expect([self.status, self.body.error.code]).toEqual([400, 'invalid_recipient']);
-    expect(await db.select().from(transfers)).toEqual([]);
+    expect(await db.select().from(transfers)).toHaveLength(1);
   });
 
-  it('I70: refuses an amount of 0 or less, past the balance, or not a whole number of micro-units', async () => {
-    const { alice, bob, bobStart } = await pair();
+  it('I70: refuses an amount of 0 or less, not a whole number of micro-units, or more than can be sent', async () => {
+    const { alice, bob, aliceStart, bobStart } = await pair();
     for (const amountMicro of ['0', '-1000000', '1.5', 'ten', '9223372036854775808']) {
       const r = await send(alice.token, { to: 'bob', amountMicro });
       expect([amountMicro, r.status, r.body.error.code]).toEqual([amountMicro, 400, 'validation_error']);
     }
-    const broke = await send(alice.token, { to: 'bob', amountMicro: (STARTING_MICRO + 1n).toString() });
-    expect([broke.status, broke.body.error.code]).toEqual([409, 'insufficient_balance']);
-    // All of it is fine.
-    expect((await send(alice.token, { to: 'bob', amountMicro: STARTING_MICRO.toString() })).status).toBe(201);
-    expect(await balanceOf(alice.account.id)).toBe(0n);
-    expect(await balanceOf(bob.account.id)).toBe(bobStart + STARTING_MICRO);
+    const over = await send(alice.token, { to: 'bob', amountMicro: ($(100) + 1n).toString() });
+    expect([over.status, over.body.error.code]).toEqual([409, 'exceeds_sendable']);
+    expect(over.body.error.message).toMatch(/you can send up to 100\.00/);
+    expect(over.body.error.details).toMatchObject({ sendableMicro: $(100).toString() });
+    // All of what she earned is fine, and then nothing more: her grant stays.
+    expect((await send(alice.token, { to: 'bob', amountMicro: $(100).toString() })).status).toBe(201);
+    expect(await balanceOf(alice.account.id)).toBe(aliceStart - $(100));
+    expect(await balanceOf(bob.account.id)).toBe(bobStart + $(100));
+    const none = await send(alice.token, { to: 'bob', amountMicro: TRANSFER_MIN_MICRO.toString() });
+    expect([none.status, none.body.error.code, none.body.error.details.sendableMicro]).toEqual([
+      409,
+      'exceeds_sendable',
+      '0',
+    ]);
   });
 
   it('I70: keeps a note to one plain line of at most 200 characters, and refuses unknown fields', async () => {
@@ -199,10 +224,10 @@ describe('POST /me/transfers (issue #70)', () => {
   it('I70: lets agents’ accounts send and receive, as they trade, like anyone', async () => {
     const { alice } = await pair();
     const bot = await createAccount({ handle: 'robo', displayName: 'Robo', isBot: true }, db);
-    await giveProfile(bot.id);
     const { token } = await mintToken({ account: bot, name: 'robo', scopes: ['read', 'trade'] });
     const toBot = await send(alice.token, { to: 'robo', amountMicro: '1000000' });
     expect(toBot.body.counterparty).toMatchObject({ handle: 'robo', isBot: true });
+    // What it received is what it can pass on.
     expect((await send(token, { to: 'bob', amountMicro: '1000000' })).status).toBe(201);
   });
 
@@ -215,35 +240,6 @@ describe('POST /me/transfers (issue #70)', () => {
     }
     expect((await send(alice.token, { to: 'bob', amountMicro: TRANSFER_MIN_MICRO.toString() })).status).toBe(201);
     expect(await balanceOf(bob.account.id)).toBe(bobStart + TRANSFER_MIN_MICRO);
-  });
-
-  it('I70: allows one sender at most 20 transfers to one recipient in 24 hours (review of #97)', async () => {
-    const { alice } = await pair();
-    const carol = await personWithToken('carol');
-    await giveProfile(carol.account.id);
-    const body = { to: 'bob', amountMicro: '10000' };
-    // Sent at once: counted under the sender's lock, so exactly the limit gets through.
-    const burst = await Promise.all(
-      Array.from({ length: TRANSFERS_PER_RECIPIENT_PER_DAY + 5 }, () =>
-        sendTransfer({ fromAccountId: alice.account.id, to: 'bob', amountMicro: 10_000n }, db).then(
-          () => 'sent',
-          (e) => e.code,
-        ),
-      ),
-    );
-    expect(burst.filter((r) => r === 'sent')).toHaveLength(TRANSFERS_PER_RECIPIENT_PER_DAY);
-    expect(new Set(burst.filter((r) => r !== 'sent'))).toEqual(new Set(['too_many_transfers']));
-
-    const over = await send(alice.token, body);
-    expect([over.status, over.body.error.code]).toEqual([429, 'too_many_transfers']);
-    expect(over.body.error.details.retryAfterSeconds).toBeGreaterThan(86_000);
-    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(86_000);
-    // Another recipient, and another sender, have their own count.
-    expect((await send(alice.token, { ...body, to: 'carol' })).status).toBe(201);
-    expect((await send(carol.token, body)).status).toBe(201);
-    // A day later the oldest have left the window.
-    await db.execute(sql`update transfers set created_at = created_at - interval '25 hours'`);
-    expect((await send(alice.token, body)).status).toBe(201);
   });
 
   it('I70: is rate-limited like every other write', async () => {
@@ -270,22 +266,64 @@ describe('POST /me/transfers (issue #70)', () => {
   });
 });
 
+describe('only earned money can be sent (decided on #97)', () => {
+  it('I70: a fresh account, with only its grant, can send nothing', async () => {
+    const fresh = await personWithToken('fresh');
+    await personWithToken('bob');
+    expect(await sendableOf(fresh.token)).toBe(0n);
+    const r = await send(fresh.token, { to: 'bob', amountMicro: TRANSFER_MIN_MICRO.toString() });
+    expect([r.status, r.body.error.code]).toEqual([409, 'exceeds_sendable']);
+    expect(r.body.error.message).toMatch(/you can send up to 0\.00/);
+    expect(await balanceOf(fresh.account.id)).toBe(STARTING_MICRO);
+  });
+
+  it('I70: after a profit from a market, can send up to the profit and no more', async () => {
+    const winner = await personWithToken('winner');
+    await personWithToken('bob');
+    const market = await makeMarket((await makeTrader('creator')).id, 'won');
+    const fill = await trade(winner.account.id, market.marketId, market.yes, $(50), 10n ** 12n, null, db);
+    // While the shares are held, her cash is below her grant: nothing earned yet.
+    expect(await sendableOf(winner.token)).toBe(0n);
+    await resolve(market.marketId, 'yes', null, db);
+
+    const profit = $(50) - fill.costMicro;
+    expect(profit).toBeGreaterThan(TRANSFER_MIN_MICRO);
+    expect(await sendableOf(winner.token)).toBe(profit);
+    const over = await send(winner.token, { to: 'bob', amountMicro: (profit + 1n).toString() });
+    expect([over.status, over.body.error.details.sendableMicro]).toEqual([409, profit.toString()]);
+    expect((await send(winner.token, { to: 'bob', amountMicro: profit.toString() })).status).toBe(201);
+    expect(await sendableOf(winner.token)).toBe(0n);
+    expect(await balanceOf(winner.account.id)).toBe(STARTING_MICRO);
+  });
+
+  it('I70: money received in a transfer counts as earned for the recipient', async () => {
+    const { alice, bob } = await pair();
+    const carol = await personWithToken('carol');
+    expect(await sendableOf(bob.token)).toBe(0n);
+    await send(alice.token, { to: 'bob', amountMicro: $(5).toString() });
+    expect(await sendableOf(bob.token)).toBe($(5));
+    expect((await send(bob.token, { to: 'carol', amountMicro: $(5).toString() })).status).toBe(201);
+    const more = await send(bob.token, { to: 'carol', amountMicro: TRANSFER_MIN_MICRO.toString() });
+    expect([more.status, more.body.error.code]).toEqual([409, 'exceeds_sendable']);
+    expect(await sendableOf(carol.token)).toBe($(5));
+  });
+});
+
 describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
   const find = (token: string | undefined, query: string) => api('GET', `/accounts?${query}`, { token });
   const handles = (r: { body: { items: { handle: string }[] } }) => r.body.items.map((i) => i.handle);
 
-  it('I70: finds traders with a profile by the start of their handle or of a word of their name', async () => {
-    const { alice } = await pair(); // bob has a profile
-    const ada = await createAccount({ handle: 'ada-l', displayName: 'Ada Lovelace' }, db);
-    await giveProfile(ada.id);
-    const boris = await createAccount({ handle: 'boris', displayName: 'Boris Bot', isBot: true }, db);
-    await giveProfile(boris.id);
+  it('I70: finds traders by the start of their handle or of a word of their name, with nothing private', async () => {
+    const { alice } = await pair();
+    await createAccount({ handle: 'ada-l', displayName: 'Ada Lovelace' }, db);
+    await createAccount({ handle: 'boris', displayName: 'Boris Bot', isBot: true }, db);
 
     const byHandle = await find(alice.token, 'q=bo');
     expect(byHandle.status).toBe(200);
     expect(handles(byHandle)).toEqual(['bob', 'boris']);
     expect(byHandle.body.items[1]).toMatchObject({ displayName: 'Boris Bot', isBot: true });
-    expect(byHandle.body.items[0].url).toMatch(/\/u\/bob$/);
+    // A handle, a name, agent or not, and the profile link: never an email or an institution.
+    expect(Object.keys(byHandle.body.items[0]).sort()).toEqual(['displayName', 'handle', 'isBot', 'url']);
     expect(handles(await find(alice.token, 'q=BOB'))).toEqual(['bob']);
     // A word of the name, not the middle of one.
     expect(handles(await find(alice.token, 'q=love'))).toEqual(['ada-l']);
@@ -293,21 +331,21 @@ describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
     expect(byHandle.headers.get('x-ratelimit-limit')).toBeTruthy();
   });
 
-  it('I70: never shows an account without a profile, a house account or a market maker', async () => {
+  it('I70: shows any trader, profile or not, but never a house account or a market maker', async () => {
     const { alice } = await pair();
     await personWithToken('bobby'); // signed up, nothing public
-    const market = await giveProfile(alice.account.id);
-    expect(handles(await find(alice.token, 'q=bob'))).toEqual(['bob']);
+    const market = await makeMarket((await makeTrader('carol')).id, 'm');
+    expect(handles(await find(alice.token, 'q=bob'))).toEqual(['bob', 'bobby']);
     expect(handles(await find(alice.token, 'q=market'))).toEqual([]);
     expect(handles(await find(alice.token, `q=${encodeURIComponent(`market:${market.slug}`)}`))).toEqual([]);
     expect(handles(await find(alice.token, 'q=maker'))).toEqual([]);
+    expect(handles(await find(alice.token, 'q=bank'))).toEqual([]); // the house account `earn` paid alice from
   });
 
   it('I70: is bounded: a short query, at most 10 results, wildcards taken literally, signed in only', async () => {
     const { alice } = await pair();
     for (let i = 0; i < 12; i += 1) {
-      const a = await createAccount({ handle: `twin-${String(i).padStart(2, '0')}`, displayName: `Twin ${i}` }, db);
-      await giveProfile(a.id);
+      await createAccount({ handle: `twin-${String(i).padStart(2, '0')}`, displayName: `Twin ${i}` }, db);
     }
     expect(handles(await find(alice.token, 'q=twin'))).toHaveLength(8);
     expect(handles(await find(alice.token, 'q=twin&limit=10'))).toHaveLength(10);
@@ -323,13 +361,13 @@ describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
 });
 
 describe('sendTransfer under concurrency (issue #70)', () => {
-  it('I70: never spends more than the balance, and conserves the supply, with sends racing both ways', async () => {
+  it('I70: never spends more than can be sent, and conserves the supply, with sends racing both ways', async () => {
     const { alice, bob } = await pair();
-    await giveProfile(alice.account.id);
+    await earn(bob.account.id, $(10));
     const aliceStart = await balanceOf(alice.account.id);
     const bobStart = await balanceOf(bob.account.id);
     const supply = await totalBalance();
-    const amount = (aliceStart * 3n) / 10n; // 30%: at most three of five fit
+    const amount = $(30); // alice can send 100, plus what bob sends her meanwhile: three of five fit
 
     const results = await Promise.allSettled([
       ...Array.from({ length: 5 }, () =>
@@ -341,14 +379,15 @@ describe('sendTransfer under concurrency (issue #70)', () => {
     ]);
     const aliceSent = results.slice(0, 5).filter((r) => r.status === 'fulfilled').length;
     const failures = results.filter((r) => r.status === 'rejected');
-    for (const f of failures)
-      expect((f as PromiseRejectedResult).reason).toMatchObject({ code: 'insufficient_balance' });
+    for (const f of failures) {
+      expect((f as PromiseRejectedResult).reason).toMatchObject({ code: 'exceeds_sendable' });
+    }
     expect(results.slice(5).every((r) => r.status === 'fulfilled')).toBe(true);
     expect(aliceSent).toBe(3);
 
     const aliceNow = await balanceOf(alice.account.id);
     expect(aliceNow).toBe(aliceStart - BigInt(aliceSent) * amount + 5_000_000n);
-    expect(aliceNow).toBeGreaterThanOrEqual(0n);
+    expect(aliceNow).toBeGreaterThanOrEqual(STARTING_MICRO);
     expect(await balanceOf(bob.account.id)).toBe(bobStart + BigInt(aliceSent) * amount - 5_000_000n);
     expect(await totalBalance()).toBe(supply);
     expect(await reconcileBalances(db)).toEqual([]);
@@ -358,11 +397,10 @@ describe('sendTransfer under concurrency (issue #70)', () => {
 describe('transfers during settlement (review of #97)', () => {
   it('I70: markets settle while their traders send each other money, and no settlement fails', async () => {
     const traders = await Promise.all(['t0', 't1', 't2', 't3', 't4', 't5'].map((h) => makeTrader(h)));
+    for (const t of traders) await earn(t.id, $(1000));
     for (let round = 0; round < 4; round += 1) {
-      // Each round sends the same pairs often: move earlier rounds' transfers out of the 24-hour limit.
-      await db.execute(sql`update transfers set created_at = created_at - interval '2 days'`);
-      // Every trader opens a market (and so has a profile) and buys YES in everyone else's: a settlement pays
-      // the winners and then the creator, who holds nothing in it, so its locks are not in id order by themselves.
+      // Every trader opens a market and buys YES in everyone else's: a settlement pays the winners and
+      // then the creator, who holds nothing in it, so its locks are not in id order by themselves.
       const opened = [];
       for (const t of traders) opened.push({ creator: t, ...(await makeMarket(t.id, `settle-${round}-${t.handle}`)) });
       for (const m of opened) {

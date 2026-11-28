@@ -2,32 +2,39 @@ import { money } from './format';
 import { parseAmount } from './money';
 
 /**
- * How small and how often a transfer may be (review of #97): without them one
- * sender could flood a recipient's portfolio with transfers of 1 micro-unit,
- * each with a note. Pure and client-safe, so the form and the API agree.
+ * What a transfer may be (issue #70, decided on #97). Pure and client-safe, so
+ * the form and the API agree.
  */
 
-/** The smallest transfer: `0.01 \$`. */
+/** The smallest transfer, `0.01 \$`: against flooding a recipient with dust. */
 export const TRANSFER_MIN_MICRO = 10_000n;
-
-/** At most this many transfers from one sender to one recipient in any 24 hours. */
-export const TRANSFERS_PER_RECIPIENT_PER_DAY = 20;
 
 /** The longest search for a recipient, as `GET /accounts?q=` takes it. */
 export const RECIPIENT_QUERY_MAX = 30;
+
+/**
+ * What an account may send: its balance less the grants it was given, never
+ * below 0. Only earned money moves, so free grants can't be pooled into one
+ * account; money received in a transfer was the sender's earnings, and is the
+ * recipient's too.
+ */
+export function sendableOf(balanceMicro: bigint, grantedMicro: bigint): bigint {
+  const earned = balanceMicro - grantedMicro;
+  return earned > 0n ? earned : 0n;
+}
 
 /**
  * What the send form reads from its amount field: the micro-units, and what
  * is wrong with them in words (`null` when they can be sent). Nothing typed
  * is neither.
  */
-export function transferAmount(input: string, balanceMicro: bigint): { micro: bigint | null; problem: string | null } {
+export function transferAmount(input: string, sendableMicro: bigint): { micro: bigint | null; problem: string | null } {
   if (input.trim() === '') return { micro: null, problem: null };
   const parsed = parseAmount(input);
   if ('problem' in parsed) return { micro: null, problem: parsed.problem };
   const micro = parsed.micro;
   if (micro < TRANSFER_MIN_MICRO) return { micro, problem: `At least ${money(TRANSFER_MIN_MICRO)}.` };
-  if (micro > balanceMicro) return { micro, problem: `You have ${money(balanceMicro)}.` };
+  if (micro > sendableMicro) return { micro, problem: `You can send up to ${money(sendableMicro)}.` };
   return { micro, problem: null };
 }
 
