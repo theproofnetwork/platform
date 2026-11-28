@@ -6,10 +6,20 @@
 #                         "Account Settings Read" (tokens can't be limited to single Workers),
 #                         and "Workers Routes Edit" and "DNS Edit" on qedmarket.com (custom domains)
 # Migrations are not run here: platform/scripts/dev-db.sh npm run db:migrate.
+#
+# After an edit of the web Worker in the Cloudflare dashboard, its deploy step aborts and lists what
+# it would remove or change. `environment: "production"` on the VERIFY binding is always listed:
+# Cloudflare adds it, and cloudflare.config.ts has no option for it. Put whatever else should stay
+# into cloudflare.config.ts, then run with "overwrite_dashboard" ticked.
 name: Deploy dev
 
 on:
   workflow_dispatch:
+    inputs:
+      overwrite_dashboard:
+        description: Overwrite dashboard changes to the web Worker (first read the list in the aborted run)
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-dev
@@ -39,6 +49,14 @@ jobs:
       - run: npm run typecheck && npm test
       # The token only where it is needed, so a dependency's install script never sees it.
       - run: npx vinext-cloudflare deploy
+        if: ${{ !inputs.overwrite_dashboard }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}
+      # `vinext-cloudflare deploy` can't pass --force on, so its two steps by hand.
+      - run: npx vite build
+        if: ${{ inputs.overwrite_dashboard }}
+      - run: npx cf deploy --prebuilt --mode production --force
+        if: ${{ inputs.overwrite_dashboard }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}
       - run: rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
