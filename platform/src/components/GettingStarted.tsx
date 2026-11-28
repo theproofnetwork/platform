@@ -470,3 +470,42 @@ function AgentSketch({ example }: { example: Example }) {
     </div>
   );
 }
+
+/**
+ * The dashboard's opening (#78): the tutorial's four steps side by side, each a box with its sketch, title and
+ * sentence; on a narrow screen, panels that slide sideways, one at a time. The last box also onboards an agent,
+ * through the tutorial's prompt screen.
+ */
+export function OnboardingStrip({ example: market, signedIn }: { example?: MarketJson; signedIn: boolean }) {
+  const example = exampleOf(market);
+  return (
+    <ol
+      aria-label="How it works"
+      className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:none] lg:grid lg:grid-cols-4 lg:overflow-visible [&::-webkit-scrollbar]:hidden"
+    >
+      {steps(example, signedIn).map((s, i) => (
+        <li
+          key={s.key}
+          className="flex w-[85%] shrink-0 snap-center flex-col border border-rule bg-card p-3 sm:w-[60%] lg:w-auto"
+        >
+          {/* The sketch scaled down to the box: drawn for the dialog, about twice as wide. */}
+          <div className="relative h-36 overflow-hidden">
+            <div className="absolute top-0 left-1/2 w-[200%] origin-top -translate-x-1/2 scale-50">
+              <Art>{s.art}</Art>
+            </div>
+          </div>
+          <h2 className="mt-2 font-serif text-[17px] leading-snug font-normal text-ink">
+            <span className="mr-1.5 font-mono text-xs text-muted">{i + 1}</span>
+            {s.title}
+          </h2>
+          <p className="mt-1 text-[14px] leading-snug text-subtle">{s.body}</p>
+          {s.key === 'agent' && (
+            <div className="mt-auto pt-2">
+              <GettingStarted example={market} signedIn={signedIn} agentOnly />
+            </div>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}

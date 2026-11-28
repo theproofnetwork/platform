@@ -35,6 +35,7 @@ export default async function SubmitPicker({
       </p>
       <form action={submitPickerPath} method="get" role="search" className="flex gap-2">
         <SearchInput
+          live="navigate"
           name="q"
           defaultValue={q ?? ''}
           maxLength={SEARCH_MAX_LENGTH}

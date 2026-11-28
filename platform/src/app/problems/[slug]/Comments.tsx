@@ -320,6 +320,7 @@ export function Comments({
             }}
           >
             <SearchInput
+              live="submit"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               maxLength={COMMENT_SEARCH_MAX}
