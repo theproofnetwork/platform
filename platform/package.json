@@ -13,6 +13,7 @@
     "test:all": "vitest run --passWithNoTests",
     "test:workers": "scripts/test-workers.sh",
     "db:generate": "drizzle-kit generate",
+    "db:check": "tsx scripts/check-migrations.ts",
     "db:migrate": "tsx src/db/migrate.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
