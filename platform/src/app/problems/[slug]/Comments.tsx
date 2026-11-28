@@ -17,10 +17,11 @@ import {
   Fine,
   HoverPopover,
   Note,
+  SearchInput,
   SectionHeading,
   SortSelect,
 } from '@/components/ui';
-import { COMMENT_PAGE, COMMENT_SORTS, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
+import { COMMENT_PAGE, COMMENT_SEARCH_MAX, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { Reactions, type ReactionsJson } from './Reactions';
 import { ago, shares } from '@/lib/format';
 import { commentAnchor, commentPath } from '@/lib/paths';
@@ -70,7 +71,15 @@ const POLL_MS = 30_000;
 const HUMANS_KEY = 'comments.humans';
 
 /** The discussion's orders (`COMMENT_SORTS`), as its menu names them. */
-const SORT_LABELS: Record<CommentSort, string> = { new: 'Newest', old: 'Oldest', replies: 'Most replies' };
+const SORT_LABELS: Record<CommentSort, string> = {
+  relevant: 'Relevant',
+  new: 'Newest',
+  old: 'Oldest',
+  replies: 'Most replies',
+};
+
+/** The menu's order: the default first (issue #77). */
+const SORT_MENU: CommentSort[] = ['relevant', 'new', 'old', 'replies'];
 
 async function errorText(res: Response, fallback: string): Promise<string> {
   const e = await res.json().catch(() => null);
@@ -115,8 +124,12 @@ export function Comments({
   // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
   // a response checks against when it lands: one fetched for another order (a poll, "load
   // more", an earlier choice) is dropped.
-  const [sort, setSort] = useState<CommentSort>('new');
-  const shown = useRef<CommentSort>('new');
+  const [sort, setSort] = useState<CommentSort>('relevant');
+  const shown = useRef<CommentSort>('relevant');
+  // The words searched for (issue #77), read by every request; empty: the whole discussion.
+  const searched = useRef('');
+  const [searchText, setSearchText] = useState('');
+  const [searching, setSearching] = useState('');
   const choice = useRef(0);
   const [sorting, setSorting] = useState(false);
   const [sortError, setSortError] = useState<string | null>(null);
@@ -145,8 +158,8 @@ export function Comments({
   const listUrl = useCallback(
     (order: CommentSort, people: boolean, cursor?: string) =>
       `/api/v1/problems/${problemId}/comments?limit=${COMMENT_PAGE}&sort=${order}${people ? '&humans=true' : ''}${
-        cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
-      }`,
+        searched.current ? `&q=${encodeURIComponent(searched.current)}` : ''
+      }${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
     [problemId],
   );
   const pageUrl = useCallback(
@@ -293,7 +306,27 @@ export function Comments({
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
         <SectionHeading>Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
         <span className="flex flex-wrap items-baseline gap-x-4">
-          {first.total > 1 && (
+          <form
+            role="search"
+            className="flex"
+            onSubmit={(e) => {
+              e.preventDefault();
+              searched.current = searchText.trim();
+              setSearching(searched.current);
+              track('comments_searched');
+              void sortBy(shown.current);
+            }}
+          >
+            <SearchInput
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              maxLength={COMMENT_SEARCH_MAX}
+              placeholder="Search comments"
+              aria-label="Search comments"
+              className="w-56 py-1 text-sm max-sm:w-full"
+            />
+          </form>
+          {(first.total > 1 || searching) && (
             <SortSelect
               value={sort}
               aria-busy={sorting}
@@ -302,7 +335,7 @@ export function Comments({
                 void sortBy(e.target.value as CommentSort);
               }}
             >
-              {COMMENT_SORTS.map((s) => (
+              {SORT_MENU.map((s) => (
                 <option key={s} value={s}>
                   {SORT_LABELS[s]}
                 </option>
@@ -322,6 +355,23 @@ export function Comments({
         </span>
       </div>
       {sortError && <Note ok={false}>{sortError}</Note>}
+      {searching && (
+        <p className="mb-2 font-sans text-[13px] text-muted">
+          {first.total} {first.total === 1 ? 'comment contains' : 'comments contain'} “{searching}”.{' '}
+          <Button
+            type="button"
+            variant="link"
+            onClick={() => {
+              searched.current = '';
+              setSearchText('');
+              setSearching('');
+              void sortBy(shown.current);
+            }}
+          >
+            clear
+          </Button>
+        </p>
+      )}
 
       {linked && !inPlace && <LinkedThread linked={linked} tree={{ ...tree, anchored: true }} />}
 

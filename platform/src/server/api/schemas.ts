@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Manifest } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
-import { COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { MARKET_SORTS } from '@/lib/query';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
@@ -764,9 +764,13 @@ export const CommentListQuery = PageQuery.extend({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   sort: z.enum(COMMENT_SORTS).default('new').meta({
     description:
-      'The top-level comments’ order: `new` (newest first), `old` (oldest first) or `replies` (the most direct replies first). Replies under a comment are always oldest first.',
+      'The top-level comments’ order: `new` (newest first), `old` (oldest first), `replies` (the most direct replies first) or `relevant` (reactions and replies, decaying with age: `(1 + reactions + 2·replies) / (hours + 2)^1.5`). Replies under a comment are always oldest first.',
   }),
   humans: HumansFlag,
+  q: z.string().max(COMMENT_SEARCH_MAX).optional().meta({
+    description:
+      'Find comments containing this text (case-insensitive), replies included, in `sort` order and without the replies under them.',
+  }),
 });
 
 export const CommentRepliesQuery = z.object({

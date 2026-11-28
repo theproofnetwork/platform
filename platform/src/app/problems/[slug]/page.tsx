@@ -101,7 +101,11 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const ids = new Set(problem.markets.map((m) => m.id));
   const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
   const following = account ? await isFollowing(account.id, problem.id) : false;
-  const comments = await listComments(problem.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
+  const comments = await listComments(problem.id, {
+    limit: COMMENT_PAGE,
+    sort: 'relevant',
+    viewerAccountId: account?.id ?? null,
+  });
   // A linked comment, if it is on this problem: anything else is ignored.
   const linkedId = typeof query.comment === 'string' ? query.comment.toLowerCase() : null;
   const thread = linkedId && UUID.test(linkedId) ? await commentThread(linkedId, account?.id ?? null) : null;
