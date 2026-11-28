@@ -23,7 +23,7 @@
  */
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
   accounts,
@@ -693,6 +693,210 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
 }
 
 /**
+ * Challenges at the edges of the UI (issue #77), so cards and the challenge page can be checked in every case.
+ * Each lists the cases it covers.
+ */
+const VARIETY = {
+  // A title far too long for any card; no tags; one market nobody has traded; no comments.
+  bare: {
+    slug: 'grh-dirichlet-primitive',
+    title:
+      'The generalized Riemann Hypothesis for the Dirichlet L-functions of every primitive character modulo every N ≥ 1',
+    description: 'Every non-trivial zero of $L(s, \\chi)$, for $\\chi$ primitive, has real part $1/2$.',
+    module: 'Challenges.GRHDirichlet',
+    theorem: 'Challenges.GRHDirichlet.grh',
+    lean: `namespace Challenges.GRHDirichlet
+
+/-- The generalized Riemann Hypothesis for primitive Dirichlet characters. -/
+theorem grh {N : ℕ} (χ : DirichletCharacter ℂ N) (hχ : χ.IsPrimitive) (s : ℂ)
+    (hs : χ.LFunction s = 0) (htriv : ∀ n : ℕ, s ≠ -n) (hs1 : s ≠ 1) : s.re = 1 / 2 := sorry
+
+end Challenges.GRHDirichlet
+`,
+  },
+  // A very short title; the most tags allowed; six markets on one challenge, all traded.
+  busy: {
+    slug: 'abc',
+    title: 'abc',
+    description:
+      'For every $\\varepsilon > 0$ there are only finitely many coprime triples $a + b = c$ with $c > \\operatorname{rad}(abc)^{1+\\varepsilon}$.',
+    module: 'Challenges.ABC',
+    theorem: 'Challenges.ABC.abc',
+    lean: `namespace Challenges.ABC
+
+/-- The abc conjecture: few coprime triples have \`c\` much larger than the radical of \`abc\`. -/
+theorem abc (ε : ℝ) (hε : 0 < ε) :
+    {t : ℕ × ℕ × ℕ | t.1 + t.2.1 = t.2.2 ∧ Nat.Coprime t.1 t.2.1 ∧
+      (t.2.2 : ℝ) > (Nat.radical (t.1 * t.2.1 * t.2.2) : ℝ) ^ (1 + ε)}.Finite := sorry
+
+end Challenges.ABC
+`,
+  },
+  // A long description with every kind of Markdown, on a verifier that isn't official.
+  wordy: {
+    slug: 'ramsey-r55',
+    title: 'The Ramsey number R(5, 5) is 43',
+    description: `Every red/blue colouring of the edges of $K_{43}$ has a monochromatic $K_5$, and some colouring of $K_{42}$ has none. So $R(5,5) = 43$.
+
+## What is known
+
+- $43 \\le R(5,5)$: Exoo's colouring of $K_{42}$ (1989).
+- $R(5,5) \\le 46$: Angeltveit and McKay (2024), by a large computer search.
+- McKay and Radziszowski conjecture the value is exactly $43$.
+
+## What counts
+
+A proof of the statement below, checked by the community verifier. Computer-assisted proofs are welcome, but every
+certificate must be checked in Lean: \`native_decide\` and \`decide := true\` with external oracles are **not** allowed.
+
+1. The lower bound is a single colouring and should be quick.
+2. The upper bound is the hard part.
+
+> This verifier is maintained by the community, not by the platform. Read its rules before you trade.`,
+    module: 'Challenges.Ramsey',
+    theorem: 'Challenges.Ramsey.r55',
+    lean: `namespace Challenges.Ramsey
+
+/-- The diagonal Ramsey number for cliques of size 5 is 43. -/
+theorem r55 : SimpleGraph.ramseyNumber 5 5 = 43 := sorry
+
+end Challenges.Ramsey
+`,
+  },
+};
+
+/** Lots of tags, to overflow the tag row (MAX_TAGS). */
+const BUSY_TAGS = [
+  'open problem',
+  'number theory',
+  'diophantine equations',
+  'arithmetic geometry',
+  'radical',
+  'mochizuki',
+  'inter universal teichmuller',
+  'disputed proof',
+  'erdős problem',
+  'famous',
+];
+
+/**
+ * The edge cases `VARIETY` describes. Runs after the other random steps, so they draw the same numbers as before
+ * it was added.
+ */
+async function seedVariety(verifier: Verifier, admin: Account, people: Account[], traders: Account[]) {
+  const community = await createVerifier(
+    {
+      name: 'Lean 4 (community rules)',
+      slug: 'lean-community',
+      description:
+        'A community fork of leanvfy with its own rules for computer-assisted proofs. Not maintained by the platform.',
+      locator: {
+        git: {
+          repoUrl: 'https://github.com/lean-community-verifiers/leanvfy',
+          commit: sha1('verifier:lean-community'),
+          sha256: sha256('verifier:lean-community'),
+        },
+        folder: 'verifier',
+        image: `ghcr.io/lean-community-verifiers/leanvfy@sha256:${sha256('image:lean-community')}`,
+      },
+      manifest: standIn,
+      createdBy: admin.id,
+      official: false,
+    },
+    db,
+  );
+  // Opening a market spends its subsidy from the creator: by now most traders are low, so the richest opens it.
+  const richest = async () =>
+    (
+      await db
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(inArray(accounts.id, [admin.id, ...people.map((p) => p.id)]))
+        .orderBy(desc(accounts.balanceMicro))
+        .limit(1)
+    )[0].id;
+  const make = async (seed: (typeof VARIETY)[keyof typeof VARIETY], on: Verifier, dueInDays: number[]) => {
+    const { challenge } = await createChallenge(
+      {
+        title: seed.title,
+        description: seed.description,
+        slug: seed.slug,
+        verifierId: on.id,
+        locator: {
+          git: { repoUrl: 'https://github.com/theproofnetwork/challenges', commit: sha1(`challenge:${seed.slug}`) },
+          params: { module: seed.module, theorem: seed.theorem },
+        },
+        createdBy: pick(people).id,
+      },
+      db,
+    );
+    const out: Array<{ id: string; problemId: string; yesId: string; noId: string }> = [];
+    for (const days of dueInDays) {
+      const created = await createMarket(
+        {
+          challengeId: challenge.id,
+          verifierId: on.id,
+          creatorId: await richest(),
+          dueAt: new Date(Date.now() + days * DAY),
+        },
+        db,
+      );
+      const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, created.marketId));
+      out.push({
+        id: created.marketId,
+        problemId: created.problemId,
+        yesId: rows.find((o) => o.label === 'yes')!.id,
+        noId: rows.find((o) => o.label === 'no')!.id,
+      });
+    }
+    return out;
+  };
+  const tradeOn = async (market: { id: string; yesId: string; noId: string }, yesLean: number, n: number) => {
+    for (let i = 0; i < n; i++) {
+      const outcomeId = random() < yesLean ? market.yesId : market.noId;
+      try {
+        await trade(
+          pick(traders).id,
+          market.id,
+          outcomeId,
+          unitsToMicro(between(2, 40)),
+          unitsToMicro(1000),
+          null,
+          db,
+          'web',
+        );
+      } catch {
+        // Out of credits: skip it.
+      }
+    }
+  };
+
+  // Untouched: no tags, no trades, no comments.
+  await make(VARIETY.bare, verifier, [3 * 365]);
+
+  // Six deadlines; later ones lean further towards YES, so the prediction plot climbs.
+  const busy = await make(VARIETY.busy, verifier, [20, 90, 180, 365, 2 * 365, 5 * 365]);
+  for (const [i, market] of busy.entries()) await tradeOn(market, 0.1 + 0.14 * i, between(15, 35));
+  await setProblemTags(busy[0].problemId, BUSY_TAGS, db);
+  for (let i = 0; i < 3; i++)
+    await postComment({ problemId: busy[0].problemId, accountId: pick(traders).id, body: pick(COMMENTS) }, db);
+
+  // Long description, community verifier, a couple of tags, one market.
+  const [wordy] = await make(VARIETY.wordy, community, [400]);
+  await tradeOn(wordy, 0.4, between(10, 20));
+  await setProblemTags(wordy.problemId, ['open problem', 'combinatorics', 'computer assisted'], db);
+  await postComment(
+    {
+      problemId: wordy.problemId,
+      accountId: pick(people).id,
+      body: 'Is the community verifier’s `decide` rule stricter than leanvfy’s?',
+    },
+    db,
+  );
+  return Object.keys(VARIETY).length;
+}
+
+/**
  * Spreads orders and comments over the last six weeks, keeping their order,
  * and moves each market's opening before its first order. Seed-only: real
  * timestamps are never rewritten.
@@ -811,7 +1015,9 @@ async function main() {
 
   // Fake data: made-up snapshots, nothing is fetched (the fake runner decides every run). The
   // made-up challenges' Lean files are kept by the snapshot, so their statements are searchable.
-  const files = [...CHALLENGES, ...Object.values(LINKED)].filter((c) => c.lean !== undefined);
+  const files = [...CHALLENGES, ...Object.values(LINKED), ...Object.values(VARIETY)].filter(
+    (c) => c.lean !== undefined,
+  );
   setSnapshotter(fakeSnapshotter(Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!]))));
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
@@ -829,6 +1035,7 @@ async function main() {
   const tagged = await seedTags(all);
   // Last of the random steps, so the ones before draw the same numbers as before it was added.
   const long = await seedLongDiscussion(open, traders);
+  const variety = await seedVariety(verifier, dev.admin, people, traders);
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
@@ -846,7 +1053,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
