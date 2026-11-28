@@ -115,6 +115,11 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
     - "→ view full source".
     - The agent guide (`/agent.md`) points to the forecast and history endpoints.
     - The `next dev` reload loop seen while editing is not in the code: two navigations per page at the branch head, one or two on the base commit.
+  - Fixes from Tobias's review (stacked PR into `ui-overhaul`):
+    - The price history query reads only the asked markets' fills (it scanned every order).
+    - The follower count no longer counts the viewer's own follow twice after a poll.
+    - `HoverPopover` opened by a click or the keyboard moves the focus in, so its links can be reached with Tab; a click on a hover-opened card keeps it open. Browser tests `I78`.
+    - The trading widget lists, totals and places only stages with an amount on an open market (`placeable`).
 - **Bug fixes #27, #25, #48, #40, #55, #58, #59, #60, #61, #63 (platform, 2026-11-26, branch `bug-fixes`, asked for directly):**
   - **#27:** a lost race on creating a challenge returns the existing one (`pgConstraint` reads the constraint through Drizzle's wrapper).
   - **#25 (F-002-AC6):** the API rate limit is one bucket per account (`account:<id>`), shared by the session and every token; admin credentials keep a larger one.
