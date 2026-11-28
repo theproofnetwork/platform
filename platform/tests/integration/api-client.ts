@@ -62,6 +62,8 @@ const ROUTES = [
   'agent/link/token',
   'agent/link/answer',
   'ranking',
+  'problems/[id]/forecast',
+  'markets/[id]/history',
 ];
 
 export const ROUTE_FILES = ROUTES;

@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import {
+  cardKind,
+  challengeForecasts,
+  isOfficialVerifier,
+  priceChange,
+  totalVolumeMicro,
+  verifierShortName,
+  type CardJson,
+  type CardMarket,
+} from '@/lib/cards';
+import { expectedShiftDays } from '@/lib/forecast';
+
+const DAY = 86_400_000;
+const NOW = Date.parse('2027-01-01T00:00:00Z');
+
+function market(
+  id: string,
+  days: number,
+  yes: number,
+  yesDayAgo: number | null,
+  status: CardMarket['status'] = 'open',
+): CardMarket {
+  return {
+    id,
+    slug: id,
+    label: id,
+    dueAt: new Date(NOW + days * DAY).toISOString(),
+    status,
+    resolvedOutcome: null,
+    yes,
+    yesDayAgo,
+    volumeMicro: '1000000',
+    history: [],
+  };
+}
+
+function card(markets: CardMarket[]): CardJson {
+  return {
+    problem: { id: 'p', number: 100, slug: 'p', title: 'P' },
+    verifier: {
+      slug: 'lean',
+      name: 'Lean 4 + Mathlib (leanvfy)',
+      repoUrl: '',
+      commit: 'abc',
+      folder: 'verifiers/lean',
+      official: false,
+    },
+    markets,
+    focus: markets[0].id,
+    now: new Date(NOW).toISOString(),
+  };
+}
+
+describe('I77-AC5: the market and challenge cards', () => {
+  it('a problem with two or more open markets gets a challenge card; one with a single open market, a market card', () => {
+    expect(cardKind(card([market('a', 10, 0.2, 0.2), market('b', 20, 0.5, 0.5)]))).toBe('challenge');
+    expect(cardKind(card([market('a', 10, 0.2, 0.2), market('b', -1, 0.5, 0.5, 'resolved')]))).toBe('market');
+  });
+
+  it('the challenge card’s change is how far 𝔼 moved in a day, later positive', () => {
+    // A day ago all the mass sat before day 10; now more of it sits after: 𝔼 moved later.
+    const c = card([market('a', 10, 0.2, 0.6), market('b', 20, 0.6, 0.6)]);
+    const { now, dayAgo } = challengeForecasts(c);
+    expect(now!.expected! / DAY - NOW / DAY).toBeCloseTo((0.2 * 5 + 0.4 * 15) / 0.6, 6);
+    expect(expectedShiftDays(now, dayAgo)!).toBeGreaterThan(0);
+  });
+
+  it('the market card shows a price change of half a point or more, and none for a market never traded', () => {
+    expect(priceChange(market('a', 1, 0.7, 0.6))).toBeCloseTo(0.1, 12);
+    expect(priceChange(market('a', 1, 0.7, 0.698))).toBeNull();
+    expect(priceChange(market('a', 1, 0.7, null))).toBeNull();
+  });
+
+  it('the volume is every market’s together; the verifier is named short, with the official one marked', () => {
+    expect(totalVolumeMicro(card([market('a', 1, 0.5, 0.5), market('b', 2, 0.5, 0.5)]))).toBe(2_000_000n);
+    expect(verifierShortName('Lean 4 + Mathlib (leanvfy)')).toBe('Lean 4');
+    expect(isOfficialVerifier('https://github.com/theproofnetwork/proofexchange.org')).toBe(true);
+    expect(isOfficialVerifier('https://github.com/someone/fork')).toBe(false);
+  });
+});

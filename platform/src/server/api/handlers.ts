@@ -28,6 +28,7 @@ import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
 import { tradePath } from '@/lib/paths';
 import { runningVersion } from '../version';
+import { problemForecast } from '../cards';
 import * as views from '../views';
 import { ApiError } from './errors';
 import { parseBody, parseParam, parseQuery, respond, route, toIso } from './http';
@@ -297,6 +298,22 @@ export const getProblem = route(async (req, params) => {
   const principal = await authenticate(req);
   const problem = await problemOr404(ref(params));
   return respond(S.Problem, await views.presentProblem(problem), { principal });
+});
+
+/** When a problem gets solved, by its open markets together (issue #77). */
+export const getProblemForecast = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const problem = await problemOr404(ref(params));
+  return respond(S.ProblemForecast, await problemForecast(problem.id), { principal });
+});
+
+/** A market's YES price over time, sampled (issue #77). */
+export const getMarketHistory = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.HistoryQuery);
+  const history = (await views.priceHistories([market.id], q.points)).get(market.id) ?? [];
+  return respond(S.PriceHistory, { items: history }, { principal });
 });
 
 export const getFollow = route(async (req, params) => {
