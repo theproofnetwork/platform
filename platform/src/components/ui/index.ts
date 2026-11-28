@@ -26,6 +26,7 @@ export { KeyValue, Panel } from './Panel';
 export { HoverPopover, Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
 export { Tip } from './Tip';
 export { Clamp } from './Clamp';
+export { FootnoteList, FootnoteRef, Footnotes } from './Footnotes';
 export { RuledList } from './RuledList';
 export { ScrollArea } from './ScrollArea';
 export { NativeSelect, SortSelect } from './NativeSelect';

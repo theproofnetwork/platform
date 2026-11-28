@@ -6,7 +6,20 @@ import { positionChange, type PositionJson } from './market-types';
 import { useOrder, type OrderResult } from './orders';
 import { OUTCOME } from './outcome';
 import { SellDialog } from './SellDialog';
-import { Badge, Fine, Note, Table, TableBody, TableCaption, Td, Th, ScrollArea } from './ui';
+import {
+  Badge,
+  cn,
+  FootnoteList,
+  FootnoteRef,
+  Footnotes,
+  Note,
+  Table,
+  TableBody,
+  TableCaption,
+  Td,
+  Th,
+  ScrollArea,
+} from './ui';
 import { CURRENCY, money, pct, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath } from '@/lib/paths';
 
@@ -17,7 +30,7 @@ function payoutMultiple(p: PositionJson): string | null {
 }
 
 /** Why a position has no value (issue #48): it can't be sold any more. */
-const NO_SALE_VALUE = 'Not for sale: the market has stopped trading. It pays out when it resolves.';
+const NO_SALE_VALUE = 'Its market has stopped trading; it pays out when it resolves.';
 
 const pnlClass = (v: bigint | null) => (v === null || v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
 
@@ -50,7 +63,7 @@ export function PositionsTable({
   const [absolute, setAbsolute] = useState(false);
   const [note, setNote] = useState<OrderResult | null>(null);
   return (
-    <>
+    <Footnotes>
       <ScrollArea>
         <Table>
           {caption && <TableCaption>{caption}</TableCaption>}
@@ -61,21 +74,35 @@ export function PositionsTable({
                 Staked
               </Th>
               <Th numeric className="pl-6">
-                Bought @<sup>a</sup>
+                Bought @
+                <FootnoteRef k="a" />
               </Th>
               <Th numeric className="pl-6">
                 Payout
               </Th>
               <Th numeric className="pl-6">
-                <button
-                  type="button"
-                  className="cursor-pointer font-semibold hover:text-accent"
-                  title={`Show in ${absolute ? 'percent' : CURRENCY}`}
-                  onClick={() => setAbsolute((a) => !a)}
-                >
-                  Value ({absolute ? CURRENCY : '%'})
-                </button>
-                <sup>b</sup>
+                Value
+                <FootnoteRef k="b" /> {/* Which way the value is shown: the current one underlined (#78). */}
+                <span className="font-normal text-muted">
+                  (
+                  {([false, true] as const).map((abs, i) => (
+                    <span key={String(abs)}>
+                      {i > 0 && '/'}
+                      <button
+                        type="button"
+                        aria-pressed={absolute === abs}
+                        onClick={() => setAbsolute(abs)}
+                        className={cn(
+                          'cursor-pointer px-px hover:text-ink',
+                          absolute === abs && 'text-ink underline underline-offset-2',
+                        )}
+                      >
+                        {abs ? CURRENCY : '%'}
+                      </button>
+                    </span>
+                  ))}
+                  )
+                </span>
               </Th>
               <Th />
             </tr>
@@ -94,18 +121,15 @@ export function PositionsTable({
           </TableBody>
         </Table>
       </ScrollArea>
-      <Fine>
-        <sup>a</sup> Average price paid per share. <sup>b</sup> Profit or loss if sold now, against what it cost. Click
-        the heading to switch between percent and {CURRENCY}.
-        {positions.some((p) => p.saleValueMicro === null) && (
-          <>
-            {' '}
-            <sup>c</sup> {NO_SALE_VALUE}
-          </>
-        )}
-      </Fine>
+      <FootnoteList
+        notes={[
+          { k: 'a', text: 'Average price per share.' },
+          { k: 'b', text: 'Sale value now minus cost.' },
+          ...(positions.some((p) => p.saleValueMicro === null) ? [{ k: 'c', text: NO_SALE_VALUE }] : []),
+        ]}
+      />
       {note && <Note ok={note.ok}>{note.text}</Note>}
-    </>
+    </Footnotes>
   );
 }
 
@@ -171,7 +195,7 @@ function Row({
       >
         {change === null ? (
           <>
-            —<sup>c</sup>
+            —<FootnoteRef k="c" />
           </>
         ) : absolute ? (
           signedMoney(change)

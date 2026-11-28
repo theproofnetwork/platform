@@ -353,15 +353,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       {held.length > 0 && (
         <section aria-label="Your positions" className="mt-8">
           <SectionHeading className="mb-3">Your positions</SectionHeading>
-          <PositionsTable
-            positions={held}
-            onFilled={onFilled}
-            caption={
-              <>
-                <b>Table 1.</b> Your positions in this problem’s markets.
-              </>
-            }
-          />
+          <PositionsTable positions={held} onFilled={onFilled} />
         </section>
       )}
 

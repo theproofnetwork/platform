@@ -8,16 +8,17 @@ import { PositionsTable } from '@/components/PositionsTable';
 import {
   Button,
   EmptyState,
-  Fine,
+  FootnoteList,
+  FootnoteRef,
+  Footnotes,
   SectionHeading,
   Table,
   TableBody,
-  TableCaption,
   Td,
   Th,
   ScrollArea,
 } from '@/components/ui';
-import { CURRENCY, day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
+import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
 import { accountOrders, accountPositions } from '@/server/views';
@@ -75,95 +76,83 @@ export default async function PortfolioPage({
 
       <section className="mt-10">
         <SectionHeading className="mb-1">Summary</SectionHeading>
-        <p className="text-[15px] text-subtle">
-          Your cash, what your positions in open markets would sell for now, and how they stand against what they cost.
-        </p>
-        <ScrollArea>
-          <Table>
-            <TableCaption>
-              <b>Table 1.</b> Your holdings now, in {CURRENCY}.
-            </TableCaption>
-            <thead>
-              <tr>
-                <Th numeric>Cash</Th>
-                <Th numeric className="pl-6">
-                  Positions<sup>a</sup>
-                </Th>
-                <Th numeric className="pl-6">
-                  Net worth
-                </Th>
-                <Th numeric className="pl-6">
-                  Unrealized P&amp;L<sup>b</sup>
-                </Th>
-              </tr>
-            </thead>
-            <TableBody>
-              <tr>
-                <Td numeric>{money(cash)}</Td>
-                <Td numeric className="pl-6">
-                  {money(sellsFor)}
-                </Td>
-                <Td numeric className="pl-6 font-semibold">
-                  {money(cash + sellsFor)}
-                </Td>
-                <Td numeric className={`pl-6 ${pnlClass(unrealized)}`}>
-                  {signedMoney(unrealized)}
-                  {openBasis > 0n && (
-                    <span className="ml-1 text-[11px] text-muted">({signedPctOf(unrealized, openBasis)})</span>
-                  )}
-                </Td>
-              </tr>
-            </TableBody>
-          </Table>
-        </ScrollArea>
-        <Fine>
-          <sup>a</sup> What selling every position in an open market would pay now, slippage included; not the
-          positions’ mark.
-          {waiting.length > 0 &&
-            ` ${waiting.length === 1 ? 'One position is' : `${waiting.length} positions are`} in a market past its due date, waiting for its verdict, and not counted.`}{' '}
-          <sup>b</sup> That against what those positions cost.
-        </Fine>
+        <Footnotes>
+          <ScrollArea>
+            <Table>
+              <thead>
+                <tr>
+                  <Th numeric>Cash</Th>
+                  <Th numeric className="pl-6">
+                    Positions
+                    <FootnoteRef k="a" />
+                  </Th>
+                  <Th numeric className="pl-6">
+                    Net worth
+                  </Th>
+                  <Th numeric className="pl-6">
+                    Unrealized P&amp;L
+                    <FootnoteRef k="b" />
+                  </Th>
+                </tr>
+              </thead>
+              <TableBody>
+                <tr>
+                  <Td numeric>{money(cash)}</Td>
+                  <Td numeric className="pl-6">
+                    {money(sellsFor)}
+                  </Td>
+                  <Td numeric className="pl-6 font-semibold">
+                    {money(cash + sellsFor)}
+                  </Td>
+                  <Td numeric className={`pl-6 ${pnlClass(unrealized)}`}>
+                    {signedMoney(unrealized)}
+                    {openBasis > 0n && (
+                      <span className="ml-1 text-[11px] text-muted">({signedPctOf(unrealized, openBasis)})</span>
+                    )}
+                  </Td>
+                </tr>
+              </TableBody>
+            </Table>
+          </ScrollArea>
+          <FootnoteList
+            notes={[
+              {
+                k: 'a',
+                text: `Sale value of your positions in open markets, after price impact.${
+                  waiting.length > 0
+                    ? ` Leaves out ${waiting.length === 1 ? 'one position' : `${waiting.length} positions`} awaiting a verdict.`
+                    : ''
+                }`,
+              },
+              { k: 'b', text: 'Sale value minus cost.' },
+            ]}
+          />
+        </Footnotes>
       </section>
 
       <section className="mt-10">
         <SectionHeading className="mb-1">Open positions</SectionHeading>
-        <p className="text-[15px] text-subtle">
-          The outcomes you hold shares in. Each share pays {money(1_000_000n, 0)} if its outcome wins. You can sell all
-          of a position or part of it while its market is open.
-        </p>
         {positions.length === 0 ? (
           <EmptyState>
             No open positions. Pick a problem on the{' '}
             <Button asChild variant="link">
-              <Link href="/">markets</Link>
+              <Link href="/markets">markets</Link>
             </Button>{' '}
             page to trade.
           </EmptyState>
         ) : (
-          <PositionsTable
-            positions={positions}
-            showProblem
-            caption={
-              <>
-                <b>Table 2.</b> Your open positions, the newest market first.
-              </>
-            }
-          />
+          <PositionsTable positions={positions} showProblem />
         )}
       </section>
 
       <section className="mt-10">
         <SectionHeading className="mb-1">Trade history</SectionHeading>
-        <p className="text-[15px] text-subtle">Every trade you made, newest first.</p>
         {trades.items.length === 0 ? (
           <EmptyState>No trades yet.</EmptyState>
         ) : (
-          <>
+          <Footnotes>
             <ScrollArea>
               <Table>
-                <TableCaption>
-                  <b>Table 3.</b> Your trades{cursor ? ', older' : ''}.
-                </TableCaption>
                 <thead>
                   <tr>
                     <Th>When</Th>
@@ -172,10 +161,12 @@ export default async function PortfolioPage({
                       Shares
                     </Th>
                     <Th numeric className="pl-6">
-                      Price<sup>c</sup>
+                      Price
+                      <FootnoteRef k="a" />
                     </Th>
                     <Th numeric className="pl-6">
-                      Amount<sup>d</sup>
+                      Amount
+                      <FootnoteRef k="b" />
                     </Th>
                   </tr>
                 </thead>
@@ -220,10 +211,12 @@ export default async function PortfolioPage({
                 </TableBody>
               </Table>
             </ScrollArea>
-            <Fine>
-              <sup>c</sup> Average price per share of the trade. <sup>d</sup> What it did to your cash, in {CURRENCY}: a
-              buy spends, a sale pays.
-            </Fine>
+            <FootnoteList
+              notes={[
+                { k: 'a', text: 'Average price per share.' },
+                { k: 'b', text: 'Change to your cash: a buy spends, a sale pays.' },
+              ]}
+            />
             {(cursor || trades.nextCursor) && (
               <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
                 {cursor && (
@@ -240,7 +233,7 @@ export default async function PortfolioPage({
                 )}
               </nav>
             )}
-          </>
+          </Footnotes>
         )}
       </section>
     </main>
