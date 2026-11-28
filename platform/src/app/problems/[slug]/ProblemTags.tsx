@@ -85,7 +85,7 @@ export function ProblemTags({
   }
 
   return (
-    <ScrollArea className="mt-3" scrollClassName="flex items-baseline gap-1.5 pb-1 font-sans text-xs whitespace-nowrap">
+    <ScrollArea bare className="mt-3" scrollClassName="flex items-baseline gap-1.5 font-sans text-xs whitespace-nowrap">
       {tags.map((t) => (
         <TagLink key={t} tag={t} />
       ))}

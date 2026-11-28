@@ -325,11 +325,16 @@ export function TradingWidget({
                   <li
                     key={s.marketId}
                     className={cn(
-                      'grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px]',
+                      'relative grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px] hover:bg-highlight',
                       s.marketId === pickedId && 'bg-highlight',
                     )}
                   >
-                    <button type="button" className="cursor-pointer text-left" onClick={() => onPick(s.marketId)}>
+                    {/* Covers the whole row: a click anywhere on it picks the market (#78). */}
+                    <button
+                      type="button"
+                      className="cursor-pointer text-left after:absolute after:inset-0"
+                      onClick={() => onPick(s.marketId)}
+                    >
                       {amountText(s.amountMicro)}
                     </button>
                     <span className={s.side === 'yes' ? 'text-up' : 'text-down'}>
@@ -357,7 +362,7 @@ export function TradingWidget({
                       }
                       aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
                       onClick={() => setStage(s.marketId, null)}
-                      className="cursor-pointer text-faint hover:text-ink"
+                      className="relative z-10 cursor-pointer text-faint hover:text-ink"
                     >
                       <X aria-hidden="true" className="size-3.5" />
                     </button>
