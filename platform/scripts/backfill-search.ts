@@ -1,3 +1,4 @@
+import { indexSearchDocuments, queueSearchBackfill } from '@/server/search-index';
 import 'dotenv/config';
 import { getDb, getPool } from '@/db';
 import { fillStatements } from '@/server/challenge-source';
@@ -25,6 +26,14 @@ async function main() {
     const statements = await fillStatements({ db });
     const linking = await recordExistingLinks(db);
     const participants = await recordParticipants(db);
+    await queueSearchBackfill(db);
+    let documents = 0;
+    for (;;) {
+      const n = await indexSearchDocuments(db);
+      documents += n;
+      if (!n) break;
+    }
+    console.log(`search documents indexed: ${documents}; embeddings will be filled by the Worker cron`);
     console.log(
       `search:backfill: statements filled: ${statements}; descriptions and comments linking problems: ${linking}; participants recorded: ${participants}`,
     );

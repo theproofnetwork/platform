@@ -6,6 +6,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 ## Done
 
+- **#26, BM25-first scope (2026-11-28):** implemented default BM25 over authored market-attached challenge text, mutation-triggered indexing, filtered ranking and bounded pagination. Prepared Workers AI binding, versioned vector storage, leased indexing and hybrid/fallback paths, with inference disabled by default. No generated summaries or live AI benchmark. Migration, backfill and deployment remain operational steps; full semantic-search issue remains open. See [rollout and validation](search-rollout.md).
+
 - **F-003 Runner (Rust, `runner/`):** clippy clean; see "In progress" for the test count.
   - the verifier contract as validating types;
   - a single run on a fresh machine (`prepare`, the tamper check against `sources.json`, `check`, the runner's rules, the machine always destroyed, the cost);

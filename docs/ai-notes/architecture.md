@@ -512,3 +512,7 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
   `/create/<id>` polls `GET /pending-markets/{id}` every 5 s. The creator can cancel while it checks
   (`DELETE /pending-markets/{id}`); `GET /me/pending-markets` lists theirs.
 
+
+### BM25 first; Workers AI prepared but disabled (2026-11-28, #26)
+
+The user selected BM25 now and preparation for Cloudflare embeddings later, superseding the earlier automatic-informalization proposal. Search retains Postgres as the source of truth: indexed term postings provide actual BM25 (not `ts_rank` relabeled), and pgvector halfvec storage prepares optional Qwen3-Embedding-0.6B retrieval via the web Worker's AI binding. Existing authored descriptions and statements are indexed without generating prose. Source-change triggers invalidate derived data; the existing minute cron rebuilds it. Defaults are `SEARCH_DEFAULT_MODE=bm25` and `SEARCH_EMBEDDINGS_ENABLED=false`, so neither query nor background inference is active. Rollout, limits and reversal: [search-rollout.md](search-rollout.md). No remote deployment or live model benchmark is implied.
