@@ -235,6 +235,12 @@ export async function blockVerifier(id: string, reason: string | null, database:
   return row;
 }
 
+/** Marks a verifier official (checked and maintained by the platform), or not (issue #77). */
+export async function setVerifierOfficial(id: string, official: boolean, database: Db = getDb()): Promise<Verifier> {
+  const [row] = await database.update(verifiers).set({ official }).where(eq(verifiers.id, id)).returning();
+  return row;
+}
+
 /** Verifiers an account may register per day, when not only admins may. */
 const PER_DAY = 5;
 

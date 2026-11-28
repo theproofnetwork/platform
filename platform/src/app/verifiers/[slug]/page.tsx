@@ -3,6 +3,7 @@ import { BadgeCheck } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { KeyValue, Panel } from '@/components/ui';
 import { verifierShortName } from '@/lib/cards';
+import { isLeanVerifier, LEAN_VERIFIER_LEAN } from '@/lib/lean-verifier';
 import { day } from '@/lib/format';
 import { findVerifier, presentVerifierDetail } from '@/server/views';
 
@@ -38,6 +39,11 @@ export default async function VerifierPage({ params }: Props) {
       </p>
       {v.description && <p className="mt-4 text-[15px] leading-[1.6]">{v.description}</p>}
       <Panel className="mt-6">
+        {isLeanVerifier(v) && (
+          <KeyValue label="Lean" className="py-0.5">
+            <span className="font-mono">{LEAN_VERIFIER_LEAN}</span>
+          </KeyValue>
+        )}
         <KeyValue label="Repository" className="py-0.5">
           <a
             href={tree}

@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { costToTrade } from '@/lib/lmsr';
 import { logit } from '@/lib/forecast';
-import { orderShares, parseAmount, stageForBelief, stagedPrice, stagedShares } from '@/lib/staging';
+import {
+  orderBound,
+  orderShares,
+  parseAmount,
+  stageForBelief,
+  stagedPrice,
+  stagedShares,
+  stageProblem,
+  stageTotals,
+} from '@/lib/staging';
 
 const B = 700_000_000; // b = 700 \$ in micro-units
 
@@ -48,5 +57,42 @@ describe('I77-AC6: the trading widget stages bets that move each market to the b
     expect(parseAmount('abc')).toBeNull();
     expect(parseAmount('0')).toBeNull();
     expect(parseAmount('1.234')).toBeNull();
+  });
+});
+
+describe('I77-AC6: a Bet never costs more than was shown (review of #78)', () => {
+  it('bounds each order by its staged amount and a cent, whatever the price is now', () => {
+    expect(orderBound({ amountMicro: 300_000_000 })).toBe(300_010_000n);
+    // A sale must still pay its staged proceeds, less the cent.
+    expect(orderBound({ amountMicro: -100_000_000 })).toBe(-99_990_000n);
+  });
+
+  it('the shares a stage sends cost at most its bound at the price shown, buys and sales alike', () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: 0.05, max: 0.95, noNaN: true }),
+        fc.integer({ min: 1, max: 500 }),
+        fc.boolean(),
+        fc.constantFrom('yes' as const, 'no' as const),
+        (p, units, sell, side) => {
+          const s = { side, amountMicro: (sell ? -1 : 1) * units * 1_000_000 };
+          const n = orderShares(p, B, s);
+          fc.pre(n !== null);
+          const board = [B * logit(p), 0];
+          const cost = costToTrade(board, side === 'yes' ? 0 : 1, Number(n), B);
+          expect(Math.ceil(cost)).toBeLessThanOrEqual(Number(orderBound(s)));
+        },
+      ),
+    );
+  });
+
+  it('says what is wrong with a stage that can’t be an order, and totals buys and sales apart', () => {
+    expect(stageProblem(0.5, B, { side: 'yes', amountMicro: 1e15 })).toMatch(/too large/);
+    expect(stageProblem(0.5, B, { side: 'yes', amountMicro: -1e15 })).toMatch(/more than the market can pay/);
+    expect(stageProblem(0.5, B, { side: 'yes', amountMicro: 300_000_000 })).toBeNull();
+    expect(stageTotals([{ amountMicro: 300 }, { amountMicro: 200 }, { amountMicro: -100 }])).toEqual({
+      buysMicro: 500,
+      salesMicro: 100,
+    });
   });
 });

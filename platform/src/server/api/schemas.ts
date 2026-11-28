@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Manifest } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import { CHECK_MARK_PROBLEM, hasCheckMark } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
@@ -186,6 +187,13 @@ export const VerifierList = z
   })
   .meta({ id: 'VerifierList' });
 
+export const OfficialVerifierRequest = z
+  .object({
+    official: z.boolean().meta({ description: '`true`: checked and maintained by the platform, shown with a tick.' }),
+  })
+  .strict()
+  .meta({ id: 'OfficialVerifierRequest' });
+
 export const BlockVerifierRequest = z
   .object({
     reason: z
@@ -201,13 +209,19 @@ export const BlockVerifierRequest = z
 
 export const CreateVerifierRequest = z
   .object({
-    name: z.string().trim().min(1).max(200),
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      // The official tick is the platform's (issue #77): a name can't draw one of its own.
+      .refine((n) => !hasCheckMark(n), CHECK_MARK_PROBLEM),
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),
     manifest: Manifest.meta({ description: 'How a node runs it.' }),
     official: z.boolean().optional().meta({
-      description: 'Checked and maintained by the platform: shown with a tick. Default false.',
+      description: 'Checked and maintained by the platform: shown with a tick. Default false; only admins may set it.',
     }),
   })
   .meta({ id: 'CreateVerifierRequest' });
@@ -408,7 +422,7 @@ export const RankingQuery = z.object({
   agents: QueryFlag.meta({ description: '`false`: leave out AI agents’ accounts. Default: included.' }),
   sort: z.enum(RANKING_SORTS).default('profit').meta({
     description:
-      'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `markets` (resolved markets traded), `volume` (all orders, by size), `trades` (all orders, by count), `proofs` (submissions that passed).',
+      'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `markets` (resolved markets traded), `volume` and `trades` (orders in resolved markets, by size and count), `proofs` (submissions that passed). Nothing counts markets still trading.',
   }),
   order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -427,10 +441,14 @@ export const Ranking = z
         url: PageUrl,
         profitMicro: Micro.meta({
           description:
-            'Realised in resolved markets: what winning shares paid minus what every order in them cost. Negative is a loss.',
+            'Realised in resolved markets: what winning shares paid minus what every order in them cost, to two significant figures (as comment stakes). Negative is a loss.',
         }),
-        investedMicro: Micro.meta({ description: 'What buying in those resolved markets cost.' }),
-        roi: z.number().nullable().meta({ description: '`profitMicro / investedMicro`; null without any.' }),
+        investedMicro: Micro.meta({
+          description: 'What buying in those resolved markets cost, to two significant figures.',
+        }),
+        roi: z.number().nullable().meta({
+          description: 'Profit over what buying cost, from the exact figures, to 3 decimals; null without any.',
+        }),
         winRate: z
           .number()
           .min(0)
@@ -438,8 +456,10 @@ export const Ranking = z
           .nullable()
           .meta({ description: 'The share of resolved markets traded that made a profit; null without any.' }),
         markets: z.number().int().meta({ description: 'Resolved markets traded in.' }),
-        volumeMicro: Micro.meta({ description: 'All its orders, in any market, by size (buys and sales alike).' }),
-        trades: z.number().int().meta({ description: 'All its orders, in any market.' }),
+        volumeMicro: Micro.meta({
+          description: 'Its orders in resolved markets, by size (buys and sales alike), to two significant figures.',
+        }),
+        trades: z.number().int().meta({ description: 'Its orders in resolved markets.' }),
         proofs: z.number().int().meta({ description: 'Its submissions that passed.' }),
       }),
     ),
@@ -994,10 +1014,17 @@ export const Me = z
 export const UpdateMeRequest = z
   .object({
     mentionMailOptIn: z.boolean().optional(),
-    displayName: z.string().trim().min(1).max(100).optional().meta({
-      description:
-        'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle.',
-    }),
+    displayName: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .refine((n) => !hasCheckMark(n), CHECK_MARK_PROBLEM)
+      .optional()
+      .meta({
+        description:
+          'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle.',
+      }),
   })
   .strict()
   .meta({ id: 'UpdateMeRequest' });

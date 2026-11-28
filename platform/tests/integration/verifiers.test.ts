@@ -68,6 +68,45 @@ describe('verifiers', () => {
     expect(official.status).toBe(201);
     expect(official.body.official).toBe(true);
     expect((await api('GET', '/verifiers/lean-official')).body.official).toBe(true);
+
+    // Anyone else may register verifiers only once VERIFIER_AUTHORS allows it, and never an official one.
+    const before = process.env.VERIFIER_AUTHORS;
+    process.env.VERIFIER_AUTHORS = 'everyone';
+    try {
+      const author = await personWithToken('author');
+      const third = {
+        ...lean,
+        slug: 'lean-third',
+        locator: { ...lean.locator, git: { ...lean.locator.git, commit: '3'.repeat(40) } },
+      };
+      const refused = await api('POST', '/verifiers', { token: author.token, body: { ...third, official: true } });
+      expect(refused.status).toBe(403);
+      const plainToo = await api('POST', '/verifiers', { token: author.token, body: third });
+      expect(plainToo.status).toBe(201);
+      expect(plainToo.body.official).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.VERIFIER_AUTHORS;
+      else process.env.VERIFIER_AUTHORS = before;
+    }
+  });
+
+  it('I77-AC9: an admin marks a verifier official afterwards; names can’t draw a tick', async () => {
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    const trader = await personWithToken('trader');
+    const created = await api('POST', '/verifiers', { token: admin.token, body: lean });
+    expect(created.body.official).toBe(false);
+    const at = `/verifiers/${created.body.id}/official`;
+    expect((await api('PUT', at, { token: trader.token, body: { official: true } })).status).toBe(403);
+    const marked = await api('PUT', at, { token: admin.token, body: { official: true } });
+    expect(marked.status).toBe(200);
+    expect(marked.body.official).toBe(true);
+    expect((await api('PUT', at, { token: admin.token, body: { official: false } })).body.official).toBe(false);
+
+    const ticked = await api('POST', '/verifiers', {
+      token: admin.token,
+      body: { ...lean, slug: 'ticked', name: 'Lean 4 ✔ + Mathlib' },
+    });
+    expect(ticked.status).toBe(400);
   });
 
   it('need a manifest', async () => {
