@@ -56,6 +56,7 @@ export function TradingWidget({
   signedIn,
   positions,
   onFilled,
+  range,
 }: {
   markets: MarketJson[];
   colorOf: (id: string) => string;
@@ -66,6 +67,8 @@ export function TradingWidget({
   signedIn: boolean;
   positions: PositionJson[];
   onFilled: () => void;
+  /** The part of the timeline shown, as zoomed on the Prediction tab (#77); all of it when left out. */
+  range?: [number, number] | null;
 }) {
   const router = useRouter();
   const open = markets.filter((m) => m.status === 'open');
@@ -226,6 +229,8 @@ export function TradingWidget({
             pickedId={selected?.id ?? null}
             focusId={focusId}
             onHover={onHover}
+            range={range}
+            staged={new Set(stages.map((s) => s.marketId))}
             onDrag={(m, q) => {
               if (m.id !== pickedId) onPick(m.id);
               if (busy || unresolved.has(m.id)) return;
@@ -430,6 +435,8 @@ function BeliefPlot({
   focusId,
   onHover,
   onDrag,
+  range,
+  staged,
 }: {
   markets: MarketJson[];
   beliefs: number[];
@@ -438,6 +445,10 @@ function BeliefPlot({
   focusId: string | null;
   onHover: (id: string | null) => void;
   onDrag: (m: MarketJson, q: number) => void;
+  /** The part of the timeline shown (zoomed on the Prediction tab); all of it when left out. */
+  range?: [number, number] | null;
+  /** Markets with a stage, to point at those zoomed out of view. */
+  staged: Set<string>;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>(520);
   const height = 260;
@@ -446,8 +457,13 @@ function BeliefPlot({
   const dues = markets.map((m) => Date.parse(m.dueAt));
   const t1 = Math.max(...dues);
   const span = Math.max(t1 - now, 1);
-  const tEnd = t1 + span * 0.04;
-  const x = (t: number) => pad.l + ((t - now) / (tEnd - now)) * (width - pad.l - pad.r);
+  const [a, b] = range ?? [now, t1 + span * 0.04];
+  const tEnd = b;
+  const x = (t: number) => pad.l + ((t - a) / Math.max(b - a, 1)) * (width - pad.l - pad.r);
+  // Zoomed: only the markets in view can be dragged; staged ones out of view are pointed at from the edge.
+  const inView = (i: number) => dues[i] >= a && dues[i] <= b;
+  const outLeft = markets.filter((m, i) => dues[i] < a && staged.has(m.id)).length;
+  const outRight = markets.filter((m, i) => dues[i] > b && staged.has(m.id)).length;
   const y = (p: number) => pad.t + (1 - p) * (height - pad.t - pad.b);
   const pOf = (py: number) => Math.min(0.99, Math.max(0.01, 1 - (py - pad.t) / (height - pad.t - pad.b)));
   const dragging = useRef<MarketJson | null>(null);
@@ -456,11 +472,15 @@ function BeliefPlot({
     const r = e.currentTarget.getBoundingClientRect();
     return { px: ((e.clientX - r.left) / r.width) * width, py: ((e.clientY - r.top) / r.height) * height };
   };
-  const nearest = (px: number) =>
-    markets.reduce((best, m, i) => (Math.abs(x(dues[i]) - px) < Math.abs(x(Date.parse(best.dueAt)) - px) ? m : best));
+  const nearest = (px: number): MarketJson | null =>
+    markets.reduce<MarketJson | null>(
+      (best, m, i) =>
+        inView(i) && (!best || Math.abs(x(dues[i]) - px) < Math.abs(x(Date.parse(best.dueAt)) - px)) ? m : best,
+      null,
+    );
 
   // Month ticks, none so close to "today" that the labels would collide.
-  const ticks = monthTicks(now, tEnd).filter((t) => x(t) - pad.l > 44);
+  const ticks = monthTicks(a, tEnd).filter((t) => x(t) - pad.l > 44);
   const marketLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(yesOf(m))}`).join('');
   const beliefLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(beliefs[i])}`).join('');
 
@@ -484,6 +504,7 @@ function BeliefPlot({
         onPointerDown={(e) => {
           const { px, py } = toSvg(e);
           const m = nearest(px);
+          if (!m) return;
           dragging.current = m;
           e.currentTarget.setPointerCapture(e.pointerId);
           onDrag(m, pOf(py));
@@ -491,7 +512,7 @@ function BeliefPlot({
         onPointerMove={(e) => {
           const { px, py } = toSvg(e);
           if (dragging.current) onDrag(dragging.current, pOf(py));
-          else onHover(nearest(px).id);
+          else onHover(nearest(px)?.id ?? null);
         }}
         onPointerUp={() => (dragging.current = null)}
         onPointerLeave={() => !dragging.current && onHover(null)}
@@ -506,8 +527,8 @@ function BeliefPlot({
               strokeDasharray={v === 0.5 ? '3 3' : undefined}
               className={v === 0.5 ? 'stroke-rule' : 'stroke-rule-soft'}
             />
-            <text x={pad.l - 8} y={y(v) + 3} textAnchor="end" className="fill-faint font-mono text-[10px]">
-              {v === 0.5 ? '0.5' : v}
+            <text x={pad.l - 8} y={y(v) + 3} textAnchor="end" className="fill-muted font-mono text-[10px]">
+              {Math.round(v * 100)}%
             </text>
           </g>
         ))}
@@ -519,65 +540,88 @@ function BeliefPlot({
             </text>
           </g>
         ))}
-        <text x={pad.l} y={height - 6} className="fill-faint font-mono text-[10px]">
-          today
+        <text x={pad.l} y={height - 6} className="fill-muted font-mono text-[10px]">
+          {range && range[0] > now + 60_000 ? shortDate(a).slice(0, 5) : 'now'}
         </text>
-        {markets.map((m, i) => {
-          const strong = m.id === pickedId || m.id === focusId;
-          return (
-            <g key={m.id}>
+        <defs>
+          <clipPath id="belief-plot-view">
+            <rect x={pad.l - 8} y={0} width={width - pad.l - pad.r + 16} height={height} />
+          </clipPath>
+        </defs>
+        {/* Staged bets zoomed out of view (#77). */}
+        {outLeft > 0 && (
+          <text x={pad.l + 2} y={pad.t + 14} className="fill-accent font-sans text-[11px] font-semibold">
+            ◀ {outLeft} staged
+          </text>
+        )}
+        {outRight > 0 && (
+          <text
+            x={width - pad.r - 2}
+            y={pad.t + 14}
+            textAnchor="end"
+            className="fill-accent font-sans text-[11px] font-semibold"
+          >
+            {outRight} staged ▶
+          </text>
+        )}
+        <g clipPath="url(#belief-plot-view)">
+          {markets.map((m, i) => {
+            const strong = m.id === pickedId || m.id === focusId;
+            return (
+              <g key={m.id}>
+                <line
+                  x1={x(dues[i])}
+                  x2={x(dues[i])}
+                  y1={pad.t - 6}
+                  y2={y(0)}
+                  strokeDasharray="3 3"
+                  stroke={colorOf(m.id)}
+                  strokeOpacity={strong ? 0.9 : 0.4}
+                />
+                <text
+                  x={x(dues[i])}
+                  y={pad.t - 12}
+                  textAnchor="middle"
+                  className={cn('font-mono text-[10px]', strong ? 'font-bold' : '')}
+                  fill={strong ? colorOf(m.id) : 'var(--color-muted)'}
+                >
+                  {shortDate(m.dueAt).slice(0, 5)}
+                </text>
+              </g>
+            );
+          })}
+          <path d={marketLine} fill="none" strokeDasharray="5 4" strokeWidth={1.25} className="stroke-faint" />
+          {markets.map((m, i) => {
+            const p = yesOf(m);
+            const q = beliefs[i];
+            if (Math.abs(q - p) < 0.002) return null;
+            return (
               <line
+                key={m.id}
                 x1={x(dues[i])}
                 x2={x(dues[i])}
-                y1={pad.t - 6}
-                y2={y(0)}
-                strokeDasharray="3 3"
-                stroke={colorOf(m.id)}
-                strokeOpacity={strong ? 0.9 : 0.4}
+                y1={y(p)}
+                y2={y(q)}
+                strokeWidth={6}
+                strokeOpacity={0.3}
+                className={q > p ? 'stroke-up' : 'stroke-down'}
               />
-              <text
-                x={x(dues[i])}
-                y={pad.t - 12}
-                textAnchor="middle"
-                className={cn('font-mono text-[10px]', strong ? 'font-bold' : '')}
-                fill={strong ? colorOf(m.id) : 'var(--color-muted)'}
-              >
-                {shortDate(m.dueAt).slice(0, 5)}
-              </text>
+            );
+          })}
+          <path d={beliefLine} fill="none" strokeWidth={2} className="stroke-accent" />
+          {markets.map((m, i) => (
+            <g key={m.id}>
+              <circle cx={x(dues[i])} cy={y(yesOf(m))} r={2.5} className="fill-faint" />
+              <circle
+                cx={x(dues[i])}
+                cy={y(beliefs[i])}
+                r={m.id === pickedId ? 6.5 : m.id === focusId ? 6 : 4.5}
+                strokeWidth={m.id === pickedId ? 2.5 : 1.5}
+                className={m.id === pickedId ? 'fill-card stroke-accent' : 'fill-accent stroke-card'}
+              />
             </g>
-          );
-        })}
-        <path d={marketLine} fill="none" strokeDasharray="5 4" strokeWidth={1.25} className="stroke-faint" />
-        {markets.map((m, i) => {
-          const p = yesOf(m);
-          const q = beliefs[i];
-          if (Math.abs(q - p) < 0.002) return null;
-          return (
-            <line
-              key={m.id}
-              x1={x(dues[i])}
-              x2={x(dues[i])}
-              y1={y(p)}
-              y2={y(q)}
-              strokeWidth={6}
-              strokeOpacity={0.3}
-              className={q > p ? 'stroke-up' : 'stroke-down'}
-            />
-          );
-        })}
-        <path d={beliefLine} fill="none" strokeWidth={2} className="stroke-accent" />
-        {markets.map((m, i) => (
-          <g key={m.id}>
-            <circle cx={x(dues[i])} cy={y(yesOf(m))} r={2.5} className="fill-faint" />
-            <circle
-              cx={x(dues[i])}
-              cy={y(beliefs[i])}
-              r={m.id === pickedId ? 6.5 : m.id === focusId ? 6 : 4.5}
-              strokeWidth={m.id === pickedId ? 2.5 : 1.5}
-              className={m.id === pickedId ? 'fill-card stroke-accent' : 'fill-accent stroke-card'}
-            />
-          </g>
-        ))}
+          ))}
+        </g>
       </svg>
     </div>
   );

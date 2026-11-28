@@ -16,6 +16,8 @@ export function RangeBrush({
   value,
   onChange,
   line = [],
+  startLabel,
+  endLabel,
 }: {
   start: number;
   end: number;
@@ -23,6 +25,10 @@ export function RangeBrush({
   onChange: (v: [number, number]) => void;
   /** A history to draw faintly behind, as (time, 0..1). */
   line?: { at: number; v: number }[];
+  /** Under the left end; its date when left out. */
+  startLabel?: string;
+  /** Under the right end; "now" when left out (a history ends now). */
+  endLabel?: string;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>(400);
   const h = 26;
@@ -30,7 +36,10 @@ export function RangeBrush({
   const x = (t: number) => ((t - start) / span) * width;
   const t = (px: number) => start + (Math.min(Math.max(px, 0), width) / width) * span;
   const drag = useRef<{ kind: 'a' | 'b' | 'window'; px: number; v: [number, number] } | null>(null);
-  const minSpan = span / 50;
+  // A short span gives its times of day, a longer one its days (#77: zooming to hours).
+  const label = (ms: number) =>
+    span < 2 * 86_400_000 ? new Date(ms).toISOString().slice(11, 16) : shortDate(ms).slice(0, 5);
+  const minSpan = span / 200;
 
   // One handler for the handles and the window, which say which they are (`data-kind`).
   function down(e: PointerEvent<SVGElement>) {
@@ -113,10 +122,10 @@ export function RangeBrush({
           />
         ))}
       </svg>
-      <div className="mt-0.5 flex justify-between font-mono text-[10px] text-faint">
-        <span>{shortDate(start).slice(0, 5)}</span>
-        <span>{shortDate((start + end) / 2).slice(0, 5)}</span>
-        <span>today</span>
+      <div className="mt-0.5 flex justify-between font-mono text-[10px] text-muted">
+        <span>{startLabel ?? label(start)}</span>
+        <span>{label((start + end) / 2)}</span>
+        <span>{endLabel ?? (startLabel ? label(end) : 'now')}</span>
       </div>
     </div>
   );

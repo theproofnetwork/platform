@@ -16,6 +16,7 @@ import {
   Collapsible,
   EmptyState,
   Note,
+  HoverPopover,
   Popover,
   PopoverClose,
   PopoverContent,
@@ -396,23 +397,19 @@ async function tutorialExample(): Promise<MarketJson | undefined> {
 /** The search syntax (`lib/query.ts`), behind a `?` beside the Search button. */
 function SearchHelp() {
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          title="Search syntax"
-          aria-label="Search syntax"
-          className="narrow:hidden"
-        >
+    // Opens at once on hover, as well as on a click (#78).
+    <HoverPopover
+      asChild
+      align="end"
+      className="w-[min(520px,calc(100vw-32px))] text-xs leading-normal text-muted"
+      trigger={
+        <Button type="button" variant="ghost" size="sm" aria-label="Search syntax" className="narrow:hidden">
           ?
         </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="text-xs leading-normal text-muted">
-        <SearchSyntax />
-      </PopoverContent>
-    </Popover>
+      }
+    >
+      <SearchSyntax />
+    </HoverPopover>
   );
 }
 
@@ -481,23 +478,26 @@ function Filters({ sorts, statuses, active }: { sorts: FilterChoice[]; statuses:
 /** "more" beside the top tags: the top {@link TAGS_MORE}, most used first, in a popover. */
 function MoreTags({ tags, current }: { tags: { tag: string; problems: number }[]; current: string | undefined }) {
   return (
-    <Popover>
-      <PopoverTrigger asChild>
+    // Opens at once on hover, as well as on a click (#78).
+    <HoverPopover
+      asChild
+      align="start"
+      className="w-[min(520px,calc(100vw-32px))]"
+      trigger={
         <Button type="button" variant="link" className="ml-0.5 text-xs">
           more
         </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start">
-        <p className="mb-2 font-sans text-xs text-muted">
-          {tags.length === TAGS_MORE ? `The ${TAGS_MORE} most used tags` : 'Every tag'}, most used first
-        </p>
-        <ScrollArea axis="y" scrollClassName="flex max-h-[60vh] flex-wrap gap-1.5 font-sans text-xs">
-          {tags.map((t) => (
-            <TagLink key={t.tag} tag={t.tag} current={current === t.tag} count={t.problems} />
-          ))}
-        </ScrollArea>
-      </PopoverContent>
-    </Popover>
+      }
+    >
+      <p className="mb-2 font-sans text-xs text-muted">
+        {tags.length === TAGS_MORE ? `The ${TAGS_MORE} most used tags` : 'Every tag'}, most used first
+      </p>
+      <ScrollArea axis="y" scrollClassName="flex max-h-[60vh] flex-wrap gap-1.5 font-sans text-xs">
+        {tags.map((t) => (
+          <TagLink key={t.tag} tag={t.tag} current={current === t.tag} count={t.problems} />
+        ))}
+      </ScrollArea>
+    </HoverPopover>
   );
 }
 
