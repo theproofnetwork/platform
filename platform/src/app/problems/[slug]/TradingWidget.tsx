@@ -86,10 +86,11 @@ export function TradingWidget({
     return (s && stagedPrice(yesOf(m), m.b, s)) ?? yesOf(m);
   };
   const setStage = (marketId: string, s: Pick<Stage, 'side' | 'amountMicro'> | null) => {
-    if (unresolved.has(marketId) && s !== null) return;
+    // Locked while Bet is sending, and a "?" stage afterwards: it can only be retried (#78's review), so
+    // neither an edit nor a clear can turn an order that may have filled into a second one.
+    if (busy || unresolved.has(marketId)) return;
     // A stage removed, or changed, is a new order next time: its old key goes with it.
     keys.current.delete(marketId);
-    if (s === null) setUnresolved((u) => (u.has(marketId) ? new Set([...u].filter((x) => x !== marketId)) : u));
     setStages((all) => {
       const rest = all.filter((x) => x.marketId !== marketId);
       // Newest first in the list, as the mockup's: the market being worked on on top.
@@ -212,7 +213,7 @@ export function TradingWidget({
             onHover={onHover}
             onDrag={(m, q) => {
               if (m.id !== pickedId) onPick(m.id);
-              if (unresolved.has(m.id)) return;
+              if (busy || unresolved.has(m.id)) return;
               setDraft(null);
               setStage(m.id, stageForBelief(yesOf(m), q, m.b));
             }}
@@ -231,7 +232,7 @@ export function TradingWidget({
               <div className="mt-2 flex flex-wrap items-center gap-3">
                 <span className="font-mono text-[17px]">{shortDate(selected.dueAt)}</span>
                 <SegmentedControl
-                  disabled={unresolved.has(selected.id)}
+                  disabled={busy || unresolved.has(selected.id)}
                   value={side}
                   onValueChange={(v) => {
                     if (sel) setStage(selected.id, { side: v, amountMicro: sel.amountMicro });
@@ -254,7 +255,7 @@ export function TradingWidget({
                 <label className="ml-auto flex items-center gap-1.5 border border-rule-strong px-2 focus-within:border-ink">
                   <span className="sr-only">Amount (+ buys, − sells)</span>
                   <Input
-                    disabled={unresolved.has(selected.id)}
+                    disabled={busy || unresolved.has(selected.id)}
                     inputMode="decimal"
                     value={draft ?? (sel && sel.amountMicro !== 0 ? amountText(sel.amountMicro) : '')}
                     placeholder="+0"
@@ -335,6 +336,12 @@ export function TradingWidget({
                       </span>
                       <button
                         type="button"
+                        disabled={busy || unresolved.has(s.marketId)}
+                        title={
+                          unresolved.has(s.marketId)
+                            ? 'No answer came for this order yet: press Bet to find out whether it filled'
+                            : undefined
+                        }
                         aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
                         onClick={() => setStage(s.marketId, null)}
                         className="cursor-pointer text-faint hover:text-ink"

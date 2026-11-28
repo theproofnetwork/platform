@@ -71,6 +71,10 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
   - **Seed:** the long discussion's filler comments get reactions.
   - **Tests:** `I77-AC1` (header) in `tests/unit/header-bar.test.ts`; `AC2` (ranking) in `tests/integration/ranking.test.ts`; `AC3` (forecast, 𝔼) in `tests/unit/forecast.test.ts` and `tests/integration/forecast.test.ts`; `AC4` (belief ↔ bets) in `tests/unit/forecast.test.ts`; `AC5` (cards) in `tests/unit/cards.test.ts`; `AC6` (staging) in `tests/unit/staging.test.ts`; `AC7` (Relevant, search) in `tests/integration/comments.test.ts`. `tests/workers` follow the new layout. All pass: 846 unit and integration tests, 20 browser tests.
   - Checked in a browser at 1280 and 390 px wide, including a bet placed from the widget.
+  - Review round 4 on #78:
+    - The widget locks a stage from the moment Bet sends it; a "?" stage can only be retried, not cleared.
+    - Statements over 20,000 characters in all are shown unhighlighted.
+    - Verifier names are normalised (compatibility forms, invisible and combining characters, digits that read as letters, separators) before the look-alike check, which also refuses "verified" and "admin".
   - Ranking without counts (the user, option C): the Resolved and Trades columns are gone, with `markets`/`trades` in `GET /ranking`. ROI is shown to two significant figures and the win rate to tens of percent.
   - Review round 3 on #78:
     - Migration 0018 clears `official` wherever the earlier 0017 set it.

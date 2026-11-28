@@ -38,6 +38,18 @@ describe('I77-AC9: a verifier’s name can’t pass for official', () => {
       'ProofExchange Lean',
     ])
       expect(verifierNameProblem(name), name).not.toBeNull();
+    // Spelled to slip past a plain match (#78's review): normalised before matching.
+    for (const name of [
+      'Lean 0ff1c1al',
+      'Lean ｏｆｆｉｃｉａｌ',
+      'Lean offi\u200Bcial',
+      'qed-market Lean',
+      'qed_market',
+      'ProofXchange',
+      'Verified Lean',
+      'Lean admin',
+    ])
+      expect(verifierNameProblem(name), name).not.toBeNull();
     expect(verifierNameProblem('Lean 4 + Mathlib (leanvfy)')).toBeNull();
   });
 });

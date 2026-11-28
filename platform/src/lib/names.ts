@@ -24,9 +24,26 @@ export function hasCheckMark(name: string): boolean {
  */
 const VERIFIER_LOOKALIKES = /[\u221A\u237B\u24E5\u{1F197}]|official|qed\s*market|proof\s*exchange/iu;
 
+/**
+ * A name as it reads, for matching look-alikes (#78's review): compatibility forms folded (fullwidth
+ * letters, ligatures), invisible and combining characters dropped, digits that pass for letters read as
+ * them, and everything that separates words removed, in lower case. Never stored or shown.
+ */
+export function readAs(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/[\p{M}\p{Cf}]/gu, '')
+    .toLowerCase()
+    .replace(/[0134578]/g, (d) => ({ '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '8': 'b' })[d]!)
+    .replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+/** Words a verifier's name may not read as, after `readAs`. */
+const VERIFIER_WORDS = /official|verified|admin|qedmarket|proofexchange|proofxchange/;
+
 /** Why a verifier's name is refused, or null. */
 export function verifierNameProblem(name: string): string | null {
-  if (hasCheckMark(name) || VERIFIER_LOOKALIKES.test(name))
+  if (hasCheckMark(name) || VERIFIER_LOOKALIKES.test(name) || VERIFIER_WORDS.test(readAs(name)))
     return 'a name without check marks, “official” or the platform’s name: whether a verifier is official is the platform’s to say';
   return null;
 }

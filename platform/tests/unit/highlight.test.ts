@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { highlightLean, MAX_HIGHLIGHT_LINE } from '@/server/highlight';
+import { highlightLean, MAX_HIGHLIGHT_LINE, MAX_HIGHLIGHT_TOTAL } from '@/server/highlight';
 
 describe('Lean highlighting (issue #77)', () => {
   it('colours a statement, line by line', async () => {
@@ -11,5 +11,8 @@ describe('Lean highlighting (issue #77)', () => {
 
   it('shows a statement with a huge line plain, so the page doesn’t grow by its tokens', async () => {
     expect(await highlightLean(`theorem x : ${'a '.repeat(MAX_HIGHLIGHT_LINE)}`)).toBeNull();
+    // Nor many lines just under the line limit (#78's review).
+    const dense = Array.from({ length: Math.ceil(MAX_HIGHLIGHT_TOTAL / 1000) + 1 }, () => 'a '.repeat(500)).join('\n');
+    expect(await highlightLean(dense)).toBeNull();
   });
 });
