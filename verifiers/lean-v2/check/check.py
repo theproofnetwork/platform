@@ -12,6 +12,8 @@ import px  # noqa: E402
 
 OF_CHALLENGE = sys.argv[2:] == ["of_challenge"]
 EXPORT = "/in/build.export"
+# Lean's own axioms and the kernel's built-in constants with all they stand on, from Init (Dockerfile).
+INIT_EXPORT = "/opt/px/init.export"
 MISMATCH = (
     "Const not found in solution", "Constant not found in solution", "Const does not match between challenge and target",
     "Challenge and solution constant kind don't match", "Challenge and solution theorem statement do not match",
@@ -68,8 +70,32 @@ def own_private_names(export, module):
     return False
 
 
+def lean_own(config):
+    """Whether the allowed axioms of the challenge's export are Lean's own (#111). comparator holds a
+    submission's axioms to the challenge's, and the challenge's build is untrusted: with `prelude` it
+    can declare `axiom propext : False`. So they are compared with Lean's, exported from Init when
+    the image was built, by comparator itself: each axiom's name, universe parameters and type, and
+    everything they and the kernel's built-in constants stand on (`Eq`, `Iff`, `Nat`, ...)."""
+    with open("/tmp/lean.json", "w") as f:
+        json.dump({**config, "theorem_names": [], "challenge_export": INIT_EXPORT}, f)
+    code, _, err = run("/opt/px/comparator", "--compare", "/tmp/lean.json")
+    message = error_of(err)
+    if code == 0:
+        return "accept", "ok", ""
+    name = re.search(r"'(.*)'$", message)
+    name = name.group(1)[:200] if name else "?"
+    if message.startswith(("Challenge and solution theorem statement do not match", "Challenge and solution constant kind don't match")):
+        return "decline", "challenge_invalid", f"The challenge redefines Lean's axiom {name}: {message}"
+    if message.startswith(("Const does not match between challenge and target", "Const not found in solution")):
+        return ("decline", "challenge_invalid", f"The challenge's {name} isn't Lean's own, and Lean's axioms or the "
+                f"kernel's built-in constants stand on it: {message}")
+    # Missing from Lean's own export: ours.
+    return "fault", "verifier_error", f"comparator failed comparing with Lean's own axioms ({code}): {message}"
+
+
 def challenge():
-    """Compared with itself: it has the theorem and all it stands on, on the allowed axioms and the `sorry` of its proof."""
+    """Compared with itself: it has the theorem and all it stands on, on the allowed axioms and the `sorry` of its proof.
+    Then its allowed axioms are compared with Lean's own."""
     config = json.loads(open("/in/ask.config").read())
     config["challenge_export"] = config["solution_export"]
     for sorry in ([], ["sorryAx"]):
@@ -82,7 +108,7 @@ def challenge():
         return ("decline", "challenge_invalid", "The statement depends on a private declaration of its own module, "
                 "which no submission can have.")
     if code == 0:
-        return "accept", "ok", ""
+        return lean_own(config)
     message = error_of(err)
     if message.startswith(MISMATCH + CHALLENGE + ("Illegal axiom detected: ",)):
         return "decline", "challenge_invalid", f"The challenge can't be judged: {message}"
