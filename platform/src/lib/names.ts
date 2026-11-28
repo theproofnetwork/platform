@@ -17,6 +17,20 @@ export function hasCheckMark(name: string): boolean {
   return new RegExp(CHECK_MARKS.source, 'u').test(name);
 }
 
+/**
+ * A verifier's name may also not look like the platform's own mark or word (#78's review): other
+ * tick-like signs (√ ⍻ ⓥ 🆗), "official", or the platform's names. The tick and "official" are
+ * the platform's to give (`verifiers.official`).
+ */
+const VERIFIER_LOOKALIKES = /[\u221A\u237B\u24E5\u{1F197}]|official|qed\s*market|proof\s*exchange/iu;
+
+/** Why a verifier's name is refused, or null. */
+export function verifierNameProblem(name: string): string | null {
+  if (hasCheckMark(name) || VERIFIER_LOOKALIKES.test(name))
+    return 'a name without check marks, “official” or the platform’s name: whether a verifier is official is the platform’s to say';
+  return null;
+}
+
 /** What to say when a name is refused for one. */
 export const CHECK_MARK_PROBLEM = 'a name without check marks (✓ ✔ ☑ ✅): the tick is the platform’s';
 

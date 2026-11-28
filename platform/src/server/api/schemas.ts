@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Manifest } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
-import { CHECK_MARK_PROBLEM, hasCheckMark } from '@/lib/names';
+import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
@@ -215,7 +215,9 @@ export const CreateVerifierRequest = z
       .min(1)
       .max(200)
       // The official tick is the platform's (issue #77): a name can't draw one of its own.
-      .refine((n) => !hasCheckMark(n), CHECK_MARK_PROBLEM),
+      .refine((n) => verifierNameProblem(n) === null, {
+        error: (iss) => verifierNameProblem(String(iss.input)) ?? 'invalid name',
+      }),
     description: z.string().max(20_000).optional(),
     locator: VerifierLocator,
     slug: Slug.optional(),

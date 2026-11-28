@@ -71,6 +71,13 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
   - **Seed:** the long discussion's filler comments get reactions.
   - **Tests:** `I77-AC1` (header) in `tests/unit/header-bar.test.ts`; `AC2` (ranking) in `tests/integration/ranking.test.ts`; `AC3` (forecast, 𝔼) in `tests/unit/forecast.test.ts` and `tests/integration/forecast.test.ts`; `AC4` (belief ↔ bets) in `tests/unit/forecast.test.ts`; `AC5` (cards) in `tests/unit/cards.test.ts`; `AC6` (staging) in `tests/unit/staging.test.ts`; `AC7` (Relevant, search) in `tests/integration/comments.test.ts`. `tests/workers` follow the new layout. All pass: 846 unit and integration tests, 20 browser tests.
   - Checked in a browser at 1280 and 390 px wide, including a bet placed from the widget.
+  - Review round 3 on #78:
+    - Migration 0018 clears `official` wherever the earlier 0017 set it.
+    - Changes to `official` are logged.
+    - Verifier names can't contain tick-like signs, "official" or the platform's name, and a non-official verifier says "third-party" in its mark.
+    - The Lean version shows only on the official verifier.
+    - Statements with lines over 2,000 characters are shown unhighlighted.
+    - Widget: a staged trade whose order got no answer is locked until Bet asks again with the same key; clearing a stage drops its key; a replayed order says "already placed earlier".
   - Fixes from the review on #78 (an AI reviewer's comment):
     - **Bet limit:** each order's limit is now the amount shown when the bet was staged, plus a cent for rounding. Before, the limit came from a fresh quote at click time. If the price moved, the order is refused rather than charged more.
     - **Retries:** a retried Bet keeps its idempotency key until the order fills or is refused, so it can't fill twice.
