@@ -71,6 +71,15 @@ function random(): number {
 }
 const between = (lo: number, hi: number) => lo + Math.floor(random() * (hi - lo + 1));
 const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+/** A shuffled copy (Fisher–Yates). */
+function shuffle<T>(items: readonly T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 /** Locator fields derived from a name: stable, well-formed, and fake. */
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
@@ -927,6 +936,72 @@ async function spreadHistory() {
 }
 
 /**
+ * Trading in the last day, for the home page's trending section (issue #76):
+ * up to twelve open markets, each moved by a different number
+ * of distinct traders (eight down to one), so the list has a clear order and
+ * the last 24 hours are its window (`server/trending.ts`). One more market gets
+ * a wash trader buying and selling back, which counts for nothing, so it stays
+ * off the list unless others move it. Runs after `spreadHistory`, so the trades
+ * stay recent; spread over the last 20 hours, in order.
+ */
+async function seedTrending(traders: Account[]) {
+  /** How many markets it moves in the last day: enough for the day to be the window. */
+  const TRENDING_SEEDED = 12;
+  const since = new Date();
+  // Open for at least another day, so they stay open while someone looks at the seeded data.
+  const live = await db.execute<{ id: string; yes: string; no: string }>(sql`
+    select m.id,
+      (select id from outcomes where market_id = m.id and ordinal = 0) as yes,
+      (select id from outcomes where market_id = m.id and ordinal = 1) as no
+    from markets m
+    where m.status = 'open' and m.due_at > now() + interval '1 day'
+    order by m.created_at, m.id`);
+  const moved = live.rows.slice(0, TRENDING_SEEDED + 1);
+  const washed = moved.length > TRENDING_SEEDED ? moved.pop() : undefined;
+  let count = 0;
+  for (const [i, market] of moved.entries()) {
+    // Eight traders on the first, then fewer, down to one: each buys once or twice, on the side it believes.
+    const movers = Math.max(1, 8 - Math.floor((i * 8) / TRENDING_SEEDED));
+    for (const trader of shuffle(traders).slice(0, movers)) {
+      const side = random() < 0.6 ? market.yes : market.no;
+      for (let k = between(1, 2); k > 0; k--) {
+        try {
+          await trade(trader.id, market.id, side, unitsToMicro(between(2, 12)), unitsToMicro(1000), null, db, 'web');
+          count++;
+        } catch {
+          // Out of credits: skip it.
+        }
+      }
+    }
+  }
+  if (washed) {
+    const washer = traders[traders.length - 1];
+    for (let k = 0; k < 6; k++) {
+      try {
+        await trade(washer.id, washed.id, washed.yes, unitsToMicro(30), unitsToMicro(1000), null, db, 'api');
+        await trade(washer.id, washed.id, washed.yes, -unitsToMicro(30), 0n, null, db, 'api');
+        count += 2;
+      } catch {
+        break;
+      }
+    }
+  }
+  await db.execute(sql`
+    with ranked as (
+      select id, row_number() over (order by created_at, id) as rn, count(*) over () as n
+      from orders where created_at >= ${since}
+    )
+    update orders o set created_at = now() - interval '20 hours' * (1 - ranked.rn::float / ranked.n)
+    from ranked where o.id = ranked.id
+  `);
+  await db.execute(sql`
+    update markets m set last_trade_at = (select max(o.created_at) from orders o where o.market_id = m.id)
+    where exists (select 1 from orders o where o.market_id = m.id and o.created_at >= now() - interval '1 day')
+  `);
+  return count;
+}
+
+/**
  * Markets that ran out of time: each gets a submission, then its due date,
  * trades and that submission move into the past (a seed may rewrite history;
  * the app never does). The submission was made before the due date and has
@@ -1041,6 +1116,7 @@ async function main() {
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
   await expireMarkets(expired);
+  const recent = await seedTrending(traders);
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
   await recordParticipants(db);
@@ -1053,7 +1129,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades (+${recent} in the last day), ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
