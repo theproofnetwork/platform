@@ -6,8 +6,8 @@ describe('a node’s disk', () => {
   it('reserves what the executor reserves', () => {
     // Read from the executor, so that changing it there breaks this.
     const source = readFileSync(new URL('../../../executor/src/job.rs', import.meta.url), 'utf8');
-    // The code only: an old formula left in a comment must not pass.
-    const job = source.replace(/\/\/.*$/gm, '');
+    // The code only: an old formula left in a comment (`//` or `/* */`) must not pass.
+    const job = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     const [, times, over, plus] =
       /let room = \(\(lease\.resources\.disk_mb\s*\*\s*(\d+)\s*\/\s*(\d+)\s*\+\s*(\d+)\)\s*<<\s*20\)/.exec(job) ?? [];
     expect(times, 'the reserve in job.rs').toBeDefined();
