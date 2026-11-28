@@ -44,7 +44,8 @@ compile ends as `couldnt_finish` too, as a dependency that doesn't build does. N
 
 ## Allowed axioms
 
-A challenge may choose what a proof may depend on (its parameter `axioms`): some of `propext`, `Quot.sound` and
-`Classical.choice`, with the first two always included, since Lean's own library rests on them. Leaving out
-`Classical.choice` asks for a constructive proof. Without a choice, all three are allowed. Nothing beyond these can be
-allowed (no `sorryAx`, no `Lean.ofReduceBool`).
+Proofs may use `propext`, `Quot.sound` and `Classical.choice`. A challenge can be **constructive** (its parameter
+`constructive`): then `Classical.choice` is refused, in the proof and in everything the statement stands on, so a
+statement about real numbers or using Mathlib's classical instances can't be constructive. `propext` and `Quot.sound`
+are always allowed, since Lean's own library rests on them. Nothing beyond these can be allowed (no `sorryAx`, no
+`Lean.ofReduceBool`).

@@ -70,10 +70,10 @@ class Verifier(unittest.TestCase):
         self.sources[(url, commit)] = bundle
         return {"name": name, "url": url, "commit": commit, **more}
 
-    def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal", axioms=None):
+    def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal", constructive=None):
         challenge = challenge or self.lean("Chal", {"Chal.lean": CHALLENGE})
         params = {"challenge": {"commit": challenge[0], "params": {"module": c_module, "theorem": theorem,
-                                                                   **({"axioms": axioms} if axioms is not None else {})}}}
+                                                                   **({"constructive": constructive} if constructive is not None else {})}}}
         done = self.go("check_challenge", {"challenge": challenge[1]}, params)
         if done != ("passed", "ok"):
             return done
@@ -495,18 +495,17 @@ exit 1
 
     # -- the allowed axioms (#45, part 2) ------------------------------------------------------
 
-    def test_a_challenge_chooses_the_axioms_a_proof_may_use(self):
+    def test_a_constructive_challenge_refuses_classical_choice(self):
         classical = "theorem target : 1 + 1 = 2 := by\n  have _ := Classical.em True\n  rfl\n"
         self.expect(("passed", "ok"), self.sub(classical))
-        self.expect(("rejected", "disallowed_axiom"), self.sub(classical), axioms=["propext", "Quot.sound"])
-        # A proof on the axioms it allows passes.
-        self.expect(("passed", "ok"), self.sub(PROOF), axioms=["propext", "Quot.sound"])
+        self.expect(("passed", "ok"), self.sub(classical), constructive=False)
+        self.expect(("rejected", "disallowed_axiom"), self.sub(classical), constructive=True)
+        # A proof without it passes.
+        self.expect(("passed", "ok"), self.sub(PROOF), constructive=True)
 
-    def test_a_challenge_can_allow_no_other_axioms(self):
-        # Nor fewer than Lean's own library needs: no statement could be checked without them.
-        for axioms in (["sorryAx"], ["propext", "Lean.ofReduceBool"], "propext", [], ["propext", "Classical.choice"]):
-            self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), axioms=axioms)
-
+    def test_a_constructive_flag_that_is_not_a_boolean_makes_the_challenge_invalid(self):
+        for value in ("yes", 1, ["propext"]):
+            self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), constructive=value)
 
 if __name__ == "__main__":
     unittest.main()
