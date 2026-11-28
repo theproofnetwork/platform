@@ -66,6 +66,7 @@ def main(side):
         for m, olean in by_name[name]["modules"]:
             modules_of[c].setdefault(m, olean)
 
+    aliases_of = {c: sorted(a for a in by_name if one[a] == c and a != c) for c in set(one.values())}
     order, below = [], {}
 
     def add(name, path=()):
@@ -102,7 +103,9 @@ def main(side):
             "key": {**about(name), "opts": by_name[name]["opts"], "needs": [about(n) for n in needs], "commit": p["commit"]},
             "wants": sorted(set([f"{sub}/{config}" if sub else config] + wants(sub, modules))),
             # Most modules follow from what is wanted (dep.py); only the others are named.
-            "value": {"lib": LIB, "modules": [m for m, o in modules if o != default(m)]},
+            "value": {"lib": LIB, "modules": [m for m, o in modules if o != default(m)],
+                      # The other names of a need, so that its dependents find it by any of them (#45).
+                      **({"aliases": others} if (others := {str(j): aliases_of[n] for j, n in enumerate(needs) if aliases_of[n]}) else {})},
         })
     # Every name Lake knows the package by, with the item whose archive it is.
     packages = [{**about(n), "item": place[one[n]], "wants": items[place[one[n]]]["wants"]}

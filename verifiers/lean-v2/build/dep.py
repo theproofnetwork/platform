@@ -34,8 +34,11 @@ def main():
     (package / ".lake").mkdir(exist_ok=True)
     (package / ".lake" / "archived").touch()
     px.ensure_manifest(package, key["manifestFile"])
-    px.overrides([({**n, "inherited": False}, px.IN / f"need-{i}.archive" / n["subDir"])
-                  for i, n in enumerate(key["needs"])], px.TMP / "overrides.json")
+    # A need required under several names is one archive; each name must lead to it (#45).
+    aliases = (item.get("value") or {}).get("aliases") or {}
+    px.overrides([({**n, "name": name, "inherited": False}, px.IN / f"need-{i}.archive" / n["subDir"])
+                  for i, n in enumerate(key["needs"]) for name in [n["name"], *aliases.get(str(i), [])]],
+                 px.TMP / "overrides.json")
     if modules:
         options = [f"-K{k}={v}" for k, v in sorted(key["opts"].items())]
         # In parts, so that a run that is cut short loses little: between two of them nothing is half written.
