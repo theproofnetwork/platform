@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import type { Fields } from '@/lib/contract/parameters';
 import { submissionPath, submitPath } from '@/lib/paths';
-import { buildLocator, countsFor, splitRepoLink, targets, yesPayout } from '@/lib/submissions';
+import {
+  buildLocator,
+  countsFor,
+  splitRepoLink,
+  SUBMIT_MESSAGES,
+  targets,
+  verifierNotice,
+  yesPayout,
+} from '@/lib/submissions';
 
 const DAY = 86_400_000;
 const NOW = Date.parse('2026-11-27T12:00:00Z');
@@ -111,5 +119,25 @@ describe('proof submissions (issue #68)', () => {
       ['c1', ['b', 'c'], 4],
       ['c2', ['x'], 1],
     ]);
+  });
+});
+
+describe('the submit page when the verifier can’t run (issue #82)', () => {
+  it('issue #82 shows no notice while the verifier is ready', () => {
+    expect(verifierNotice({ state: 'ready', reason: null })).toBeNull();
+    expect(verifierNotice(undefined)).toBeNull();
+  });
+
+  it('issue #82 says why a failed or blocked verifier takes no submissions', () => {
+    expect(verifierNotice({ state: 'failed', reason: 'lean: image_not_found' })).toMatch(
+      /can’t run right now \(lean: image_not_found\)\. It takes no submissions/,
+    );
+    expect(verifierNotice({ state: 'blocked', reason: 'dishonest' })).toMatch(/blocked .*\(dishonest\)/);
+    expect(verifierNotice({ state: 'preparing', reason: null })).toMatch(/being prepared/);
+  });
+
+  it('issue #82 explains both refusals of POST /markets/{id}/submissions', () => {
+    expect(SUBMIT_MESSAGES.verifier_unusable).toBeDefined();
+    expect(SUBMIT_MESSAGES.verifier_not_ready).toBeDefined();
   });
 });
