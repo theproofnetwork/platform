@@ -611,7 +611,7 @@ function CommentItem({
             <bdi className="font-semibold text-ink group-hover:underline">{c.author.displayName}</bdi>
             <span className="font-mono text-xs group-hover:text-ink">@{c.author.handle}</span>
           </Link>
-          {c.author.banned && <Badge className="border-down/40 text-down">banned</Badge>}
+          {c.author.banned && <Badge tone="down">banned</Badge>}
           {c.author.isYou && <span>(you)</span>}
           <Stake stake={c.author.stake} />
         </div>
