@@ -120,6 +120,7 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
     - The follower count no longer counts the viewer's own follow twice after a poll.
     - `HoverPopover` opened by a click or the keyboard moves the focus in, so its links can be reached with Tab; a click on a hover-opened card keeps it open. Browser tests `I78`.
     - The trading widget lists, totals and places only stages with an amount on an open market (`placeable`).
+    - After Max's review of #98: a "?" stage stays listed, marked "market closed", until Bet's replay resolves it; Bet says why it is disabled (`betBlocked`); the note under Bet states `orderBound`'s cent of tolerance for buys and sales (`boundNote`).
 - **Bug fixes #27, #25, #48, #40, #55, #58, #59, #60, #61, #63 (platform, 2026-11-26, branch `bug-fixes`, asked for directly):**
   - **#27:** a lost race on creating a challenge returns the existing one (`pgConstraint` reads the constraint through Drizzle's wrapper).
   - **#25 (F-002-AC6):** the API rate limit is one bucket per account (`account:<id>`), shared by the session and every token; admin credentials keep a larger one.

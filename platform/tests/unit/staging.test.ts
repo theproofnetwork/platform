@@ -3,6 +3,10 @@ import fc from 'fast-check';
 import { costToTrade } from '@/lib/lmsr';
 import { logit } from '@/lib/forecast';
 import {
+  betBlocked,
+  boundNote,
+  CENT_MICRO,
+  ORDER_TOLERANCE_MICRO,
   orderBound,
   orderShares,
   parseAmount,
@@ -110,5 +114,43 @@ describe('I78: the widget lists, totals and places only stages that can be order
     expect(shown.map((s) => s.marketId)).toEqual(['a', 'c']);
     expect(stageTotals(shown)).toEqual({ buysMicro: 5_000_000, salesMicro: 2_000_000 });
     expect(placeable([{ marketId: 'b', side: 'yes' as const, amountMicro: 0 }], ['b'])).toEqual([]);
+  });
+});
+
+describe('I78: a "?" stage stays until Bet resolves it, and Bet says why it is disabled (#98 review)', () => {
+  const stage = (marketId: string, amountMicro: number) => ({ marketId, side: 'yes' as const, amountMicro });
+
+  it('keeps a stage whose order got no answer even after its market closed, so Bet can replay it', () => {
+    expect(placeable([stage('closed', 5_000_000)], [], ['closed']).map((s) => s.marketId)).toEqual(['closed']);
+    // Without a try in doubt, a closed market's stage can't be placed.
+    expect(placeable([stage('closed', 5_000_000)], [], [])).toEqual([]);
+  });
+
+  it('says why nothing can be placed, and nothing when something can', () => {
+    expect(betBlocked([], ['a'])).toMatch(/nothing staged/i);
+    expect(betBlocked([stage('a', 0)], ['a'])).toMatch(/type an amount/i);
+    expect(betBlocked([stage('closed', 5_000_000)], ['a'])).toMatch(/market has closed/i);
+    expect(betBlocked([stage('closed', 5_000_000)], [], ['closed'])).toBeNull();
+    expect(betBlocked([stage('a', 5_000_000)], ['a'])).toBeNull();
+  });
+});
+
+describe('I78: the note under Bet says the bound orderBound sends (#98 review)', () => {
+  const cents = ORDER_TOLERANCE_MICRO / CENT_MICRO;
+  const tolerance = `${cents} ${cents === 1 ? 'cent' : 'cents'}`;
+
+  it('matches orderBound: a buy at most its amount plus the tolerance, a sale at least its amount less it', () => {
+    expect(orderBound({ amountMicro: 300_000_000 })).toBe(300_000_000n + BigInt(ORDER_TOLERANCE_MICRO));
+    expect(orderBound({ amountMicro: -300_000_000 })).toBe(-300_000_000n + BigInt(ORDER_TOLERANCE_MICRO));
+    expect(boundNote([{ amountMicro: 1 }, { amountMicro: 2 }])).toBe(
+      `One order per market: no buy costs more than its amount staged plus ${tolerance}.`,
+    );
+    expect(boundNote([{ amountMicro: -1 }, { amountMicro: -2 }])).toBe(
+      `One order per market: no sale pays less than its amount staged minus ${tolerance}.`,
+    );
+    expect(boundNote([{ amountMicro: 1 }, { amountMicro: -2 }])).toBe(
+      `One order per market: no buy costs more than its amount staged plus ${tolerance}, and no sale pays less than its amount staged minus ${tolerance}.`,
+    );
+    expect(tolerance).toBe('1 cent');
   });
 });
