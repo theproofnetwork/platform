@@ -1,5 +1,21 @@
 @import 'tailwindcss';
 
+/*
+ * The gap between an amount and \$ is a narrow no-break space (U+202F, `CURRENCY_GAP`).
+ * Serif and sans fonts draw it narrow already; a monospace font gives it a full cell, as wide
+ * as a digit. So, in the monospace stack only, this face draws that one character from a
+ * proportional system font, scaled to about two thirds of a digit: slightly narrower than a
+ * full space (#77). It covers nothing else (`unicode-range`); without any of these fonts the
+ * monospace font draws it as before.
+ */
+@font-face {
+  font-family: 'Narrow gap';
+  src: local('Arial'), local('Helvetica'), local('Segoe UI'), local('DejaVu Sans'), local('Liberation Sans');
+  unicode-range: U+202F;
+  /* Two thirds of a monospace digit: a slightly narrower gap, not none. */
+  size-adjust: 190%;
+}
+
 @theme {
   --color-bg: #fefefd;
   --color-ink: #1d1d1d;
@@ -17,7 +33,8 @@
   --color-down: #b31b1b;
 
   --font-serif: Georgia, 'Times New Roman', serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* `Narrow gap` first: it only draws the gap between an amount and \$, see the top of this file. */
+  --font-mono: 'Narrow gap', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-sans: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
 
   /* The caret in a `CodeInput` box. */

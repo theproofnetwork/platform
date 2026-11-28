@@ -19,8 +19,11 @@ const MICRO = 1_000_000n;
  */
 export const CURRENCY = '\\$';
 
-/** Between an amount and the symbol after it: a no-break space, so "12.50 \\$" never wraps apart. */
-export const CURRENCY_GAP = '\u00a0';
+/**
+ * Between an amount and the symbol after it: a narrow no-break space (U+202F), so "12.50 \\$"
+ * never wraps apart and the symbol sits a little closer than a full space would put it (#77).
+ */
+export const CURRENCY_GAP = '\u202f';
 
 /** A number followed by the symbol: "12.50 \\$". */
 export function withCurrency(amount: string): string {
