@@ -52,6 +52,8 @@ export interface MarketJson {
   resolvedOutcome: OutcomeLabel | null;
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
+  /** Past its due date, held by a submission that couldn't finish: it may be submitted again until then (issue #85). */
+  resubmitUntil: string | null;
   createdAt: string;
 }
 

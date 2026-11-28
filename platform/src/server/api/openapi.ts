@@ -382,13 +382,13 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. A pass takes two agreeing runs on different machines. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. Its submitter may do that for 7 days after the `couldnt_finish`, also past a market’s due date: the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 7 days are over. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
       ok: { status: 201, schema: S.Submission, description: 'The submission, queued for checking.' },
       errors: {
         404: 'not_found',
-        409: 'market_not_open or market_closed (past its due date).',
+        409: 'market_not_open, or market_closed (past its due date, and not the same code again within 7 days of a `couldnt_finish`).',
         422: 'invalid_job: the job doesn’t match what the verifier takes; nothing was queued.',
       },
     }),
@@ -400,7 +400,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A problem’s submissions',
       description:
-        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them.',
+        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `countsAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },

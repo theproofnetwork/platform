@@ -61,6 +61,7 @@ import type { Db } from './ledger';
 import { recentParticipantsJoin } from './participants';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
+import { resubmitWindows } from './verification/outcome';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -214,6 +215,7 @@ function presentMarket(
   rows: Outcome[],
   solution: { submissionId: string; handle: string } | null,
   texts: ChallengeTexts,
+  resubmitUntil: Date | null = null,
 ) {
   const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
   const ps = prices(
@@ -247,6 +249,7 @@ function presentMarket(
     resolvedOutcome: (resolved?.label ?? null) as 'yes' | 'no' | null,
     resolvedAt: m.resolvedAt,
     solution,
+    resubmitUntil,
     createdAt: m.createdAt,
   };
 }
@@ -268,6 +271,9 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
         .where(inArray(submissions.id, solutionIds))
     : [];
   const solverBy = new Map(solvers.map((s) => [s.id, s.handle]));
+  const now = new Date();
+  const due = rows.filter((r) => marketPhase(r.market, now) === 'closed').map((r) => r.market.id);
+  const windows = await resubmitWindows(due, database, now);
   return rows.map((r) => {
     const sid = r.market.resolvedSubmissionId;
     return presentMarket(
@@ -278,6 +284,7 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
       outcomeRows.filter((o) => o.marketId === r.market.id),
       sid ? { submissionId: sid, handle: solverBy.get(sid) ?? '' } : null,
       texts,
+      windows.get(r.market.id) ?? null,
     );
   });
 }
@@ -1292,6 +1299,7 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     message: s.message,
     evidenceUrl: s.evidenceUrl,
     createdAt: s.createdAt,
+    countsAt: s.countsAt,
     decidedAt: s.decidedAt,
   };
 }

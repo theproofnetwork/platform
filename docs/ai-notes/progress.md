@@ -121,6 +121,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 - **"Deploy dev" past a dashboard edit (issue #105, 2026-11-28):** `ADMIN_EMAILS`, set in the dashboard, made the deploy abort; #102 declared it, and the workflow got `overwrite_dashboard` (off by default) for the difference the config can't express. How it works: [backend-redesign.md](backend-redesign.md), "Running it".
 
+- **A "couldn't finish" holds its market (issue #85, 2026-11-28):** decision 2 of [market-lifecycle.md](market-lifecycle.md). A market past its due date doesn't resolve NO while a submission made in time ended `couldnt_finish` less than 7 days ago (`RESUBMIT_WINDOW_MS`), unless that code was since rejected. Its submitter may submit the same locator again in that window, also past the due date; the new row keeps the first one's submission time in `submissions.counts_at` (migration `0017`), which `settleDue`, `resolvePassed` and `countsFor` now use. A late resubmission that can't finish either doesn't start a new week. `Market.resubmitUntil` and the market page say until when. Tests: `issue #85` in `platform/tests/integration/outcome.test.ts`; the seed's closed twin-primes market is held this way.
+
 ## In progress
 
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.
