@@ -106,4 +106,6 @@ Choices made where the mockups leave something open. Each is easy to change; say
 8. **Cards keep the short id (`P123`)** before the title. The mockups have none, but #38's review asked for it on every row.
 9. **Tags are not on the cards** (the mockups have none); the tag row on the home page still filters.
 10. **The widget stages an incoherent belief** (lower by a later date) with a warning instead of refusing it, since each market trades on its own. It does not optimise under a budget (forecast.md).
+12. **Answered (the user, 2026-11-28):** emoji reactions count as comment votes, so there are no ▲▼ votes. The verifier shows only the Lean version, since Mathlib isn't fixed by a verifier. Generalising is #79.
+13. **Open:** should a discussion's sort apply to replies at every level, as Reddit does? Today replies are oldest first under every sort.
 11. **The "Open" TODO in the trading-widget mockup** (adjust or interpolate several markets in one drag) and **the security warning's exact wording** (TODO in the sketch) are left as they are: one market per drag; "User content — read the full source first."
