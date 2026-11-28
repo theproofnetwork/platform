@@ -238,10 +238,16 @@ export const verifiers = pgTable(
      * registering it; nothing else about the verifier changes with it.
      */
     official: boolean('official').notNull().default(false),
+    /**
+     * What it checks with at its commit, e.g. `{ lean: "v4.34.0-rc2" }` (issue #79,
+     * `lib/verifier-versions.ts`). Declared at registration, never changed after.
+     */
+    versions: jsonb('versions').$type<Record<string, string>>().notNull().default({}),
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
     check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
+    check('verifiers_versions_object', sql`jsonb_typeof(${t.versions}) = 'object'`),
     uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),
   ],
 );
