@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { accounts, markets, outcomes } from '@/db/schema';
 import { createMarket, makerValueMicro, marketCollateralMicro, quote, resolve, trade } from '@/server/engine';
 import { reconcileBalances } from '@/server/ledger';
+import { sendTransfer } from '@/server/transfers';
 import { prices } from '@/lib/lmsr';
 import { unitsToMicro } from '@/lib/money';
 import {
@@ -142,11 +143,15 @@ describe('trade', () => {
 });
 
 describe('resolve', () => {
-  it('pays winners 1 per share, returns the maker’s rest to the creator, and conserves credits', async () => {
+  it('pays winners 1 per share, returns the maker’s rest to the creator, and conserves credits, transfers included (I70)', async () => {
     const { creator, market } = await openMarket();
     const alice = await makeTrader('alice');
     const bob = await makeTrader('bob');
     await trade(alice.id, market.marketId, market.yes, 80_000_000n, MAX, null, db);
+    // Money sent between traders moves balances, never the total (issue #70).
+    await sendTransfer({ fromAccountId: alice.id, to: 'creator', amountMicro: 5_000_000n }, db);
+    await sendTransfer({ fromAccountId: bob.id, to: 'creator', amountMicro: 2_000_000n }, db);
+    expect(await totalBalance()).toBe(3n * STARTING_MICRO);
     await trade(bob.id, market.marketId, market.no, 30_000_000n, MAX, null, db);
     const aliceBefore = await balanceOf(alice.id);
     const bobBefore = await balanceOf(bob.id);
@@ -159,7 +164,9 @@ describe('resolve', () => {
     expect(await balanceOf(alice.id)).toBe(aliceBefore + 80_000_000n);
     expect(await balanceOf(bob.id)).toBe(bobBefore);
     expect(await balanceOf(maker)).toBe(0n);
-    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - market.collateralMicro + makerBefore - 80_000_000n);
+    expect(await balanceOf(creator.id)).toBe(
+      STARTING_MICRO - market.collateralMicro + 7_000_000n + makerBefore - 80_000_000n,
+    );
     const [m] = await db.select().from(markets).where(eq(markets.id, market.marketId));
     expect(m.status).toBe('resolved');
     expect(await totalBalance()).toBe(3n * STARTING_MICRO);

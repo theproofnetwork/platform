@@ -10,6 +10,7 @@ import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
+import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -946,6 +947,50 @@ export const Orders = z
     nextCursor: Cursor,
   })
   .meta({ id: 'Orders' });
+
+// Transfers (issue #70): play money sent to another trader.
+
+export const TransferRequest = z
+  .object({
+    to: Handle.meta({ description: 'The recipient’s handle. They need a public profile (`GET /accounts/{handle}`).' }),
+    amountMicro: MicroInput.meta({
+      description: `${MICRO_DESCRIPTION} More than 0 and at most your balance. A JSON integer is also accepted.`,
+    }),
+    note: z
+      .string()
+      .max(TRANSFER_NOTE_MAX)
+      .nullable()
+      .optional()
+      .meta({
+        description: `Optional, at most ${TRANSFER_NOTE_MAX} characters, for the recipient: plain text on one line (line breaks and control characters become spaces).`,
+      }),
+    idempotencyKey: IdempotencyKey.optional().meta({
+      description:
+        'Retrying with the same key returns the original transfer instead of sending again. The header `Idempotency-Key` works too.',
+    }),
+  })
+  .strict()
+  .meta({ id: 'TransferRequest' });
+
+export const Transfer = z
+  .object({
+    id: Id,
+    direction: z.enum(['sent', 'received']).meta({ description: 'Whether you sent it or received it.' }),
+    counterparty: z
+      .object({ handle: z.string(), displayName: z.string(), isBot: z.boolean() })
+      .meta({ description: 'The other side: the recipient of one you sent, the sender of one you received.' }),
+    amountMicro: Micro.meta({ description: 'Always positive; `direction` says which way it went.' }),
+    note: z.string().nullable(),
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'Transfer' });
+
+export const SentTransfer = Transfer.extend({
+  balanceAfterMicro: Micro.meta({ description: 'Your balance after it (on a replay, your balance now).' }),
+  replayed: z.boolean(),
+}).meta({ id: 'SentTransfer' });
+
+export const TransferList = z.object({ items: z.array(Transfer), nextCursor: Cursor }).meta({ id: 'TransferList' });
 
 export const TokenRecord = z
   .object({
