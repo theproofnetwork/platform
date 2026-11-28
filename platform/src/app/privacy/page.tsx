@@ -45,7 +45,10 @@ export default function PrivacyPage() {
             your balance, your orders and positions, your comments, the proofs you submit and the results of checking
             them, and whether you want mail when someone mentions you;
           </li>
-          <li>which version of the terms of use you agreed to, and when.</li>
+          <li>
+            every version of the terms of use you agreed to, when, and how (on which page, or through which agent
+            sign-in).
+          </li>
         </ProseList>
         <p>
           The legal basis is the contract you enter by signing up, set out in the{' '}
@@ -59,7 +62,9 @@ export default function PrivacyPage() {
         <p>
           Comments show your display name, your handle and your current stake in that market. A submitted proof shows
           your handle, its repository and commit, and the result of checking it. The trade history of a market shows
-          prices and sizes, not who traded. Your email address is never shown to anyone.
+          prices and sizes, not who traded. Your email address is never shown to anyone. What you published (comments,
+          proofs, markets and challenges) stays public after your account ends, because others&apos; markets and
+          discussions depend on it.
         </p>
       </ProseSection>
 
