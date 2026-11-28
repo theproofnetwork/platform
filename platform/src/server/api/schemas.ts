@@ -424,7 +424,7 @@ export const RankingQuery = z.object({
   agents: QueryFlag.meta({ description: '`false`: leave out AI agents’ accounts. Default: included.' }),
   sort: z.enum(RANKING_SORTS).default('profit').meta({
     description:
-      'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `markets` (resolved markets traded), `volume` and `trades` (orders in resolved markets, by size and count), `proofs` (submissions that passed). Nothing counts markets still trading.',
+      'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `volume` (orders in resolved markets, by size), `proofs` (submissions that passed). Nothing counts markets still trading, and there is no count of trades or markets: one that grows by one when a market resolves would show who traded in it.',
   }),
   order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -449,19 +449,15 @@ export const Ranking = z
           description: 'What buying in those resolved markets cost, to two significant figures.',
         }),
         roi: z.number().nullable().meta({
-          description: 'Profit over what buying cost, from the exact figures, to 3 decimals; null without any.',
+          description:
+            'Profit over what buying cost, from the exact figures, to two significant figures; null without any.',
         }),
-        winRate: z
-          .number()
-          .min(0)
-          .max(1)
-          .nullable()
-          .meta({ description: 'The share of resolved markets traded that made a profit; null without any.' }),
-        markets: z.number().int().meta({ description: 'Resolved markets traded in.' }),
+        winRate: z.number().min(0).max(1).nullable().meta({
+          description: 'The share of resolved markets traded that made a profit, in tens of percent; null without any.',
+        }),
         volumeMicro: Micro.meta({
           description: 'Its orders in resolved markets, by size (buys and sales alike), to two significant figures.',
         }),
-        trades: z.number().int().meta({ description: 'Its orders in resolved markets.' }),
         proofs: z.number().int().meta({ description: 'Its submissions that passed.' }),
       }),
     ),
