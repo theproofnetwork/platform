@@ -60,8 +60,10 @@ export function HoverPopover({
   const hover = (next: boolean) => (e: React.PointerEvent) => {
     if (e.pointerType !== 'mouse') return;
     if (timer.current) clearTimeout(timer.current);
-    // A short delay closing, so the pointer can cross the gap into the card.
-    timer.current = setTimeout(() => setOpen(next), next ? 150 : 200);
+    // Opens at once (PR #78's review: tooltips show immediately on hover); a short delay closing, so the
+    // pointer can cross the gap into the card.
+    if (next) setOpen(true);
+    else timer.current = setTimeout(() => setOpen(false), 200);
   };
   return (
     <P.Root open={open} onOpenChange={setOpen}>
