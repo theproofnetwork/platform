@@ -9,6 +9,19 @@ pub const MAX_OUTPUT_BYTES: u64 = 50_000_000_000;
 /// A step with an archive exits with this to save what it has and be run again.
 pub const AGAIN: u8 = 75;
 pub const MAX_IMAGE_BYTES: u64 = 10_000_000_000;
+/// Of what a node says it has, the Worker takes so many, the most recently used first.
+pub const MAX_HELD_IMAGES: usize = 64;
+pub const MAX_HELD_TREES: usize = 256;
+
+/// What a node asks for work with (`LeaseRequest`): what it has unpacked, so that it gets a job
+/// that needs it. Only to choose a job: whatever it is given is checked by its hash all the same.
+#[derive(Debug, Default, Serialize)]
+pub struct Held {
+    /// Images, by digest.
+    pub images: Vec<String>,
+    /// Directories that steps read, by the hash of what was downloaded (`cache.rs`).
+    pub trees: Vec<String>,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -413,6 +426,23 @@ mod tests {
         let report: Report = serde_json::from_str(text).unwrap();
         let again = serde_json::to_value(&report).unwrap();
         assert_eq!(again, serde_json::from_str::<serde_json::Value>(text).unwrap());
+        let held = Held {
+            images: vec!["a".repeat(64)],
+            trees: vec!["b".repeat(64), "c".repeat(64)],
+        };
+        let text = include_str!("../../contract/examples/lease-request.json");
+        assert_eq!(
+            serde_json::to_value(&held).unwrap(),
+            serde_json::from_str::<serde_json::Value>(text).unwrap()
+        );
+    }
+
+    #[test]
+    fn says_no_more_of_what_it_has_than_the_worker_takes() {
+        let text = include_str!("../../contract/lease-request.schema.json");
+        let schema: serde_json::Value = serde_json::from_str(text).unwrap();
+        let most = |field: &str| schema["properties"][field]["maxItems"].as_u64().unwrap() as usize;
+        assert_eq!((most("images"), most("trees")), (MAX_HELD_IMAGES, MAX_HELD_TREES));
     }
 
     #[test]
