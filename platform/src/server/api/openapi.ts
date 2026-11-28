@@ -231,6 +231,57 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: { 404: 'not_found' },
     }),
   );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/pause',
+      tags: ['markets'],
+      summary: 'Pause a market',
+      description:
+        'Admins only. Until it is resumed, the market takes no quotes or orders (`409 market_paused`), its new submissions are taken and stored but not run, and it doesn’t resolve, neither on a passing submission nor at its due date. The due date doesn’t move: once resumed, it is decided by the submissions made by then. The reason is public (`pause` on the market).',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.MarketActionRequest) },
+      ok: { status: 200, schema: S.Market, description: 'The market, paused.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_paused: already paused; market_already_resolved or market_not_open: it has ended.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/resume',
+      tags: ['markets'],
+      summary: 'Resume a paused market',
+      description:
+        'Admins only. Trading goes on until the due date, held submissions start their runs, and the market resolves if its verdicts so far decide it (YES on a pass made by the due date; NO past the due date with every submission made by then decided).',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.MarketActionRequest) },
+      ok: { status: 200, schema: S.Market, description: 'The market, resumed.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_not_paused; market_already_resolved or market_not_open: it has ended.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/void',
+      tags: ['markets'],
+      summary: 'Void a market',
+      description:
+        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not. From the market maker, each account gets back what it paid in net (the cost of its buys minus the proceeds of its sells), if that is more than 0, and its shares are gone; the creator gets the rest of the collateral. If traders who sold above cost took out more than the collateral, what the maker holds is shared out in proportion instead. Nothing comes from the treasury. Submissions it held, which no other market can use, end as `couldnt_finish` with reason `market_voided`, without a run.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.MarketActionRequest) },
+      ok: { status: 200, schema: S.Market, description: 'The market, voided.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_already_resolved; market_not_open: already voided.',
+      },
+    }),
+  );
   // -- problems ---------------------------------------------------------------
   r.registerPath(
     op({

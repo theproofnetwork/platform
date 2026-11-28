@@ -23,6 +23,7 @@ import * as events from '../events';
 import { mailMentions } from '../mentions';
 import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
 import { createSubmission } from '../submissions';
+import * as marketAdmin from '../market-admin';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
@@ -204,6 +205,32 @@ export const postMarket = route(async (req) => {
     slug: body.slug,
   });
   return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
+});
+
+/** Admins only (issue #16): no trading, submissions held, no settling, until resumed. */
+export const postMarketPause = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.pause(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
+});
+
+export const postMarketResume = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.resume(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
+});
+
+/** Admins only (issue #16): ends the market without an outcome and refunds its traders. Irreversible. */
+export const postMarketVoid = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.voidIt(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
 });
 
 export const getPendingMarket = route(async (req, params) => {
