@@ -10,6 +10,7 @@ import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
+import { RECIPIENT_QUERY_MAX } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
@@ -751,6 +752,22 @@ export const Profile = z
     description:
       'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, submitted) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
   });
+
+/** How long a search for a trader may be, and how many it answers (issue #70). */
+export const ACCOUNT_SEARCH_MAX_LENGTH = RECIPIENT_QUERY_MAX;
+export const ACCOUNT_SEARCH_MAX_RESULTS = 10;
+
+export const AccountSearchQuery = z.object({
+  q: z.string().trim().min(1).max(ACCOUNT_SEARCH_MAX_LENGTH).meta({
+    description: 'The start of a handle, or of a word of a display name, case-insensitive.',
+  }),
+  limit: z.coerce.number().int().min(1).max(ACCOUNT_SEARCH_MAX_RESULTS).default(8),
+});
+
+export const AccountSearch = z.object({ items: z.array(EntryAuthor) }).meta({
+  id: 'AccountSearch',
+  description: 'Traders with a public profile whose handle or name starts with `q`: handle matches first.',
+});
 
 const ProfileMarket = {
   marketId: Id,

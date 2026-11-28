@@ -543,6 +543,20 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/accounts',
+      tags: ['accounts'],
+      summary: 'Find a trader',
+      description:
+        'Traders whose handle, or a word of whose name, starts with `q` (case-insensitive), handle matches first, at most `limit` (10). ' +
+        'Only accounts with a public profile, as `GET /accounts/{handle}` answers: for picking whom to send money to (`POST /me/transfers`).',
+      scope: 'read',
+      request: { query: S.AccountSearchQuery },
+      ok: { status: 200, schema: S.AccountSearch, description: 'The matches.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/accounts/{handle}',
       tags: ['accounts'],
       summary: 'A trader’s profile',

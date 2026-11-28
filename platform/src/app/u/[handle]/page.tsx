@@ -10,7 +10,7 @@ import { viewerFromHeaders } from '@/server/auth';
 import { listAccountComments } from '@/server/comments';
 import { findProfile, profilePositions } from '@/server/views';
 import { ProfilePositions } from './Positions';
-import { SendMoney } from './SendMoney';
+import { SendMoney } from '@/components/SendMoney';
 
 export const dynamic = 'force-dynamic';
 
@@ -62,7 +62,11 @@ export default async function ProfilePage({ params, searchParams }: Props) {
 
       {/* A signed-in trader can send this one money (issue #70); never themselves. */}
       {!cursor && viewer && viewer.account.id !== profile.id && (
-        <SendMoney handle={profile.handle} balanceMicro={viewer.account.balanceMicro.toString()} />
+        <SendMoney
+          to={profile.handle}
+          balanceMicro={viewer.account.balanceMicro.toString()}
+          className="mx-auto mt-6 max-w-sm"
+        />
       )}
 
       {/* On the first page of comments only: the later pages are for reading back. */}
