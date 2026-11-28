@@ -200,9 +200,13 @@ export async function listVerifiers(database: Db = getDb()) {
 // markets
 // ---------------------------------------------------------------------------
 
-/** `closed`: past its due date, waiting for verdicts on the submissions made by then. Derived, not stored. */
-export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'resolved' {
+/**
+ * `closed`: past its due date, waiting for verdicts on the submissions made by then. Derived, not stored.
+ * `voided`: ended by an admin without an outcome (issue #16). A paused market keeps its phase; `pause` says so.
+ */
+export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'resolved' | 'voided' {
   if (m.status === 'resolved') return 'resolved';
+  if (m.status === 'voided') return 'voided';
   return now.getTime() >= m.dueAt.getTime() ? 'closed' : 'open';
 }
 
@@ -247,6 +251,8 @@ function presentMarket(
     resolvedOutcome: (resolved?.label ?? null) as 'yes' | 'no' | null,
     resolvedAt: m.resolvedAt,
     solution,
+    pause: m.pausedAt && m.pauseReason ? { since: m.pausedAt, reason: m.pauseReason } : null,
+    voided: m.voidedAt && m.voidReason ? { at: m.voidedAt, reason: m.voidReason } : null,
     createdAt: m.createdAt,
   };
 }
@@ -328,6 +334,8 @@ function phaseWhere(status: MarketStatusFilter | undefined): SQL | undefined {
   switch (status) {
     case 'resolved':
       return eq(markets.status, 'resolved');
+    case 'voided':
+      return eq(markets.status, 'voided');
     case 'open':
       return and(eq(markets.status, 'open'), gt(markets.dueAt, sql`now()`));
     case 'closed':
@@ -681,7 +689,7 @@ async function groupedPage(
   database: Db,
 ): Promise<{ items: MarketView[]; nextCursor: string | null }> {
   // Open first, then past due and still being verified, then resolved; the earliest due date within each.
-  const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
+  const tier = sql`case when ${markets.status} <> 'open' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
   // One window for the numbering and the aggregates, so it takes one pass: the frame covers the
   // whole problem for the aggregates, and row_number ignores it.
   const question = sql`(partition by ${markets.problemId}
@@ -1199,7 +1207,7 @@ export async function heldShares(
 ): Promise<Map<string, HeldShares[]>> {
   const out = new Map<string, HeldShares[]>();
   if (problemIds.length === 0) return out;
-  const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
+  const tier = sql`case when ${markets.status} <> 'open' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
   const rows = await database
     .select({
       problemId: markets.problemId,
@@ -1293,6 +1301,7 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     evidenceUrl: s.evidenceUrl,
     createdAt: s.createdAt,
     decidedAt: s.decidedAt,
+    held: s.heldAt !== null,
   };
 }
 

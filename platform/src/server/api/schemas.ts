@@ -209,10 +209,22 @@ export const CreateVerifierRequest = z
 // markets
 // ---------------------------------------------------------------------------
 
-export const MarketStatus = z.enum(['open', 'closed', 'resolved']).meta({
+export const MarketStatus = z.enum(['open', 'closed', 'resolved', 'voided']).meta({
   description:
-    '`open` for trading until the due date; `closed` after it, while the submissions made by then are verified; `resolved` YES or NO.',
+    '`open` for trading until the due date; `closed` after it, while the submissions made by then are verified; `resolved` YES or NO; `voided`: ended by an admin without an outcome, its traders refunded (`voided`). A paused market stays `open` or `closed`, with `pause` set.',
 });
+
+/** Why an admin paused, resumed or voided a market: shown on the market. */
+const AdminReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1000)
+  .regex(/^[^\u0000]*$/);
+
+export const MarketActionRequest = z
+  .object({ reason: AdminReason.meta({ description: 'Why, in a sentence. Public: the market shows it.' }) })
+  .meta({ id: 'MarketActionRequest' });
 
 export const MarketKind = z.enum(MARKET_KINDS).meta({
   description:
@@ -258,6 +270,14 @@ export const Market = z
       .object({ submissionId: Id, handle: z.string() })
       .nullable()
       .meta({ description: 'On YES: the passing submission and who submitted it.' }),
+    pause: z.object({ since: Timestamp, reason: z.string() }).nullable().meta({
+      description:
+        'Paused by an admin, and why: no quotes or orders (`market_paused`), submissions are taken but held until it is resumed, and it doesn’t resolve meanwhile. The due date doesn’t move. `null` when not paused.',
+    }),
+    voided: z.object({ at: Timestamp, reason: z.string() }).nullable().meta({
+      description:
+        'Voided by an admin, and why (status `voided`): it ended without an outcome. Each account got back what it paid in net (buys minus sells, at least 0), and the creator the rest of the collateral.',
+    }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Market' });
@@ -572,6 +592,10 @@ export const Submission = z
     }),
     createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
     decidedAt: TimestampOrNull,
+    held: z.boolean().meta({
+      description:
+        'Stored but not yet run, because every open market it counts for is paused. It runs once one is resumed. Ends as `couldnt_finish` (`market_voided`) if they are all voided instead.',
+    }),
   })
   .meta({ id: 'Submission' });
 
