@@ -339,7 +339,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
         404: 'not_found',
-        409: 'market_not_open, market_closed or insufficient_shares.',
+        409: 'market_not_open, market_closed, market_frozen (a proof that counts for it is being checked) or insufficient_shares.',
       },
     }),
   );
@@ -356,7 +356,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
         404: 'not_found',
-        409: 'market_not_open, slippage_exceeded, insufficient_balance or insufficient_shares.',
+        409: 'market_not_open, market_closed, market_frozen (a proof that counts for it is being checked), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
     }),
   );

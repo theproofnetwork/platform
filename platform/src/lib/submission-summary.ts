@@ -29,3 +29,6 @@ export function submissionSummary(statuses: readonly SubmissionStatus[]): string
 export function resubmitNote(until: string | Date): string {
   return `Waiting: a submission couldn’t be checked; it can be submitted again until ${day(until)}, ${clock(until)} UTC.`;
 }
+
+/** What a market's page says while trading is paused for a check (issue #86, `Market.frozen`). */
+export const FROZEN_NOTE = 'Trading is paused while a proof is checked.';

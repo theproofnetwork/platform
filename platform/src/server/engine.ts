@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import * as schema from '@/db/schema';
-import { accounts, challenges, markets, orders, outcomes, positions } from '@/db/schema';
+import { accounts, challenges, markets, orders, outcomes, positions, submissions } from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
 import { EngineError } from './errors';
@@ -36,7 +36,18 @@ import { problemForChallenge } from './problems';
  * ## Lock order
  *
  * Market rows before account rows, always. Two transactions that took them the
- * other way round would deadlock.
+ * other way round would deadlock. Several market rows are taken in id order
+ * (`lockCountedMarkets`).
+ *
+ * ## Frozen markets
+ *
+ * Submissions are public at once, so while one is being checked nobody may
+ * trade on what it shows (issue #86, pen-test W2-01): every market it counts
+ * for is **frozen** from the moment it is stored until its run ends, whatever
+ * the result. Nothing stores "frozen"; it follows from the submissions
+ * (`frozenMarkets`). Storing a submission first takes the row locks of the
+ * markets it counts for, and a trade reads the frozen state after taking its
+ * market's lock, so a trade either commits before the submission or is refused.
  */
 
 export const OUTCOMES = ['yes', 'no'] as const;
@@ -113,6 +124,67 @@ function requireBalance(account: schema.Account, costMicro: bigint): void {
       costMicro: costMicro.toString(),
       balanceMicro: account.balanceMicro.toString(),
     });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// frozen markets
+// ---------------------------------------------------------------------------
+
+/**
+ * A submission's statuses while its check goes on: from when it is stored until its run ends. A
+ * `stalled` run has ended on our side and waits for operators, so it freezes nothing.
+ */
+export const BEING_CHECKED = ['snapshotting', 'queued', 'verifying'] as const;
+
+/**
+ * Of these markets, the ones frozen now: a submission that counts for it (`countsAt` not after its
+ * due date) is being checked. The one definition, used by trades, quotes and the market views.
+ */
+export async function frozenMarkets(ex: Executor, marketIds: readonly string[]): Promise<Set<string>> {
+  if (marketIds.length === 0) return new Set();
+  const rows = await ex
+    .select({ id: markets.id })
+    .from(markets)
+    .where(
+      and(
+        inArray(markets.id, [...marketIds]),
+        sql`exists (select 1 from ${submissions} s where s.challenge_id = ${markets.challengeId}
+          and s.verifier_id = ${markets.verifierId} and s.counts_at <= ${markets.dueAt}
+          and s.status in ${BEING_CHECKED})`,
+      ),
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * Locks every unresolved market that a submission on `pair` counting from `countsAt` counts for, in id
+ * order. Called first in the transaction that stores the submission, before any account is locked: that
+ * submission freezes them at its commit, and a trade waiting for one of these locks sees it.
+ */
+export async function lockCountedMarkets(
+  tx: Executor,
+  pair: { challengeId: string; verifierId: string },
+  countsAt: Date,
+): Promise<void> {
+  await tx
+    .select({ id: markets.id })
+    .from(markets)
+    .where(
+      and(
+        eq(markets.challengeId, pair.challengeId),
+        eq(markets.verifierId, pair.verifierId),
+        eq(markets.status, 'open'),
+        gte(markets.dueAt, countsAt),
+      ),
+    )
+    .orderBy(asc(markets.id))
+    .for('update');
+}
+
+async function requireUnfrozen(ex: Executor, market: schema.Market): Promise<void> {
+  if ((await frozenMarkets(ex, [market.id])).has(market.id)) {
+    throw new EngineError('market_frozen', `trading on market ${market.id} is paused while a proof is checked`);
   }
 }
 
@@ -302,6 +374,7 @@ export async function quote(
   const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
   if (!market) throw new EngineError('not_found', `no market ${marketId}`);
   requireTradable(market, new Date());
+  await requireUnfrozen(database, market);
   const board = await readBoard(database, market);
   const index = outcomeIndex(board, outcomeId, marketId);
   const priced = priceTrade(board, index, sharesMicro, marketId);
@@ -398,6 +471,8 @@ async function runTrade(
       if (replay) return sameOrder(replay, marketId, outcomeId, sharesMicro);
     }
     requireTradable(market, new Date());
+    // Read under the market's lock: a submission stored meanwhile took it first (`lockCountedMarkets`).
+    await requireUnfrozen(tx, market);
 
     const account = await lockAccount(tx, accountId);
     const board = await readBoard(tx, market);
