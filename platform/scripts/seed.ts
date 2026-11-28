@@ -310,6 +310,8 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
       createdBy: admin.id,
       // Ours, checked and maintained by the platform (issue #77).
       official: true,
+      // What it checks with at its commit, as the admin declares it (issue #79).
+      versions: { lean: 'v4.34.0-rc2' },
     },
     db,
   );
@@ -802,6 +804,8 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
       manifest: standIn,
       createdBy: admin.id,
       official: false,
+      // A third party's word, shown as such (issue #79).
+      versions: { lean: 'v4.21.0' },
     },
     db,
   );
