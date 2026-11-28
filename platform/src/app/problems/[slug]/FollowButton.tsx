@@ -15,13 +15,18 @@ export function FollowButton({
   problemId,
   initial,
   signedIn,
+  count,
 }: {
   problemId: string;
   initial: boolean;
   signedIn: boolean;
+  /** With a count, a framed star and how many follow (a problem's header, issue #77). */
+  count?: number;
 }) {
   const [following, setFollowing] = useState(initial);
   const [busy, setBusy] = useState(false);
+  // Our own follow moves the count at once; the next poll brings everyone else's.
+  const shown = count === undefined ? undefined : count + (following === initial ? 0 : following ? 1 : -1);
 
   async function toggle() {
     setBusy(true);
@@ -35,6 +40,39 @@ export function FollowButton({
     } finally {
       setBusy(false);
     }
+  }
+
+  if (shown !== undefined) {
+    const label = signedIn
+      ? following
+        ? 'Following: click to stop'
+        : 'Follow: list it under Following'
+      : 'Sign in to follow';
+    const inner = (
+      <>
+        <StarIcon filled={following} />
+        <span className="font-mono text-[13px]">{compact(shown)}</span>
+      </>
+    );
+    return signedIn ? (
+      <Button
+        type="button"
+        variant="subtle"
+        size="sm"
+        onClick={toggle}
+        disabled={busy}
+        aria-pressed={following}
+        title={label}
+        aria-label={`${label}; ${shown} following`}
+        className="inline-flex items-center"
+      >
+        {inner}
+      </Button>
+    ) : (
+      <Button asChild variant="subtle" size="sm" className="inline-flex items-center">
+        <SignInLink title={label}>{inner}</SignInLink>
+      </Button>
+    );
   }
 
   if (!signedIn) {
@@ -73,4 +111,11 @@ function StarIcon({ filled }: { filled: boolean }) {
       className={`mr-1 inline-block size-3.5 -translate-y-px ${filled ? 'fill-current' : ''}`}
     />
   );
+}
+
+/** 1234 → "1.2k". */
+export function compact(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
 }

@@ -11,7 +11,7 @@ import type { Statement as StatementJson } from '@/lib/statement';
 export function Statement({ statement, action }: { statement: StatementJson; action?: ReactNode }) {
   const lines = statement.code.split('\n');
   return (
-    <figure className="mx-auto mt-6 max-w-[760px]">
+    <figure className="mt-6 max-w-[760px]">
       <div className="border border-frame bg-card">
         <pre className="overflow-x-auto py-3 font-mono text-[13px] leading-[1.6]">
           <code className="grid grid-cols-[auto_1fr]">

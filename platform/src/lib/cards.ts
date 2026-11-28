@@ -101,3 +101,19 @@ export function priceChange(m: CardMarket): number | null {
 export function totalVolumeMicro(card: CardJson): bigint {
   return card.markets.reduce((s, m) => s + BigInt(m.volumeMicro), 0n);
 }
+
+/** A verifier as the API sends it, as a card shows it. */
+export function cardVerifier(v: {
+  slug: string;
+  name: string;
+  locator: { git: { repoUrl: string; commit: string }; folder: string };
+}): CardVerifier {
+  return {
+    slug: v.slug,
+    name: v.name,
+    repoUrl: v.locator.git.repoUrl,
+    commit: v.locator.git.commit,
+    folder: v.locator.folder,
+    official: isOfficialVerifier(v.locator.git.repoUrl),
+  };
+}

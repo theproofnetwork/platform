@@ -61,7 +61,7 @@ export function ProblemTags({
 
   if (editing) {
     return (
-      <form onSubmit={save} className="mx-auto mt-3 max-w-[480px] font-sans text-[13px]">
+      <form onSubmit={save} className="mt-3 max-w-[480px] font-sans text-[13px]">
         <div className="flex gap-2">
           <Input
             value={draft}
@@ -85,7 +85,7 @@ export function ProblemTags({
   }
 
   return (
-    <div className="mt-3 flex flex-wrap items-baseline justify-center gap-1.5 font-sans text-xs">
+    <div className="mt-3 flex items-baseline gap-1.5 overflow-x-auto pb-1 font-sans text-xs whitespace-nowrap">
       {tags.map((t) => (
         <TagLink key={t} tag={t} />
       ))}
