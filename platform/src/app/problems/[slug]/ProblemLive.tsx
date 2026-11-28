@@ -23,7 +23,18 @@ import {
   type PositionJson,
   type ProblemJson,
 } from '@/components/market-types';
-import { Badge, Button, cn, HoverPopover, SectionHeading, SegmentedControl } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  cn,
+  HoverPopover,
+  SectionHeading,
+  SegmentedControl,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
 import { day, money, pct } from '@/lib/format';
@@ -472,25 +483,22 @@ function DataSection({
 
   return (
     <section aria-label="Markets" className="mt-10 grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_260px]">
-      <div className="min-w-0">
+      <Tabs
+        value={tab}
+        onValueChange={(t) => {
+          setTab(t as Tab);
+          track('problem_tab', { tab: t as Tab });
+        }}
+        className="min-w-0"
+      >
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule">
-          <div role="tablist" aria-label="Market data" className="flex">
+          <TabsList aria-label="Market data">
             {(['history', 'prediction', 'trades'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={tab === t}
-                onClick={() => (setTab(t), track('problem_tab', { tab: t }))}
-                className={cn(
-                  '-mb-px cursor-pointer border border-transparent px-4 py-2 text-[15px] capitalize',
-                  tab === t ? 'border-rule border-b-bg bg-bg text-ink' : 'text-muted hover:text-ink',
-                )}
-              >
+              <TabsTrigger key={t} value={t} className="capitalize">
                 {t}
-              </button>
+              </TabsTrigger>
             ))}
-          </div>
+          </TabsList>
           {tab === 'history' && charted && (
             <div className="mb-1.5 flex items-center gap-2 font-sans text-xs text-muted">
               scale
@@ -506,99 +514,97 @@ function DataSection({
             </div>
           )}
         </div>
-        <div role="tabpanel" className="pt-4">
-          {tab === 'history' &&
-            (charted ? (
-              <>
-                <PriceChart
-                  points={zoomed}
-                  labels={several ? markets.map((m) => m.label) : ['YES']}
-                  binary={false}
-                  endings={endings}
-                  strong={several && focusIndex >= 0 ? focusIndex : null}
-                  colors={markets.map((m) => colorOf(m.id))}
-                  linear={linear}
-                  onFocusLine={(i) => onHover(i === null ? null : (markets[i]?.id ?? null))}
-                  caption={
-                    <>
-                      <b>Figure 1.</b> YES price of {several ? 'each market' : 'the market'}: the probability of a proof
-                      by its due date.
-                    </>
-                  }
-                />
-                {points.length > 2 && (
-                  <div className="mt-3">
-                    <RangeBrush start={start} end={end} value={range} onChange={setZoom} line={brushLine} />
-                  </div>
-                )}
-              </>
-            ) : (
-              <p className="py-10 text-center text-muted">No trades yet.</p>
-            ))}
-          {tab === 'prediction' &&
-            (f ? (
-              <figure>
-                <PredictionPlot
-                  f={f}
-                  markets={open.map((m) => ({
-                    id: m.id,
-                    at: Date.parse(m.dueAt),
-                    yes: yesOf(m),
-                    color: colorOf(m.id),
-                  }))}
-                  height={230}
-                  axes
-                  highlight={focusId}
-                  onHighlight={onHover}
-                />
-                <figcaption className="mt-2 font-sans text-[13px] text-subtle">
-                  {f.expected !== null ? (
-                    <>
-                      Expected date among solves by {day(new Date(f.curve[f.curve.length - 1].at))}:{' '}
-                      <b className="text-accent">{day(new Date(f.expected))}</b>; {pct(1 - f.solvedByLast)} say not
-                      solved by then.
-                    </>
-                  ) : (
-                    'The markets give no chance of a proof by their due dates.'
-                  )}
-                  {!f.monotone && (
-                    <>
-                      {' '}
-                      A dot off the line is a market priced above a later one: it can’t be more likely to be solved by
-                      an earlier date, so the line is the closest rising fit.
-                    </>
-                  )}
-                </figcaption>
-              </figure>
-            ) : (
-              <p className="py-10 text-center text-muted">No open market to predict from.</p>
-            ))}
-          {tab === 'trades' && (
+        <TabsContent value="history" className="pt-4">
+          {charted ? (
             <>
-              <div className="overflow-x-auto">
-                <TapeTable
-                  fills={tape.slice(0, shown)}
-                  n={2}
-                  absolute
-                  short
-                  colorOf={(label) => {
-                    const id = byLabel.get(label);
-                    return id ? colorOf(id) : undefined;
-                  }}
-                  caption={<>Every market’s trades, newest first.</>}
-                />
-              </div>
-              {tape.length > shown && (
-                <div className="mt-2 text-center font-sans text-[13px]">
-                  <Button type="button" variant="link" onClick={() => setShown((n) => n + 20)}>
-                    Show older trades
-                  </Button>
+              <PriceChart
+                points={zoomed}
+                labels={several ? markets.map((m) => m.label) : ['YES']}
+                binary={false}
+                endings={endings}
+                strong={several && focusIndex >= 0 ? focusIndex : null}
+                colors={markets.map((m) => colorOf(m.id))}
+                linear={linear}
+                onFocusLine={(i) => onHover(i === null ? null : (markets[i]?.id ?? null))}
+                caption={
+                  <>
+                    <b>Figure 1.</b> YES price of {several ? 'each market' : 'the market'}: the probability of a proof
+                    by its due date.
+                  </>
+                }
+              />
+              {points.length > 2 && (
+                <div className="mt-3">
+                  <RangeBrush start={start} end={end} value={range} onChange={setZoom} line={brushLine} />
                 </div>
               )}
             </>
+          ) : (
+            <p className="py-10 text-center text-muted">No trades yet.</p>
           )}
-        </div>
-      </div>
+        </TabsContent>
+        <TabsContent value="prediction" className="pt-4">
+          {f ? (
+            <figure>
+              <PredictionPlot
+                f={f}
+                markets={open.map((m) => ({
+                  id: m.id,
+                  at: Date.parse(m.dueAt),
+                  yes: yesOf(m),
+                  color: colorOf(m.id),
+                }))}
+                height={230}
+                axes
+                highlight={focusId}
+                onHighlight={onHover}
+              />
+              <figcaption className="mt-2 font-sans text-[13px] text-subtle">
+                {f.expected !== null ? (
+                  <>
+                    Expected date among solves by {day(new Date(f.curve[f.curve.length - 1].at))}:{' '}
+                    <b className="text-accent">{day(new Date(f.expected))}</b>; {pct(1 - f.solvedByLast)} say not solved
+                    by then.
+                  </>
+                ) : (
+                  'The markets give no chance of a proof by their due dates.'
+                )}
+                {!f.monotone && (
+                  <>
+                    {' '}
+                    A dot off the line is a market priced above a later one: it can’t be more likely to be solved by an
+                    earlier date, so the line is the closest rising fit.
+                  </>
+                )}
+              </figcaption>
+            </figure>
+          ) : (
+            <p className="py-10 text-center text-muted">No open market to predict from.</p>
+          )}
+        </TabsContent>
+        <TabsContent value="trades" className="pt-4">
+          <div className="overflow-x-auto">
+            <TapeTable
+              fills={tape.slice(0, shown)}
+              n={2}
+              absolute
+              short
+              colorOf={(label) => {
+                const id = byLabel.get(label);
+                return id ? colorOf(id) : undefined;
+              }}
+              caption={<>Every market’s trades, newest first.</>}
+            />
+          </div>
+          {tape.length > shown && (
+            <div className="mt-2 text-center font-sans text-[13px]">
+              <Button type="button" variant="link" onClick={() => setShown((n) => n + 20)}>
+                Show older trades
+              </Button>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
       <div>
         <SolvedBy
           markets={markets}
@@ -677,7 +683,7 @@ function SolvedBy({
                 onBlur={() => onHover(null)}
                 onClick={() => onPick(m.id)}
                 aria-pressed={pickedId === m.id}
-                title={`${m.question} Created ${day(m.createdAt)}; ${m.orderCount} trades. Click to ${pickedId === m.id ? 'unpick' : 'trade it'}.`}
+                title={marketDetails(m, pickedId === m.id)}
                 className={cn(
                   'grid w-full cursor-pointer grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-3 px-2 py-2 text-left font-mono text-[13px]',
                   focusId === m.id && 'bg-highlight',
@@ -770,4 +776,14 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
       )}
     </>
   );
+}
+
+/** What hovering a market in "Solved by …?" tells (issue #77): its question, creation, liquidity and trades. */
+function marketDetails(m: MarketJson, picked: boolean): string {
+  return [
+    m.question,
+    `Created ${day(m.createdAt)}, due ${day(m.dueAt)}.`,
+    `Liquidity b = ${money(BigInt(Math.round(m.b)), 0)}, collateral ${money(m.collateralMicro, 0)}; ${m.orderCount} ${m.orderCount === 1 ? 'trade' : 'trades'}, volume ${money(m.volumeMicro, 0)}.`,
+    picked ? 'Click to unpick it.' : 'Click to trade it in the widget below.',
+  ].join('\n');
 }

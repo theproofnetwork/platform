@@ -39,6 +39,8 @@ export type EventName =
   | 'problem_tab'
   // a discussion searched (issue #77)
   | 'comments_searched'
+  // a discussion's sub-thread folded by its line (issue #77)
+  | 'thread_folded'
   | 'order_placed'
   | 'order_refused'
   | 'sell_opened'

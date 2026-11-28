@@ -53,6 +53,7 @@ function Frame({
 }) {
   return (
     <article
+      aria-label={title}
       className={cn(
         'relative border border-rule bg-card px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors hover:border-rule-strong',
         size === 'large' && 'py-4',
@@ -61,7 +62,6 @@ function Frame({
       {children}
       {extra}
       {/* The title's link covers the card; the verifier mark and other links sit above it. */}
-      <span className="sr-only">{title}</span>
       <Link href={href} aria-hidden="true" tabIndex={-1} className="absolute inset-0" />
     </article>
   );

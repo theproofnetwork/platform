@@ -6,6 +6,10 @@ import { verifierShortName, type CardVerifier } from '@/lib/cards';
 import { verifierPath } from '@/lib/paths';
 import { HoverPopover } from '@/components/ui';
 
+/** What the tick means: hovering it says so (issue #77). */
+export const OFFICIAL_TITLE =
+  'Official verifier: built by qedmarket from its own repository, at the commit and image shown. Others are third-party: read their source.';
+
 /**
  * A market's verifier, short ("Lean 4"), with a tick when it is the official
  * one; hovering (or tapping) shows the verifier card: its full name, the
@@ -22,7 +26,9 @@ export function VerifierMark({ verifier, className }: { verifier: CardVerifier; 
           <>
             {verifierShortName(verifier.name)}
             {verifier.official && (
-              <CircleCheck aria-label="official verifier" strokeWidth={1.75} className="size-4 text-accent" />
+              <span title={OFFICIAL_TITLE} className="inline-flex">
+                <CircleCheck aria-label="official verifier" strokeWidth={1.75} className="size-4 text-accent" />
+              </span>
             )}
           </>
         }
@@ -39,7 +45,11 @@ export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
     <Link href={verifierPath(verifier.slug)} className="block min-w-56 font-sans text-[13px] no-underline">
       <div className="flex items-center gap-1.5 font-serif text-[15px] text-ink">
         {verifierShortName(verifier.name)}
-        {verifier.official && <CircleCheck aria-hidden="true" strokeWidth={1.75} className="size-4 text-accent" />}
+        {verifier.official && (
+          <span title={OFFICIAL_TITLE} className="inline-flex">
+            <CircleCheck aria-label="official verifier" strokeWidth={1.75} className="size-4 text-accent" />
+          </span>
+        )}
       </div>
       <div className="mt-1 font-mono text-xs text-muted">
         {verifier.folder} · {verifier.commit.slice(0, 7)}

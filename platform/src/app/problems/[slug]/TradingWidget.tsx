@@ -503,7 +503,7 @@ function BeliefPlot({
             <circle
               cx={x(dues[i])}
               cy={y(beliefs[i])}
-              r={m.id === pickedId ? 6.5 : 4.5}
+              r={m.id === pickedId ? 6.5 : m.id === focusId ? 6 : 4.5}
               strokeWidth={m.id === pickedId ? 2.5 : 1.5}
               className={m.id === pickedId ? 'fill-card stroke-accent' : 'fill-accent stroke-card'}
             />
