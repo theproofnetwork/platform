@@ -41,6 +41,7 @@ const market: MarketJson = {
       image: IMAGE,
     },
     official: true,
+    versions: {},
   },
   dueAt: '2027-01-31T23:59:59.000Z',
   b: 144269504,

@@ -43,6 +43,8 @@ export interface MarketJson {
     locator: { git: { repoUrl: string; commit: string; sha256: string }; folder: string; image: string };
     /** Checked and maintained by the platform. */
     official: boolean;
+    /** What it checks with at its commit, by tool (issue #79). */
+    versions: Record<string, string>;
   };
   dueAt: string;
   b: number;

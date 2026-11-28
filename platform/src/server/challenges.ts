@@ -162,6 +162,8 @@ export interface CreateVerifierInput {
   slug?: string;
   /** Checked and maintained by the platform (issue #77). */
   official?: boolean;
+  /** What it checks with at its commit (issue #79), already validated (`VerifierVersions`). */
+  versions?: Record<string, string>;
 }
 
 /** Register a verifier. Who may, the route checks (`requireAuthor`). */
@@ -189,6 +191,7 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
           manifest: input.manifest,
           createdBy: input.createdBy,
           official: input.official ?? false,
+          versions: input.versions ?? {},
         })
         .returning();
       return row;

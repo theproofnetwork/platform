@@ -60,6 +60,7 @@ import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db } from './ledger';
 import type { RankingSort } from '@/lib/ranking';
 import { coarseStakeMicro } from '@/lib/stake';
+import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
 import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
 import { pageUrl } from './site';
@@ -162,6 +163,7 @@ export function presentVerifier(v: Verifier) {
       image: v.image,
     },
     official: v.official,
+    versions: cleanVersions(v.versions),
     createdAt: v.createdAt,
   };
 }

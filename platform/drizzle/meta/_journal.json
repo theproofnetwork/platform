@@ -141,6 +141,13 @@
       "when": 1795901433715,
       "tag": "0019_trending_orders_index",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795903436271,
+      "tag": "0020_verifier_versions",
+      "breakpoints": true
     }
   ]
 }
