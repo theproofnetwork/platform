@@ -121,6 +121,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 - **"Deploy dev" past a dashboard edit (issue #105, 2026-11-28):** `ADMIN_EMAILS`, set in the dashboard, made the deploy abort; #102 declared it, and the workflow got `overwrite_dashboard` (off by default) for the difference the config can't express. How it works: [backend-redesign.md](backend-redesign.md), "Running it".
 
+- **Node bundle for dev (issue #114, 2026-11-29):** `NODE_BUNDLE` still named the round-15 bundle, so dev's machines ran an executor from before #57 and #90. The new bundle `fcea9783…` is built from `0152b98` (Rust 1.100.1, needs glibc 2.34) and uploaded to the dev bucket; it takes effect for machines started after "Deploy dev". Checked read-only on the dev database: every migration is applied, and nothing is left for `search:backfill`.
+
 ## In progress
 
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.
