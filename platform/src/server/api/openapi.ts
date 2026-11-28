@@ -31,7 +31,7 @@ function op(
     alsoOk?: { status: 200 | 201 | 202; schema: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429, string>>;
+    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
   },
 ): RouteConfig {
   const { ok, alsoOk, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -188,7 +188,8 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         404: 'not_found: no such challenge, verifier or problem.',
         409: 'insufficient_balance, market_exists or slug_taken.',
-        422: 'challenge_invalid: the verifier can’t use the challenge.',
+        422: 'challenge_invalid: the verifier can’t use the challenge; or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
+        503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
       },
     }),
   );
@@ -389,7 +390,8 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         404: 'not_found',
         409: 'market_not_open or market_closed (past its due date).',
-        422: 'invalid_job: the job doesn’t match what the verifier takes; nothing was queued.',
+        422: 'invalid_job: the job doesn’t match what the verifier takes; or verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions. Nothing was queued.',
+        503: 'verifier_not_ready: the market’s verifier’s images are being copied; try again in a few minutes. Nothing was queued.',
       },
     }),
   );
