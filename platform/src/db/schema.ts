@@ -421,6 +421,8 @@ export const orders = pgTable(
   },
   (t) => [
     index('orders_market_created_idx').on(t.marketId, t.createdAt),
+    // Trending (`server/trending.ts`) reads the last day's or week's trades.
+    index('orders_created_idx').on(t.createdAt),
     index('orders_account_id_idx').on(t.accountId),
     // Agents retry: a retry returns the original fill rather than trading twice.
     uniqueIndex('orders_account_idempotency_key')
