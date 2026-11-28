@@ -3,7 +3,7 @@ import { cn } from './cn';
 /*
  * Booktabs tables, as in a paper: a heavy rule above, a light one under the
  * header, a heavy one below, nothing vertical. The caption goes above:
- * "<b>Table N.</b> …". Wrap a wide one in `overflow-x-auto`.
+ * "<b>Table N.</b> …". Wrap a wide one in `ScrollArea`, which shades the edge it scrolls on.
  */
 
 export function Table({ className, ...props }: React.ComponentProps<'table'>) {

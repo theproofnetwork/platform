@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Badge, EmptyState, Fine, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
+import { Badge, EmptyState, Fine, Table, TableBody, TableCaption, Td, Th, ScrollArea } from '@/components/ui';
 import { money, pct, signedMoney } from '@/lib/format';
 import { rankingPath } from '@/lib/nav';
 import { userPath } from '@/lib/paths';
@@ -82,7 +82,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
       {rows.length === 0 ? (
         <EmptyState>No one to rank yet.</EmptyState>
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollArea>
           <Table>
             <TableCaption>
               <b>Table 1.</b> The top {rows.length} by {current.phrase},{' '}
@@ -154,7 +154,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
               ))}
             </TableBody>
           </Table>
-        </div>
+        </ScrollArea>
       )}
       <Fine>
         Profit, ROI, win rate and resolved count only markets that have resolved: open positions count once their market

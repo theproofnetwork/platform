@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react';
+import { ScrollArea } from '@/components/ui';
 import { linesLabel, type Statement as StatementJson } from '@/lib/statement';
 
 /**
+ * Highlighted by Shiki on the server (`server/highlight.ts`, issue #77); plain without it.
+ *
  * The exact statement the market is checked against: the theorem's
  * declaration from the challenge's Lean module at its pinned commit, cut to a
  * few lines, with a link to the rest on GitHub. Display only; the verifier
@@ -13,18 +16,35 @@ export function Statement({ statement, action }: { statement: StatementJson; act
   return (
     <figure className="mt-6 max-w-[760px]">
       <div className="border border-frame bg-card">
-        <pre className="overflow-x-auto py-3 font-mono text-[13px] leading-[1.6]">
-          <code className="grid grid-cols-[auto_1fr]">
-            {lines.map((line, i) => (
-              <span key={i} className="contents">
-                <span aria-hidden className="pr-3 pl-3.5 text-right text-faint select-none">
-                  {statement.startLine + i}
+        <ScrollArea>
+          <pre className="py-3 font-mono text-[13px] leading-[1.6]">
+            <code className="grid grid-cols-[auto_1fr]">
+              {lines.map((line, i) => (
+                <span key={i} className="contents">
+                  <span aria-hidden className="pr-3 pl-3.5 text-right text-faint select-none">
+                    {statement.startLine + i}
+                  </span>
+                  <span className="pr-3.5 whitespace-pre">
+                    {statement.tokens?.[i]
+                      ? statement.tokens[i].map((t, k) => (
+                          <span
+                            key={k}
+                            style={{
+                              color: t.color ?? undefined,
+                              fontStyle: t.italic ? 'italic' : undefined,
+                              fontWeight: t.bold ? 600 : undefined,
+                            }}
+                          >
+                            {t.text}
+                          </span>
+                        ))
+                      : line || ' '}
+                  </span>
                 </span>
-                <span className="pr-3.5 whitespace-pre">{line || ' '}</span>
-              </span>
-            ))}
-          </code>
-        </pre>
+              ))}
+            </code>
+          </pre>
+        </ScrollArea>
         {statement.truncated && !action && (
           <div className="border-t border-frame px-3.5 py-1.5 font-mono text-[13px] text-faint">…</div>
         )}

@@ -25,6 +25,8 @@ export function TapeTable({
   absolute = false,
   short = false,
   colorOf,
+  highlight,
+  onHover,
 }: {
   fills: TapeFill[];
   n: number;
@@ -32,6 +34,10 @@ export function TapeTable({
   absolute?: boolean;
   /** With `absolute`, the time as "18.11 14:02" (issue #77's Trades tab), which fits a phone. */
   short?: boolean;
+  /** Rows shaded as the market picked or hovered elsewhere on the page (issue #77). */
+  highlight?: (market: string | undefined) => boolean;
+  /** Told which market's row the pointer is over (`undefined` when it leaves). */
+  onHover?: (market: string | undefined) => void;
   /** A dot of the market's colour before its label (issue #77). */
   colorOf?: (market: string) => string | undefined;
 }) {
@@ -69,7 +75,13 @@ export function TapeTable({
         {fills.map((o) => {
           const sell = o.sharesMicro.startsWith('-');
           return (
-            <tr key={o.id}>
+            <tr
+              key={o.id}
+              data-highlighted={highlight?.(o.market) || undefined}
+              className={highlight?.(o.market) ? 'bg-highlight' : undefined}
+              onPointerEnter={onHover && (() => onHover(o.market))}
+              onPointerLeave={onHover && (() => onHover(undefined))}
+            >
               <Td className="text-subtle">
                 {/* "12s" on the server is "14s" in the browser: the text is the link's, so the link says so. */}
                 <Link

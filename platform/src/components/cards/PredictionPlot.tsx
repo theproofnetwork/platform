@@ -94,6 +94,26 @@ export function PredictionPlot({
             />
           );
         })}
+        {/* The highlighted market: a guide at its due date and its date and price (issue #77). */}
+        {(() => {
+          const m = markets.find((x) => x.id === highlight);
+          if (!m || !axes) return null;
+          const hx = x(m.at);
+          const right = hx > width * 0.7;
+          return (
+            <g pointerEvents="none">
+              <line x1={hx} x2={hx} y1={pad.t} y2={height - pad.b} strokeDasharray="2 3" className="stroke-faint" />
+              <text
+                x={right ? hx - 9 : hx + 9}
+                y={Math.max(pad.t + 10, y(m.yes) - 9)}
+                textAnchor={right ? 'end' : 'start'}
+                className="fill-ink font-mono text-[11px] font-bold"
+              >
+                {shortDate(m.at)} · {Math.round(m.yes * 100)}%
+              </text>
+            </g>
+          );
+        })()}
         <text x={pad.l} y={height - 4} className="fill-faint font-mono text-[10px]">
           today
         </text>

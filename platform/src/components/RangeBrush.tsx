@@ -2,7 +2,7 @@
 
 import { useRef, type PointerEvent } from 'react';
 import { dayMonth } from '@/lib/format';
-import { useWidth } from './cards/useWidth';
+import { shortDate, useWidth } from './cards/useWidth';
 
 /**
  * A zoom for a time chart (issue #77, "Manifold-style"): the whole span with
@@ -114,8 +114,8 @@ export function RangeBrush({
         ))}
       </svg>
       <div className="mt-0.5 flex justify-between font-mono text-[10px] text-faint">
-        <span>{dayMonth(start)}</span>
-        <span>{dayMonth((start + end) / 2)}</span>
+        <span>{shortDate(start).slice(0, 5)}</span>
+        <span>{shortDate((start + end) / 2).slice(0, 5)}</span>
         <span>today</span>
       </div>
     </div>

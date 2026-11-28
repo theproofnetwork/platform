@@ -25,6 +25,7 @@ export { Note } from './Note';
 export { KeyValue, Panel } from './Panel';
 export { HoverPopover, Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
 export { RuledList } from './RuledList';
+export { ScrollArea } from './ScrollArea';
 export { NativeSelect, SortSelect } from './NativeSelect';
 export { SearchInput } from './SearchInput';
 export { SegmentedControl } from './SegmentedControl';

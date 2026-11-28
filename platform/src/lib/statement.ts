@@ -58,6 +58,17 @@ export interface Statement extends Excerpt {
   commit: string;
   /** How many lines the whole module file has (issue #77: "view full source (5k lines)"). */
   totalLines: number;
+  /** The excerpt's lines as coloured tokens (`server/highlight.ts`); absent: shown plain. */
+  tokens?: StatementToken[][] | null;
+}
+
+/** A piece of a highlighted line: its text and how it is shown. */
+export interface StatementToken {
+  text: string;
+  /** A hex colour from the theme; null: the text's own. */
+  color: string | null;
+  italic: boolean;
+  bold: boolean;
 }
 
 /** How many lines a file has; a final newline ends the last line, it doesn't start another. */

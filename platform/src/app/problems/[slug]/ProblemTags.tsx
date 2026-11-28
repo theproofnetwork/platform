@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { TagLink } from '@/components/TagLink';
-import { Button, Input, Note } from '@/components/ui';
+import { Button, Input, Note, ScrollArea } from '@/components/ui';
 import { MAX_TAGS, normalizeTags } from '@/lib/tags';
 
 /**
@@ -85,7 +85,7 @@ export function ProblemTags({
   }
 
   return (
-    <div className="mt-3 flex items-baseline gap-1.5 overflow-x-auto pb-1 font-sans text-xs whitespace-nowrap">
+    <ScrollArea className="mt-3" scrollClassName="flex items-baseline gap-1.5 pb-1 font-sans text-xs whitespace-nowrap">
       {tags.map((t) => (
         <TagLink key={t} tag={t} />
       ))}
@@ -103,6 +103,6 @@ export function ProblemTags({
           {tags.length === 0 ? 'add tags' : 'edit tags'}
         </Button>
       )}
-    </div>
+    </ScrollArea>
   );
 }
