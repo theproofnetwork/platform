@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Unmounts what runsc keeps mounted under `work` when dropped (see [`Runsc::release`]).
 pub struct Runsc {
     pub binary: PathBuf,
     /// Bundles and runsc's own state.
@@ -60,6 +61,31 @@ impl Runsc {
             fs::remove_dir_all(&self.work)?;
         }
         Ok(fs::create_dir_all(&self.work)?)
+    }
+
+    /// As root, runsc keeps one empty network namespace for all sandboxes of a `--root`:
+    /// it bind-mounts it on this file (gVisor's `null-netns`) and leaves it mounted.
+    fn null_netns(&self) -> PathBuf {
+        self.work.join("state").join("null-netns")
+    }
+
+    /// Unmounts the namespace runsc keeps (`null_netns`), so `work` can be removed
+    /// and nothing is left mounted on the host. A later step mounts it again.
+    pub fn release(&self) {
+        let path = self.null_netns();
+        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+            return;
+        };
+        // runsc doesn't lock it, so sandboxes started at once can stack mounts on it:
+        // unmount until none is left (bounded, should one never fail).
+        for _ in 0..64 {
+            // SAFETY: `c` is a valid C string; umount2 only reads it. Lazily, so
+            // nothing can hold it up; no symlink is followed.
+            if unsafe { libc::umount2(c.as_ptr(), libc::MNT_DETACH | libc::UMOUNT_NOFOLLOW) } != 0 {
+                break;
+            }
+        }
+        let _ = fs::remove_file(&path);
     }
 
     fn command(&self, network: bool) -> Command {
@@ -325,6 +351,12 @@ fn collect_log(child: &mut Child, path: &Path, max: u64) -> Result<Vec<thread::J
             })
         })
         .collect())
+}
+
+impl Drop for Runsc {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 impl Sandbox for Runsc {
