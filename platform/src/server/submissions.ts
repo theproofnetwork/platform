@@ -11,6 +11,7 @@ import { requireReady } from './challenges';
 import { OPEN_RUNS, requireQuota, requireRoom } from './compute/quota';
 import { runSubmission } from './compute/submission';
 import { wakeMachines } from './compute/wake';
+import { lockCountedMarkets } from './engine';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db } from './ledger';
@@ -127,6 +128,8 @@ export async function createSubmission(
   let submission: Submission;
   try {
     submission = await database.transaction(async (tx) => {
+      // It freezes the markets it counts for (issue #86): their locks first, as the engine takes them.
+      await lockCountedMarkets(tx, market, countsAt);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`snapshotting:${accountId}`}, 0))`);
       const [open] = await tx
         .select({ n: count() })

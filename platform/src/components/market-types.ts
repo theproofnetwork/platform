@@ -54,6 +54,8 @@ export interface MarketJson {
   solution: { submissionId: string; handle: string } | null;
   /** Past its due date, held by a submission that couldn't finish: it may be submitted again until then (issue #85). */
   resubmitUntil: string | null;
+  /** Trading is paused while a submission that counts for it is checked (issue #86). */
+  frozen: boolean;
   createdAt: string;
 }
 

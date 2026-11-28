@@ -60,7 +60,7 @@ import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db } from './ledger';
 import { recentParticipantsJoin } from './participants';
 import { pageUrl } from './site';
-import { marketCollateralMicro } from './engine';
+import { frozenMarkets, marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
 
 /**
@@ -216,6 +216,7 @@ function presentMarket(
   solution: { submissionId: string; handle: string } | null,
   texts: ChallengeTexts,
   resubmitUntil: Date | null = null,
+  frozen = false,
 ) {
   const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
   const ps = prices(
@@ -250,6 +251,7 @@ function presentMarket(
     resolvedAt: m.resolvedAt,
     solution,
     resubmitUntil,
+    frozen,
     createdAt: m.createdAt,
   };
 }
@@ -274,6 +276,8 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
   const now = new Date();
   const due = rows.filter((r) => marketPhase(r.market, now) === 'closed').map((r) => r.market.id);
   const windows = await resubmitWindows(due, database, now);
+  const unresolved = rows.filter((r) => r.market.status !== 'resolved').map((r) => r.market.id);
+  const frozen = await frozenMarkets(database, unresolved);
   return rows.map((r) => {
     const sid = r.market.resolvedSubmissionId;
     return presentMarket(
@@ -285,6 +289,7 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
       sid ? { submissionId: sid, handle: solverBy.get(sid) ?? '' } : null,
       texts,
       windows.get(r.market.id) ?? null,
+      frozen.has(r.market.id),
     );
   });
 }

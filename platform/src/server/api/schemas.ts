@@ -262,6 +262,10 @@ export const Market = z
       description:
         'Past its due date: a submission made in time couldn’t finish, so the market doesn’t resolve NO before this time, and its submitter may submit it again until then. Null otherwise.',
     }),
+    frozen: z.boolean().meta({
+      description:
+        'Trading is paused while a proof is checked: a submission that counts for the market is being copied, waiting or running. Trades and quotes answer 409 `market_frozen` until its run ends; new submissions are still taken.',
+    }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Market' });

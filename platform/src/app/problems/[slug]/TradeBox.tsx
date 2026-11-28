@@ -11,6 +11,7 @@ import { Button, Fine, KeyValue, Note, Panel, SegmentedControl, Select } from '@
 import { CURRENCY, day, money, payoutReturn, pct, withCurrency } from '@/lib/format';
 import { formatMicro, MICRO_PER_UNIT, parseAmount } from '@/lib/money';
 import { userPath } from '@/lib/paths';
+import { FROZEN_NOTE } from '@/lib/submission-summary';
 import { stakeInput, stakeProblem } from '@/lib/stake';
 import { resubmitNote, submissionSummary, type SubmissionStatus } from '@/lib/submission-summary';
 
@@ -67,6 +68,14 @@ export function TradeBox({
       {!market ? (
         // Nothing picked: the form as it will be, disabled, on a market it does not trade.
         <StakeForm market={markets[0]} disabled {...rest} />
+      ) : market.status === 'open' && market.frozen ? (
+        // A submission that counts for it is being checked (issue #86): nothing is quoted or sent.
+        <>
+          <Note ok={false} className="mt-0 mb-3">
+            {FROZEN_NOTE}
+          </Note>
+          <StakeForm key={market.id} market={market} disabled {...rest} />
+        </>
       ) : market.status === 'open' ? (
         // Keyed by market: a new pick starts with a fresh stake and quote.
         <StakeForm key={market.id} market={market} {...rest} />
