@@ -803,11 +803,12 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
   return (
     <>
       {cards.length > 0 && (
-        <section aria-labelledby="related" className="mt-12 flex items-center gap-5">
-          <h2 id="related" className="shrink-0 text-[20px] font-normal">
+        // The same section as Discussion (#158): its heading above, in the kit's small caps.
+        <section aria-labelledby="related" className="mt-12">
+          <SectionHeading as="h2" id="related" className="mb-2">
             Related
-          </h2>
-          <ScrollArea className="flex-1" scrollClassName="pb-1">
+          </SectionHeading>
+          <ScrollArea scrollClassName="pb-1">
             <ul className="flex w-max gap-3">
               {cards.map((c) => (
                 <li key={c.problem.id} className="shrink-0">

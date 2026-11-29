@@ -227,7 +227,10 @@ impl Setup {
         let find = |end: &str| calls.iter().find(|(p, _)| p.ends_with(end)).map(|(_, b)| b.clone());
         let report =
             find("/report").map(|b| serde_json::from_slice::<serde_json::Value>(&b).unwrap()["report"].clone());
-        let mut puts = calls.iter().filter(|(p, _)| p.ends_with("/put")).map(|(_, b)| b.clone());
+        let mut puts = calls
+            .iter()
+            .filter(|(p, _)| p.ends_with("/put"))
+            .map(|(_, b)| b.clone());
         (report, puts.next(), puts.next())
     }
 }
@@ -265,9 +268,18 @@ fn copies_a_repository_with_the_reference_digest() {
     assert_eq!(&sources[..20], b"qedmarket-index.json");
     assert_eq!(sources.len() % 512, 0);
     let text = String::from_utf8_lossy(&sources);
-    assert!(text.contains(r#"{"path":"dir/A.lean","mode":"100644","bytes":26,"at":"#), "{text}");
-    assert!(text.contains(r#"{"path":"link","mode":"120000","bytes":11,"why":"link"}"#), "{text}");
-    assert!(text.contains(r#"{"path":"odd name\n.txt","mode":"100644","bytes":3,"why":"binary"}"#), "{text}");
+    assert!(
+        text.contains(r#"{"path":"dir/A.lean","mode":"100644","bytes":26,"at":"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"{"path":"link","mode":"120000","bytes":11,"why":"link"}"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"{"path":"odd name\n.txt","mode":"100644","bytes":3,"why":"binary"}"#),
+        "{text}"
+    );
     assert!(text.contains("theorem x : True := sorry\n"), "{text}");
     let saw = half.saw.lock().unwrap();
     assert!(matches!(&saw[0], (n, Allow::Https(ips)) if n == "fetch" && !ips.is_empty()));

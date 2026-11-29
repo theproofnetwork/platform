@@ -354,8 +354,8 @@ function Payout({ target, positions, signedIn }: { target: Target; positions: Po
         </>
       )}
       <Fine>
-        There is no prize for the proof itself: each YES share pays {money(1_000_000n)}, and each market’s collateral (
-        {money(target.markets[0].collateralMicro)}) goes back to the market’s creator.
+        There is no prize for the proof itself: each YES share pays {money(1_000_000n)}, and what the market maker has
+        left goes back to the market’s creator.
       </Fine>
     </Panel>
   );
