@@ -10,6 +10,7 @@ import { cn } from '@/components/ui';
 import { CURRENCY_PREFIX, CURRENCY_SUFFIX, money, pct, shares as sharesText } from '@/lib/format';
 import { parseUnits } from '@/lib/money';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
+import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
 
 /** The quick amounts under the amount: each adds to it. */
 export const QUICK_ADD = [1, 5, 10, 100] as const;
@@ -45,7 +46,12 @@ export function TradeBox({
   positions,
   onFilled,
   onTimeline,
+  problemTitle,
+  shareUrl,
 }: {
+  /** The problem's title and link, for the first-trade screen (#171). */
+  problemTitle: string;
+  shareUrl: string;
   market: MarketJson;
   /** Every open market of the problem, to switch between. */
   markets: MarketJson[];
@@ -59,6 +65,7 @@ export function TradeBox({
   const [mode, setMode] = useState<'buy' | 'sell'>('buy');
   const [side, setSide] = useState<OutcomeLabel>('yes');
   const [amount, setAmount] = useState('');
+  const [first, setFirst] = useState<{ side: OutcomeLabel; title: string; due: string; url: string } | null>(null);
   const { send, busy, note } = useOrder(market.id, () => {
     setAmount('');
     onFilled();
@@ -88,7 +95,13 @@ export function TradeBox({
 
   async function trade() {
     if (!quote || order === null) return;
-    await send(side, order.toString(), quote.costMicro);
+    // A first buy, as far as this browser knows: no shares held here, and the screen never shown.
+    const firstBuy = mode === 'buy' && positions.length === 0 && firstTradeDue();
+    const r = await send(side, order.toString(), quote.costMicro);
+    if (r.ok && firstBuy) {
+      markFirstTradeShown();
+      setFirst({ side, title: problemTitle, due: market.label.replace(/^by /, ''), url: shareUrl });
+    }
   }
 
   const several = markets.length > 1;
@@ -271,6 +284,7 @@ export function TradeBox({
           </button>
         )}
       </div>
+      <FirstTradeDialog trade={first} onClose={() => setFirst(null)} />
       <p className="border-t border-rule-soft px-5 py-2.5 text-center text-[12px] text-faint">
         Play money. By trading, you agree to the{' '}
         <Link href="/terms" className="underline underline-offset-2 hover:text-ink">
