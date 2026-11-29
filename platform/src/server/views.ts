@@ -942,14 +942,18 @@ export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
 /**
  * Someone's public profile, or null when there is no such account, it is a
  * house account, or it has done nothing public. Only an account that has
- * commented, opened a market or a challenge, or submitted a proof has one, all
+ * commented, opened a market or a challenge, or submitted a proof the reader
+ * may see (one that passed, or any to its submitter and admins) has one, all
  * of which show its handle anyway: handles come from real names, so a profile
  * for every account would tell anyone whether a named person has signed up
  * (the review of #24).
  */
-export async function findProfile(handle: string, database: Db = getDb()) {
-  const did = (table: AnyTable, account: AnyColumn) =>
-    sql`exists (select 1 from ${table} where ${account} = ${accounts.id})`;
+export async function findProfile(handle: string, reader: SubmissionReader, database: Db = getDb()) {
+  const did = (table: AnyTable, account: AnyColumn, also?: SQL) =>
+    sql`exists (select 1 from ${table} where ${account} = ${accounts.id}${also ? sql` and ${also}` : sql``})`;
+  // Only the submissions the reader may see (issue #144): a pending or failed one doesn't make a profile.
+  const own = reader.accountId === null ? undefined : eq(accounts.id, reader.accountId);
+  const seen = reader.admin ? undefined : or(eq(submissions.status, 'passed'), own);
   const [a] = await database
     .select()
     .from(accounts)
@@ -961,7 +965,7 @@ export async function findProfile(handle: string, database: Db = getDb()) {
           did(comments, comments.accountId),
           did(markets, markets.createdBy),
           did(challenges, challenges.createdBy),
-          did(submissions, submissions.accountId),
+          did(submissions, submissions.accountId, seen),
         ),
       ),
     );
@@ -969,7 +973,11 @@ export async function findProfile(handle: string, database: Db = getDb()) {
   const [counts] = await database
     .select({
       comments: sql<number>`(select count(*)::int from comments c where c.account_id = ${a.id})`,
-      submissions: sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id})`,
+      // As many as the reader may see (issue #144).
+      submissions:
+        reader.admin || reader.accountId === a.id
+          ? sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id})`
+          : sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id} and s.status = 'passed')`,
     })
     .from(sql`(select 1) one`);
   return {
@@ -1301,7 +1309,39 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
 // submissions
 // ---------------------------------------------------------------------------
 
-/** Submissions are public: the locator points at a public repository anyway. */
+/**
+ * Who is reading submissions: their account (null when signed out) and
+ * whether they are an admin. A submission is public once it has passed;
+ * until then, and after any other end (rejected, couldn't finish, stalled),
+ * only its submitter and admins see it (issue #144). Otherwise anyone could
+ * watch a check start and trade on it before the verdict (#130).
+ */
+export interface SubmissionReader {
+  accountId: string | null;
+  admin: boolean;
+}
+
+export const ANONYMOUS: SubmissionReader = { accountId: null, admin: false };
+
+/** For the platform's own code and the tests: every submission. */
+export const EVERY_SUBMISSION: SubmissionReader = { accountId: null, admin: true };
+
+/** The reader behind an API principal (an admin only with the `admin` scope) or a page's viewer. */
+export function readerOf(
+  who: { account: { id: string }; scopes: readonly string[] } | { account: { id: string }; isAdmin: boolean } | null,
+): SubmissionReader {
+  if (!who) return ANONYMOUS;
+  return { accountId: who.account.id, admin: 'isAdmin' in who ? who.isAdmin : who.scopes.includes('admin') };
+}
+
+/** What `reader` may see, as a condition on `submissions`; `undefined` when it sees every submission. */
+function visibleSubmissions(reader: SubmissionReader): SQL | undefined {
+  if (reader.admin) return undefined;
+  const passed = eq(submissions.status, 'passed');
+  return reader.accountId === null ? passed : or(passed, eq(submissions.accountId, reader.accountId));
+}
+
+/** A submission as `GET /submissions/{id}` shows it, to a reader allowed to see it (`visibleSubmissions`). */
 export function presentSubmission(s: Submission, handle: string, v: Verifier) {
   return {
     id: s.id,
@@ -1323,14 +1363,19 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
 
 export type SubmissionView = ReturnType<typeof presentSubmission>;
 
-export async function findSubmission(id: string, database: Db = getDb()): Promise<SubmissionView | null> {
+/** A submission, or null when there is none or `reader` may not see it: the two look the same (issue #144). */
+export async function findSubmission(
+  id: string,
+  reader: SubmissionReader,
+  database: Db = getDb(),
+): Promise<SubmissionView | null> {
   if (!UUID.test(id)) return null;
   const [row] = await database
     .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
-    .where(eq(submissions.id, id));
+    .where(and(eq(submissions.id, id), visibleSubmissions(reader)));
   return row ? presentSubmission(row.submission, row.handle, row.verifier) : null;
 }
 
@@ -1345,6 +1390,8 @@ export async function listSubmissions(
     cursor?: string;
     limit: number;
   },
+  /** Only what this reader may see (issue #144); `status` filters within that. */
+  reader: SubmissionReader,
   database: Db = getDb(),
 ) {
   const rows = await database
@@ -1361,6 +1408,7 @@ export async function listSubmissions(
           ? sql`exists (select 1 from ${markets} m where m.problem_id = ${q.problemId} and m.challenge_id = ${submissions.challengeId} and m.verifier_id = ${submissions.verifierId})`
           : undefined,
         q.status ? eq(submissions.status, q.status) : undefined,
+        visibleSubmissions(reader),
         before(submissions, q.cursor),
       ),
     )
@@ -1373,15 +1421,15 @@ export async function listSubmissions(
   );
 }
 
-/** A verdict's evidence (F-005-AC6), or null before the verdict. */
-export async function findEvidence(submissionId: string, database: Db = getDb()) {
+/** A verdict's evidence (F-005-AC6), or null before the verdict or when `reader` may not see its submission. */
+export async function findEvidence(submissionId: string, reader: SubmissionReader, database: Db = getDb()) {
   const [row] = await database
     .select({ evidence: verificationEvidence, submission: submissions, challenge: challenges, verifier: verifiers })
     .from(verificationEvidence)
     .innerJoin(submissions, eq(submissions.id, verificationEvidence.submissionId))
     .innerJoin(challenges, eq(challenges.id, submissions.challengeId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
-    .where(eq(verificationEvidence.submissionId, submissionId));
+    .where(and(eq(verificationEvidence.submissionId, submissionId), visibleSubmissions(reader)));
   if (!row) return null;
   const { evidence: e } = row;
   return {

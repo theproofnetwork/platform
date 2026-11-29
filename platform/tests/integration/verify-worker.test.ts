@@ -15,7 +15,7 @@ import { createSubmission, finishSnapshots } from '@/server/submissions';
 import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
 import { settleDue } from '@/server/verification/outcome';
 import { MemoryAlarms } from '@/server/verification/alarms';
-import { findEvidence } from '@/server/views';
+import { EVERY_SUBMISSION, findEvidence } from '@/server/views';
 import { handle, leaseToken, registerNode, type Deps } from '@/verify-worker/app';
 import { presign } from '@/verify-worker/presign';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
@@ -394,7 +394,7 @@ describe('from submission to outcome', () => {
     const [market] = await db.select().from(markets).where(eq(markets.id, marketId));
     const [yes] = await db.select().from(outcomes).where(eq(outcomes.id, market.resolvedOutcomeId!));
     expect([market.status, yes.label.toLowerCase()]).toEqual(['resolved', 'yes']);
-    const evidence = await findEvidence(s.id, db);
+    const evidence = await findEvidence(s.id, EVERY_SUBMISSION, db);
     expect(evidence?.runs).toHaveLength(1);
     expect(evidence?.runs[0]).toMatchObject({ machineId: 'node-1', logs: { 'judge.log': sha } });
   });

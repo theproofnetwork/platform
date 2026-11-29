@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { MarketJson } from '@/components/market-types';
@@ -17,7 +18,8 @@ import {
   type SubmissionJson,
 } from '@/lib/submissions';
 import { toWire } from '@/server/api/http';
-import { findSubmission, marketsOnPair } from '@/server/views';
+import { viewerFromHeaders } from '@/server/auth';
+import { findSubmission, marketsOnPair, readerOf } from '@/server/views';
 import { MarketContract } from '@/app/problems/[slug]/MarketContract';
 import { RefreshWhile } from './RefreshWhile';
 
@@ -28,8 +30,10 @@ type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
+/** The submission, or null when there is none or the viewer may not see it (issue #144): both are a 404. */
 async function find(params: Props['params']) {
-  const view = await findSubmission((await params).id.toLowerCase());
+  const viewer = await viewerFromHeaders(await headers());
+  const view = await findSubmission((await params).id.toLowerCase(), readerOf(viewer));
   return view && (toWire(view) as SubmissionJson);
 }
 
@@ -46,7 +50,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * A submission's own page, its permalink (issue #68): what was submitted, by
  * whom and when, its status or verdict, and the markets it counts for.
  * `GET /api/v1/submissions/{id}` is the same, and its evidence is linked.
- * Reloads itself while the submission waits for a verdict.
+ * Reloads itself while the submission waits for a verdict. Until it passes,
+ * only its submitter and admins see it; to anyone else it is not found.
  */
 export default async function SubmissionPage({ params, searchParams }: Props) {
   const s = await find(params);
@@ -83,6 +88,9 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
         </KeyValue>
         <p className="mt-1 mb-2 text-[13px] text-muted">
           {STATUS_TEXT[s.status]}
+          {s.status !== 'passed' && (
+            <span className="block">Private: only its submitter and the admins see it, unless it passes.</span>
+          )}
           {s.message && !pending && <span className="block text-ink">{s.message}</span>}
         </p>
         {s.reason && (

@@ -183,7 +183,7 @@ Written in the [feature template](../specs/features/_TEMPLATE.md) format. IDs ar
 > 9. A closed market resolves NO when every submission made in time has a result and none is verified. A *couldn't finish* is not yet a result for this rule: it can be run again, also after the due date, for 7 days; after that it counts as not verified.
 > 10. Closed markets are resolved on a schedule, not only after a result.
 > 11. Resolving pays 1 credit per winning share from the maker, clears all positions, returns what is left to the creator, and happens once.
-> 12. Every submission is public as soon as it is made.
+> 12. A submission is public once it has passed. Until then, and if it ends otherwise, only its submitter and admins see it (issue #144, which replaced the freeze of #130).
 >
 > ## Out of scope
 > How a submission is run (F-003, F-004, F-005), how prices are set, accounts and credits.
