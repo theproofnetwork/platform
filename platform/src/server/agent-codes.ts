@@ -9,6 +9,7 @@ import { normalizeEmail } from '@/lib/email-address';
 import { ensureAccountForUser } from './accounts';
 import { ApiError } from './api/errors';
 import { clientIp } from './api/http';
+import { isUserBanned, requireUserNotBanned } from './bans';
 import { browserSignInUrl, revokeUnprovenAccess } from './better-auth';
 import { institutionForEmail } from './institution-domains';
 import { sendMail } from './mail';
@@ -152,6 +153,9 @@ export async function requestAgentCode(rawEmail: string, database: Database = ge
   }
 
   const person = await userForEmail(email, database);
+  // A banned person can't redeem one (issue #80): no code, and no mail. Answered as if sent, as for anyone,
+  // so the answer doesn't tell which address is banned.
+  if (await isUserBanned(person.id, database)) return;
   const { code } = await storeCode(person.id, MAILED_TTL_MS, true, database);
   await sendMail({ to: email, ...agentCodeMail(code, siteUrl(), { newAccount: !person.emailVerified }) });
 }
@@ -239,6 +243,8 @@ export async function redeemAgentCode(
           .from(user)
           .where(eq(user.id, found.userId));
         if (!owner || (email !== null && normalizeEmail(owner.email) !== email)) return null;
+        // Before it is used up: a banned person's code stays as it was (issue #80).
+        await requireUserNotBanned(owner.id, tx);
         // Used up before the key exists: a failed mint costs a new code, never a second key.
         await tx.delete(agentCodes).where(eq(agentCodes.userId, found.userId));
         if (found.expiresAt.getTime() <= Date.now()) return null;
