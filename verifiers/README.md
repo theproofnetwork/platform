@@ -69,7 +69,7 @@ Only a `reject`, or a step with `rejectOnFailure` that exits with 1 to 125, coun
 ## More
 
 - **`check_challenge`:** an entry point that looks at a challenge before its first market. Its `results` can be inputs of `verify`.
-- **`fetches`:** a step lists repositories (`[{"name", "url", "commit"}]`), and the platform copies them before the steps that read them.
+- **`fetches`:** a step lists repositories (`[{"name", "url", "commit"}]`), and the platform copies them before the steps that read them. A copied repository may have submodules: they are in its bundle as they are, without their content, so a checkout leaves them as empty folders, as Lake does with a dependency. A challenge's or a submission's repository never has one.
 - **`forEach`:** runs a step for each item of a list an earlier step made. Items come from untrusted data, so they choose no image, command or resources.
 - **Reuse:** when all steps of a group ended with 0, a later run that would make the same takes their outputs instead, for a day. That needs no option. Checks, evidence and groups with a `grows` step always run. So a step should make the same of the same inputs.
 - **`grows`:** the platform finds the directory by a hash of everything the step can read. You can't and needn't name a key. Files are only added, never replaced. The step must be the first of its group. Only with `forEach` it doesn't get `/in/job.json`.

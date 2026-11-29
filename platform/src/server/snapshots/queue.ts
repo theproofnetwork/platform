@@ -13,6 +13,7 @@ import type { Snapshotter } from './index';
 const MESSAGES = {
   repository_unreachable: 'the repository could not be reached; it must be public',
   commit_not_found: 'the repository has no such commit',
+  // From a node from before #176, which refuses a dependency with one too.
   submodules_not_supported: 'the repository has submodules, which are not supported',
   repository_too_large: 'the repository is too large',
   snapshot_failed: 'the snapshot failed; try again later',
@@ -35,12 +36,13 @@ export function queueSnapshotter(
         }
         if (asked.state === 'ended') {
           if ('error' in asked.result) throw new SnapshotError(asked.result.error, MESSAGES[asked.result.error]);
-          const { sha256, bundleSha256, keptFile, lineCount, sources } = asked.result;
+          const { sha256, bundleSha256, keptFile, lineCount, sources, submodule } = asked.result;
           return {
             snapshot: { commit: ref.commit, sha256, bundleSha256 },
             keptFile,
             lineCount: lineCount ?? null,
             sources: sources ?? null,
+            submodule: submodule ?? null,
           };
         }
         if (waited === 0) wakeMachines();
