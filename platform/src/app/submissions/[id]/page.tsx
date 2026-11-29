@@ -3,10 +3,12 @@ import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { MarketJson } from '@/components/market-types';
+import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { ShareDialog } from '@/components/ShareDialog';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day } from '@/lib/format';
 import { submitPath, userPath } from '@/lib/paths';
+import { submissionSourcePath } from '@/lib/source-view';
 import {
   countsFor,
   isPending,
@@ -113,30 +115,70 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           </KeyValue>
         )}
         <KeyValue label="Repository">
-          <Ext href={git.repoUrl}>{repoName(git.repoUrl)}</Ext>
+          <span className="text-right">
+            {repoName(git.repoUrl)} <OriginalLink href={git.repoUrl} className="text-xs" />
+          </span>
         </KeyValue>
         <KeyValue label="Commit">
-          <Ext href={`${git.repoUrl}/commit/${git.commit}`} mono>
-            {git.commit.slice(0, 12)}
-          </Ext>
+          <span className="text-right">
+            <span className="font-mono text-[13px]">{git.commit.slice(0, 12)}</span>{' '}
+            <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} className="text-xs" />
+          </span>
         </KeyValue>
         {params_.map(([k, v]) => (
           <KeyValue key={k} label={k}>
             <span className="font-mono text-[13px] break-all">{typeof v === 'string' ? v : JSON.stringify(v)}</span>
           </KeyValue>
         ))}
-        {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
-          <KeyValue label="Proof">
-            <Ext href={s.sourceUrl}>the file at this commit</Ext>
+        {s.sources && (
+          <KeyValue label="Files">
+            <Link href={submissionSourcePath(s.id)} className="underline">
+              saved copy
+            </Link>
           </KeyValue>
         )}
-        {s.snapshot && (
-          <KeyValue label="Snapshot sha256">
-            <span className="font-mono text-[12px] break-all" title={s.snapshot.sha256}>
-              {s.snapshot.sha256.slice(0, 16)}…
+        {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
+          <KeyValue label="Proof file">
+            <span className="text-right">
+              {s.sources && proofPath(s.sourceUrl, git.commit) && (
+                <>
+                  <Link href={submissionSourcePath(s.id, proofPath(s.sourceUrl, git.commit)!)} className="underline">
+                    saved copy
+                  </Link>
+                  {' · '}
+                </>
+              )}
+              <OriginalLink href={s.sourceUrl} />
             </span>
           </KeyValue>
         )}
+        <KeyValue label="Our copy">
+          <span className="text-right">
+            {s.snapshot ? `taken ${day(s.createdAt)}` : s.status === 'snapshotting' ? 'being taken' : 'none kept'}
+          </span>
+        </KeyValue>
+        {s.snapshot && (
+          <>
+            <KeyValue label="Tree sha256">
+              <span className="font-mono text-[12px] break-all" title={s.snapshot.sha256}>
+                {s.snapshot.sha256.slice(0, 16)}…
+              </span>
+            </KeyValue>
+            <KeyValue label="Bundle sha256">
+              <span className="font-mono text-[12px] break-all" title={s.snapshot.bundleSha256}>
+                {s.snapshot.bundleSha256.slice(0, 16)}…
+              </span>
+            </KeyValue>
+          </>
+        )}
+        <CopyNote
+          of="submission"
+          commit={git.commit}
+          snapshot={s.snapshot}
+          takenAt={s.createdAt}
+          copying={s.status === 'snapshotting'}
+          className="mt-2"
+        />
       </Panel>
       {operator && <OperatorActions id={s.id} />}
 
@@ -193,14 +235,13 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
   );
 }
 
-/** A link off the site; hrefs come from the submission's checked locator (https GitHub URLs). */
-function Ext({ href, mono = false, children }: { href: string; mono?: boolean; children: React.ReactNode }) {
-  const body = <span className={mono ? 'font-mono text-[13px]' : 'break-all'}>{children}</span>;
-  return isPlainHttps(href) ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-      {body}
-    </a>
-  ) : (
-    body
-  );
+/** The file a GitHub blob link at the commit points at, or null (`views.ts` `linkOf` makes them). */
+function proofPath(url: string, commit: string): string | null {
+  const at = url.indexOf(`/blob/${commit}/`);
+  if (at < 0) return null;
+  try {
+    return decodeURIComponent(url.slice(at + `/blob/${commit}/`.length));
+  } catch {
+    return null;
+  }
 }
