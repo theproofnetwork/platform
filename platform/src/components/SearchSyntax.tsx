@@ -5,9 +5,7 @@ import { Table, Td, Th } from '@/components/ui';
 export function SearchSyntax() {
   return (
     <>
-      <p className="mb-1.5">
-        Words search titles, Lean names and statements. Narrow it with filters:
-      </p>
+      <p className="mb-1.5">Words search titles, Lean names and statements. Narrow it with filters:</p>
       <Table className="text-xs">
         <thead>
           <tr>
