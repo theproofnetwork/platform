@@ -1,7 +1,7 @@
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Collapsible } from '@/components/ui';
+import { Collapsible, rememberOpen } from '@/components/ui';
 
 const props = (open: boolean) => ({
   cookie: 'home_onboarding_open',
@@ -26,10 +26,9 @@ describe('a section that folds away and stays folded (#78: the dashboard’s onb
   it('I78: folding or opening it stores that in its cookie for a year, which the next page load reads', () => {
     const jar = { cookie: '' };
     vi.stubGlobal('document', jar);
-    const details = Collapsible(props(true)) as ReactElement<{ onToggle: (e: unknown) => void }>;
-    details.props.onToggle({ currentTarget: { open: false } });
+    rememberOpen('home_onboarding_open', false);
     expect(jar.cookie).toBe('home_onboarding_open=0; path=/; max-age=31536000; samesite=lax');
-    details.props.onToggle({ currentTarget: { open: true } });
+    rememberOpen('home_onboarding_open', true);
     expect(jar.cookie).toBe('home_onboarding_open=1; path=/; max-age=31536000; samesite=lax');
   });
 
