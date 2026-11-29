@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cleanDisplayName, hasCheckMark, isReservedVerifierSlug, verifierNameProblem } from '@/lib/names';
+import {
+  cleanDisplayName,
+  displayNameProblem,
+  hasCheckMark,
+  isReservedVerifierSlug,
+  verifierNameProblem,
+} from '@/lib/names';
 
 describe('cleanDisplayName', () => {
   it('drops the bidirectional controls that make a name show as something else', () => {
@@ -100,6 +106,24 @@ describe('I77-AC9: a verifier’s name can’t pass for official', () => {
       'Лин верификатор',
     ])
       expect(verifierNameProblem(name), name).toBeNull();
+  });
+});
+
+describe('#78 review: the look-alikes that still passed, and display names', () => {
+  it('refuses officiaƖ, officiaǃ, offiⵏcial, officia! and qedrnarket as verifier names', () => {
+    for (const name of ['Lean officiaƖ', 'officiaǃ', 'offiⵏcial', 'officia!', 'qedrnarket checker'])
+      expect(verifierNameProblem(name)).not.toBeNull();
+    // Ordinary names with "rn" or "!" still pass.
+    for (const name of ['Learn Lean', 'Modern prover!', 'Corner cases']) expect(verifierNameProblem(name)).toBeNull();
+  });
+
+  it('refuses a display name that passes for the platform account', () => {
+    for (const name of ['qedmarket', 'QED Market', 'qedrnarket', 'qedmarket √', 'Ada ⓥ', 'proof🆗']) {
+      expect(displayNameProblem(name)).not.toBeNull();
+    }
+    // "Official" is a fine name for a person; only the platform's names and tick-like signs are refused.
+    for (const name of ['Ada Lovelace', 'Official Ostrich', 'Market Maker'])
+      expect(displayNameProblem(name)).toBeNull();
   });
 });
 

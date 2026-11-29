@@ -1,5 +1,8 @@
 'use client';
 
+import { exactTime } from '@/components/ExactTime';
+import { SolvedMark } from './SolvedMark';
+import type { SubmissionJson } from '@/lib/submissions';
 import { Plus, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { HoverCard } from 'radix-ui';
@@ -42,7 +45,7 @@ import {
 } from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
-import { day, money, pct } from '@/lib/format';
+import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
@@ -74,6 +77,8 @@ export interface Initial {
   links: LinksJson;
   /** The problems it links to or is linked from, as challenge cards (issue #77). */
   related: CardJson[];
+  /** The first proof that passed, when it is solved (#78). */
+  solution: SubmissionJson | null;
   viewer: {
     signedIn: boolean;
     handle: string | null;
@@ -276,9 +281,18 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           </Tip>
         </div>
         <div className="pt-6 max-sm:pt-0">
-          <Button asChild variant="outline" size="md" className="font-serif text-[15px] whitespace-nowrap">
-            <Link href={submitPath(problem)}>{anyOpen ? 'Submit proof' : 'Proof submissions'}</Link>
-          </Button>
+          {/* Solved, the proof takes the main action's place (#78): nothing is left to prove. */}
+          {initial.solution ? (
+            <SolvedMark
+              proof={initial.solution}
+              verifier={markets.find((m) => m.verifier.id === initial.solution!.verifierId)?.verifier ?? null}
+              submissions={submitPath(problem)}
+            />
+          ) : (
+            <Button asChild variant="outline" size="md" className="font-serif text-[15px] whitespace-nowrap">
+              <Link href={submitPath(problem)}>{anyOpen ? 'Submit proof' : 'Proof submissions'}</Link>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -741,7 +755,10 @@ function SolvedBy({
                       style={{ background: colorOf(m.id) }}
                     />
                     <span className="sr-only">{marketDetails(m, pickedId === m.id)}</span>
-                    <span className="text-ink">{shortDay(m.dueAt)}</span>
+                    {/* Due today: the time, not the date (#78). */}
+                    <span className="text-ink">
+                      {day(m.dueAt) === day(new Date(now)) ? `${clock(m.dueAt)} UTC` : shortDay(m.dueAt)}
+                    </span>
                     <span className="text-muted">{money(m.volumeMicro, 0)}</span>
                     <span className="min-w-14 text-right whitespace-nowrap">
                       {m.status === 'resolved' && m.resolvedOutcome ? (
@@ -867,9 +884,9 @@ function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; c
       </p>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
         <dt className="text-muted">created</dt>
-        <dd className="font-mono">{day(m.createdAt)}</dd>
+        <dd className="font-mono">{exactTime(m.createdAt)}</dd>
         <dt className="text-muted">due</dt>
-        <dd className="font-mono">{day(m.dueAt)}</dd>
+        <dd className="font-mono">{exactTime(m.dueAt)}</dd>
         <dt className="text-muted">liquidity b</dt>
         <dd className="font-mono">{money(BigInt(Math.round(m.b)), 0)}</dd>
         <dt className="text-muted">collateral</dt>
@@ -888,7 +905,7 @@ function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; c
 function marketDetails(m: MarketJson, picked: boolean): string {
   return [
     m.question,
-    `Created ${day(m.createdAt)}, due ${day(m.dueAt)}.`,
+    `Created ${exactTime(m.createdAt)}, due ${exactTime(m.dueAt)}.`,
     `Liquidity b = ${money(BigInt(Math.round(m.b)), 0)}, collateral ${money(m.collateralMicro, 0)}; ${m.orderCount} ${m.orderCount === 1 ? 'trade' : 'trades'}, volume ${money(m.volumeMicro, 0)}.`,
     picked ? 'Click to unpick it.' : 'Click to trade it in the widget below.',
   ].join('\n');

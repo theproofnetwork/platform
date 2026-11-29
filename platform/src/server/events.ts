@@ -22,6 +22,7 @@ export type EventKind =
   | 'order.placed'
   | 'account.created'
   | 'account.platform'
+  | 'account.platform_handle_freed'
   | 'challenge.created'
   | 'problem.created'
   | 'verifier.created'

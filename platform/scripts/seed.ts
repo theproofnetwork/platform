@@ -518,8 +518,8 @@ const CROWD = 36;
 /**
  * A crowd for the ranking (#78): {@link CROWD} more traders, each with a position in the markets that resolve (both
  * sum-of-odds markets YES, the expired twin-primes one NO), on either side and of every size, and one comment so
- * they are listed. The dev trader holds a small winning position and nothing public, so it lands mid-table and sees
- * its own unlisted row. Its own sequence of numbers, so the steps after it draw what they did before.
+ * they are listed. The dev trader holds a small winning position, so it lands mid-table, with folded rows above and
+ * below it. Its own sequence of numbers, so the steps after it draw what they did before.
  */
 async function seedRankingCrowd(open: SeededMarket[], dev: Account) {
   const resolving = [
@@ -585,7 +585,7 @@ async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[
 }
 
 /** Submissions with every kind of verdict, all made up. */
-async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Account[]) {
+async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Account[], dev: Account) {
   const bySlug = (slug: string) => open.find((m) => m.challengeSlug === slug)!;
   const solution = (who: string, n: number): SubmissionLocator => ({
     git: {
@@ -604,6 +604,11 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     // Counts for every twin-primes market; `expireMarkets` dates it before the expired one's due date.
     [bySlug('twin-primes'), people[6], 1, { verdict: 'rejected', reason: 'sorry' }],
     [bySlug('goldbach-small'), people[7], 1, 'queued'],
+    // The dev trader's own, one of each kind, so the pages that list submissions show theirs (#78).
+    [bySlug('collatz'), dev, 1, { verdict: 'rejected', reason: 'disallowed_axiom' }],
+    [bySlug('collatz'), dev, 2, { verdict: 'rejected', reason: 'sorry' }],
+    [bySlug('lonely-runner-8'), dev, 1, { verdict: 'couldnt_finish', reason: 'timeout' }],
+    [bySlug('goldbach-small'), dev, 1, 'queued'],
   ];
 
   for (const [market, by, n, outcome] of plan) {
@@ -1213,7 +1218,7 @@ async function main() {
   const expired = all.filter((m) => m.expired);
   const trades = await seedTrades(open, traders);
   const crowdTrades = await seedRankingCrowd(open, dev.dev);
-  const submissions = await seedSubmissions(open, people, bots);
+  const submissions = await seedSubmissions(open, people, bots, dev.dev);
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);

@@ -6,10 +6,29 @@
  */
 import { betToPrice, logit, priceAfterSpend, PRICE_EPS, sharesBetween, sigmoid } from './forecast';
 
-/** One order of a stage: spend `amountMicro` on `side` (> 0), or sell `side` shares for that much (< 0). */
+/**
+ * One order of a stage: spend `amountMicro` on `side` (> 0), or sell `side` shares for that much (< 0). A sale
+ * also fixes its shares, `sharesMicro` (< 0), when it is staged (#78's review): the shares sold are those shown
+ * and held, whatever the price does meanwhile, and the amount is what they must fetch at least.
+ */
 export interface Leg {
   side: 'yes' | 'no';
   amountMicro: number;
+  sharesMicro?: number;
+}
+
+/** A leg's own fields, without a stage's others. */
+function legOf(l: Leg): Leg {
+  return l.sharesMicro === undefined
+    ? { side: l.side, amountMicro: l.amountMicro }
+    : { side: l.side, amountMicro: l.amountMicro, sharesMicro: l.sharesMicro };
+}
+
+/** The YES price after one leg from `q`: by its fixed shares, or by its amount. */
+function priceAfterLeg(q: number, leg: Leg, b: number): number | null {
+  if (leg.sharesMicro === undefined) return priceAfterSpend(q, leg.side, leg.amountMicro, b);
+  // Selling YES lowers the YES price as buying NO does; selling NO raises it.
+  return sigmoid(logit(q) + (leg.side === 'yes' ? leg.sharesMicro : -leg.sharesMicro) / b);
 }
 
 /**
@@ -23,7 +42,7 @@ export interface Stage extends Leg {
 
 /** A stage's orders in the order they are placed: the sale `before` it, if any, then its own. */
 export function legsOf(s: Leg & { before?: Leg }): Leg[] {
-  const main = { side: s.side, amountMicro: s.amountMicro };
+  const main = legOf(s);
   return s.before ? [s.before, main] : [main];
 }
 
@@ -41,7 +60,7 @@ type Staged = Leg & { before?: Leg };
  */
 export function stagedPrice(p: number, b: number, s: Staged): number | null {
   let q: number | null = p;
-  for (const leg of legsOf(s)) q = q === null ? null : priceAfterSpend(q, leg.side, leg.amountMicro, b);
+  for (const leg of legsOf(s)) q = q === null ? null : priceAfterLeg(q, leg, b);
   return q;
 }
 
@@ -55,40 +74,20 @@ export function legStart(p: number, b: number, s: Staged): number | null {
  * `null` when a sale is impossible.
  */
 export function stagedShares(p: number, b: number, s: Staged): number | null {
+  // A sale's shares are fixed when it is staged.
+  if (s.sharesMicro !== undefined) return s.sharesMicro;
   const from = legStart(p, b, s);
   const q = from === null ? null : priceAfterSpend(from, s.side, s.amountMicro, b);
   return from === null || q === null ? null : sharesBetween(from, q, s.side, b);
 }
 
 /**
- * Where the viewer's belief starts for a market (#78): the YES price their net position (YES held minus NO
- * held, in micro-shares) would leave behind if it were bought now. With no position it is the market price;
- * dragging back to it sells everything held.
+ * The viewer's belief for a market with a stage (#78): the YES price the stage leaves behind; without one, the
+ * market price. It starts at the market whatever is held: the best trade for a belief doesn't depend on the shares
+ * already paid for, so the position isn't drawn as a belief.
  */
-export function positionPrice(p: number, b: number, heldYesMicro: number, heldNoMicro: number): number {
-  const q = sigmoid(logit(p) + (heldYesMicro - heldNoMicro) / b);
-  return Math.min(1 - PRICE_EPS, Math.max(PRICE_EPS, q));
-}
-
-/** The net YES shares a stage adds: YES bought or NO sold count up, NO bought or YES sold down. */
-function netShares(p: number, b: number, s: Staged): number | null {
-  let from: number | null = p;
-  let net = 0;
-  for (const leg of legsOf(s)) {
-    if (from === null) return null;
-    const q = priceAfterSpend(from, leg.side, leg.amountMicro, b);
-    if (q === null) return null;
-    const d = sharesBetween(from, q, leg.side, b);
-    net += leg.side === 'yes' ? d : -d;
-    from = q;
-  }
-  return net;
-}
-
-/** The viewer's belief with a stage (#78): the position price of what they hold plus what it trades. */
-export function beliefOf(p: number, b: number, heldYesMicro: number, heldNoMicro: number, s: Staged | null): number {
-  const net = s ? netShares(p, b, s) : 0;
-  return positionPrice(p, b, heldYesMicro + (net ?? 0), heldNoMicro);
+export function beliefOf(p: number, b: number, s: Staged | null): number {
+  return (s && stagedPrice(p, b, s)) ?? p;
 }
 
 /** Rounds toward zero to whole cents: a sale never sells more than the shares it was sized from. */
@@ -97,10 +96,10 @@ function centsTowardZero(micro: number): number {
 }
 
 /**
- * The stage that moves the viewer's position to the belief `q` (#78): the net YES shares that would put
- * `positionPrice` at `q`, less those held. Moving up while holding NO sells NO first (`before`), at most what
- * is held, and buys YES with the rest; moving down mirrors it. In whole cents; `null` when `q` is within
- * `MIN_MOVE` of where the belief starts. With no position this is `stageForBelief`.
+ * The stage that trades the market from its price to the belief `q` (#78): the net YES shares that move it
+ * there. Moving up while holding NO sells NO first (`before`), at most what is held, and buys YES with the
+ * rest; moving down mirrors it. In whole cents; `null` when `q` is within `MIN_MOVE` of the price. With no
+ * position this is `stageForBelief`.
  */
 export function stageForTarget(
   p: number,
@@ -110,13 +109,14 @@ export function stageForTarget(
   q: number,
 ): Omit<Stage, 'marketId'> | null {
   if (heldYesMicro === 0 && heldNoMicro === 0) return stageForBelief(p, q, b);
-  if (Math.abs(q - positionPrice(p, b, heldYesMicro, heldNoMicro)) < MIN_MOVE) return null;
+  if (Math.abs(q - p) < MIN_MOVE) return null;
   const target = Math.min(1 - PRICE_EPS, Math.max(PRICE_EPS, q));
-  const delta = b * (logit(target) - logit(p)) - (heldYesMicro - heldNoMicro);
+  const delta = b * (logit(target) - logit(p));
   const up = delta > 0;
   const other: Leg['side'] = up ? 'no' : 'yes';
   const held = up ? heldNoMicro : heldYesMicro;
-  const toSell = Math.min(held, Math.abs(delta));
+  // Whole micro-shares: never more than held.
+  const toSell = Math.floor(Math.min(held, Math.abs(delta)));
   const legs: Leg[] = [];
   let from = p;
   if (toSell > 0) {
@@ -125,8 +125,10 @@ export function stageForTarget(
     const proceeds = betToPrice(after, p, b)?.cost ?? 0;
     const amountMicro = -centsTowardZero(proceeds);
     if (amountMicro !== 0) {
-      legs.push({ side: other, amountMicro });
-      from = priceAfterSpend(p, other, amountMicro, b) ?? p;
+      // The shares sold are fixed: all held means exactly what is held, whatever the price does by Bet.
+      const sale = { side: other, amountMicro, sharesMicro: -toSell };
+      legs.push(sale);
+      from = priceAfterLeg(p, sale, b) ?? p;
     }
   }
   const rest = Math.abs(delta) - toSell;
@@ -152,8 +154,8 @@ export interface PlacedLeg extends Leg {
  */
 export function placementOrder(stages: Stage[]): PlacedLeg[] {
   const legs = stages.flatMap((s): PlacedLeg[] => [
-    ...(s.before ? [{ marketId: s.marketId, role: 'before' as const, ...s.before }] : []),
-    { marketId: s.marketId, role: 'main', side: s.side, amountMicro: s.amountMicro },
+    ...(s.before ? [{ marketId: s.marketId, role: 'before' as const, ...legOf(s.before) }] : []),
+    { marketId: s.marketId, role: 'main', ...legOf(s) },
   ]);
   return [...legs.filter((l) => l.amountMicro < 0), ...legs.filter((l) => l.amountMicro >= 0)];
 }
@@ -166,7 +168,7 @@ export function afterPlacing(stages: Stage[], filled: Pick<PlacedLeg, 'marketId'
   const did = (s: Stage, role: PlacedLeg['role']) => filled.some((f) => f.marketId === s.marketId && f.role === role);
   return stages.flatMap((s): Stage[] => {
     const before = s.before && !did(s, 'before') ? s.before : undefined;
-    const main = did(s, 'main') ? undefined : { side: s.side, amountMicro: s.amountMicro };
+    const main = did(s, 'main') ? undefined : legOf(s);
     if (main) return [before ? { marketId: s.marketId, ...main, before } : { marketId: s.marketId, ...main }];
     return before ? [{ marketId: s.marketId, ...before }] : [];
   });
