@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import type { MarketJson } from '@/components/market-types';
-import { CopyNote, ORIGINAL_HINT, ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
+import { CopyNote, ORIGINAL_HINT, OriginalLink } from '@/components/OurCopy';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
 
@@ -130,7 +130,7 @@ export function ContractBody({ market }: { market: MarketJson }) {
           </Row>
         </Rows>
         <Fine className="leading-relaxed">
-          What runs is the image, pinned by its digest; the repository is its source. {ORIGINAL_MEANS}
+          What runs is the image, pinned by its digest; the repository is its source.
         </Fine>
       </Section>
 
