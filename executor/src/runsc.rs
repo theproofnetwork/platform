@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Unmounts what runsc keeps mounted under `work` when dropped (see [`Runsc::release`]).
 pub struct Runsc {
     pub binary: PathBuf,
     /// Bundles and runsc's own state.
@@ -62,12 +63,41 @@ impl Runsc {
         Ok(fs::create_dir_all(&self.work)?)
     }
 
+    /// As root, runsc keeps one empty network namespace for all sandboxes of a `--root`:
+    /// it bind-mounts it on this file (gVisor's `null-netns`) and leaves it mounted.
+    fn null_netns(&self) -> PathBuf {
+        self.work.join("state").join("null-netns")
+    }
+
+    /// Unmounts the namespace runsc keeps (`null_netns`), so `work` can be removed
+    /// and nothing is left mounted on the host. A later step mounts it again.
+    pub fn release(&self) {
+        let path = self.null_netns();
+        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+            return;
+        };
+        // runsc doesn't lock it, so sandboxes started at once can stack mounts on it:
+        // unmount until none is left (bounded, should one never fail).
+        for _ in 0..64 {
+            // SAFETY: `c` is a valid C string; umount2 only reads it. Lazily, so
+            // nothing can hold it up; no symlink is followed.
+            if unsafe { libc::umount2(c.as_ptr(), libc::MNT_DETACH | libc::UMOUNT_NOFOLLOW) } != 0 {
+                break;
+            }
+        }
+        let _ = fs::remove_file(&path);
+    }
+
     fn command(&self, network: bool) -> Command {
         let mut c = Command::new(&self.binary);
         c.arg(format!("--root={}", self.work.join("state").display())).args([
             if network { "--network=sandbox" } else { "--network=none" },
             "--platform=systrap",
             "--overlay2=none",
+            // gVisor may cache what it reads from the inputs instead of asking the host again
+            // each time (issue #19). Nothing changes them while a step runs, and they are
+            // read-only either way. `/out` stays as it was (`out_hint`).
+            "--file-access-mounts=exclusive",
             "--ignore-cgroups",
         ]);
         if Self::rootless() {
@@ -105,6 +135,7 @@ impl Runsc {
         json!({
             "ociVersion": "1.0.2",
             "hostname": "sandbox",
+            "annotations": out_hint(&run.out),
             "root": {"path": run.rootfs, "readonly": true},
             "process": {
                 "terminal": false,
@@ -257,6 +288,17 @@ impl Runsc {
     }
 }
 
+/// `/out` without gVisor's cache, whatever `--file-access-mounts` says: the node looks at
+/// its size while the step runs. A mount hint, found by its source; "shared" changes
+/// nothing else about the mount (gVisor's `runsc/boot/sentryapi/mount_hints.go`).
+fn out_hint(out: &Path) -> serde_json::Value {
+    json!({
+        "dev.gvisor.spec.mount.out.source": out,
+        "dev.gvisor.spec.mount.out.type": "bind",
+        "dev.gvisor.spec.mount.out.share": "shared",
+    })
+}
+
 /// systemd 253 and newer end a whole scope when one process runs out of memory,
 /// which would hide from us what happened. Older ones don't know the property.
 fn oom_policy() -> Option<&'static str> {
@@ -327,6 +369,12 @@ fn collect_log(child: &mut Child, path: &Path, max: u64) -> Result<Vec<thread::J
         .collect())
 }
 
+impl Drop for Runsc {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 impl Sandbox for Runsc {
     fn run(&self, run: &Run, stop: &dyn Fn() -> bool) -> Option<End> {
         self.run_saving(run, stop, &|| false)
@@ -344,6 +392,50 @@ impl Sandbox for Runsc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contract::{Limits, Resources};
+
+    /// Issue #19: gVisor caches what it reads of the inputs, and nothing of `/out`.
+    #[test]
+    fn caches_the_inputs_but_not_out() {
+        let sandbox = Runsc {
+            binary: "runsc".into(),
+            work: "/w".into(),
+        };
+        let args: Vec<_> = sandbox.command(false).get_args().map(|a| a.to_owned()).collect();
+        assert!(args.iter().any(|a| a == "--file-access-mounts=exclusive"), "{args:?}");
+        let run = Run {
+            name: "t".into(),
+            rootfs: "/r".into(),
+            command: vec!["true".into()],
+            inputs: vec![("a".into(), "/i/a".into()), ("b".into(), "/i/b".into())],
+            out: "/o/out".into(),
+            log: "/o/log".into(),
+            max_log_bytes: 1,
+            limits: Limits { pids: 1, seconds: None },
+            resources: Resources {
+                cpus: 1,
+                memory_mb: 1,
+                disk_mb: 1,
+            },
+            network: Default::default(),
+            hosts: Some("/i/hosts".into()),
+        };
+        let spec = Runsc::spec(&run, None);
+        assert_eq!(
+            spec["annotations"],
+            json!({
+                "dev.gvisor.spec.mount.out.source": "/o/out",
+                "dev.gvisor.spec.mount.out.type": "bind",
+                "dev.gvisor.spec.mount.out.share": "shared",
+            })
+        );
+        let out = spec["mounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["destination"] == "/out");
+        assert_eq!(out.unwrap()["source"], "/o/out");
+    }
 
     #[test]
     fn reads_what_the_limits_did() {

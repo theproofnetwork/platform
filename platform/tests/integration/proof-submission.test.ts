@@ -1,4 +1,8 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { submissions, verifiers } from '@/db/schema';
+import { fetches, images, runs } from '@/db/verify-schema';
+import { decide } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
 import { sql } from 'drizzle-orm';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
@@ -59,21 +63,25 @@ describe('proof submissions (issue #68)', () => {
     });
     expect([first.status, second.status, unrelated.status]).toEqual([201, 201, 201]);
 
-    // Public: no token. By id or by number.
+    // By id or by number. Without a token too, but then only the passed ones (issue #144): none yet.
     for (const ref of [sooner.problem.id, String(sooner.problem.number)]) {
-      const listed = await api('GET', `/problems/${ref}/submissions`);
+      const listed = await api('GET', `/problems/${ref}/submissions`, { token: bob.token });
       expect(listed.status).toBe(200);
       expect(listed.body.items.map((s: { id: string }) => s.id)).toEqual([second.body.id, first.body.id]);
+      expect((await api('GET', `/problems/${ref}/submissions`)).body.items).toEqual([]);
     }
-    const paged = await api('GET', `/problems/${sooner.problem.id}/submissions?limit=1`);
+    const paged = await api('GET', `/problems/${sooner.problem.id}/submissions?limit=1`, { token: bob.token });
     expect(paged.body.items).toHaveLength(1);
     const rest = await api(
       'GET',
       `/problems/${sooner.problem.id}/submissions?limit=1&cursor=${encodeURIComponent(paged.body.nextCursor)}`,
+      { token: bob.token },
     );
     expect(rest.body.items.map((s: { id: string }) => s.id)).toEqual([first.body.id]);
     expect((await api('GET', `/problems/${sooner.problem.id}/submissions?status=passed`)).body.items).toEqual([]);
-    expect((await api('GET', `/problems/${elsewhere.problem.id}/submissions`)).body.items).toHaveLength(1);
+    expect(
+      (await api('GET', `/problems/${elsewhere.problem.id}/submissions`, { token: bob.token })).body.items,
+    ).toHaveLength(1);
     expect((await api('GET', '/problems/nope/submissions')).status).toBe(404);
     expect((await api('POST', `/problems/${sooner.problem.id}/submissions`, { token: bob.token })).status).toBe(405);
   });
@@ -106,6 +114,8 @@ describe('proof submissions (issue #68)', () => {
       const page = await api(
         'GET',
         `/problems/${on.problem.id}/submissions?limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        // Queued ones are listed only to their submitter (#144).
+        { token: bob.token },
       );
       seen.push(...page.body.items.map((s: { id: string }) => s.id));
       cursor = page.body.nextCursor;
@@ -126,8 +136,9 @@ describe('proof submissions (issue #68)', () => {
     });
     expect(sub.status).toBe(201);
     expect(sub.body.url).toBe(`http://test.local/submissions/${sub.body.id}`);
-    expect((await api('GET', `/submissions/${sub.body.id}`)).body.url).toBe(sub.body.url);
-    expect((await api('GET', `/problems/${m.problem.id}/submissions`)).body.items[0].url).toBe(sub.body.url);
+    const asBob = { token: bob.token };
+    expect((await api('GET', `/submissions/${sub.body.id}`, asBob)).body.url).toBe(sub.body.url);
+    expect((await api('GET', `/problems/${m.problem.id}/submissions`, asBob)).body.items[0].url).toBe(sub.body.url);
     const again = await api('POST', `/markets/${m.id}/submissions`, {
       token: bob.token,
       body: { locator: locator('e') },
@@ -140,4 +151,83 @@ describe('proof submissions (issue #68)', () => {
     const doc = await api('GET', '/openapi.json');
     expect(doc.body.paths['/problems/{id}/submissions'].get).toBeDefined();
   });
+});
+
+describe('issue #82: submissions only while the verifier can run', () => {
+  /** A market opened while the verifier was ready, whose verifier then became `state`. */
+  async function marketOn(state: 'ready' | 'failed' | 'blocked' | 'preparing') {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const verifier = await makeVerifier('lean');
+    const challenge = await makeChallenge('stuck');
+    const m = await market(alice.token, challenge.slug, 30);
+    if (state === 'failed') await db.update(images).set({ status: 'failed', error: 'image_not_found' });
+    if (state === 'preparing') await db.update(images).set({ status: 'queued' });
+    if (state === 'blocked') {
+      await db.update(verifiers).set({ blockedReason: 'dishonest' }).where(eq(verifiers.id, verifier.id));
+    }
+    expect((await api('GET', '/verifiers/lean')).body.state).toBe(state);
+    return { bob, m };
+  }
+
+  it.each([
+    ['failed', 422, 'verifier_unusable'],
+    ['blocked', 422, 'verifier_unusable'],
+    ['preparing', 503, 'verifier_not_ready'],
+  ] as const)(
+    'issue #82 refuses a submission while the verifier is %s, before anything is copied',
+    async (state, status, code) => {
+      const { bob, m } = await marketOn(state);
+      const before = { fetches: await db.select().from(fetches), runs: await db.select().from(runs) };
+      const res = await api('POST', `/markets/${m.id}/submissions`, {
+        token: bob.token,
+        body: { locator: locator('f') },
+      });
+      expect(res.status).toBe(status);
+      expect(res.body.error.code).toBe(code);
+      expect(res.body.error.message).toMatch(status === 422 ? /takes no new submissions/ : /being prepared/);
+      expect(await db.select().from(submissions)).toEqual([]);
+      expect(await db.select().from(fetches)).toEqual(before.fetches);
+      expect(await db.select().from(runs)).toEqual(before.runs);
+    },
+  );
+
+  it('issue #82 takes a submission while the verifier is ready', async () => {
+    const { bob, m } = await marketOn('ready');
+    const res = await api('POST', `/markets/${m.id}/submissions`, {
+      token: bob.token,
+      body: { locator: locator('f') },
+    });
+    expect(res.status).toBe(201);
+    expect(await db.select().from(submissions)).toHaveLength(1);
+  });
+
+  it.each(['passed', 'rejected'] as const)(
+    'issue #82 still answers with a stored %s verdict while the verifier is failed',
+    async (verdict) => {
+      const { bob, m } = await marketOn('ready');
+      const first = await api('POST', `/markets/${m.id}/submissions`, {
+        token: bob.token,
+        body: { locator: locator('a') },
+      });
+      expect(first.status).toBe(201);
+      await decide(db, first.body.id, { verdict, reason: verdict === 'passed' ? 'ok' : 'sorry' });
+      await db.update(images).set({ status: 'failed', error: 'image_not_found' });
+      expect((await api('GET', '/verifiers/lean')).body.state).toBe('failed');
+      const before = { fetches: await db.select().from(fetches), runs: await db.select().from(runs) };
+
+      // A pass is everybody's: another account gets it too, and nothing runs again. A rejection is
+      // only its submitter's (issue #144): another account's would be a new run, refused here.
+      const carol = await personWithToken('carol');
+      const again = await api('POST', `/markets/${m.id}/submissions`, {
+        token: (verdict === 'passed' ? carol : bob).token,
+        body: { locator: locator('a') },
+      });
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({ id: first.body.id, status: verdict });
+      expect(await db.select().from(submissions)).toHaveLength(1);
+      expect(await db.select().from(fetches)).toEqual(before.fetches);
+      expect(await db.select().from(runs)).toEqual(before.runs);
+    },
+  );
 });

@@ -1,13 +1,14 @@
 /** What a verdict does to a market (F-005), against a real Postgres. Verdicts are made up (`scripts/stand-in.ts`). */
-import { eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { and, eq } from 'drizzle-orm';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence } from '@/db/schema';
 import { runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { createMarket } from '@/server/engine';
 import { createSubmission } from '@/server/submissions';
+import { MemoryAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
-import { findEvidence } from '@/server/views';
+import { EVERY_SUBMISSION, findEvidence } from '@/server/views';
 import { decide, type MadeUp } from '../../scripts/stand-in';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
 
@@ -66,10 +67,10 @@ describe('F-005-AC2: the same submission again', () => {
 describe('F-005-AC6: evidence', () => {
   it('F-005-AC6 publishes a verdict at a permanent URL', async () => {
     const { id } = (await submit(1)).submission;
-    expect(await findEvidence(id)).toBeNull();
+    expect(await findEvidence(id, EVERY_SUBMISSION)).toBeNull();
     await decide(db, id, passed);
     expect((await row(id)).evidenceUrl).toBe(`http://test.local/api/v1/submissions/${id}/evidence`);
-    expect(await findEvidence(id)).toMatchObject({ submissionId: id, verdict: 'passed' });
+    expect(await findEvidence(id, EVERY_SUBMISSION)).toMatchObject({ submissionId: id, verdict: 'passed' });
   });
 
   it('F-005-AC6 the evidence is written once and never replaced', async () => {
@@ -77,7 +78,7 @@ describe('F-005-AC6: evidence', () => {
     await decide(db, id, rejected);
     const forged = { submissionId: id, verdict: 'passed', reason: 'ok', message: 'forged', runs: [] };
     await expect(db.insert(verificationEvidence).values({ ...forged, decidedAt: new Date() })).rejects.toThrow();
-    expect((await findEvidence(id))!.verdict).toBe('rejected');
+    expect((await findEvidence(id, EVERY_SUBMISSION))!.verdict).toBe('rejected');
   });
 });
 
@@ -131,5 +132,60 @@ describe('the outcome of a market', () => {
     await db.update(submissions).set({ status: 'stalled' }).where(eq(submissions.id, id));
     await expire();
     expect(await settleDue(null, db)).toEqual([]);
+  });
+});
+
+describe('issue #87: settling due markets', () => {
+  /** A second market on the same pair, made unsettleable: it has no NO outcome, so `resolve` throws. */
+  async function brokenMarket(dueAt: Date): Promise<string> {
+    const [first] = await db.select().from(markets).where(eq(markets.id, marketId));
+    const creator = await makeTrader('second creator');
+    const { marketId: id } = await createMarket({
+      challengeId: first.challengeId,
+      verifierId: first.verifierId,
+      creatorId: creator.id,
+      dueAt: new Date(Date.now() + 86_400_000),
+    });
+    await db
+      .update(outcomes)
+      .set({ label: 'broken' })
+      .where(and(eq(outcomes.marketId, id), eq(outcomes.label, 'no')));
+    await db.update(markets).set({ dueAt }).where(eq(markets.id, id));
+    return id;
+  }
+
+  it('issue #87 a market that fails to resolve does not stop the others', async () => {
+    const now = new Date();
+    // Older, so it comes first.
+    const broken = await brokenMarket(new Date(now.getTime() - 1_000));
+    await db.update(markets).set({ dueAt: now }).where(eq(markets.id, marketId));
+    const alarms = new MemoryAlarms();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await settleDue(null, db, now, alarms)).toEqual([marketId]);
+      expect(logged.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(
+        expect.objectContaining({ level: 'error', msg: 'market not settled', marketId: broken }),
+      );
+    } finally {
+      logged.mockRestore();
+    }
+    expect((await market()).status).toBe('resolved');
+    const [still] = await db.select().from(markets).where(eq(markets.id, broken));
+    expect(still.status).toBe('open');
+    expect(alarms.raised).toEqual([expect.objectContaining({ kind: 'settle_failed', marketId: broken })]);
+  });
+
+  it('issue #87 a market that keeps failing is reported once an hour, not every minute', async () => {
+    const dueAt = new Date(Date.now() - 1_000);
+    const broken = await brokenMarket(dueAt);
+    const alarms = new MemoryAlarms();
+    const at = (minutes: number) => new Date(dueAt.getTime() + minutes * 60_000 + 5_000);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const minute of [0, 1, 2, 59, 60, 61]) await settleDue(null, db, at(minute), alarms);
+    } finally {
+      logged.mockRestore();
+    }
+    expect(alarms.raised.map((a) => a.marketId)).toEqual([broken, broken]);
   });
 });

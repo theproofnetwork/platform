@@ -15,10 +15,10 @@ import { createSubmission, finishSnapshots } from '@/server/submissions';
 import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
 import { settleDue } from '@/server/verification/outcome';
 import { MemoryAlarms } from '@/server/verification/alarms';
-import { findEvidence } from '@/server/views';
+import { EVERY_SUBMISSION, findEvidence } from '@/server/views';
 import { handle, leaseToken, registerNode, type Deps } from '@/verify-worker/app';
 import { presign } from '@/verify-worker/presign';
-import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
+import { closePool, db, makeChallenge, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
 const sha = 'a'.repeat(64);
 const FOUR = { cpus: 4, memoryMb: 16_384, diskMb: 1000 };
@@ -70,6 +70,7 @@ beforeEach(async () => {
   await db.update((await import('@/db/schema')).challenges).set({ bundleSha256: 'c'.repeat(64) });
   const verifier = await makeVerifier();
   await db.update(verifiers).set({ manifest }).where(eq(verifiers.id, verifier.id));
+  await imagesCopied(manifest);
   const creator = await makeTrader('creator');
   proverId = (await makeTrader('prover')).id;
   const market = await createMarket({
@@ -262,6 +263,43 @@ describe('a leased job', () => {
     expect(before - (await balance()) > 3_900n).toBe(true);
   });
 
+  it('logs why a node failed a job, as a word from its list', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const logged = () => warn.mock.calls.map(([line]) => JSON.parse(String(line)) as { cause?: string }).at(-1);
+    await submit();
+    let lease = await leased();
+    await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: 1, cause: 'no_room' });
+    expect(logged()).toMatchObject({ msg: 'job failed on its node', jobId: lease.jobId, cause: 'no_room' });
+    now = new Date(now.getTime() + 900_000);
+    lease = await leased();
+    await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: 2, cause: '<script>' });
+    expect(logged()?.cause).toBe('error');
+  });
+
+  it('charges nothing for a node without room, counts the node as for any failure, and stalls when it repeats', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await submit();
+    await db.update(nodes).set({ expiresAt: new Date(now.getTime() + 86_400_000) });
+    const balance = async () => (await db.select().from(wallets))[0].freeMicro;
+    for (let n = 1; n <= MAX_RETRIES + 1; n++) {
+      const before = await balance();
+      const lease = await leased();
+      // A minute ran: a node's failure after the first would be charged for it (some 1,900 µ).
+      now = new Date(now.getTime() + 60_000);
+      await post(`/v1/jobs/${lease.jobId}/failed`, lease.token, { leaseNo: n, cause: 'no_room' });
+      // All of it back, or as much as fits under the cap the wallet refilled to meanwhile.
+      expect(await balance(), `try ${n}`).toBeGreaterThanOrEqual(before);
+      // Counted against it only if the job ends well elsewhere.
+      expect((await job()).failedOn).toEqual(['node-1']);
+      now = new Date(now.getTime() + 3_600_000);
+    }
+    expect((await job()).status).toBe('stalled');
+    const fresh = new MemoryAlarms();
+    await processOutbox(db, fresh);
+    expect((await submission()).status).toBe('stalled');
+    expect(fresh.raised).toContainEqual(expect.objectContaining({ kind: 'retries_exhausted' }));
+  });
+
   it.each([
     ['no body', undefined],
     ['no lease number', {}],
@@ -287,7 +325,10 @@ describe('a leased job', () => {
 });
 
 describe('two groups', () => {
-  beforeEach(() => db.update(verifiers).set({ manifest: twoGroups }));
+  beforeEach(async () => {
+    await db.update(verifiers).set({ manifest: twoGroups });
+    await imagesCopied(twoGroups);
+  });
   const built = {
     step: 'build',
     end: { kind: 'exited', code: 0 },
@@ -353,7 +394,7 @@ describe('from submission to outcome', () => {
     const [market] = await db.select().from(markets).where(eq(markets.id, marketId));
     const [yes] = await db.select().from(outcomes).where(eq(outcomes.id, market.resolvedOutcomeId!));
     expect([market.status, yes.label.toLowerCase()]).toEqual(['resolved', 'yes']);
-    const evidence = await findEvidence(s.id, db);
+    const evidence = await findEvidence(s.id, EVERY_SUBMISSION, db);
     expect(evidence?.runs).toHaveLength(1);
     expect(evidence?.runs[0]).toMatchObject({ machineId: 'node-1', logs: { 'judge.log': sha } });
   });
@@ -406,6 +447,25 @@ describe('from submission to outcome', () => {
     expect(await processOutbox(db, alarms, 1)).toBe(1);
     // Operators hear of it once.
     for (let i = 0; i < 12; i++) await processOutbox(db, alarms);
+    expect(alarms.raised.filter((a) => a.kind === 'outbox_stuck')).toHaveLength(1);
+  });
+
+  it('counts every try of an event handled twice at once, and alarms once', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const alarms = new MemoryAlarms();
+    await submit();
+    await finish('accept');
+    await processOutbox(db, alarms);
+    const [good] = await db.select().from(runs);
+    const [bad] = await db
+      .insert(runs)
+      .values({ ...good, id: undefined, subject: `submission:${randomUUID()}`, result: null })
+      .returning();
+    await db.insert(outbox).values({ kind: 'run.done', runId: bad.id, createdAt: now });
+    // The cron and a verdict, side by side.
+    for (let i = 0; i < 6; i++) await Promise.all([processOutbox(db, alarms), processOutbox(db, alarms)]);
+    const [row] = await db.select().from(outbox).where(eq(outbox.runId, bad.id));
+    expect(row.tries).toBe(12);
     expect(alarms.raised.filter((a) => a.kind === 'outbox_stuck')).toHaveLength(1);
   });
 
@@ -710,6 +770,7 @@ describe('what ended', () => {
     const arrived = vi.fn();
     deps.arrived = arrived;
     await db.update(verifiers).set({ manifest: twoGroups });
+    await imagesCopied(twoGroups);
     await submit();
     const first = await leased();
     const built = {
@@ -767,6 +828,7 @@ describe('a large upload', () => {
   };
   const lease = async () => {
     await db.update(verifiers).set({ manifest: large });
+    await imagesCopied(large);
     await submit();
     return leased();
   };

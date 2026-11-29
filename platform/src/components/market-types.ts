@@ -23,17 +23,25 @@ export interface MarketJson {
   question: string;
   /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
   status: 'open' | 'closed' | 'resolved';
+  /** Whoever opened it is banned (issue #80). */
+  creatorBanned: boolean;
   /** `description` is left out of summaries (`view=summary`). */
   challenge: {
     id: string;
     slug: string;
     title: string;
+    /** Whoever made it is banned (issue #80). */
+    creatorBanned: boolean;
     description?: string | null;
     sourceUrl: string | null;
     /** What decides: the verifier's field values, and a repository at a commit if it wants one. */
     locator: { git: { repoUrl: string; commit: string } | null; params: Record<string, unknown> };
     /** The copy the platform took and every run uses; null for challenges from before snapshots. */
     snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
+    /** The browsable copy of its repository's text files (#148); null when none was kept. */
+    sources: { sha256: string; page: string; url: string } | null;
+    /** When it was created, which is when its snapshot was taken. */
+    createdAt: string;
   };
   verifier: {
     id: string;
@@ -41,6 +49,10 @@ export interface MarketJson {
     name: string;
     /** Pinned: the repository at a commit with its content hash, its folder, and the image by digest. */
     locator: { git: { repoUrl: string; commit: string; sha256: string }; folder: string; image: string };
+    /** Checked and maintained by the platform. */
+    official: boolean;
+    /** What it checks with at its commit, by tool (issue #79). */
+    versions: Record<string, string>;
   };
   dueAt: string;
   b: number;
@@ -72,7 +84,7 @@ export interface CommentEntryJson {
   body: string;
   createdAt: string;
   problem: { id: string; number: number; slug: string; title: string; url: string };
-  author: { handle: string; displayName: string; isBot: boolean; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; official: boolean; url: string };
 }
 
 /** The wire form of `S.Problem`: a problem and every market on it, the soonest due first. */
@@ -92,6 +104,10 @@ export interface ProblemJson {
   /** What its markets ask together: "Twin primes solved by …?". */
   question: string;
   markets: MarketJson[];
+  followerCount: number;
+  traderCount: number;
+  /** Who opened it; null for the platform. */
+  creator: { handle: string; official: boolean; url: string } | null;
   createdAt: string;
 }
 

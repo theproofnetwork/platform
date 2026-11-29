@@ -6,6 +6,7 @@ import {
   FetchReport,
   ImageReport,
   MAX_IMAGE_BYTES,
+  MAX_SOURCES_BYTES,
   Report,
   Sha256,
   storable,
@@ -21,8 +22,8 @@ import type { Plan, PlannedStep } from '@/lib/contract/expand';
 import { archiveKey, archiveObject, archiveOf, kept } from '@/server/compute/archive';
 import { evidenceKey } from '@/server/compute/evidence';
 import { copiesOf, endImage, holdsImage, IMAGE_LEASE_MS, imageKey, leaseImage } from '@/server/compute/images';
-import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch } from '@/server/compute/fetches';
-import { snapshotKey } from '@/server/snapshots/key';
+import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch, storedBundle } from '@/server/compute/fetches';
+import { snapshotKey, sourcesKey } from '@/server/snapshots/key';
 import {
   failed,
   affordableMs,
@@ -267,6 +268,10 @@ async function takeFetch(req: Request, deps: Deps): Promise<Response> {
     commit: row.commit,
     ...(row.keepFile ? { keepFile: row.keepFile } : {}),
   };
+  // Of a commit fetched before, keeping another file: that bundle is read, and none is uploaded again.
+  const stored = await storedBundle(deps.db, row);
+  if (stored)
+    body.bundle = { url: presign(deps.store, 'GET', snapshotKey(stored.sha256), URL_SECONDS, {}, now), ...stored };
   return json(body);
 }
 
@@ -278,13 +283,14 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
   if (!leaseNo.success) throw new HttpError(400, 'invalid_body');
   if (!same(token, leaseToken(deps.secret, `fetch:${id}`, leaseNo.data))) throw new HttpError(401, 'unauthorized');
   if (action === 'upload') {
-    const file = z
-      .strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(100_000_000) })
-      .safeParse(body?.file);
+    // The bundle, or (`of: "sources"`) the browsable copy of its text files (#148).
+    const sources = (body as { of?: unknown } | null)?.of === 'sources';
+    const max = sources ? MAX_SOURCES_BYTES : 100_000_000;
+    const file = z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(max) }).safeParse(body?.file);
     if (!file.success) throw new HttpError(400, 'invalid_body');
     if (!(await holdsFetch(deps.db, id, leaseNo.data, now))) throw new HttpError(409, 'lease_lost');
-    const headers = uploadHeaders(file.data);
-    return json({ url: presign(deps.store, 'PUT', snapshotKey(file.data.sha256), URL_SECONDS, headers, now), headers });
+    const key = sources ? sourcesKey(file.data.sha256) : snapshotKey(file.data.sha256);
+    return json(single(deps, key, file.data, now));
   }
   let result: FetchReport | null = null;
   if (action === 'report') {
@@ -294,6 +300,11 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
     // The repository's doing: there is no such file that could be read.
     if (result.kind === 'fetched' && !storable(result.keptFile)) result = { ...result, keptFile: null };
     if (result.kind === 'fetched') await requireStored(deps, snapshotKey(result.bundleSha256), result.bytes, now);
+    // Not there is no copy to show, never a failed fetch: the bundle is what runs.
+    if (result.kind === 'fetched' && result.sources) {
+      const { sha256, bytes } = result.sources;
+      if (!(await isStored(deps, sourcesKey(sha256), bytes, now))) result = { ...result, sources: undefined };
+    }
   }
   if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
   await settleFetches(deps.db, now);
@@ -352,9 +363,13 @@ async function onImage(req: Request, deps: Deps, digest: string, action: string)
 
 /** What a node says it stored, and others rely on for good, must be there. */
 async function requireStored(deps: Deps, key: string, bytes: number, now: Date): Promise<void> {
+  if (!(await isStored(deps, key, bytes, now))) throw new HttpError(400, 'not_uploaded');
+}
+
+async function isStored(deps: Deps, key: string, bytes: number, now: Date): Promise<boolean> {
   const send = deps.send ?? fetch;
   const res = await send(presign(deps.store, 'HEAD', key, 300, {}, now), { method: 'HEAD' });
-  if (!res.ok || Number(res.headers.get('content-length')) !== bytes) throw new HttpError(400, 'not_uploaded');
+  return res.ok && Number(res.headers.get('content-length')) === bytes;
 }
 
 /** Where to put a file: in one request, or in parts. */
@@ -362,8 +377,20 @@ async function place(deps: Deps, key: string, file: { sha256: string; bytes: num
   if (file.bytes > SINGLE_BYTES) {
     return { multipart: await openMultipart(deps.store, key, file.bytes, now, deps.send) };
   }
+  return single(deps, key, file, now);
+}
+
+/**
+ * Where to put a file in one request. The store may refuse one that is there before it has read
+ * the body, which a node may see only as a broken connection: then it asks (`headUrl`, #126).
+ */
+function single(deps: Deps, key: string, file: { sha256: string; bytes: number }, now: Date) {
   const headers = uploadHeaders(file);
-  return { url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers };
+  return {
+    url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now),
+    headers,
+    headUrl: presign(deps.store, 'HEAD', key, URL_SECONDS, {}, now),
+  };
 }
 
 async function close(
@@ -393,6 +420,8 @@ function uploadHeaders(file: { sha256: string; bytes: number }): Record<string, 
 }
 
 const LeaseNo = z.number().int().min(1);
+/** Why a node couldn't run a job (`/failed`): a bad copy of an image, no disk for it, or else. */
+const FailureCause = z.enum(['bad_copy', 'no_room', 'error']);
 
 async function onJob(req: Request, deps: Deps, jobId: string, action: string): Promise<Response> {
   const now = deps.now?.() ?? new Date();
@@ -413,11 +442,13 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     });
   }
   if (action === 'failed') {
-    const badCopy = z
-      .strictObject({ digest: Sha256, sha256: Sha256 })
-      .safeParse((body as { badCopy?: unknown } | null)?.badCopy);
-    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data })))
+    const given = body as { badCopy?: unknown; cause?: unknown } | null;
+    const badCopy = z.strictObject({ digest: Sha256, sha256: Sha256 }).safeParse(given?.badCopy);
+    // Only a word from a list: what else a node knows of it stays in its own log.
+    const cause = FailureCause.catch('error').parse(given?.cause);
+    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data, cause })))
       throw new HttpError(409, 'lease_lost');
+    console.warn(JSON.stringify({ level: 'warn', msg: 'job failed on its node', jobId, cause }));
     return json({});
   }
   if (action === 'report') {

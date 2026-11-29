@@ -23,25 +23,46 @@ export function TapeTable({
   n,
   caption,
   absolute = false,
+  short = false,
+  colorOf,
+  highlight,
+  onHover,
 }: {
   fills: TapeFill[];
   n: number;
-  caption?: React.ReactNode;
+  /** The caption's text after "Table n."; `null` shows no caption (the problem page's Trades tab, #158). */
+  caption?: React.ReactNode | null;
   absolute?: boolean;
+  /** With `absolute`, the time as "18.11 14:02" (issue #77's Trades tab), which fits a phone. */
+  short?: boolean;
+  /** Rows shaded as the market picked or hovered elsewhere on the page (issue #77). */
+  highlight?: (market: string | undefined) => boolean;
+  /** Told which market's row the pointer is over (`undefined` when it leaves). */
+  onHover?: (market: string | undefined) => void;
+  /** A dot of the market's colour before its label (issue #77). */
+  colorOf?: (market: string) => string | undefined;
 }) {
+  const dot = (market: string | undefined) => {
+    const c = market && colorOf?.(market);
+    return c ? (
+      <span aria-hidden="true" className="mr-1.5 inline-block size-2 rounded-full" style={{ background: c }} />
+    ) : null;
+  };
   if (fills.length === 0) return <EmptyState>No trades yet.</EmptyState>;
   const mixed = fills.some((f) => f.market !== undefined);
   return (
-    <Table>
-      <TableCaption>
-        <b>Table {n}.</b>{' '}
-        {caption ?? (
-          <>
-            The last {fills.length} {fills.length === 1 ? 'fill' : 'fills'}, newest first.
-          </>
-        )}{' '}
-        {CURRENCY} is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
-      </TableCaption>
+    <Table aria-label={caption === null ? 'Trades, newest first' : undefined}>
+      {caption !== null && (
+        <TableCaption>
+          <b>Table {n}.</b>{' '}
+          {caption ?? (
+            <>
+              The last {fills.length} {fills.length === 1 ? 'fill' : 'fills'}, newest first.
+            </>
+          )}{' '}
+          {CURRENCY} is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
+        </TableCaption>
+      )}
       <thead>
         <tr>
           <Th>{absolute ? 'Time (UTC)' : 'Ago'}</Th>
@@ -57,7 +78,13 @@ export function TapeTable({
         {fills.map((o) => {
           const sell = o.sharesMicro.startsWith('-');
           return (
-            <tr key={o.id}>
+            <tr
+              key={o.id}
+              data-highlighted={highlight?.(o.market) || undefined}
+              className={highlight?.(o.market) ? 'bg-highlight' : undefined}
+              onPointerEnter={onHover && (() => onHover(o.market))}
+              onPointerLeave={onHover && (() => onHover(undefined))}
+            >
               <Td className="text-subtle">
                 {/* "12s" on the server is "14s" in the browser: the text is the link's, so the link says so. */}
                 <Link
@@ -66,7 +93,13 @@ export function TapeTable({
                   title="This trade’s own page"
                   suppressHydrationWarning
                 >
-                  {absolute ? (
+                  {absolute && short ? (
+                    <>
+                      {/* Day over time on phones, for the width. */}
+                      {shortStamp(o.createdAt).split(' ')[0]}
+                      <br className="sm:hidden" /> {clock(o.createdAt)}
+                    </>
+                  ) : absolute ? (
                     <>
                       {/* Date over time on phones: on one line the table was wider than a 390 px screen. */}
                       {day(o.createdAt)}
@@ -77,13 +110,23 @@ export function TapeTable({
                   )}
                 </Link>
               </Td>
-              {mixed && <Td className="whitespace-nowrap text-subtle max-sm:hidden">{o.market}</Td>}
+              {mixed && (
+                <Td className="whitespace-nowrap text-subtle max-sm:hidden">
+                  {dot(o.market)}
+                  {o.market}
+                </Td>
+              )}
               <Td className={`whitespace-nowrap ${sell ? 'text-down' : 'text-up'}`}>
                 {sell ? 'sell' : 'buy'}
                 {/* On phones the outcome joins the side, for the width. */}
                 <span className={`sm:hidden ${OUTCOME[o.outcome].text}`}> {o.outcome.toUpperCase()}</span>
                 {/* And the market, under them. */}
-                {mixed && <span className="block text-xs text-subtle sm:hidden">{o.market}</span>}
+                {mixed && (
+                  <span className="block text-xs text-subtle sm:hidden">
+                    {dot(o.market)}
+                    {o.market}
+                  </span>
+                )}
               </Td>
               <Td numeric>{shares(sell ? o.sharesMicro.slice(1) : o.sharesMicro, 2)}</Td>
               <Td className={`max-sm:hidden ${OUTCOME[o.outcome].text}`}>{o.outcome.toUpperCase()}</Td>
@@ -98,4 +141,11 @@ export function TapeTable({
       </TableBody>
     </Table>
   );
+}
+
+/** "18.11 14:02", UTC. */
+function shortStamp(iso: string): string {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getUTCDate())}.${two(d.getUTCMonth() + 1)} ${clock(iso)}`;
 }
