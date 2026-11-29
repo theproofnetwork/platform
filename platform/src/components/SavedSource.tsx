@@ -83,8 +83,7 @@ export function SavedSource({ saved }: { saved: SavedChallengeSource }) {
               {theoremLines
                 ? `Lines ${theoremLines.start}–${theoremLines.end}, marked, are the statement checked. `
                 : ''}
-              Shown as plain text from the platform’s copy; bidirectional control characters are shown as their code
-              points.
+              Shown as plain text from the platform’s copy.
               {saved.cut && ' The saved file is cut at 512 KiB; the rest isn’t kept.'}
             </Fine>
             {saved.bundleSha256 && (
