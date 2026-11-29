@@ -149,8 +149,10 @@ body *::-webkit-scrollbar-corner {
 }
 
 /*
- * A card's title, when cut off, shown in full while the card is hovered: in a dark box above the
- * card (issue #77). The title (`Cards.tsx` `Title`) marks itself `data-overflow` when it is cut off.
+ * A card's title, when cut off, shown in full while the card is hovered: in place, over the card's
+ * top line, in the card's own face, so nothing moves and there is no box floating away from it (#171;
+ * it was a dark box above the card, #77). It comes after a short pause, so passing over a list of
+ * cards doesn't flicker. The title (`Cards.tsx` `Title`) marks itself `data-overflow` when it is cut off.
  */
 [data-card-title] [data-title-full] {
   display: none;
@@ -158,20 +160,26 @@ body *::-webkit-scrollbar-corner {
 article:hover [data-card-title][data-overflow] > [data-title-full] {
   display: block;
   position: absolute;
-  bottom: calc(100% + 0.5rem);
-  /* Positioned against the card: in line with its padding. */
-  left: 1rem;
+  /* Positioned against the card, over the title itself. */
+  top: 0.5rem;
+  left: 0.5rem;
+  right: 0.5rem;
   z-index: 30;
-  max-width: 28rem;
   padding: 0.25rem 0.5rem;
-  border-radius: 3px;
   white-space: normal;
-  font-size: 14px;
-  line-height: 1.35;
-  color: var(--color-card);
-  background: var(--color-ink);
+  font-size: inherit;
+  line-height: 1.3;
+  color: var(--color-ink);
+  background: var(--color-card);
+  box-shadow: 0 6px 14px -6px rgb(0 0 0 / 0.18);
   pointer-events: none;
+  animation: title-full-in 0.12s ease-out 0.25s both;
   & > span {
-    color: var(--color-rule);
+    color: var(--color-faint);
+  }
+}
+@keyframes title-full-in {
+  from {
+    opacity: 0;
   }
 }
