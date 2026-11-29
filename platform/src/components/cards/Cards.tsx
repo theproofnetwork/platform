@@ -322,14 +322,15 @@ function Layout({
         {/* Side by side from 28rem, so it keeps its chart in a half-width column (the home page's grid, issue #77). */}
         <div className="@md:hidden">{narrow}</div>
         <div className="hidden items-center gap-5 @md:flex">
-          <div className="w-[38%] min-w-0 space-y-1.5">
+          {/* Without a plot (no trades yet), the left block takes its room. */}
+          <div className={cn('min-w-0 space-y-1.5', plot ? 'w-[38%]' : 'flex-1')}>
             {title}
             <div className={meta}>
               {a}
               {b}
             </div>
           </div>
-          <div className="min-w-0 flex-1">{plot}</div>
+          {plot && <div className="min-w-0 flex-1">{plot}</div>}
           <div className="flex w-20 shrink-0 flex-col items-end gap-1.5">
             {volume}
             {value}
@@ -340,7 +341,7 @@ function Layout({
   return (
     <div className="@container">
       <div className="flex flex-col gap-4 @xl:flex-row @xl:items-center">
-        <div className="min-w-0 space-y-2 @xl:w-[42%]">
+        <div className={cn('min-w-0 space-y-2', plot ? '@xl:w-[42%]' : 'flex-1')}>
           {title}
           <div className={meta}>
             {a}
@@ -351,7 +352,7 @@ function Layout({
             {value}
           </div>
         </div>
-        <div className="min-w-0 flex-1">{plot}</div>
+        {plot && <div className="min-w-0 flex-1">{plot}</div>}
       </div>
     </div>
   );
