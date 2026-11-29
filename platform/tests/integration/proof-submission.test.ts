@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { submissions, verifiers } from '@/db/schema';
 import { fetches, images, runs } from '@/db/verify-schema';
+import { decide } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
@@ -156,4 +157,32 @@ describe('issue #82: submissions only while the verifier can run', () => {
     expect(res.status).toBe(201);
     expect(await db.select().from(submissions)).toHaveLength(1);
   });
+
+  it.each(['passed', 'rejected'] as const)(
+    'issue #82 still answers with a stored %s verdict while the verifier is failed',
+    async (verdict) => {
+      const { bob, m } = await marketOn('ready');
+      const first = await api('POST', `/markets/${m.id}/submissions`, {
+        token: bob.token,
+        body: { locator: locator('a') },
+      });
+      expect(first.status).toBe(201);
+      await decide(db, first.body.id, { verdict, reason: verdict === 'passed' ? 'ok' : 'sorry' });
+      await db.update(images).set({ status: 'failed', error: 'image_not_found' });
+      expect((await api('GET', '/verifiers/lean')).body.state).toBe('failed');
+      const before = { fetches: await db.select().from(fetches), runs: await db.select().from(runs) };
+
+      // A verdict is everybody's: another account gets it too, and nothing runs again.
+      const carol = await personWithToken('carol');
+      const again = await api('POST', `/markets/${m.id}/submissions`, {
+        token: carol.token,
+        body: { locator: locator('a') },
+      });
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({ id: first.body.id, status: verdict });
+      expect(await db.select().from(submissions)).toHaveLength(1);
+      expect(await db.select().from(fetches)).toEqual(before.fetches);
+      expect(await db.select().from(runs)).toEqual(before.runs);
+    },
+  );
 });

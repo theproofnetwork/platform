@@ -104,9 +104,14 @@ async function lockMarket(tx: Executor, marketId: string): Promise<schema.Market
   return market;
 }
 
+/**
+ * The account that pays, locked. A banned one is refused here, under the lock (issue #80): a ban takes the
+ * same lock, so an order or market already past the API's check can't slip in after the ban commits.
+ */
 async function lockAccount(tx: Executor, accountId: string): Promise<schema.Account> {
   const [account] = await tx.select().from(accounts).where(eq(accounts.id, accountId)).for('update');
   if (!account) throw new EngineError('not_found', `no account ${accountId}`);
+  if (account.bannedAt) throw new EngineError('account_banned', 'this account is banned: it can read, but not write');
   return account;
 }
 
@@ -405,6 +410,8 @@ async function runTrade(
     // The trader and the maker, in id order, as every write that moves money between accounts takes them.
     const account = (await lockAccounts(tx, [accountId, market.makerAccountId])).find((a) => a.id === accountId);
     if (!account) throw new EngineError('not_found', `no account ${accountId}`);
+    // Under the lock a ban takes too (issue #80), as `lockAccount` refuses it.
+    if (account.bannedAt) throw new EngineError('account_banned', 'this account is banned: it can read, but not write');
     const board = await readBoard(tx, market);
     const index = outcomeIndex(board, outcomeId, marketId);
     const priced = priceTrade(board, index, sharesMicro, marketId);
