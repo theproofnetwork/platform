@@ -123,7 +123,7 @@ describe('a market’s contract', () => {
 
   it('I148: says verification uses our copy at the commit, when it was taken and its bundle hash', () => {
     const html = renderToStaticMarkup(createElement(ContractBody, { market }));
-    expect(html).toContain('Verification uses qedmarket’s own copy of this repository at commit');
+    expect(html).toContain('qedmarket’s own copy</a> of this repository at commit');
     expect(html).toContain('>aaaaaaa<');
     expect(html).toContain('taken on 1 Oct 2026 when the challenge was created');
     expect(html).toContain(`(bundle sha256 <span class="font-mono break-all">${BUNDLE}</span>)`);
@@ -146,7 +146,7 @@ describe('a market’s contract', () => {
     expect(links.length).toBeGreaterThan(3);
     for (const a of links) expect(a).toContain('title="The original on GitHub.');
     // The verifier: what runs is its image, the repository only its source.
-    expect(html).toContain('What runs is the image, pinned by its digest; the repository is its source.');
+    expect(html).toContain('What runs is the image, pinned by its digest. The repository is its source.');
   });
 
   it('I148: a challenge from before copies were kept says it has none', () => {

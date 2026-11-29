@@ -37,7 +37,7 @@ export function ContractBody({ market }: { market: MarketJson }) {
       <Section title="Terms">
         <p className="mb-2 leading-relaxed">
           Resolves <b>YES</b> if a submission made by the due date passes the verifier below on the challenge below, and{' '}
-          <b>NO</b> once none made by then can pass. Trading stops at the due date; the market stays closed until every
+          <b>NO</b> once none made by then can pass. Trading stops at the due date. The market stays closed until every
           submission made in time has a verdict.
         </p>
         <Rows>
@@ -106,7 +106,13 @@ export function ContractBody({ market }: { market: MarketJson }) {
           )}
         </Rows>
         {git && (
-          <CopyNote of="challenge" commit={git.commit} snapshot={challenge.snapshot} takenAt={challenge.createdAt} />
+          <CopyNote
+            of="challenge"
+            commit={git.commit}
+            snapshot={challenge.snapshot}
+            takenAt={challenge.createdAt}
+            href={savedSourcePath(challenge.id)}
+          />
         )}
       </Section>
 
@@ -133,12 +139,12 @@ export function ContractBody({ market }: { market: MarketJson }) {
           </Row>
         </Rows>
         <Fine className="leading-relaxed">
-          What runs is the image, pinned by its digest; the repository is its source.
+          What runs is the image, pinned by its digest. The repository is its source.
         </Fine>
       </Section>
 
       <p className="text-xs text-faint">
-        The title and description never decide anything; only what is pinned here does. As JSON:{' '}
+        The title and description never decide anything. Only what is pinned here does. As JSON:{' '}
         <a href={`/api/v1/markets/${market.id}`} className="underline">
           GET /api/v1/markets/{market.id.slice(0, 8)}…
         </a>
