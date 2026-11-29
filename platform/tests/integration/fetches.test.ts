@@ -140,6 +140,8 @@ describe('the queue as a snapshotter', () => {
       snapshot: { commit: ref.commit, sha256: sha, bundleSha256: 'b'.repeat(64) },
       keptFile: 'theorem',
       lineCount: null,
+      // An older node's report: no browsable copy (#148).
+      sources: null,
     });
   });
 

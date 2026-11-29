@@ -1187,13 +1187,16 @@ async function main() {
   const files = [...CHALLENGES, ...Object.values(LINKED), ...Object.values(VARIETY)].filter(
     (c) => c.lean !== undefined,
   );
-  // The challenges' repository as a fetch node would count it (#78): "view full source" says its lines, not the module's.
-  // With a store at hand (`SNAPSHOT_STORE=dir:…`), a browsable copy of those files too, for the source pages (#148).
+  // The challenges' repository as a fetch node would count it (#78): "view full source" says its lines, not the
+  // module's. Counted from the files the fake repository holds, so the number matches what the source page lists.
+  const repoFiles = Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!]));
+  const repoLines = Object.values(repoFiles).reduce((n, text) => n + text.split('\n').length, 0);
+  // With a store at hand (`SNAPSHOT_STORE=dir:…`), a browsable copy of those files too, for the file explorer (#148).
   const spec = process.env.SNAPSHOT_STORE;
   setSnapshotter(
     fakeSnapshotter(
-      Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!])),
-      { 'https://github.com/theproofnetwork/challenges': 4812 },
+      repoFiles,
+      { 'https://github.com/theproofnetwork/challenges': repoLines },
       spec && spec !== 'queue' ? storeFromSpec(spec) : undefined,
     ),
   );
