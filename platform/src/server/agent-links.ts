@@ -5,6 +5,7 @@ import { user } from '@/db/auth-schema';
 import { agentLinks, type Account } from '@/db/schema';
 import { acceptTerms, ensureAccountForUser, requireCurrentTerms } from './accounts';
 import { agentKeyName } from './agent-codes';
+import { requireUserNotBanned } from './bans';
 import { ApiError } from './api/errors';
 import { clientIp } from './api/http';
 import { consume, rateLimitHeaders, type RateLimitConfig } from './ratelimit';
@@ -279,6 +280,8 @@ export async function pollAgentLink(
     );
   }
   if (!row.userId) return { status: 'pending', expiresAt: row.expiresAt };
+  // Before it is used up: approved, then banned, it mints nothing and stays as it was (issue #80).
+  await requireUserNotBanned(row.userId, database);
   // Used up before the key exists: a second poll racing this one finds nothing.
   const [taken] = await database
     .delete(agentLinks)

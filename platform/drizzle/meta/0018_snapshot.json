@@ -1,9 +1,123 @@
 {
-  "id": "90f717e8-9af3-468f-82c1-99494dd34d84",
-  "prevId": "e20492a8-16a2-4cd5-9976-62ff9670dc67",
+  "id": "3dce6659-e77c-46a1-af9d-78f1c5455ed8",
+  "prevId": "27d855ea-3db1-48f8-8196-7e2be3d055e4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "public.account_ban_events": {
+      "name": "account_ban_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor_id": {
+          "name": "actor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "previous_reason": {
+          "name": "previous_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "account_ban_events_account_idx": {
+          "name": "account_ban_events_account_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "account_ban_events_account_id_accounts_id_fk": {
+          "name": "account_ban_events_account_id_accounts_id_fk",
+          "tableFrom": "account_ban_events",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "account_ban_events_actor_id_accounts_id_fk": {
+          "name": "account_ban_events_actor_id_accounts_id_fk",
+          "tableFrom": "account_ban_events",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "actor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_ban_events_action": {
+          "name": "account_ban_events_action",
+          "value": "\"account_ban_events\".\"action\" in ('banned', 'unbanned')"
+        },
+        "account_ban_events_reason": {
+          "name": "account_ban_events_reason",
+          "value": "(\"account_ban_events\".\"action\" = 'banned') = (\"account_ban_events\".\"reason\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.accounts": {
       "name": "accounts",
       "schema": "",
@@ -67,24 +181,30 @@
           "notNull": true,
           "default": "0"
         },
-        "terms_version": {
-          "name": "terms_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "terms_accepted_at": {
-          "name": "terms_accepted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "banned_at": {
+          "name": "banned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "banned_by": {
+          "name": "banned_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ban_reason": {
+          "name": "ban_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -133,15 +253,28 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "accounts_banned_by_accounts_id_fk": {
+          "name": "accounts_banned_by_accounts_id_fk",
+          "tableFrom": "accounts",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "banned_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "accounts_terms_together": {
-          "name": "accounts_terms_together",
-          "value": "(\"accounts\".\"terms_version\" is null) = (\"accounts\".\"terms_accepted_at\" is null)"
+        "accounts_ban_has_reason": {
+          "name": "accounts_ban_has_reason",
+          "value": "(\"accounts\".\"banned_at\" is null) = (\"accounts\".\"ban_reason\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -2786,87 +2919,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.terms_acceptances": {
-      "name": "terms_acceptances",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "bigserial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "how": {
-          "name": "how",
-          "type": "terms_acceptance_how",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "accepted_at": {
-          "name": "accepted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "terms_acceptances_account_version_key": {
-          "name": "terms_acceptances_account_version_key",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "version",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "terms_acceptances_account_id_accounts_id_fk": {
-          "name": "terms_acceptances_account_id_accounts_id_fk",
-          "tableFrom": "terms_acceptances",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.verification_evidence": {
       "name": "verification_evidence",
       "schema": "",
@@ -5104,18 +5156,6 @@
         "couldnt_finish",
         "snapshotting",
         "stalled"
-      ]
-    },
-    "public.terms_acceptance_how": {
-      "name": "terms_acceptance_how",
-      "schema": "public",
-      "values": [
-        "confirm",
-        "signin",
-        "banner",
-        "api_key",
-        "agent_link",
-        "agent_code"
       ]
     },
     "verify.fetch_status": {

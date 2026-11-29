@@ -9,6 +9,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { user } from '@/db/auth-schema';
 import { accounts, termsAcceptances } from '@/db/schema';
 import { acceptTerms } from '@/server/accounts';
+import { banAccount } from '@/server/bans';
 import { clearDevOutbox, devOutbox } from '@/server/mail';
 import { TERMS_VERSION } from '@/lib/terms';
 import { api, authCall, authPathOf, cookieFrom, personWithToken } from './api-client';
@@ -280,6 +281,23 @@ describe('POST /me/terms', () => {
     const [row] = await db.select().from(accounts).where(eq(accounts.id, account.id));
     expect(row.termsVersion).toBeNull();
     expect(await agreements(account.id)).toEqual([]);
+  });
+
+  it('I103: a banned account can still agree to the terms, and still can’t write anything else', async () => {
+    const { account, token } = await personWithToken('ada');
+    const admin = await personWithToken('admin');
+    process.env.ADMIN_EMAILS = 'admin@example.org';
+    try {
+      await banAccount({ handle: account.handle, reason: 'spam', by: admin.account });
+    } finally {
+      delete process.env.ADMIN_EMAILS;
+    }
+    const res = await api('POST', '/me/terms', { token, body: { version: TERMS_VERSION } });
+    expect(res.status).toBe(200);
+    expect((await agreements(account.id)).map((a) => a.how)).toEqual(['api_key']);
+    const write = await api('PATCH', '/me', { token, body: { mentionMailOptIn: false } });
+    expect(write.status).toBe(403);
+    expect(write.body.error.code).toBe('account_banned');
   });
 
   it('I103: an API key keeps working, writes included, while its account agreed only to an older version', async () => {

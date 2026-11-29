@@ -1,5 +1,5 @@
 {
-  "id": "e20492a8-16a2-4cd5-9976-62ff9670dc67",
+  "id": "27d855ea-3db1-48f8-8196-7e2be3d055e4",
   "prevId": "19532a52-df81-4bca-ab35-533f2bff25af",
   "version": "7",
   "dialect": "postgresql",
@@ -67,24 +67,30 @@
           "notNull": true,
           "default": "0"
         },
-        "terms_version": {
-          "name": "terms_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "terms_accepted_at": {
-          "name": "terms_accepted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "banned_at": {
+          "name": "banned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "banned_by": {
+          "name": "banned_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ban_reason": {
+          "name": "ban_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -133,15 +139,28 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "accounts_banned_by_accounts_id_fk": {
+          "name": "accounts_banned_by_accounts_id_fk",
+          "tableFrom": "accounts",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "banned_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "accounts_terms_together": {
-          "name": "accounts_terms_together",
-          "value": "(\"accounts\".\"terms_version\" is null) = (\"accounts\".\"terms_accepted_at\" is null)"
+        "accounts_ban_has_reason": {
+          "name": "accounts_ban_has_reason",
+          "value": "(\"accounts\".\"banned_at\" is null) = (\"accounts\".\"ban_reason\" is null)"
         }
       },
       "isRLSEnabled": false

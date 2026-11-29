@@ -27,6 +27,7 @@ export const API_ERROR_CODES = [
   'unauthorized',
   'forbidden',
   'session_required',
+  'account_banned',
   'rate_limited',
   'locator_conflict',
   'invalid_job',
@@ -100,6 +101,7 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   insufficient_shares: 409,
   slippage_exceeded: 409,
   invalid_market: 409,
+  account_banned: 403,
 };
 
 export function fromEngineError(err: EngineError): ApiError {

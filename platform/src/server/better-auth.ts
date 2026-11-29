@@ -2,7 +2,7 @@ import { TOKEN_NAME_MAX } from '@/lib/token-name';
 import { randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { betterAuth } from 'better-auth';
-import { APIError } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { emailOTP } from 'better-auth/plugins/email-otp';
 import { magicLink } from 'better-auth/plugins/magic-link';
@@ -12,6 +12,7 @@ import * as authSchema from '@/db/auth-schema';
 import { scoped } from './runtime';
 import { CLIENT_IP_HEADER } from './api/http';
 import { ensureAccountForUser } from './accounts';
+import { isUserBanned } from './bans';
 import { institutionForEmail } from './institution-domains';
 import { consume, type RateLimitConfig } from './ratelimit';
 import { confirmationMail, existingAccountMail, magicLinkMail, passwordMail } from '@/lib/auth-mails';
@@ -239,6 +240,26 @@ export async function revokeUnprovenAccess(userId: string, database: Pick<Databa
   await database.delete(authSchema.session).where(eq(authSchema.session.userId, userId));
 }
 
+/**
+ * Better Auth's own routes that change a signed-in account: refused for a
+ * banned one (issue #80), as `/api/v1` refuses its writes. Signing out, and
+ * a reset through a mailed link (which proves the inbox and ends every
+ * session), still work.
+ */
+const REFUSED_WHEN_BANNED = new Set([
+  '/change-password',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/update-session',
+  '/link-social',
+  '/unlink-account',
+  '/delete-user',
+]);
+
+/** Thrown by the hook below; Better Auth answers it as a 403 with this code. */
+export const ACCOUNT_BANNED = 'ACCOUNT_BANNED';
+
 export function createAuth(database: Database) {
   const auth = betterAuth({
     appName: 'qedmarket',
@@ -368,6 +389,20 @@ export function createAuth(database: Database) {
     // which writes the trader's display name with it; Better Auth's wrote
     // only `user.name` (and an arbitrary `image`), so the two drifted apart.
     disabledPaths: ['/sign-up/email', '/update-user', ...DISABLED_OTP_PATHS, ...DISABLED_API_KEY_PATHS],
+
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (!REFUSED_WHEN_BANNED.has(ctx.path)) return;
+        const session = await getSessionFromCtx(ctx);
+        // No session: the route itself answers 401.
+        if (session && (await isUserBanned(session.user.id, database))) {
+          throw new APIError('FORBIDDEN', {
+            code: ACCOUNT_BANNED,
+            message: 'this account is banned: it can read, but not write',
+          });
+        }
+      }),
+    },
 
     advanced: {
       // Better Auth skips its origin/CSRF check when NODE_ENV=test. Pin it on,
