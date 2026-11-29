@@ -247,14 +247,14 @@ export async function MarketsView({
       {dashboard ? (
         <>
           {/* What it is, in a line, and how it works, in four steps (#78), in place of a title and an abstract.
-              It all folds away under "How it works" by a × in its corner, remembered in a cookie so a reload
+              It all folds away under "How it works" by "Hide distractions" below it, remembered in a cookie so a reload
               renders it folded. */}
           <Collapsible
             id="how-it-works"
             cookie={ONBOARDING_COOKIE}
             open={onboardingOpen}
             summary="How it works"
-            dismiss="Hide how it works"
+            dismiss="Hide distractions"
             className="mb-6"
             summaryClassName="mt-0"
           >
