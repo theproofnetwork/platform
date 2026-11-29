@@ -30,7 +30,7 @@ export interface RunPayload {
 export type StoredReport = StepReport & { from?: string };
 
 export type FetchResult =
-  | { sha256: string; bundleSha256: string; bytes: number; keptFile: string | null }
+  | { sha256: string; bundleSha256: string; bytes: number; keptFile: string | null; lineCount?: number }
   | {
       error:
         | 'repository_unreachable'

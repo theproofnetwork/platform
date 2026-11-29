@@ -1,7 +1,9 @@
 #!/usr/bin/perl
 # In a sandbox without network: the tree digest of a bundle's commit
 # (verifiers/lean/scripts/tree-digest.sh is the reference) into /out/digest, and the file to
-# keep into /out/kept. Exits 12 for submodules, 13 for a tree over the limits.
+# keep into /out/kept, and how many lines the tree's text files have into /out/lines (every regular file of at most
+# 1 MiB without a NUL in its first 8000 bytes, as git tells text; a line is ended by "\n" or by the end of a file).
+# Exits 12 for submodules, 13 for a tree over the limits.
 use strict;
 use warnings;
 use Digest::SHA;
@@ -11,6 +13,10 @@ my (undef, $commit, $keep) = @ARGV;
 my $MAX_FILES = 100_000;
 my $MAX_BYTES = 2 * 1024**3;
 my $MAX_KEPT  = 512 * 1024;
+# Larger files are data, not source: their lines aren't counted.
+my $MAX_COUNTED = 1024 * 1024;
+my $MAX_LINES   = 2_147_483_647;
+my $lines       = 0;
 $ENV{HOME} = '/tmp';
 $ENV{GIT_CONFIG_NOSYSTEM} = 1;
 $ENV{GIT_CONFIG_GLOBAL} = '/dev/null';
@@ -56,14 +62,23 @@ for my $entry (@entries) {
     my $wanted = length $keep && $path eq $keep;
     my $kept = '';
     my $left = $size;
+    # Lines are counted in regular files up to $MAX_COUNTED bytes that are text: no NUL in their first 8000 bytes.
+    my $count = $mode =~ /^100/ && $size > 0 && $size <= $MAX_COUNTED;
+    my ($newlines, $head, $last) = (0, '', '');
     while ($left > 0) {
         my $n = read($from, my $chunk, $left < 65536 ? $left : 65536) // die "read\n";
         die "cut off\n" if $n == 0;
         $left -= $n;
         $blob->add($chunk);
         $kept .= $chunk if $wanted && length($kept) < $MAX_KEPT;
+        if ($count) {
+            $head .= substr($chunk, 0, 8000 - length $head) if length $head < 8000;
+            $newlines += ($chunk =~ tr/\n//);
+            $last = substr($chunk, -1);
+        }
     }
     read($from, my $newline, 1) == 1 or die "cut off\n";
+    $lines += $newlines + ($last eq "\n" ? 0 : 1) if $count && index($head, "\0") < 0;
     $digest->add("$mode ", $blob->hexdigest, " $path\0");
     if ($wanted && $mode =~ /^100/) {
         open(my $out, '>', '/out/kept') or die "kept\n";
@@ -75,4 +90,7 @@ close $to;
 waitpid $pid, 0;
 open(my $out, '>', '/out/digest') or die "digest\n";
 print {$out} $digest->hexdigest, "\n";
+close $out;
+open($out, '>', '/out/lines') or die "lines\n";
+print {$out} ($lines > $MAX_LINES ? $MAX_LINES : $lines), "\n";
 close $out;

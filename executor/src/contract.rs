@@ -232,6 +232,10 @@ pub enum FetchReport {
         bundle_sha256: String,
         bytes: u64,
         kept_file: Option<String>,
+        /// How many lines the tree's text files have (`inspect.pl` says which count). Optional in the
+        /// contract: a node from before it sends none, and the platform counts the kept file instead.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line_count: Option<u64>,
     },
     Refused {
         error: &'static str,
@@ -545,10 +549,22 @@ mod tests {
             bundle_sha256: "b".into(),
             bytes: 1,
             kept_file: None,
+            line_count: None,
         });
         assert_eq!(
             json.unwrap(),
             r#"{"kind":"fetched","sha256":"s","bundleSha256":"b","bytes":1,"keptFile":null}"#
+        );
+        let json = serde_json::to_string(&FetchReport::Fetched {
+            sha256: "s".into(),
+            bundle_sha256: "b".into(),
+            bytes: 1,
+            kept_file: None,
+            line_count: Some(42),
+        });
+        assert_eq!(
+            json.unwrap(),
+            r#"{"kind":"fetched","sha256":"s","bundleSha256":"b","bytes":1,"keptFile":null,"lineCount":42}"#
         );
     }
 }
