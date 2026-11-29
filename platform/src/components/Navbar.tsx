@@ -1,8 +1,9 @@
 import { Menu } from 'lucide-react';
 import Link from 'next/link';
 import { headers } from 'next/headers';
-import { money } from '@/lib/format';
+import { money, signedPctShort } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
+import { accountNetWorth } from '@/server/views';
 import { accountPath, navLinks, portfolioPath } from '@/lib/nav';
 import { Logo } from './Logo';
 import { SignInLink } from './SignInLink';
@@ -11,13 +12,17 @@ import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger } from '.
 
 /**
  * The header bar (issue #77): the wordmark (to the markets, the dashboard),
- * the tabs in the middle, and on the right the viewer's balance (to their
- * portfolio) and their handle (to their settings). On a phone the tabs fold
+ * the tabs in the middle, and on the right the viewer's net worth and its
+ * return in percent, green or red (to their portfolio) and their handle (to their settings). On a phone the tabs fold
  * into a menu.
  */
 export async function Navbar() {
   const viewer = await viewerFromHeaders(await headers());
   const links = navLinks(viewer !== null, viewer?.isAdmin === true);
+  const worth = viewer ? await accountNetWorth(viewer.account) : null;
+  const change = worth ? signedPctShort(worth.netWorthMicro - worth.fundedMicro, worth.fundedMicro) : null;
+  const changeClass =
+    change === null || change === '0%' ? 'text-muted' : change.startsWith('−') ? 'text-down' : 'text-up';
   return (
     <header>
       <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6 sm:py-5">
@@ -33,12 +38,13 @@ export async function Navbar() {
             <>
               <Link
                 href={portfolioPath}
-                title="Your balance: open your portfolio"
+                title="Your net worth (cash and what your positions would sell for) and its change against what you were given: open your portfolio"
                 className="font-mono text-sm whitespace-nowrap text-ink hover:underline"
               >
-                {/* To the cent, as on /account; whole units on a phone. */}
-                <span className="max-sm:hidden">{money(viewer.account.balanceMicro)}</span>
-                <span className="sm:hidden">{money(viewer.account.balanceMicro, 0)}</span>
+                {/* To the cent, as on /portfolio; whole units on a phone. */}
+                <span className="max-sm:hidden">{money(worth!.netWorthMicro)}</span>
+                <span className="sm:hidden">{money(worth!.netWorthMicro, 0)}</span>
+                {change !== null && <span className={`ml-1.5 text-xs ${changeClass}`}>{change}</span>}
               </Link>
               <Link
                 href={accountPath}

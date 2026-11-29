@@ -1,6 +1,6 @@
 # Cloudflare, as code
 
-[OpenTofu](https://opentofu.org) 1.13. `environment/` describes one environment; `dev/` and `prod/` are its two uses. The Workers deploy themselves and only need the ids this prints (`worker_bindings`).
+[OpenTofu](https://opentofu.org) 1.13. `environment/` describes one environment; `dev/` and `prod/` are its two uses. `mail/` is the mail DNS of qedmarket.com (Resend's DKIM, SPF and bounce records, the root SPF, DMARC), one per domain and shared by both, in its own state `mail.tfstate`; the records were made by hand and imported on 2026-11-29. Email Routing's own records and rules stay outside it. The Workers deploy themselves and only need the ids this prints (`worker_bindings`).
 
 **State:** dev is applied (2026-11-24; a plan shows no changes), prod isn't. State is encrypted with the passphrase, in the R2 bucket `proofexchange-tofu-state`. The first apply ends with a provider bug ("inconsistent result … modified_on"); the changes are made, and the next plan is clean.
 
@@ -17,7 +17,7 @@
 ## Running it
 
 ```sh
-cd infra/cloudflare/dev
+cd infra/cloudflare/dev   # or mail
 set -a; . ~/.config/proofexchange/proofmarket/tofu.env; set +a
 tofu init && tofu plan
 ```

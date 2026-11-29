@@ -90,6 +90,19 @@ export function signedPctOf(changeMicro: bigint, baseMicro: bigint): string {
   return `${changeMicro < 0n ? '−' : '+'}${((Number(size) / Number(baseMicro)) * 100).toFixed(1)}%`;
 }
 
+/**
+ * A change as a share of its base, to at most two significant figures:
+ * "+2.3%", "−45%", "+0.012%", "+120%", "0%". `null` when the base is zero or
+ * less. A float, for display only.
+ */
+export function signedPctShort(changeMicro: bigint, baseMicro: bigint): string | null {
+  if (baseMicro <= 0n) return null;
+  const v = Number((Number(changeMicro) / Number(baseMicro)) * 100);
+  const rounded = Number(Math.abs(v).toPrecision(2));
+  if (rounded === 0) return '0%';
+  return `${v < 0 ? '−' : '+'}${rounded.toLocaleString('en-US', { maximumFractionDigits: 20 })}%`;
+}
+
 /** 0.6213 -> "62%"; `precise` -> "62.1%". */
 export function pct(p: number, precise = false): string {
   if (precise) return `${(p * 100).toFixed(1)}%`;

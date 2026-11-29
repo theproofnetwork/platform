@@ -1392,6 +1392,33 @@ export async function accountPositions(accountId: string, database: Db = getDb()
   });
 }
 
+/**
+ * An account's net worth, as the portfolio's summary counts it: cash plus what
+ * its positions in open markets would sell for now (positions awaiting a
+ * verdict are left out). `fundedMicro` is what it was given rather than earned:
+ * its grant, transfers in and out, and adjustments; the net worth's change
+ * against it is the account's return.
+ */
+export async function accountNetWorth(
+  account: { id: string; balanceMicro: bigint | string },
+  database: Db = getDb(),
+): Promise<{ netWorthMicro: bigint; fundedMicro: bigint }> {
+  const [held, [funded]] = await Promise.all([
+    accountPositions(account.id, database),
+    database
+      .select({ micro: sql<string>`coalesce(sum(${ledgerEntries.deltaMicro}), 0)` })
+      .from(ledgerEntries)
+      .where(
+        and(
+          eq(ledgerEntries.accountId, account.id),
+          inArray(ledgerEntries.reason, ['grant', 'transfer', 'adjustment']),
+        ),
+      ),
+  ]);
+  const sellsFor = held.reduce((s, p) => s + (p.saleValueMicro ?? 0n), 0n);
+  return { netWorthMicro: BigInt(account.balanceMicro) + sellsFor, fundedMicro: BigInt(funded.micro) };
+}
+
 type PublicProblem = { id: string; number: number; slug: string; title: string; url: string };
 
 /** A group of a profile's positions: one problem, and the holdings in its markets, the soonest due first. */
