@@ -101,7 +101,7 @@ export interface Initial {
   };
 }
 
-/** Fills shown in the Trades tab, and how many more each "Show older trades" adds. */
+/** Fills shown in Activity, and how many more each "Show older trades" adds. */
 const TAPE_SHOWN = 30;
 
 /** The anchor of the viewer's own submissions on the page (#78). */
@@ -376,12 +376,19 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             fills={fills}
             colorOf={colorOf}
             focusId={focusId}
-            pickedId={picked?.id ?? null}
             onHover={setHoveredId}
-            onPick={(id) => select(id === picked?.id && several ? null : id)}
             ahead={ahead}
             onAhead={setAhead}
           />
+          {/* Under the charts, not under the trade box: that one stays in view and would ride over them (#171). */}
+          <div className="mt-8 flex flex-wrap items-start gap-x-10 gap-y-4">
+            <div className="min-w-60 flex-1">
+              <Meta problem={problem} />
+            </div>
+            <div className="min-w-60 flex-1 border border-rule bg-card px-3.5 py-3">
+              <VerifierCard verifier={cardVerifier(market.verifier)} />
+            </div>
+          </div>
         </div>
         <aside className="max-lg:mt-8">
           {/* The trade box stays in view beside the description, charts and statement (#171). */}
@@ -421,12 +428,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   + Open a market with another due date
                 </Link>
               </Button>
-            </div>
-          </div>
-          <div className="mt-8 flex flex-col gap-4">
-            <Meta problem={problem} />
-            <div className="border border-rule bg-card px-3.5 py-3 max-lg:min-w-60 max-lg:flex-1">
-              <VerifierCard verifier={cardVerifier(market.verifier)} />
             </div>
           </div>
         </aside>
@@ -489,6 +490,17 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         linked={initial.linked}
         viewer={{ signedIn: viewer.signedIn, handle: viewer.handle }}
         version={version}
+        activity={
+          <Activity
+            markets={markets}
+            fills={fills}
+            colorOf={colorOf}
+            focusId={focusId}
+            pickedId={picked?.id ?? null}
+            onHover={setHoveredId}
+            onPick={(id) => select(id === picked?.id && several ? null : id)}
+          />
+        }
       />
     </>
   );
@@ -525,7 +537,7 @@ function Meta({ problem }: { problem: ProblemJson }) {
   ].join('\n');
   const report = `mailto:${CONTRACTS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   return (
-    <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 font-sans text-[13px] max-lg:min-w-60 max-lg:flex-1">
+    <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 font-sans text-[13px]">
       <dt className="text-muted">created</dt>
       <dd className="font-mono">{day(problem.createdAt)}</dd>
       {problem.creator && (
@@ -547,21 +559,19 @@ function Meta({ problem }: { problem: ProblemJson }) {
   );
 }
 
-type Tab = 'history' | 'prediction' | 'trades';
+type Tab = 'history' | 'prediction';
 
 /**
- * The markets' data in three tabs beside "Solved by …?" (issue #77): the
- * price history (by trade or by time, with a zoom), the prediction plot, and
- * every trade. Hovering a market here or there brings it forward in both.
+ * The markets' data in two tabs (issue #77): the price history (by trade or by
+ * time, with a zoom) and the prediction plot. Every trade is in Activity, beside
+ * the discussion (#171). Hovering a market here or there brings it forward in both.
  */
 function DataSection({
   markets,
   fills,
   colorOf,
   focusId,
-  pickedId,
   onHover,
-  onPick,
   ahead,
   onAhead,
 }: {
@@ -569,16 +579,13 @@ function DataSection({
   fills: Record<string, FillJson[]>;
   colorOf: (id: string) => string;
   focusId: string | null;
-  pickedId: string | null;
   onHover: (id: string | null) => void;
-  onPick: (id: string) => void;
   /** The zoom of the Prediction tab, from now on, shared with the trading widget (#77); `null` is all of it. */
   ahead: [number, number] | null;
   onAhead: (v: [number, number]) => void;
 }) {
   const [tab, setTab] = useState<Tab>('history');
   const [linear, setLinear] = useState(false);
-  const [shown, setShown] = useState(TAPE_SHOWN);
   const [now] = useState(() => Date.now());
   const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
   const points = useMemo(() => dueDateHistory(series), [fills, markets]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -606,13 +613,6 @@ function DataSection({
     now,
   );
 
-  // Every market's fills, newest first, each naming its market; the picked market's only, once one is picked.
-  const picked = markets.find((m) => m.id === pickedId) ?? null;
-  const tape: TapeFill[] = (picked ? [picked] : markets)
-    .flatMap((m) => (fills[m.id] ?? []).map((x) => ({ ...x, market: m.label })))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
-  const byLabel = new Map(markets.map((m) => [m.label, m.id]));
-
   return (
     <section aria-label="Markets" className="mt-10">
       <Tabs
@@ -625,7 +625,7 @@ function DataSection({
       >
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule">
           <TabsList aria-label="Market data">
-            {(['history', 'prediction', 'trades'] as const).map((t) => (
+            {(['history', 'prediction'] as const).map((t) => (
               <TabsTrigger key={t} value={t} className="capitalize">
                 {t}
               </TabsTrigger>
@@ -710,38 +710,72 @@ function DataSection({
             <p className="py-10 text-center text-muted">No open market to predict from.</p>
           )}
         </TabsContent>
-        <TabsContent value="trades" className="pt-4">
-          {/* Picking a due date in "Solved by" shows its trades only (#78). */}
-          {picked && several && (
-            <p className="mb-2 flex items-center gap-2 font-sans text-[13px] text-muted">
-              <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(picked.id) }} />
-              Trades {picked.label}
-              <Button type="button" variant="link" onClick={() => onPick(picked.id)}>
-                show all
-              </Button>
-            </p>
-          )}
-          {/* A box of its own height that loads older trades as it is scrolled to the end (#78). */}
-          <ScrollArea axis="y" scrollClassName="max-h-[22rem] overflow-x-auto">
-            <TapeTable
-              fills={tape.slice(0, shown)}
-              n={2}
-              absolute
-              short
-              colorOf={(label) => {
-                const id = byLabel.get(label);
-                return id ? colorOf(id) : undefined;
-              }}
-              highlight={(label) => !!label && !!focusId && byLabel.get(label) === focusId}
-              onHover={(label) => onHover(label ? (byLabel.get(label) ?? null) : null)}
-              caption={null}
-            />
-            {tape.length > shown && <LoadMore onVisible={() => setShown((n) => n + 30)} />}
-          </ScrollArea>
-          {tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
-        </TabsContent>
       </Tabs>
     </section>
+  );
+}
+
+/**
+ * Activity, beside the discussion (#171, after Polymarket's): every trade, newest first, each naming its
+ * market in the chart's colours; the picked market's only, once one is picked. Hovering a trade brings its
+ * market forward in the chart.
+ */
+function Activity({
+  markets,
+  fills,
+  colorOf,
+  focusId,
+  pickedId,
+  onHover,
+  onPick,
+}: {
+  markets: MarketJson[];
+  fills: Record<string, FillJson[]>;
+  colorOf: (id: string) => string;
+  focusId: string | null;
+  pickedId: string | null;
+  onHover: (id: string | null) => void;
+  onPick: (id: string) => void;
+}) {
+  const [shown, setShown] = useState(TAPE_SHOWN);
+  const several = markets.length > 1;
+  const picked = markets.find((m) => m.id === pickedId) ?? null;
+  const tape: TapeFill[] = (picked ? [picked] : markets)
+    .flatMap((m) => (fills[m.id] ?? []).map((x) => ({ ...x, market: m.label })))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+  const byLabel = new Map(markets.map((m) => [m.label, m.id]));
+  return (
+    <>
+      {/* Picking a due date in "Solved by" shows its trades only (#78). */}
+      {picked && several && (
+        <p className="mb-2 flex items-center gap-2 font-sans text-[13px] text-muted">
+          <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(picked.id) }} />
+          Trades {picked.label}
+          <Button type="button" variant="link" onClick={() => onPick(picked.id)}>
+            show all
+          </Button>
+        </p>
+      )}
+      {/* A box of its own height that loads older trades as it is scrolled to the end (#78). */}
+      <ScrollArea axis="y" scrollClassName="max-h-[32rem] overflow-x-auto">
+        <TapeTable
+          fills={tape.slice(0, shown)}
+          n={2}
+          absolute
+          short
+          colorOf={(label) => {
+            const id = byLabel.get(label);
+            return id ? colorOf(id) : undefined;
+          }}
+          // With one market every trade is its own: nothing to tell apart.
+          highlight={(label) => several && !!label && !!focusId && byLabel.get(label) === focusId}
+          onHover={(label) => onHover(label ? (byLabel.get(label) ?? null) : null)}
+          caption={null}
+        />
+        {tape.length > shown && <LoadMore onVisible={() => setShown((n) => n + 30)} />}
+      </ScrollArea>
+      {tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
+    </>
   );
 }
 

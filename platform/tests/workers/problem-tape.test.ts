@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chromePath, openPage, type Page } from './chrome';
 
 /**
- * A problem's trades with no market picked (since #77, its Trades tab) (asked for in the review
+ * A problem's trades with no market picked (since #77, Activity, beside the discussion since #171) (asked for in the review
  * of #37/#38/#47): every market's fills, newest first, each naming its market,
  * instead of no tape at all. Against the seeded database (`scripts/seed.ts`).
  */
@@ -42,7 +42,7 @@ describe.skipIf(!base || !chromePath)('a problem’s tape', () => {
       for (let i = 0; i < 100; i++) {
         const ready = await page
           .evaluate<boolean>(
-            `document.readyState === 'complete' && !!document.querySelector('[role=tab]') && ([...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === 'trades')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })), !!document.querySelector('[role=tabpanel] table'))`,
+            `document.readyState === 'complete' && !!document.querySelector('[role=tab]') && ([...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === 'Activity')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })), !!document.querySelector('[role=tabpanel] table'))`,
           )
           .catch(() => false);
         if (ready) break;

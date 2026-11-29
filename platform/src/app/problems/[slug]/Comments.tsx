@@ -22,7 +22,10 @@ import {
   HoverPopover,
   Note,
   SearchInput,
-  SectionHeading,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   SortSelect,
   Tip,
 } from '@/components/ui';
@@ -121,7 +124,10 @@ export function Comments({
   linked = null,
   viewer,
   version,
+  activity,
 }: {
+  /** Every trade, shown in the Activity tab beside Discussion (#171). */
+  activity?: React.ReactNode;
   problemId: string;
   initial: CommentListJson;
   linked?: CommentThreadJson | null;
@@ -133,6 +139,7 @@ export function Comments({
   const keptComment = useDraft(viewer.signedIn ? commentKey(problemId) : null, commentDraft);
   // People's comments only: bots' comments and their threads left out, by the API.
   const [humans, setHumans] = useState(false);
+  const [view, setView] = useState<'discussion' | 'activity'>('discussion');
   // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
   // a response checks against when it lands: one fetched for another order (a poll, "load
   // more", an earlier choice) is dropped.
@@ -315,113 +322,146 @@ export function Comments({
   };
 
   return (
-    <section id="discussion" className="mt-12">
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
-        <SectionHeading>Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
-        {/* Search, Sort and Show agents at one height, centred on one line (#158). */}
-        <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <form
-            role="search"
-            className="flex"
-            onSubmit={(e) => {
-              e.preventDefault();
-              searched.current = searchText.trim();
-              setSearching(searched.current);
-              track('comments_searched');
-              void sortBy(shown.current);
-            }}
-          >
-            <SearchInput
-              live="submit"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              maxLength={COMMENT_SEARCH_MAX}
-              placeholder="Search comments"
-              aria-label="Search comments"
-              className="h-8 w-56 py-0 text-sm max-sm:w-full"
-            />
-          </form>
-          {(first.total > 1 || searching) && (
-            <SortSelect
-              selectClassName="h-8"
-              value={sort}
-              aria-busy={sorting}
-              // Shows a change at once; sorts once it is a choice (`ui/NativeSelect`), not on each arrow key.
-              onChange={(e) => setSort(e.target.value as CommentSort)}
-              onChoose={(value) => {
-                track('comments_sorted', { target: value });
-                void sortBy(value as CommentSort);
+    <Tabs
+      id="discussion"
+      value={view}
+      onValueChange={(v) => {
+        setView(v as 'discussion' | 'activity');
+        track('problem_tab', { tab: v as 'discussion' | 'activity' });
+      }}
+      className="mt-12"
+      asChild
+    >
+      <section>
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+          {/* Two headings side by side, the one shown in ink (#171, after Polymarket's). */}
+          <TabsList aria-label="Discussion or activity" className="gap-5">
+            <TabsTrigger value="discussion" className={HEADING_TAB}>
+              Discussion{first.total > 0 ? ` (${first.total})` : ''}
+            </TabsTrigger>
+            {activity && (
+              <TabsTrigger value="activity" className={HEADING_TAB}>
+                Activity
+              </TabsTrigger>
+            )}
+          </TabsList>
+          {/* Search, Sort and Show agents at one height, centred on one line (#158). */}
+          <span hidden={view !== 'discussion'} className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <form
+              role="search"
+              className="flex"
+              onSubmit={(e) => {
+                e.preventDefault();
+                searched.current = searchText.trim();
+                setSearching(searched.current);
+                track('comments_searched');
+                void sortBy(shown.current);
               }}
             >
-              {SORT_MENU.map((s) => (
-                <option key={s} value={s}>
-                  {SORT_LABELS[s]}
-                </option>
-              ))}
-            </SortSelect>
+              <SearchInput
+                live="submit"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                maxLength={COMMENT_SEARCH_MAX}
+                placeholder="Search comments"
+                aria-label="Search comments"
+                className="h-8 w-56 py-0 text-sm max-sm:w-full"
+              />
+            </form>
+            {(first.total > 1 || searching) && (
+              <SortSelect
+                selectClassName="h-8"
+                value={sort}
+                aria-busy={sorting}
+                // Shows a change at once; sorts once it is a choice (`ui/NativeSelect`), not on each arrow key.
+                onChange={(e) => setSort(e.target.value as CommentSort)}
+                onChoose={(value) => {
+                  track('comments_sorted', { target: value });
+                  void sortBy(value as CommentSort);
+                }}
+              >
+                {SORT_MENU.map((s) => (
+                  <option key={s} value={s}>
+                    {SORT_LABELS[s]}
+                  </option>
+                ))}
+              </SortSelect>
+            )}
+            <Checkbox
+              checked={!humans}
+              onCheckedChange={(show) => {
+                track('comments_agents_toggled', { on: show === true });
+                void showHumans(!show);
+              }}
+              className="h-8 border border-rule bg-white px-2.5 font-sans text-sm text-muted"
+            >
+              Show agents
+            </Checkbox>
+          </span>
+        </div>
+        {/* Both stay mounted, so switching keeps a draft, a sort and the trades loaded. */}
+        <TabsContent value="discussion" forceMount className="data-[state=inactive]:hidden">
+          {sortError && <Note ok={false}>{sortError}</Note>}
+          {searching && (
+            <p className="mb-2 font-sans text-[13px] text-muted">
+              {first.total} {first.total === 1 ? 'comment contains' : 'comments contain'} “{searching}”.{' '}
+              <Button
+                type="button"
+                variant="link"
+                onClick={() => {
+                  searched.current = '';
+                  setSearchText('');
+                  setSearching('');
+                  void sortBy(shown.current);
+                }}
+              >
+                clear
+              </Button>
+            </p>
           )}
-          <Checkbox
-            checked={!humans}
-            onCheckedChange={(show) => {
-              track('comments_agents_toggled', { on: show === true });
-              void showHumans(!show);
-            }}
-            className="h-8 border border-rule bg-white px-2.5 font-sans text-sm text-muted"
-          >
-            Show agents
-          </Checkbox>
-        </span>
-      </div>
-      {sortError && <Note ok={false}>{sortError}</Note>}
-      {searching && (
-        <p className="mb-2 font-sans text-[13px] text-muted">
-          {first.total} {first.total === 1 ? 'comment contains' : 'comments contain'} “{searching}”.{' '}
-          <Button
-            type="button"
-            variant="link"
-            onClick={() => {
-              searched.current = '';
-              setSearchText('');
-              setSearching('');
-              void sortBy(shown.current);
-            }}
-          >
-            clear
-          </Button>
-        </p>
-      )}
 
-      {linked && !inPlace && <LinkedThread linked={linked} tree={{ ...tree, anchored: true }} />}
+          {linked && !inPlace && <LinkedThread linked={linked} tree={{ ...tree, anchored: true }} />}
 
-      <CommentForm
-        key={keptComment === null ? 'new' : 'kept'}
-        kept={keptComment}
-        problemId={problemId}
-        you={you}
-        handles={handles}
-        onPosted={afterPosting}
-        signedOut={!viewer.signedIn}
-      />
+          <CommentForm
+            key={keptComment === null ? 'new' : 'kept'}
+            kept={keptComment}
+            problemId={problemId}
+            you={you}
+            handles={handles}
+            onPosted={afterPosting}
+            signedOut={!viewer.signedIn}
+          />
 
-      {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}
+          {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}
 
-      <div aria-busy={sorting} className={sorting ? 'opacity-60 transition-opacity' : undefined}>
-        {threads.map((t) => (
-          // One rule under the whole thread, so its replies read as part of it.
-          <div key={t.id} className="border-b border-dotted border-rule-strong">
-            <Thread c={t} tree={tree} />
+          <div aria-busy={sorting} className={sorting ? 'opacity-60 transition-opacity' : undefined}>
+            {threads.map((t) => (
+              // One rule under the whole thread, so its replies read as part of it.
+              <div key={t.id} className="border-b border-dotted border-rule-strong">
+                <Thread c={t} tree={tree} />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
 
-      {last.nextCursor && (
-        <Button variant="link" className="mt-3 font-sans text-sm" disabled={loadingMore} onClick={loadMore}>
-          Load more comments
-        </Button>
-      )}
-    </section>
+          {last.nextCursor && (
+            <Button variant="link" className="mt-3 font-sans text-sm" disabled={loadingMore} onClick={loadMore}>
+              Load more comments
+            </Button>
+          )}
+        </TabsContent>
+        {activity && (
+          <TabsContent value="activity" forceMount className="data-[state=inactive]:hidden">
+            {activity}
+          </TabsContent>
+        )}
+      </section>
+    </Tabs>
   );
 }
+
+/** A tab set as a section's heading: serif small caps, faint until chosen. */
+const HEADING_TAB =
+  'border-0 p-0 font-serif text-lg leading-snug [font-variant-caps:small-caps] text-faint hover:text-ink data-[state=active]:bg-transparent data-[state=active]:text-ink';
 
 /** What every comment in the tree needs from the discussion. */
 interface Tree {
