@@ -6,8 +6,6 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 ## Done
 
-- **#135 search comparison UI:** the home results offer a Keyword/BM25 switch that preserves the query, status and sort. [Demo queries and expected results](lexical-eval/README.md#compare-in-the-ui).
-
 - **#135 review:** kept keyword search as the default, preserved queued matches in ranked results, added the pgvector preflight, pinned database build inputs, and attributed Mathlib benchmark data.
 
 - **#26 lexical comparison:** ran the current keyword and proposed BM25 paths on a pinned 10k fixture, added Lean-aware query reformulations and ran grouped and ungrouped concurrency tests. [Results and reproduction](lexical-eval/README.md).
