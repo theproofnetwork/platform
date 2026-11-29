@@ -238,6 +238,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 - **Cached inputs in gVisor (issue #19, 2026-11-29):** runsc now gets `--file-access-mounts=exclusive`, so gVisor caches what a step reads of its inputs instead of asking the host again; `/out` keeps gVisor's default through a mount hint (`share: shared`), because the node looks at its size while the step runs. gVisor's per-mount hint for caching (`share: container`) can't be used: it adds an overlay backed by a file in the input's own directory. Measured locally with the executor's OCI spec, 2 CPUs and 6 GB: a warm `compile` of a one-module Mathlib submission 39.8 s → 35.6 s, Lake's check with nothing to do 26.6 s → 21.4 s; cold runs gain less, being limited by memory. The gVisor numbers of #141 used `runsc do`, where the archives were already cached through the root mount.
 
+- **Lake's share of `compile` (part of issue #22, 2026-11-29):** measured locally with `verifiers/lean-v2/test/lake_overhead.py`, 2 CPUs and 6 GB, for submissions that import Mathlib; results and recommendation in [lake-overhead.md](lake-overhead.md). Lake adds about 7.5 s to every `compile` without gVisor and about 20 s in gVisor (64% of a one-module `compile`), whatever the number of modules, and calling `lean` with Lake's arguments and setup file wrote the same files byte for byte. Cold runs are limited by the `build` group's 6000 MB more than by Lake. The prototype itself and the measurement on dev's machines are not done.
+
 ## In progress
 
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.
