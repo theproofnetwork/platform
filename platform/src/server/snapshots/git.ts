@@ -41,7 +41,14 @@ export const LIMITS = {
   maxTreeBytes: 2 * 1024 ** 3,
   /** A file kept for display (`keepFile`) is cut here. */
   maxKeptFileBytes: 512 * 1024,
+  /** A larger file is data, not source: its lines aren't counted (#78, as `executor/src/inspect.pl`). */
+  maxCountedFileBytes: 1024 * 1024,
 };
+
+/** The most lines a snapshot reports (the fetch report's `lineCount`, a Postgres `integer`). */
+export const MAX_LINE_COUNT = 2_147_483_647;
+/** As git tells text from binary: no NUL in the first this many bytes. */
+const TEXT_PROBE_BYTES = 8000;
 export type Limits = typeof LIMITS;
 
 export { SnapshotError, type SnapshotErrorCode };
@@ -52,6 +59,11 @@ export interface TakenSnapshot {
   bundlePath: string;
   /** `keepFile`'s content at the commit, cut at `maxKeptFileBytes`; null when it isn't a file there. */
   keptFile: string | null;
+  /**
+   * How many lines the commit's text files have (#78): each regular file of at most `maxCountedFileBytes` without a
+   * NUL in its first 8000 bytes, a line ended by `\n` or by the end of the file. As a fetch node counts them.
+   */
+  lineCount: number;
   cleanup(): Promise<void>;
 }
 
@@ -83,7 +95,7 @@ export async function takeSnapshot(ref: GitRef, options: TakeOptions = {}): Prom
 
     await fetchCommit(git, repo, ref, limits);
     const entries = await listTree(git, repo, ref.commit, limits);
-    const { digest, kept } = await treeDigest(git, repo, entries, options.keepFile, limits);
+    const { digest, kept, lines } = await treeDigest(git, repo, entries, options.keepFile, limits);
 
     const bundlePath = path.join(dir, 'snapshot.bundle');
     await git.ok(['-C', repo, 'bundle', 'create', '--quiet', bundlePath, 'refs/heads/snapshot'], 'bundle');
@@ -98,6 +110,7 @@ export async function takeSnapshot(ref: GitRef, options: TakeOptions = {}): Prom
       snapshot: { commit: ref.commit, sha256: digest, bundleSha256: await fileSha256(bundlePath) },
       bundlePath,
       keptFile: kept,
+      lineCount: lines,
       cleanup,
     };
   } catch (err) {
@@ -163,6 +176,7 @@ interface TreeEntry {
   mode: string;
   oid: string;
   path: Buffer;
+  size: number;
 }
 
 async function listTree(git: Git, repo: string, commit: string, limits: Limits): Promise<TreeEntry[]> {
@@ -183,7 +197,7 @@ async function listTree(git: Git, repo: string, commit: string, limits: Limits):
       );
     }
     bytes += Number(size);
-    entries.push({ mode, oid, path: Buffer.from(record.subarray(tab + 1)) });
+    entries.push({ mode, oid, path: Buffer.from(record.subarray(tab + 1)), size: Number(size) });
   }
   if (entries.length > limits.maxTreeFiles || bytes > limits.maxTreeBytes) {
     throw new SnapshotError(
@@ -201,19 +215,26 @@ async function treeDigest(
   entries: TreeEntry[],
   keepFile: string | undefined,
   limits: Limits,
-): Promise<{ digest: string; kept: string | null }> {
+): Promise<{ digest: string; kept: string | null; lines: number }> {
   const oids = [...new Set(entries.map((e) => e.oid))];
   const keepOid = keepFile
     ? entries.find((e) => e.path.toString() === keepFile && e.mode !== '120000')?.oid
     : undefined;
   const blobSha = new Map<string, string>();
+  // Each blob's lines, or null for a binary one.
+  const blobLines = new Map<string, number | null>();
   let kept: Buffer | null = null;
 
   const batch = git.start(['-C', repo, 'cat-file', '--batch'], { stdout: 'stream' });
-  const parser = new BatchParser((oid, hash, content) => {
-    blobSha.set(oid, hash);
-    if (oid === keepOid) kept = content;
-  }, keepOid);
+  const parser = new BatchParser(
+    (oid, hash, content, lines) => {
+      blobSha.set(oid, hash);
+      blobLines.set(oid, lines);
+      if (oid === keepOid) kept = content;
+    },
+    keepOid,
+    limits.maxCountedFileBytes,
+  );
   batch.child.stdout.on('data', (chunk: Buffer) => parser.push(chunk));
   batch.child.stdin.end(oids.map((o) => `${o}\n`).join(''));
   const result = await batch.done;
@@ -227,21 +248,51 @@ async function treeDigest(
     digest.update(e.path);
     digest.update('\0');
   }
+  // Every path counts, a blob at two paths twice; links and files over the limit don't.
+  let lines = 0;
+  for (const e of entries)
+    if (e.mode.startsWith('100') && e.size <= limits.maxCountedFileBytes) lines += blobLines.get(e.oid) ?? 0;
   const keptText = kept === null ? null : (kept as Buffer).subarray(0, limits.maxKeptFileBytes).toString('utf8');
-  return { digest: digest.digest('hex'), kept: keptText === null || keptText.includes('\0') ? null : keptText };
+  return {
+    digest: digest.digest('hex'),
+    kept: keptText === null || keptText.includes('\0') ? null : keptText,
+    lines: Math.min(lines, MAX_LINE_COUNT),
+  };
 }
 
 /** Parses `git cat-file --batch` output: `<oid> blob <size>\n<content>\n`, hashing as it goes. */
 class BatchParser {
   error: string | null = null;
   private pending = Buffer.alloc(0);
-  private body: { oid: string; remaining: number; hash: Hash; keep: Buffer[] | null } | null = null;
+  private body: {
+    oid: string;
+    remaining: number;
+    seen: number;
+    hash: Hash;
+    keep: Buffer[] | null;
+    newlines: number;
+    binary: boolean;
+    /** Small enough to count its lines. */
+    counted: boolean;
+    last: number;
+  } | null = null;
   private newline = false;
 
   constructor(
-    private readonly onBlob: (oid: string, sha256: string, content: Buffer | null) => void,
+    /** `lines`: the blob's lines, ended by `\n` or by its end; null when it is binary (a NUL in its first 8000 bytes). */
+    private readonly onBlob: (oid: string, sha256: string, content: Buffer | null, lines: number | null) => void,
     private readonly keepOid: string | undefined,
+    /** Blobs larger than this aren't counted: their `lines` is null. */
+    private readonly countUpTo = Infinity,
   ) {}
+
+  private done(): void {
+    const { oid, hash, keep, newlines, binary, counted, last, seen } = this.body!;
+    const lines = binary || !counted ? null : seen === 0 ? 0 : newlines + (last === 10 ? 0 : 1);
+    this.onBlob(oid, hash.digest('hex'), keep ? Buffer.concat(keep) : null, lines);
+    this.body = null;
+    this.newline = true;
+  }
 
   push(chunk: Buffer): void {
     let data = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk;
@@ -254,16 +305,16 @@ class BatchParser {
       } else if (this.body) {
         const take = Math.min(this.body.remaining, data.length);
         const part = data.subarray(0, take);
-        this.body.hash.update(part);
-        this.body.keep?.push(Buffer.from(part));
-        this.body.remaining -= take;
+        const b = this.body;
+        b.hash.update(part);
+        b.keep?.push(Buffer.from(part));
+        if (b.seen < TEXT_PROBE_BYTES && part.subarray(0, TEXT_PROBE_BYTES - b.seen).includes(0)) b.binary = true;
+        if (!b.binary && b.counted) for (let i = part.indexOf(10); i >= 0; i = part.indexOf(10, i + 1)) b.newlines += 1;
+        if (take > 0) b.last = part[take - 1];
+        b.seen += take;
+        b.remaining -= take;
         data = data.subarray(take);
-        if (this.body.remaining === 0) {
-          const { oid, hash, keep } = this.body;
-          this.onBlob(oid, hash.digest('hex'), keep ? Buffer.concat(keep) : null);
-          this.body = null;
-          this.newline = true;
-        }
+        if (b.remaining === 0) this.done();
       } else {
         const end = data.indexOf(10);
         if (end < 0) {
@@ -279,14 +330,15 @@ class BatchParser {
         this.body = {
           oid,
           remaining: Number(size),
+          seen: 0,
           hash: createHash('sha256'),
           keep: oid === this.keepOid ? [] : null,
+          newlines: 0,
+          binary: false,
+          counted: Number(size) <= this.countUpTo,
+          last: -1,
         };
-        if (this.body.remaining === 0) {
-          this.onBlob(oid, this.body.hash.digest('hex'), this.body.keep ? Buffer.alloc(0) : null);
-          this.body = null;
-          this.newline = true;
-        }
+        if (this.body.remaining === 0) this.done();
       }
     }
   }

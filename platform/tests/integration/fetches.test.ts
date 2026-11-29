@@ -139,6 +139,7 @@ describe('the queue as a snapshotter', () => {
     expect(taken).toEqual({
       snapshot: { commit: ref.commit, sha256: sha, bundleSha256: 'b'.repeat(64) },
       keptFile: 'theorem',
+      lineCount: null,
     });
   });
 

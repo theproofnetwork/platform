@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { AccountHandle } from '@/components/AccountHandle';
 import { ProblemCard } from '@/components/cards/Cards';
 import { OfficialVerifierTick } from '@/components/cards/VerifierMark';
 import { Button, EmptyState, KeyValue, Panel, SectionHeading } from '@/components/ui';
@@ -67,7 +68,7 @@ export default async function VerifierPage({ params }: Props) {
             <dd>
               {v.creator ? (
                 <Link href={userPath(v.creator.handle)} className="hover:underline">
-                  @{v.creator.handle}
+                  <AccountHandle handle={v.creator.handle} official={v.creator.official} />
                 </Link>
               ) : (
                 'qedmarket'

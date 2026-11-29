@@ -97,7 +97,7 @@ export interface Forecast {
  * Due dates at or before `now` are left out. `null` without any.
  */
 export function forecast(points: Point[], now: number): Forecast | null {
-  const sorted = points.filter((p) => p.at > now).toSorted((a, b) => a.at - b.at || a.price - b.price);
+  const sorted = points.filter((p) => p.at > now).sort((a, b) => a.at - b.at || a.price - b.price);
   if (sorted.length === 0) return null;
   const raw = sorted.map((p) => p.price);
   const fit = isotonic(raw).map((v) => Math.min(1, Math.max(0, v)));

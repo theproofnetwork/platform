@@ -35,3 +35,7 @@ Open questions from working through the edits requested on #78. Answer inline; e
    needs the snapshot step to report it, and in production snapshots are taken by fetch nodes, so the count would go
    through the node contract (`contract/`, `executor/`) into a new column on challenges. Which files should count: all
    of them, or the `.lean` files only? And is changing the node contract for it fine? Not started until answered.
+   **Answer:** all lines, through an optional field. Done: a fetch node reports `lineCount` (every regular file of at
+   most 1 MiB without a NUL in its first 8000 bytes, as git tells text; links, binary and larger files count 0), kept
+   in `challenges.source_lines` (migration `0022`) and shown as "view full source (N lines)". A node from before it
+   sends none, and the page counts the module file as before. The node bundle must be republished for it to count.

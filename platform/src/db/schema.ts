@@ -194,6 +194,12 @@ export const challenges = pgTable(
      * the theorem. Display and search only, like `source`.
      */
     statement: text('statement'),
+    /**
+     * How many lines the repository has at the commit (#78): every text file's, as its snapshot counted them
+     * (`lineCount` in a fetch node's report). Null from a node from before it, or before this column: the
+     * market page then counts `source`'s lines, as it did. Display only.
+     */
+    sourceLines: integer('source_lines'),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /**

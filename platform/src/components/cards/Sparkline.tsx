@@ -6,8 +6,8 @@ import { shortDate, useWidth } from './useWidth';
 /**
  * A market's YES price over time (the market card's price history, issue #77):
  * green above 50%, red below, a dashed line at 50%, a dot at the latest
- * price, the first date and "today" underneath. A price holds until the next
- * fill, so it is drawn in steps.
+ * price, the first date and "now" underneath (as in every chart, #78). A price
+ * holds until the next fill, so it is drawn in steps.
  */
 export function Sparkline({
   points,
@@ -61,7 +61,7 @@ export function Sparkline({
           {shortDate(t0)}
         </text>
         <text x={width - 4} y={height - 3} textAnchor="end" className="fill-faint font-mono text-[10px]">
-          today
+          now
         </text>
       </svg>
     </div>

@@ -52,7 +52,9 @@ export async function challengeStatement(
 
   const excerpt = excerptDeclaration(source, theorem);
   const url = blobUrl(git, moduleName, { start: excerpt.startLine, end: excerpt.endLine });
-  return url ? { ...excerpt, url, module: moduleName, commit, totalLines: lineCount(source) } : null;
+  // The repository's lines as its snapshot counted them (#78), else the module file's, as before.
+  const totalLines = challenge.sourceLines ?? lineCount(source);
+  return url ? { ...excerpt, url, module: moduleName, commit, totalLines } : null;
 }
 
 /**

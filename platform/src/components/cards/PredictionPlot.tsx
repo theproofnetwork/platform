@@ -59,7 +59,7 @@ export function PredictionPlot({
   const y = (p: number) => pad.t + (1 - p) * (height - pad.t - pad.b);
   const path = (points: { at: number; price: number }[]) =>
     points.map((p, i) => `${i ? 'L' : 'M'}${x(p.at)},${y(p.price)}`).join('');
-  const sorted = markets.toSorted((a, b) => a.at - b.at);
+  const sorted = [...markets].sort((a, b) => a.at - b.at);
   // The line goes through the markets' own prices, so every dot sits on it. Where a later due date is priced
   // lower, the fit the forecast (and 𝔼) uses pools them; it is drawn faintly behind, dashed (#77).
   const line = path([{ at: f.from, price: 0 }, ...sorted.map((m) => ({ at: m.at, price: m.yes }))]);
@@ -79,11 +79,7 @@ export function PredictionPlot({
   const showStart = clear(pad.l, pad.l + labelWidth(startText.length));
   const showEnd = clear(width - pad.r - labelWidth(endText.length), width - pad.r);
   // Regular date markers (#77), their labels only where nothing else is written.
-  const marks = axes
-    ? dateMarks(width, pad, true, [], t0, t1, () => 0, t1 - t0 < 2 * 86_400_000).filter(
-        (m) => m.x - pad.l > 40 && width - pad.r - m.x > 40,
-      )
-    : [];
+  const marks = axes ? dateMarks(width, pad, true, [], t0, t1, () => 0, 40) : [];
 
   // Hover: the market whose due date the pointer is near, within a quarter of the way to the next one either side.
   const [pointer, setPointer] = useState<number | null>(null);
@@ -232,14 +228,13 @@ export function PredictionPlot({
           style={{ left: `${(eLabelX / width) * 100}%` }}
         >
           <HoverPopover trigger={<span className="text-accent">{eText}</span>} className="max-w-80 text-[13px]">
+            {/* Short, as #78 asked. */}
             <p>
-              <b>𝔼 {shortDate(e)}</b> is the expected date of a proof. Each market’s price is the chance of a proof by
-              its due date; between two due dates, the chance rises by the difference in their prices.
+              <b>𝔼 {shortDate(e)}</b>: the expected date of a proof, from the markets’ prices.
             </p>
-            <p className="mt-1.5 text-muted">
-              Counted among proofs by {shortDate(f.curve[f.curve.length - 1].at)}: {pct(1 - f.solvedByLast)} of the
-              chance is on no proof by then.
-              {!f.monotone && ' Where a later market is priced lower, the dashed line is the closest rising fit.'}
+            <p className="mt-1 text-muted">
+              Of proofs by {shortDate(f.curve[f.curve.length - 1].at)}; {pct(1 - f.solvedByLast)} say none by then.
+              {!f.monotone && ' Dashed: the closest rising fit.'}
             </p>
           </HoverPopover>
         </div>

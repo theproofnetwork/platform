@@ -81,14 +81,14 @@ export function AgentPromptField({
         </button>
         {!big && (
           <div className="flex items-center justify-end border-t border-rule-soft bg-highlight/60 px-2 py-1">
-            <button
+            {/* The kit's small utility button, as Copy is elsewhere (#78: the panel's own style looked out of place). */}
+            <Button
               type="button"
+              variant="subtle"
+              size="sm"
               disabled={!prompt}
               onClick={() => void copy()}
-              className={cn(
-                'inline-flex cursor-pointer items-center gap-1.5 px-2 py-0.5 font-sans text-xs font-semibold',
-                copied ? 'text-up' : 'text-accent hover:underline',
-              )}
+              className={cn('inline-flex items-center gap-1.5 bg-card text-xs', copied && 'border-up text-up')}
             >
               <svg
                 aria-hidden
@@ -108,7 +108,7 @@ export function AgentPromptField({
                 )}
               </svg>
               {copied ? 'Copied' : 'Copy'}
-            </button>
+            </Button>
           </div>
         )}
       </div>
