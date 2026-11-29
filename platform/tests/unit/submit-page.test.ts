@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 // Rendered outside Next: the form only needs a router to go to the submission with.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push() {}, refresh() {} }), usePathname: () => '/' }));
-import { SubmitLive, type SubmitInitial } from '@/app/problems/[slug]/submit/SubmitLive';
+import { SubmitForm, SubmitLive, type SubmitInitial } from '@/app/problems/[slug]/submit/SubmitLive';
 import type { MarketJson } from '@/components/market-types';
 import type { Statement } from '@/lib/statement';
 
@@ -163,5 +163,35 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).not.toContain('Each commit was copied by qedmarket');
     expect(html).toContain('aria-label="Submissions, newest first"');
     expect(html).toMatch(/<a href="https:\/\/github.com\/alice\/proof\/commit\/f{40}"[^>]*>original source ↗<\/a>/);
+  });
+
+  it('I158: the module field says which theorem the module must prove, and that it can’t be the challenge’s', () => {
+    const market = initial({}).problem.markets[0];
+    const target = {
+      challengeId: 'c',
+      open: [
+        {
+          ...market,
+          challenge: {
+            ...market.challenge,
+            locator: {
+              ...market.challenge.locator,
+              params: { module: 'Challenges.Collatz', theorem: 'Challenges.Collatz.collatz' },
+            },
+          },
+        },
+      ],
+      markets: [],
+    };
+    const html = renderToStaticMarkup(
+      createElement(SubmitForm, {
+        problemId: 'p',
+        target: target as never,
+        fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } } as never,
+        signedOut: false,
+      }),
+    );
+    expect(html).toContain('The module in your repository that proves Challenges.Collatz.collatz');
+    expect(html).toContain('It can&#x27;t be Challenges.Collatz or a module under it.');
   });
 });
