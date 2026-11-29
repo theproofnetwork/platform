@@ -34,6 +34,8 @@ export interface MarketJson {
     locator: { git: { repoUrl: string; commit: string } | null; params: Record<string, unknown> };
     /** The copy the platform took and every run uses; null for challenges from before snapshots. */
     snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
+    /** When it was created, which is when its snapshot was taken. */
+    createdAt: string;
   };
   verifier: {
     id: string;

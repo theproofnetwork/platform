@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { MarketJson } from '@/components/market-types';
+import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { ShareDialog } from '@/components/ShareDialog';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day } from '@/lib/format';
@@ -108,12 +109,18 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           </KeyValue>
         )}
         <KeyValue label="Repository">
-          <Ext href={git.repoUrl}>{repoName(git.repoUrl)}</Ext>
+          <span className="text-right">
+            <Ext href={git.repoUrl}>{repoName(git.repoUrl)}</Ext>{' '}
+            <span className="text-xs text-muted">(original on GitHub)</span>
+          </span>
         </KeyValue>
         <KeyValue label="Commit">
-          <Ext href={`${git.repoUrl}/commit/${git.commit}`} mono>
-            {git.commit.slice(0, 12)}
-          </Ext>
+          <span className="text-right">
+            <span className="font-mono text-[13px]">{git.commit.slice(0, 12)}</span>{' '}
+            <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} className="text-xs">
+              on GitHub
+            </OriginalLink>
+          </span>
         </KeyValue>
         {params_.map(([k, v]) => (
           <KeyValue key={k} label={k}>
@@ -122,16 +129,36 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
         ))}
         {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
           <KeyValue label="Proof">
-            <Ext href={s.sourceUrl}>the file at this commit</Ext>
+            <OriginalLink href={s.sourceUrl}>the file, original on GitHub</OriginalLink>
           </KeyValue>
         )}
+        <KeyValue label="Our copy">
+          <span className="text-right">
+            {s.snapshot ? `taken ${day(s.createdAt)}` : s.status === 'snapshotting' ? 'being taken' : 'none kept'}
+          </span>
+        </KeyValue>
         {s.snapshot && (
-          <KeyValue label="Snapshot sha256">
-            <span className="font-mono text-[12px] break-all" title={s.snapshot.sha256}>
-              {s.snapshot.sha256.slice(0, 16)}…
-            </span>
-          </KeyValue>
+          <>
+            <KeyValue label="Tree sha256">
+              <span className="font-mono text-[12px] break-all" title={s.snapshot.sha256}>
+                {s.snapshot.sha256.slice(0, 16)}…
+              </span>
+            </KeyValue>
+            <KeyValue label="Bundle sha256">
+              <span className="font-mono text-[12px] break-all" title={s.snapshot.bundleSha256}>
+                {s.snapshot.bundleSha256.slice(0, 16)}…
+              </span>
+            </KeyValue>
+          </>
         )}
+        <CopyNote
+          of="submission"
+          commit={git.commit}
+          snapshot={s.snapshot}
+          takenAt={s.createdAt}
+          copying={s.status === 'snapshotting'}
+          className="mt-2"
+        />
       </Panel>
 
       <div className="mt-6 font-sans text-sm">

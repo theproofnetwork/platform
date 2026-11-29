@@ -50,7 +50,7 @@ import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
 import type { LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
-import { Statement } from './Statement';
+import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { TradingWidget } from './TradingWidget';
@@ -301,17 +301,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           {statement ? (
             <Statement statement={statement} />
           ) : (
-            market.challenge.sourceUrl && (
-              <p className="mt-5 font-sans text-[13px]">
-                <a
-                  href={market.challenge.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-accent underline"
-                >
-                  → view the Lean source
-                </a>
-              </p>
+            market.challenge.locator.git && (
+              <SourceNotStored params={market.challenge.locator.params} sourceUrl={market.challenge.sourceUrl} />
             )
           )}
         </div>
