@@ -465,7 +465,7 @@ export const MAX_SOURCES_BYTES = 30_000_000;
 export const FetchReport = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('fetched'),
-    /** The commit's tree digest (`verifiers/lean/scripts/tree-digest.sh`). */
+    /** The commit's tree digest (`contract/tree-digest.sh`). */
     sha256: Sha256,
     bundleSha256: Sha256,
     bytes: z.number().int().min(1).max(100_000_000),

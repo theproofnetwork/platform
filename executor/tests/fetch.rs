@@ -74,7 +74,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
 
-/// The reference digest, as `verifiers/lean/scripts/tree-digest.sh` defines it. A submodule's record has its commit id.
+/// The reference digest, as `contract/tree-digest.sh` defines it. A submodule's record has its commit id.
 fn digest(repo: &Path) -> String {
     let script = r#"git ls-tree -r -z snapshot | while IFS= read -r -d "" e; do t=$(printf "\t"); m="${e%%"$t"*}"; p="${e#*"$t"}"; set -- $m;
         if [ "$1" = 160000 ]; then s=$3; else s=$(git cat-file blob "$3" | sha256sum | cut -d" " -f1); fi;

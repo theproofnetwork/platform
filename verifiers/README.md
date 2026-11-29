@@ -1,6 +1,6 @@
 # Writing a verifier
 
-A verifier decides whether a submission solves a challenge. It is a **manifest** (JSON) and the **container images** it names. The platform runs the manifest's steps, each in its own sandbox, and works out the verdict. [lean-v2](lean-v2/README.md) is a complete example; `../contract/manifest.schema.json` is the exact format.
+A verifier decides whether a submission solves a challenge. It is a **manifest** (JSON) and the **container images** it names. The platform runs the manifest's steps, each in its own sandbox, and works out the verdict. The Lean verifier ([theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier), folder `src`) is a complete example; `../contract/manifest.schema.json` is the exact format.
 
 For now only admins register verifiers (`VERIFIER_AUTHORS=everyone` opens it, 5 a day for each account).
 
@@ -33,7 +33,7 @@ It accepts a submission whose program prints the same as the challenge's file `e
 
 ## Steps
 
-- **No network, nothing shared.** A step sees its image read-only, its inputs in `/in/<step>.<output>`, and writes to `/out`. `/in/job.json` says what is judged. `job.challenge` and `job.submission` are git bundles with one commit and no history: see `clone` in [lean-v2/px.py](lean-v2/px.py) for how to read one.
+- **No network, nothing shared.** A step sees its image read-only, its inputs in `/in/<step>.<output>`, and writes to `/out`. `/in/job.json` says what is judged. `job.challenge` and `job.submission` are git bundles with one commit and no history: see `clone` in the Lean verifier's [px.py](https://github.com/theproofnetwork/lean-verifier/blob/main/src/px.py) for how to read one.
 - **Outputs** are files. `"tree": true` makes one a directory, `"json": true` one whose value the platform reads, `"grows": true` a directory that is kept between runs.
 - **Groups** are what is paid for and run on one machine, one step after another. Groups that don't wait for each other run at the same time.
 - **Untrusted.** Mark every step that runs submitted code. Never let one decide to accept: at least one `check` must be trusted, and read only bytes.
@@ -91,4 +91,4 @@ verifiers/tools/local.py manifest.json --image "ghcr.io/you/run@sha256:…=$PWD/
 
 Images must be public, pinned by digest, for linux/amd64, under 10 GB packed, and on ghcr.io, docker.io, quay.io, registry.gitlab.com or public.ecr.aws. Write the registry's name even for Docker Hub. The platform copies them when you register (`POST /api/v1/verifiers`), so a market keeps working if you delete them. The verifier is `preparing` until that is done; then it is `ready` for markets.
 
-Say what it checks with in `versions`, e.g. `"versions": {"lean": "v4.34.0-rc2"}`: at most 5 tools, each a lower-case name (`a-z0-9-`) and a plain version (letters, digits and `.-+_`, at most 40 characters, not starting with `-`, and not a word for a moving target such as `latest`, `stable`, `nightly`, `main`, `master`, `head`, `any` or `none`). Its page shows them; the card shows them for an official verifier only. The slugs `lean`, `official` and `admin`, and those starting `lean-v<digit>`, `qed` or `proofexchange`, are reserved for admins. They belong to the commit you register and can't be changed later, so take them from that commit: for the Lean verifier, the workflow that publishes its images prints them (`versions.json`, read from `verifiers/lean/toolchain.lock`).
+Say what it checks with in `versions`, e.g. `"versions": {"lean": "v4.34.0-rc2"}`: at most 5 tools, each a lower-case name (`a-z0-9-`) and a plain version (letters, digits and `.-+_`, at most 40 characters, not starting with `-`, and not a word for a moving target such as `latest`, `stable`, `nightly`, `main`, `master`, `head`, `any` or `none`). Its page shows them; the card shows them for an official verifier only. The slugs `lean`, `official` and `admin`, and those starting `lean-v<digit>`, `qed` or `proofexchange`, are reserved for admins. They belong to the commit you register and can't be changed later, so take them from that commit: for the Lean verifier, the workflow that publishes its images prints them (`versions.json`, read from its `toolchain/toolchain.lock`).
