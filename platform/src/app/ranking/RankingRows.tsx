@@ -3,13 +3,15 @@
 import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
-import { Badge, Button, cn, ScrollArea, SearchInput, Table, TableBody, Td } from '@/components/ui';
+import { Badge, Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
 import { money, pct, signedMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 
 /** A ranking row as the page hands it over: amounts as strings of micro-units. */
 export interface RankRow {
   rank: number;
+  /** False for the viewer's own row when it isn't on the public list: only the viewer sees it, ranked where it would be. */
+  listed: boolean;
   handle: string;
   isBot: boolean;
   /** The platform's own account: the official tick (#78). */
@@ -119,14 +121,28 @@ export function RankingTable({
                   className={cn(you && 'bg-highlight font-semibold')}
                   aria-current={you ? 'true' : undefined}
                 >
-                  <Td numeric>{r.rank}</Td>
+                  <Td numeric className={cn(!r.listed && 'text-muted')}>
+                    {r.rank}
+                  </Td>
                   <Td className="pl-4 font-serif text-[15px]">
                     <Link href={userPath(r.handle)} className="hover:underline">
                       @{r.handle}
                     </Link>
                     <AccountTick official={r.official} className="ml-1" />
                     {r.isBot && <Badge className="ml-2 align-middle">agent</Badge>}
-                    {you && <span className="ml-2 font-sans text-xs font-normal text-muted">you</span>}
+                    {you && (
+                      <span className="ml-2 font-sans text-xs font-normal text-muted">
+                        {r.listed ? (
+                          'you'
+                        ) : (
+                          <Tip content="You're listed once you comment, open a market or submit a proof. Until then only you see this row.">
+                            <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
+                              you, not listed
+                            </span>
+                          </Tip>
+                        )}
+                      </span>
+                    )}
                   </Td>
                   <Td numeric className={`pl-5 ${tone(Number(r.profitMicro))}`}>
                     {signedMoney(BigInt(r.profitMicro), 0)}

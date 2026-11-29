@@ -75,8 +75,10 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
     (orderParam !== undefined && orderParam !== 'asc' && orderParam !== 'desc')
   )
     redirect(href({}));
-  const rows = await ranking({ limit: SHOWN, agents, sort, order });
-  const me = (await viewerFromHeaders(await headers()))?.account.handle ?? null;
+  const viewer = (await viewerFromHeaders(await headers()))?.account;
+  // The viewer's own row comes too, listed or not, which only the viewer sees (#78).
+  const rows = await ranking({ limit: SHOWN, agents, sort, order, viewer: viewer?.id });
+  const me = viewer?.handle ?? null;
   const current = COLUMNS.find((c) => c.sort === sort)!;
 
   return (
@@ -94,6 +96,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
           columns={COLUMNS.length + 2}
           rows={rows.map((r) => ({
             rank: r.rank,
+            listed: r.listed,
             handle: r.handle,
             isBot: r.isBot,
             official: r.official,

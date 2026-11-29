@@ -1475,7 +1475,18 @@ export async function findEvidence(submissionId: string, database: Db = getDb())
  * and `winRate`) comes last.
  */
 export async function ranking(
-  q: { limit: number; agents: boolean; sort?: RankingSort; order?: 'asc' | 'desc' },
+  q: {
+    limit: number;
+    agents: boolean;
+    sort?: RankingSort;
+    order?: 'asc' | 'desc';
+    /**
+     * The account looking (#78): its own row comes too, wherever it ranks and even when it isn't listed (no public
+     * activity, or an agent with agents left out), marked `listed: false`, ranked where it would be without moving
+     * anyone else's rank. Only the viewer sees it, so the rule on who is listed holds.
+     */
+    viewer?: string;
+  },
   database: Db = getDb(),
 ) {
   const sort = q.sort ?? 'profit';
@@ -1487,6 +1498,13 @@ export async function ranking(
     volume: sql`volume`,
     proofs: sql`proofs`,
   }[sort];
+  // Who may be listed: anyone (not the house) who did something public, without agents when they are left out.
+  const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
+        and (exists (select 1 from ${comments} c where c.account_id = a.id)
+          or exists (select 1 from ${markets} m where m.created_by = a.id)
+          or exists (select 1 from ${challenges} ch where ch.created_by = a.id)
+          or exists (select 1 from ${submissions} s where s.account_id = a.id)))`;
+  const viewer = q.viewer ?? null;
   const result = await database.execute<{
     handle: string;
     display_name: string;
@@ -1500,14 +1518,12 @@ export async function ranking(
     volume: string;
     trades: number;
     proofs: number;
+    listed: boolean;
+    listed_pos: string;
   }>(sql`
     with public_accounts as (
-      select a.id, a.handle, a.display_name, a.is_bot, a.is_platform from ${accounts} a
-      where not a.is_house ${q.agents ? sql`` : sql`and not a.is_bot`}
-        and (exists (select 1 from ${comments} c where c.account_id = a.id)
-          or exists (select 1 from ${markets} m where m.created_by = a.id)
-          or exists (select 1 from ${challenges} ch where ch.created_by = a.id)
-          or exists (select 1 from ${submissions} s where s.account_id = a.id))
+      select a.id, a.handle, a.display_name, a.is_bot, a.is_platform, ${listed} as listed from ${accounts} a
+      where not a.is_house and (${listed} or a.id = ${viewer})
     ),
     per_market as (
       select o.account_id, o.market_id,
@@ -1533,7 +1549,8 @@ export async function ranking(
       where status = 'passed' and account_id in (select id from public_accounts) group by account_id
     ),
     rows as (
-      select p.handle, p.display_name, p.is_bot, p.is_platform,
+      select p.id, p.handle, p.display_name, p.is_bot, p.is_platform,
+        p.listed and (act.trades is not null or pr.proofs is not null) as listed,
         coalesce(r.profit, 0) as profit,
         coalesce(r.invested, 0) as invested,
         case when coalesce(r.invested, 0) > 0 then r.profit::float8 / r.invested::float8 end as roi,
@@ -1546,11 +1563,18 @@ export async function ranking(
       left join resolved r on r.account_id = p.id
       left join activity act on act.account_id = p.id
       left join proofs pr on pr.account_id = p.id
-      where act.trades is not null or pr.proofs is not null
+      where act.trades is not null or pr.proofs is not null or p.id = ${viewer}
+    ),
+    ranked as (
+      select *, row_number() over w as pos, count(*) filter (where listed) over w as listed_pos
+      from rows
+      window w as (order by ${column} ${dir} nulls last, handle asc rows between unbounded preceding and current row)
     )
-    select * from rows order by ${column} ${dir} nulls last, handle asc limit ${q.limit}`);
-  return result.rows.map((r, i) => ({
-    rank: i + 1,
+    select * from ranked where (listed and listed_pos <= ${q.limit}) or id = ${viewer} order by pos`);
+  return result.rows.map((r) => ({
+    // Among the listed; an unlisted viewer where it would be, after the listed ones it ties with.
+    rank: Number(r.listed_pos) + (r.listed ? 0 : 1),
+    listed: r.listed,
     handle: r.handle,
     displayName: r.display_name,
     isBot: r.is_bot,

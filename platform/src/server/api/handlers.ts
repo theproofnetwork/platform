@@ -388,7 +388,13 @@ export const listTags = route(async (req) => {
 export const getRanking = route(async (req) => {
   const principal = await authenticate(req);
   const q = parseQuery(req, S.RankingQuery);
-  const items = await views.ranking({ limit: q.limit, agents: q.agents !== false, sort: q.sort, order: q.order });
+  const rows = await views.ranking({ limit: q.limit, agents: q.agents !== false, sort: q.sort, order: q.order });
+  // Without a viewer every row is listed: the field is the page's.
+  const items = rows.map((row) => {
+    const { listed, ...rest } = row;
+    void listed;
+    return rest;
+  });
   return respond(S.Ranking, { sort: q.sort, order: q.order, items }, { principal });
 });
 
