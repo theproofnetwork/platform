@@ -1,5 +1,5 @@
 {
-  "id": "b38530d7-19aa-4d7b-8547-9a30c70d1c4c",
+  "id": "27d855ea-3db1-48f8-8196-7e2be3d055e4",
   "prevId": "19532a52-df81-4bca-ab35-533f2bff25af",
   "version": "7",
   "dialect": "postgresql",
@@ -73,6 +73,24 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "banned_at": {
+          "name": "banned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "banned_by": {
+          "name": "banned_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ban_reason": {
+          "name": "ban_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -121,12 +139,30 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "accounts_banned_by_accounts_id_fk": {
+          "name": "accounts_banned_by_accounts_id_fk",
+          "tableFrom": "accounts",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "banned_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "accounts_ban_has_reason": {
+          "name": "accounts_ban_has_reason",
+          "value": "(\"accounts\".\"banned_at\" is null) = (\"accounts\".\"ban_reason\" is null)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.agent_codes": {
@@ -1309,110 +1345,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.market_admin_events": {
-      "name": "market_admin_events",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "bigserial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "market_id": {
-          "name": "market_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "action": {
-          "name": "action",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "actor_id": {
-          "name": "actor_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "market_admin_events_market_idx": {
-          "name": "market_admin_events_market_idx",
-          "columns": [
-            {
-              "expression": "market_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "market_admin_events_market_id_markets_id_fk": {
-          "name": "market_admin_events_market_id_markets_id_fk",
-          "tableFrom": "market_admin_events",
-          "tableTo": "markets",
-          "columnsFrom": [
-            "market_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "market_admin_events_actor_id_accounts_id_fk": {
-          "name": "market_admin_events_actor_id_accounts_id_fk",
-          "tableFrom": "market_admin_events",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "actor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "market_admin_events_action": {
-          "name": "market_admin_events_action",
-          "value": "\"market_admin_events\".\"action\" in ('paused', 'resumed', 'voided')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.markets": {
       "name": "markets",
       "schema": "",
@@ -1510,42 +1442,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
-        },
-        "paused_at": {
-          "name": "paused_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "paused_by": {
-          "name": "paused_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pause_reason": {
-          "name": "pause_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "voided_at": {
-          "name": "voided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "voided_by": {
-          "name": "voided_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "void_reason": {
-          "name": "void_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "volume_micro": {
           "name": "volume_micro",
@@ -1768,32 +1664,6 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "markets_paused_by_accounts_id_fk": {
-          "name": "markets_paused_by_accounts_id_fk",
-          "tableFrom": "markets",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "paused_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "markets_voided_by_accounts_id_fk": {
-          "name": "markets_voided_by_accounts_id_fk",
-          "tableFrom": "markets",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "voided_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1803,14 +1673,6 @@
         "markets_kind": {
           "name": "markets_kind",
           "value": "\"markets\".\"kind\" in ('solved_by')"
-        },
-        "markets_pause_has_reason": {
-          "name": "markets_pause_has_reason",
-          "value": "(\"markets\".\"paused_at\" is null) = (\"markets\".\"pause_reason\" is null)"
-        },
-        "markets_void_has_reason": {
-          "name": "markets_void_has_reason",
-          "value": "(\"markets\".\"voided_at\" is null) = (\"markets\".\"void_reason\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -2782,12 +2644,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "held_at": {
-          "name": "held_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -2814,28 +2670,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "submissions_held_idx": {
-          "name": "submissions_held_idx",
-          "columns": [
-            {
-              "expression": "challenge_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "verifier_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "held_at is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5176,8 +5010,7 @@
         "trade",
         "collateral",
         "settlement",
-        "adjustment",
-        "refund"
+        "adjustment"
       ]
     },
     "public.market_status": {
@@ -5185,8 +5018,7 @@
       "schema": "public",
       "values": [
         "open",
-        "resolved",
-        "voided"
+        "resolved"
       ]
     },
     "public.pending_market_status": {

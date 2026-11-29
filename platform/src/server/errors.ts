@@ -17,7 +17,8 @@ export type EngineErrorCode =
   | 'insufficient_balance'
   | 'insufficient_shares'
   | 'slippage_exceeded'
-  | 'invalid_market';
+  | 'invalid_market'
+  | 'account_banned';
 
 export class EngineError extends Error {
   readonly code: EngineErrorCode;
