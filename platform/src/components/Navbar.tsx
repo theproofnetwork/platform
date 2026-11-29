@@ -1,7 +1,7 @@
 import { Menu } from 'lucide-react';
 import Link from 'next/link';
 import { headers } from 'next/headers';
-import { qed, CURRENCY_GAP, CURRENCY } from '@/lib/format';
+import { money } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
 import { accountPath, navLinks, portfolioPath } from '@/lib/nav';
 import { Logo } from './Logo';
@@ -34,10 +34,8 @@ export async function Navbar() {
                 className="font-mono text-sm whitespace-nowrap text-ink hover:underline"
               >
                 {/* To the cent, as on /account; whole units on a phone. */}
-                <span className="max-sm:hidden">{qed(viewer.account.balanceMicro)}</span>
-                <span className="sm:hidden">{qed(viewer.account.balanceMicro, 0)}</span>
-                {CURRENCY_GAP}
-                {CURRENCY}
+                <span className="max-sm:hidden">{money(viewer.account.balanceMicro)}</span>
+                <span className="sm:hidden">{money(viewer.account.balanceMicro, 0)}</span>
               </Link>
               <Link
                 href={accountPath}
