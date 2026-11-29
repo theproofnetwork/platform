@@ -8,7 +8,8 @@
  * an admin, which sign in at `/sign-in` with their email and password, and
  * prints an API token for each. The password, the same for both, is
  * `SEED_DEV_PASSWORD`, or `1234`. The admin is one only while
- * its address is in `ADMIN_EMAILS`.
+ * its address is in `ADMIN_EMAILS`. It is also the platform's own account,
+ * @qedmarket, shown with the official tick (#78).
  *
  * Everything goes through the same server functions the API uses (accounts,
  * challenges, the engine, submissions, verification, comments), so the data
@@ -40,7 +41,7 @@ import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
-import { createAccount } from '@/server/accounts';
+import { createAccount, setPlatformAccount } from '@/server/accounts';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
@@ -300,7 +301,8 @@ async function seedAccounts() {
 async function seedDevAccounts() {
   const password = process.env.SEED_DEV_PASSWORD || '1234';
   const dev = await upsertSeedAccount('dev', password, db);
-  const admin = await upsertSeedAccount('admin', password, db);
+  // The admin is also the platform's own account, @qedmarket with the official tick (#78).
+  const admin = await setPlatformAccount(await upsertSeedAccount('admin', password, db), db);
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };
@@ -906,6 +908,15 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
       problemId: wordy.problemId,
       accountId: pick(people).id,
       body: 'Is the Community Checker’s `decide` rule stricter than leanvfy’s?',
+    },
+    db,
+  );
+  // The platform account speaks, with its official tick (#78). No random draw: the steps after see the same numbers.
+  await postComment(
+    {
+      problemId: wordy.problemId,
+      accountId: admin.id,
+      body: 'A reminder from the platform: this market’s verifier is third-party. We don’t maintain it, so read its rules and source before you trade.',
     },
     db,
   );

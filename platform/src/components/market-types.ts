@@ -76,7 +76,7 @@ export interface CommentEntryJson {
   body: string;
   createdAt: string;
   problem: { id: string; number: number; slug: string; title: string; url: string };
-  author: { handle: string; displayName: string; isBot: boolean; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; official: boolean; url: string };
 }
 
 /** The wire form of `S.Problem`: a problem and every market on it, the soonest due first. */
@@ -99,7 +99,7 @@ export interface ProblemJson {
   followerCount: number;
   traderCount: number;
   /** Who opened it; null for the platform. */
-  creator: { handle: string; url: string } | null;
+  creator: { handle: string; official: boolean; url: string } | null;
   createdAt: string;
 }
 

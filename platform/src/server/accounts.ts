@@ -5,7 +5,7 @@ import { isUniqueViolation } from '@/db/errors';
 import { user as authUser } from '@/db/auth-schema';
 import { accounts, type Account } from '@/db/schema';
 import { unitsToMicro } from '@/lib/money';
-import { CHECK_MARK_PROBLEM, cleanDisplayName, hasCheckMark } from '@/lib/names';
+import { CHECK_MARK_PROBLEM, cleanDisplayName, hasCheckMark, PLATFORM_HANDLE } from '@/lib/names';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import { institutionForEmail } from './institution-domains';
@@ -68,7 +68,29 @@ export function handleFrom(name: string | null | undefined): string {
     .slice(0, 30)
     .replace(/-+$/, '');
   const base = fromName.length >= 3 ? fromName : 'trader';
-  return base === 'house' ? 'house-trader' : base;
+  // Neither the house's nor the platform's (#78): those are kept for the accounts they name.
+  return base === 'house' || base === PLATFORM_HANDLE ? `${base}-trader` : base;
+}
+
+/**
+ * Makes `account` the platform's own account (#78): handle `qedmarket`, shown with the official tick
+ * (`accounts.is_platform`). One account only: whichever had it before loses it. The seed makes its admin the
+ * platform account; in production an operator runs `npm run account:platform`. Fails when another account
+ * holds the handle.
+ */
+export async function setPlatformAccount(account: Account, database: Db = getDb()): Promise<Account> {
+  const updated = await database.transaction(async (tx) => {
+    await tx.update(accounts).set({ isPlatform: false }).where(eq(accounts.isPlatform, true));
+    const [row] = await tx
+      .update(accounts)
+      .set({ isPlatform: true, handle: PLATFORM_HANDLE, displayName: PLATFORM_HANDLE })
+      .where(eq(accounts.id, account.id))
+      .returning();
+    if (account.userId) await tx.update(authUser).set({ name: PLATFORM_HANDLE }).where(eq(authUser.id, account.userId));
+    return row;
+  });
+  events.log('account.platform', { accountId: account.id });
+  return updated;
 }
 
 function randomSuffix(): string {

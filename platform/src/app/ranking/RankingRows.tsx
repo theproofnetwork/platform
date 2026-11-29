@@ -1,5 +1,6 @@
 'use client';
 
+import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Badge, Button, cn, ScrollArea, SearchInput, Table, TableBody, Td } from '@/components/ui';
@@ -11,6 +12,8 @@ export interface RankRow {
   rank: number;
   handle: string;
   isBot: boolean;
+  /** The platform's own account: the official tick (#78). */
+  official: boolean;
   profitMicro: string;
   roi: number | null;
   winRate: number | null;
@@ -121,6 +124,7 @@ export function RankingTable({
                     <Link href={userPath(r.handle)} className="hover:underline">
                       @{r.handle}
                     </Link>
+                    <AccountTick official={r.official} className="ml-1" />
                     {r.isBot && <Badge className="ml-2 align-middle">agent</Badge>}
                     {you && <span className="ml-2 font-sans text-xs font-normal text-muted">you</span>}
                   </Td>
