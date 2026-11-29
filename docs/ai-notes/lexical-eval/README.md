@@ -58,6 +58,20 @@ Paired numbers below are **keyword / BM25** except for the separate latency colu
 
 The 100k BM25 errors came from Postgres parallel queries exhausting Docker's 64 MiB `/dev/shm` in the benchmark container. This limit is environment-specific. The benchmark demonstrates more database pressure from the current BM25 SQL under this mix. It does not establish that deployments with more shared memory will fail. On the 100k fixture, 6/72 BM25 requests per cell returned via keyword fallback, with PostgreSQL deciding the query plan in both modes. The 10k slow tail is present without those errors and with JIT off. The BM25 SQL computes corpus-wide statistics and allows a much larger candidate set, so the 100-result output cap does not limit processing to 100 candidates.
 
+## Compare in the UI
+
+On the home page, select **all** statuses and **Best match**. Search, then switch between **Keyword** and **BM25** below the search field. Switching preserves the submitted query, status, and sort, and starts on page one. The selection persists when you submit the next query. A message appears when the chosen BM25 path falls back to keyword results.
+
+With the standard demo seed (`npm run db:seed`):
+
+| Query | Keyword | BM25 |
+|---|---|---|
+| `infinitely many twin primes separated by two` | No results | Twin Primes first, then two partial matches |
+| `Collatz conjecture` | Three Collatz results | Collatz leads, with broader conjecture matches below |
+| `Challenges.TwinPrimes.infinite` | Twin Primes only | Twin Primes first, with looser matches below |
+| `"twin primes"` | Twin Primes only | The quoted phrase uses the keyword path |
+| `prime status:resolved` | Resolved Twin Primes | Same result, with the status filter applied |
+
 ## Reproduce
 
 Generate the frozen corpus and queries as described in the [pilot harness](../../../platform/scripts/search-experiment/README.md). From `platform/`, use a fresh local migrated database whose name ends in `_bench`, and optionally a separate local synthetic database prepared with `bench:search -- --index-search`.
