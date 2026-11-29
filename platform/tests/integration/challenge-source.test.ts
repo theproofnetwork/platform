@@ -1,9 +1,10 @@
 /**
- * The statement shown on a market page (`server/challenge-source.ts`): fetched
- * once from GitHub at the pinned commit, stored, and cut to the declaration.
+ * The statement shown on a market page (`server/challenge-source.ts`): from the
+ * module file the challenge's snapshot kept, cut to the declaration. Never
+ * fetched from GitHub when the page is viewed (#148).
  */
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { challenges } from '@/db/schema';
 import { challengeStatement } from '@/server/challenge-source';
 import { closePool, db, makeChallenge, resetDatabase } from './helpers';
@@ -17,66 +18,54 @@ theorem collatz : ∀ n ≥ 1, ∃ k, f^[k] n = 1 := sorry
 end Challenges
 `;
 
-function fakeFetch(answer: () => Response) {
-  const urls: string[] = [];
-  const fetcher = (async (input: RequestInfo | URL) => {
-    urls.push(String(input));
-    return answer();
-  }) as typeof fetch;
-  return { fetcher, urls };
-}
-
-beforeEach(resetDatabase);
+/** Any fetch at all fails the test: the statement comes from our copy only. */
+let fetched: string[] = [];
+beforeEach(async () => {
+  fetched = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    fetched.push(String(input));
+    return new Response(SOURCE);
+  });
+  await resetDatabase();
+});
+afterEach(() => vi.unstubAllGlobals());
 afterAll(closePool);
 
-describe('the statement on the market page', () => {
-  it('fetches the module at the pinned commit once, stores it, and shows the declaration', async () => {
-    const challenge = await makeChallenge('collatz');
-    const { fetcher, urls } = fakeFetch(() => new Response(SOURCE));
+async function kept(source: string | null, repoUrl = 'https://github.com/example/challenges') {
+  const challenge = await makeChallenge('collatz');
+  const [row] = await db.update(challenges).set({ source, repoUrl }).where(eq(challenges.id, challenge.id)).returning();
+  return row;
+}
 
-    const first = await challengeStatement(challenge, { manifest: standIn }, { db, fetch: fetcher });
-    expect(urls).toEqual([`https://raw.githubusercontent.com/example/challenges/${'a'.repeat(40)}/Challenges.lean`]);
-    expect(first).toMatchObject({
+describe('the statement on the market page', () => {
+  it('I148: comes from the file the snapshot kept, says which copy, and fetches nothing', async () => {
+    const challenge = await kept(SOURCE);
+    const statement = await challengeStatement(challenge, { manifest: standIn }, { db });
+    expect(statement).toMatchObject({
       found: true,
       startLine: 3,
       endLine: 4,
       code: '/-- Collatz. -/\ntheorem collatz : ∀ n ≥ 1, ∃ k, f^[k] n = 1 := sorry',
       url: `https://github.com/example/challenges/blob/${'a'.repeat(40)}/Challenges.lean#L3-L4`,
+      copiedAt: challenge.createdAt.toISOString(),
+      bundleSha256: '4'.repeat(64),
     });
-
-    const [stored] = await db.select().from(challenges).where(eq(challenges.id, challenge.id));
-    expect(stored.source).toBe(SOURCE);
-    const again = await challengeStatement(stored, { manifest: standIn }, { db, fetch: fetcher });
-    expect(again).toEqual(first);
-    expect(urls).toHaveLength(1);
+    expect(fetched).toEqual([]);
   });
 
-  it('shows nothing, and stores nothing, when the file cannot be fetched', async () => {
-    const challenge = await makeChallenge('collatz');
-    const { fetcher } = fakeFetch(() => new Response('Not Found', { status: 404 }));
-    expect(await challengeStatement(challenge, { manifest: standIn }, { db, fetch: fetcher })).toBeNull();
+  it('I148: is absent when no file was kept, and nothing is fetched from GitHub to fill it', async () => {
+    const challenge = await kept(null);
+    expect(await challengeStatement(challenge, { manifest: standIn }, { db })).toBeNull();
+    expect(await challengeStatement(challenge, { manifest: standIn }, { db })).toBeNull();
+    expect(fetched).toEqual([]);
     const [stored] = await db.select().from(challenges).where(eq(challenges.id, challenge.id));
     expect(stored.source).toBeNull();
   });
 
-  it('survives a network failure', async () => {
-    const challenge = await makeChallenge('collatz');
-    const fetcher = (async () => {
-      throw new TypeError('fetch failed');
-    }) as typeof fetch;
-    expect(await challengeStatement(challenge, { manifest: standIn }, { db, fetch: fetcher })).toBeNull();
-  });
-
-  it('never fetches for a repository outside GitHub', async () => {
-    const challenge = await makeChallenge('collatz');
-    const { fetcher, urls } = fakeFetch(() => new Response(SOURCE));
-    expect(
-      await challengeStatement(
-        { ...challenge, repoUrl: 'https://gitlab.com/x/y' },
-        { manifest: standIn },
-        { db, fetch: fetcher },
-      ),
-    ).toBeNull();
-    expect(urls).toEqual([]);
+  it('I148: a kept file of a repository outside GitHub is still shown, with no GitHub link', async () => {
+    const challenge = await kept(SOURCE, 'https://gitlab.com/x/y');
+    const statement = await challengeStatement(challenge, { manifest: standIn }, { db });
+    expect(statement).toMatchObject({ found: true, url: null });
+    expect(fetched).toEqual([]);
   });
 });

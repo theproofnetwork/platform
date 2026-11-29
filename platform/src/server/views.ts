@@ -8,7 +8,6 @@ import {
   gt,
   inArray,
   isNotNull,
-  lt,
   lte,
   not,
   or,
@@ -25,6 +24,7 @@ import {
   challenges,
   comments,
   follows,
+  ledgerEntries,
   markets,
   orders,
   outcomes,
@@ -41,11 +41,13 @@ import {
   type Verifier,
 } from '@/db/schema';
 import { sourceUrl, type Verdict } from '@/lib/locators';
+import { challengeSourcePath, sourceApiPath, submissionSourcePath, type SourceOf } from '@/lib/source-view';
 import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costBasis } from '@/lib/cost-basis';
 import { costToMicro, microToFloat } from '@/lib/money';
-import { marketPath, problemPath, problemSharePath, submissionPath, tradePath } from '@/lib/paths';
+import { isCursorTime } from '@/lib/cursor-time';
+import { marketPath, problemPath, problemSharePath, submissionPath, tradePath, userPath } from '@/lib/paths';
 import { numberOfRef } from '@/lib/problem-numbers';
 import { prefixTsquery } from '@/lib/search';
 import {
@@ -59,7 +61,11 @@ import {
 } from '@/lib/query';
 import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db } from './ledger';
+import type { RankingSort } from '@/lib/ranking';
+import { coarseStakeMicro } from '@/lib/stake';
+import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
+import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
@@ -75,21 +81,32 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // keyset pagination: newest first, by (created_at, id)
 // ---------------------------------------------------------------------------
 
-export function encodeCursor(createdAt: Date, id: string): string {
-  return Buffer.from(`${createdAt.toISOString()}|${id}`).toString('base64url');
+/**
+ * A row's `created_at` as Postgres keeps it, to the microsecond, for a keyset
+ * cursor. A JS `Date` keeps milliseconds: a cursor made from one skips a row of
+ * the same millisecond whose microseconds come before the page's last, and,
+ * oldest first, repeats a page forever (the review of #24).
+ */
+const createdAtText = (column: AnyColumn) =>
+  sql<string>`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/** A keyset cursor: the last row's `created_at` (best from {@link createdAtText}) and id. */
+export function encodeCursor(createdAt: Date | string, id: string): string {
+  const at = typeof createdAt === 'string' ? createdAt : createdAt.toISOString();
+  return Buffer.from(`${at}|${id}`).toString('base64url');
 }
 
-function decodeCursor(cursor: string | undefined): { createdAt: Date; id: string } | null {
+/** The cursor's time, as written (it goes to Postgres as text: `isCursorTime`), and id; null for anything else. */
+function decodeCursor(cursor: string | undefined): { createdAt: string; id: string } | null {
   if (!cursor) return null;
-  const [iso, id] = Buffer.from(cursor, 'base64url').toString().split('|');
-  const createdAt = new Date(iso);
-  return id && !Number.isNaN(createdAt.getTime()) && UUID.test(id) ? { createdAt, id } : null;
+  const [at, id] = Buffer.from(cursor, 'base64url').toString().split('|');
+  return id && UUID.test(id) && isCursorTime(at) ? { createdAt: at, id } : null;
 }
 
 function before(col: { createdAt: AnyColumn; id: AnyColumn }, cursor: string | undefined): SQL | undefined {
   const c = decodeCursor(cursor);
   if (!c) return undefined;
-  return or(lt(col.createdAt, c.createdAt), and(eq(col.createdAt, c.createdAt), lt(col.id, c.id)));
+  return sql`(${col.createdAt}, ${col.id}) < (${c.createdAt}::timestamptz, ${c.id}::uuid)`;
 }
 
 export interface Page<T> {
@@ -97,7 +114,16 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-function page<T extends { createdAt: Date; id: string }, U>(rows: T[], limit: number, map: (r: T) => U): Page<U> {
+/**
+ * A page of `rows` (one more than `limit` was asked for), with a cursor after
+ * its last row. Give `createdAt` as `createdAtText`, not a `Date`, so the cursor
+ * keeps the microseconds.
+ */
+function page<T extends { createdAt: Date | string; id: string }, U>(
+  rows: T[],
+  limit: number,
+  map: (r: T) => U,
+): Page<U> {
   const more = rows.length > limit;
   const items = rows.slice(0, limit);
   const last = items[items.length - 1];
@@ -127,6 +153,17 @@ export type ChallengeTexts = 'all' | 'description' | 'none';
 /** A challenge as markets load it: never its Lean source (up to 512 kB) or search vector. */
 type ChallengeFields = Omit<Challenge, 'source' | 'searchVector'>;
 
+/** Where the browsable copy of its repository is (#148): its page and the API's listing; null when none was kept. */
+function sourcesOf(of: SourceOf, r: { id: string; sourcesSha256: string | null }) {
+  return r.sourcesSha256
+    ? {
+        sha256: r.sourcesSha256,
+        page: pageUrl(of === 'challenge' ? challengeSourcePath(r.id) : submissionSourcePath(r.id)),
+        url: pageUrl(sourceApiPath(of, r.id)),
+      }
+    : null;
+}
+
 /** A link to the file it names, if the verifier's fields say which. */
 function linkOf(git: { repoUrl: string; commit: string } | null, fields: Fields, params: Values): string | null {
   const moduleName = valueOf(fields, 'lean_module', params);
@@ -149,8 +186,10 @@ export function presentChallenge(
     verifierId: c.verifierId,
     locator: { git, params: c.params },
     snapshot: snapshotOf(c),
+    sources: sourcesOf('challenge', c),
     sourceUrl: linkOf(git, parametersOf(v).challenge.fields, c.params),
-    ...(texts === 'all' && { statement: c.statement }),
+    // `''`: the file was read and doesn't declare the theorem (`schema.ts`).
+    ...(texts === 'all' && { statement: c.statement || null }),
     createdAt: c.createdAt,
   };
 }
@@ -166,6 +205,8 @@ export function presentVerifier(v: Verifier) {
       folder: v.folder,
       image: v.image,
     },
+    official: v.official,
+    versions: cleanVersions(v.versions),
     createdAt: v.createdAt,
   };
 }
@@ -174,6 +215,44 @@ export function presentVerifier(v: Verifier) {
 export async function presentVerifierDetail(v: Verifier, database: Db = getDb()) {
   const { state, reason } = await verifierState(v, database);
   return { ...presentVerifier(v), state, stateReason: reason, parameters: parametersOf(v) };
+}
+
+/**
+ * A verifier with what its page shows beside the title (#78): who registered it, how many markets are on it and
+ * what they traded in all, and its other versions: the verifiers from the same folder of the same repository at
+ * other commits, newest first.
+ */
+export async function presentVerifierPage(v: Verifier, database: Db = getDb()) {
+  const [[creator], [totals], others] = await Promise.all([
+    v.createdBy
+      ? database
+          .select({ handle: accounts.handle, official: accounts.isPlatform })
+          .from(accounts)
+          .where(and(eq(accounts.id, v.createdBy), eq(accounts.isHouse, false)))
+      : Promise.resolve([]),
+    database
+      .select({
+        count: sql<number>`count(*)::int`,
+        volume: sql<string>`coalesce(sum(${markets.volumeMicro}), 0)::text`,
+      })
+      .from(markets)
+      .where(eq(markets.verifierId, v.id)),
+    database
+      .select()
+      .from(verifiers)
+      .where(and(eq(verifiers.repoUrl, v.repoUrl), eq(verifiers.folder, v.folder), not(eq(verifiers.id, v.id))))
+      .orderBy(desc(verifiers.createdAt), desc(verifiers.id))
+      .limit(20),
+  ]);
+  return {
+    ...(await presentVerifierDetail(v, database)),
+    creator: creator
+      ? { handle: creator.handle, official: creator.official, url: pageUrl(userPath(creator.handle)) }
+      : null,
+    marketCount: totals?.count ?? 0,
+    volumeMicro: BigInt(totals?.volume ?? '0'),
+    otherVersions: await Promise.all(others.map((o) => presentVerifierDetail(o, database))),
+  };
 }
 
 function byRef<T extends AnyColumn>(id: T, slug: AnyColumn, ref: string): SQL {
@@ -208,9 +287,13 @@ export async function listVerifiers(database: Db = getDb()) {
 // markets
 // ---------------------------------------------------------------------------
 
-/** `closed`: past its due date, waiting for verdicts on the submissions made by then. Derived, not stored. */
-export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'resolved' {
+/**
+ * `closed`: past its due date, waiting for verdicts on the submissions made by then. Derived, not stored.
+ * `voided`: ended by an admin without an outcome (issue #16). A paused market keeps its phase; `pause` says so.
+ */
+export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'resolved' | 'voided' {
   if (m.status === 'resolved') return 'resolved';
+  if (m.status === 'voided') return 'voided';
   return now.getTime() >= m.dueAt.getTime() ? 'closed' : 'open';
 }
 
@@ -259,6 +342,8 @@ function presentMarket(
     resolvedAt: m.resolvedAt,
     solution,
     resubmitUntil,
+    pause: m.pausedAt && m.pauseReason ? { since: m.pausedAt, reason: m.pauseReason } : null,
+    voided: m.voidedAt && m.voidReason ? { at: m.voidedAt, reason: m.voidReason } : null,
     createdAt: m.createdAt,
   };
 }
@@ -324,7 +409,13 @@ function marketQuery(database: Db, texts: ChallengeTexts) {
     statement: texts === 'all' ? challenges.statement : sql<string | null>`null`,
   };
   return database
-    .select({ market: markets, problem: problems, challenge, verifier: verifiers })
+    .select({
+      market: markets,
+      problem: problems,
+      challenge,
+      verifier: verifiers,
+      createdAtText: createdAtText(markets.createdAt),
+    })
     .from(markets)
     .innerJoin(problems, eq(problems.id, markets.problemId))
     .innerJoin(challenges, eq(challenges.id, markets.challengeId))
@@ -359,6 +450,8 @@ function phaseWhere(status: MarketStatusFilter | undefined): SQL | undefined {
   switch (status) {
     case 'resolved':
       return eq(markets.status, 'resolved');
+    case 'voided':
+      return eq(markets.status, 'voided');
     case 'open':
       return and(eq(markets.status, 'open'), gt(markets.dueAt, sql`now()`));
     case 'closed':
@@ -578,6 +671,8 @@ interface SortKey {
   direction: 'asc' | 'desc';
   /** Set when the value reads the market's challenge or problem, or its recent participants, which then have to be joined. */
   reads?: 'challenge' | 'participants';
+  /** A join of its own that the value reads, on one key of the sort: the trending counts. */
+  join?: SQL;
   /** In a grouped list, how a problem combines its markets' values; without, the row's own counts. */
   perQuestion?: 'max' | 'sum';
 }
@@ -591,9 +686,11 @@ interface SortKey {
  * is the latest trade on the market or comment on its problem. In a grouped
  * list (one row per problem) `active` ranks a problem by its market that
  * matches the filter and has the latest; `ending` goes by the due date the row
- * shows, the next one.
+ * shows, the next one. Trending is the accounts that moved their position in
+ * an open market lately, then by how much (`server/trending.ts`); it lists
+ * only those markets, and grouped, a problem by its market that moved most.
  */
-function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
+function sortKeys(sort: MarketSort, terms: string[], hours: number = TRENDING_DAY_HOURS): SortKey[] | null {
   const column = (name: string) => (m: SQL) => sql`${m}.${sql.identifier(name)}`;
   switch (sort) {
     case 'relevance': {
@@ -629,6 +726,17 @@ function sortKeys(sort: MarketSort, terms: string[]): SortKey[] | null {
           perQuestion: 'max',
         },
       ];
+    case 'trending':
+      // An inner join: only the markets that moved in the window (`server/trending.ts`).
+      return [
+        {
+          value: () => sql`trending.movers`,
+          direction: 'desc',
+          perQuestion: 'max',
+          join: trendingJoin(markets.id, hours),
+        },
+        { value: () => sql`trending.moved`, direction: 'desc', perQuestion: 'max' },
+      ];
     case 'new':
       return null;
   }
@@ -638,8 +746,8 @@ const ordered = (value: SQL, direction: 'asc' | 'desc') => sql`${value} ${sql.ra
 
 // A ranked list's order changes as trades and comments arrive, so a keyset
 // cursor over it would skip or repeat rows just as an offset does: it pages by offset.
-const encodeOffset = (n: number) => Buffer.from(`+${n}`).toString('base64url');
-function decodeOffset(cursor: string | undefined): number {
+export const encodeOffset = (n: number) => Buffer.from(`+${n}`).toString('base64url');
+export function decodeOffset(cursor: string | undefined): number {
   const m = cursor ? /^\+(\d{1,9})$/.exec(Buffer.from(cursor, 'base64url').toString()) : null;
   return m ? Number(m[1]) : 0;
 }
@@ -653,7 +761,9 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
   const parsed = q.q ? parseSearch(q.q) : null;
   const ignored = parsed?.errors ?? [];
   const terms = rankTerms(parsed?.node ?? null);
-  const keys = sortKeys(q.sort ?? (terms.length > 0 ? 'relevance' : 'new'), terms);
+  const sort = q.sort ?? (terms.length > 0 ? 'relevance' : 'new');
+  // Trending's window is decided first, alone: the day's trades, and the week's only when the day had too few.
+  const keys = sortKeys(sort, terms, sort === 'trending' ? await trendingHours(database) : undefined);
   if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored };
   const texts = q.summary ? 'none' : 'description';
 
@@ -664,8 +774,8 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
       .limit(q.limit + 1);
     const more = rows.length > q.limit;
     const items = await hydrate(rows.slice(0, q.limit), database, texts);
-    const last = items[items.length - 1];
-    return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null, ignored };
+    const last = rows[q.limit - 1];
+    return { items, nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null, ignored };
   }
 
   const offset = decodeOffset(q.cursor);
@@ -712,7 +822,7 @@ async function groupedPage(
   database: Db,
 ): Promise<{ items: MarketView[]; nextCursor: string | null }> {
   // Open first, then past due and still being verified, then resolved; the earliest due date within each.
-  const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
+  const tier = sql`case when ${markets.status} <> 'open' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
   // One window for the numbering and the aggregates, so it takes one pass: the frame covers the
   // whole problem for the aggregates, and row_number ignores it.
   const question = sql`(partition by ${markets.problemId}
@@ -734,7 +844,7 @@ async function groupedPage(
       where ${marketWhere(q) ?? sql`true`}
     ) ranked
     where ranked.rk = 1 and not ranked.held
-      ${cursor ? sql`and (ranked.created_at < ${cursor.createdAt} or (ranked.created_at = ${cursor.createdAt} and ranked.id < ${cursor.id}))` : sql``}
+      ${cursor ? sql`and (ranked.created_at, ranked.id) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)` : sql``}
     order by ${sql.join(
       [
         ...(keys ?? []).map((k, i) => ordered(sql`ranked.${sql.identifier(`k${i}`)}`, k.direction)),
@@ -747,17 +857,29 @@ async function groupedPage(
   const ids = result.rows.map((r) => r.id).slice(0, q.limit);
   const items = await marketsInOrder(ids, q.summary ? 'none' : 'description', database);
   const more = result.rows.length > q.limit;
-  const last = items[items.length - 1];
-  const nextCursor =
-    !more || !last ? null : keys ? encodeOffset(offset + q.limit) : encodeCursor(last.createdAt, last.id);
-  return { items, nextCursor };
+  const last = result.rows[q.limit - 1];
+  if (!more || !last) return { items, nextCursor: null };
+  if (keys) return { items, nextCursor: encodeOffset(offset + q.limit) };
+  // The last row's time to the microsecond, read for it alone: formatting every row before the limit costs a third.
+  const at = await createdAtOf(last.id, database);
+  return { items, nextCursor: at ? encodeCursor(at, last.id) : null };
+}
+
+/** A market's `created_at` to the microsecond ({@link createdAtText}); markets are never deleted. */
+async function createdAtOf(marketId: string, database: Db): Promise<string | undefined> {
+  const [row] = await database
+    .select({ at: createdAtText(markets.createdAt) })
+    .from(markets)
+    .where(eq(markets.id, marketId));
+  return row?.at;
 }
 
 /**
  * `markets`, joined to its problem, challenge and verifier only when something
  * reads them (the search, `q`: its words and its fields; or the relevance and
- * recently active sorts), and to its problem's recent participants only for
- * that sort. A join the planner can't drop costs a fifth of a long list's time.
+ * recently active sorts), to its problem's recent participants only for
+ * that sort, and to its trending counts only for that one. A join the
+ * planner can't drop costs a fifth of a long list's time.
  */
 function marketsFrom(q: { q?: string }, keys: SortKey[] | null = null): SQL {
   const reads = (what: SortKey['reads']) => keys?.some((k) => k.reads === what) ?? false;
@@ -768,7 +890,9 @@ function marketsFrom(q: { q?: string }, keys: SortKey[] | null = null): SQL {
         inner join ${challenges} on ${challenges.id} = ${markets.challengeId}
         inner join ${verifiers} on ${verifiers.id} = ${markets.verifierId}`
       : sql`${markets}`;
-  return reads('participants') ? sql`${from} ${recentParticipantsJoin(markets.problemId)}` : from;
+  const joined = reads('participants') ? sql`${from} ${recentParticipantsJoin(markets.problemId)}` : from;
+  const own = (keys ?? []).flatMap((k) => (k.join ? [k.join] : []));
+  return own.length > 0 ? sql`${joined} ${sql.join(own, sql` `)}` : joined;
 }
 
 /** How many markets match a list's filter (grouped: how many problems), for a section's heading. */
@@ -821,6 +945,14 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
     .where(eq(markets.problemId, p.id))
     .orderBy(asc(markets.dueAt), asc(markets.id));
   const items = await hydrate(rows, database, 'description');
+  const [counts] = await database
+    .select({
+      followers: sql<number>`(select count(*)::int from ${follows} where ${follows.problemId} = ${p.id})`,
+      traders: sql<number>`(select count(distinct o.account_id)::int from ${orders} o join ${markets} m on m.id = o.market_id where m.problem_id = ${p.id})`,
+      creator: sql<string | null>`(select handle from ${accounts} where id = ${p.createdBy} and not is_house)`,
+      creatorOfficial: sql<boolean>`coalesce((select is_platform from ${accounts} where id = ${p.createdBy}), false)`,
+    })
+    .from(sql`(select 1) one`);
   return {
     id: p.id,
     number: p.number,
@@ -836,6 +968,11 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
       items.map((m) => m.kind as MarketKind),
     ),
     markets: items,
+    followerCount: counts.followers,
+    traderCount: counts.traders,
+    creator: counts.creator
+      ? { handle: counts.creator, official: counts.creatorOfficial, url: pageUrl(userPath(counts.creator)) }
+      : null,
     createdAt: p.createdAt,
   };
 }
@@ -871,17 +1008,16 @@ export async function marketOrders(
 ) {
   const c = decodeCursor(q.after);
   const newestFirst = q.order === 'desc';
-  const past = newestFirst ? lt : gt;
   const dir = newestFirst ? desc : asc;
   const rows = await database
-    .select({ order: orders, label: outcomes.label })
+    .select({ order: orders, label: outcomes.label, createdAtText: createdAtText(orders.createdAt) })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .where(
       and(
         eq(orders.marketId, marketId),
         c
-          ? or(past(orders.createdAt, c.createdAt), and(eq(orders.createdAt, c.createdAt), past(orders.id, c.id)))
+          ? sql`(${orders.createdAt}, ${orders.id}) ${sql.raw(newestFirst ? '<' : '>')} (${c.createdAt}::timestamptz, ${c.id}::uuid)`
           : undefined,
       ),
     )
@@ -898,8 +1034,8 @@ export async function marketOrders(
     priceAfter: order.priceAfter,
     createdAt: order.createdAt,
   }));
-  const last = rows[q.limit - 1]?.order;
-  return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
+  const last = rows[q.limit - 1];
+  return { items, nextCursor: more && last ? encodeCursor(last.createdAtText, last.order.id) : null };
 }
 
 /**
@@ -949,14 +1085,18 @@ export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
 /**
  * Someone's public profile, or null when there is no such account, it is a
  * house account, or it has done nothing public. Only an account that has
- * commented, opened a market or a challenge, or submitted a proof has one, all
+ * commented, opened a market or a challenge, or submitted a proof the reader
+ * may see (one that passed, or any to its submitter and admins) has one, all
  * of which show its handle anyway: handles come from real names, so a profile
  * for every account would tell anyone whether a named person has signed up
  * (the review of #24).
  */
-export async function findProfile(handle: string, database: Db = getDb()) {
-  const did = (table: AnyTable, account: AnyColumn) =>
-    sql`exists (select 1 from ${table} where ${account} = ${accounts.id})`;
+export async function findProfile(handle: string, reader: SubmissionReader, database: Db = getDb()) {
+  const did = (table: AnyTable, account: AnyColumn, also?: SQL) =>
+    sql`exists (select 1 from ${table} where ${account} = ${accounts.id}${also ? sql` and ${also}` : sql``})`;
+  // Only the submissions the reader may see (issue #144): a pending or failed one doesn't make a profile.
+  const own = reader.accountId === null ? undefined : eq(accounts.id, reader.accountId);
+  const seen = reader.admin ? undefined : or(eq(submissions.status, 'passed'), own);
   const [a] = await database
     .select()
     .from(accounts)
@@ -968,7 +1108,7 @@ export async function findProfile(handle: string, database: Db = getDb()) {
           did(comments, comments.accountId),
           did(markets, markets.createdBy),
           did(challenges, challenges.createdBy),
-          did(submissions, submissions.accountId),
+          did(submissions, submissions.accountId, seen),
         ),
       ),
     );
@@ -976,7 +1116,11 @@ export async function findProfile(handle: string, database: Db = getDb()) {
   const [counts] = await database
     .select({
       comments: sql<number>`(select count(*)::int from comments c where c.account_id = ${a.id})`,
-      submissions: sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id})`,
+      // As many as the reader may see (issue #144).
+      submissions:
+        reader.admin || reader.accountId === a.id
+          ? sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id})`
+          : sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id} and s.status = 'passed')`,
     })
     .from(sql`(select 1) one`);
   return {
@@ -984,6 +1128,7 @@ export async function findProfile(handle: string, database: Db = getDb()) {
     handle: a.handle,
     displayName: a.displayName,
     isBot: a.isBot,
+    official: a.isPlatform,
     banned: a.bannedAt !== null,
     commentCount: counts.comments,
     submissionCount: counts.submissions,
@@ -1231,7 +1376,7 @@ export async function heldShares(
 ): Promise<Map<string, HeldShares[]>> {
   const out = new Map<string, HeldShares[]>();
   if (problemIds.length === 0) return out;
-  const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
+  const tier = sql`case when ${markets.status} <> 'open' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
   const rows = await database
     .select({
       problemId: markets.problemId,
@@ -1274,6 +1419,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       problemNumber: problems.number,
       problemSlug: problems.slug,
       problemTitle: problems.title,
+      createdAtText: createdAtText(orders.createdAt),
     })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
@@ -1283,7 +1429,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
     .orderBy(desc(orders.createdAt), desc(orders.id))
     .limit(q.limit + 1);
   return page(
-    rows.map((r) => ({ ...r, createdAt: r.order.createdAt, id: r.order.id })),
+    rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.order.id })),
     q.limit,
     ({ order, label, market, problemNumber, problemSlug, problemTitle }) => ({
       id: order.id,
@@ -1304,11 +1450,135 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
   );
 }
 
+/**
+ * What resolved markets paid the account (issue #121), the latest resolved
+ * first: per market, each position it held when the market resolved (the
+ * engine zeroes positions then, so they are summed from its orders, as on a
+ * profile) with its payout, one unit per winning share, and for the market's
+ * creator the collateral that came back (what the market maker had left).
+ * `paidMicro` is the sum of the account's `settlement` ledger entries in the
+ * market, so the payouts and the collateral returned add up to it exactly.
+ */
+export async function accountSettlements(
+  accountId: string,
+  q: { cursor?: string; limit: number },
+  database: Db = getDb(),
+) {
+  const held = sql`exists (
+    select 1 from ${orders} o where o.account_id = ${accountId} and o.market_id = ${markets.id}
+    group by o.outcome_id having sum(o.shares_micro) > 0)`;
+  const rows = await database
+    .select({
+      market: markets,
+      problemNumber: problems.number,
+      problemSlug: problems.slug,
+      problemTitle: problems.title,
+      paid: sql<string>`(select coalesce(sum(l.delta_micro), 0)::text from ${ledgerEntries} l
+        where l.account_id = ${accountId} and l.market_id = ${markets.id} and l.reason = 'settlement')`,
+    })
+    .from(markets)
+    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .where(
+      and(
+        eq(markets.status, 'resolved'),
+        isNotNull(markets.resolvedAt),
+        or(eq(markets.createdBy, accountId), held),
+        before({ createdAt: markets.resolvedAt, id: markets.id }, q.cursor),
+      ),
+    )
+    .orderBy(desc(markets.resolvedAt), desc(markets.id))
+    .limit(q.limit + 1);
+  const ids = rows.map((r) => r.market.id);
+  const fills = ids.length
+    ? await database
+        .select({
+          marketId: orders.marketId,
+          outcomeId: orders.outcomeId,
+          sharesMicro: orders.sharesMicro,
+          costMicro: orders.costMicro,
+        })
+        .from(orders)
+        .where(and(eq(orders.accountId, accountId), inArray(orders.marketId, ids)))
+        .orderBy(asc(orders.createdAt), asc(orders.id))
+    : [];
+  const labels = ids.length ? await database.select().from(outcomes).where(inArray(outcomes.marketId, ids)) : [];
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.market.resolvedAt!, id: r.market.id })),
+    q.limit,
+    ({ market, problemNumber, problemSlug, problemTitle, paid, createdAt }) => {
+      const board = labels.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
+      const held = board.flatMap((o) => {
+        const { sharesMicro, basisMicro } = costBasis(fills.filter((f) => f.outcomeId === o.id));
+        if (sharesMicro <= 0n) return [];
+        const won = o.id === market.resolvedOutcomeId;
+        return [
+          {
+            outcome: o.label,
+            sharesMicro,
+            costBasisMicro: basisMicro,
+            result: won ? ('won' as const) : ('lost' as const),
+            payoutMicro: won ? sharesMicro : 0n,
+          },
+        ];
+      });
+      const paidMicro = BigInt(paid);
+      const payouts = held.reduce((s, p) => s + p.payoutMicro, 0n);
+      const creator = market.createdBy === accountId;
+      return {
+        marketId: market.id,
+        marketSlug: market.slug,
+        marketLabel: marketLabel(market.kind, market),
+        url: pageUrl(marketPath({ number: problemNumber, slug: problemSlug }, market.slug)),
+        problemNumber,
+        problemSlug,
+        problemTitle,
+        resolvedOutcome: board.find((o) => o.id === market.resolvedOutcomeId)!.label,
+        resolvedAt: createdAt,
+        positions: held,
+        collateral: creator ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
+        paidMicro,
+      };
+    },
+  );
+}
+
 // ---------------------------------------------------------------------------
 // submissions
 // ---------------------------------------------------------------------------
 
-/** Submissions are public: the locator points at a public repository anyway. */
+/**
+ * Who is reading submissions: their account (null when signed out) and
+ * whether they are an admin. A submission is public once it has passed;
+ * until then, and after any other end (rejected, couldn't finish, stalled),
+ * only its submitter and admins see it (issue #144). Otherwise anyone could
+ * watch a check start and trade on it before the verdict (#130).
+ */
+export interface SubmissionReader {
+  accountId: string | null;
+  admin: boolean;
+}
+
+export const ANONYMOUS: SubmissionReader = { accountId: null, admin: false };
+
+/** For the platform's own code and the tests: every submission. */
+export const EVERY_SUBMISSION: SubmissionReader = { accountId: null, admin: true };
+
+/** The reader behind an API principal (an admin only with the `admin` scope) or a page's viewer. */
+export function readerOf(
+  who: { account: { id: string }; scopes: readonly string[] } | { account: { id: string }; isAdmin: boolean } | null,
+): SubmissionReader {
+  if (!who) return ANONYMOUS;
+  return { accountId: who.account.id, admin: 'isAdmin' in who ? who.isAdmin : who.scopes.includes('admin') };
+}
+
+/** What `reader` may see, as a condition on `submissions`; `undefined` when it sees every submission. */
+function visibleSubmissions(reader: SubmissionReader): SQL | undefined {
+  if (reader.admin) return undefined;
+  const passed = eq(submissions.status, 'passed');
+  return reader.accountId === null ? passed : or(passed, eq(submissions.accountId, reader.accountId));
+}
+
+/** A submission as `GET /submissions/{id}` shows it, to a reader allowed to see it (`visibleSubmissions`). */
 export function presentSubmission(s: Submission, handle: string, v: Verifier) {
   return {
     id: s.id,
@@ -1318,6 +1588,7 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     submitter: handle,
     locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params },
     snapshot: snapshotOf(s),
+    sources: sourcesOf('submission', s),
     sourceUrl: linkOf(s, parametersOf(v).submission.fields, s.params),
     status: s.status,
     reason: s.reason,
@@ -1326,20 +1597,50 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     createdAt: s.createdAt,
     countsAt: s.countsAt,
     decidedAt: s.decidedAt,
+    held: s.heldAt !== null,
   };
 }
 
 export type SubmissionView = ReturnType<typeof presentSubmission>;
 
-export async function findSubmission(id: string, database: Db = getDb()): Promise<SubmissionView | null> {
+/** A submission, or null when there is none or `reader` may not see it: the two look the same (issue #144). */
+export async function findSubmission(
+  id: string,
+  reader: SubmissionReader,
+  database: Db = getDb(),
+): Promise<SubmissionView | null> {
   if (!UUID.test(id)) return null;
   const [row] = await database
     .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
-    .where(eq(submissions.id, id));
+    .where(and(eq(submissions.id, id), visibleSubmissions(reader)));
   return row ? presentSubmission(row.submission, row.handle, row.verifier) : null;
+}
+
+/**
+ * The problem each submission is for (#78: a person's submissions on their portfolio): by its challenge and
+ * verifier, the pair a problem's markets are on. Keyed `challengeId:verifierId`.
+ */
+export async function problemsOfSubmissions(
+  pairs: { challengeId: string; verifierId: string }[],
+  database: Db = getDb(),
+): Promise<Map<string, { number: number; slug: string; title: string }>> {
+  const challengeIds = [...new Set(pairs.map((p) => p.challengeId))];
+  if (challengeIds.length === 0) return new Map();
+  const rows = await database
+    .selectDistinct({
+      challengeId: markets.challengeId,
+      verifierId: markets.verifierId,
+      number: problems.number,
+      slug: problems.slug,
+      title: problems.title,
+    })
+    .from(markets)
+    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .where(inArray(markets.challengeId, challengeIds));
+  return new Map(rows.map((r) => [`${r.challengeId}:${r.verifierId}`, { number: r.number, slug: r.slug, title: r.title }]));
 }
 
 export async function listSubmissions(
@@ -1353,10 +1654,17 @@ export async function listSubmissions(
     cursor?: string;
     limit: number;
   },
+  /** Only what this reader may see (issue #144); `status` filters within that. */
+  reader: SubmissionReader,
   database: Db = getDb(),
 ) {
   const rows = await database
-    .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
+    .select({
+      submission: submissions,
+      handle: accounts.handle,
+      verifier: verifiers,
+      createdAtText: createdAtText(submissions.createdAt),
+    })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
@@ -1369,27 +1677,28 @@ export async function listSubmissions(
           ? sql`exists (select 1 from ${markets} m where m.problem_id = ${q.problemId} and m.challenge_id = ${submissions.challengeId} and m.verifier_id = ${submissions.verifierId})`
           : undefined,
         q.status ? eq(submissions.status, q.status) : undefined,
+        visibleSubmissions(reader),
         before(submissions, q.cursor),
       ),
     )
     .orderBy(desc(submissions.createdAt), desc(submissions.id))
     .limit(q.limit + 1);
   return page(
-    rows.map((r) => ({ ...r, createdAt: r.submission.createdAt, id: r.submission.id })),
+    rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.submission.id })),
     q.limit,
     (r) => presentSubmission(r.submission, r.handle, r.verifier),
   );
 }
 
-/** A verdict's evidence (F-005-AC6), or null before the verdict. */
-export async function findEvidence(submissionId: string, database: Db = getDb()) {
+/** A verdict's evidence (F-005-AC6), or null before the verdict or when `reader` may not see its submission. */
+export async function findEvidence(submissionId: string, reader: SubmissionReader, database: Db = getDb()) {
   const [row] = await database
     .select({ evidence: verificationEvidence, submission: submissions, challenge: challenges, verifier: verifiers })
     .from(verificationEvidence)
     .innerJoin(submissions, eq(submissions.id, verificationEvidence.submissionId))
     .innerJoin(challenges, eq(challenges.id, submissions.challengeId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
-    .where(eq(verificationEvidence.submissionId, submissionId));
+    .where(and(eq(verificationEvidence.submissionId, submissionId), visibleSubmissions(reader)));
   if (!row) return null;
   const { evidence: e } = row;
   return {
@@ -1405,4 +1714,261 @@ export async function findEvidence(submissionId: string, database: Db = getDb())
     runs: e.runs,
     decidedAt: e.decidedAt,
   };
+}
+
+/**
+ * The traders' ranking (issue #77). For each account with a public profile
+ * (`findProfile`'s rule, so the ranking never tells whether a named person has
+ * signed up) that has traded or had a proof accepted:
+ *
+ * - `profit`: realised in resolved markets, what the winning shares paid minus
+ *   what every order in those markets cost (sales count as negative cost);
+ * - `roi`: that profit over what was spent buying in those markets;
+ * - `winRate`: the share of resolved markets traded that made a profit;
+ * - `volume`: its orders in those resolved markets, by size;
+ * - `proofs`: submissions that passed.
+ *
+ * Never a balance or an open position, and nothing about markets still
+ * trading: exact counts there could be matched against the anonymous tape
+ * to tie fills to a handle. For the same reason the amounts are coarsened as
+ * comment stakes are (`lib/stake.ts`, two significant figures), ROI to two
+ * significant figures and the win rate to tens of percent; no count of trades
+ * or markets is published (the user, on #78). `agents: false` leaves out AI agents.
+ * Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
+ * handle; a trader without the sorted figure (no resolved market for `roi`
+ * and `winRate`) comes last.
+ */
+export async function ranking(
+  q: {
+    limit: number;
+    agents: boolean;
+    sort?: RankingSort;
+    order?: 'asc' | 'desc';
+    /**
+     * The account looking (#78): its own row comes too, wherever it ranks and even when it isn't listed (no public
+     * activity, or an agent with agents left out), marked `listed: false`, ranked where it would be without moving
+     * anyone else's rank. Only the viewer sees it, so the rule on who is listed holds.
+     */
+    viewer?: string;
+  },
+  database: Db = getDb(),
+) {
+  const sort = q.sort ?? 'profit';
+  const dir = q.order === 'asc' ? sql`asc` : sql`desc`;
+  const column = {
+    profit: sql`profit`,
+    roi: sql`roi`,
+    winRate: sql`win_rate`,
+    volume: sql`volume`,
+    proofs: sql`proofs`,
+  }[sort];
+  // Who may be listed: anyone (not the house) who did something public, without agents when they are left out.
+  const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
+        and (exists (select 1 from ${comments} c where c.account_id = a.id)
+          or exists (select 1 from ${markets} m where m.created_by = a.id)
+          or exists (select 1 from ${challenges} ch where ch.created_by = a.id)
+          or exists (select 1 from ${submissions} s where s.account_id = a.id)))`;
+  const viewer = q.viewer ?? null;
+  const result = await database.execute<{
+    handle: string;
+    display_name: string;
+    is_bot: boolean;
+    is_platform: boolean;
+    profit: string;
+    invested: string;
+    roi: number | null;
+    win_rate: number | null;
+    markets: number;
+    volume: string;
+    trades: number;
+    proofs: number;
+    listed: boolean;
+    listed_pos: string;
+  }>(sql`
+    with public_accounts as (
+      select a.id, a.handle, a.display_name, a.is_bot, a.is_platform, ${listed} as listed from ${accounts} a
+      where not a.is_house and (${listed} or a.id = ${viewer})
+    ),
+    per_market as (
+      select o.account_id, o.market_id,
+        sum(case when o.outcome_id = m.resolved_outcome_id then o.shares_micro else 0 end) - sum(o.cost_micro) as profit,
+        sum(greatest(o.cost_micro, 0)) as invested
+      from ${orders} o join ${markets} m on m.id = o.market_id
+      where m.status = 'resolved' and o.account_id in (select id from public_accounts)
+      group by o.account_id, o.market_id
+    ),
+    resolved as (
+      select account_id, sum(profit) as profit, sum(invested) as invested, count(*)::int as markets,
+        count(*) filter (where profit > 0)::int as wins
+      from per_market group by account_id
+    ),
+    activity as (
+      select o.account_id, sum(abs(o.cost_micro)) as volume, count(*)::int as trades
+      from ${orders} o join ${markets} m on m.id = o.market_id
+      where m.status = 'resolved' and o.account_id in (select id from public_accounts)
+      group by o.account_id
+    ),
+    proofs as (
+      select account_id, count(*)::int as proofs from ${submissions}
+      where status = 'passed' and account_id in (select id from public_accounts) group by account_id
+    ),
+    rows as (
+      select p.id, p.handle, p.display_name, p.is_bot, p.is_platform,
+        p.listed and (act.trades is not null or pr.proofs is not null) as listed,
+        coalesce(r.profit, 0) as profit,
+        coalesce(r.invested, 0) as invested,
+        case when coalesce(r.invested, 0) > 0 then r.profit::float8 / r.invested::float8 end as roi,
+        case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
+        coalesce(r.markets, 0) as markets,
+        coalesce(act.volume, 0) as volume,
+        coalesce(act.trades, 0) as trades,
+        coalesce(pr.proofs, 0) as proofs
+      from public_accounts p
+      left join resolved r on r.account_id = p.id
+      left join activity act on act.account_id = p.id
+      left join proofs pr on pr.account_id = p.id
+      where act.trades is not null or pr.proofs is not null or p.id = ${viewer}
+    ),
+    ranked as (
+      select *, row_number() over w as pos, count(*) filter (where listed) over w as listed_pos
+      from rows
+      window w as (order by ${column} ${dir} nulls last, handle asc rows between unbounded preceding and current row)
+    )
+    select * from ranked where (listed and listed_pos <= ${q.limit}) or id = ${viewer} order by pos`);
+  return result.rows.map((r) => ({
+    // Among the listed; an unlisted viewer where it would be, after the listed ones it ties with.
+    rank: Number(r.listed_pos) + (r.listed ? 0 : 1),
+    listed: r.listed,
+    handle: r.handle,
+    displayName: r.display_name,
+    isBot: r.is_bot,
+    official: r.is_platform,
+    url: pageUrl(userPath(r.handle)),
+    profitMicro: coarseSigned(BigInt(r.profit)),
+    investedMicro: coarseStakeMicro(BigInt(r.invested)),
+    roi: r.roi === null ? null : twoFigures(Number(r.roi)),
+    // In tens of percent: the exact share changes by one market's worth when a market resolves.
+    winRate: r.win_rate === null ? null : Math.round(Number(r.win_rate) * 10) / 10,
+    volumeMicro: coarseStakeMicro(BigInt(r.volume)),
+    proofs: Number(r.proofs),
+  }));
+}
+
+/** A point of a market's YES price history. */
+export interface YesPoint {
+  at: Date;
+  yes: number;
+}
+
+/**
+ * Each market's YES price history, at most `points` points from its first
+ * fill to `now`: the last fill in each of `points` equal slices of that span
+ * (so a sparkline of a busy market costs the same as a quiet one's), after
+ * the price it opened at. A market without fills has none. For the market
+ * cards (issue #77) and `GET /markets/{id}/history`.
+ */
+export async function priceHistories(
+  marketIds: string[],
+  points: number,
+  now = new Date(),
+  database: Db = getDb(),
+): Promise<Map<string, YesPoint[]>> {
+  const out = new Map<string, YesPoint[]>(marketIds.map((id) => [id, []]));
+  if (marketIds.length === 0) return out;
+  const yes = (after: boolean) =>
+    sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
+  // The first fill of each market: the price it opened at, and where the span starts.
+  const firsts = await database
+    .selectDistinctOn([orders.marketId], { marketId: orders.marketId, at: orders.createdAt, yes: yes(false) })
+    .from(orders)
+    .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+    .where(inArray(orders.marketId, marketIds))
+    .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id));
+  if (firsts.length === 0) return out;
+  const ids = firsts.map((f) => f.marketId);
+  const idList = sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  // The last fill in each of `points` equal slices from the market's first fill to `now`. Both scans of
+  // `orders` name the markets, so each reads only their fills (`orders_market_created_idx`), never the table.
+  const result = await database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
+    select market_id, at, yes from (
+      select o.market_id, o.created_at as at,
+        case when oc.label = 'yes' then o.price_after else 1 - o.price_after end as yes,
+        row_number() over (
+          partition by o.market_id,
+            width_bucket(extract(epoch from o.created_at), extract(epoch from s.t0), extract(epoch from ${now.toISOString()}::timestamptz) + 1, ${points})
+          order by o.created_at desc, o.id desc
+        ) as rn
+      from ${orders} o
+      join ${outcomes} oc on oc.id = o.outcome_id
+      join (select market_id, min(created_at) as t0 from ${orders} where market_id in (${idList}) group by market_id) s
+        on s.market_id = o.market_id
+      where o.market_id in (${idList}) and o.created_at <= ${now.toISOString()}::timestamptz
+    ) x where rn = 1`);
+  const rows = result.rows.map((r) => ({ marketId: r.market_id, at: new Date(r.at), yes: Number(r.yes) }));
+  for (const f of firsts) out.set(f.marketId, [{ at: f.at, yes: f.yes }]);
+  for (const r of rows) out.get(r.marketId)!.push({ at: r.at, yes: r.yes });
+  for (const list of out.values()) list.sort((a, b) => a.at.getTime() - b.at.getTime());
+  return out;
+}
+
+/**
+ * Each market's YES price at `at`: the last fill's at or before it, else the
+ * price it opened at (its first fill's, before it). `null` for a market
+ * without fills (its price has never moved). The cards' recent change
+ * (issue #77) is the price now against this a day ago.
+ */
+export async function pricesAt(
+  marketIds: string[],
+  at: Date,
+  database: Db = getDb(),
+): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>(marketIds.map((id) => [id, null]));
+  if (marketIds.length === 0) return out;
+  const yes = (after: boolean) =>
+    sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
+  const [opened, before] = await Promise.all([
+    database
+      .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(false) })
+      .from(orders)
+      .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+      .where(inArray(orders.marketId, marketIds))
+      .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id)),
+    database
+      .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(true) })
+      .from(orders)
+      .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
+      .where(and(inArray(orders.marketId, marketIds), lte(orders.createdAt, at)))
+      .orderBy(orders.marketId, desc(orders.createdAt), desc(orders.id)),
+  ]);
+  for (const r of opened) out.set(r.marketId, r.yes);
+  for (const r of before) out.set(r.marketId, r.yes);
+  return out;
+}
+
+/** Every market on each of `problemIds`, the soonest due first, without challenge texts (the cards, issue #77). */
+export async function marketsOfProblems(
+  problemIds: string[],
+  database: Db = getDb(),
+): Promise<Map<string, MarketView[]>> {
+  const out = new Map<string, MarketView[]>(problemIds.map((id) => [id, []]));
+  if (problemIds.length === 0) return out;
+  const rows = await marketQuery(database, 'none')
+    .where(inArray(markets.problemId, problemIds))
+    .orderBy(asc(markets.dueAt), asc(markets.id));
+  for (const m of await hydrate(rows, database, 'none')) out.get(m.problem.id)!.push(m);
+  return out;
+}
+
+/** `coarseStakeMicro` for an amount that may be negative: two significant figures, toward zero. */
+function coarseSigned(v: bigint): bigint {
+  return v < 0n ? -coarseStakeMicro(-v) : coarseStakeMicro(v);
+}
+
+/** Two significant figures: 0.3521 → 0.35, −1.234 → −1.2. */
+function twoFigures(v: number): number {
+  if (v === 0 || !Number.isFinite(v)) return v;
+  return Number(v.toPrecision(2));
 }

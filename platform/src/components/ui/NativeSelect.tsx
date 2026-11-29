@@ -37,6 +37,12 @@ export function choiceTracker(nextTask: (run: () => void) => void = (run) => set
       pending = inKey;
       return !inKey;
     },
+    /** Focus left the select; `true` when a change was waiting for Enter, which then counts as made. */
+    blur(): boolean {
+      const was = pending;
+      pending = false;
+      return was;
+    },
   };
 }
 
@@ -49,15 +55,23 @@ export function choiceTracker(nextTask: (run: () => void) => void = (run) => set
  * `submitOnChange` submits its form (its `form` attribute's, when it sits
  * outside) when a choice is made, and waits for Enter (or the form's own button)
  * after a change made with the keys in the closed select ({@link choiceTracker}).
+ * `onChoose` is told of a choice the same way, and also when focus leaves with
+ * a change still waiting, so the select never shows a choice that wasn't made.
  */
 export function NativeSelect({
   className,
   submitOnChange = false,
+  onChoose,
   onChange,
   onKeyDown,
+  onBlur,
   ...props
-}: React.ComponentProps<'select'> & { submitOnChange?: boolean }) {
+}: React.ComponentProps<'select'> & { submitOnChange?: boolean; onChoose?: (value: string) => void }) {
   const [tracker] = useState(() => choiceTracker());
+  const choose = (select: HTMLSelectElement) => {
+    onChoose?.(select.value);
+    if (submitOnChange) select.form?.requestSubmit();
+  };
   return (
     // The chevron is ours: `appearance-none` drops the browser's own arrow, which differs on every platform.
     <span className="relative inline-flex items-center">
@@ -69,14 +83,19 @@ export function NativeSelect({
         )}
         onKeyDown={(e) => {
           onKeyDown?.(e);
-          if (tracker.keydown(e.key) && submitOnChange) {
+          if (tracker.keydown(e.key) && (submitOnChange || onChoose)) {
             e.preventDefault();
-            e.currentTarget.form?.requestSubmit();
+            choose(e.currentTarget);
           }
         }}
         onChange={(e) => {
           onChange?.(e);
-          if (tracker.change() && submitOnChange) e.currentTarget.form?.requestSubmit();
+          if (tracker.change()) choose(e.currentTarget);
+        }}
+        onBlur={(e) => {
+          onBlur?.(e);
+          // A form keeps an unsubmitted choice, as forms do; a choice acted on at once is made.
+          if (onChoose && tracker.blur()) onChoose(e.currentTarget.value);
         }}
         {...props}
       />
@@ -99,12 +118,17 @@ export function NativeSelect({
 export function SortSelect({
   label = 'Sort',
   className,
+  selectClassName,
   ...props
-}: React.ComponentProps<typeof NativeSelect> & { label?: React.ReactNode }) {
+}: React.ComponentProps<typeof NativeSelect> & {
+  label?: React.ReactNode;
+  /** Classes for the select itself (`className` is the label's), e.g. a height matching the controls beside it. */
+  selectClassName?: string;
+}) {
   return (
     <label className={cn('inline-flex items-center gap-1.5 font-sans text-[13px] text-muted', className)}>
       {label}
-      <NativeSelect {...props} />
+      <NativeSelect className={selectClassName} {...props} />
     </label>
   );
 }
