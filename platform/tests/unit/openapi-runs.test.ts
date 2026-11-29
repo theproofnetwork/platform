@@ -18,6 +18,27 @@ describe('how the OpenAPI document and the pages describe verification (issue #1
     expect(text).toContain('`verifying`: no longer used.');
   });
 
+  // M1ngXU's review of #147: these held even with the new texts reverted.
+  it('I120: the status says `queued` waits for a machine or runs, and one run decides it', () => {
+    expect(text).toContain(
+      '`queued`: its run of the verifier’s `verify` entry point waits for a machine or is running; one run decides it.',
+    );
+  });
+
+  it('I120: submitting again returns your own submission, and after `stalled` queues a new one only in time', () => {
+    const submit = openApiDocument().paths?.['/markets/{id}/submissions']?.post?.description;
+    expect(submit).toContain('The same locators again return your own existing submission, or anyone’s `passed` one');
+    expect(submit).toContain(
+      'After `couldnt_finish` or `stalled` a new one is queued, but only while the market is open and before its due date',
+    );
+    expect(submit).toContain(
+      'A `stalled` submission keeps the markets it counts for from resolving NO, even after a new one of the same locators is rejected, until an admin retries it or gives it up.',
+    );
+    expect(text).toContain(
+      'it keeps the markets it counts for from resolving NO until an admin retries it or gives it up.',
+    );
+  });
+
   it('I120: a queued submission is shown as queued, not as verifying', () => {
     expect(STATUS_LABEL.queued).toBe('queued');
     expect(STATUS_TEXT.queued).not.toMatch(/two|second/i);

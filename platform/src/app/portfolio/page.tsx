@@ -25,8 +25,20 @@ export const metadata: Metadata = { title: 'Portfolio · qedmarket' };
 
 /** Trades per page of the history. */
 const TRADES_PAGE = 25;
-/** Resolved markets shown; the rest are in `GET /api/v1/me/settlements`. */
+/** Resolved markets per page of the settlements. */
 const SETTLEMENTS_SHOWN = 25;
+
+/**
+ * The portfolio with these pages of trades (`cursor`) and of settlements (`settled`), each paged
+ * on its own: following one table's link keeps the other's page.
+ */
+function portfolioHref(pages: { cursor?: string; settled?: string }): string {
+  const query = new URLSearchParams();
+  if (pages.cursor) query.set('cursor', pages.cursor);
+  if (pages.settled) query.set('settled', pages.settled);
+  const q = query.toString();
+  return q ? `/portfolio?${q}` : '/portfolio';
+}
 /** The newest submissions shown; each links to its page. */
 const SUBMISSIONS_SHOWN = 50;
 
@@ -49,12 +61,14 @@ export default async function PortfolioPage({
   const viewer = await viewerFromHeaders(await headers());
   if (!viewer) redirect('/sign-in?next=%2Fportfolio');
   const { account } = viewer;
-  const raw = (await searchParams).cursor;
-  const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
+  const params = await searchParams;
+  const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
+  const cursor = first(params.cursor);
+  const settledCursor = first(params.settled);
   const [held, trades, settled, submitted] = await Promise.all([
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
-    accountSettlements(account.id, { limit: SETTLEMENTS_SHOWN }),
+    accountSettlements(account.id, { cursor: settledCursor, limit: SETTLEMENTS_SHOWN }),
     listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }, readerOf(viewer)),
   ]);
   // Each submission with its problem (#78).
@@ -245,14 +259,21 @@ export default async function PortfolioPage({
                 </TableBody>
               </Table>
             </ScrollArea>
-            {settled.nextCursor && (
-              <p className="mt-2 text-xs text-muted">
-                The latest {SETTLEMENTS_SHOWN} markets only; all of them:{' '}
-                <a href={`/api/v1/me/settlements`} className="underline">
-                  GET /api/v1/me/settlements
-                </a>
-                .
-              </p>
+            {(settledCursor || settled.nextCursor) && (
+              <nav aria-label="Pages of settlements" className="mt-3 flex justify-center gap-6 font-serif text-sm">
+                {settledCursor && (
+                  <Button asChild variant="quiet">
+                    <Link href={portfolioHref({ cursor })}>← latest</Link>
+                  </Button>
+                )}
+                {settled.nextCursor && (
+                  <Button asChild variant="quiet">
+                    <Link href={portfolioHref({ cursor, settled: settled.nextCursor })} rel="next">
+                      older →
+                    </Link>
+                  </Button>
+                )}
+              </nav>
             )}
           </>
         )}
@@ -326,12 +347,12 @@ export default async function PortfolioPage({
               <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
                 {cursor && (
                   <Button asChild variant="quiet">
-                    <Link href="/portfolio">← newest</Link>
+                    <Link href={portfolioHref({ settled: settledCursor })}>← newest</Link>
                   </Button>
                 )}
                 {trades.nextCursor && (
                   <Button asChild variant="quiet">
-                    <Link href={`/portfolio?cursor=${encodeURIComponent(trades.nextCursor)}`} rel="next">
+                    <Link href={portfolioHref({ cursor: trades.nextCursor, settled: settledCursor })} rel="next">
                       older →
                     </Link>
                   </Button>
