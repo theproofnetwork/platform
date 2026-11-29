@@ -21,13 +21,17 @@ import {
 import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
-import { accountOrders, accountPositions } from '@/server/views';
+import { MySubmissions, type MySubmission } from '@/components/MySubmissions';
+import { toWire } from '@/server/api/http';
+import { accountOrders, accountPositions, listSubmissions, problemsOfSubmissions } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Portfolio · qedmarket' };
 
 /** Trades per page of the history. */
 const TRADES_PAGE = 25;
+/** The newest submissions shown; each links to its page. */
+const SUBMISSIONS_SHOWN = 50;
 
 const pnlClass = (v: bigint) => (v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
 
@@ -48,10 +52,17 @@ export default async function PortfolioPage({
   const { account } = viewer;
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  const [held, trades] = await Promise.all([
+  const [held, trades, submitted] = await Promise.all([
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
+    listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }),
   ]);
+  // Each submission with its problem (#78).
+  const problemOf = await problemsOfSubmissions(submitted.items);
+  const submissions: MySubmission[] = submitted.items.map((s) => ({
+    ...(toWire(s) as MySubmission),
+    problem: problemOf.get(`${s.challengeId}:${s.verifierId}`),
+  }));
   // The API's wire form: what the client table reads.
   const positions: PositionJson[] = JSON.parse(
     JSON.stringify(held, (_, v) => (typeof v === 'bigint' ? v.toString() : v)),
@@ -144,6 +155,14 @@ export default async function PortfolioPage({
           <PositionsTable positions={positions} showProblem />
         )}
       </section>
+
+      {/* What the viewer submitted, to follow a proof while it waits for a verdict (#78). */}
+      {submissions.length > 0 && (
+        <section className="mt-10">
+          <SectionHeading className="mb-1">Submissions</SectionHeading>
+          <MySubmissions items={submissions} showProblem />
+        </section>
+      )}
 
       <section className="mt-10">
         <SectionHeading className="mb-1">Trade history</SectionHeading>
