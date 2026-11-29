@@ -1,6 +1,6 @@
 # The backend (issues #8 and #10)
 
-Maintained by the AI. What is built, why, and how to run it, as of 2026-11-25. Not in production yet. The formats are in `platform/src/lib/contract` (JSON Schemas: `contract/`); writing a verifier: [verifiers/README.md](../../verifiers/README.md); the Lean verifier: [verifiers/lean-v2](../../verifiers/lean-v2/README.md). Open points in the specs: [spec-questions.md](spec-questions.md).
+Maintained by the AI. What is built, why, and how to run it, as of 2026-11-25. Not in production yet. The formats are in `platform/src/lib/contract` (JSON Schemas: `contract/`); writing a verifier: [verifiers/README.md](../../verifiers/README.md); the Lean verifier: [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier) (moved out on 2026-11-29, #167). Open points in the specs: [spec-questions.md](spec-questions.md).
 
 ## Parts
 
@@ -76,7 +76,7 @@ rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
 
 Each Worker names the other, so a new pair is deployed twice. Nodes already running keep their version until they end.
 
-**Release the Lean verifier:** a tag `lean-v2-*` publishes its images; `make_manifest.py` with their digests prints the manifest; `POST /api/v1/verifiers` as an admin. The digest is part of the archives' keys, so a release starts without any.
+**Release the Lean verifier:** in [its repository](https://github.com/theproofnetwork/lean-verifier), a tag `lean-v2-*` publishes its images; `make_manifest.py` with their digests prints the manifest; `POST /api/v1/verifiers` as an admin. The digest is part of the archives' keys, so a release starts without any.
 
 **Load Mathlib** (#14): `scripts/seed-archives.ts` puts packages that were compiled elsewhere, by us, into the archives. Building it here takes about 10 hours. It needs the verifier registered, the repositories fetched, what `plan` made for a package with `import Mathlib`, and a run with it afterwards.
 
