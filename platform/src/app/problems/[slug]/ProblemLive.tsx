@@ -64,6 +64,8 @@ export interface Initial {
   statements: Record<string, StatementJson>;
   /** The market the trade box opens on, by slug (`?market=`), if one was asked for. */
   selected: string | null;
+  /** The stages the trade box opens with (`?stake=`, unchecked until `lib/carry-stake.ts` reads it): issue #92. */
+  stake: string | null;
   /** The discussion's first page. */
   comments: CommentListJson;
   /** The comment a link opened the page on (`?comment=`), with its thread; issue #37. */
@@ -247,9 +249,11 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       <div className="mt-1 flex flex-wrap items-start gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-[420px]">
           <div className="font-mono text-[13px] text-muted">
-            <span title={`Its short id: ${shortId(problem.number)} in a comment links here`}>
-              {shortId(problem.number)}
-            </span>
+            <Tip content={`Write ${shortId(problem.number)} in a comment to link here`}>
+              <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
+                {shortId(problem.number)}
+              </span>
+            </Tip>
             {several && ` · ${markets.length} markets`}
           </div>
           <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{problem.title}</h1>
@@ -343,6 +347,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           positions={viewer.positions}
           onFilled={onFilled}
           range={ahead}
+          carried={initial.stake}
         />
       </div>
 

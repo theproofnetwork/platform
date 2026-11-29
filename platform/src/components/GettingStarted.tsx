@@ -484,8 +484,8 @@ function AgentSketch({ example }: { example: Example }) {
 
 /**
  * The dashboard's opening (#78): the tutorial's four steps side by side, each a box with its sketch, title and
- * sentence; on a narrow screen, panels that slide sideways, one at a time. The last box also onboards an agent,
- * through the tutorial's prompt screen.
+ * sentence; on a narrow screen, panels that slide sideways, one at a time. The last box, "Let your agent trade", has
+ * only its button, which copies the prompt and opens the tutorial's prompt screen.
  */
 export function OnboardingStrip({ example: market, signedIn }: { example?: MarketJson; signedIn: boolean }) {
   const example = exampleOf(market);
@@ -507,11 +507,12 @@ export function OnboardingStrip({ example: market, signedIn }: { example?: Marke
           </div>
           <h2 className="mt-2 font-serif text-[17px] leading-snug font-normal text-ink">
             <span className="mr-1.5 font-mono text-xs text-muted">{i + 1}</span>
-            {s.title}
+            {/* The agent's box says it in its button: a shorter title, and no sentence (#78). */}
+            {s.key === 'agent' ? 'Let your agent trade' : s.title}
           </h2>
-          <p className="mt-1 text-[14px] leading-snug text-subtle">{s.body}</p>
+          {s.key !== 'agent' && <p className="mt-1 text-[14px] leading-snug text-subtle">{s.body}</p>}
           {s.key === 'agent' && (
-            <div className="mt-auto flex justify-end pt-2">
+            <div className="flex flex-1 items-center justify-center pt-2">
               <GettingStarted example={market} signedIn={signedIn} agentOnly button />
             </div>
           )}

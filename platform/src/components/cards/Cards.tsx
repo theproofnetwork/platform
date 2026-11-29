@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import {
   cardKind,
   challengeForecasts,
@@ -17,7 +18,7 @@ import { expectedShiftDays } from '@/lib/forecast';
 import { day, money, pct } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { shortId } from '@/lib/problem-numbers';
-import { cn } from '@/components/ui';
+import { cn, Tip } from '@/components/ui';
 import { PredictionPlot } from './PredictionPlot';
 import { Sparkline } from './Sparkline';
 import { VerifierMark } from './VerifierMark';
@@ -35,6 +36,25 @@ export function ProblemCard({ card, size, children }: { card: CardJson; size: Ca
     <MarketCard card={card} size={size}>
       {children}
     </MarketCard>
+  );
+}
+
+/** Where the card links: what a click on one of its hints opens. */
+const CardHref = createContext('');
+
+/**
+ * A hint on a card's figure, shown at once on hover (#78). Raised above the link that covers the card, so the pointer
+ * reaches it, and opening the problem on a click as the rest of the card does. No focus stop: the card has many.
+ */
+function CardTip({ content, children }: { content: ReactNode; children: ReactNode }) {
+  const href = useContext(CardHref);
+  const router = useRouter();
+  return (
+    <Tip content={content}>
+      <span className="relative z-10 cursor-pointer" onClick={() => router.push(href)}>
+        {children}
+      </span>
+    </Tip>
   );
 }
 
@@ -60,7 +80,7 @@ function Frame({
         size === 'large' && 'py-4',
       )}
     >
-      {children}
+      <CardHref.Provider value={href}>{children}</CardHref.Provider>
       {extra}
       {/* The title's link covers the card; the verifier mark and other links sit above it. */}
       <Link href={href} aria-hidden="true" tabIndex={-1} className="absolute inset-0" />
@@ -108,9 +128,9 @@ function Title({ href, title, size, number }: { href: string; title: string; siz
 
 function Volume({ micro, className }: { micro: bigint; className?: string }) {
   return (
-    <span className={cn('font-mono text-[13px] whitespace-nowrap text-muted', className)} title="Volume traded">
-      {money(micro, 0)}
-    </span>
+    <CardTip content="Volume traded">
+      <span className={cn('font-mono text-[13px] whitespace-nowrap text-muted', className)}>{money(micro, 0)}</span>
+    </CardTip>
   );
 }
 
@@ -136,13 +156,14 @@ function Price({ m, className }: { m: CardMarket; className?: string }) {
     );
   const d = priceChange(m);
   return (
-    <span
-      className={cn('font-mono text-[15px] whitespace-nowrap', className)}
-      title={d === null ? 'YES price' : `YES price; ${d > 0 ? 'up' : 'down'} ${pct(Math.abs(d), true)} in a day`}
+    <CardTip
+      content={d === null ? 'YES price' : `YES price, ${d > 0 ? 'up' : 'down'} ${pct(Math.abs(d), true)} in a day`}
     >
-      {d !== null && <Arrow up={d > 0} />}
-      {pct(m.yes)}
-    </span>
+      <span className={cn('font-mono text-[15px] whitespace-nowrap', className)}>
+        {d !== null && <Arrow up={d > 0} />}
+        {pct(m.yes)}
+      </span>
+    </CardTip>
   );
 }
 
@@ -195,29 +216,30 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
   const e = now?.expected ?? null;
   const a =
     e !== null ? (
-      <span className="whitespace-nowrap text-subtle" title="Expected solve date, from all its markets">
-        𝔼 {day(new Date(e))}
-      </span>
+      <CardTip content="Expected solve date, from all its markets">
+        <span className="whitespace-nowrap text-subtle">𝔼 {day(new Date(e))}</span>
+      </CardTip>
     ) : (
       <span className="whitespace-nowrap text-subtle">next {day(next.dueAt)}</span>
     );
   const value =
     e !== null ? (
-      <span
-        className="font-mono text-[15px] whitespace-nowrap"
-        title={
+      <CardTip
+        content={
           shift ? `𝔼 moved ${Math.abs(shift)} days ${shift > 0 ? 'later' : 'earlier'} in a day` : 'No change in a day'
         }
       >
-        {shift ? (
-          <>
-            <Arrow up={shiftArrow(shift) === 'up'} />
-            {Math.abs(shift)}d
-          </>
-        ) : (
-          <span className="text-faint">±0d</span>
-        )}
-      </span>
+        <span className="font-mono text-[15px] whitespace-nowrap">
+          {shift ? (
+            <>
+              <Arrow up={shiftArrow(shift) === 'up'} />
+              {Math.abs(shift)}d
+            </>
+          ) : (
+            <span className="text-faint">±0d</span>
+          )}
+        </span>
+      </CardTip>
     ) : (
       <Price m={next} />
     );
@@ -300,14 +322,15 @@ function Layout({
         {/* Side by side from 28rem, so it keeps its chart in a half-width column (the home page's grid, issue #77). */}
         <div className="@md:hidden">{narrow}</div>
         <div className="hidden items-center gap-5 @md:flex">
-          <div className="w-[38%] min-w-0 space-y-1.5">
+          {/* Without a plot (no trades yet), the left block takes its room. */}
+          <div className={cn('min-w-0 space-y-1.5', plot ? 'w-[38%]' : 'flex-1')}>
             {title}
             <div className={meta}>
               {a}
               {b}
             </div>
           </div>
-          <div className="min-w-0 flex-1">{plot}</div>
+          {plot && <div className="min-w-0 flex-1">{plot}</div>}
           <div className="flex w-20 shrink-0 flex-col items-end gap-1.5">
             {volume}
             {value}
@@ -318,7 +341,7 @@ function Layout({
   return (
     <div className="@container">
       <div className="flex flex-col gap-4 @xl:flex-row @xl:items-center">
-        <div className="min-w-0 space-y-2 @xl:w-[42%]">
+        <div className={cn('min-w-0 space-y-2', plot ? '@xl:w-[42%]' : 'flex-1')}>
           {title}
           <div className={meta}>
             {a}
@@ -329,7 +352,7 @@ function Layout({
             {value}
           </div>
         </div>
-        <div className="min-w-0 flex-1">{plot}</div>
+        {plot && <div className="min-w-0 flex-1">{plot}</div>}
       </div>
     </div>
   );

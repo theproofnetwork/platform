@@ -4,13 +4,13 @@ import { X } from 'lucide-react';
 import { useRef } from 'react';
 import { cn } from './cn';
 
-/** Stores whether a section is open in its cookie for a year, which the server reads on the next page load. */
-export function rememberOpen(cookie: string, open: boolean): void {
-  document.cookie = `${cookie}=${open ? '1' : '0'}; path=/; max-age=31536000; samesite=lax`;
-}
-
 const heading =
   'font-serif text-lg leading-snug font-normal [font-variant-caps:small-caps] text-ink cursor-pointer list-none [&::-webkit-details-marker]:hidden';
+
+/** Stores whether a section was left open, for a year, in the cookie the next page load reads. */
+export function rememberOpen(cookie: string, open: boolean) {
+  document.cookie = `${cookie}=${open ? '1' : '0'}; path=/; max-age=31536000; samesite=lax`;
+}
 
 /**
  * A section that folds away under its heading, and remembers whether it was
