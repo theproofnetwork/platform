@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """plan.py <challenge|submission>: which packages the module needs, lowest first,
-and which of their modules. Runs the packages' configuration, so the result is
+and which of their modules; and how Lake would compile the package's own modules
+(`own`, for compile.py). Runs the packages' configuration, so the result is
 untrusted: a wrong one wastes work or makes the build fail."""
 import json
 import sys
@@ -11,6 +12,8 @@ import px  # noqa: E402
 
 
 LIB = ".lake/build/lib/lean"
+# More than that, and compile.py leaves the package to Lake.
+OWN_MODULES, OWN_BYTES = 1000, 900_000
 
 
 def default(module):
@@ -44,7 +47,12 @@ def main(side):
     px.overrides(entries, px.TMP / "overrides.json")
     if px.run(["/opt/px/plan", str(ws), str(px.TMP / "overrides.json"), job[side]["params"]["module"], str(px.TMP / "plan.json")]):
         sys.exit(1)
-    plan = json.loads((px.TMP / "plan.json").read_text())["packages"]
+    result = json.loads((px.TMP / "plan.json").read_text())
+    plan = result["packages"]
+    own = json.dumps(result.get("own"))
+    if len(own) > OWN_BYTES or len((result.get("own") or {}).get("modules") or []) > OWN_MODULES:
+        own = json.dumps({"lake": ["too many modules"]})
+    (px.OUT / "own").write_text(own)
 
     by_name = {p["name"]: p for p in plan}
 
