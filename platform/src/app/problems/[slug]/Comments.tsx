@@ -310,7 +310,8 @@ export function Comments({
     <section id="discussion" className="mt-12">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
         <SectionHeading>Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
-        <span className="flex flex-wrap items-baseline gap-x-4">
+        {/* Search, Sort and Show agents at one height, centred on one line (#158). */}
+        <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <form
             role="search"
             className="flex"
@@ -329,11 +330,12 @@ export function Comments({
               maxLength={COMMENT_SEARCH_MAX}
               placeholder="Search comments"
               aria-label="Search comments"
-              className="w-56 py-1 text-sm max-sm:w-full"
+              className="h-8 w-56 py-0 text-sm max-sm:w-full"
             />
           </form>
           {(first.total > 1 || searching) && (
             <SortSelect
+              selectClassName="h-8"
               value={sort}
               aria-busy={sorting}
               onChange={(e) => {
@@ -354,7 +356,7 @@ export function Comments({
               track('comments_agents_toggled', { on: show === true });
               void showHumans(!show);
             }}
-            className="font-sans text-sm text-muted"
+            className="h-8 border border-rule bg-white px-2.5 font-sans text-sm text-muted"
           >
             Show agents
           </Checkbox>
