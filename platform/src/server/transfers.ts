@@ -1,9 +1,15 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, gt, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgErrorCode } from '@/db/errors';
 import { accounts, ledgerEntries, transfers, type Transfer } from '@/db/schema';
 import { money } from '@/lib/format';
-import { sendableOf, TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
+import {
+  dailyRoomOf,
+  earnedOf,
+  TRANSFER_DAILY_MAX_MICRO,
+  TRANSFER_MIN_MICRO,
+  TRANSFER_WINDOW_HOURS,
+} from '@/lib/transfer-limits';
 import { cleanTransferNote, TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { ApiError } from './api/errors';
 import { requireNotBanned } from './bans';
@@ -24,9 +30,14 @@ import { presentTransfer, type TransferView } from './views';
  *   answer never says more about an account than that its handle exists (no
  *   email, institution or sign-up state).
  * - **Only earned money can be sent** (`sendableMicro`): the balance less the
- *   grants the account was given, so free sign-up grants can't be pooled into
- *   one account. Money received in a transfer is the sender's earnings, so it
- *   counts as earned for the recipient too.
+ *   grants the account was given, so a sign-up grant can't simply be sent on.
+ *   Money received in a transfer is the sender's earnings, so it counts as
+ *   earned for the recipient too.
+ * - **Grants can still be pooled through trades**: one account trading against
+ *   another's grant, through a market, turns it into earnings without the
+ *   market resolving (the review of #97). So an account sends at most
+ *   `TRANSFER_DAILY_MAX_MICRO` (100) in any 24 hours, which bounds how fast
+ *   such money moves on to a third account. A decision for Yannick to confirm.
  * - A banned account (issue #80) can't send, but can still receive.
  * - A transfer is at least `TRANSFER_MIN_MICRO` (0.01), against flooding a
  *   recipient with dust; how often is bounded by the account's rate limit.
@@ -60,12 +71,45 @@ export async function grantedMicro(ex: Executor, accountId: string): Promise<big
   return BigInt(row.sum);
 }
 
-/** What the account may send now: its balance less what it was granted, never below 0. */
+/** What the account sent in the last `TRANSFER_WINDOW_HOURS`, by the database's clock. */
+export async function sentLastDayMicro(ex: Executor, accountId: string): Promise<bigint> {
+  const [row] = await ex
+    .select({ sum: sql<string>`coalesce(sum(${transfers.amountMicro}), 0)` })
+    .from(transfers)
+    .where(
+      and(
+        eq(transfers.fromAccountId, accountId),
+        gt(transfers.createdAt, sql`clock_timestamp() - make_interval(hours => ${TRANSFER_WINDOW_HOURS})`),
+      ),
+    );
+  return BigInt(row.sum);
+}
+
+export interface SendingLimits {
+  /** The balance less the grants, never below 0. */
+  earnedMicro: bigint;
+  /** What it sent in the last 24 hours. */
+  sentLastDayMicro: bigint;
+  /** What it may send now: the smaller of what it earned and what is left of the daily cap. */
+  sendableMicro: bigint;
+}
+
+export async function sendingLimits(
+  account: { id: string; balanceMicro: bigint },
+  ex: Executor = getDb(),
+): Promise<SendingLimits> {
+  const earned = earnedOf(account.balanceMicro, await grantedMicro(ex, account.id));
+  const sent = await sentLastDayMicro(ex, account.id);
+  const room = dailyRoomOf(sent);
+  return { earnedMicro: earned, sentLastDayMicro: sent, sendableMicro: earned < room ? earned : room };
+}
+
+/** What the account may send now: what it earned, at most what is left of the daily cap. */
 export async function sendableMicro(
   account: { id: string; balanceMicro: bigint },
   ex: Executor = getDb(),
 ): Promise<bigint> {
-  return sendableOf(account.balanceMicro, await grantedMicro(ex, account.id));
+  return (await sendingLimits(account, ex)).sendableMicro;
 }
 
 export async function sendTransfer(input: SendInput, database: Db = getDb()): Promise<Sent> {
@@ -126,19 +170,21 @@ async function runTransfer(
   // A banned account can't send, checked again under its lock, which a ban takes too (issue #80); it can
   // still receive: a ban stops what the account does, not what others do for it.
   requireNotBanned(sender);
-  // Read under the sender's lock: two sends at once can't both spend the same earnings.
-  const sendable = await sendableMicro(sender, tx);
+  // Read under the sender's lock: two sends at once can't both spend the same earnings, or the same daily room.
+  const limits = await sendingLimits(sender, tx);
+  const sendable = limits.sendableMicro;
   if (input.amountMicro > sendable) {
-    throw new ApiError(
-      409,
-      'exceeds_sendable',
-      `you can send up to ${money(sendable)}: what you earned, not the grants you were given`,
-      {
-        amountMicro: input.amountMicro.toString(),
-        sendableMicro: sendable.toString(),
-        balanceMicro: sender.balanceMicro.toString(),
-      },
-    );
+    const why =
+      limits.earnedMicro > sendable
+        ? `at most ${money(TRANSFER_DAILY_MAX_MICRO)} in any ${TRANSFER_WINDOW_HOURS} hours, and you sent ${money(limits.sentLastDayMicro)} in the last ${TRANSFER_WINDOW_HOURS}`
+        : 'what you earned, not the grants you were given';
+    throw new ApiError(409, 'exceeds_sendable', `you can send up to ${money(sendable)}: ${why}`, {
+      amountMicro: input.amountMicro.toString(),
+      sendableMicro: sendable.toString(),
+      balanceMicro: sender.balanceMicro.toString(),
+      dailyMaxMicro: TRANSFER_DAILY_MAX_MICRO.toString(),
+      sentLastDayMicro: limits.sentLastDayMicro.toString(),
+    });
   }
 
   const [transfer] = await tx

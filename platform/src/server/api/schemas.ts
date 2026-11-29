@@ -475,7 +475,10 @@ export const MarketList = z
       .number()
       .int()
       .optional()
-      .meta({ description: 'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.' }),
+      .meta({
+        description:
+          'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.',
+      }),
     ignored: z.array(z.string()).meta({
       description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
     }),
@@ -489,13 +492,10 @@ const QueryFlag = z
   .optional();
 
 export const MarketListQuery = PageQuery.extend({
-  search: z
-    .enum(SEARCH_MODES)
-    .optional()
-    .meta({
-      description:
-        'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
-    }),
+  search: z.enum(SEARCH_MODES).optional().meta({
+    description:
+      'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
+  }),
   status: z
     .enum([...MarketStatus.options, 'all'])
     .optional()
@@ -1103,10 +1103,18 @@ export const AccountSearchQuery = z.object({
   limit: z.coerce.number().int().min(1).max(ACCOUNT_SEARCH_MAX_RESULTS).default(8),
 });
 
-export const AccountSearch = z.object({ items: z.array(EntryAuthor) }).meta({
+const FoundTrader = z.object({
+  handle: z.string(),
+  displayName: z.string(),
+  isBot: z.boolean(),
+  official: OfficialAccount,
+  url: PageUrl,
+});
+
+export const AccountSearch = z.object({ items: z.array(FoundTrader) }).meta({
   id: 'AccountSearch',
   description:
-    'Traders whose handle or name starts with `q`: handle matches first. Never a house account or a market maker.',
+    'Traders whose handle or name starts with `q` and who have a public profile, plus the trader whose handle is exactly `q`: that one first, then handle matches. Only a handle, a name and whether an agent. Never a house account or a market maker.',
 });
 
 const ProfileMarket = {
@@ -1261,7 +1269,7 @@ export const Me = z
     balanceMicro: Micro,
     sendableMicro: Micro.meta({
       description:
-        'What you can send to another trader (`POST /me/transfers`): your balance less the grants you were given, never below 0. Only earned money moves.',
+        'What you can send to another trader now (`POST /me/transfers`): your balance less the grants you were given, never below 0, and at most what is left of `100 𝕚` in any 24 hours. Only earned money moves.',
     }),
     institution: z
       .string()
@@ -1405,7 +1413,7 @@ export const TransferRequest = z
       description: 'The recipient’s handle: any trader, person or agent (`GET /accounts?q=` finds one).',
     }),
     amountMicro: MicroInput.meta({
-      description: `${MICRO_DESCRIPTION} At least 10,000 (\`0.01 𝕚\`) and at most your \`sendableMicro\` (\`GET /me\`). A JSON integer is also accepted.`,
+      description: `${MICRO_DESCRIPTION} At least 10,000 (\`0.01 𝕚\`) and at most your \`sendableMicro\` (\`GET /me\`), which includes the daily cap. A JSON integer is also accepted.`,
     }),
     note: z
       .string()

@@ -1235,27 +1235,28 @@ export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
  * for every account would tell anyone whether a named person has signed up
  * (the review of #24).
  */
-export async function findProfile(handle: string, reader: SubmissionReader, database: Db = getDb()) {
+function hasProfile(seen?: SQL): SQL {
   const did = (table: AnyTable, account: AnyColumn, also?: SQL) =>
     sql`exists (select 1 from ${table} where ${account} = ${accounts.id}${also ? sql` and ${also}` : sql``})`;
+  return and(
+    eq(accounts.isHouse, false),
+    or(
+      did(comments, comments.accountId),
+      did(markets, markets.createdBy),
+      did(challenges, challenges.createdBy),
+      did(submissions, submissions.accountId, seen),
+    ),
+  )!;
+}
+
+export async function findProfile(handle: string, reader: SubmissionReader, database: Db = getDb()) {
   // Only the submissions the reader may see (issue #144): a pending or failed one doesn't make a profile.
   const own = reader.accountId === null ? undefined : eq(accounts.id, reader.accountId);
   const seen = reader.admin ? undefined : or(eq(submissions.status, 'passed'), own);
   const [a] = await database
     .select()
     .from(accounts)
-    .where(
-      and(
-        eq(accounts.handle, handle),
-        eq(accounts.isHouse, false),
-        or(
-          did(comments, comments.accountId),
-          did(markets, markets.createdBy),
-          did(challenges, challenges.createdBy),
-          did(submissions, submissions.accountId, seen),
-        ),
-      ),
-    );
+    .where(and(eq(accounts.handle, handle), hasProfile(seen)));
   if (!a) return null;
   const [counts] = await database
     .select({
@@ -1290,13 +1291,20 @@ function likePrefix(text: string): string {
 
 /**
  * Traders whose handle, or a word of whose name, starts with `q`, for picking
- * whom to send money to (issue #70). Any account but the house's (decided on
- * #97: anyone can receive), and only its handle, name, whether an agent and whether banned:
- * never an email, an institution or whether an address signed up. Handles that
- * start with it first, then names; at most `limit`.
+ * whom to send money to (issue #70). Only accounts with a public profile
+ * (`hasProfile`), plus the one whose handle is exactly `q`: anyone can receive
+ * (decided on #97), but a search must not list who signed up and did nothing
+ * public, which a profile would not show either (the review of #97). A send to
+ * that handle would tell as much as the exact match does. Only a handle, a
+ * name and whether an agent: never an email, an institution, a ban or whether
+ * an address signed up. The exact handle first, then handles that start with
+ * it, then names; at most `limit`.
  */
 export async function searchTraders(q: string, limit: number, database: Executor = getDb()) {
-  const prefix = likePrefix(q.toLowerCase());
+  const exact = q.toLowerCase();
+  // A profile as anyone sees it: only a passed submission makes one (issue #144), whoever searches.
+  const publicOnly = eq(submissions.status, 'passed');
+  const prefix = likePrefix(exact);
   const handleMatch = sql`${accounts.handle} like ${prefix}`;
   const nameMatch = sql`lower(${accounts.displayName}) like ${prefix} or lower(${accounts.displayName}) like ${`% ${prefix}`}`;
   const rows = await database
@@ -1306,12 +1314,15 @@ export async function searchTraders(q: string, limit: number, database: Executor
       isBot: accounts.isBot,
       // The platform's own account, with the official tick (#78).
       official: accounts.isPlatform,
-      // Banned accounts can still receive (issue #80), so they are listed, marked.
-      banned: sql<boolean>`${accounts.bannedAt} is not null`,
     })
     .from(accounts)
-    .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false)))
-    .orderBy(sql`(${accounts.handle} = ${q.toLowerCase()}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))
+    .where(
+      and(
+        eq(accounts.isHouse, false),
+        or(eq(accounts.handle, exact), and(or(handleMatch, nameMatch), hasProfile(publicOnly))),
+      ),
+    )
+    .orderBy(sql`(${accounts.handle} = ${exact}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))
     .limit(limit);
   return rows;
 }

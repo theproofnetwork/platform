@@ -9,18 +9,43 @@ import { parseAmount } from './money';
 /** The smallest transfer, `0.01 𝕚`: against flooding a recipient with dust. */
 export const TRANSFER_MIN_MICRO = 10_000n;
 
+/**
+ * The most an account may send in any 24 hours, `100 𝕚` (the review of #97).
+ * Only earned money moves, but trades between two accounts can still turn one
+ * account's grant into the other's earnings; the cap bounds how fast such
+ * money can be passed on to a third. A decision for Yannick to confirm.
+ */
+export const TRANSFER_DAILY_MAX_MICRO = 100_000_000n;
+
+/** The window `TRANSFER_DAILY_MAX_MICRO` counts over, in hours: a rolling one, not a calendar day. */
+export const TRANSFER_WINDOW_HOURS = 24;
+
 /** The longest search for a recipient, as `GET /accounts?q=` takes it. */
 export const RECIPIENT_QUERY_MAX = 30;
 
 /**
  * What an account may send: its balance less the grants it was given, never
- * below 0. Only earned money moves, so free grants can't be pooled into one
- * account; money received in a transfer was the sender's earnings, and is the
- * recipient's too.
+ * below 0, and no more than what is left of `TRANSFER_DAILY_MAX_MICRO` after
+ * what it sent in the last 24 hours (`sentLastDayMicro`). Only earned money
+ * moves, so a grant can't simply be sent on; money received in a transfer was
+ * the sender's earnings, and is the recipient's too.
  */
-export function sendableOf(balanceMicro: bigint, grantedMicro: bigint): bigint {
+export function sendableOf(balanceMicro: bigint, grantedMicro: bigint, sentLastDayMicro = 0n): bigint {
+  const earned = earnedOf(balanceMicro, grantedMicro);
+  const room = dailyRoomOf(sentLastDayMicro);
+  return earned < room ? earned : room;
+}
+
+/** The balance less the grants, never below 0. */
+export function earnedOf(balanceMicro: bigint, grantedMicro: bigint): bigint {
   const earned = balanceMicro - grantedMicro;
   return earned > 0n ? earned : 0n;
+}
+
+/** What is left of the daily cap after `sentLastDayMicro`, never below 0. */
+export function dailyRoomOf(sentLastDayMicro: bigint): bigint {
+  const room = TRANSFER_DAILY_MAX_MICRO - sentLastDayMicro;
+  return room > 0n ? room : 0n;
 }
 
 /**

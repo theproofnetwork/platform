@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { refusal } from '@/components/orders';
 import { Badge, Button, ConfirmDialog, Field, Fine, Input, KeyValue, Note, Panel } from '@/components/ui';
 import { CURRENCY, money } from '@/lib/format';
-import { recipientQuery, TRANSFER_MIN_MICRO, transferAmount } from '@/lib/transfer-limits';
+import { recipientQuery, TRANSFER_DAILY_MAX_MICRO, TRANSFER_MIN_MICRO, transferAmount } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 
 type Result = { ok: boolean; text: string };
@@ -15,13 +15,11 @@ export interface Recipient {
   handle: string;
   displayName: string;
   isBot: boolean;
-  /** Banned by an admin (issue #80): it can still receive. */
-  banned?: boolean;
 }
 
 /** What the transfer endpoint's refusals mean, to a person. */
 const MESSAGES: Record<string, string> = {
-  exceeds_sendable: 'That is more than you can send: only money you earned, not your grants.',
+  exceeds_sendable: `That is more than you can send: only money you earned, not your grants, and at most ${money(TRANSFER_DAILY_MAX_MICRO)} a day.`,
   not_found: 'There is no trader with that handle.',
   invalid_recipient: 'You can’t send money to yourself.',
   amount_too_small: `A transfer is at least ${money(TRANSFER_MIN_MICRO)}.`,
@@ -35,9 +33,12 @@ const DEBOUNCE_MS = 200;
 /**
  * Send play money to another trader (issue #70), through
  * `POST /api/v1/me/transfers`, after a confirmation: it can't be taken back.
- * On a profile the recipient is that trader (`to`); on the portfolio the
- * viewer finds them by handle or name as they type (`GET /api/v1/accounts?q=`,
- * traders with a public profile only), never themselves (`self`).
+ * Only earned money can be sent (the balance less the grants), at most
+ * `TRANSFER_DAILY_MAX_MICRO` in any 24 hours; the server works that out as
+ * `sendableMicro`, and the form checks the amount against it. On a profile the
+ * recipient is that trader (`to`); on the portfolio the viewer finds them as
+ * they type (`GET /api/v1/accounts?q=`: by handle or name among traders with a
+ * public profile, or by exact handle), never themselves (`self`).
  *
  * One idempotency key per transfer, as an order has: the same one retried
  * after a network error keeps it, so it is sent at most once.
@@ -141,8 +142,9 @@ export function SendMoney({
         </Button>
       </ConfirmDialog>
       <Fine as="div">
-        Only money you earned can be sent, not the grants you were given. Only the two of you see it, under Transfers on
-        your portfolios.
+        Only money you earned can be sent, not the grants you were given, and at most {money(TRANSFER_DAILY_MAX_MICRO)}{' '}
+        in any 24 hours. So if you borrowed money and your cash is now below your grants, you can pay it back only once
+        you have earned more. Only the two of you see it, under Transfers on your portfolios.
       </Fine>
       {result && <Note ok={result.ok}>{result.text}</Note>}
     </Panel>
@@ -233,13 +235,14 @@ function RecipientPicker({
             >
               <bdi className="text-ink">{r.displayName}</bdi> <span className="text-muted">@{r.handle}</span>
               {r.isBot && <span className="text-muted"> (agent)</span>}
-              {r.banned && <span className="text-muted"> (banned)</span>}
             </Button>
           </li>
         ))}
       </ul>
       {q !== null && found?.q === q && shown.length === 0 && (
-        <Fine as="div">No trader found with that handle or name.</Fine>
+        <Fine as="div">
+          No trader found with that handle or name. Someone without a public profile is found by their exact handle.
+        </Fine>
       )}
       {q !== null && failed && <Note ok={false}>The search failed. Try again.</Note>}
     </>

@@ -669,11 +669,13 @@ async function profileOr404(handle: string, principal: Principal | null) {
 
 /**
  * Traders whose handle or name starts with `q`, to pick whom to send money to
- * (issue #70). Signed in only, so the account's rate limit bounds it; it shows
- * a handle, a name and whether an agent, nothing else (`views.searchTraders`).
+ * (issue #70): those with a public profile, or the exact handle. Signed in
+ * only, from the account's own, smaller search bucket (`RateBucket`), so typing
+ * never uses up what trades and transfers need; it shows a handle, a name and
+ * whether an agent, nothing else (`views.searchTraders`).
  */
 export const searchAccounts = route(async (req) => {
-  const principal = await requireAuth(req, 'read');
+  const principal = await requireAuth(req, 'read', { bucket: 'search' });
   const q = parseQuery(req, S.AccountSearchQuery);
   const rows = await views.searchTraders(q.q, q.limit);
   const items = rows.map((r) => ({ ...r, url: pageUrl(userPath(r.handle)) }));

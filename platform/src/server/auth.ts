@@ -6,7 +6,7 @@ import { ApiError } from './api/errors';
 import { ensureAccountForUser } from './accounts';
 import { requireNotBanned } from './bans';
 import { getAuth } from './better-auth';
-import { consume, rateLimitConfig, rateLimitHeaders, type RateLimitResult } from './ratelimit';
+import { consume, rateLimitConfig, rateLimitHeaders, searchRateLimitConfig, type RateLimitResult } from './ratelimit';
 import { verifyToken, type TokenScope } from './tokens';
 
 /**
@@ -54,14 +54,25 @@ function bearer(req: Request): string | null | undefined {
 }
 
 /**
+ * Which of an account's buckets a request draws from. `search` is the trader
+ * search (`GET /accounts?q=`, issue #70): typing a name sends a request per
+ * pause, so it has its own, smaller bucket and never empties the one that
+ * trades and transfers draw from (the review of #97).
+ */
+export type RateBucket = 'account' | 'search';
+
+/**
  * One bucket per account, shared by its browser session and all its tokens
  * (F-002-AC6), so adding keys never multiplies the limit. A credential with the
  * `admin` scope draws from the account's larger admin bucket instead: the two
- * sizes can't share one row.
+ * sizes can't share one row. The trader search draws from its own (`RateBucket`).
  */
-async function limit(accountId: string, scopes: readonly TokenScope[]): Promise<RateLimitResult> {
+async function limit(accountId: string, scopes: readonly TokenScope[], bucket: RateBucket): Promise<RateLimitResult> {
   const admin = scopes.includes('admin');
-  const rateLimit = await consume(`${admin ? 'account-admin' : 'account'}:${accountId}`, rateLimitConfig(admin));
+  const rateLimit =
+    bucket === 'search'
+      ? await consume(`account-search:${accountId}`, searchRateLimitConfig())
+      : await consume(`${admin ? 'account-admin' : 'account'}:${accountId}`, rateLimitConfig(admin));
   if (!rateLimit.allowed) {
     throw new ApiError(
       429,
@@ -89,14 +100,14 @@ function assertSameOrigin(req: Request): void {
  * present but wrong is a 401, never a silent downgrade to anonymous: an agent
  * with a revoked token should find out on its first read, not its first trade.
  */
-export async function authenticate(req: Request): Promise<Principal | null> {
+export async function authenticate(req: Request, bucket: RateBucket = 'account'): Promise<Principal | null> {
   const token = bearer(req);
-  if (token !== undefined) return authenticateToken(token);
-  if (req.headers.get('cookie')) return authenticateSession(req);
+  if (token !== undefined) return authenticateToken(token, bucket);
+  if (req.headers.get('cookie')) return authenticateSession(req, bucket);
   return null;
 }
 
-async function authenticateToken(token: string | null): Promise<Principal> {
+async function authenticateToken(token: string | null, bucket: RateBucket): Promise<Principal> {
   if (token === null) {
     throw new ApiError(401, 'unauthorized', 'Authorization must be "Bearer <token>"', undefined, {
       'WWW-Authenticate': 'Bearer',
@@ -111,7 +122,7 @@ async function authenticateToken(token: string | null): Promise<Principal> {
   const [account] = await getDb().select().from(accounts).where(eq(accounts.userId, verified.userId));
   if (!account) throw new ApiError(401, 'unauthorized', 'token has no account');
 
-  const rateLimit = await limit(account.id, verified.scopes);
+  const rateLimit = await limit(account.id, verified.scopes, bucket);
   return { account, method: 'token', scopes: verified.scopes, credentialId: verified.id, rateLimit };
 }
 
@@ -124,7 +135,7 @@ function usable(user: { emailVerified: boolean }): boolean {
   return user.emailVerified;
 }
 
-async function authenticateSession(req: Request): Promise<Principal | null> {
+async function authenticateSession(req: Request, bucket: RateBucket): Promise<Principal | null> {
   const session = await getAuth().api.getSession({ headers: req.headers });
   if (!session || !usable(session.user)) return null;
   assertSameOrigin(req);
@@ -132,7 +143,7 @@ async function authenticateSession(req: Request): Promise<Principal | null> {
   const scopes: readonly TokenScope[] = isAdminEmail(session.user.email)
     ? [...SESSION_SCOPES, 'admin']
     : SESSION_SCOPES;
-  const rateLimit = await limit(account.id, scopes);
+  const rateLimit = await limit(account.id, scopes, bucket);
   return { account, method: 'session', scopes, credentialId: session.session.id, rateLimit };
 }
 
@@ -146,9 +157,9 @@ async function authenticateSession(req: Request): Promise<Principal | null> {
 export async function requireAuth(
   req: Request,
   scope: TokenScope,
-  { allowBanned = false }: { allowBanned?: boolean } = {},
+  { allowBanned = false, bucket = 'account' }: { allowBanned?: boolean; bucket?: RateBucket } = {},
 ): Promise<Principal> {
-  const principal = await authenticate(req);
+  const principal = await authenticate(req, bucket);
   if (!principal) {
     throw new ApiError(401, 'unauthorized', 'authentication required', undefined, { 'WWW-Authenticate': 'Bearer' });
   }
