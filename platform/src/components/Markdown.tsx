@@ -67,7 +67,9 @@ const prose = [
   '[&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5',
   '[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-rule-strong [&_blockquote]:pl-3 [&_blockquote]:text-subtle',
   '[&_code]:rounded-[2px] [&_code]:bg-highlight [&_code]:px-[3px] [&_code]:font-mono [&_code]:text-[13px]',
-  '[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:bg-highlight [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0',
+  '[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0',
+  // Shaded at an edge with more beyond it (`globals.css`, issue #77); the shading paints the background.
+  '[&_pre]:scroll-shade-x [&_pre]:[--shade-bg:var(--color-highlight)] [&_.katex-display]:scroll-shade-x',
   '[&_hr]:my-3 [&_hr]:border-rule',
   '[&_table]:my-2 [&_table]:border-collapse [&_:is(th,td)]:border [&_:is(th,td)]:border-rule [&_:is(th,td)]:px-2 [&_:is(th,td)]:py-0.5 [&_th]:font-semibold',
   '[&_del]:text-muted',

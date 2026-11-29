@@ -83,7 +83,7 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
   },
   { field: 'due', aliases: ['deadline'], example: 'due<2027-06', means: 'the due date: a year, month or day, UTC' },
   { field: 'yes', aliases: ['p', 'chance'], example: 'yes>=70', means: 'the YES price, in %' },
-  { field: 'volume', aliases: ['vol'], example: 'volume>100', means: '\\$ traded' },
+  { field: 'volume', aliases: ['vol'], example: 'volume>100', means: '𝕚 traded' },
   { field: 'trades', aliases: ['fills'], example: 'trades>=5', means: 'number of fills' },
 ];
 
@@ -97,9 +97,12 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
  *   (`server/participants.ts`): people, which a trade and its reverse can't fake
  *   as they could a count of trades or volume;
  * - `ending`: the closest to being decided: unresolved first, the earliest due date first;
- * - `active`: the latest trade or comment first.
+ * - `active`: the latest trade or comment first;
+ * - `trending`: only open markets that accounts moved their positions in lately,
+ *   the most accounts first (`server/trending.ts`); not in the home page's menu,
+ *   which shows it as its own section (issue #76).
  */
-export const MARKET_SORTS = ['relevance', 'new', 'participants', 'ending', 'active'] as const;
+export const MARKET_SORTS = ['relevance', 'new', 'participants', 'ending', 'active', 'trending'] as const;
 export type MarketSort = (typeof MARKET_SORTS)[number];
 
 export const STATUS_VALUES = ['open', 'closed', 'resolved', 'voided'] as const;

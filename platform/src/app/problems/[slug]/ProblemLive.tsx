@@ -1,11 +1,23 @@
 'use client';
 
-import { Plus } from 'lucide-react';
+import { exactTime } from '@/components/ExactTime';
+import { SolvedMark } from './SolvedMark';
+import { isPending, type SubmissionJson } from '@/lib/submissions';
+import { MySubmissions } from '@/components/MySubmissions';
+import { Plus, UserRound } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { HoverCard } from 'radix-ui';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccountHandle } from '@/components/AccountHandle';
+import { ProblemCard } from '@/components/cards/Cards';
+import { CommentEntryList } from '@/components/LinkLists';
+import type { CommentEntryJson } from '@/components/market-types';
+import { PredictionPlot } from '@/components/cards/PredictionPlot';
+import { VerifierCard } from '@/components/cards/VerifierMark';
 import { Markdown } from '@/components/Markdown';
 import { PositionsTable } from '@/components/PositionsTable';
 import { PriceChart } from '@/components/PriceChart';
+import { RangeBrush } from '@/components/RangeBrush';
 import { ShareDialog } from '@/components/ShareDialog';
 import { shortId } from '@/lib/problem-numbers';
 import { track } from '@/lib/track';
@@ -17,20 +29,37 @@ import {
   type PositionJson,
   type ProblemJson,
 } from '@/components/market-types';
-import { OUTCOME } from '@/components/outcome';
-import { Badge, Button, SectionHeading } from '@/components/ui';
-import { day, pct } from '@/lib/format';
-import { createPath, submitPath } from '@/lib/paths';
+import {
+  Badge,
+  Button,
+  Clamp,
+  cn,
+  HoverPopover,
+  SectionHeading,
+  SegmentedControl,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  ScrollArea,
+  Tip,
+} from '@/components/ui';
+import { cardVerifier, type CardJson } from '@/lib/cards';
+import { forecast } from '@/lib/forecast';
+import { clock, day, money, pct } from '@/lib/format';
+import { marketColor } from '@/lib/market-colors';
+import { createPath, problemPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
 import { FollowButton } from './FollowButton';
-import { MarketAdmin } from './MarketAdmin';
 import { ProblemTags } from './ProblemTags';
-import { Links, type LinksJson } from './Links';
+import type { LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
-import { Statement } from './Statement';
+import { challengeExplorerPath } from '@/lib/source-view';
+import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
-import { MarketContract } from './MarketContract';
-import { TradeBox } from './TradeBox';
+import { CONTRACTS_EMAIL } from './MarketContract';
+import { MarketAdmin } from './MarketAdmin';
+import { TradingWidget } from './TradingWidget';
 
 export interface Initial {
   problem: ProblemJson;
@@ -40,12 +69,18 @@ export interface Initial {
   statements: Record<string, StatementJson>;
   /** The market the trade box opens on, by slug (`?market=`), if one was asked for. */
   selected: string | null;
+  /** The stages the trade box opens with (`?stake=`, unchecked until `lib/carry-stake.ts` reads it): issue #92. */
+  stake: string | null;
   /** The discussion's first page. */
   comments: CommentListJson;
   /** The comment a link opened the page on (`?comment=`), with its thread; issue #37. */
   linked: CommentThreadJson | null;
   /** How the problem links to others, and where else it is discussed. */
   links: LinksJson;
+  /** The problems it links to or is linked from, as challenge cards (issue #77). */
+  related: CardJson[];
+  /** The first proof that passed, when it is solved (#78). */
+  solution: SubmissionJson | null;
   viewer: {
     signedIn: boolean;
     handle: string | null;
@@ -54,13 +89,19 @@ export interface Initial {
     positions: PositionJson[];
     /** May change the problem's tags: its creator, or an admin. */
     canTag: boolean;
+    /** Their own submissions on it, newest first (#78). */
+    submissions: SubmissionJson[];
     /** Sees the admin's controls: pause, resume and void a market (issue #16). The API checks again. */
     isAdmin: boolean;
   };
 }
 
-/** Fills in the page's tape; the rest are on `/markets/[slug]/trades`. */
-const TAPE_SHOWN = 7;
+/** Fills shown in the Trades tab, and how many more each "Show older trades" adds. */
+const TAPE_SHOWN = 30;
+
+/** The anchor of the viewer's own submissions on the page (#78). */
+const MY_SUBMISSIONS = 'your-submissions';
+const DAY = 86_400_000;
 
 async function json<T>(url: string, credentials: RequestCredentials = 'omit'): Promise<T> {
   const res = await fetch(url, { credentials });
@@ -99,11 +140,29 @@ function leadMarket(markets: MarketJson[]): MarketJson | undefined {
   return markets.find((m) => m.status === 'open') ?? markets[markets.length - 1];
 }
 
+function yesOf(m: MarketJson): number {
+  return m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+}
+
+/** A market's YES price at `at` from its fills: the last fill's at or before it, else the price it opened at. */
+export function yesAt(fills: FillJson[], at: number): number | null {
+  if (fills.length === 0) return null;
+  const yes = (f: FillJson, after: boolean) => {
+    const p = after ? f.priceAfter : f.priceBefore;
+    return f.outcome === 'yes' ? p : 1 - p;
+  };
+  const before = fills.findLast((f) => Date.parse(f.createdAt) <= at);
+  return before ? yes(before, true) : yes(fills[0], false);
+}
+
 /**
- * A problem's page, kept live by polling the public API: every market on it
- * in one chart, the picked market's odds, tape and trade box, the viewer's
- * positions across the markets, and the problem's discussion. Adapted from
- * acceptodds' `MarketLive`.
+ * A problem's page (issue #77's mockup), kept live by polling the public
+ * API: its title with share, follow and trader counts and "Submit proof"; its
+ * tags, creator and verifier card; the description, marked untrusted, and the
+ * Lean statement; the markets' history, prediction and trades in tabs beside
+ * "Solved by …?", where hovering a market brings it forward everywhere and a
+ * click picks it for trading; the trade box; related problems; the
+ * discussion.
  */
 export function ProblemLive({ initial }: { initial: Initial }) {
   const problemId = initial.problem.id;
@@ -114,10 +173,14 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const [selectedId, setSelectedId] = useState<string | null>(
     () => initial.problem.markets.find((m) => m.slug === initial.selected)?.id ?? null,
   );
+  // The market under the pointer, anywhere on the page.
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  // The Prediction tab's zoom, which the trading widget's timeline follows (#77).
+  const [ahead, setAhead] = useState<[number, number] | null>(null);
   // Bumped after the viewer trades, so the discussion re-reads their stake.
   const [version, setVersion] = useState(0);
   const filled = useCallback(() => setVersion((v) => v + 1), []);
-  // Markets whose final tape is loaded: resolved and voided ones never trade again.
+  // Markets whose final tape is loaded: resolved ones never trade again.
   const final = useRef(new Set(initial.problem.markets.filter((m) => ended(m)).map((m) => m.id)));
 
   const refresh = useCallback(async () => {
@@ -154,15 +217,15 @@ export function ProblemLive({ initial }: { initial: Initial }) {
 
   // Picking a market puts it in the address, so the page can be shared or reloaded on it.
   const select = useCallback(
-    (id: string) => {
+    (id: string | null) => {
       setSelectedId(id);
-      track('market_picked');
-      const picked = markets.find((m) => m.id === id);
-      if (picked) {
-        const url = new URL(window.location.href);
-        url.searchParams.set('market', picked.slug);
-        window.history.replaceState(null, '', url);
-      }
+      const url = new URL(window.location.href);
+      const found = markets.find((m) => m.id === id);
+      if (found) {
+        track('market_picked');
+        url.searchParams.set('market', found.slug);
+      } else url.searchParams.delete('market');
+      window.history.replaceState(null, '', url);
     },
     [markets],
   );
@@ -173,186 +236,196 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   }, [refresh, filled]);
 
   if (!market) {
-    return <h1 className="mt-2 text-center text-[30px] leading-tight font-normal">{problem.title}</h1>;
+    return <h1 className="mt-2 text-[30px] leading-tight font-normal">{problem.title}</h1>;
   }
 
-  // The picked market's tape; with none picked, every market's, each fill naming its market.
-  const tape: TapeFill[] = picked
-    ? (fills[picked.id] ?? [])
-    : markets
-        .flatMap((m) => (fills[m.id] ?? []).map((f) => ({ ...f, market: m.label })))
-        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const statement = initial.statements[market.challenge.id] ?? null;
-  // The theorem in the challenge's Lean module: its exact line when the source could be read.
-  const leanUrl = statement?.url ?? market.challenge.sourceUrl;
   const several = markets.length > 1;
-  // One line per market when there are several, the soonest due first; else this market's YES.
-  const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
-  const points = dueDateHistory(series);
-  // A line ends at its market's verdict, marked YES or NO there.
-  const endings = markets.map((m) =>
-    m.status === 'resolved' && m.resolvedOutcome ? m.resolvedOutcome.toUpperCase() : null,
-  );
-  const charted = series.some((s) => s.fills.length > 0);
-  const recent = tape.toReversed().slice(0, TAPE_SHOWN);
+  const colorOf = (id: string) =>
+    marketColor(
+      Math.max(
+        0,
+        markets.findIndex((m) => m.id === id),
+      ),
+    );
+  const focusId = hoveredId ?? picked?.id ?? null;
   // In the markets' order, the soonest due first.
   const order = new Map(markets.map((m, i) => [m.id, i]));
   const held = viewer.positions
     .filter((p) => BigInt(p.sharesMicro) > 0n)
-    .toSorted((a, b) => (order.get(a.marketId) ?? 0) - (order.get(b.marketId) ?? 0));
-
-  // Proofs close the markets (issue #68): the form and every earlier attempt are on their own page.
-  // Under the Lean statement, inside its frame; under the trade box when the statement could not be read.
-  const submit = (
-    <Button asChild variant="outline" size="md" className="bg-card">
-      <Link href={submitPath(problem)}>
-        {markets.some((m) => m.status === 'open') ? 'Submit a proof' : 'Proof submissions'}
-      </Link>
-    </Button>
-  );
+    .sort((a, b) => (order.get(a.marketId) ?? 0) - (order.get(b.marketId) ?? 0));
+  const anyOpen = markets.some((m) => m.status === 'open');
+  // A proof of theirs still waiting for a verdict: the header's button goes to it (#78).
+  const pending = viewer.submissions.some((s) => isPending(s.status));
 
   return (
     <>
-      <div className="mt-2 text-center font-mono text-[13px] text-muted">
-        {/* Its short id (issue #38): what people write, and `P123` in a text links here. */}
-        <span title={`Its short id: ${shortId(problem.number)} in a comment links here`}>
-          {shortId(problem.number)}
-        </span>{' '}
-        · {market.verifier.name} · {several ? `${markets.length} markets` : statusLine(market)}
-        {/* Whoever opened this market or made its challenge is banned (issue #80). */}
-        {(market.creatorBanned || market.challenge.creatorBanned) && (
-          <Badge tone="down" className="ml-2">
-            creator banned
-          </Badge>
-        )}
-      </div>
-      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {problem.question}
-      </h1>
-      {problem.description && (
-        <Markdown className="mx-auto mt-3 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
-          {problem.description}
-        </Markdown>
-      )}
-      <ProblemTags
-        problemId={problemId}
-        tags={problem.tags}
-        canEdit={viewer.canTag}
-        onSaved={(tags) => setProblem((p) => ({ ...p, tags }))}
-      />
-      {/* Its links in one row under the description, then what the viewer can do with it in another. */}
-      {leanUrl && isPlainHttps(leanUrl) && (
-        <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">
-          <a
-            href={leanUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => track('lean_opened')}
-            className="text-accent hover:underline"
-          >
-            [Lean formulation]
-          </a>
+      {/* Header: the title, what people do with it, and the one main action. */}
+      <div className="mt-1 flex flex-wrap items-start gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-1 basis-[420px]">
+          <div className="font-mono text-[13px] text-muted">
+            <Tip content={`Write ${shortId(problem.number)} in a comment to link here`}>
+              <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
+                {shortId(problem.number)}
+              </span>
+            </Tip>
+            {several && ` · ${markets.length} markets`}
+            {/* Whoever opened one of its markets or made its challenge is banned (issue #80). */}
+            {markets.some((m) => m.creatorBanned || m.challenge.creatorBanned) && (
+              <Badge tone="down" className="ml-2">
+                creator banned
+              </Badge>
+            )}
+          </div>
+          <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{problem.title}</h1>
         </div>
-      )}
-      <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[13px]">
-        <FollowButton problemId={problemId} initial={initial.viewer.following} signedIn={viewer.signedIn} />
-        <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" />
-        {/* Another market on its statement, with a new due date (issue #72). */}
-        <Button asChild variant="quiet">
-          <Link href={`${createPath}?problem=${problem.number}`} title="Open another market on it, with a new due date">
-            <Plus aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-3.5 -translate-y-px" />
-            add market
-          </Link>
-        </Button>
+        <div className="flex items-center gap-2 pt-6 max-sm:pt-0">
+          <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" boxed />
+          <FollowButton
+            problemId={problemId}
+            initial={initial.viewer.following}
+            signedIn={viewer.signedIn}
+            count={problem.followerCount}
+          />
+          <Tip
+            content={`${problem.traderCount} ${problem.traderCount === 1 ? 'trader has' : 'traders have'} traded on it`}
+          >
+            <span tabIndex={0} className="inline-flex items-center gap-1 px-1 font-mono text-[13px] text-subtle">
+              <UserRound aria-hidden="true" strokeWidth={1.5} className="size-4" />
+              {problem.traderCount}
+            </span>
+          </Tip>
+        </div>
+        <div className="pt-6 max-sm:pt-0">
+          {/* Solved, the proof takes the main action's place (#78): nothing is left to prove. */}
+          {initial.solution ? (
+            <SolvedMark
+              proof={initial.solution}
+              verifier={markets.find((m) => m.verifier.id === initial.solution!.verifierId)?.verifier ?? null}
+              submissions={submitPath(problem)}
+            />
+          ) : (
+            <Button asChild variant="outline" size="md" className="font-serif text-[15px] whitespace-nowrap">
+              {/* With a proof of theirs waiting for a verdict, it goes to that first (#78). */}
+              {pending ? (
+                <a
+                  href={`#${MY_SUBMISSIONS}`}
+                  onClick={(e) => {
+                    const to = document.getElementById(MY_SUBMISSIONS);
+                    if (!to) return;
+                    e.preventDefault();
+                    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    to.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+                    history.replaceState(null, '', `#${MY_SUBMISSIONS}`);
+                  }}
+                >
+                  Submission pending ↓
+                </a>
+              ) : (
+                <Link href={submitPath(problem)}>{anyOpen ? 'Submit proof' : 'Proof submissions'}</Link>
+              )}
+            </Button>
+          )}
+        </div>
       </div>
+
+      <div className="mt-2 grid gap-x-10 lg:grid-cols-[minmax(0,1fr)_260px]">
+        <div className="min-w-0">
+          <ProblemTags
+            problemId={problemId}
+            tags={problem.tags}
+            canEdit={viewer.canTag}
+            onSaved={(tags) => setProblem((p) => ({ ...p, tags }))}
+          />
+          {problem.description && (
+            <section className="mt-5" aria-labelledby="description">
+              <div className="mb-1.5 flex items-center gap-2">
+                <h2 id="description" className="font-sans text-sm text-muted">
+                  Description
+                </h2>
+                <Untrusted />
+              </div>
+              <Clamp>
+                <Markdown className="max-w-[75ch] text-[15px] leading-[1.6]">{problem.description}</Markdown>
+              </Clamp>
+            </section>
+          )}
+          {statement ? (
+            <Statement
+              statement={statement}
+              explorer={challengeExplorerPath(problem, markets, market.challenge.id, statement.filePath)}
+            />
+          ) : (
+            market.challenge.locator.git && (
+              <SourceNotStored params={market.challenge.locator.params} sourceUrl={market.challenge.sourceUrl} />
+            )
+          )}
+        </div>
+        <aside className="flex flex-col gap-4 max-lg:mt-6 max-lg:flex-row max-lg:flex-wrap lg:pt-1">
+          <Meta problem={problem} />
+          <div className="border border-rule bg-card px-3.5 py-3 max-lg:min-w-60 max-lg:flex-1">
+            <VerifierCard verifier={cardVerifier(market.verifier)} />
+          </div>
+        </aside>
+      </div>
+
       {markets.map((m) => (
         <AdminNotice key={m.id} market={m} several={several} />
       ))}
-      {statement && <Statement statement={statement} action={submit} />}
 
-      {/* The picked market's odds; with none picked the chart's line ends give every market's. */}
-      {picked ? <Odds market={picked} /> : <div className="mt-7" />}
+      <DataSection
+        markets={markets}
+        fills={fills}
+        colorOf={colorOf}
+        focusId={focusId}
+        pickedId={picked?.id ?? null}
+        onHover={setHoveredId}
+        onPick={(id) => select(id === picked?.id && several ? null : id)}
+        createHref={`${createPath}?problem=${problem.number}`}
+        ahead={ahead}
+        onAhead={setAhead}
+      />
 
-      {charted && (
-        <div className="py-4">
-          <PriceChart
-            points={points}
-            labels={several ? markets.map((m) => m.label) : ['YES']}
-            binary={false}
-            endings={endings}
-            strong={several && picked ? markets.indexOf(picked) : null}
-            caption={
-              several ? (
-                <>
-                  <b>Figure 1.</b> YES price of each market; picking one in the trade box brings its line forward.
-                </>
-              ) : (
-                <>
-                  <b>Figure 1.</b> YES price since opening.
-                </>
-              )
-            }
-          />
-        </div>
-      )}
-
-      {held.length > 0 && (
-        <div className="mt-10">
-          <SectionHeading className="mb-3">Your positions</SectionHeading>
-          <PositionsTable
-            positions={held}
-            onFilled={onFilled}
-            caption={
-              <>
-                <b>Table 1.</b> Your positions in this problem’s markets.
-              </>
-            }
-          />
-        </div>
-      )}
-
-      <div
-        className={
-          tape.length === 0 ? 'mx-auto mt-10 max-w-[480px]' : 'mt-10 grid grid-cols-2 gap-10 max-md:grid-cols-1'
-        }
-      >
-        {tape.length > 0 && (
-          <div>
-            <SectionHeading className="mb-3">
-              Recent trades{several && ` · ${picked ? picked.label : 'all markets'}`}
-            </SectionHeading>
-            <div className="overflow-x-auto">
-              <TapeTable fills={recent} n={held.length > 0 ? 2 : 1} />
-            </div>
-            {picked && tape.length > TAPE_SHOWN && (
-              <div className="mt-2 text-right font-serif text-sm">
-                <Button asChild variant="quiet">
-                  <Link href={`/markets/${picked.slug}/trades`}>all {tape.length.toLocaleString('en')} trades →</Link>
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-        <div className="self-center max-md:order-first">
-          <TradeBox
-            markets={markets}
-            market={picked}
-            onSelect={select}
-            cashMicro={viewer.balanceMicro === null ? null : BigInt(viewer.balanceMicro)}
-            signedIn={viewer.signedIn}
-            onFilled={onFilled}
-          />
-          {picked && (
-            <div className="mt-1.5 text-right text-xs text-faint">
-              <MarketContract market={picked} />
-            </div>
-          )}
-          {!statement && <div className="mt-4 flex justify-center">{submit}</div>}
-          {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
-        </div>
+      <div className="mt-8">
+        <TradingWidget
+          markets={markets}
+          colorOf={colorOf}
+          pickedId={picked?.id ?? null}
+          focusId={focusId}
+          onPick={(id) => select(id)}
+          onHover={setHoveredId}
+          signedIn={viewer.signedIn}
+          positions={viewer.positions}
+          onFilled={onFilled}
+          range={ahead}
+          carried={initial.stake}
+        />
+        {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
       </div>
 
-      <Links links={initial.links} />
+      {held.length > 0 && (
+        <section aria-label="Your positions" className="mt-8">
+          <SectionHeading className="mb-3">Your positions</SectionHeading>
+          <PositionsTable positions={held} onFilled={onFilled} />
+        </section>
+      )}
+
+      {/* The viewer's own proofs, to follow one while it waits for a verdict (#78); only once they have one. */}
+      {viewer.submissions.length > 0 && (
+        <section id={MY_SUBMISSIONS} aria-label="Your submissions" className="mt-8 scroll-mt-20">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
+            <SectionHeading className="mb-0">Your submissions</SectionHeading>
+            {!initial.solution && anyOpen && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={submitPath(problem)}>Submit another proof</Link>
+              </Button>
+            )}
+          </div>
+          <MySubmissions items={viewer.submissions} />
+        </section>
+      )}
+
+      <Related cards={initial.related} mentionedIn={initial.links.mentionedIn} />
 
       <Comments
         problemId={problemId}
@@ -365,32 +438,530 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   );
 }
 
-/** A market's label and status, then its odds, large. */
-function Odds({ market }: { market: MarketJson }) {
-  const yes = market.outcomes.find((o) => o.label === 'yes') ?? market.outcomes[0];
+/** "untrusted", red: hovering it explains, and links the common pitfalls. */
+function Untrusted() {
+  return (
+    <HoverPopover
+      triggerClassName="leading-none"
+      trigger={<Badge className="border-down/50 text-down normal-case">untrusted</Badge>}
+      className="max-w-80 text-[13px] leading-normal"
+    >
+      This is unverified user content: only the Lean statement decides. Always read the full source before trading.{' '}
+      <Link href="/pitfalls" className="text-accent underline">
+        Common pitfalls and scam tactics
+      </Link>
+      .
+    </HoverPopover>
+  );
+}
+
+/** When it was opened and by whom, and a way to report a misleading problem. */
+function Meta({ problem }: { problem: ProblemJson }) {
+  const subject = `Misleading challenge: ${shortId(problem.number)} ${problem.title}`;
+  const body = [
+    `Page: ${problem.url}`,
+    ...problem.markets.map(
+      (m) =>
+        `Market ${m.id}: ${m.challenge.slug}${m.challenge.locator.git ? ` @ ${m.challenge.locator.git.commit}` : ''}`,
+    ),
+    '',
+    'What is misleading:',
+  ].join('\n');
+  const report = `mailto:${CONTRACTS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return (
+    <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 font-sans text-[13px] max-lg:min-w-60 max-lg:flex-1">
+      <dt className="text-muted">created</dt>
+      <dd className="font-mono">{day(problem.createdAt)}</dd>
+      {problem.creator && (
+        <>
+          <dt className="text-muted">by</dt>
+          <dd className="flex justify-between gap-3">
+            <Link href={problem.creator.url} className="hover:underline">
+              <AccountHandle handle={problem.creator.handle} official={problem.creator.official} />
+            </Link>
+          </dd>
+        </>
+      )}
+      <dd className="col-span-2 text-right">
+        <a href={report} className="text-muted underline hover:text-ink" title="Report a misleading problem by email">
+          Report
+        </a>
+      </dd>
+    </dl>
+  );
+}
+
+type Tab = 'history' | 'prediction' | 'trades';
+
+/**
+ * The markets' data in three tabs beside "Solved by …?" (issue #77): the
+ * price history (by trade or by time, with a zoom), the prediction plot, and
+ * every trade. Hovering a market here or there brings it forward in both.
+ */
+function DataSection({
+  markets,
+  fills,
+  colorOf,
+  focusId,
+  pickedId,
+  onHover,
+  onPick,
+  createHref,
+  ahead,
+  onAhead,
+}: {
+  markets: MarketJson[];
+  fills: Record<string, FillJson[]>;
+  colorOf: (id: string) => string;
+  focusId: string | null;
+  pickedId: string | null;
+  onHover: (id: string | null) => void;
+  onPick: (id: string) => void;
+  createHref: string;
+  /** The zoom of the Prediction tab, from now on, shared with the trading widget (#77); `null` is all of it. */
+  ahead: [number, number] | null;
+  onAhead: (v: [number, number]) => void;
+}) {
+  const [tab, setTab] = useState<Tab>('history');
+  const [linear, setLinear] = useState(false);
+  const [shown, setShown] = useState(TAPE_SHOWN);
+  const [now] = useState(() => Date.now());
+  const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
+  const points = useMemo(() => dueDateHistory(series), [fills, markets]); // eslint-disable-line react-hooks/exhaustive-deps
+  const times = points.map((p) => Date.parse(p.at));
+  const start = times[0] ?? now;
+  const end = Math.max(now, times[times.length - 1] ?? now);
+  const [zoom, setZoom] = useState<[number, number] | null>(null);
+  const range: [number, number] = zoom ?? [start, end];
+  const zoomed = zoomPoints(points, range);
+  const several = markets.length > 1;
+  const endings = markets.map((m) =>
+    m.status === 'resolved' && m.resolvedOutcome ? m.resolvedOutcome.toUpperCase() : null,
+  );
+  const charted = series.some((s) => s.fills.length > 0);
+  const focusIndex = focusId ? markets.findIndex((m) => m.id === focusId) : -1;
+  // The brush's faint line: the focused market's, else the first.
+  const lineIndex = Math.max(0, focusIndex);
+  const brushLine = points
+    .map((p) => ({ at: Date.parse(p.at), v: p.prices[lineIndex] }))
+    .filter((p): p is { at: number; v: number } => p.v !== null);
+
+  const open = markets.filter((m) => m.status === 'open');
+  const f = forecast(
+    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m) })),
+    now,
+  );
+
+  // Every market's fills, newest first, each naming its market; the picked market's only, once one is picked.
+  const picked = markets.find((m) => m.id === pickedId) ?? null;
+  const tape: TapeFill[] = (picked ? [picked] : markets)
+    .flatMap((m) => (fills[m.id] ?? []).map((x) => ({ ...x, market: m.label })))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+  const byLabel = new Map(markets.map((m) => [m.label, m.id]));
+
+  return (
+    <section aria-label="Markets" className="mt-10 grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_260px]">
+      <Tabs
+        value={tab}
+        onValueChange={(t) => {
+          setTab(t as Tab);
+          track('problem_tab', { tab: t as Tab });
+        }}
+        className="min-w-0"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule">
+          <TabsList aria-label="Market data">
+            {(['history', 'prediction', 'trades'] as const).map((t) => (
+              <TabsTrigger key={t} value={t} className="capitalize">
+                {t}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {tab === 'history' && charted && (
+            <div className="mb-1.5 flex items-center gap-2 font-sans text-xs text-muted">
+              scale
+              <SegmentedControl
+                value={linear ? 'time' : 'trades'}
+                onValueChange={(v) => setLinear(v === 'time')}
+                options={[
+                  { value: 'trades', label: 'trades' },
+                  { value: 'time', label: 'time' },
+                ]}
+                aria-label="Space the history by trade or by time"
+              />
+            </div>
+          )}
+        </div>
+        <TabsContent value="history" className="pt-4">
+          {charted ? (
+            <>
+              <PriceChart
+                points={zoomed}
+                labels={several ? markets.map((m) => m.label) : ['YES']}
+                binary={false}
+                endings={endings}
+                strong={several && focusIndex >= 0 ? focusIndex : null}
+                colors={markets.map((m) => colorOf(m.id))}
+                linear={linear}
+                onFocusLine={(i) => onHover(i === null ? null : (markets[i]?.id ?? null))}
+                legend={false}
+              />
+              {points.length > 2 && (
+                <div className="mt-3">
+                  <RangeBrush start={start} end={end} value={range} onChange={setZoom} line={brushLine} />
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="py-10 text-center text-muted">No trades yet.</p>
+          )}
+        </TabsContent>
+        <TabsContent value="prediction" className="pt-4">
+          {f ? (
+            <>
+              <PredictionPlot
+                f={f}
+                markets={open.map((m) => ({
+                  id: m.id,
+                  at: Date.parse(m.dueAt),
+                  yes: yesOf(m),
+                  color: colorOf(m.id),
+                }))}
+                height={230}
+                axes
+                highlight={focusId}
+                onHighlight={onHover}
+                range={ahead ?? undefined}
+              />
+              {f.expected === null && (
+                <p className="mt-2 font-sans text-[13px] text-subtle">
+                  The markets give no chance of a proof by their due dates.
+                </p>
+              )}
+              {/* The same zoom as the trading widget's timeline (#77). */}
+              {open.length > 1 && (
+                <div className="mt-3">
+                  <RangeBrush
+                    start={f.from}
+                    end={f.curve[f.curve.length - 1].at}
+                    value={ahead ?? [f.from, f.curve[f.curve.length - 1].at]}
+                    onChange={onAhead}
+                    line={f.curve.map((p) => ({ at: p.at, v: p.price }))}
+                    startLabel="now"
+                  />
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="py-10 text-center text-muted">No open market to predict from.</p>
+          )}
+        </TabsContent>
+        <TabsContent value="trades" className="pt-4">
+          {/* Picking a due date in "Solved by" shows its trades only (#78). */}
+          {picked && several && (
+            <p className="mb-2 flex items-center gap-2 font-sans text-[13px] text-muted">
+              <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(picked.id) }} />
+              Trades {picked.label}
+              <Button type="button" variant="link" onClick={() => onPick(picked.id)}>
+                show all
+              </Button>
+            </p>
+          )}
+          {/* A box of its own height that loads older trades as it is scrolled to the end (#78). */}
+          <ScrollArea axis="y" scrollClassName="max-h-[22rem] overflow-x-auto">
+            <TapeTable
+              fills={tape.slice(0, shown)}
+              n={2}
+              absolute
+              short
+              colorOf={(label) => {
+                const id = byLabel.get(label);
+                return id ? colorOf(id) : undefined;
+              }}
+              highlight={(label) => !!label && !!focusId && byLabel.get(label) === focusId}
+              onHover={(label) => onHover(label ? (byLabel.get(label) ?? null) : null)}
+              caption={null}
+            />
+            {tape.length > shown && <LoadMore onVisible={() => setShown((n) => n + 30)} />}
+          </ScrollArea>
+          {tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
+        </TabsContent>
+      </Tabs>
+      <div>
+        <SolvedBy
+          markets={markets}
+          fills={fills}
+          now={now}
+          colorOf={colorOf}
+          focusId={focusId}
+          pickedId={pickedId}
+          onHover={onHover}
+          onPick={onPick}
+        />
+        <div className="mt-5 flex justify-end">
+          <Button asChild variant="subtle" size="md">
+            <Link href={createHref} title="Open a new market on this problem, with a new due date">
+              <Plus aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-3.5 -translate-y-px" />
+              Open
+            </Link>
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Calls `onVisible` when it scrolls into view: put it after a list that loads more at its end. */
+function LoadMore({ onVisible }: { onVisible: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const call = useRef(onVisible);
+  useEffect(() => {
+    call.current = onVisible;
+  });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => e.isIntersecting && call.current());
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="py-2 text-center font-sans text-xs text-muted">
+      Loading older trades…
+    </div>
+  );
+}
+
+/**
+ * The chart's points from `a` to `b`: those inside, between the prices in force at `a` and at `b`, so the lines run
+ * across the whole window even where it holds a few trades or none (a window of hours, #77).
+ */
+function zoomPoints<T extends { at: string }>(points: T[], [a, b]: [number, number]): T[] {
+  const before = points.findLast((p) => Date.parse(p.at) < a);
+  const inside = points.filter((p) => {
+    const t = Date.parse(p.at);
+    return t >= a && t <= b;
+  });
+  const out = before ? [{ ...before, at: new Date(a).toISOString() }, ...inside] : inside;
+  const last = out[out.length - 1];
+  const after = points.some((p) => Date.parse(p.at) > b);
+  if (last && after && Date.parse(last.at) < b) out.push({ ...last, at: new Date(b).toISOString() });
+  return out;
+}
+
+/**
+ * "Solved by …?": every market, a row each, in the chart's colours: its due
+ * date, volume and YES price with its change over a day. Hovering a row
+ * brings the market forward in the chart and the plot; a click picks it for
+ * the trade box (again: unpicks it).
+ */
+function SolvedBy({
+  markets,
+  fills,
+  now,
+  colorOf,
+  focusId,
+  pickedId,
+  onHover,
+  onPick,
+}: {
+  markets: MarketJson[];
+  fills: Record<string, FillJson[]>;
+  now: number;
+  colorOf: (id: string) => string;
+  focusId: string | null;
+  pickedId: string | null;
+  onHover: (id: string | null) => void;
+  onPick: (id: string) => void;
+}) {
+  return (
+    <div>
+      <h2 className="border-b border-rule pb-2 text-[20px] font-normal">Solved by …?</h2>
+      <ul className="mt-2">
+        {markets.map((m) => {
+          const yes = yesOf(m);
+          const before = m.status === 'open' ? yesAt(fills[m.id] ?? [], now - DAY) : null;
+          const change = before === null ? null : yes - before;
+          const arrow = change !== null && Math.abs(change) >= 0.005;
+          return (
+            <li key={m.id}>
+              {/* The market's details in a card at once on hover (#77), beside the list. */}
+              <HoverCard.Root openDelay={0} closeDelay={80}>
+                <HoverCard.Trigger asChild>
+                  <button
+                    type="button"
+                    onPointerEnter={() => onHover(m.id)}
+                    onPointerLeave={() => onHover(null)}
+                    onFocus={() => onHover(m.id)}
+                    onBlur={() => onHover(null)}
+                    onClick={() => onPick(m.id)}
+                    aria-pressed={pickedId === m.id}
+                    className={cn(
+                      'grid w-full cursor-pointer grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-3 px-2 py-2 text-left font-mono text-[13px]',
+                      focusId === m.id && 'bg-highlight',
+                      pickedId === m.id && 'outline outline-1 outline-rule-strong',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="size-2.5 self-center rounded-full"
+                      style={{ background: colorOf(m.id) }}
+                    />
+                    <span className="sr-only">{marketDetails(m, pickedId === m.id)}</span>
+                    {/* Due today: the time, not the date (#78). */}
+                    <span className="text-ink">
+                      {day(m.dueAt) === day(new Date(now)) ? `${clock(m.dueAt)} UTC` : shortDay(m.dueAt)}
+                    </span>
+                    <span className="text-muted">{money(m.volumeMicro, 0)}</span>
+                    <span className="min-w-14 text-right whitespace-nowrap">
+                      {m.status === 'resolved' && m.resolvedOutcome ? (
+                        <span className={m.resolvedOutcome === 'yes' ? 'text-up' : 'text-down'}>
+                          {m.resolvedOutcome.toUpperCase()} ✓
+                        </span>
+                      ) : m.status === 'closed' ? (
+                        <Tip content="Past its due date: waiting for a verdict">
+                          <span className="text-xs text-muted">verifying</span>
+                        </Tip>
+                      ) : (
+                        <>
+                          {arrow && (
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'mr-1 inline-block align-[0.05em] text-[13px] leading-none',
+                                change! > 0 ? 'text-up' : 'text-down',
+                              )}
+                            >
+                              {change! > 0 ? '▲' : '▼'}
+                            </span>
+                          )}
+                          {pct(yes)}
+                        </>
+                      )}
+                    </span>
+                  </button>
+                </HoverCard.Trigger>
+                <HoverCard.Portal>
+                  <HoverCard.Content
+                    side="left"
+                    align="start"
+                    sideOffset={10}
+                    collisionPadding={16}
+                    className="z-50 w-72 border border-frame bg-card p-3 font-sans text-[13px] shadow-sm"
+                  >
+                    <MarketDetails m={m} picked={pickedId === m.id} color={colorOf(m.id)} />
+                  </HoverCard.Content>
+                </HoverCard.Portal>
+              </HoverCard.Root>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** "27.11.27", UTC. */
+function shortDay(iso: string): string {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getUTCDate())}.${two(d.getUTCMonth() + 1)}.${two(d.getUTCFullYear() % 100)}`;
+}
+
+/**
+ * Related problems (issue #77): those its description links to and those
+ * that link to it, a title each in a row that scrolls sideways; hovering a
+ * title shows its challenge card.
+ */
+function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: CommentEntryJson[] }) {
+  if (cards.length === 0 && mentionedIn.length === 0) return null;
   return (
     <>
-      <div className="mt-7 text-center font-mono text-[13px] text-muted">
-        {market.label} · {statusLine(market)}
-      </div>
-      <div className="mt-1 mb-7 flex flex-wrap justify-center gap-x-9 gap-y-2 text-[22px]">
-        {market.outcomes.map((o) => (
-          <span key={o.id} className={o.id === yes.id ? OUTCOME[o.label].text : 'text-muted'}>
-            <b>{pct(o.price)}</b> {o.label.toUpperCase()}
-            {market.resolvedOutcome === o.label && ' ✓'}
-          </span>
-        ))}
-      </div>
+      {cards.length > 0 && (
+        // The same section as Discussion (#158): its heading above, in the kit's small caps.
+        <section aria-labelledby="related" className="mt-12">
+          <SectionHeading as="h2" id="related" className="mb-2">
+            Related
+          </SectionHeading>
+          <ScrollArea scrollClassName="pb-1">
+            <ul className="flex w-max gap-3">
+              {cards.map((c) => (
+                <li key={c.problem.id} className="shrink-0">
+                  {/* A link that opens the problem; resting on it (or focusing it) shows its large card (#78). */}
+                  <HoverCard.Root openDelay={80} closeDelay={60}>
+                    <HoverCard.Trigger asChild>
+                      <Link
+                        href={problemPath(c.problem)}
+                        className="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
+                      >
+                        {c.problem.title}
+                      </Link>
+                    </HoverCard.Trigger>
+                    <HoverCard.Portal>
+                      <HoverCard.Content
+                        side="top"
+                        align="start"
+                        sideOffset={8}
+                        collisionPadding={16}
+                        className="z-50 w-[min(640px,calc(100vw-32px))] shadow-md"
+                      >
+                        <ProblemCard card={c} size="large" />
+                      </HoverCard.Content>
+                    </HoverCard.Portal>
+                  </HoverCard.Root>
+                </li>
+              ))}
+            </ul>
+          </ScrollArea>
+        </section>
+      )}
+      {mentionedIn.length > 0 && (
+        <section aria-labelledby="mentioned" className="mt-6 max-w-[520px]">
+          <h2 id="mentioned" className="font-sans text-xs text-muted">
+            Mentioned in discussions of
+          </h2>
+          <CommentEntryList comments={mentionedIn} />
+        </section>
+      )}
     </>
   );
 }
 
-function statusLine(m: MarketJson): string {
-  if (m.status === 'resolved') return `resolved ${m.resolvedAt ? day(m.resolvedAt) : ''}`;
-  if (m.status === 'voided') return `voided ${m.voided ? day(m.voided.at) : ''}`;
-  if (m.pause) return `paused since ${day(m.pause.since)}`;
-  if (m.status === 'open') return `open since ${day(m.createdAt)}`;
-  return `closed ${day(m.dueAt)}, verifying`;
+/** The "Solved by" card for a market: its question, dates, liquidity and trading. */
+function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; color: string }) {
+  return (
+    <>
+      <p className="flex items-baseline gap-2 font-serif text-[15px] leading-snug text-ink">
+        <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />
+        {m.question}
+      </p>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <dt className="text-muted">created</dt>
+        <dd className="font-mono">{exactTime(m.createdAt)}</dd>
+        <dt className="text-muted">due</dt>
+        <dd className="font-mono">{exactTime(m.dueAt)}</dd>
+        <dt className="text-muted">liquidity b</dt>
+        <dd className="font-mono">{money(BigInt(Math.round(m.b)), 0)}</dd>
+        <dt className="text-muted">collateral</dt>
+        <dd className="font-mono">{money(m.collateralMicro, 0)}</dd>
+        <dt className="text-muted">trades</dt>
+        <dd className="font-mono">{m.orderCount}</dd>
+        <dt className="text-muted">volume</dt>
+        <dd className="font-mono">{money(m.volumeMicro, 0)}</dd>
+      </dl>
+      <p className="mt-2 text-xs text-muted">{picked ? 'Click to unpick it.' : 'Click to trade it in the widget.'}</p>
+    </>
+  );
+}
+
+/** The same, read out to a screen reader. */
+function marketDetails(m: MarketJson, picked: boolean): string {
+  return [
+    m.question,
+    `Created ${exactTime(m.createdAt)}, due ${exactTime(m.dueAt)}.`,
+    `Liquidity b = ${money(BigInt(Math.round(m.b)), 0)}, collateral ${money(m.collateralMicro, 0)}; ${m.orderCount} ${m.orderCount === 1 ? 'trade' : 'trades'}, volume ${money(m.volumeMicro, 0)}.`,
+    picked ? 'Click to unpick it.' : 'Click to trade it in the widget below.',
+  ].join('\n');
 }
 
 /** It trades no more and its tape is final. */
@@ -400,16 +971,13 @@ function ended(m: MarketJson): boolean {
 
 /**
  * A banner for a market an admin paused or voided (issue #16), with the
- * admin's reason, under the problem's head where everybody sees it.
+ * admin's reason, where everybody sees it.
  */
 function AdminNotice({ market, several }: { market: MarketJson; several: boolean }) {
   if (!market.pause && !market.voided) return null;
   const which = several ? `The market ${market.label}` : 'This market';
   return (
-    <div
-      role="status"
-      className="mx-auto mt-4 max-w-[640px] border border-rule-strong bg-card px-4 py-3 text-center font-sans text-sm"
-    >
+    <div role="status" className="mt-6 border border-rule-strong bg-card px-4 py-3 font-sans text-sm">
       {market.pause ? (
         <>
           <b>{which} is paused by an admin</b> since {day(market.pause.since)}: {market.pause.reason}
@@ -430,13 +998,4 @@ function AdminNotice({ market, several }: { market: MarketJson; several: boolean
       )}
     </div>
   );
-}
-
-/**
- * Whether a URL is a plain https URL, safe to put in a link. The Lean
- * formulation's URL is ours (`lib/locators.ts`, `lib/statement.ts`), not the
- * challenge author's, but is checked all the same.
- */
-function isPlainHttps(url: string): boolean {
-  return /^https:\/\/[^\s<>]+$/.test(url);
 }

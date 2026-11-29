@@ -5,8 +5,10 @@ import { isolated } from '@/server/compute/isolated';
 import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
+import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
 import { alarmLongPauses } from '@/server/market-admin';
+import { setSourcesReader } from '@/server/sources';
 import { finishSnapshots } from '@/server/submissions';
 import { OperatorAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
@@ -20,8 +22,15 @@ const DAILY = '17 3 * * *';
 function connectDatabase(): void {
   const { DB } = env as { DB?: { connectionString: string } };
   if (DB) process.env.DATABASE_URL = DB.connectionString;
-  const { VERIFY } = env as { VERIFY?: { wake(): Promise<void> } };
+  const { VERIFY } = env as {
+    VERIFY?: {
+      wake(): Promise<void>;
+      readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null>;
+    };
+  };
   setWaker(VERIFY ? () => VERIFY.wake() : null);
+  // Only the verification Worker may read the bucket: the browsable copies come through it (#148).
+  setSourcesReader(VERIFY ? (sha256, start, end) => VERIFY.readSources(sha256, start, end) : null);
 }
 
 async function startWhatWasCopied(db: ReturnType<typeof createDb>): Promise<void> {
@@ -71,6 +80,7 @@ const worker = {
       await isolated('due markets', () => settleDue(null, db, new Date(), operators()));
       await isolated('long pauses', () => alarmLongPauses(db, operators(), new Date()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
+      await isolated('held markets', () => warnOfHeld(db, operators()));
     } finally {
       await pool.end();
     }

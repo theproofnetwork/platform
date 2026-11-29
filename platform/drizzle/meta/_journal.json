@@ -138,8 +138,36 @@
     {
       "idx": 19,
       "version": "7",
-      "when": 1795930057306,
-      "tag": "0019_market_pause_void",
+      "when": 1795954442670,
+      "tag": "0019_ui_overhaul",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795964071850,
+      "tag": "0020_sources_archive",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795966536230,
+      "tag": "0021_warm_nodes",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795966913340,
+      "tag": "0022_terms_acceptance",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795967337302,
+      "tag": "0023_market_pause_void",
       "breakpoints": true
     }
   ]
