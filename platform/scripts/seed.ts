@@ -305,28 +305,37 @@ async function seedDevAccounts() {
   return { dev, admin, password, devToken, adminToken };
 }
 
+/** What the Lean verifier (`verifiers/lean-v2`) checks, as its page says it (#78). */
+const LEAN_DESCRIPTION =
+  'Checks a Lean 4 proof of the challenge’s theorem, with any Mathlib and dependencies that build with its Lean version. ' +
+  'The statement must be unchanged, the proof may use only the standard axioms (propext, Quot.sound, ' +
+  'Classical.choice), and three kernels (Lean’s own, nanoda and eink0rn) must each accept it.';
+
 async function seedVerifier(admin: Account): Promise<Verifier> {
   const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
-  return createVerifier(
-    {
-      name: 'Lean 4 + Mathlib (leanvfy)',
-      slug: 'lean',
-      description:
-        'Lean 4 with a prebuilt Mathlib, checked by leanvfy: no `sorry`, standard axioms only, statement unchanged.',
-      locator: {
-        git: { repoUrl, commit: sha1('verifier:lean'), sha256: sha256('verifier:lean') },
-        folder: 'verifiers/lean',
-        image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256('image:lean')}`,
-      },
-      manifest: standIn,
-      createdBy: admin.id,
-      // Ours, checked and maintained by the platform (issue #77).
-      official: true,
-      // What it checks with at its commit, as the admin declares it (issue #79).
-      versions: { lean: 'v4.34.0-rc2' },
+  const lean = (commit: string, versions: Record<string, string>) => ({
+    name: 'Lean 4 + Mathlib',
+    description: LEAN_DESCRIPTION,
+    locator: {
+      git: { repoUrl, commit: sha1(commit), sha256: sha256(commit) },
+      folder: 'verifiers/lean-v2',
+      image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256(`image:${commit}`)}`,
     },
-    db,
-  );
+    manifest: standIn,
+    createdBy: admin.id,
+    // Ours, checked and maintained by the platform (issue #77).
+    official: true,
+    // What it checks with at its commit, as the admin declares it (issue #79).
+    versions,
+  });
+  // An earlier version of it, from the same folder at an older commit, now closed to new markets: the verifier's
+  // page lists it under "Other versions" (#78).
+  const earlier = await createVerifier({ ...lean('verifier:lean:v4.21', { lean: 'v4.21.0' }), slug: 'lean-v4-21' }, db);
+  await db
+    .update(verifiers)
+    .set({ createdAt: new Date(Date.now() - 120 * DAY), blockedReason: 'Replaced by a newer version.' })
+    .where(eq(verifiers.id, earlier.id));
+  return createVerifier({ ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), slug: 'lean' }, db);
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
