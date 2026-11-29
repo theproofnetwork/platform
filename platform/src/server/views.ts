@@ -1412,6 +1412,30 @@ export async function findSubmission(id: string, database: Db = getDb()): Promis
   return row ? presentSubmission(row.submission, row.handle, row.verifier) : null;
 }
 
+/**
+ * The problem each submission is for (#78: a person's submissions on their portfolio): by its challenge and
+ * verifier, the pair a problem's markets are on. Keyed `challengeId:verifierId`.
+ */
+export async function problemsOfSubmissions(
+  pairs: { challengeId: string; verifierId: string }[],
+  database: Db = getDb(),
+): Promise<Map<string, { number: number; slug: string; title: string }>> {
+  const challengeIds = [...new Set(pairs.map((p) => p.challengeId))];
+  if (challengeIds.length === 0) return new Map();
+  const rows = await database
+    .selectDistinct({
+      challengeId: markets.challengeId,
+      verifierId: markets.verifierId,
+      number: problems.number,
+      slug: problems.slug,
+      title: problems.title,
+    })
+    .from(markets)
+    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .where(inArray(markets.challengeId, challengeIds));
+  return new Map(rows.map((r) => [`${r.challengeId}:${r.verifierId}`, { number: r.number, slug: r.slug, title: r.title }]));
+}
+
 export async function listSubmissions(
   q: {
     challengeId?: string;

@@ -131,6 +131,8 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   // Solved (#78): the first proof that passed on one of its markets' challenge and verifier. Newest first, so the last.
   const passed = await listSubmissions({ problemId: problem.id, status: 'passed', limit: 100 });
   const proof = passed.items.at(-1) ?? null;
+  // The viewer's own submissions on it (#78), for the list under their positions.
+  const mine = account ? await listSubmissions({ problemId: problem.id, accountId: account.id, limit: 50 }) : null;
 
   const initial: Initial = {
     problem: toWire(problem) as ProblemJson,
@@ -154,6 +156,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
       following,
       positions: toWire(positions) as PositionJson[],
       canTag: viewer !== null && (viewer.isAdmin || found.createdBy === viewer.account.id),
+      submissions: mine ? (toWire(mine.items) as SubmissionJson[]) : [],
     },
   };
 
