@@ -42,6 +42,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 ## Isolation
 - A sandbox per step: no network, read-only image and inputs, limits for CPU, memory, processes, disk and time, as `nobody`. `/out` is a file system of its own. Only plain files are taken from it, never through a link.
+- gVisor caches what a step reads of the image and of its inputs (`--file-access-mounts=exclusive`, issue #19): nothing changes them while a step runs, and the cache is the sandbox's own. `/out` isn't cached (a mount hint, `share: shared`), because the node looks at its size while the step runs.
 - Images are hostile until unpacked in a sandbox. Our copy of one is its registry's manifests and blobs, which each node checks against the image's digest.
 - A fetch reaches the public addresses of one host on port 443, enforced outside the sandbox.
 - A node checks its own sandbox before it leases anything (`selftest.rs`).

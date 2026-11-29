@@ -130,6 +130,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 - **Typecheck on `main` after #96 (issue #131, 2026-11-29):** the `submit-notice` test's market lacked the new `creatorBanned` fields; each PR passed alone. **Migration order:** once dev has `0018_account_ban_events` (journal `when` 1795904024286), drizzle skips, without an error, any migration with an older `when`, which on 2026-11-29 was all of those in #78 and #97: regenerate them with `db:generate` before they merge.
 
+- **Cached inputs in gVisor (issue #19, 2026-11-29):** runsc now gets `--file-access-mounts=exclusive`, so gVisor caches what a step reads of its inputs instead of asking the host again; `/out` keeps gVisor's default through a mount hint (`share: shared`), because the node looks at its size while the step runs. gVisor's per-mount hint for caching (`share: container`) can't be used: it adds an overlay backed by a file in the input's own directory. Measured locally with the executor's OCI spec, 2 CPUs and 6 GB: a warm `compile` of a one-module Mathlib submission 39.8 s → 35.6 s, Lake's check with nothing to do 26.6 s → 21.4 s; cold runs gain less, being limited by memory. The gVisor numbers of #141 used `runsc do`, where the archives were already cached through the root mount.
+
 ## In progress
 
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.
