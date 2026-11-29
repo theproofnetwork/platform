@@ -128,6 +128,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 - **Typecheck on `main` after #96 (issue #131, 2026-11-29):** the `submit-notice` test's market lacked the new `creatorBanned` fields; each PR passed alone. **Migration order:** once dev has `0018_account_ban_events` (journal `when` 1795904024286), drizzle skips, without an error, any migration with an older `when`, which on 2026-11-29 was all of those in #78 and #97: regenerate them with `db:generate` before they merge.
 
+- **Operator controls reach `main`; `lean-v2-8` tagged, not published (2026-11-29):** #128 (retry or give up on a stalled submission, #109) had been merged into #101's branch after #101 itself landed, so it was never on `main`; brought over unchanged. With #119, `abandoned` must join `NO_RESUBMIT_WINDOW` and the retry check must use `countsAt` (M1ngXU's review of #128). The tag `lean-v2-8` (`8bd7ff6`) is pushed, but GitHub refused to start its run (Actions billing), as every run since about 05:54 UTC: no images yet, nothing registered. Re-run that workflow run once billing is fixed.
+
 ## In progress
 
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.
