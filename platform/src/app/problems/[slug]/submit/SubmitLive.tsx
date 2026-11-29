@@ -47,6 +47,8 @@ import {
 } from '@/lib/submissions';
 import { shortId } from '@/lib/problem-numbers';
 import type { Statement as StatementJson } from '@/lib/statement';
+import { useDraft } from '@/components/useDraft';
+import { saveDraft, submitDraft, submitKey } from '@/lib/drafts';
 import { track } from '@/lib/track';
 
 export interface SubmitInitial {
@@ -67,6 +69,8 @@ export interface SubmitInitial {
  */
 export function SubmitLive({ initial }: { initial: SubmitInitial }) {
   const { problem } = initial;
+  // The repository and commit typed before signing in, for the form (#140's review).
+  const kept = useDraft(initial.viewer.signedIn ? submitKey(problem.id) : null, submitDraft);
   const [all] = useState(() => targets(problem.markets));
   const [index, setIndex] = useState(() =>
     Math.max(
@@ -147,31 +151,23 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
 
       {statement && <Statement statement={statement} />}
 
-      {initial.viewer.signedIn ? (
-        <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
-          <SubmitForm key={index} target={target} fields={initial.fields[target.verifierId] ?? {}} />
-          <div>
-            <Payout target={target} positions={initial.viewer.positions} signedIn />
-            <div className="mt-1.5 text-right text-xs text-faint">
-              <MarketContract market={contracted} />
-            </div>
-          </div>
-        </div>
-      ) : (
-        // Signed out: no fields, only the way to sign in.
-        <div className="mt-8 flex flex-col items-center gap-4 text-center">
-          <p className="max-w-[440px] font-sans text-sm leading-relaxed text-subtle">
-            Sign in to submit a proof. You give a public GitHub repository at a commit; if it passes the verifier, the
-            markets it counts for resolve YES.
-          </p>
-          <Button asChild variant="outline" size="md">
-            <SignInLink>Sign in</SignInLink>
-          </Button>
-          <div className="text-xs text-faint">
+      {/* Signed out too: the repository and commit typed are kept through sign-in (#140's review). */}
+      <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
+        <SubmitForm
+          key={`${index}:${kept ? 'kept' : 'new'}`}
+          kept={kept}
+          problemId={problem.id}
+          target={target}
+          fields={initial.fields[target.verifierId] ?? {}}
+          signedOut={!initial.viewer.signedIn}
+        />
+        <div>
+          <Payout target={target} positions={initial.viewer.positions} signedIn={initial.viewer.signedIn} />
+          <div className="mt-1.5 text-right text-xs text-faint">
             <MarketContract market={contracted} />
           </div>
         </div>
-      )}
+      </div>
 
       <div className="mt-12">
         <SectionHeading className="mb-1">Submissions</SectionHeading>
@@ -215,12 +211,30 @@ function Solved({ submission }: { submission: SubmissionJson }) {
   );
 }
 
-/** The form: a repository at a commit, then the verifier's own fields. */
-function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
+/**
+ * The form: a repository at a commit, then the verifier's own fields. Signed
+ * out, "Sign in to submit" keeps the repository and commit in this browser
+ * (`lib/drafts.ts`), and they are back in the form after sign-in, to submit
+ * or not: nothing is submitted by itself.
+ */
+export function SubmitForm({
+  problemId,
+  target,
+  fields,
+  signedOut,
+  kept = null,
+}: {
+  problemId: string;
+  target: Target;
+  fields: Fields;
+  signedOut: boolean;
+  /** The repository and commit typed before signing in (`useDraft`). */
+  kept?: { repo: string; commit: string } | null;
+}) {
   const router = useRouter();
   const market = target.open[0] ?? null;
-  const [repo, setRepo] = useState('');
-  const [commit, setCommit] = useState('');
+  const [repo, setRepo] = useState(kept?.repo ?? '');
+  const [commit, setCommit] = useState(kept?.commit ?? '');
   const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -294,9 +308,15 @@ function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
           disabled={disabled}
         />
       ))}
-      <Button type="submit" disabled={disabled} className="mt-4">
-        {busy ? 'Submitting…' : 'Submit proof'}
-      </Button>
+      {signedOut ? (
+        <Button asChild className="mt-4">
+          <SignInLink onClick={() => saveDraft(submitKey(problemId), { repo, commit })}>Sign in to submit</SignInLink>
+        </Button>
+      ) : (
+        <Button type="submit" disabled={disabled} className="mt-4">
+          {busy ? 'Submitting…' : 'Submit proof'}
+        </Button>
+      )}
       {!market && (
         <Note ok={false}>
           Every market on this statement is past its due date or resolved: it takes no new submissions.
@@ -304,6 +324,8 @@ function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
       )}
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>
+        {signedOut &&
+          'Submitting needs an account: the repository and commit you typed are kept in this browser and are back here after you sign in. '}
         Free up to your verification quota. Submitting the same commit again returns the earlier submission. A
         submission is public at once.
       </Fine>
