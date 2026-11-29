@@ -12,6 +12,7 @@ const proof: SubmissionJson = {
   submitter: 'ada',
   locator: { git: { repoUrl: 'https://github.com/ada/proofs', commit: 'a'.repeat(40) }, params: {} },
   snapshot: null,
+  sources: null,
   sourceUrl: null,
   status: 'passed',
   reason: 'ok',
