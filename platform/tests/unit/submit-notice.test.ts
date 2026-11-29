@@ -64,6 +64,7 @@ const render = (status: VerifierStatus, signedIn: boolean) => {
     problem: { id: 'p', number: 100, title: 'Collatz', url: '/problems/100', markets: [market] },
     statements: {},
     fields: { v: {} },
+    challengeFields: { v: {} },
     verifiers: { v: status },
     submissions: { items: [], nextCursor: null },
     viewer: { signedIn, positions: [] },

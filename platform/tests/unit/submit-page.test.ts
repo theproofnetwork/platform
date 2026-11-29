@@ -80,6 +80,7 @@ const initial = (statements: SubmitInitial['statements']): SubmitInitial => ({
     markets: [market],
   },
   fields: {},
+  challengeFields: {},
   statements,
   submissions: { items: [], nextCursor: null },
   viewer: { signedIn: true, positions: [] },
@@ -168,33 +169,76 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toMatch(/<a href="https:\/\/github.com\/alice\/proof\/commit\/f{40}"[^>]*>original source ↗<\/a>/);
   });
 
-  it('I158: the module field says which theorem the module must prove, and that it can’t be the challenge’s', () => {
+  // The challenge's values as some verifier names them, which the form reads by their fields' formats.
+  const formTarget = (params: Record<string, string>) => {
     const market = initial({}).problem.markets[0];
-    const target = {
+    return {
       challengeId: 'c',
-      open: [
-        {
-          ...market,
-          challenge: {
-            ...market.challenge,
-            locator: {
-              ...market.challenge.locator,
-              params: { module: 'Challenges.Collatz', theorem: 'Challenges.Collatz.collatz' },
-            },
-          },
-        },
-      ],
+      open: [{ ...market, challenge: { ...market.challenge, locator: { ...market.challenge.locator, params } } }],
       markets: [],
-    };
-    const html = renderToStaticMarkup(
+    } as never;
+  };
+  const leanChallenge = {
+    module: { type: 'string', label: 'Module', format: 'lean_module' },
+    theorem: { type: 'string', label: 'Theorem', format: 'lean_name' },
+  } as never;
+  const form = (props: { params: Record<string, string>; challengeFields: unknown; fields: unknown }) =>
+    renderToStaticMarkup(
       createElement(SubmitForm, {
         problemId: 'p',
-        target: target as never,
-        fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } } as never,
+        target: formTarget(props.params),
+        fields: props.fields as never,
+        challengeFields: props.challengeFields as never,
         signedOut: false,
       }),
     );
-    expect(html).toContain('The module in your repository that proves Challenges.Collatz.collatz');
-    expect(html).toContain('It can&#x27;t be Challenges.Collatz or a module under it.');
+
+  it('I158: the module field says which theorem the module must prove, and that it can’t be the challenge’s', () => {
+    const html = form({
+      params: { module: 'Challenges.Collatz', theorem: 'Challenges.Collatz.collatz' },
+      challengeFields: leanChallenge,
+      fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } },
+    });
+    expect(html).toContain('The module in your repository that proves <bdi>Challenges.Collatz.collatz</bdi>');
+    expect(html).toContain('It can&#x27;t be <bdi>Challenges.Collatz</bdi> or a module under it.');
+  });
+
+  it('R158-module: the explanation is chosen by the fields’ formats, not their names, and follows the verifier’s own', () => {
+    // Another verifier's names: its challenge module and theorem are found by format.
+    const html = form({
+      params: { file: 'Ch.Main', decl: 'Ch.Main.goal', other: 'Not.This' },
+      challengeFields: {
+        other: { type: 'string', label: 'Other', format: 'text' },
+        file: { type: 'string', label: 'File', format: 'lean_module' },
+        decl: { type: 'string', label: 'Declaration', format: 'lean_name' },
+      },
+      fields: { entry: { type: 'string', label: 'Entry', format: 'lean_module', description: 'Its root module.' } },
+    });
+    expect(html).toContain(
+      'Its root module. The module in your repository that proves <bdi>Ch.Main.goal</bdi>, under that exact name',
+    );
+    expect(html).toContain('It can&#x27;t be <bdi>Ch.Main</bdi> or a module under it.');
+    expect(html).not.toContain('Not.This');
+
+    // Same key names, but not Lean formats: the verifier's description stays alone.
+    const text = form({
+      params: { module: 'Challenges.Collatz', theorem: 'collatz' },
+      challengeFields: {
+        module: { type: 'string', label: 'Module', format: 'text' },
+        theorem: { type: 'string', label: 'Theorem', format: 'text' },
+      },
+      fields: { module: { type: 'string', label: 'Module', format: 'text', description: 'Their own words.' } },
+    });
+    expect(text).toContain('Their own words.');
+    expect(text).not.toContain('The module in your repository');
+  });
+
+  it('R158-bidi: a theorem value with bidirectional controls can’t reorder the explanation around it', () => {
+    const html = form({
+      params: { module: 'Challenges.Collatz', theorem: 'collatz\u202Eevil' },
+      challengeFields: leanChallenge,
+      fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } },
+    });
+    expect(html).toContain('proves <bdi>collatz\u202Eevil</bdi>, under that exact name');
   });
 });
