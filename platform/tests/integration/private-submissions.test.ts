@@ -280,7 +280,7 @@ describe('submitting doesn’t tell that another account submitted a commit (iss
     const a = await post(people.trader.token, '8');
     const b = await post(people.trader.token, '9');
     // What may differ: the submission itself and its commit.
-    const own = ['id', 'url', 'locator', 'sourceUrl', 'createdAt'];
+    const own = ['id', 'url', 'locator', 'sourceUrl', 'createdAt', 'countsAt'];
     const shape = (body: Record<string, unknown>) => Object.entries(body).filter(([key]) => !own.includes(key));
     expect([a.status, a.body.status]).toEqual([201, 'snapshotting']);
     expect([b.status, b.body.status]).toEqual([201, 'snapshotting']);
