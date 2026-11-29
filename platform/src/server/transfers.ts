@@ -6,6 +6,7 @@ import { money } from '@/lib/format';
 import { sendableOf, TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { cleanTransferNote, TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { ApiError } from './api/errors';
+import { requireNotBanned } from './bans';
 import * as events from './events';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { presentTransfer, type TransferView } from './views';
@@ -26,6 +27,7 @@ import { presentTransfer, type TransferView } from './views';
  *   grants the account was given, so free sign-up grants can't be pooled into
  *   one account. Money received in a transfer is the sender's earnings, so it
  *   counts as earned for the recipient too.
+ * - A banned account (issue #80) can't send, but can still receive.
  * - A transfer is at least `TRANSFER_MIN_MICRO` (0.01), against flooding a
  *   recipient with dust; how often is bounded by the account's rate limit.
  */
@@ -121,6 +123,9 @@ async function runTransfer(
   const sender = locked.find((a) => a.id === input.fromAccountId);
   if (!sender) throw new ApiError(404, 'not_found', 'no such account');
   if (sender.isHouse) throw new ApiError(400, 'invalid_recipient', 'a house account does not send transfers');
+  // A banned account can't send, checked again under its lock, which a ban takes too (issue #80); it can
+  // still receive: a ban stops what the account does, not what others do for it.
+  requireNotBanned(sender);
   // Read under the sender's lock: two sends at once can't both spend the same earnings.
   const sendable = await sendableMicro(sender, tx);
   if (input.amountMicro > sendable) {

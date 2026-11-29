@@ -8,8 +8,10 @@ import { ago, day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { viewerFromHeaders } from '@/server/auth';
 import { sendableMicro } from '@/server/transfers';
+import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
 import { findProfile, profilePositions } from '@/server/views';
+import { BanControl } from './BanControl';
 import { ProfilePositions } from './Positions';
 import { SendMoney } from '@/components/SendMoney';
 
@@ -48,6 +50,8 @@ export default async function ProfilePage({ params, searchParams }: Props) {
   ]);
   // What the viewer may send: only earned money (issue #70, decided on #97).
   const sendable = viewer && viewer.account.id !== profile.id ? await sendableMicro(viewer.account) : null;
+  // Admins only, and never on their own profile: they can't ban themselves (issue #80).
+  const ban = viewer?.isAdmin && viewer.account.id !== profile.id ? await findBan(profile.handle) : null;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
 
   return (
@@ -56,6 +60,11 @@ export default async function ProfilePage({ params, searchParams }: Props) {
         <h1 className="mb-1 inline-flex items-baseline gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
           {profile.isBot && <Badge className="self-center">agent</Badge>}
           {profile.displayName}
+          {profile.banned && (
+            <Badge tone="down" className="self-center">
+              banned
+            </Badge>
+          )}
         </h1>
         <div className="font-mono text-[13px] text-muted">
           @{profile.handle} · joined {day(profile.createdAt)} · {count(profile.commentCount, 'comment')} ·{' '}
@@ -67,6 +76,7 @@ export default async function ProfilePage({ params, searchParams }: Props) {
       {!cursor && sendable !== null && (
         <SendMoney to={profile.handle} sendableMicro={sendable.toString()} className="mx-auto mt-6 max-w-sm" />
       )}
+      {ban && <BanControl ban={{ ...ban, bannedAt: ban.bannedAt?.toISOString() ?? null }} maxReason={BAN_REASON_MAX} />}
 
       {/* On the first page of comments only: the later pages are for reading back. */}
       {!cursor && <ProfilePositions open={held.open} resolved={held.resolved} />}

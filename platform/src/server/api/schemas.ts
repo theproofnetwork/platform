@@ -12,6 +12,7 @@ import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
 import { RECIPIENT_QUERY_MAX } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
+import { BAN_REASON_MAX } from '../bans';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -123,6 +124,7 @@ export const Challenge = z
     id: Id,
     slug: z.string(),
     title: z.string(),
+    creatorBanned: z.boolean().meta({ description: 'Whoever made it is banned by an admin (issue #80).' }),
     description: z.string().nullable().optional().meta({
       description: 'Markdown with TeX math. Never decides anything. Left out of summaries (`view=summary`).',
     }),
@@ -243,6 +245,10 @@ export const Market = z
     }),
     question: z.string().meta({ description: 'The market as a question on its own.' }),
     status: MarketStatus,
+    creatorBanned: z.boolean().meta({
+      description:
+        'Whoever opened it is banned by an admin (issue #80). It trades and resolves as any market; see also `challenge.creatorBanned`.',
+    }),
     challenge: Challenge,
     verifier: Verifier,
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
@@ -613,6 +619,7 @@ export const CommentAuthor = z
     displayName: z.string(),
     url: PageUrl,
     isBot: z.boolean(),
+    banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
     isYou: z.boolean().meta({ description: 'True when the caller wrote it.' }),
     stake: z
       .array(
@@ -736,13 +743,20 @@ export const CommentRequest = z
   .meta({ id: 'CommentRequest' });
 
 const EntryProblem = z.object({ id: Id, number: ProblemNumber, slug: z.string(), title: z.string(), url: PageUrl });
-const EntryAuthor = z.object({ handle: z.string(), displayName: z.string(), isBot: z.boolean(), url: PageUrl });
+const EntryAuthor = z.object({
+  handle: z.string(),
+  displayName: z.string(),
+  isBot: z.boolean(),
+  banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
+  url: PageUrl,
+});
 export const Profile = z
   .object({
     id: Id,
     handle: z.string(),
     displayName: z.string(),
     isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
+    banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
     commentCount: z.number().int(),
     submissionCount: z.number().int(),
     createdAt: Timestamp,
@@ -906,8 +920,47 @@ export const Me = z
       .boolean()
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
+    banned: z.boolean().meta({
+      description: 'Banned by an admin: every write is refused with `account_banned` (issue #80). Reading works.',
+    }),
   })
   .meta({ id: 'Me' });
+
+export const BanRequest = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(BAN_REASON_MAX)
+      .regex(/^[^\u0000]*$/)
+      .meta({ description: 'Why, for the record. Admins see it; it is never shown in public.' }),
+  })
+  .meta({ id: 'BanRequest' });
+
+export const AccountBan = z
+  .object({
+    handle: z.string(),
+    banned: z.boolean(),
+    bannedAt: TimestampOrNull,
+    bannedBy: z.string().nullable().meta({ description: 'The admin who banned it, by handle.' }),
+    reason: z.string().nullable(),
+    history: z
+      .array(
+        z.object({
+          action: z.enum(['banned', 'unbanned']).meta({ description: '`banned` also when a ban was given again.' }),
+          by: z.string().nullable().meta({ description: 'The admin, by handle.' }),
+          reason: z.string().nullable().meta({ description: 'The reason given; `null` when lifted.' }),
+          previousReason: z.string().nullable().meta({ description: 'The reason of the ban in force before.' }),
+          at: Timestamp,
+        }),
+      )
+      .meta({ description: 'Every ban and lift, the latest first (at most 50).' }),
+  })
+  .meta({
+    id: 'AccountBan',
+    description: 'An account’s ban, for admins. All but `handle` and `banned` are `null` when it is not banned.',
+  });
 
 export const UpdateMeRequest = z
   .object({

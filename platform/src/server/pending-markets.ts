@@ -188,6 +188,14 @@ async function settleOne(row: PendingMarket, database: Db, now: Date): Promise<D
   if (verifier.blockedReason) {
     return fail(row, 'verifier_unusable', `the verifier was blocked: ${verifier.blockedReason}`, database, now);
   }
+  // Asked for before its creator was banned (issue #80): a banned account opens no markets.
+  const [creator] = await database
+    .select({ bannedAt: accounts.bannedAt })
+    .from(accounts)
+    .where(eq(accounts.id, row.createdBy));
+  if (creator?.bannedAt) {
+    return fail(row, 'account_banned', 'the account that asked for it was banned', database, now);
+  }
   const check = await checkState(challenge, verifier, database, now, true);
   if (check.state === 'running') return null;
   if (check.state === 'failed') return fail(row, check.error.code, check.error.message, database, now);

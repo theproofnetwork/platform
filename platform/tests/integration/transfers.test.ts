@@ -5,6 +5,7 @@ import { createAccount } from '@/server/accounts';
 import { credit, reconcileBalances } from '@/server/ledger';
 import { mintToken } from '@/server/tokens';
 import { sendTransfer } from '@/server/transfers';
+import { banAccount } from '@/server/bans';
 import { resolve, trade } from '@/server/engine';
 import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { api, personWithToken } from './api-client';
@@ -306,6 +307,38 @@ describe('only earned money can be sent (decided on #97)', () => {
     const more = await send(bob.token, { to: 'carol', amountMicro: TRANSFER_MIN_MICRO.toString() });
     expect([more.status, more.body.error.code]).toEqual([409, 'exceeds_sendable']);
     expect(await sendableOf(carol.token)).toBe($(5));
+  });
+});
+
+describe('transfers and bans (issues #70 and #80)', () => {
+  it('I70: a banned account can’t send, through the API or past it, and keeps its money', async () => {
+    const { alice, bob, aliceStart, bobStart } = await pair();
+    await banAccount({ handle: 'alice', reason: 'Spam in the comments.', by: bob.account }, db);
+
+    const r = await send(alice.token, { to: 'bob', amountMicro: $(5).toString() });
+    expect([r.status, r.body.error.code]).toEqual([403, 'account_banned']);
+    // As a send that passed the API's check before the ban committed would: refused under the lock.
+    await expect(
+      sendTransfer({ fromAccountId: alice.account.id, to: 'bob', amountMicro: $(5) }, db),
+    ).rejects.toMatchObject({ code: 'account_banned' });
+    expect(await balanceOf(alice.account.id)).toBe(aliceStart);
+    expect(await balanceOf(bob.account.id)).toBe(bobStart);
+    expect(await db.select().from(transfers)).toEqual([]);
+  });
+
+  it('I70: a banned account can still receive, and lists what it received, but can’t send it on', async () => {
+    const { alice, bob, bobStart } = await pair();
+    await personWithToken('carol');
+    await banAccount({ handle: 'bob', reason: 'Spam in the comments.', by: alice.account }, db);
+
+    expect((await send(alice.token, { to: 'bob', amountMicro: $(5).toString() })).status).toBe(201);
+    expect(await balanceOf(bob.account.id)).toBe(bobStart + $(5));
+    const listed = await api('GET', '/me/transfers', { token: bob.token });
+    expect(listed.body.items).toEqual([
+      expect.objectContaining({ direction: 'received', amountMicro: $(5).toString() }),
+    ]);
+    const onward = await send(bob.token, { to: 'carol', amountMicro: $(5).toString() });
+    expect([onward.status, onward.body.error.code]).toEqual([403, 'account_banned']);
   });
 });
 

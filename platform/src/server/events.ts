@@ -22,6 +22,8 @@ export type EventKind =
   | 'order.placed'
   | 'transfer.sent'
   | 'account.created'
+  | 'account.banned'
+  | 'account.unbanned'
   | 'challenge.created'
   | 'problem.created'
   | 'verifier.created'

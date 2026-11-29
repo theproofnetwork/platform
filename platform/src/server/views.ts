@@ -7,6 +7,7 @@ import {
   getTableColumns,
   gt,
   inArray,
+  isNotNull,
   lt,
   lte,
   not,
@@ -133,12 +134,18 @@ function linkOf(git: { repoUrl: string; commit: string } | null, fields: Fields,
   return git && moduleName ? sourceUrl(git, moduleName) : null;
 }
 
-export function presentChallenge(c: ChallengeFields, v: Verifier, texts: ChallengeTexts = 'all') {
+export function presentChallenge(
+  c: ChallengeFields,
+  v: Verifier,
+  texts: ChallengeTexts = 'all',
+  creatorBanned = false,
+) {
   const git = c.repoUrl && c.commit ? { repoUrl: c.repoUrl, commit: c.commit } : null;
   return {
     id: c.id,
     slug: c.slug,
     title: c.title,
+    creatorBanned,
     ...(texts !== 'none' && { description: c.description }),
     verifierId: c.verifierId,
     locator: { git, params: c.params },
@@ -216,6 +223,7 @@ function presentMarket(
   rows: Outcome[],
   solution: { submissionId: string; handle: string } | null,
   texts: ChallengeTexts,
+  banned: ReadonlySet<string> = new Set(),
 ) {
   const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
   const ps = prices(
@@ -232,7 +240,8 @@ function presentMarket(
     label: marketLabel(m.kind, m),
     question: marketQuestion(m.kind, p.title, m),
     status: marketPhase(m),
-    challenge: presentChallenge(c, v, texts),
+    creatorBanned: banned.has(m.createdBy),
+    challenge: presentChallenge(c, v, texts, c.createdBy !== null && banned.has(c.createdBy)),
     verifier: presentVerifier(v),
     dueAt: m.dueAt,
     b: m.b,
@@ -270,6 +279,20 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
         .where(inArray(submissions.id, solutionIds))
     : [];
   const solverBy = new Map(solvers.map((s) => [s.id, s.handle]));
+  // Whose markets and challenges these are, among them the banned accounts (issue #80).
+  const creatorIds = [
+    ...new Set(rows.flatMap((r) => [r.market.createdBy, r.challenge.createdBy]).filter((x): x is string => !!x)),
+  ];
+  const banned = new Set(
+    creatorIds.length
+      ? (
+          await database
+            .select({ id: accounts.id })
+            .from(accounts)
+            .where(and(inArray(accounts.id, creatorIds), isNotNull(accounts.bannedAt)))
+        ).map((a) => a.id)
+      : [],
+  );
   return rows.map((r) => {
     const sid = r.market.resolvedSubmissionId;
     return presentMarket(
@@ -280,6 +303,7 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
       outcomeRows.filter((o) => o.marketId === r.market.id),
       sid ? { submissionId: sid, handle: solverBy.get(sid) ?? '' } : null,
       texts,
+      banned,
     );
   });
 }
@@ -956,6 +980,7 @@ export async function findProfile(handle: string, database: Executor = getDb()) 
     handle: a.handle,
     displayName: a.displayName,
     isBot: a.isBot,
+    banned: a.bannedAt !== null,
     commentCount: counts.comments,
     submissionCount: counts.submissions,
     // The day it joined, not the moment (the review of #24).
