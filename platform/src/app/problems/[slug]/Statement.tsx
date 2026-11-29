@@ -1,14 +1,17 @@
 import type { ReactNode } from 'react';
-import { ScrollArea } from '@/components/ui';
+import { ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
+import { Fine, ScrollArea } from '@/components/ui';
+import { day } from '@/lib/format';
 import { linesLabel, type Statement as StatementJson } from '@/lib/statement';
 
 /**
  * Highlighted by Shiki on the server (`server/highlight.ts`, issue #77); plain without it.
  *
  * The exact statement the market is checked against: the theorem's
- * declaration from the challenge's Lean module at its pinned commit, cut to a
- * few lines, with a link to the rest on GitHub. Display only; the verifier
- * checks the real file. `action` sits inside the frame, at its bottom right
+ * declaration from the challenge's Lean module at its pinned commit, as
+ * qedmarket's own copy has it (#148), cut to a few lines, with a link to the
+ * original on GitHub, which may have changed or been deleted since. Display
+ * only; the verifier checks the real file, from the same copy. `action` sits inside the frame, at its bottom right
  * (the problem page's "Submit a proof", issue #68).
  */
 export function Statement({ statement, action }: { statement: StatementJson; action?: ReactNode }) {
@@ -55,16 +58,61 @@ export function Statement({ statement, action }: { statement: StatementJson; act
           </div>
         )}
       </div>
-      <figcaption className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 font-sans text-xs text-muted">
-        <span>
-          {statement.found ? 'The statement checked' : 'The challenge’s module'}:{' '}
-          <span className="font-mono">{statement.module}</span> at{' '}
-          <span className="font-mono">{statement.commit.slice(0, 7)}</span>
-        </span>
-        <a href={statement.url} target="_blank" rel="noopener noreferrer" className="text-ink hover:underline">
-          → view full source{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}
-        </a>
+      <figcaption className="mt-1.5 font-sans text-xs text-muted">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <span>
+            {statement.found ? 'The statement checked' : 'The challenge’s module'}:{' '}
+            <span className="font-mono">{statement.module}</span> at{' '}
+            <span className="font-mono">{statement.commit.slice(0, 7)}</span>, from qedmarket’s copy of{' '}
+            {day(statement.copiedAt)}
+          </span>
+          {statement.url && (
+            <OriginalLink href={statement.url} className="text-ink no-underline hover:underline">
+              → full source, original on GitHub{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}
+            </OriginalLink>
+          )}
+        </div>
+        {statement.url && <Fine className="mt-0.5">{ORIGINAL_MEANS}</Fine>}
       </figcaption>
     </figure>
+  );
+}
+
+/**
+ * In place of the statement when no file of the challenge was kept (#148): its names, and that its source isn't
+ * stored here. Nothing is fetched from GitHub to fill the gap; the original is linked, said so.
+ */
+export function SourceNotStored({
+  params,
+  sourceUrl,
+}: {
+  /** The challenge's field values: the module and the theorem it names. */
+  params: Record<string, unknown>;
+  /** The module on GitHub at the commit, if there is one. */
+  sourceUrl: string | null;
+}) {
+  const names = Object.entries(params);
+  return (
+    <div className="mt-6 max-w-[760px] border border-frame bg-card px-3.5 py-3 font-sans text-[13px]">
+      {names.length > 0 && (
+        <dl className="mb-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5">
+          {names.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="text-muted">{k}</dt>
+              <dd className="min-w-0 font-mono break-all">{typeof v === 'string' ? v : JSON.stringify(v)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <p className="text-muted">
+        The source of this challenge isn’t stored on qedmarket, so it can’t be shown here.
+        {sourceUrl && (
+          <>
+            {' '}
+            The <OriginalLink href={sourceUrl}>original on GitHub</OriginalLink> may have changed or been deleted since.
+          </>
+        )}
+      </p>
+    </div>
   );
 }

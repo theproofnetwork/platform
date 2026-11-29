@@ -21,6 +21,7 @@ export { CopyButton } from './CopyButton';
 export { CopyField } from './CopyField';
 export { useCopy, type CopyResult } from './useCopy';
 export { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from './Dialog';
+export { ExternalLink } from './ExternalLink';
 export { Field, Input, Textarea } from './Input';
 export { Note } from './Note';
 export { KeyValue, Panel } from './Panel';

@@ -134,10 +134,10 @@ export const Challenge = z
     verifierId: Id,
     locator: ChallengeLocator,
     snapshot: SnapshotOrNull,
-    sourceUrl: z
-      .string()
-      .nullable()
-      .meta({ description: 'A link to the module’s source on GitHub, at the pinned commit.' }),
+    sourceUrl: z.string().nullable().meta({
+      description:
+        'A link to the module in the original repository on GitHub, at the pinned commit. The original may have changed or been deleted since; verification uses the snapshot.',
+    }),
     statement: z.string().nullable().optional().meta({
       description:
         'The theorem’s declaration with its doc comment, as Lean source, from the module at the pinned commit; searched by `GET /markets?q=`. `null` when the file isn’t available or doesn’t declare the theorem. Only with one market or challenge (`GET /markets/{id}`), never in a list or a summary. For reading only: the verifier checks the real statement.',

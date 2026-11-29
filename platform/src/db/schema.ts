@@ -182,9 +182,9 @@ export const challenges = pgTable(
      */
     bundleSha256: text('bundle_sha256'),
     /**
-     * The file it names at the commit, fetched from GitHub the first time
-     * the market page shows it (`server/challenge-source.ts`). Display only,
-     * never decides anything; null until fetched or when it can't be.
+     * The file it names at the commit, as its snapshot kept it (`keepFile`,
+     * `server/challenge-source.ts`). Display only, never decides anything;
+     * null when no file was kept. Never fetched from GitHub later (#148).
      */
     source: text('source'),
     /**
