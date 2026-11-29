@@ -8,8 +8,8 @@
  * The file is a CreateVerifierRequest, with the manifest and, if it has any,
  * `versions`: what the verifier checks with at that commit, e.g.
  * `{ "lean": "v4.34.0-rc2" }` (issue #79). For the Lean verifier, the Lean
- * verifier workflow prints them from `verifiers/lean/toolchain.lock` at the
- * commit it built. They can't be changed after, so take them from that commit.
+ * verifier workflow (theproofnetwork/lean-verifier) prints them from
+ * `toolchain/toolchain.lock` at the commit it built. They can't be changed after, so take them from that commit.
  */
 import 'dotenv/config';
 import { readFileSync } from 'node:fs';

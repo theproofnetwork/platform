@@ -333,14 +333,14 @@ async function seedDevAccounts() {
   return { dev, admin, password, devToken, adminToken };
 }
 
-/** What the Lean verifier (`verifiers/lean-v2`) checks, as its page says it (#78). */
+/** What the Lean verifier (theproofnetwork/lean-verifier, `src`) checks, as its page says it (#78). */
 const LEAN_DESCRIPTION =
   'Checks a Lean 4 proof of the challenge’s theorem, with any Mathlib and dependencies that build with its Lean version. ' +
   'The statement must be unchanged, the proof may use only the standard axioms (propext, Quot.sound, ' +
   'Classical.choice), and three kernels (Lean’s own, nanoda and eink0rn) must each accept it.';
 
 async function seedVerifier(admin: Account): Promise<Verifier> {
-  const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
+  const repoUrl = 'https://github.com/theproofnetwork/lean-verifier';
   // Nothing copies the stand-in's image here: as copied, or the verifier takes no submissions (issue #82).
   for (const name of imagesOf(standIn)) {
     await db
@@ -353,7 +353,7 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     description: LEAN_DESCRIPTION,
     locator: {
       git: { repoUrl, commit: sha1(commit), sha256: sha256(commit) },
-      folder: 'verifiers/lean-v2',
+      folder: 'src',
       image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256(`image:${commit}`)}`,
     },
     manifest: standIn,

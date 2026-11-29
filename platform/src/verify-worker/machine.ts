@@ -27,7 +27,8 @@ export function diskGbFor(diskMb: number): number {
 /** The machine of both pools, as long as the AWS account is on the free plan: 2 CPUs, 8 GB. */
 export const MACHINE = {
   type: 'm7i-flex.large',
-  // `diskMb` is the largest job it takes; its volume is sized for that (`diskGbFor`).
+  // `diskMb` is the largest job it takes; its volume is sized for that (`diskGbFor`). The Lean verifier's tests
+  // (theproofnetwork/lean-verifier) read this line to check its groups fit: keep it one `{ cpus, memoryMb, diskMb }`.
   capacity: { cpus: 2, memoryMb: 7_000, diskMb: 20_000 },
   // With its disk and address.
   pricePerHourMicro: 115_000n,

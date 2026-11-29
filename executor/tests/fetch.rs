@@ -74,7 +74,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
 
-/// The reference digest, as `verifiers/lean/scripts/tree-digest.sh` defines it.
+/// The reference digest, as `contract/tree-digest.sh` defines it.
 fn digest(repo: &Path) -> String {
     let script = r#"git ls-tree -r -z snapshot | while IFS= read -r -d "" e; do t=$(printf "\t"); m="${e%%"$t"*}"; p="${e#*"$t"}"; set -- $m;
         s=$(git cat-file blob "$3" | sha256sum | cut -d" " -f1); printf "%s %s %s\0" "$1" "$s" "$p"; done | sha256sum | cut -d" " -f1"#;
