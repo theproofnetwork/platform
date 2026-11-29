@@ -1,15 +1,15 @@
 @import 'tailwindcss';
 
 /*
- * The gap between an amount and \$ is a narrow no-break space (U+202F, `CURRENCY_GAP`). Fonts draw it
+ * The gap between an amount and 𝕚 is a narrow no-break space (U+202F, `CURRENCY_GAP`). Fonts draw it
  * anywhere from under 2px (serif, sans) to a whole digit (monospace), and differently on every system.
- * This face draws that one character, and nothing else (`unicode-range`), as an empty glyph 0.214em
- * wide: 3px at 14px, in every font stack (#77). Embedded, so it is the same everywhere; 620 bytes,
- * made with fontTools (FontBuilder: one glyph, advance 214 of 1000 units).
+ * This face draws that one character, and nothing else (`unicode-range`), as an empty glyph 0.107em
+ * wide: 1.5px at 14px, in every font stack (#77; halved on #78). Embedded, so it is the same everywhere,
+ * made with fontTools (FontBuilder: one glyph, advance 107 of 1000 units).
  */
 @font-face {
   font-family: 'Currency gap';
-  src: url('data:font/ttf;base64,AAEAAAAKAIAAAwAgT1MvMmUO4qEAAAEoAAAAYGNtYXAADCCCAAABkAAAADRnbHlmAAAAAAAAAcwAAAABaGVhZC1315AAAACsAAAANmhoZWEDIgARAAAA5AAAACRobXR4ANYAAAAAAYgAAAAIbG9jYQAAAAAAAAHEAAAABm1heHAAAwACAAABCAAAACBuYW1l8V0lZwAAAdAAAABvcG9zdG9oeN4AAAJAAAAALAABAAAAAQAAtvGq5V8PPPUAAwPoAAAAAOcwy1gAAAAA5zDLWAAAAAAAAAAAAAAAAwACAAAAAAAAAAEAAAMg/zgAAADWAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAACAAEAAAACAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwDWAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAPz8/PwAAIC8gLwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAAAAAAANYAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAgL///AAAgL///39IAAQAAAAAAAAAAAAAAAAAAAAAAAAAEADYAAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAwABBAkAAQAYABMAAwABBAkAAgAOACtDdXJyZW5jeSBnYXBSZWd1bGFyAEMAdQByAHIAZQBuAGMAeQAgAGcAYQBwAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIFbm5ic3A=')
+  src: url('data:font/ttf;base64,AAEAAAAKAIAAAwAgT1MvMmUO4qEAAAEoAAAAYGNtYXAADCCCAAABkAAAADRnbHlmAAAAAAAAAcwAAAABaGVhZC143woAAACsAAAANmhoZWEDIgARAAAA5AAAACRobXR4AGsAAAAAAYgAAAAIbG9jYQAAAAAAAAHEAAAABm1heHAAAwACAAABCAAAACBuYW1l8V0lZwAAAdAAAABvcG9zdG9oeN4AAAJAAAAALAABAAAAAQAAt8Wb8V8PPPUAAwPoAAAAAOcwy1gAAAAA5zHS0gAAAAAAAAAAAAAAAwACAAAAAAAAAAEAAAMg/zgAAADWAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAACAAEAAAACAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwDWAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAPz8/PwAAIC8gLwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAGsAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAgL///AAAgL///39IAAQAAAAAAAAAAAAAAAAAAAAAAAAAEADYAAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAwABBAkAAQAYABMAAwABBAkAAgAOACtDdXJyZW5jeSBnYXBSZWd1bGFyAEMAdQByAHIAZQBuAGMAeQAgAGcAYQBwAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIFbm5ic3A=')
     format('truetype');
   unicode-range: U+202F;
 }
@@ -30,7 +30,7 @@
   --color-up: #1a7f37;
   --color-down: #b31b1b;
 
-  /* `Currency gap` first: it only draws the gap between an amount and \$, see the top of this file. */
+  /* `Currency gap` first: it only draws the gap between an amount and 𝕚, see the top of this file. */
   --font-serif: 'Currency gap', Georgia, 'Times New Roman', serif;
   --font-mono: 'Currency gap', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-sans: 'Currency gap', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
