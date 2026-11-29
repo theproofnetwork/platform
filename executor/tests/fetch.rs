@@ -424,7 +424,10 @@ fn copies_submodules_without_their_content() {
     let inner = git(&other, &["rev-parse", "HEAD"]);
     let repo = s.repo(|r| {
         fs::write(r.join("A.lean"), "theorem x : True := trivial\n").unwrap();
-        git(r, &["submodule", "--quiet", "add", other.to_str().unwrap(), "vendor/sub"]);
+        git(
+            r,
+            &["submodule", "--quiet", "add", other.to_str().unwrap(), "vendor/sub"],
+        );
     });
     let commit = git(&repo, &["rev-parse", "HEAD"]);
     let (report, bundle, sources) = s.fetch_all(&s.sandbox(&repo, None), &commit, None);
