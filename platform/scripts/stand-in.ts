@@ -105,6 +105,11 @@ export async function decideCheck(
     .where(and(like(runs.subject, `challenge:${pair.challengeId}:${pair.verifierId}:%`), eq(runs.status, 'running')))
     .returning();
   if (!run) throw new Error('the challenge has no check running');
+  // The same: no node leases its jobs, which have nothing to read (#127).
+  await db
+    .update(jobs)
+    .set({ status: 'done', endedAt: now })
+    .where(and(eq(jobs.runId, run.id), inArray(jobs.status, ['queued', 'leased'])));
   await db.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });
   await processOutbox(db, new MemoryAlarms());
 }
