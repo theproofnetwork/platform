@@ -139,9 +139,8 @@ describe('a market’s contract', () => {
     );
     expect(html).toContain('original source ↗');
     expect(html).not.toContain('>github.com/o/challenges</a>');
-    expect(html).toContain(
-      '“Original source” links go to the repository on GitHub, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.',
-    );
+    // No long note about what a commit id guarantees (#158): the link's label and hint say it.
+    expect(html).not.toContain('a commit id can’t change');
     // Each link to GitHub says so on hover too.
     const links = html.match(/<a [^>]*href="https:\/\/github\.com[^"]*"[^>]*>/g) ?? [];
     expect(links.length).toBeGreaterThan(3);

@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { AccountHandle } from '@/components/AccountHandle';
 import { ProblemCard } from '@/components/cards/Cards';
 import { OfficialVerifierTick } from '@/components/cards/VerifierMark';
-import { ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
+import { OriginalLink } from '@/components/OurCopy';
 import { Button, EmptyState, Fine, KeyValue, Panel, SectionHeading } from '@/components/ui';
 import { verifierShortName } from '@/lib/cards';
 import type { Fields } from '@/lib/contract/parameters';
@@ -131,7 +131,7 @@ export default async function VerifierPage({ params }: Props) {
             <span className="font-mono break-all text-right">{v.locator.image}</span>
           </KeyValue>
           <Fine className="leading-relaxed">
-            What runs is the image, pinned by its digest; the repository is its source. {ORIGINAL_MEANS}
+            What runs is the image, pinned by its digest; the repository is its source.
           </Fine>
         </div>
       </Panel>

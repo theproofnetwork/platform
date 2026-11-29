@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
-import { Fine, ScrollArea } from '@/components/ui';
+import { OriginalLink } from '@/components/OurCopy';
+import { ScrollArea } from '@/components/ui';
 import { day } from '@/lib/format';
 import { linesLabel, type Statement as StatementJson } from '@/lib/statement';
 
@@ -74,7 +74,6 @@ export function Statement({ statement, action }: { statement: StatementJson; act
             {statement.url && <OriginalLink href={statement.url} />}
           </span>
         </div>
-        {statement.url && <Fine className="mt-0.5">{ORIGINAL_MEANS}</Fine>}
       </figcaption>
     </figure>
   );

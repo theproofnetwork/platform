@@ -19,8 +19,8 @@ import { closePool, db, makeChallenge, makeTrader, resetDatabase } from './helpe
 
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 const BUNDLE = '5'.repeat(64);
-const MEANS =
-  '“Original source” links go to the repository on GitHub, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.';
+/** The long note about GitHub links was dropped (#158); no page shows it. */
+const MEANS = 'a commit id can’t change';
 
 beforeEach(resetDatabase, 60_000);
 afterAll(closePool);
@@ -60,7 +60,7 @@ describe('#148: a submission’s page', () => {
     expect(html).toContain('Verification uses qedmarket’s own copy of this repository at commit');
     expect(html).toContain('taken on 2 Nov 2026 when the proof was submitted');
     expect(html).toContain(BUNDLE);
-    expect(html).toContain(MEANS);
+    expect(html).not.toContain(MEANS);
   });
 
   it('I148: links the repository and the commit on GitHub as the original', async () => {
@@ -83,7 +83,7 @@ describe('#148: a submission’s page', () => {
     expect(old).toContain('none kept');
     expect(old).toContain('qedmarket kept no copy of this repository');
     expect(old).toContain('the submission is from before copies were kept');
-    expect(old).toContain(MEANS);
+    expect(old).not.toContain(MEANS);
   });
 });
 
@@ -96,7 +96,7 @@ describe('#148: a verifier’s page', () => {
     expect(html).toContain('original source ↗');
     expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
     expect(html).toContain('What runs is the image, pinned by its digest; the repository is its source.');
-    expect(html).toContain(MEANS);
+    expect(html).not.toContain(MEANS);
     expect(html).toContain(v!.image);
   });
 });

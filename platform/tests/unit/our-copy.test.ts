@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SourceNotStored } from '@/app/problems/[slug]/Statement';
-import { CopyNote, ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
+import { CopyNote, OriginalLink } from '@/components/OurCopy';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const snapshot = { commit: COMMIT, sha256: '1'.repeat(64), bundleSha256: '2'.repeat(64) };
@@ -22,7 +22,7 @@ describe('#148: which copy verification uses', () => {
     expect(html).toContain('<span class="font-mono">0123456</span>');
     expect(html).toContain('taken on 2 Nov 2026 when the proof was submitted');
     expect(html).toContain('2'.repeat(64));
-    expect(html).toContain(ORIGINAL_MEANS);
+    expect(html).not.toContain('a commit id can’t change');
   });
 
   it('I148: says the copy is being taken, or that none was kept', () => {
@@ -32,7 +32,7 @@ describe('#148: which copy verification uses', () => {
     const none = note({ snapshot: null, of: 'challenge' });
     expect(none).toContain('qedmarket kept no copy of this repository');
     expect(none).toContain('the challenge is from before copies were kept');
-    for (const html of [copying, none]) expect(html).toContain(ORIGINAL_MEANS);
+    for (const html of [copying, none]) expect(html).not.toContain('a commit id can’t change');
   });
 
   it('I148: an original link says what it opens, and links only plain https', () => {
