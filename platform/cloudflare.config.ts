@@ -30,6 +30,10 @@ export default defineConfig({
       // Repositories are copied by fetch nodes.
       SNAPSHOT_STORE: bindings.text('queue'),
       BETTER_AUTH_SECRET: bindings.secret(),
+      // Sign-up codes, sign-in links and other mail (server/mail.ts), through Resend. qedmarket.com is
+      // verified there; its DNS records were added by hand, outside OpenTofu.
+      RESEND_API_KEY: bindings.secret(),
+      MAIL_FROM: bindings.text('qedmarket <accounts@qedmarket.com>'),
       // Page analytics and browser errors: website "qedmarket" in the Umami team "proofexchange"
       // (ben-docker-1, `~/ops`). Counts only on BETTER_AUTH_URL's host (`app/layout.tsx`).
       UMAMI_URL: bindings.text('https://analytics.qedmarket.com'),
