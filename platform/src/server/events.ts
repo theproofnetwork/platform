@@ -24,6 +24,8 @@ export type EventKind =
   | 'market.voided'
   | 'order.placed'
   | 'account.created'
+  | 'account.banned'
+  | 'account.unbanned'
   | 'challenge.created'
   | 'problem.created'
   | 'verifier.created'

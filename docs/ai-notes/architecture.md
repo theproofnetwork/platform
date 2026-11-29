@@ -518,7 +518,7 @@ An admin's remedies for a broken market, on any market (decided on #16; pen-test
 (`requireAuth(req, 'admin')`): `POST /markets/{id}/pause`, `/resume` and `/void`, each with a public `reason`.
 
 - **State:** `markets.paused_at`/`paused_by`/`pause_reason` while paused; status `voided` (a new value of
-  `market_status`) with `voided_at`/`voided_by`/`void_reason` once voided (migration `0017_market_pause_void.sql`).
+  `market_status`) with `voided_at`/`voided_by`/`void_reason` once voided (migration `0019_market_pause_void.sql`).
   Every pause, resume and void is also a row of `market_admin_events` (admin, action, reason), because `events`
   carries no payload; the same choice as #96's `account_ban_events`. `events` gets `market.paused`, `market.resumed`
   and `market.voided`.

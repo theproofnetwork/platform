@@ -46,6 +46,7 @@ const ROUTES = [
   'accounts/[handle]',
   'accounts/[handle]/comments',
   'accounts/[handle]/positions',
+  'accounts/[handle]/ban',
   'submissions/[id]',
   'submissions/[id]/evidence',
   'me',

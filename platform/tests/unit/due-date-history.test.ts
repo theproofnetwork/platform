@@ -13,10 +13,12 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
     label: 'by 11 Nov 2026',
     question: 'P solved by 11 Nov 2026?',
     status: 'open',
+    creatorBanned: false,
     challenge: {
       id: 'c',
       slug: 'c',
       title: 'C',
+      creatorBanned: false,
       description: null,
       sourceUrl: null,
       locator: { git: null, params: {} },
