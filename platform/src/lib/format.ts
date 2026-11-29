@@ -9,22 +9,27 @@
 const MICRO = 1_000_000n;
 
 /**
- * The play currency's symbol: 𝕚, a double-struck i (U+1D55A, LaTeX's `\mathbb{i}`), after the amount as in
- * "12.50 𝕚". Play money with no cash value. It replaced `\$` (issue #55), which Markdown and KaTeX read as an
- * escape; 𝕚 is an ordinary character there, so it needs no code span.
+ * The play currency, the imaginary dollar: a dollar sign before the amount and 𝕚, a double-struck i
+ * (U+1D55A, LaTeX's `\mathbb{i}`), after it, as in "$12.50𝕚" (#171): the dollar sign says at a glance that
+ * the number is money, the imaginary unit that it's play money with no cash value. In prose the currency
+ * is named `$𝕚` (`CURRENCY`).
  */
-export const CURRENCY = '\u{1D55A}';
+export const CURRENCY = '$\u{1D55A}';
+/** Before the amount. */
+export const CURRENCY_PREFIX = '$';
+/** After the amount, with no gap, as in 12.5i. */
+export const CURRENCY_SUFFIX = '\u{1D55A}';
 
 /**
- * Between an amount and the symbol after it: a narrow no-break space (U+202F), so "12.50 𝕚"
- * never wraps apart. On the site a face of its own draws it with no width (𝕚's own side bearing is gap enough) in every font
- * (`Currency gap`, app/globals.css); elsewhere, as mail, the font's own narrow space (#77).
+ * Kept for callers that set an amount apart from a unit: a narrow no-break space (U+202F). On the site a
+ * face of its own draws it with no width (`Currency gap`, app/globals.css).
  */
 export const CURRENCY_GAP = '\u202f';
 
-/** A number followed by the symbol: "12.50 𝕚". */
+/** A number in the currency: "12.50" -> "$12.50𝕚", "−3.00" -> "−$3.00𝕚", "+1" -> "+$1𝕚". */
 export function withCurrency(amount: string): string {
-  return `${amount}${CURRENCY_GAP}${CURRENCY}`;
+  const sign = /^[−+-]/.test(amount) ? amount[0] : '';
+  return `${sign}${CURRENCY_PREFIX}${amount.slice(sign.length)}${CURRENCY_SUFFIX}`;
 }
 
 function group(digits: string): string {
@@ -42,20 +47,20 @@ export function qed(micro: string | bigint, decimals = 2): string {
 }
 
 /**
- * A balance as the navbar and `/account` show it: to the cent, "797.54 𝕚".
+ * A balance as the navbar and `/account` show it: to the cent, "$797.54𝕚".
  * The navbar once floored it to "797", which next to the account page looked like a loss (issue #48).
  */
 export function balance(micro: string | bigint): string {
   return money(micro);
 }
 
-/** An amount in the currency, the symbol after it: "1,184.20 𝕚", "−3.00 𝕚" (issue #55). */
+/** An amount in the currency, the symbol after it: "$1,184.20𝕚", "−$3.00𝕚" (issue #55). */
 export function money(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
   return withCurrency(qed(v, decimals));
 }
 
-/** A P&L in the currency: "+12.30 𝕚", "−3.00 𝕚", "0.00 𝕚". */
+/** A P&L in the currency: "+$12.30𝕚", "−$3.00𝕚", "$0.00𝕚". */
 export function signedMoney(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
   return `${v > 0n ? '+' : ''}${money(v, decimals)}`;

@@ -28,9 +28,9 @@ describe('the send form (issue #70)', () => {
     expect(transferAmount('12.5', SENDABLE)).toEqual({ micro: 12_500_000n, problem: null });
     expect(transferAmount('0.01', SENDABLE)).toEqual({ micro: TRANSFER_MIN_MICRO, problem: null });
     expect(transferAmount('25', SENDABLE).problem).toBeNull();
-    expect(transferAmount('0.009', SENDABLE).problem).toMatch(/^At least 0\.01/);
-    expect(transferAmount('0', SENDABLE).problem).toMatch(/^At least 0\.01/);
-    expect(transferAmount('25.000001', SENDABLE).problem).toMatch(/^You can send up to 25\.00/);
+    expect(transferAmount('0.009', SENDABLE).problem).toMatch(/^At least \$0\.01/);
+    expect(transferAmount('0', SENDABLE).problem).toMatch(/^At least \$0\.01/);
+    expect(transferAmount('25.000001', SENDABLE).problem).toMatch(/^You can send up to \$25\.00/);
     expect(transferAmount('1,5', SENDABLE).problem).toBe('Use a dot for decimals, e.g. 1.5.');
     expect(transferAmount('ten', SENDABLE).micro).toBeNull();
   });
@@ -45,7 +45,7 @@ describe('the send form (issue #70)', () => {
 
   it('I70: on a profile, sends to that trader; on the portfolio, asks whom to send to first', () => {
     const onProfile = renderToStaticMarkup(createElement(SendMoney, { to: 'bob', sendableMicro: '25000000' }));
-    expect(onProfile).toContain('Send 𝕚 to @bob');
+    expect(onProfile).toContain('Send $𝕚 to @bob');
     expect(onProfile).toContain('You can send up to');
     expect(onProfile).toContain('25.00');
     expect(onProfile).not.toContain('a handle or a name');
