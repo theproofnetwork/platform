@@ -2,21 +2,23 @@
 """How much of the `compile` step is Lake's own work (issue #22). Not a test: a measurement.
 
 In the build image, with 2 CPUs and no network, for submissions that import Mathlib, it times
-  compile  compile.py as the step runs it, on an empty archive;
+  plan     the plan step's program (/opt/px/plan) on the submission, which since #22 also says how to compile it;
+  lake     compile.py on an empty archive, without the plan's `own`: it has Lake compile the package, as before #22;
   noop     the same `lake build` once more, with nothing left to do;
+  compile  compile.py as the step runs it, on an empty archive, with `plan.own`: since #22 it calls `lean` itself;
   lean     the `lean` commands Lake ran (taken from `lake build -v`), called directly, on an empty archive,
            with the setup file Lake wrote for each module (written before the clock starts);
   leanpath the same, with that setup file less its list of every import's files: LEAN_PATH finds them;
   nosetup  the same without a setup file.
-It also says whether each way wrote the same .olean and .ilean files as Lake, byte for byte.
+It also says whether each way wrote the same .olean and .ilean files as Lake (`lake`), byte for byte.
 With --cold, each run starts after the host's page cache was dropped (needs a privileged container).
 With --gvisor, each run is in gVisor (`runsc do` in a privileged container). Results:
 docs/ai-notes/lake-overhead.md.
 
     python3 test/lake_overhead.py --image lean-build:local --deps DIR --manifest FILE [--reps 5] [--cold 3]
-        [--modes compile,noop,lean] [--memory 6g] [--gvisor …/runsc]
+        [--modes plan,lake,noop,compile,lean] [--memory 6g] [--gvisor …/runsc] [--deps-volume NAME]
 
-DIR holds one compiled package per entry of FILE, a lake-manifest.json that lists Mathlib and what it
+DIR (or the docker volume NAME, one folder per package) holds one compiled package per entry of FILE, a lake-manifest.json that lists Mathlib and what it
 needs, as the `deps` step leaves them (DIR/mathlib/.lake/build/...). Results go to --work as JSON.
 Files the container writes are root's; they are removed through docker."""
 import argparse
@@ -47,7 +49,8 @@ CASES = {
     },
 }
 DIRECT = ("lean", "leanpath", "nosetup")
-MODES = ("compile", "noop", *DIRECT)
+# In this order: `noop` builds on what `lake` left.
+MODES = ("plan", "lake", "noop", "compile", *DIRECT)
 LAKEFILE = 'name = "Sub"\n\n[[require]]\nname = "mathlib"\ngit = "{url}"\nrev = "{rev}"\n\n[[lean_lib]]\nname = "Sub"\n'
 
 
@@ -69,8 +72,15 @@ def inner(mode):
         return p.stdout
 
     lake = ["lake", "build", "--no-cache"]
-    if mode == "compile":
-        timed("compile", ["python3", "/opt/px/compile.py", "submission"])
+    if mode in ("compile", "lake"):
+        # `lake`: without /in/plan.own, compile.py leaves the package to Lake.
+        timed(mode, ["python3", "/opt/px/compile.py", "submission"])
+    elif mode in ("plan", "discover-plan"):
+        px.source("submission", ws)
+        px.deps()
+        timed("plan", ["/opt/px/plan", str(ws), str(px.TMP / "overrides.json"), "Sub", "/out/plan.json"], env=px.lake_env())
+        if mode == "discover-plan":
+            (out / "plan.own").write_text(json.dumps(json.loads((out / "plan.json").read_text()).get("own")))
     elif mode == "noop":
         overrides = px.deps()
         timed("noop", [*lake, overrides, "+Sub"], cwd=ws, env=px.lake_env())
@@ -131,7 +141,7 @@ def inner(mode):
                 raise SystemExit(f"lean {m} failed ({status}):\n{log[-3000:]}")
             done.add(m)
         report["lean"] = time.monotonic() - t
-    if mode != "discover":
+    if mode not in ("discover", "discover-plan", "plan"):
         # What was compiled, to compare the ways.
         lib = ws / ".lake/build/lib/lean"
         report["made"] = {str(f.relative_to(lib)): hashlib.sha256(f.read_bytes()).hexdigest()
@@ -189,10 +199,14 @@ class Box:
         out.mkdir(parents=True, exist_ok=True)
         command = ["docker", "run", "--rm", "--network", "none", "--cpus", str(self.args.cpus), "--memory", self.args.memory,
                    "--tmpfs", "/tmp:exec", "-v", f"{self.script}:/m/lake_overhead.py:ro", "-v", f"{out}:/out"]
-        for n in ("job.json", "job.submission", "plan.packages"):
+        for n in ("job.json", "job.submission", "plan.packages", *(["plan.own"] if mode == "compile" else [])):
             command += ["-v", f"{d / n}:/in/{n}:ro"]
         for i, p in enumerate(self.manifest["packages"]):
-            command += ["-v", f"{Path(self.args.deps).resolve() / p['name']}:/in/deps-{i}.archive:ro"]
+            if self.args.deps_volume:
+                command += ["--mount", f"type=volume,src={self.args.deps_volume},dst=/in/deps-{i}.archive,"
+                                       f"volume-subpath={p['name']},readonly"]
+            else:
+                command += ["-v", f"{Path(self.args.deps).resolve() / p['name']}:/in/deps-{i}.archive:ro"]
         inner = ["python3", "/m/lake_overhead.py", "--inner", mode]
         if self.args.gvisor:
             # In gVisor with the executor's flags (executor/src/runsc.rs), but through `runsc do` in a privileged
@@ -256,6 +270,7 @@ def main():
     parser.add_argument("--inner")
     parser.add_argument("--image", default="lean-build:local")
     parser.add_argument("--deps")
+    parser.add_argument("--deps-volume")
     parser.add_argument("--manifest")
     parser.add_argument("--work", default="lake-overhead")
     parser.add_argument("--cases", default="one,few")
@@ -272,8 +287,10 @@ def main():
     work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
     box = Box(args, manifest)
-    # In this order: `noop` builds on what `compile` left.
-    modes = [m for m in MODES if m == "compile" or m in args.modes.split(",")]
+    modes = [m for m in MODES if m in args.modes.split(",")]
+    compiled = [m for m in modes if m != "plan"]
+    # What the others are compared with: Lake's files.
+    reference = "lake" if "lake" in modes else "compile"
     results = json.loads((work / "results.json").read_text()) if (work / "results.json").exists() else {}
     for case in args.cases.split(","):
         d = prepare(work, case, manifest)
@@ -288,6 +305,11 @@ def main():
         (d / "commands.json").write_text(json.dumps(commands, indent=1))
         (d / "lean_path.txt").write_text((out / "env.log").read_text())
         (d / "verbose.log").write_text(verbose)
+        if "compile" in modes:
+            # What the plan step says of the submission, for compile.py.
+            box.clear(out)
+            box.run(d, out, "discover-plan")
+            sh(["cp", str(out / "plan.own"), str(d / "plan.own")])
         for kind, reps in (("warm", args.reps), ("cold", args.cold)):
             for rep in range(reps + (1 if kind == "warm" else 0)):
                 row = {"load": os.getloadavg()[0]}
@@ -302,8 +324,8 @@ def main():
                         drop_caches(args.image)
                     row.update({f"{mode}:{k}": v for k, v in box.run(d, out, mode).items()})
                 # Lake's files and those of `lean` called directly, byte for byte.
-                made = {m: row.pop(f"{m}:made") for m in modes}
-                row["same"] = {m: made[m] == made["compile"] and bool(made[m]) for m in modes if m != "compile"}
+                made = {m: row.pop(f"{m}:made") for m in compiled}
+                row["same"] = {m: made[m] == made[reference] and bool(made[m]) for m in compiled if m != reference}
                 if not all(row["same"].values()):
                     row["made"] = made
                 # The first warm run only warms the cache.
@@ -326,11 +348,11 @@ def median(rows, *keys):
 
 def table(results):
     """Medians. The `lean` columns include unpacking the submission, as compile.py does."""
-    lines = [("| Case | Cache | Runs | `compile` | `lake build`, nothing to do | `lean`, Lake's setup | `lean`, small setup "
-              "| `lean`, no setup | Host load |"), "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = [("| Case | Cache | Runs | `plan` | `compile` with Lake | `compile` | `lake build`, nothing to do | `lean`, Lake's setup "
+              "| `lean`, small setup | `lean`, no setup | Host load |"), "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for case, kinds in results.items():
         for kind, rows in kinds.items():
-            cells = [median(rows, "compile:compile"), median(rows, "noop:noop"),
+            cells = [median(rows, "plan:plan"), median(rows, "lake:lake"), median(rows, "compile:compile"), median(rows, "noop:noop"),
                      *(median(rows, f"{m}:lean", f"{m}:source") for m in DIRECT)]
             load = statistics.median(r["load"] for r in rows)
             lines.append(f"| {case} | {kind} | {len(rows)} | " + " | ".join(cells) + f" | {load:.0f} |")
