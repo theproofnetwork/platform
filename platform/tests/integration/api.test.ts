@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { getDb } from '@/db';
 import { markets } from '@/db/schema';
 import { openApiDocument } from '@/server/api/openapi';
+import { copySubmission } from '@/server/submissions';
 import { api, personWithToken, ROUTE_FILES } from './api-client';
 import { closePool, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
@@ -78,8 +79,12 @@ describe('the API, as an agent uses it', () => {
     ).toBe(400);
     const sub = await api('POST', `/markets/${id}/submissions`, { token: bob.token, body: { locator } });
     expect(sub.status).toBe(201);
-    expect(sub.body.snapshot).toMatchObject({ commit: hex('b', 40) });
-    expect(sub.body.status).toBe('queued');
+    // Always stored being copied (issue #144); the minute's `finishSnapshots` copies it.
+    expect([sub.body.status, sub.body.snapshot]).toEqual(['snapshotting', null]);
+    await copySubmission(sub.body.id);
+    const copied = await api('GET', `/submissions/${sub.body.id}`, { token: bob.token });
+    expect(copied.body.snapshot).toMatchObject({ commit: hex('b', 40) });
+    expect(copied.body.status).toBe('queued');
     expect(sub.body.submitter).toBe('bob');
     expect((await api('GET', `/submissions/${sub.body.id}`, { token: bob.token })).body.locator).toEqual(locator);
     expect((await api('GET', '/me/submissions', { token: bob.token })).body.items).toHaveLength(1);

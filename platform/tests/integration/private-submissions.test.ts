@@ -1,6 +1,12 @@
-import { eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { submissions, type Submission } from '@/db/schema';
+import { and, eq } from 'drizzle-orm';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { markets, submissions, verifiers, type Submission } from '@/db/schema';
+import { fetches, wallets, type RunPayload } from '@/db/verify-schema';
+import { VERIFY } from '@/lib/contract';
+import { firstSlice } from '@/server/compute/queue';
+import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
+import { queueSnapshotter } from '@/server/snapshots/queue';
+import { copySubmission, finishSnapshots } from '@/server/submissions';
 import type { Viewer } from '@/server/auth';
 import { decide } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
@@ -59,7 +65,9 @@ const viewerOf = (reader: Reader): Viewer | null =>
 
 async function submit(token: string, commitChar: string, marketId = market.id) {
   const res = await api('POST', `/markets/${marketId}/submissions`, { token, body: { locator: locator(commitChar) } });
-  expect(res.status).toBe(201);
+  expect([res.status, res.body.status]).toEqual([201, 'snapshotting']);
+  // Copied now, as the minute's `finishSnapshots` would.
+  await copySubmission(res.body.id, db);
   return res.body.id as string;
 }
 
@@ -202,7 +210,7 @@ describe('submitting again (issue #144)', () => {
     });
     expect(res.status).toBe(201);
     expect(res.body.id).not.toBe(first);
-    expect(res.body).toMatchObject({ submitter: 'carol', status: 'queued' });
+    expect(res.body).toMatchObject({ submitter: 'carol', status: 'snapshotting' });
   });
 
   it('issue #144: the submitter gets their own rejection back, and anyone a pass', async () => {
@@ -217,6 +225,137 @@ describe('submitting again (issue #144)', () => {
       body: { locator: locator('2') },
     });
     expect([pass.status, pass.body.id]).toEqual([200, byStatus.passed]);
+  });
+});
+
+describe('submitting doesn’t tell that another account submitted a commit (issue #144)', () => {
+  // #151 review, item 2: copies are shared by (repository, commit), so the answer must not depend on one being there.
+  const known = hex('8', 40);
+  const unknown = hex('9', 40);
+  const fetchOf = async (commit: string) => (await db.select().from(fetches).where(eq(fetches.commit, commit)))[0];
+  /** As a node reports a copy it made. */
+  const copied = (commit: string) =>
+    db
+      .update(fetches)
+      .set({
+        status: 'done',
+        result: { sha256: hex('3', 64), bundleSha256: hex('5', 64), bytes: 1, keptFile: null },
+        endedAt: new Date(),
+      })
+      .where(eq(fetches.commit, commit));
+  // `market` resolved YES with the pass: these go to one of their own.
+  let open: string;
+  beforeEach(async () => {
+    open = await otherMarket();
+  });
+  const post = (token: string, commitChar: string) =>
+    api('POST', `/markets/${open}/submissions`, { token, body: { locator: locator(commitChar) } });
+  const mine = async (accountId: string, commit: string) =>
+    db
+      .select()
+      .from(submissions)
+      .where(and(eq(submissions.accountId, accountId), eq(submissions.commit, commit)));
+
+  /** Bob's submission of `known`, copied by a node, as the queue does it. */
+  async function bobSubmitsKnown() {
+    setSnapshotter(queueSnapshotter({ waitMs: 0, db: () => db }));
+    const bob = await post(people.submitter.token, '8');
+    expect([bob.status, bob.body.status]).toEqual([201, 'snapshotting']);
+    await finishSnapshots(db);
+    expect((await fetchOf(known)).status).toBe('queued');
+    await copied(known);
+    await finishSnapshots(db);
+    expect((await db.select().from(submissions).where(eq(submissions.id, bob.body.id)))[0].status).toBe('queued');
+  }
+
+  afterEach(() => setSnapshotter(fakeSnapshotter()));
+
+  it('issue #144: a known and an unknown commit are both answered snapshotting, and the minute goes on', async () => {
+    await bobSubmitsKnown();
+    const a = await post(people.trader.token, '8');
+    const b = await post(people.trader.token, '9');
+    // What may differ: the submission itself and its commit.
+    const own = ['id', 'url', 'locator', 'sourceUrl', 'createdAt'];
+    const shape = (body: Record<string, unknown>) => Object.entries(body).filter(([key]) => !own.includes(key));
+    expect([a.status, a.body.status]).toEqual([201, 'snapshotting']);
+    expect([b.status, b.body.status]).toEqual([201, 'snapshotting']);
+    expect(shape(a.body)).toEqual(shape(b.body));
+    // Nothing was looked up yet: the unknown commit's copy is asked for by the minute, not by the request.
+    expect(await fetchOf(unknown)).toBeUndefined();
+    await finishSnapshots(db);
+    expect((await mine(people.trader.account.id, known))[0].status).toBe('queued');
+    expect((await mine(people.trader.account.id, unknown))[0].status).toBe('snapshotting');
+  });
+
+  it('issue #144: an account that can’t pay for its run is refused for a known and an unknown commit alike', async () => {
+    // Carol has one run waiting, and exactly the first slice of one more: enough for the first check, not for both.
+    setSnapshotter(fakeSnapshotter());
+    const waiting = await post(people.trader.token, '7');
+    expect((await copySubmission(waiting.body.id, db)).status).toBe('queued');
+    await bobSubmitsKnown();
+    const [verifier] = await db.select().from(verifiers).where(eq(verifiers.slug, 'lean'));
+    const payload: RunPayload = { manifest: verifier.manifest, params: {}, inputs: {}, resources: {} };
+    const slice = firstSlice({ entrypoint: VERIFY, payload });
+    await db
+      .update(wallets)
+      .set({ freeMicro: slice, paidMicro: 0n, freeAt: new Date() })
+      .where(eq(wallets.accountId, people.trader.account.id));
+    for (const char of ['8', '9']) {
+      const res = await post(people.trader.token, char);
+      expect([res.status, res.body.error.code]).toEqual([402, 'quota_exhausted']);
+    }
+    expect(await mine(people.trader.account.id, known)).toEqual([]);
+    expect(await mine(people.trader.account.id, unknown)).toEqual([]);
+  });
+
+  it('issue #144: an account at its limit of copies is refused for a known and an unknown commit alike', async () => {
+    await bobSubmitsKnown();
+    for (const n of [1, 2, 3, 4, 5])
+      await db.insert(fetches).values({
+        accountId: people.trader.account.id,
+        repoUrl: 'https://github.com/example/other',
+        commit: hex(String(n), 40),
+        keepFile: '',
+        createdAt: new Date(),
+      });
+    for (const char of ['8', '9']) {
+      const res = await post(people.trader.token, char);
+      expect([res.status, res.body.error.code]).toEqual([429, 'too_many_snapshots']);
+    }
+  });
+});
+
+describe('trading once a submission passed (issue #144)', () => {
+  // #151 review, item 4: a pass is public from the moment it is recorded, before its markets resolve YES.
+  it('issue #144: a market with a passed submission that counts takes no orders and no quotes', async () => {
+    const open = await otherMarket();
+    const order = { outcome: 'yes', sharesMicro: '1000000', maxCostMicro: '1000000000' };
+    const id = await submit(people.submitter.token, '3', open);
+    // A submission that hasn't passed stops nothing.
+    expect((await api('POST', `/markets/${open}/orders`, { token: people.trader.token, body: order })).status).toBe(
+      201,
+    );
+    // As between recording the verdict and resolving the markets.
+    await setStatus(id, 'passed');
+    const quote = await api('POST', `/markets/${open}/quote`, { body: { outcome: 'yes', sharesMicro: '1000000' } });
+    expect([quote.status, quote.body.error.code]).toEqual([409, 'market_not_open']);
+    const res = await api('POST', `/markets/${open}/orders`, { token: people.trader.token, body: order });
+    expect([res.status, res.body.error.code]).toEqual([409, 'market_not_open']);
+  });
+
+  it('issue #144: a pass made after the due date doesn’t stop trading on that market', async () => {
+    const open = await otherMarket();
+    const id = await submit(people.submitter.token, '3', open);
+    await setStatus(id, 'passed');
+    const [m] = await db.select().from(markets).where(eq(markets.id, open));
+    await db
+      .update(submissions)
+      .set({ createdAt: new Date(m.dueAt.getTime() + 1) })
+      .where(eq(submissions.id, id));
+    const order = { outcome: 'yes', sharesMicro: '1000000', maxCostMicro: '1000000000' };
+    expect((await api('POST', `/markets/${open}/orders`, { token: people.trader.token, body: order })).status).toBe(
+      201,
+    );
   });
 });
 

@@ -58,7 +58,7 @@ import { setProblemTags } from '@/server/problems';
 import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { storeFromSpec } from '@/server/snapshots/store';
 import { subjectOf } from '@/server/compute/submission';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
 import { digestOf, imagesOf } from '@/server/compute/images';
@@ -644,8 +644,13 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
   }
   // Stays in the queue.
   for (const [market, by, n, outcome] of plan) {
-    if (outcome === 'queued')
-      await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
+    if (outcome === 'queued') {
+      const made = await createSubmission(
+        { marketId: market.id, accountId: by.id, locator: solution(by.handle, n) },
+        db,
+      );
+      await copySubmission(made.submission.id, db);
+    }
   }
   return plan.length;
 }
@@ -1234,6 +1239,7 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
       params: { module: 'Proofs.Main' },
     };
     const { submission } = await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
+    await copySubmission(submission.id, db);
     await moveIntoPast(market);
     await db.execute(sql`
       update submissions s set created_at = m.due_at - interval '20 hours'

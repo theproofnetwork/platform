@@ -8,7 +8,7 @@ import { Manifest, type StepReport } from '@/lib/contract';
 import { checkedInputs, requireChecked } from '@/server/compute/challenge';
 import { failed, lease, MAX_RETRIES, report } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
 const sha = (c: string) => c.repeat(64);
@@ -113,6 +113,7 @@ describe('a challenge', () => {
       accountId: (await makeTrader('prover')).id,
       locator: { git: { repoUrl: 'https://github.com/x/s', commit: '1'.repeat(40) }, params: {} },
     });
+    await copySubmission(submission.id);
     const all = await db.select().from(runs);
     const verify = all.find((r) => r.subject === `submission:${submission.id}`);
     expect(verify?.payload.inputs.export).toEqual({

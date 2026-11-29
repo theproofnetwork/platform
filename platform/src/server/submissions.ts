@@ -3,11 +3,13 @@ import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { fetches, runs } from '@/db/verify-schema';
+import { VERIFY } from '@/lib/contract';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
 import { canonical, SubmissionLocator } from '@/lib/locators';
 import { ApiError } from './api/errors';
 import { requireReady } from './challenges';
-import { OPEN_RUNS, requireQuota, requireRoom } from './compute/quota';
+import { fetchLimitReached } from './compute/fetches';
+import { OPEN_RUNS, requireQuota, requireRoom, reserveSlice } from './compute/quota';
 import { runSubmission } from './compute/submission';
 import { wakeMachines } from './compute/wake';
 import { EngineError } from './errors';
@@ -19,10 +21,16 @@ import { afterVerdict } from './verification/outcome';
 
 /**
  * Submit a proof: a submission locator for a market's (challenge, verifier)
- * pair (F-005, "Submitting"). The repository is snapshotted now (`snapshots/`),
- * so a run never depends on it still existing (F-005-AC9), and a repository
- * that can't be copied is refused now, with a reason. Then its run waits in the
- * compute queue (`compute/queue.ts`).
+ * pair (F-005, "Submitting"). It is stored as `snapshotting`, and
+ * `finishSnapshots` (every minute) copies the repository (`snapshots/`), so a
+ * run never depends on it still existing (F-005-AC9), and starts its run in
+ * the compute queue (`compute/queue.ts`). A repository that can't be copied
+ * ends it as `couldnt_finish`, with the reason.
+ *
+ * A new submission is always answered `snapshotting`, after every check of
+ * the account, and before any copy is looked at (issue #144): copies are
+ * shared by repository and commit, so answering `queued` at once, or a
+ * failure, would tell another account that somebody submitted that commit.
  *
  * The same locators again return the existing submission instead of a second
  * one: a stored `passed` verdict (anyone's) or `rejected` verdict (the same
@@ -86,10 +94,10 @@ export async function createSubmission(
     return row;
   };
 
-  // Reuse comes first: a stored verdict is an answer even once the market is closed.
+  // Reuse comes first: a stored verdict is an answer even once the market is closed. An own
+  // submission still being copied is returned as it is: `finishSnapshots` goes on with it.
   const existing = await live();
-  if (existing && existing.status !== 'snapshotting') return { submission: existing, created: false };
-  if (existing) return { submission: await finishSnapshot(existing, database), created: false };
+  if (existing) return { submission: existing, created: false };
   if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
   if (now.getTime() >= market.dueAt.getTime()) {
     throw new EngineError('market_closed', `market ${market.id} is past its due date`);
@@ -100,8 +108,17 @@ export async function createSubmission(
   // Before anything is copied or charged (issue #82).
   await requireReady(pair.verifier, database, 'submissions');
 
+  // Everything the account could be refused for is checked now, the same whether or not the
+  // repository was copied before (issue #144). A copy's own failure ends the submission later.
   await requireQuota(input.accountId, pair.verifier.manifest, database);
   const { accountId } = input;
+  if (await fetchLimitReached(database, accountId, now)) {
+    throw new ApiError(
+      429,
+      'too_many_snapshots',
+      'you have too many repositories being copied; wait for one to finish, or until tomorrow',
+    );
+  }
 
   // Stored before the copy, which takes a while: the due date may pass meanwhile, and the market must wait.
   let submission: Submission;
@@ -119,8 +136,10 @@ export async function createSubmission(
           'you have too many repositories being copied; wait for one to finish',
         );
       }
-      // Its run needs a place once the copy is there, so it takes one now.
+      // Its run needs a place once the copy is there, so it takes one now, and its account must be
+      // able to pay for it, as `runSubmission` checks once the copy is there.
       await requireRoom(accountId, tx, open.n);
+      await reserveSlice(tx, accountId, pair.verifier.manifest, VERIFY);
       const [row] = await tx
         .insert(submissions)
         .values({
@@ -140,15 +159,6 @@ export async function createSubmission(
   } catch (err) {
     const raced = isUniqueViolation(err) ? await live() : undefined;
     if (raced) return { submission: raced, created: false };
-    throw err;
-  }
-  try {
-    submission = await finishSnapshot(submission, database);
-  } catch (err) {
-    // Refused: it was never a submission.
-    await database
-      .delete(submissions)
-      .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')));
     throw err;
   }
   events.log('submission.created', { accountId: input.accountId, marketId: market.id });
@@ -191,6 +201,31 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
   return started;
 }
 
+/**
+ * Goes on with one submission now, as `finishSnapshots` would: for the seed,
+ * scripts and tests, which can't wait for the minute. Its submission as it is
+ * afterwards; one that isn't being copied is returned as it is.
+ */
+export async function copySubmission(id: string, database: Db = getDb()): Promise<Submission> {
+  const [row] = await database.select().from(submissions).where(eq(submissions.id, id));
+  if (!row) throw new EngineError('not_found', `no submission ${id}`);
+  if (row.status === 'snapshotting') await goOn(row, new Date(), database);
+  return (await database.select().from(submissions).where(eq(submissions.id, id)))[0];
+}
+
+/** One step of `finishSnapshots` for one submission. Whether it ended or started. */
+async function goOn(submission: Submission, now: Date, database: Db): Promise<boolean> {
+  try {
+    return (await finishSnapshot(submission, database, 0)).status !== 'snapshotting';
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err;
+    // It was made in time. It starts when others of its account are over, or once the store is back
+    // (our fault, not the submission's: after a day it stalls, below).
+    if (err.code === 'too_many_runs' || err.code === 'snapshots_unavailable') return false;
+    return endUnstarted(submission, err.code, now, database);
+  }
+}
+
 /** Submissions of an account whose repositories are being copied. */
 const SNAPSHOTTING = 5;
 /**
@@ -226,16 +261,7 @@ export async function finishSnapshots(
     .orderBy(sql`random()`)
     .limit(20);
   let done = 0;
-  for (const submission of [...ready, ...rest]) {
-    try {
-      if ((await finishSnapshot(submission, database, 0)).status !== 'snapshotting') done++;
-    } catch (err) {
-      if (!(err instanceof ApiError)) throw err;
-      // It was made in time. It starts when others of its account are over.
-      if (err.code === 'too_many_runs') continue;
-      if (await endUnstarted(submission, err.code, now, database)) done++;
-    }
-  }
+  for (const submission of [...ready, ...rest]) if (await goOn(submission, now, database)) done++;
   const overdue = await database
     .select({ submission: submissions, copied: sql<boolean>`${copied}` })
     .from(submissions)
