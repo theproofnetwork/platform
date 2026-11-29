@@ -21,12 +21,12 @@ describe('#78: the platform account', () => {
     const first = await personWithToken('first');
     const second = await personWithToken('second');
     expect((await setPlatformAccount(first.account, db)).handle).toBe('qedmarket');
-    // Handles are unique: while the first holds `qedmarket`, no other account can become the platform's.
-    await expect(setPlatformAccount(second.account, db)).rejects.toThrow();
-    // Once it has given up the handle, moving the flag takes it from the first.
-    await db.update(accounts).set({ handle: 'first' }).where(eq(accounts.id, first.account.id));
+    // Moving the flag renames whoever held `qedmarket` in the same transaction, so it never fails on the handle.
     const moved = await setPlatformAccount(second.account, db);
     expect(moved).toMatchObject({ handle: 'qedmarket', isPlatform: true });
+    const [former] = await db.select().from(accounts).where(eq(accounts.id, first.account.id));
+    expect(former.handle).toMatch(/^former-qedmarket-[0-9a-f]{4}$/);
+    expect(former.isPlatform).toBe(false);
     const flagged = await db.select().from(accounts).where(eq(accounts.isPlatform, true));
     expect(flagged.map((a) => a.id)).toEqual([second.account.id]);
     // The database refuses a second one whatever writes it.
