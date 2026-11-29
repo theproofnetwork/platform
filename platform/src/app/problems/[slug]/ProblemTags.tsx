@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { TagLink } from '@/components/TagLink';
-import { Button, Input, Note } from '@/components/ui';
+import { Button, Input, Note, ScrollArea } from '@/components/ui';
 import { MAX_TAGS, normalizeTags } from '@/lib/tags';
 
 /**
@@ -61,7 +61,7 @@ export function ProblemTags({
 
   if (editing) {
     return (
-      <form onSubmit={save} className="mx-auto mt-3 max-w-[480px] font-sans text-[13px]">
+      <form onSubmit={save} className="mt-3 max-w-[480px] font-sans text-[13px]">
         <div className="flex gap-2">
           <Input
             value={draft}
@@ -85,7 +85,7 @@ export function ProblemTags({
   }
 
   return (
-    <div className="mt-3 flex flex-wrap items-baseline justify-center gap-1.5 font-sans text-xs">
+    <ScrollArea bare className="mt-3" scrollClassName="flex items-baseline gap-1.5 font-sans text-xs whitespace-nowrap">
       {tags.map((t) => (
         <TagLink key={t} tag={t} />
       ))}
@@ -103,6 +103,6 @@ export function ProblemTags({
           {tags.length === 0 ? 'add tags' : 'edit tags'}
         </Button>
       )}
-    </div>
+    </ScrollArea>
   );
 }

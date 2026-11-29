@@ -1,5 +1,5 @@
 {
-  "id": "b4f801f3-ab71-43c7-b106-a0c600a20ee7",
+  "id": "671dde61-39bf-4eb9-98b0-f2e87db937b3",
   "prevId": "3dce6659-e77c-46a1-af9d-78f1c5455ed8",
   "version": "7",
   "dialect": "postgresql",
@@ -161,6 +161,13 @@
           "notNull": true,
           "default": false
         },
+        "is_platform": {
+          "name": "is_platform",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "institution": {
           "name": "institution",
           "type": "text",
@@ -235,6 +242,22 @@
           ],
           "isUnique": true,
           "where": "user_id is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "accounts_one_platform_key": {
+          "name": "accounts_one_platform_key",
+          "columns": [
+            {
+              "expression": "is_platform",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "is_platform",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -596,6 +619,12 @@
         "statement": {
           "name": "statement",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_lines": {
+          "name": "source_lines",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
@@ -1886,6 +1915,21 @@
           "method": "btree",
           "with": {}
         },
+        "orders_created_idx": {
+          "name": "orders_created_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "orders_account_id_idx": {
           "name": "orders_account_id_idx",
           "columns": [
@@ -2655,270 +2699,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.search_dirty": {
-      "name": "search_dirty",
-      "schema": "",
-      "columns": {
-        "challenge_id": {
-          "name": "challenge_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "changed_at": {
-          "name": "changed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "search_dirty_challenge_id_challenges_id_fk": {
-          "name": "search_dirty_challenge_id_challenges_id_fk",
-          "tableFrom": "search_dirty",
-          "tableTo": "challenges",
-          "columnsFrom": [
-            "challenge_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.search_documents": {
-      "name": "search_documents",
-      "schema": "",
-      "columns": {
-        "challenge_id": {
-          "name": "challenge_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "content_hash": {
-          "name": "content_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "document": {
-          "name": "document",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "names": {
-          "name": "names",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::text[]"
-        },
-        "terms": {
-          "name": "terms",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "length": {
-          "name": "length",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "embedding": {
-          "name": "embedding",
-          "type": "halfvec(1024)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "embedding_status": {
-          "name": "embedding_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "next_attempt_at": {
-          "name": "next_attempt_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "lease": {
-          "name": "lease",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "search_documents_version_idx": {
-          "name": "search_documents_version_idx",
-          "columns": [
-            {
-              "expression": "version",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "challenge_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "length",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "search_documents_names_idx": {
-          "name": "search_documents_names_idx",
-          "columns": [
-            {
-              "expression": "names",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "gin",
-          "with": {}
-        },
-        "search_documents_pending_idx": {
-          "name": "search_documents_pending_idx",
-          "columns": [
-            {
-              "expression": "next_attempt_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "embedding_status = 'pending'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "search_documents_challenge_id_challenges_id_fk": {
-          "name": "search_documents_challenge_id_challenges_id_fk",
-          "tableFrom": "search_documents",
-          "tableTo": "challenges",
-          "columnsFrom": [
-            "challenge_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.search_terms": {
-      "name": "search_terms",
-      "schema": "",
-      "columns": {
-        "term": {
-          "name": "term",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "challenge_id": {
-          "name": "challenge_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "frequency": {
-          "name": "frequency",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "search_terms_challenge_idx": {
-          "name": "search_terms_challenge_idx",
-          "columns": [
-            {
-              "expression": "challenge_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "search_terms_challenge_id_search_documents_challenge_id_fk": {
-          "name": "search_terms_challenge_id_search_documents_challenge_id_fk",
-          "tableFrom": "search_terms",
-          "tableTo": "search_documents",
-          "columnsFrom": [
-            "challenge_id"
-          ],
-          "columnsTo": [
-            "challenge_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "search_terms_term_challenge_id_pk": {
-          "name": "search_terms_term_challenge_id_pk",
-          "columns": [
-            "term",
-            "challenge_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.submissions": {
       "name": "submissions",
       "schema": "",
@@ -3329,6 +3109,20 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "official": {
+          "name": "official",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "versions": {
+          "name": "versions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         }
       },
       "indexes": {
@@ -3397,6 +3191,10 @@
         "verifiers_manifest_object": {
           "name": "verifiers_manifest_object",
           "value": "jsonb_typeof(\"verifiers\".\"manifest\") = 'object'"
+        },
+        "verifiers_versions_object": {
+          "name": "verifiers_versions_object",
+          "value": "jsonb_typeof(\"verifiers\".\"versions\") = 'object'"
         }
       },
       "isRLSEnabled": false

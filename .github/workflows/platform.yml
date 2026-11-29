@@ -47,6 +47,7 @@ jobs:
           docker cp ../infra/postgres/install-pgvector.sh '${{ job.services.postgres.id }}:/tmp/install-pgvector.sh'
           docker exec -u root '${{ job.services.postgres.id }}' sh /tmp/install-pgvector.sh
           docker exec '${{ job.services.postgres.id }}' psql -U postgres -d proofexchange_test -Atc "select name from pg_available_extensions where name = 'vector'" | grep -qx vector
+      - run: npm run db:check
       - run: npm run db:migrate
       - run: npm run test:all
       - run: npm run build:workers

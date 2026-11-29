@@ -41,7 +41,8 @@ export default function AboutPage() {
           page.
         </p>
         <p>
-          What is stored about you is on the <ProseLink href="/privacy">privacy page</ProseLink>.
+          The rules for taking part are in the <ProseLink href="/terms">terms of use</ProseLink>. What is stored about
+          you is on the <ProseLink href="/privacy">privacy page</ProseLink>.
         </p>
       </ProseSection>
     </ProsePage>

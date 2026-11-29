@@ -72,6 +72,24 @@ impl Cache {
         made
     }
 
+    /// The finished entries by hash, the most recently used first, at most `max`: what a job can
+    /// read here without downloading it.
+    pub fn held(&self, max: usize) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let mut found: Vec<_> = entries
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                bytes_of(&path)?;
+                let used = fs::metadata(marker(&path)).and_then(|m| m.modified()).ok()?;
+                Some((used, e.file_name().into_string().ok()?))
+            })
+            .collect();
+        newest_first(&mut found, max)
+    }
+
     /// Makes room for a job: `needed` bytes, of which the entries it reads are there already. The
     /// least recently used go first, of these entries and of `more` (such as images), and never what
     /// the job reads. An error when there isn't enough even then: the node couldn't run the job.
@@ -130,6 +148,12 @@ impl Cache {
         ensure!(left >= wanted, NoRoom(format!("{left} bytes free of {wanted}")));
         Ok(())
     }
+}
+
+/// The names, the most recently used first, at most `max`.
+pub(crate) fn newest_first(found: &mut [(SystemTime, String)], max: usize) -> Vec<String> {
+    found.sort_by(|a, b| b.cmp(a));
+    found.iter().take(max).map(|(_, name)| name.clone()).collect()
 }
 
 /// The node hasn't the disk for a job, whatever it gives up: another node may have.
@@ -324,6 +348,23 @@ mod tests {
         // When it fits with them gone, they go, the least recently used first.
         cache.make_room_in(25, &BTreeSet::new(), more(), &free).unwrap();
         assert!(!image.exists() && !a.exists() && b.exists());
+    }
+
+    #[test]
+    fn says_what_it_holds_the_most_recently_used_first() {
+        let d = tempfile::tempdir().unwrap();
+        let cache = Cache::open(d.path().join("c")).unwrap();
+        entry(&cache, "a", 1, 30);
+        entry(&cache, "b", 1, 10);
+        entry(&cache, "c", 1, 20);
+        // Not finished, or not an entry: not there for a job.
+        fs::remove_file(marker(&entry(&cache, "d", 1, 0))).unwrap();
+        fs::create_dir(cache.dir.join(format!("{}.tmp", "e".repeat(64)))).unwrap();
+        fs::write(cache.dir.join("f".repeat(64)), "").unwrap();
+        let held = cache.held(10);
+        assert_eq!(held, ["b", "c", "a"].map(|c| c.repeat(64)));
+        assert_eq!(cache.held(2), held[..2]);
+        assert!(Cache::open(d.path().join("empty")).unwrap().held(10).is_empty());
     }
 
     #[test]

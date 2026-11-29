@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
+import { cardVerifier } from '@/lib/cards';
 import { CHECK_CHALLENGE } from '@/lib/contract';
-import type { CreateVerifier, PendingMarketJson } from '@/lib/create-market';
+import { pickOrder, type CreateVerifier, type PendingMarketJson } from '@/lib/create-market';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { marketCollateralMicro } from '@/server/engine';
@@ -37,8 +38,10 @@ export default async function CreatePage({ searchParams }: Props) {
   const listed = (await listVerifiers()).items;
   const ready = listed.filter((v) => v.state === 'ready');
   // Ready ones, and those being prepared, which take markets in a few minutes.
-  const usable = listed.filter(
-    (v): v is typeof v & { state: 'ready' | 'preparing' } => v.state === 'ready' || v.state === 'preparing',
+  const usable = pickOrder(
+    listed.filter(
+      (v): v is typeof v & { state: 'ready' | 'preparing' } => v.state === 'ready' || v.state === 'preparing',
+    ),
   );
   const verifiers: CreateVerifier[] = await Promise.all(
     usable.map(async (v) => ({
@@ -50,6 +53,7 @@ export default async function CreatePage({ searchParams }: Props) {
       fields: v.parameters.challenge.fields,
       checks: await checks(v.id),
       state: v.state,
+      card: cardVerifier(v),
     })),
   );
 

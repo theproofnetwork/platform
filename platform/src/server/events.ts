@@ -19,19 +19,29 @@ export type EventKind =
   | 'market.created'
   | 'market.pending'
   | 'market.resolved'
+  | 'market.held'
+  | 'market.paused'
+  | 'market.resumed'
+  | 'market.voided'
+  | 'market.void_refused'
   | 'order.placed'
+  | 'transfer.sent'
   | 'account.created'
+  | 'account.platform'
+  | 'account.platform_handle_freed'
   | 'account.banned'
   | 'account.unbanned'
   | 'challenge.created'
   | 'problem.created'
   | 'verifier.created'
+  | 'verifier.official'
   | 'submission.created'
   | 'submission.decided'
   | 'comment.posted'
   | 'comment.mention_mailed'
   | 'onboarding.started'
-  | 'token.minted';
+  | 'token.minted'
+  | 'terms.accepted';
 
 export function log(kind: EventKind, refs: { accountId?: string | null; marketId?: string | null } = {}): void {
   const pool = getPool();

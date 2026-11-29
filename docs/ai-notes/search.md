@@ -46,6 +46,8 @@ Without `sort`, a search with words ranks by `relevance` and anything else by `n
 
 In a grouped list, "its" due dates are those that match the list's filter: an open list ranks a question by its open due dates. The row a question shows is its next deadline: an open due date first, else one past its due date and still being verified, else a resolved one.
 
+**Trending** (issue #76, `server/trending.ts`): not in the menu, but the home page's own section, which stands in for the full list until the viewer searches, filters or sorts; `sort=trending` on `GET /markets`. It lists only open markets that moved, ranked by the accounts whose net position changed by at least one share in the window (bought minus sold, a NO share counted as a short YES share, since a YES and a NO share together are a credit), then by those changes added up. The window is the last 24 hours, or the last 7 days when fewer than 10 open markets moved in the 24 hours; it is decided first, alone, so a busy platform only ever reads a day of trades (`orders_created_idx`). Like participants, it counts accounts, not trades: a trade and its reverse net to nothing, and one account counts once.
+
 **Later** (#28): volume that wash trades can't inflate (net position change, or money at risk), momentum (this week's participants against the market's usual), most uncertain, most or least likely (both cheap, from `headline`), biggest price moves (needs each market's price a day ago), most built on, most followed, recently resolved, most proofs submitted.
 
 ### Sorting comments

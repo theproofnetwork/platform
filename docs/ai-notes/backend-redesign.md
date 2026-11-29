@@ -13,7 +13,7 @@ Maintained by the AI. What is built, why, and how to run it, as of 2026-11-25. N
 | Postgres 19 | one VPS, dev and prod apart | schemas `public` (app) and `verify` | |
 | R2 | Cloudflare | `snapshots/`, `evidence/` (for good), `cache/` (archives), `images/`, `work/` (7 days), `nodes/` | |
 
-The roles are the point of the split: `verify` writes only its own schema, so whatever happens there can't touch markets or play money (`db/grants.ts`). The web app reads what ended from the outbox.
+The roles are the point of the split: `verify` writes only its own schema, so whatever happens there can't touch markets or play money (`db/grants.ts`). The web app reads what ended from the outbox. For the admin board (`/admin`, issue #81) `app` also reads `verify.archives` and `verify.nodes` without its `token_sha256` column, and writes neither.
 
 ## From a submission to a verdict
 1. The web app stores the submission (`snapshotting`) and asks for a copy of its repository. From then on it counts as submitted and holds its market. A machine is woken.
@@ -39,16 +39,18 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 - **Out of quota:** the node sends SIGTERM to a `grows` step in time; it saves and the run ends. Submitting again goes on from there. No run waits for quota, and no market waits for it.
 - **How long:** results, and archives that only one submission can use or that were never finished: a day after last use, two after they last grew. Other archives: until 100 GB are reached, then the least recently used.
 - **On a node:** unpacked images, and unpacked directories that steps read (`executor/src/cache.rs`), read-only, while there is room.
+- **Which node** (#23): a node asks for work with the digests of its unpacked images and the hashes of its unpacked directories (at most 64 and 256, the most recently used first). A job counts how many of its images and of the directories it reads from earlier groups a node has. Among the accounts with the fewest jobs running (the fairness order is unchanged), the node gets the job it has most of, then the oldest. For 15 s after it is due, a job is also left to an idle node that has more of it and asked in the last 10 s. Only the first 100 jobs in line (in the order without what nodes have) are looked at for this, so a long queue costs a lease little, and a node's lists are written only when they changed. What a node says counts only while at least 90% of its last 10 leases ended well, and at least one did, and while it holds fewer than 2 jobs that need what it says it has. A lease ends well when the node reports; it ends badly when the node failed the job (or had no room, or its lease ran out) and the job then ended well on another node, as for benching, so a submission that fails everywhere turns off no node's preference. So a node that says it has everything and stalls never gets first pick. A node that says a copy was bad, of a copy that isn't the one in use, isn't penalized, but doesn't get that job again for 10 min and isn't waited for as warm for it; of the copy in use it may go on at once, as that copy is made again. A node may lie: it only chooses for itself, and holds a job up 15 s at most, as every input is still checked by its hash. A node that says nothing has nothing, which is the old order. The Worker reads at most 64 KB of a lease request, and of each list only the first 64 or 256 entries. Archives that a job extends aren't kept on a node, so they don't count.
 
 ## Isolation
 - A sandbox per step: no network, read-only image and inputs, limits for CPU, memory, processes, disk and time, as `nobody`. `/out` is a file system of its own. Only plain files are taken from it, never through a link.
+- gVisor caches what a step reads of the image and of its inputs (`--file-access-mounts=exclusive`, issue #19): nothing changes them while a step runs, and the cache is the sandbox's own. `/out` isn't cached (a mount hint, `share: shared`), because the node looks at its size while the step runs.
 - Images are hostile until unpacked in a sandbox. Our copy of one is its registry's manifests and blobs, which each node checks against the image's digest.
 - A fetch reaches the public addresses of one host on port 443, enforced outside the sandbox.
 - A node checks its own sandbox before it leases anything (`selftest.rs`).
 - **Accepted:** machines are shared, and a verifier runs once. Who escapes gVisor controls that machine until it ends, and can forge reports of jobs it leases. Nodes hold no credential but their tokens, lease nothing after 6 hours and are removed after 12.
 
 ## Decisions
-- **Yannick:** quota instead of a time limit; scale to zero on AWS; a challenge belongs to one verifier, with that verifier's fields, and the repository is optional; submissions are repositories for now; axioms are fixed; submission exports aren't kept (only their hash), challenge exports are kept for good; no trial run when a verifier is registered; pausing and voiding markets is #16; a new deployment starts fresh. Merging doesn't wait for a full Mathlib build, nor for the frontend.
+- **Yannick:** quota instead of a time limit; scale to zero on AWS; a challenge belongs to one verifier, with that verifier's fields, and the repository is optional; submissions are repositories for now; axioms are fixed, except that a challenge may be constructive (no `Classical.choice`, #45); submission exports aren't kept (only their hash), challenge exports are kept for good; no trial run when a verifier is registered; pausing and voiding markets is #16; a new deployment starts fresh. Merging doesn't wait for a full Mathlib build, nor for the frontend.
 - **vinext** instead of issue #8's OpenNext, as Cloudflare recommends. Only `server/runtime.ts` and `src/worker.ts` know it. Deploy with `vinext-cloudflare deploy` (gradual), as a plain deploy answers 503 for a moment (vinext #3623).
 - **Two Workers per environment.** Previews (#15) would share the dev pair.
 - **qedmarket.com is the dev web Worker, behind a shared password (Benedict, 2026-11-26).** The old site on ben-docker-1 is gone from the apex. Cloudflare Access no longer guards the web Worker; `SITE_PASSWORD` (HTTP Basic, any user name, then a cookie) does, in `server/site-gate.ts`. API keys pass to `/api/v1/*` without it; `/healthz` is open. The verification Worker stays behind Access.
@@ -92,4 +94,4 @@ Each Worker names the other, so a new pair is deployed twice. Nodes already runn
 ## Not built
 - A user choosing resources (the queue can), JSON Schemas per output, sharing the cost of dependency builds (#13).
 - Frontend for the new challenge format. Production.
-- Speed: #19 to #22. Scheduling: #23.
+- Speed: #19 to #22. Scheduling (#23) beyond what a node has unpacked: a run's jobs preferring its machine, and the scaler counting jobs a running machine will take soon.

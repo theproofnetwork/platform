@@ -280,7 +280,10 @@ async function main() {
         label,
         () => Promise.all([listMarkets({ ...home, ...filter, ...page }), countMarkets({ ...home, ...filter })]),
       ]),
+      // The home page's trending section (issue #76), in place of the full list.
+      ['home, trending, top 10', () => listMarkets({ ...home, sort: 'trending', limit: 10, summary: true })],
       ['API, all markets, most participants', () => listMarkets({ sort: 'participants', ...page })],
+      ['API, all markets, trending', () => listMarkets({ sort: 'trending', ...page })],
       [
         'API, all markets, most participants, page 20',
         () => listMarkets({ sort: 'participants', ...page, cursor: Buffer.from('+950').toString('base64url') }),
