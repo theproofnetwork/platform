@@ -216,11 +216,11 @@ Ranked by expected benefit for a mathematician new to trading, then by effort (S
 
 ## 10. Needs a decision
 
-These change how markets work, not only how they look. They need a decision on the relevant issue before anyone builds them.
+These change how markets work, not only how they look. Two are decided; the others need a decision on the relevant issue before anyone builds them.
 
-- **The rule's exact wording and what it promises** (recommendation 1). Does a submission count "by the due date" when it is made by then, or when it is verified by then? Today it is "made by" [Q2], and #36 is open on how long a market waits.
+- **Decided (Tobias, 2026-11-29, on PR #91):** a proof counts if it is **submitted** by the due date, as today [Q2]. How long a market waits for its verdict is still open in #36.
 - **What a market past its due date shows, and whether trading stays open** (recommendation 4): #36.
-- **Whether incoherent prices across due dates are only flagged, or prevented** (recommendation 3). Preventing them would mean linking the markets' pricing, which is a market design change.
+- **Decided (Tobias, 2026-11-29, on PR #91):** incoherent prices across due dates are **neither flagged nor prevented**; the market handles them (a later date priced below an earlier one is an arbitrage traders can take). Recommendation 3 is dropped.
 - **E-mail notifications** (recommendation 8): which events, the default, and how often.
 
 ## Sources
