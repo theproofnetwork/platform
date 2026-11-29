@@ -28,6 +28,7 @@ import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
   accounts,
+  marketMails,
   markets,
   problemParticipants,
   problems,
@@ -290,7 +291,7 @@ async function reset() {
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
       verify.nodes, verify.archives, verify.images, verify.cloud_spend,
-      events, rate_limit_buckets, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
+      events, rate_limit_buckets, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
@@ -1439,6 +1440,9 @@ async function main() {
   await db.execute(
     sql`update problems p set last_comment_at = (select max(c.created_at) from comments c where c.problem_id = p.id)`,
   );
+  // The resolutions above queued mail to their holders and followers (issue #94): these are made-up
+  // people, so none of it is sent.
+  await db.delete(marketMails);
 
   const [resolved] = await db
     .select({ n: sql<number>`count(*)::int`, no: sql<number>`count(*) filter (where ${outcomes.label} = 'no')::int` })

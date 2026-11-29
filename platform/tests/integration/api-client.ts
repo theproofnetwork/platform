@@ -73,6 +73,7 @@ const ROUTES = [
   'me/password',
   'me/terms',
   'me/agent-code',
+  'mail/unsubscribe',
   'onboarding',
   'agent/code',
   'agent/token',

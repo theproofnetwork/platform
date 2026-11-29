@@ -8,6 +8,7 @@ import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
 import { EngineError } from './errors';
 import * as events from './events';
+import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
 import { credit, type Db, type Executor } from './ledger';
 import { problemForChallenge } from './problems';
@@ -574,6 +575,8 @@ export async function resolve(
       }
     }
     await tx.update(positions).set({ sharesMicro: 0n }).where(inArray(positions.outcomeId, outcomeIds));
+    // Who held it, for the mail after the commit (issue #94): from here on its positions are zero.
+    const holders = held.filter((p) => p.sharesMicro > 0n).map((p) => p.accountId);
 
     // What the market maker has left goes back to the creator (specs/platform.md).
     const [maker] = await tx.select().from(accounts).where(eq(accounts.id, market.makerAccountId));
@@ -592,6 +595,7 @@ export async function resolve(
         headline: verdict === 'yes' ? 1 : 0,
       })
       .where(eq(markets.id, marketId));
+    await queueResolutionMail(tx, market.problemId, marketId, holders);
     return true;
   });
 

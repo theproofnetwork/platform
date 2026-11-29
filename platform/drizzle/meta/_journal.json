@@ -176,6 +176,13 @@
       "when": 1795967822212,
       "tag": "0024_resubmit_window",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795968275468,
+      "tag": "0025_market_mails",
+      "breakpoints": true
     }
   ]
 }

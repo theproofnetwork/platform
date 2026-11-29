@@ -1231,6 +1231,10 @@ export const Me = z
     mentionMailOptIn: z
       .boolean()
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
+    marketMailOptIn: z.boolean().meta({
+      description:
+        'Whether you are emailed when a market you hold shares in, or one of a problem you follow, resolves.',
+    }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
     banned: z.boolean().meta({
@@ -1278,6 +1282,7 @@ export const AccountBan = z
 export const UpdateMeRequest = z
   .object({
     mentionMailOptIn: z.boolean().optional(),
+    marketMailOptIn: z.boolean().optional(),
     displayName: z
       .string()
       .trim()
@@ -1292,6 +1297,16 @@ export const UpdateMeRequest = z
   })
   .strict()
   .meta({ id: 'UpdateMeRequest' });
+
+export const UnsubscribeQuery = z
+  .object({
+    token: z.string().min(1).max(200).meta({ description: 'The token from the link in the mail.' }),
+  })
+  .meta({ id: 'UnsubscribeQuery' });
+
+export const Unsubscribed = z
+  .object({ marketMailOptIn: z.literal(false) })
+  .meta({ id: 'Unsubscribed', description: 'The mail when markets you hold or follow resolve is off.' });
 
 export const Positions = z
   .object({
