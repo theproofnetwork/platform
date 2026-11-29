@@ -280,7 +280,7 @@ function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: 
   const costMicro = costToMicro(costToTrade(board.q, index, delta, board.b));
   // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
   if (costMicro === 0n) {
-    throw new EngineError('invalid_size', 'too small a trade: it would cost 0 \\$', {
+    throw new EngineError('invalid_size', 'too small a trade: it would cost 0 𝕚', {
       sharesMicro: sharesMicro.toString(),
     });
   }

@@ -156,17 +156,19 @@ const MAX_BAD = 3;
 /**
  * A node found that a copy isn't what the image's digest says. It is made
  * again, a few times. That isn't a failure of the image, and operators are told.
+ * False when it isn't the copy in use (nothing is done then).
  */
-export async function copyAgain(tx: Executor, digest: string, sha256: string, now: Date): Promise<void> {
+export async function copyAgain(tx: Executor, digest: string, sha256: string, now: Date): Promise<boolean> {
   const bad = and(eq(images.digest, digest), eq(images.sha256, sha256), eq(images.status, 'done'));
   const [row] = await tx.select().from(images).where(bad).for('update');
-  if (!row) return;
+  if (!row) return false;
   await tx.insert(outbox).values({ kind: 'image.bad', createdAt: now });
   console.error(JSON.stringify({ level: 'error', msg: 'a copy of an image is bad', image: row.name, sha256 }));
   await tx
     .update(images)
     .set({ status: row.bad + 1 < MAX_BAD ? 'queued' : 'done', sha256: null, bad: row.bad + 1 })
     .where(eq(images.digest, digest));
+  return true;
 }
 
 function again(failures: number, now: Date) {

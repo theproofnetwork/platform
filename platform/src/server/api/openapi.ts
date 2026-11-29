@@ -1,5 +1,6 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
+import * as A from './admin-schemas';
 import * as S from './schemas';
 
 /**
@@ -31,7 +32,7 @@ function op(
     alsoOk?: { status: 200 | 201 | 202; schema: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
+    errors?: Partial<Record<400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
   },
 ): RouteConfig {
   const { ok, alsoOk, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -126,7 +127,12 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['verifiers'],
       summary: 'A verifier',
       request: { params: idParam },
-      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, by id or slug.' },
+      ok: {
+        status: 200,
+        schema: S.VerifierPage,
+        description:
+          'The verifier, by id or slug, with who registered it, its markets’ count and volume, and its other versions.',
+      },
       errors: { 404: 'not_found' },
     }),
   );
@@ -147,6 +153,19 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'put',
+      path: '/verifiers/{id}/official',
+      tags: ['verifiers'],
+      summary: 'Mark a verifier official',
+      description: 'Admins only. Official: checked and maintained by the platform, shown with a tick.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.OfficialVerifierRequest) },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'put',
       path: '/verifiers/{id}/block',
       tags: ['verifiers'],
       summary: 'Block a verifier',
@@ -155,6 +174,20 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'admin',
       request: { params: idParam, ...body(S.BlockVerifierRequest) },
       ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/verifiers/{id}/images/retry',
+      tags: ['verifiers'],
+      summary: 'Copy a verifier’s images again',
+      description:
+        'Admins only. Queues every image copy of the verifier that failed (its `state` is `failed`), without registering it again. The verifier is `preparing` until the copies are done; nothing changes for images already copied.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, as it is now.' },
       errors: { 404: 'not_found' },
     }),
   );
@@ -404,6 +437,44 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/problems/{id}/forecast',
+      tags: ['problems'],
+      summary: 'When it gets solved',
+      description:
+        'Its open markets read together: each due date’s YES price is P(solved by then). The prices are fitted to rise with the due date, linear in between from 0 now, and give 𝔼, the expected solve date given a solve by the last due date; also as it was a day ago.',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.ProblemForecast, description: 'The forecast.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/markets/{id}/history',
+      tags: ['markets'],
+      summary: 'YES price history, sampled',
+      description:
+        'At most `points` + 1 points, however many fills: for sparklines. Every fill: `GET /markets/{id}/orders`.',
+      request: { params: idParam, query: S.HistoryQuery },
+      ok: { status: 200, schema: S.PriceHistory, description: 'The history.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/ranking',
+      tags: ['accounts'],
+      summary: 'The traders’ ranking',
+      description:
+        'Traders by profit realised in resolved markets (winning shares paid minus what every order in them cost), the most first. Only accounts with a public profile are listed.',
+      request: { query: S.RankingQuery },
+      ok: { status: 200, schema: S.Ranking, description: 'The ranking.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/markets/{id}/orders',
       tags: ['markets'],
       summary: 'The price tape',
@@ -426,7 +497,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.TradeRequest) },
       ok: { status: 200, schema: S.Quote, description: 'The quote.' },
       errors: {
-        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
         409: 'market_not_open, market_closed, market_paused (an admin paused it) or insufficient_shares.',
       },
@@ -443,7 +514,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
-        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
         409: 'market_not_open, market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
@@ -458,7 +529,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A market’s submissions',
       description:
-        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them.',
+        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
@@ -471,10 +542,10 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. A pass takes two agreeing runs on different machines. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
-      ok: { status: 201, schema: S.Submission, description: 'The submission, queued for checking.' },
+      ok: { status: 201, schema: S.Submission, description: 'The new submission: `snapshotting` or `queued`.' },
       errors: {
         404: 'not_found',
         409: 'market_not_open or market_closed (past its due date).',
@@ -490,10 +561,45 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A problem’s submissions',
       description:
-        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them.',
+        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins. `status` filters within what you may see.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/submissions/{id}/retry',
+      tags: ['submissions'],
+      summary: 'Retry a stalled submission',
+      description:
+        'Admins only. A `stalled` submission failed on our side too often and holds every market it counts for open. This runs it again: it goes back to `queued` with a new run, paid by its author like the first. Only while an unresolved market still counts for it (it was made by that market’s due date), and only while its verifier can run.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Submission, description: 'The submission, queued again.' },
+      errors: {
+        402: 'quota_exhausted: its author’s verification quota is used up.',
+        404: 'not_found',
+        409: 'not_stalled; not_copied (its repository was never copied: give up instead); market_not_open (no unresolved market counts for it); or locator_conflict (its author submitted the same again).',
+        422: 'verifier_unusable: the verifier is blocked or its images could not be copied.',
+        429: 'rate_limited, or too_many_runs for its author.',
+        503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/submissions/{id}/give-up',
+      tags: ['submissions'],
+      summary: 'Give up on a stalled submission',
+      description:
+        'Admins only. Ends a `stalled` submission as `couldnt_finish` with reason `abandoned`. The markets it held settle without it: one past its due date resolves NO if nothing else made in time passed or is still waiting.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Submission, description: 'The submission, ended.' },
+      errors: { 404: 'not_found', 409: 'not_stalled' },
     }),
   );
   r.registerPath(
@@ -502,7 +608,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/submissions/{id}',
       tags: ['submissions'],
       summary: 'A submission',
-      description: 'Public, like its locator.',
+      description:
+        'Public once it has `passed`. Until then, and if it ends otherwise, only its submitter and admins see it; to anyone else it is a 404, as if it didn’t exist.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Submission, description: 'The submission.' },
       errors: { 404: 'not_found' },
@@ -517,9 +624,61 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Permanent: the job, the verdict, and the result of the run (logs, hashes, machine, cost).',
       request: { params: idParam },
       ok: { status: 200, schema: S.Evidence, description: 'The evidence.' },
-      errors: { 404: 'not_found: no such submission, or no verdict yet.' },
+      errors: {
+        404: 'not_found: no such submission, no verdict yet, or a submission you may not see (one that hasn’t passed).',
+      },
     }),
   );
+
+  // -- browsable copies (#148) ----------------------------------------------------
+  for (const [of, plural, tag] of [
+    ['challenge', 'challenges', 'markets'],
+    ['submission', 'submissions', 'submissions'],
+  ] as const) {
+    const hidden =
+      of === 'submission'
+        ? { 403: 'source_private: it hasn’t passed, and the viewer is neither its submitter nor an admin.' }
+        : {};
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source`,
+        tags: [tag],
+        summary: `A ${of}’s files, from our copy`,
+        description:
+          'The files of qedmarket’s own copy of the repository at the pinned commit, taken with the snapshot every run uses; never GitHub. A submission’s are shown to everyone once it passes, before only to its submitter and admins.',
+        request: { params: idParam },
+        ok: { status: 200, schema: S.SourceListing, description: 'The file list.' },
+        errors: { 404: `not_found: no such ${of}.`, ...hidden },
+      }),
+    );
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source/file`,
+        tags: [tag],
+        summary: 'One file of the copy',
+        description:
+          'Its bytes, as `text/plain; charset=utf-8`, to save (`Content-Disposition: attachment`). Only files the listing shows.',
+        request: { params: idParam, query: S.SourceFileQuery },
+        ok: { status: 200, description: 'The file, as plain text.' },
+        errors: { 404: 'not_found: no copy, or no such file shown in it.', ...hidden },
+      }),
+    );
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source/archive`,
+        tags: [tag],
+        summary: 'The whole copy, as a tar',
+        description:
+          'The archive as stored (`application/x-tar`): `qedmarket-index.json`, the list of every file, then the text files.',
+        request: { params: idParam },
+        ok: { status: 200, description: 'The tar.' },
+        errors: { 404: 'not_found: no copy was kept.', ...hidden },
+      }),
+    );
+  }
 
   // -- comments ---------------------------------------------------------------
   r.registerPath(
@@ -786,6 +945,19 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/me/settlements',
+      tags: ['me'],
+      summary: 'What resolved markets paid you',
+      description:
+        'One item per resolved market you held shares in when it resolved, or created: the payout of each position (one unit per winning share) and, for your own markets, the collateral returned. Positions are zeroed when a market resolves, so they leave `/me/positions`; this is where their result is.',
+      scope: 'read',
+      request: { query: S.PageQuery },
+      ok: { status: 200, schema: S.Settlements, description: 'The latest resolved first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/me/pending-markets',
       tags: ['me'],
       summary: 'Your pending markets',
@@ -856,6 +1028,23 @@ export function buildRegistry(): OpenAPIRegistry {
         403: 'session_required, or account_banned: the account is banned by an admin.',
         409: 'password_already_set',
       },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/terms',
+      tags: ['me'],
+      summary: 'Agree to the terms of use',
+      description:
+        'Records that you agree to the version of the terms of use in force (`/terms`), with the time. ' +
+        '`GET /me` says which version that is (`terms.currentVersion`) and which one you last agreed to. ' +
+        'Agreeing again to the same version keeps the first time. Every agreement is kept, with how it was given (here: `banner` for a session, `api_key` for a key). ' +
+        'An agent should call this only when its person asks it to: agents agree through their person. API keys keep working while an account has agreed only to an older version. A banned account can still agree.',
+      scope: 'trade',
+      request: body(S.AcceptTermsRequest),
+      ok: { status: 200, schema: S.TermsAcceptance, description: 'What you have agreed to now.' },
+      errors: { 409: 'terms_outdated: `version` is not the version in force; read /terms again.' },
     }),
   );
   r.registerPath(
@@ -966,17 +1155,69 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Approve or decline an agent’s sign-in link',
       description:
         'For the person, on `/agent/connect/<id>`. Signed-in session only, never with a token. ' +
-        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link.',
+        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link. ' +
+        'Approving with `termsVersion` is agreeing to the terms of use the page showed.',
       sessionOnly: true,
       request: body(S.AgentLinkAnswerRequest),
       ok: { status: 204, description: 'Answered.' },
       errors: {
         403: 'session_required, or account_banned: the account is banned by an admin.',
+        409: 'terms_outdated: `termsVersion` is not the version in force; nothing was answered.',
         410: 'link_closed',
         422: 'invalid_code: the code is missing or wrong (`details.triesLeft`).',
       },
     }),
   );
+
+  // -- admin: the backend (issue #81) ------------------------------------------
+  const admin = (path: string, summary: string, description: string, schema: z.ZodType, query?: z.ZodObject) =>
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/admin/backend${path}`,
+        tags: ['admin'],
+        summary,
+        description: `Admins only; read only. ${description}`,
+        scope: 'admin',
+        ...(query && { request: { query } }),
+        ok: { status: 200, schema, description: 'What the verification backend is doing now.' },
+      }),
+    );
+  admin(
+    '',
+    'The backend at a glance',
+    'Counts of nodes, jobs, runs, archives, snapshots and image copies; the outbox, recent alarms and this month’s platform budget. Money here is real money, in micro-dollars.',
+    A.AdminOverview,
+  );
+  admin(
+    '/nodes',
+    'Nodes',
+    'Machines that may lease jobs (`state=active`, the default) or all known ones: pool, state, current job, last contact. Never their tokens.',
+    A.AdminNodeList,
+    A.AdminNodeQuery,
+  );
+  admin(
+    '/jobs',
+    'Jobs',
+    'What nodes lease, with their run: queued and leased in the queue’s order (`state=open`), or what ended in the last 7 days with its outcome (`state=ended`).',
+    A.AdminJobList,
+    A.AdminJobQuery,
+  );
+  admin(
+    '/archives',
+    'Archives',
+    'Outputs kept between runs, most recently used first; their total against the limit is in `GET /admin/backend`.',
+    A.AdminArchiveList,
+    A.AdminPageQuery,
+  );
+  admin(
+    '/snapshots',
+    'Snapshots',
+    'The copies of challenges’ and submissions’ repositories (`kind`), newest first.',
+    A.AdminSnapshotList,
+    A.AdminSnapshotQuery,
+  );
+  admin('/images', 'Image copies', 'Copies of verifiers’ images, newest first.', A.AdminImageList, A.AdminPageQuery);
 
   return r;
 }
@@ -991,7 +1232,7 @@ export function openApiDocument() {
       version: '1.0.0',
       description:
         'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
-        'Amounts are in `\\$`, the play currency, as integer micro-units (`1 \\$` = 1,000,000) sent as decimal strings. ' +
+        'Amounts are in `𝕚`, the play currency, as integer micro-units (`1 𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
         'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets.',
@@ -1007,6 +1248,7 @@ export function openApiDocument() {
       { name: 'me', description: 'The authenticated account.' },
       { name: 'sign-up', description: 'Making an account, for a person or by their agent.' },
       { name: 'meta', description: 'About the server itself.' },
+      { name: 'admin', description: 'For admins: what the verification backend is doing.' },
     ],
   });
   return cached;

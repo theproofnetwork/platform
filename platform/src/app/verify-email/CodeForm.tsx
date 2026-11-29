@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { CodeEntry } from '@/components/CodeEntry';
+import { TermsNotice } from '@/components/TermsNotice';
 import { Field, Fine, Input } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 import { clearPending, rememberPending } from '@/lib/pending-confirmation';
@@ -68,6 +69,7 @@ export function CodeForm({ initialEmail, next, resent }: { initialEmail: string;
           </>
         }
       />
+      <TermsNotice lead="If you have no account yet, confirming makes one, and by confirming" />
       <Fine className="mb-3">
         <Link href={next}>Keep browsing</Link> while you wait; you can come back here from the banner at the top.
       </Fine>
