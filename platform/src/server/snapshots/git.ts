@@ -27,8 +27,11 @@ import { ArchiveBuilder } from './source-archive';
  *
  * The content hash is the tree digest of `verifiers/lean/scripts/tree-digest.sh`
  * (the reference): sha256 over `"<mode> <sha256 of the blob> <path>\0"` for every
- * entry of `git ls-tree -r -z <commit>`, in that order. Submodules (gitlinks) have no
- * content in the repository and are refused.
+ * entry of `git ls-tree -r -z <commit>`, in that order. A submodule (a gitlink) has no
+ * content in the repository: its record is `"160000 <commit id> <path>\0"`, it counts no
+ * lines and isn't in the browsable copy. It is copied as it is, so it is an empty folder
+ * once checked out, as Lake leaves it in a dependency (#176); the first one's path is
+ * returned, as challenges and submissions refuse them.
  */
 
 export const LIMITS = {
@@ -67,6 +70,8 @@ export interface TakenSnapshot {
   lineCount: number;
   /** The browsable copy of its text files (#148, `source-archive.ts`); gone after `cleanup`. */
   sources: { path: string; sha256: string; bytes: number };
+  /** The path of the commit's first submodule (#176), as text; null when it has none. */
+  submodule: string | null;
   cleanup(): Promise<void>;
 }
 
@@ -118,6 +123,7 @@ export async function takeSnapshot(ref: GitRef, options: TakeOptions = {}): Prom
       keptFile: kept,
       lineCount: lines,
       sources: { path: sourcesPath, sha256: createHash('sha256').update(archive).digest('hex'), bytes: archive.length },
+      submodule: submodulePath(entries),
       cleanup,
     };
   } catch (err) {
@@ -214,9 +220,20 @@ async function fetchCommit(git: Git, repo: string, ref: GitRef, limits: Limits):
 
 interface TreeEntry {
   mode: string;
+  /** A blob's id; a submodule's commit id. */
   oid: string;
   path: Buffer;
+  /** A blob's size; 0 for a submodule. */
   size: number;
+}
+
+/** A submodule (a gitlink): a commit of another repository, whose content isn't in this one. */
+const GITLINK = '160000';
+
+/** The commit's first submodule (#176), as the browsable copy writes a path. */
+export function submodulePath(entries: { mode: string; path: Buffer }[]): string | null {
+  const first = entries.find((e) => e.mode === GITLINK);
+  return first ? first.path.subarray(0, 1024).toString('utf8') : null;
 }
 
 async function listTree(git: Git, repo: string, commit: string, limits: Limits): Promise<TreeEntry[]> {
@@ -230,12 +247,11 @@ async function listTree(git: Git, repo: string, commit: string, limits: Limits):
     const tab = record.indexOf(9);
     // "<mode> SP <type> SP <oid> SP+ <size>"
     const [mode, type, oid, size] = record.subarray(0, tab).toString('latin1').split(/ +/);
-    if (type !== 'blob') {
-      throw new SnapshotError(
-        'submodules_not_supported',
-        `${record.subarray(tab + 1).toString()} is a submodule; its content isn't in the repository`,
-      );
+    if (mode === GITLINK && type === 'commit') {
+      entries.push({ mode, oid, path: Buffer.from(record.subarray(tab + 1)), size: 0 });
+      continue;
     }
+    if (type !== 'blob') throw new Error(`ls-tree: an entry of type ${type}`);
     bytes += Number(size);
     entries.push({ mode, oid, path: Buffer.from(record.subarray(tab + 1)), size: Number(size) });
   }
@@ -256,9 +272,9 @@ async function treeDigest(
   keepFile: string | undefined,
   limits: Limits,
 ): Promise<{ digest: string; kept: string | null; lines: number }> {
-  const oids = [...new Set(entries.map((e) => e.oid))];
+  const oids = [...new Set(entries.filter((e) => e.mode !== GITLINK).map((e) => e.oid))];
   const keepOid = keepFile
-    ? entries.find((e) => e.path.toString() === keepFile && e.mode !== '120000')?.oid
+    ? entries.find((e) => e.path.toString() === keepFile && e.mode !== '120000' && e.mode !== GITLINK)?.oid
     : undefined;
   const blobSha = new Map<string, string>();
   // Each blob's lines, or null for a binary one.
@@ -284,7 +300,8 @@ async function treeDigest(
 
   const digest = createHash('sha256');
   for (const e of entries) {
-    digest.update(`${e.mode} ${blobSha.get(e.oid)} `);
+    // A submodule's commit id stands for its content, which isn't here.
+    digest.update(`${e.mode} ${e.mode === GITLINK ? e.oid : blobSha.get(e.oid)} `);
     digest.update(e.path);
     digest.update('\0');
   }
@@ -304,7 +321,9 @@ async function treeDigest(
  * The browsable copy (#148): every file in `ls-tree` order, with the content of each regular file the archive may
  * take, read a second time through `git cat-file --batch`, one blob at a time.
  */
-async function sourceArchive(git: Git, repo: string, entries: TreeEntry[]): Promise<Buffer> {
+async function sourceArchive(git: Git, repo: string, all: TreeEntry[]): Promise<Buffer> {
+  // A submodule is no file of the repository (#176).
+  const entries = all.filter((e) => e.mode !== GITLINK);
   const builder = new ArchiveBuilder();
   const wanted = entries.filter((e) => ArchiveBuilder.wants(e.mode, e.size));
   let next = 0;
