@@ -190,6 +190,13 @@
       "when": 1795968734058,
       "tag": "0026_transfers",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795969832516,
+      "tag": "0027_search_retrieval",
+      "breakpoints": true
     }
   ]
 }

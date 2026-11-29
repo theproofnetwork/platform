@@ -1,3 +1,4 @@
+import { SEARCH_MODES } from '@/lib/search-ranking';
 import { z } from 'zod';
 import { Manifest, Sha256 as Sha256Hex } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
@@ -467,6 +468,14 @@ export const MarketList = z
   .object({
     items: z.array(Market),
     nextCursor: Cursor,
+    semantic: z.boolean(),
+    searchMode: z.enum(SEARCH_MODES),
+    fallbackReason: z.string().optional(),
+    candidateCount: z
+      .number()
+      .int()
+      .optional()
+      .meta({ description: 'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.' }),
     ignored: z.array(z.string()).meta({
       description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
     }),
@@ -480,6 +489,13 @@ const QueryFlag = z
   .optional();
 
 export const MarketListQuery = PageQuery.extend({
+  search: z
+    .enum(SEARCH_MODES)
+    .optional()
+    .meta({
+      description:
+        'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
+    }),
   status: z
     .enum([...MarketStatus.options, 'all'])
     .optional()
