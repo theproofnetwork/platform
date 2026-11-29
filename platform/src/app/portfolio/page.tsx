@@ -165,9 +165,8 @@ export default async function PortfolioPage({
                       <FootnoteRef k="a" />
                     </Th>
                     <Th numeric className="pl-6">
-                      {/* Δ: the change to your cash (#158); footnote b says so. */}
-                      <span aria-label="Change">Δ</span>
-                      <FootnoteRef k="b" />
+                      {/* Δ: the change to your cash (#158). */}
+                      <span aria-label="Change to your cash">Δ</span>
                     </Th>
                   </tr>
                 </thead>
@@ -212,12 +211,7 @@ export default async function PortfolioPage({
                 </TableBody>
               </Table>
             </ScrollArea>
-            <FootnoteList
-              notes={[
-                { k: 'a', text: 'Average price per share.' },
-                { k: 'b', text: 'Change to your cash: a buy spends, a sale pays.' },
-              ]}
-            />
+            <FootnoteList notes={[{ k: 'a', text: 'Average price per share.' }]} />
             {(cursor || trades.nextCursor) && (
               <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
                 {cursor && (
