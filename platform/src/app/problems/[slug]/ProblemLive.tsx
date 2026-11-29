@@ -1,5 +1,6 @@
 'use client';
 
+import { exactTime } from '@/components/ExactTime';
 import { SolvedMark } from './SolvedMark';
 import type { SubmissionJson } from '@/lib/submissions';
 import { Plus, UserRound } from 'lucide-react';
@@ -44,7 +45,7 @@ import {
 } from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
-import { day, money, pct } from '@/lib/format';
+import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
@@ -759,7 +760,10 @@ function SolvedBy({
                       style={{ background: colorOf(m.id) }}
                     />
                     <span className="sr-only">{marketDetails(m, pickedId === m.id)}</span>
-                    <span className="text-ink">{shortDay(m.dueAt)}</span>
+                    {/* Due today: the time, not the date (#78). */}
+                    <span className="text-ink">
+                      {day(m.dueAt) === day(new Date(now)) ? `${clock(m.dueAt)} UTC` : shortDay(m.dueAt)}
+                    </span>
                     <span className="text-muted">{money(m.volumeMicro, 0)}</span>
                     <span className="min-w-14 text-right whitespace-nowrap">
                       {m.status === 'resolved' && m.resolvedOutcome ? (
@@ -884,9 +888,9 @@ function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; c
       </p>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
         <dt className="text-muted">created</dt>
-        <dd className="font-mono">{day(m.createdAt)}</dd>
+        <dd className="font-mono">{exactTime(m.createdAt)}</dd>
         <dt className="text-muted">due</dt>
-        <dd className="font-mono">{day(m.dueAt)}</dd>
+        <dd className="font-mono">{exactTime(m.dueAt)}</dd>
         <dt className="text-muted">liquidity b</dt>
         <dd className="font-mono">{money(BigInt(Math.round(m.b)), 0)}</dd>
         <dt className="text-muted">collateral</dt>
@@ -905,7 +909,7 @@ function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; c
 function marketDetails(m: MarketJson, picked: boolean): string {
   return [
     m.question,
-    `Created ${day(m.createdAt)}, due ${day(m.dueAt)}.`,
+    `Created ${exactTime(m.createdAt)}, due ${exactTime(m.dueAt)}.`,
     `Liquidity b = ${money(BigInt(Math.round(m.b)), 0)}, collateral ${money(m.collateralMicro, 0)}; ${m.orderCount} ${m.orderCount === 1 ? 'trade' : 'trades'}, volume ${money(m.volumeMicro, 0)}.`,
     picked ? 'Click to unpick it.' : 'Click to trade it in the widget below.',
   ].join('\n');
