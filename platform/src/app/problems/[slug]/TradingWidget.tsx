@@ -1,18 +1,16 @@
 'use client';
 
 import { TriangleAlert, X } from 'lucide-react';
-import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { shortDate, useWidth } from '@/components/cards/useWidth';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { refusal } from '@/components/orders';
 import { SignInLink } from '@/components/SignInLink';
 import { Button, cn, Input, Note, SegmentedControl } from '@/components/ui';
-import { carriedStakes, STAKE_PARAM, stakeReturnPath } from '@/lib/carry-stake';
+import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
-import { authHref } from '@/lib/return-to';
 import {
   afterPlacing,
   beliefOf,
@@ -92,9 +90,8 @@ export function TradingWidget({
   carried?: string | null;
 }) {
   const router = useRouter();
-  const pathname = usePathname();
   const open = markets.filter((m) => m.status === 'open');
-  const [stages, setStages] = useState<Stage[]>(() => carriedStakes(carried, markets));
+  const [stages, setStages] = useState<Stage[]>(() => carriedStakes(carried, markets, positions));
   // Read once: off the address again, so a reload or a shared link after betting doesn't stage it twice.
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -140,8 +137,8 @@ export function TradingWidget({
   const staged = placeable(stages, openIds, [...unresolved]);
   if (open.length === 0 && staged.length === 0) return null;
   const blocked = signedIn && !busy ? betBlocked(stages, openIds, [...unresolved]) : null;
-  // Where sign-in and sign-up come back to: this page, on this market, with what is staged (#92).
-  const returnTo = signedIn ? pathname : stakeReturnPath(pathname, markets, pickedId, staged);
+  // What sign-in and sign-up add to this page's address on the way back: the market, what is staged (#92).
+  const carry = signedIn ? undefined : stakeParams(markets, pickedId, staged);
   const { buysMicro, salesMicro } = stageTotals(staged);
   const beliefs = open.map(belief);
   const starts = open.map(start);
@@ -483,7 +480,7 @@ export function TradingWidget({
                 </Button>
               ) : (
                 <Button asChild size="md" className="bg-accent px-4">
-                  <SignInLink returnTo={returnTo}>Sign in to bet</SignInLink>
+                  <SignInLink params={carry}>Sign in to bet</SignInLink>
                 </Button>
               )}
             </div>
@@ -503,9 +500,9 @@ export function TradingWidget({
             {!signedIn && (
               <p className="mt-2 text-right text-xs text-muted">
                 New here?{' '}
-                <Link href={authHref('/sign-up', returnTo)} className="underline">
+                <SignInLink page="/sign-up" params={carry} className="underline">
                   Sign up
-                </Link>{' '}
+                </SignInLink>{' '}
                 for play money.
               </p>
             )}

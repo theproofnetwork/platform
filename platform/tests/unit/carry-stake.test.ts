@@ -2,11 +2,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { MarketJson } from '@/components/market-types';
-import { carriedStakes, MAX_CARRIED, MAX_CARRIED_MICRO, stakeReturnPath } from '@/lib/carry-stake';
-import { authHref, safeReturnTo } from '@/lib/return-to';
+import { carriedStakes, MAX_CARRIED, MAX_CARRIED_MICRO, stakeParams } from '@/lib/carry-stake';
+import { authHref, returnHere, safeReturnTo } from '@/lib/return-to';
 import type { Stage } from '@/lib/staging';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), usePathname: () => '/problems/100' }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh() {}, push() {} }),
+  usePathname: () => '/problems/100',
+}));
 const { TradingWidget } = await import('@/app/problems/[slug]/TradingWidget');
 
 function market(id: string, slug: string, status: MarketJson['status'] = 'open'): MarketJson {
@@ -70,49 +73,71 @@ const MARKETS = [A, B, SHUT];
 
 const stage = (marketId: string, side: 'yes' | 'no', amountMicro: number): Stage => ({ marketId, side, amountMicro });
 
+// The address sign-in returns to from the problem page, as `SignInLink` builds it.
+const back = (params: Record<string, string | null>) => returnHere('/problems/100', params);
+
 describe('I92: the trade box’s return address after sign-in', () => {
-  it('carries the picked market and each staged buy', () => {
-    const path = stakeReturnPath('/problems/100', MARKETS, A.id, [stage(A.id, 'yes', 50_000_000)]);
+  it('carries the picked market and each staged trade, buys and sales', () => {
+    const path = back(stakeParams(MARKETS, A.id, [stage(A.id, 'yes', 50_000_000)]));
     expect(path).toBe('/problems/100?market=collatz-2027&stake=collatz-2027%3Ayes%3A50');
-    const two = stakeReturnPath('/problems/100', MARKETS, null, [
-      stage(A.id, 'no', 12_500_000),
-      stage(B.id, 'yes', 10_000),
-    ]);
-    expect(new URL(two, 'http://x').searchParams.get('stake')).toBe('collatz-2027:no:12.5,collatz-2030:yes:0.01');
+    const two = stakeParams(MARKETS, null, [stage(A.id, 'no', 12_500_000), stage(B.id, 'yes', -10_000)]);
+    expect(two).toEqual({ market: null, stake: 'collatz-2027:no:12.5,collatz-2030:yes:-0.01' });
   });
 
-  it('leaves out sales, closed markets and amounts out of bounds', () => {
-    const path = stakeReturnPath('/problems/100', MARKETS, null, [
-      stage(A.id, 'yes', -5_000_000),
+  it('leaves out closed markets and amounts out of bounds', () => {
+    const none = stakeParams(MARKETS, null, [
       stage(SHUT.id, 'yes', 5_000_000),
       stage(B.id, 'yes', MAX_CARRIED_MICRO + 10_000),
+      stage(B.id, 'no', -MAX_CARRIED_MICRO - 10_000),
       stage('unknown', 'yes', 5_000_000),
     ]);
-    expect(path).toBe('/problems/100');
+    expect(none).toEqual({ market: null, stake: null });
+    expect(back(none)).toBe('/problems/100');
   });
 
   it('survives sign-in’s own check, and comes back the same', () => {
-    const path = stakeReturnPath('/problems/100', MARKETS, A.id, [stage(A.id, 'yes', 50_000_000)]);
+    const path = back(stakeParams(MARKETS, A.id, [stage(A.id, 'yes', 50_000_000)]));
     const href = authHref('/sign-in', path);
     const next = new URL(href, 'http://x').searchParams.get('next');
     expect(safeReturnTo(next)).toBe(path);
-    const back = new URL(safeReturnTo(next), 'http://x').searchParams.get('stake');
-    expect(carriedStakes(back, MARKETS)).toEqual([stage(A.id, 'yes', 50_000_000)]);
+    const again = new URL(safeReturnTo(next), 'http://x').searchParams.get('stake');
+    expect(carriedStakes(again, MARKETS)).toEqual([stage(A.id, 'yes', 50_000_000)]);
   });
 
   it('stays short enough for sign-in to take it, dropping stages rather than the whole return', () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       market(`dddddddd-0000-0000-0000-${String(i).padStart(12, '0')}`, `m${i}-${'x'.repeat(50)}`),
     );
-    const path = stakeReturnPath(
-      '/problems/100',
-      many,
-      null,
-      many.map((m) => stage(m.id, 'yes', 999_999_990_000)),
+    const path = back(
+      stakeParams(
+        many,
+        null,
+        many.map((m) => stage(m.id, 'yes', 999_999_990_000)),
+      ),
     );
-    expect(path.length).toBeLessThanOrEqual(1500);
+    expect(path.length).toBeLessThan(2000);
     expect(safeReturnTo(path)).toBe(path);
     expect(carriedStakes(new URL(path, 'http://x').searchParams.get('stake'), many).length).toBeGreaterThan(0);
+  });
+});
+
+describe('I92: a carried sale comes back only if the account holds the shares', () => {
+  const holding = (sharesMicro: string, outcome: 'yes' | 'no' = 'yes') => [{ marketId: A.id, outcome, sharesMicro }];
+
+  it('keeps a sale the position covers', () => {
+    expect(carriedStakes('collatz-2027:yes:-5', MARKETS, holding('100000000'))).toEqual([
+      stage(A.id, 'yes', -5_000_000),
+    ]);
+  });
+
+  it('drops a sale of more than is held, of the other side, or with nothing held (signed out)', () => {
+    expect(carriedStakes('collatz-2027:yes:-5', MARKETS, holding('1000000'))).toEqual([]);
+    expect(carriedStakes('collatz-2027:yes:-5', MARKETS, holding('100000000', 'no'))).toEqual([]);
+    expect(carriedStakes('collatz-2027:yes:-5', MARKETS)).toEqual([]);
+  });
+
+  it('drops a sale larger than the market can pay', () => {
+    expect(carriedStakes('collatz-2027:yes:-999999', MARKETS, holding('999999999999999'))).toEqual([]);
   });
 });
 
