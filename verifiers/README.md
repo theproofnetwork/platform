@@ -1,6 +1,6 @@
 # Writing a verifier
 
-A verifier decides whether a submission solves a challenge. It is a **manifest** (JSON) and the **container images** it names. The platform runs the manifest's steps, each in its own sandbox, and works out the verdict. The Lean verifier ([theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier), folder `lean-v2`) is a complete example; `../contract/manifest.schema.json` is the exact format.
+A verifier decides whether a submission solves a challenge. It is a **manifest** (JSON) and the **container images** it names. The platform runs the manifest's steps, each in its own sandbox, and works out the verdict. The Lean verifier ([theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier), folder `src`) is a complete example; `../contract/manifest.schema.json` is the exact format.
 
 For now only admins register verifiers (`VERIFIER_AUTHORS=everyone` opens it, 5 a day for each account).
 
@@ -33,7 +33,7 @@ It accepts a submission whose program prints the same as the challenge's file `e
 
 ## Steps
 
-- **No network, nothing shared.** A step sees its image read-only, its inputs in `/in/<step>.<output>`, and writes to `/out`. `/in/job.json` says what is judged. `job.challenge` and `job.submission` are git bundles with one commit and no history: see `clone` in the Lean verifier's [px.py](https://github.com/theproofnetwork/lean-verifier/blob/main/lean-v2/px.py) for how to read one.
+- **No network, nothing shared.** A step sees its image read-only, its inputs in `/in/<step>.<output>`, and writes to `/out`. `/in/job.json` says what is judged. `job.challenge` and `job.submission` are git bundles with one commit and no history: see `clone` in the Lean verifier's [px.py](https://github.com/theproofnetwork/lean-verifier/blob/main/src/px.py) for how to read one.
 - **Outputs** are files. `"tree": true` makes one a directory, `"json": true` one whose value the platform reads, `"grows": true` a directory that is kept between runs.
 - **Groups** are what is paid for and run on one machine, one step after another. Groups that don't wait for each other run at the same time.
 - **Untrusted.** Mark every step that runs submitted code. Never let one decide to accept: at least one `check` must be trusted, and read only bytes.
