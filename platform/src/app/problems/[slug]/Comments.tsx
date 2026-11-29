@@ -2,6 +2,7 @@
 
 import { Check, Share } from 'lucide-react';
 import Link from 'next/link';
+import { AccountTick } from '@/components/AccountHandle';
 import { SignInLink } from '@/components/SignInLink';
 import { profilePath } from '@/lib/links';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -44,6 +45,8 @@ export interface CommentJson {
     displayName: string;
     url: string;
     isBot: boolean;
+    /** The platform's own account, @qedmarket: the official tick (#78). */
+    official: boolean;
     isYou: boolean;
     /** Per market of the problem, named by its label: "NO @ by 31 Jan 2027". */
     stake: { marketId: string; market: string; outcome: 'yes' | 'no'; sharesMicro: string }[];
@@ -686,6 +689,7 @@ function CommentItem({
           {c.author.isBot && <Badge>agent</Badge>}
           <Link href={profilePath(c.author.handle)} className="group inline-flex items-baseline gap-x-2">
             <bdi className="font-semibold text-ink group-hover:underline">{c.author.displayName}</bdi>
+            <AccountTick official={c.author.official} className="-ml-1" />
             <span className="font-mono text-xs group-hover:text-ink">@{c.author.handle}</span>
           </Link>
           {c.author.isYou && <span>(you)</span>}

@@ -821,6 +821,7 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
       followers: sql<number>`(select count(*)::int from ${follows} where ${follows.problemId} = ${p.id})`,
       traders: sql<number>`(select count(distinct o.account_id)::int from ${orders} o join ${markets} m on m.id = o.market_id where m.problem_id = ${p.id})`,
       creator: sql<string | null>`(select handle from ${accounts} where id = ${p.createdBy} and not is_house)`,
+      creatorOfficial: sql<boolean>`coalesce((select is_platform from ${accounts} where id = ${p.createdBy}), false)`,
     })
     .from(sql`(select 1) one`);
   return {
@@ -840,7 +841,9 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
     markets: items,
     followerCount: counts.followers,
     traderCount: counts.traders,
-    creator: counts.creator ? { handle: counts.creator, url: pageUrl(userPath(counts.creator)) } : null,
+    creator: counts.creator
+      ? { handle: counts.creator, official: counts.creatorOfficial, url: pageUrl(userPath(counts.creator)) }
+      : null,
     createdAt: p.createdAt,
   };
 }
@@ -989,6 +992,7 @@ export async function findProfile(handle: string, database: Db = getDb()) {
     handle: a.handle,
     displayName: a.displayName,
     isBot: a.isBot,
+    official: a.isPlatform,
     commentCount: counts.comments,
     submissionCount: counts.submissions,
     // The day it joined, not the moment (the review of #24).
@@ -1449,6 +1453,7 @@ export async function ranking(
     handle: string;
     display_name: string;
     is_bot: boolean;
+    is_platform: boolean;
     profit: string;
     invested: string;
     roi: number | null;
@@ -1459,7 +1464,7 @@ export async function ranking(
     proofs: number;
   }>(sql`
     with public_accounts as (
-      select a.id, a.handle, a.display_name, a.is_bot from ${accounts} a
+      select a.id, a.handle, a.display_name, a.is_bot, a.is_platform from ${accounts} a
       where not a.is_house ${q.agents ? sql`` : sql`and not a.is_bot`}
         and (exists (select 1 from ${comments} c where c.account_id = a.id)
           or exists (select 1 from ${markets} m where m.created_by = a.id)
@@ -1490,7 +1495,7 @@ export async function ranking(
       where status = 'passed' and account_id in (select id from public_accounts) group by account_id
     ),
     rows as (
-      select p.handle, p.display_name, p.is_bot,
+      select p.handle, p.display_name, p.is_bot, p.is_platform,
         coalesce(r.profit, 0) as profit,
         coalesce(r.invested, 0) as invested,
         case when coalesce(r.invested, 0) > 0 then r.profit::float8 / r.invested::float8 end as roi,
@@ -1511,6 +1516,7 @@ export async function ranking(
     handle: r.handle,
     displayName: r.display_name,
     isBot: r.is_bot,
+    official: r.is_platform,
     url: pageUrl(userPath(r.handle)),
     profitMicro: coarseSigned(BigInt(r.profit)),
     investedMicro: coarseStakeMicro(BigInt(r.invested)),

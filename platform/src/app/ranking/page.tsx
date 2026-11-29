@@ -96,6 +96,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
             rank: r.rank,
             handle: r.handle,
             isBot: r.isBot,
+            official: r.official,
             profitMicro: r.profitMicro.toString(),
             roi: r.roi,
             winRate: r.winRate,
