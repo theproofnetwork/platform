@@ -141,6 +141,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
     fills,
     statements,
     selected: typeof wanted === 'string' ? wanted : null,
+    stake: typeof query.stake === 'string' ? query.stake : null,
     comments: toWire(comments) as CommentListJson,
     linked: linked && (toWire(linked) as CommentThreadJson),
     related,

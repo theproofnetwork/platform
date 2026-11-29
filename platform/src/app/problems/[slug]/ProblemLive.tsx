@@ -62,6 +62,8 @@ export interface Initial {
   statements: Record<string, StatementJson>;
   /** The market the trade box opens on, by slug (`?market=`), if one was asked for. */
   selected: string | null;
+  /** The stages the trade box opens with (`?stake=`, unchecked until `lib/carry-stake.ts` reads it): issue #92. */
+  stake: string | null;
   /** The discussion's first page. */
   comments: CommentListJson;
   /** The comment a link opened the page on (`?comment=`), with its thread; issue #37. */
@@ -347,6 +349,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           positions={viewer.positions}
           onFilled={onFilled}
           range={ahead}
+          carried={initial.stake}
         />
       </div>
 
