@@ -1,5 +1,6 @@
 'use client';
 
+import { CHECK_MARK_PROBLEM, hasCheckMark } from '@/lib/names';
 import { useRouter } from 'next/navigation';
 import { track } from '@/lib/track';
 import { useState } from 'react';
@@ -36,6 +37,8 @@ export function Finish({
 
   async function submitName(e: React.FormEvent) {
     e.preventDefault();
+    // Said here, before anything is sent: the API refuses it too (`lib/names.ts`).
+    if (hasCheckMark(name)) return setError(`Please use ${CHECK_MARK_PROBLEM}.`);
     setBusy(true);
     setError(null);
     const res = await fetch('/api/v1/me', {

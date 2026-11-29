@@ -191,7 +191,12 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
   for (const source of sources) {
     const bundleSha256 = await upload(source.data);
     setSnapshotter({
-      take: async (git) => ({ snapshot: { ...git, sha256: sha(source.data), bundleSha256 }, keptFile: null }),
+      take: async (git) => ({
+        snapshot: { ...git, sha256: sha(source.data), bundleSha256 },
+        keptFile: null,
+        lineCount: null,
+        sources: null,
+      }),
     });
     await createSubmission({
       marketId: market.marketId,

@@ -19,7 +19,7 @@ describe('a holding’s P/L on the home page', () => {
   it('I60: a click shows it in the currency: it is a button saying so', () => {
     const html = render('1500000', '10000000');
     expect(html).toMatch(/^<button type="button"/);
-    expect(html).toContain('title="Show the change in \\$"');
+    expect(html).toContain('title="Show the change in 𝕚"');
     // Above the row's own link, so the click reaches it.
     expect(html).toContain('relative z-10');
   });
@@ -32,6 +32,6 @@ describe('a holding’s P/L on the home page', () => {
   });
 
   it('I60: without a cost to compare with, it is in the currency', () => {
-    expect(render('2000000', '0')).toContain('>+2.00\u00a0\\$<');
+    expect(render('2000000', '0')).toContain('>+2.00\u202f𝕚<');
   });
 });

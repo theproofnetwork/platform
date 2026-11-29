@@ -12,5 +12,15 @@ export const REPLY_PAGE = 20;
  * newest first (the default), oldest first, or those with the most direct
  * replies first. Replies under a comment are always oldest first.
  */
-export const COMMENT_SORTS = ['new', 'old', 'replies'] as const;
+export const COMMENT_SORTS = ['new', 'old', 'replies', 'relevant'] as const;
+
+/**
+ * "Relevant" (issue #77): reactions and replies, decaying with age, as
+ * Hacker News ranks stories: `(1 + reactions + 2·replies) / (hours + 2)^1.5`.
+ * A reply counts twice a reaction, as it took more to write.
+ */
+export const RELEVANCE_GRAVITY = 1.5;
+
+/** The longest search of a discussion. */
+export const COMMENT_SEARCH_MAX = 200;
 export type CommentSort = (typeof COMMENT_SORTS)[number];
