@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, lt, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, lt, notInArray, or, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
@@ -25,7 +25,8 @@ import { afterVerdict } from './verification/outcome';
  * compute queue (`compute/queue.ts`).
  *
  * The same locators again return the existing submission instead of a second
- * one: a stored `passed` or `rejected` verdict is reused without a new run, a
+ * one: a stored `passed` verdict (anyone's) or `rejected` verdict (the same
+ * account's: a rejection is private, issue #144) is reused without a new run, a
  * queued or running one is not run twice. After `couldnt_finish` it queues a
  * new one (F-005-AC2), and after `stalled`, which was our fault. Only submissions made by a market's due date count
  * for it.
@@ -68,10 +69,11 @@ export async function createSubmission(
           eq(submissions.repoUrl, git.repoUrl),
           eq(submissions.commit, git.commit),
           eq(submissions.params, params),
-          // A verdict is everybody's. What isn't decided yet is only its own account's: another
-          // account's run may end because that account can't pay for it.
+          // A pass is everybody's: it is public. Anything else is only its own account's: a rejection
+          // is private to its submitter (issue #144), and another account's run may end because that
+          // account can't pay for it.
           or(
-            inArray(submissions.status, ['passed', 'rejected']),
+            eq(submissions.status, 'passed'),
             and(
               eq(submissions.accountId, input.accountId),
               notInArray(submissions.status, ['couldnt_finish', 'stalled']),

@@ -85,7 +85,8 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
   const refresh = useCallback(async () => {
     try {
       const res = await fetch(`/api/v1/problems/${problem.id}/submissions?limit=${SUBMISSIONS_PAGE}`, {
-        credentials: 'omit',
+        // With the cookie, as the page was rendered: the viewer's own pending ones stay listed (issue #144).
+        credentials: 'same-origin',
       });
       if (!res.ok) return;
       const first: SubmitInitial['submissions'] = await res.json();
@@ -110,7 +111,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
     if (!list.nextCursor) return;
     const res = await fetch(
       `/api/v1/problems/${problem.id}/submissions?limit=${SUBMISSIONS_PAGE}&cursor=${encodeURIComponent(list.nextCursor)}`,
-      { credentials: 'omit' },
+      { credentials: 'same-origin' },
     );
     if (!res.ok) return;
     const page: SubmitInitial['submissions'] = await res.json();
@@ -182,7 +183,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
       <div className="mt-12">
         <SectionHeading className="mb-1">Submissions</SectionHeading>
         {rest.length === 0 ? (
-          <EmptyState>No submission{passed.length ? ' besides the one that passed' : ' yet'}.</EmptyState>
+          <EmptyState>{passed.length ? 'No other submission to show.' : 'No submission to show.'}</EmptyState>
         ) : (
           <SubmissionsTable items={rest} markets={problem.markets} several={problem.markets.length > 1} />
         )}
@@ -193,6 +194,9 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
             </Button>
           </div>
         )}
+        <Fine>
+          A submission is public once it passes. Until then, and if it fails, only its submitter and the admins see it.
+        </Fine>
         <Fine>
           The same as JSON:{' '}
           <a href={`/api/v1/problems/${problem.id}/submissions`} className="underline">

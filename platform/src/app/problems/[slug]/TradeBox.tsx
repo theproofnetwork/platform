@@ -109,7 +109,8 @@ function useSubmissions(marketId: string): SubmissionJson[] | null {
   const [items, setItems] = useState<SubmissionJson[] | null>(null);
   useEffect(() => {
     let live = true;
-    fetch(`/api/v1/markets/${marketId}/submissions?limit=200`, { credentials: 'omit' })
+    // With the cookie: a submitter sees their own pending ones, everyone else only the passed (issue #144).
+    fetch(`/api/v1/markets/${marketId}/submissions?limit=200`, { credentials: 'same-origin' })
       .then((res) => (res.ok ? res.json() : null))
       .then((page: { items: SubmissionJson[] } | null) => live && setItems(page?.items ?? null))
       .catch(() => {});

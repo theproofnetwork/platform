@@ -62,9 +62,9 @@ export default function PrivacyPage() {
       <ProseSection title="What is public">
         <p>
           Comments show your display name, your handle and your current stake in that market. If your account is banned,
-          your profile, comments and markets say so, never why. A submitted proof shows your handle, its repository and
-          commit, and the result of checking it. The trade history of a market shows prices and sizes, not who traded.
-          Your email address is never shown to anyone.
+          your profile, comments and markets say so, never why. A proof that passes shows your handle, its repository
+          and commit, and the result of checking it; until then, and if it fails, only you and the admins see it. The
+          trade history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone.
         </p>
       </ProseSection>
 
