@@ -1,17 +1,19 @@
-import { and, asc, eq, gt, gte, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { marketHolds, markets, submissions, type Market, type Submission } from '@/db/schema';
+import { marketHolds, markets, type Market, type Submission } from '@/db/schema';
 import { submissionPath } from '@/lib/paths';
 import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
-import { resolve } from '../engine';
+import { resolveIf, type Resolution } from '../engine';
 import * as events from '../events';
-import type { Db } from '../ledger';
+import type { Db, Executor } from '../ledger';
 import type { Alarms } from './alarms';
 
 /**
  * Turns verdicts into market outcomes (F-005, "Outcome"; specs/platform.md):
  *
- *   - YES as soon as a submission made by its due date passes;
+ *   - YES as soon as a submission made by its due date passes, or its code does: the same
+ *     repository, commit and fields, passed in anyone's submission, also a later one (review of
+ *     PR #119). The market records the one made in time.
  *   - NO once the due date has passed and every submission made by then has a
  *     verdict, none of them `passed`. A `stalled` submission has no verdict
  *     yet, so it holds the market open until operators act.
@@ -23,6 +25,10 @@ import type { Alarms } from './alarms';
  * also past the due date. That submission counts as made when the first one was
  * (`countsAt`). After the window it counts as not verified.
  *
+ * Which of these holds is read in one statement, inside `resolveIf`, after the market's lock
+ * (`decision`): a verdict that lands meanwhile is seen either as pending or as decided, never as
+ * neither, so it can't let a market resolve NO that it would have resolved YES.
+ *
  * Neither while an admin has paused the market (issue #16): the verdict is
  * stored, and `settleMarket` applies it when the market is resumed.
  */
@@ -30,13 +36,24 @@ import type { Alarms } from './alarms';
 /** After a verdict: resolve what it decides. Idempotent. With `alarms`, admins hear of a market it holds. */
 export async function afterVerdict(submission: Submission, database: Db = getDb(), alarms?: Alarms): Promise<void> {
   events.log('submission.decided', { accountId: submission.accountId });
-  if (submission.status === 'passed') await resolvePassed(submission, database);
+  const now = new Date();
+  if (submission.status === 'passed') await resolvePassed(submission, database, now);
   const pair = { challengeId: submission.challengeId, verifierId: submission.verifierId };
-  await settleDue(pair, database, new Date(), alarms);
+  await settleDue(pair, database, now, alarms);
 }
 
-/** A pass resolves YES every open market on its pair whose due date it was made by. */
-async function resolvePassed(submission: Submission, database: Db): Promise<void> {
+/** `a` and `b` (aliases of `submissions`) are the same code on the same pair: a verdict on one is one on both. */
+const sameCode = (a: string, b: string): SQL =>
+  sql.raw(
+    `${a}.challenge_id = ${b}.challenge_id and ${a}.verifier_id = ${b}.verifier_id and ${a}.repo_url = ${b}.repo_url ` +
+      `and ${a}.commit = ${b}.commit and ${a}.params = ${b}.params`,
+  );
+
+/**
+ * A pass resolves YES every open market on its pair that a submission of its code counts for: one
+ * made by the due date, by whoever. `decision` picks the submission each market records.
+ */
+async function resolvePassed(submission: Submission, database: Db, now: Date): Promise<void> {
   const open = await database
     .select({ id: markets.id })
     .from(markets)
@@ -46,10 +63,13 @@ async function resolvePassed(submission: Submission, database: Db): Promise<void
         eq(markets.verifierId, submission.verifierId),
         eq(markets.status, 'open'),
         isNull(markets.pausedAt),
-        gte(markets.dueAt, submission.countsAt),
+        sql`${markets.dueAt} >= (select min(s.counts_at) from submissions s, submissions p
+          where p.id = ${submission.id} and ${sameCode('s', 'p')})`,
       ),
     );
-  for (const m of open) await resolve(m.id, 'yes', submission.id, database);
+  for (const m of open) {
+    await resolveIf(m.id, async (tx, market) => (await decision(tx, market, now)).resolution, database);
+  }
 }
 
 /** A market that keeps failing to settle is reported once an hour, not with every minute's try (issue #87). */
@@ -59,7 +79,8 @@ const REMIND_MS = 3_600_000;
  * Resolve every open market whose due date has passed and whose outcome is
  * now certain. Idempotent; the web Worker calls it every minute, and every verdict calls it for its own pair.
  * Each market is settled on its own: one that fails is logged (and, with `alarms`, reported) and tried
- * again next time, and the others go on (issue #87).
+ * again next time, and the others go on (issue #87). With `alarms`, admins then hear of the markets that
+ * started to wait for a resubmission and haven't been told yet (`tellHolds`).
  * Returns the ids of the markets it resolved.
  */
 export async function settleDue(
@@ -85,7 +106,7 @@ export async function settleDue(
   const resolved: string[] = [];
   for (const market of due) {
     try {
-      if (await settleOne(market, database, now, alarms)) resolved.push(market.id);
+      if (await settleOne(market, database, now)) resolved.push(market.id);
     } catch (err) {
       console.error(
         JSON.stringify({ level: 'error', msg: 'market not settled', marketId: market.id, error: String(err) }),
@@ -97,6 +118,7 @@ export async function settleDue(
       }
     }
   }
+  if (alarms) await tellHolds(database, alarms, now);
   return resolved;
 }
 
@@ -111,55 +133,154 @@ export async function settleMarket(marketId: string, database: Db = getDb(), now
   return settleOne(market, database, now);
 }
 
-/** Resolves one market if its outcome is certain. Returns whether it did. */
-async function settleOne(market: Market, database: Db, now: Date, alarms?: Alarms): Promise<boolean> {
-  const counted = and(
-    eq(submissions.challengeId, market.challengeId),
-    eq(submissions.verifierId, market.verifierId),
-    lte(submissions.countsAt, market.dueAt),
+/** Resolves one market if its outcome is certain, and records it when it starts to wait. Returns whether it resolved. */
+async function settleOne(market: Market, database: Db, now: Date): Promise<boolean> {
+  return resolveIf(
+    market.id,
+    async (tx, locked) => {
+      const { resolution, hold } = await decision(tx, locked, now);
+      if (hold) await recordHold(tx, locked.id, hold);
+      return resolution;
+    },
+    database,
   );
-  const [passed] = await database
-    .select()
-    .from(submissions)
-    .where(and(counted, eq(submissions.status, 'passed')))
-    .orderBy(asc(submissions.countsAt), asc(submissions.createdAt))
-    .limit(1);
-  if (passed) return resolve(market.id, 'yes', passed.id, database);
-  if (now.getTime() < market.dueAt.getTime()) return false;
-  const [pending] = await database
-    .select({ n: sql<number>`count(*)::int` })
-    .from(submissions)
-    .where(and(counted, inArray(submissions.status, ['snapshotting', 'queued', 'verifying', 'stalled'])));
-  if (pending.n > 0) return false;
-  const held = (await resubmitWindows([market.id], database, now)).get(market.id);
-  if (held) {
-    if (alarms) await noteHold(market, held, alarms, database);
-    return false;
+}
+
+/** What a market resolves on now: a resolution, or none, with the wait for a resubmission when that is why. */
+interface Decision {
+  resolution: Resolution | null;
+  hold: Hold | null;
+}
+
+const PENDING = sql.raw(`('snapshotting', 'queued', 'verifying', 'stalled')`);
+
+/**
+ * Decides a market from one statement (see the top of this file). Called by `resolveIf` with the
+ * market locked. Before its due date only a pass decides it.
+ */
+async function decision(tx: Executor, market: Market, now: Date): Promise<Decision> {
+  const counted = sql`c.challenge_id = m.challenge_id and c.verifier_id = m.verifier_id and c.counts_at <= m.due_at`;
+  const result = await tx.execute(sql`
+    select
+      -- A pass of its own first; else the first made in time whose code passed in someone's later submission.
+      (select c.id from submissions c
+        where ${counted}
+          and (c.status = 'passed' or exists (select 1 from submissions p where ${sameCode('p', 'c')} and p.status = 'passed'))
+        order by (c.status = 'passed') desc, c.counts_at, c.created_at, c.id
+        limit 1) as solved_by,
+      exists (select 1 from submissions c where ${counted} and c.status in ${PENDING}) as pending,
+      h.id as held_by,
+      h.decided_at as held_from
+    from markets m
+    left join lateral (${latestHold(now)}) h on true
+    where m.id = ${market.id}`);
+  const row = result.rows[0] as {
+    solved_by: string | null;
+    pending: boolean;
+    held_by: string | null;
+    held_from: string | Date | null;
+  };
+  if (row.solved_by) return { resolution: { verdict: 'yes', submissionId: row.solved_by }, hold: null };
+  if (market.dueAt.getTime() > now.getTime() || row.pending) return { resolution: null, hold: null };
+  if (row.held_by && row.held_from) {
+    const until = new Date(new Date(row.held_from).getTime() + RESUBMIT_WINDOW_MS);
+    return { resolution: null, hold: { until, submissionId: row.held_by } };
   }
-  return resolve(market.id, 'no', null, database);
+  return { resolution: { verdict: 'no', submissionId: null }, hold: null };
 }
 
 /**
- * The first time a market waits for a `couldnt_finish` to be submitted again, it is recorded
- * (`market_holds`) and admins are told, once, so they can look it over (decided on PR #119). The
- * alarm names the market and the submission and links them, nothing more.
+ * For market `m`: the submission whose wait ends last, of those that hold it now (issue #85). Only
+ * one made by the due date holds a market, from its own result: one submitted again after the due
+ * date doesn't start a new window. Nor does one whose code has since been rejected, nor one never
+ * started for its account's own limits or given up on by an operator (`NO_RESUBMIT_WINDOW`).
  */
-async function noteHold(market: Market, held: Hold, alarms: Alarms, database: Db): Promise<void> {
-  const [first] = await database
+function latestHold(now: Date): SQL {
+  const since = new Date(now.getTime() - RESUBMIT_WINDOW_MS);
+  const exempt = sql.join(
+    NO_RESUBMIT_WINDOW.map((r) => sql`${r}`),
+    sql`, `,
+  );
+  return sql`
+    select h.id, h.decided_at from submissions h
+    where h.challenge_id = m.challenge_id and h.verifier_id = m.verifier_id and h.created_at <= m.due_at
+      and h.status = 'couldnt_finish' and h.decided_at > ${since}
+      and coalesce(h.reason, '') not in (${exempt})
+      and not exists (select 1 from submissions later where ${sameCode('later', 'h')}
+        and later.status in ('passed', 'rejected'))
+    order by h.decided_at desc, h.id
+    limit 1`;
+}
+
+/** The first time a market waits for a `couldnt_finish` to be submitted again, it is recorded (`market_holds`). */
+async function recordHold(tx: Executor, marketId: string, hold: Hold): Promise<void> {
+  const [first] = await tx
     .insert(marketHolds)
-    .values({ marketId: market.id, submissionId: held.submissionId })
+    .values({ marketId, submissionId: hold.submissionId })
     .onConflictDoNothing()
     .returning();
-  if (!first) return;
-  events.log('market.held', { marketId: market.id });
-  const origin = (process.env.BETTER_AUTH_URL ?? '').replace(/\/+$/, '');
-  const message =
-    `Market ${market.id} is past its due date and waits until ${held.until.toISOString()} instead of resolving NO: ` +
-    `submission ${held.submissionId} couldn't finish and may be submitted again until then. Look it over: ` +
-    `${origin}/api/v1/markets/${market.id} and ${origin}${submissionPath(held.submissionId)}`;
-  await alarms
-    .raise({ kind: 'market_held', marketId: market.id, submissionId: held.submissionId, message })
-    .catch(() => {});
+  if (first) events.log('market.held', { marketId });
+}
+
+/**
+ * Tells admins, in one mail, of every market that started to wait for a resubmission and that
+ * they haven't been told of yet, so they can look it over (decided on PR #119). `notified_at` is
+ * set only once the alarm went out; until then each settling pass tries again. The rows stay
+ * locked while it is sent, so two passes don't both send it. The alarm names markets and
+ * submissions and links them, nothing more. Returns how many markets it told of.
+ */
+export async function tellHolds(database: Db, alarms: Alarms, now: Date = new Date()): Promise<number> {
+  try {
+    return await database.transaction(async (tx) => {
+      const untold = await tx
+        .select({ marketId: marketHolds.marketId, submissionId: marketHolds.submissionId })
+        .from(marketHolds)
+        .innerJoin(markets, eq(markets.id, marketHolds.marketId))
+        .where(and(isNull(marketHolds.notifiedAt), eq(markets.status, 'open')))
+        .orderBy(asc(marketHolds.createdAt), asc(marketHolds.marketId))
+        .for('update', { of: marketHolds, skipLocked: true });
+      if (untold.length === 0) return 0;
+      const windows = await resubmitWindows(
+        untold.map((u) => u.marketId),
+        tx,
+        now,
+      );
+      const origin = (process.env.BETTER_AUTH_URL ?? '').replace(/\/+$/, '');
+      const lines = untold.map(({ marketId, submissionId }) => {
+        const until = windows.get(marketId)?.until;
+        return (
+          `Market ${origin}/api/v1/markets/${marketId} waits${until ? ` until ${until.toISOString()}` : ''}: ` +
+          `submission ${origin}${submissionPath(submissionId)} couldn't finish and may be submitted again.`
+        );
+      });
+      const head =
+        untold.length === 1
+          ? 'A market is past its due date and waits instead of resolving NO'
+          : `${untold.length} markets are past their due date and wait instead of resolving NO`;
+      const one = untold.length === 1 ? untold[0] : null;
+      await alarms.raise(
+        {
+          kind: 'resubmit_hold',
+          message: [`${head}: a submission made in time couldn't finish. Look them over:`, ...lines].join('\n'),
+          ...(one ? { marketId: one.marketId, submissionId: one.submissionId } : {}),
+        },
+        { mustDeliver: true },
+      );
+      await tx
+        .update(marketHolds)
+        .set({ notifiedAt: now })
+        .where(
+          inArray(
+            marketHolds.marketId,
+            untold.map((u) => u.marketId),
+          ),
+        );
+      return untold.length;
+    });
+  } catch (err) {
+    console.error(JSON.stringify({ level: 'error', msg: 'held markets not told', error: String(err) }));
+    return 0;
+  }
 }
 
 /** A market waiting for a `couldnt_finish` to be submitted again: until when, and for which. */
@@ -170,53 +291,29 @@ export interface Hold {
 
 /**
  * Until when each of these markets waits for a `couldnt_finish` to be submitted again (issue #85), for
- * those that are past their due date, unresolved, and held. Only a submission made by the due date holds
- * a market, from its own result: one submitted again after the due date doesn't start a new window. Nor
- * does one whose code has since been rejected, nor one never started for its account's own limits
- * (`NO_RESUBMIT_WINDOW`). The market page shows it (`MarketView.resubmitUntil`).
+ * those that are past their due date, unresolved, and held (`latestHold`). The market page shows it
+ * (`MarketView.resubmitUntil`), and so does the admin board.
  */
 export async function resubmitWindows(
   marketIds: readonly string[],
-  database: Db,
+  database: Executor,
   now: Date = new Date(),
 ): Promise<Map<string, Hold>> {
   if (marketIds.length === 0) return new Map();
-  const since = new Date(now.getTime() - RESUBMIT_WINDOW_MS);
-  const rows = await database
-    .select({
-      marketId: markets.id,
-      decidedAt: sql<string>`max(${submissions.decidedAt})`,
-      // The one whose result started the wait that ends last.
-      submissionId: sql<string>`(array_agg(${submissions.id} order by ${submissions.decidedAt} desc))[1]`,
-    })
-    .from(markets)
-    .innerJoin(
-      submissions,
-      and(
-        eq(submissions.challengeId, markets.challengeId),
-        eq(submissions.verifierId, markets.verifierId),
-        lte(submissions.createdAt, markets.dueAt),
-      ),
-    )
-    .where(
-      and(
-        inArray(markets.id, [...marketIds]),
-        eq(markets.status, 'open'),
-        lte(markets.dueAt, now),
-        eq(submissions.status, 'couldnt_finish'),
-        gt(submissions.decidedAt, since),
-        notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
-        sql`not exists (select 1 from ${submissions} later where later.challenge_id = ${submissions.challengeId}
-          and later.verifier_id = ${submissions.verifierId} and later.repo_url = ${submissions.repoUrl}
-          and later.commit = ${submissions.commit} and later.params = ${submissions.params}
-          and later.status in ('passed', 'rejected'))`,
-      ),
-    )
-    .groupBy(markets.id);
+  const result = await database.execute(sql`
+    select m.id as market_id, h.id as held_by, h.decided_at as held_from
+    from markets m
+    join lateral (${latestHold(now)}) h on true
+    where m.id in (${sql.join(
+      marketIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )})
+      and m.status = 'open' and m.due_at <= ${now}`);
+  const rows = result.rows as Array<{ market_id: string; held_by: string; held_from: string | Date }>;
   return new Map(
     rows.map((r) => [
-      r.marketId,
-      { until: new Date(new Date(r.decidedAt).getTime() + RESUBMIT_WINDOW_MS), submissionId: r.submissionId },
+      r.market_id,
+      { until: new Date(new Date(r.held_from).getTime() + RESUBMIT_WINDOW_MS), submissionId: r.held_by },
     ]),
   );
 }

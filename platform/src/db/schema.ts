@@ -765,8 +765,8 @@ export const submissions = pgTable(
       .default(sql`clock_timestamp()`),
     /**
      * The submission time that counts against a market's due date: its `createdAt`, except for the
-     * same code submitted again after a `couldnt_finish`, within 7 days of that result, which keeps
-     * the earlier one's (issue #85, `server/verification/outcome.ts`).
+     * same code submitted again after a `couldnt_finish`, within 2 days of that result
+     * (`RESUBMIT_WINDOW_MS`), which keeps the earlier one's (issue #85, `server/verification/outcome.ts`).
      */
     countsAt: timestamp('counts_at', { withTimezone: true, mode: 'date' })
       .notNull()
@@ -875,8 +875,8 @@ export const marketMailDeliveries = pgTable(
 
 /**
  * A market that waited past its due date for a `couldnt_finish` to be submitted again (issue #85), from
- * the moment it started to: admins are told once per market and can look it over. Written by
- * `verification/outcome.ts` (`settleDue`), never changed. Whether it still waits is
+ * the moment it started to: admins are told once per market and can look it over, also on the admin
+ * board. Written by `verification/outcome.ts` (`settleDue`). Whether it still waits is
  * `Market.resubmitUntil`, worked out from the submissions.
  */
 export const marketHolds = pgTable('market_holds', {
@@ -888,6 +888,8 @@ export const marketHolds = pgTable('market_holds', {
     .notNull()
     .references(() => submissions.id),
   createdAt: createdAt(),
+  /** When admins were told, set only once the alarm went out; until then each settling pass tries again. */
+  notifiedAt: timestamp('notified_at', { withTimezone: true, mode: 'date' }),
 });
 
 /**
