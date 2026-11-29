@@ -70,6 +70,8 @@ const TAGS_SHOWN = 3;
 const TAGS_MORE = 50;
 /** Cookies remembering whether a section was left collapsed. */
 const POSITIONS_COOKIE = 'home_positions_open';
+/** Whether the dashboard's four onboarding steps were left open (#78): folded away, they stay folded on a reload. */
+const ONBOARDING_COOKIE = 'home_onboarding_open';
 const FOLLOWING_COOKIE = 'home_following_open';
 
 function one(v: string | string[] | undefined): string | undefined {
@@ -200,6 +202,7 @@ export async function MarketsView({
   const cookieJar = await cookies();
   const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';
   const followingOpen = cookieJar.get(FOLLOWING_COOKIE)?.value !== '0';
+  const onboardingOpen = cookieJar.get(ONBOARDING_COOKIE)?.value !== '0';
 
   // Filter links keep the search and go back to the first page of every list;
   // a section's "more" link keeps the others' pages.
@@ -272,9 +275,17 @@ export async function MarketsView({
             </p>
           </div>
           {tutorial && (
-            <div className="mb-8">
+            // Folds away under its heading, remembered in a cookie so a reload renders it folded (#78).
+            <Collapsible
+              id="how-it-works"
+              cookie={ONBOARDING_COOKIE}
+              open={onboardingOpen}
+              summary="How it works"
+              className="mb-6"
+              summaryClassName="mt-0"
+            >
               <OnboardingStrip example={example} signedIn={me !== undefined} />
-            </div>
+            </Collapsible>
           )}
           {search}
         </>

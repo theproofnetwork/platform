@@ -4,6 +4,7 @@ import { Plus, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { HoverCard } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccountHandle } from '@/components/AccountHandle';
 import { ProblemCard } from '@/components/cards/Cards';
 import { CommentEntryList } from '@/components/LinkLists';
 import type { CommentEntryJson } from '@/components/market-types';
@@ -412,7 +413,7 @@ function Meta({ problem }: { problem: ProblemJson }) {
           <dt className="text-muted">by</dt>
           <dd className="flex justify-between gap-3">
             <Link href={problem.creator.url} className="hover:underline">
-              @{problem.creator.handle}
+              <AccountHandle handle={problem.creator.handle} official={problem.creator.official} />
             </Link>
           </dd>
         </>

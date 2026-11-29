@@ -1,15 +1,24 @@
 import type { Metadata } from 'next';
-import { BadgeCheck } from 'lucide-react';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { KeyValue, Panel } from '@/components/ui';
+import { ProblemCard } from '@/components/cards/Cards';
+import { OfficialVerifierTick } from '@/components/cards/VerifierMark';
+import { Button, EmptyState, KeyValue, Panel, SectionHeading } from '@/components/ui';
 import { verifierShortName } from '@/lib/cards';
+import type { Fields } from '@/lib/contract/parameters';
+import { day, money } from '@/lib/format';
+import { userPath, verifierPath } from '@/lib/paths';
+import { fieldKind, verifierMarketsQuery } from '@/lib/verifier-fields';
 import { toolLabel } from '@/lib/verifier-versions';
-import { day } from '@/lib/format';
-import { findVerifier, presentVerifierDetail } from '@/server/views';
+import { cardsFor } from '@/server/cards';
+import { findVerifier, listMarkets, presentVerifierPage } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
 type Props = { params: Promise<{ slug: string }> };
+
+/** Markets shown on the page; the rest are a click away on the market list. */
+const MARKETS_SHOWN = 4;
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const v = await findVerifier(decodeURIComponent((await params).slug));
@@ -17,71 +26,200 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 /**
- * A verifier's page (issue #77, the verifier card's "details"): what it
- * checks, whether it is the official one, and everything it is pinned to;
- * what `GET /api/v1/verifiers/{id}` returns.
+ * A verifier's page (issue #77, the verifier card's "details"; reworked in #78): beside its name, when and by whom
+ * it was registered, and its markets' count and volume; what it checks with, the fields challenges and submissions
+ * give it, and what it is pinned to; its other versions; its trending markets, with a link to all of them. What
+ * `GET /api/v1/verifiers/{id}` returns.
  */
 export default async function VerifierPage({ params }: Props) {
   const found = await findVerifier(decodeURIComponent((await params).slug));
   if (!found) notFound();
-  const v = await presentVerifierDetail(found);
+  const v = await presentVerifierPage(found);
   const official = v.official;
   const tree = `${v.locator.git.repoUrl}/tree/${v.locator.git.commit}/${v.locator.folder}`;
+
+  // Its trending markets, one per problem; when none trends, the busiest lately.
+  const filter = { status: 'open', verifier: v.id, grouped: true, summary: true, limit: MARKETS_SHOWN } as const;
+  let top = await listMarkets({ ...filter, sort: 'trending' });
+  const trending = top.items.length > 0;
+  if (!trending) top = await listMarkets({ ...filter, sort: 'active' });
+  const cards = new Map((await cardsFor(top.items)).map((c) => [c.focus, c]));
+  const allMarkets = `/markets?${new URLSearchParams({ q: verifierMarketsQuery(v.name), status: 'all' })}`;
+
   return (
-    <main className="mx-auto max-w-[760px]">
-      <h1 className="mt-2 mb-1 flex items-center gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {verifierShortName(v.name)}
-        {official && <BadgeCheck aria-label="official" strokeWidth={1.5} className="size-6 text-accent" />}
-      </h1>
-      <p className="font-mono text-[13px] text-muted">
+    <main className="mx-auto max-w-[860px]">
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+        <h1 className="flex items-center gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
+          {verifierShortName(v.name)}
+          {official && <OfficialVerifierTick className="size-6" />}
+        </h1>
+        {/* When and by whom it was released, and what trades on it (#78). */}
+        <dl
+          aria-label="About this verifier"
+          className="flex flex-wrap gap-x-5 gap-y-1 font-sans text-[13px] text-muted [&_dd]:text-ink"
+        >
+          <div className="flex gap-1.5">
+            <dt>Released</dt>
+            <dd>{day(v.createdAt)}</dd>
+          </div>
+          <div className="flex gap-1.5">
+            <dt>by</dt>
+            <dd>
+              {v.creator ? (
+                <Link href={userPath(v.creator.handle)} className="hover:underline">
+                  @{v.creator.handle}
+                </Link>
+              ) : (
+                'qedmarket'
+              )}
+            </dd>
+          </div>
+          <div className="flex gap-1.5">
+            <dt>Markets</dt>
+            <dd className="font-mono">{v.marketCount.toLocaleString('en')}</dd>
+          </div>
+          <div className="flex gap-1.5">
+            <dt>Volume</dt>
+            <dd className="font-mono">{money(v.volumeMicro, 0)}</dd>
+          </div>
+        </dl>
+      </div>
+      <p className="mt-1 font-mono text-[13px] text-muted">
         {v.name} · {official ? 'official, by qedmarket' : 'third-party'} · {v.state}
         {v.stateReason && `: ${v.stateReason}`}
       </p>
       {v.description && <p className="mt-4 text-[15px] leading-[1.6]">{v.description}</p>}
-      <Panel className="mt-6">
+
+      <Panel className="mt-6 space-y-3">
         {/*
           What it checks with at its commit, as declared when it was registered (issue #79). A third
           party's are its own word, and said so: only the official look is the platform's (#95's review).
         */}
-        {Object.entries(v.versions).map(([tool, version]) => (
-          <KeyValue key={tool} label={toolLabel(tool)} className="py-0.5">
-            <span className="text-right">
-              <span className="font-mono">{version}</span>
-              {!official && <span className="ml-2 font-sans text-xs text-muted">declared by its author</span>}
-            </span>
+        {Object.keys(v.versions).length > 0 && (
+          <div>
+            {Object.entries(v.versions).map(([tool, version]) => (
+              <KeyValue key={tool} label={toolLabel(tool)} className="py-0.5">
+                <span className="text-right">
+                  <span className="font-mono">{version}</span>
+                  {!official && <span className="ml-2 font-sans text-xs text-muted">declared by its author</span>}
+                </span>
+              </KeyValue>
+            ))}
+          </div>
+        )}
+        <FieldList
+          title="A challenge gives"
+          repository={v.parameters.challenge.source === 'required'}
+          fields={v.parameters.challenge.fields}
+        />
+        <FieldList title="A submission gives" repository fields={v.parameters.submission.fields} />
+        <div className="border-t border-rule-soft pt-3">
+          <KeyValue label="Repository" className="py-0.5">
+            <a
+              href={tree}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="break-all text-right text-accent underline"
+            >
+              {v.locator.git.repoUrl}
+            </a>
           </KeyValue>
-        ))}
-        <KeyValue label="Repository" className="py-0.5">
-          <a
-            href={tree}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="break-all text-right text-accent underline"
-          >
-            {v.locator.git.repoUrl}
-          </a>
-        </KeyValue>
-        <KeyValue label="Commit" className="py-0.5">
-          <span className="font-mono break-all text-right">{v.locator.git.commit}</span>
-        </KeyValue>
-        <KeyValue label="Content sha256" className="py-0.5">
-          <span className="font-mono break-all text-right">{v.locator.git.sha256}</span>
-        </KeyValue>
-        <KeyValue label="Folder" className="py-0.5">
-          <span className="font-mono">{v.locator.folder}</span>
-        </KeyValue>
-        <KeyValue label="Image" className="py-0.5">
-          <span className="font-mono break-all text-right">{v.locator.image}</span>
-        </KeyValue>
-        <KeyValue label="Added" className="py-0.5">
-          <span>{day(v.createdAt)}</span>
-        </KeyValue>
+          <KeyValue label="Folder" className="py-0.5">
+            <span className="font-mono">{v.locator.folder}</span>
+          </KeyValue>
+          <KeyValue label="Commit" className="py-0.5">
+            <span className="font-mono break-all text-right">{v.locator.git.commit}</span>
+          </KeyValue>
+        </div>
       </Panel>
-      <p className="mt-4 font-sans text-[13px]">
+      <p className="mt-2 text-right font-sans text-[13px]">
         <a href={`/api/v1/verifiers/${v.id}`} className="text-accent underline">
           As JSON
         </a>
       </p>
+
+      {v.otherVersions.length > 0 && (
+        <section aria-labelledby="versions" className="mt-8">
+          <SectionHeading as="h2" id="versions" className="mb-2">
+            Other versions
+          </SectionHeading>
+          <ul className="divide-y divide-rule-soft border-y border-rule-soft font-sans text-[13px]">
+            {v.otherVersions.map((o) => (
+              <li key={o.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 py-2">
+                <Link href={verifierPath(o.slug)} className="font-serif text-[15px] text-ink hover:underline">
+                  {o.name}
+                </Link>
+                <span className="font-mono text-xs text-muted">{o.locator.git.commit.slice(0, 7)}</span>
+                <span className="font-mono text-xs text-subtle">
+                  {Object.entries(o.versions)
+                    .map(([tool, version]) => `${toolLabel(tool)} ${version}`)
+                    .join(' · ')}
+                </span>
+                <span className="flex-1" />
+                <span className="text-muted">
+                  {day(o.createdAt)} · {o.state === 'ready' ? 'takes markets' : o.state}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section aria-labelledby="markets" className="mt-8">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+          <SectionHeading as="h2" id="markets">
+            {trending ? 'Trending markets' : 'Markets'}
+          </SectionHeading>
+          <Button asChild variant="quiet" className="font-serif text-sm">
+            <Link href={allMarkets}>All its markets ({v.marketCount.toLocaleString('en')}) →</Link>
+          </Button>
+        </div>
+        {top.items.length === 0 ? (
+          <EmptyState>No open market uses it.</EmptyState>
+        ) : (
+          <ul className="grid gap-3 md:grid-cols-2">
+            {top.items.map((m) => {
+              const card = cards.get(m.id);
+              return (
+                card && (
+                  <li key={m.id} className="[&>article]:h-full">
+                    <ProblemCard card={card} size="wide" />
+                  </li>
+                )
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </main>
+  );
+}
+
+/** The fields a challenge or a submission gives the verifier: each one's label, name and what it takes. */
+function FieldList({ title, repository, fields }: { title: string; repository: boolean; fields: Fields }) {
+  const entries = Object.entries(fields);
+  return (
+    <div>
+      <div className="text-muted">{title}</div>
+      <ul className="mt-1 space-y-1">
+        {repository && (
+          <li className="flex flex-wrap justify-between gap-x-3">
+            <span>Repository</span>
+            <span className="text-right text-muted">a public GitHub repository at a commit</span>
+          </li>
+        )}
+        {entries.map(([name, field]) => (
+          <li key={name} className="flex flex-wrap justify-between gap-x-3">
+            <span>
+              {field.label} <span className="font-mono text-xs text-muted">{name}</span>
+              {field.optional && <span className="ml-1 text-xs text-muted">(optional)</span>}
+            </span>
+            <span className="text-right text-muted">{fieldKind(field)}</span>
+            {field.description && <span className="w-full text-xs text-subtle">{field.description}</span>}
+          </li>
+        ))}
+        {!repository && entries.length === 0 && <li className="text-muted">nothing</li>}
+      </ul>
+    </div>
   );
 }

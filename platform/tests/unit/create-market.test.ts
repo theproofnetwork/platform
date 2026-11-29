@@ -32,6 +32,15 @@ const lean: CreateVerifier = {
   fields: FIELDS,
   checks: true,
   state: 'ready',
+  card: {
+    slug: 'lean',
+    name: 'Lean',
+    repoUrl: 'https://github.com/x/y',
+    commit: SHA,
+    folder: 'verifiers/lean',
+    official: true,
+    versions: {},
+  },
 };
 const form = {
   title: '  Twin primes  ',
