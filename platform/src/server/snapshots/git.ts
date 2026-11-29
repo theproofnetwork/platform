@@ -25,7 +25,7 @@ import { ArchiveBuilder } from './source-archive';
  * The history is needed: a bundle of a shallow fetch lacks the parent commits, and the
  * verifier refuses it (`index-pack --strict`).
  *
- * The content hash is the tree digest of `verifiers/lean/scripts/tree-digest.sh`
+ * The content hash is the tree digest of `contract/tree-digest.sh`
  * (the reference): sha256 over `"<mode> <sha256 of the blob> <path>\0"` for every
  * entry of `git ls-tree -r -z <commit>`, in that order. Submodules (gitlinks) have no
  * content in the repository and are refused.
