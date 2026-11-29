@@ -26,6 +26,9 @@
     "AWS_SUBNET_ID": "subnet-053b92bd7b66f1932",
     "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",
     // Ubuntu 24.04.
-    "AWS_IMAGE_ID": "ami-08e03b36885006906"
+    "AWS_IMAGE_ID": "ami-08e03b36885006906",
+    // The most machines the scaler runs at once, per pool (the code's default: 2 compute, 1 fetch).
+    "MAX_COMPUTE_NODES": "20",
+    "MAX_FETCH_NODES": "20"
   }
 }
