@@ -481,9 +481,17 @@ export const FetchReport = z.discriminatedUnion('kind', [
      * as `of: "sources"`. Optional: a node from before it sends none, and pages then say no browsable copy was kept.
      */
     sources: z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(MAX_SOURCES_BYTES) }).optional(),
+    /**
+     * The path of the commit's first submodule (a gitlink, #176), as UTF-8 with every invalid byte replaced, cut to
+     * 1024 bytes first. Absent when it has none. The bundle holds the commit as it is: a submodule is an empty
+     * folder once checked out, as Lake leaves it in a dependency, and the platform refuses one in a challenge or a
+     * submission. A node from before it refuses such a commit (`submodules_not_supported`).
+     */
+    submodule: z.string().min(1).max(4096).optional(),
   }),
   z.strictObject({
     kind: z.literal('refused'),
+    /** `submodules_not_supported` only from a node from before #176. */
     error: z.enum(['repository_unreachable', 'commit_not_found', 'submodules_not_supported', 'repository_too_large']),
   }),
 ]);

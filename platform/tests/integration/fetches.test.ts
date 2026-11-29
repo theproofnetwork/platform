@@ -140,9 +140,19 @@ describe('the queue as a snapshotter', () => {
       snapshot: { commit: ref.commit, sha256: sha, bundleSha256: 'b'.repeat(64) },
       keptFile: 'theorem',
       lineCount: null,
-      // An older node's report: no browsable copy (#148).
+      // An older node's report: no browsable copy (#148), no word on submodules (#176).
       sources: null,
+      submodule: null,
     });
+  });
+
+  it('#176: passes on the submodule a node found, which a dependency may have', async () => {
+    const taken = await taker(async () => {
+      const res = await post('/v1/fetches', token);
+      if (res.status === 200) await report(FetchLease.parse(await res.json()), { ...fetched, submodule: 'vendor/sub' });
+    }).take(ref);
+    expect(taken.submodule).toBe('vendor/sub');
+    expect((await db.select().from(fetches))[0].result).toMatchObject({ submodule: 'vendor/sub' });
   });
 
   it('asks the user to come back when no node is there yet, and then has it', async () => {
@@ -266,9 +276,16 @@ describe('a commit whose bundle is stored', () => {
       keptFile: 'theorem',
       lineCount: null,
       sources: null,
+      submodule: null,
     });
     expect(seen[0].bundle, 'nothing stored yet').toBeUndefined();
-    expect(await taker(null, seen).take(ref)).toEqual({ snapshot, keptFile: null, lineCount: null, sources: null });
+    expect(await taker(null, seen).take(ref)).toEqual({
+      snapshot,
+      keptFile: null,
+      lineCount: null,
+      sources: null,
+      submodule: null,
+    });
     expect(seen).toHaveLength(2);
     storedBundle(seen[1]);
     expect((await db.select().from(fetches)).map((f) => f.status)).toEqual(['done', 'done']);
@@ -281,12 +298,14 @@ describe('a commit whose bundle is stored', () => {
       keptFile: 'theorem a',
       lineCount: null,
       sources: null,
+      submodule: null,
     });
     expect(await taker('theorem b', seen).take(ref, 'B.lean')).toEqual({
       snapshot,
       keptFile: 'theorem b',
       lineCount: null,
       sources: null,
+      submodule: null,
     });
     expect(seen.map((l) => l.keepFile)).toEqual(['A.lean', 'B.lean']);
     storedBundle(seen[1]);

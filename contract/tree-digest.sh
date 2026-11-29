@@ -9,12 +9,15 @@
 #
 #   1. list the tree recursively:  git ls-tree -r -z <commit>
 #      giving records "<mode> blob <blob-oid>\t<path>" in git's canonical order
-#      (bytewise by path). Only blobs occur: submodule entries (gitlinks, mode
-#      160000) are rejected, since their content is not in the repository.
+#      (bytewise by path), and "160000 commit <commit-id>\t<path>" for a
+#      submodule (a gitlink): its content is not in the repository;
 #   2. replace each <blob-oid> by the sha256 of that blob's content
-#      (git cat-file blob <oid> | sha256sum), and drop the word "blob";
+#      (git cat-file blob <oid> | sha256sum), and drop the word "blob"; a
+#      submodule keeps its commit id (40 or 64 hex digits) and drops "commit";
 #   3. the digest is the sha256 of the resulting NUL-terminated records
-#      "<mode> <sha256-of-content> <path>\0", concatenated in that order.
+#      "<mode> <sha256-of-content> <path>\0" (a submodule's
+#      "160000 <commit-id> <path>\0"), concatenated in that order. A tree
+#      without submodules has the digest it had before they were allowed.
 #
 # Why not the commit id: git ids are SHA-1 (in almost every repository), and
 # actions/attest indexes subjects by sha256. Why not `git archive`: its tar
@@ -24,7 +27,7 @@
 #
 # Why the encoding is unambiguous (a digest over a concatenation is only as
 # strong as that concatenation is injective): mode and content hash are fixed
-# width, blob bytes never appear directly (only their hash, so no file content
+# width (a submodule's commit id is told from a content hash by its mode), blob bytes never appear directly (only their hash, so no file content
 # can be mistaken for records), and the one variable-width field, the path, is
 # terminated by the single byte a git tree entry name cannot contain. Newlines
 # *are* legal in tree names, so a newline-terminated listing would let one
@@ -57,8 +60,11 @@ git ls-tree -r -z "$1" | while IFS= read -r -d "" entry; do
     meta="${entry%%"$tab"*}"
     path="${entry#*"$tab"}"
     read -r mode type oid <<<"$meta"
-    if [ "$type" != "blob" ]; then
-        echo "Error: unsupported tree entry ($type) at $path; submodules are not accepted" >&2
+    if [ "$mode $type" = "160000 commit" ]; then
+        printf "%s %s %s\0" "$mode" "$oid" "$path"
+        continue
+    elif [ "$type" != "blob" ]; then
+        echo "Error: unsupported tree entry ($type) at $path" >&2
         exit 1
     fi
     content_sha="$(git cat-file blob "$oid" | sha256sum | cut -d" " -f1)"
