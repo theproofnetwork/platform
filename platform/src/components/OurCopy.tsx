@@ -11,7 +11,7 @@ import { day } from '@/lib/format';
 
 /** What every link to GitHub means, in one sentence. */
 export const ORIGINAL_MEANS =
-  'Links to GitHub go to the original repository, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.';
+  '“Original source” links go to the repository on GitHub, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.';
 
 /** A link's hint: what it opens. */
 export const ORIGINAL_HINT = 'The original on GitHub. It may have changed or been deleted since.';
@@ -23,14 +23,18 @@ export interface CopyJson {
   bundleSha256: string;
 }
 
-/** A link to the original on GitHub, said so: "original on GitHub ↗". */
+/**
+ * A link to the original on GitHub, said so and set second: "original source ↗", muted. The main link to a source
+ * is always qedmarket's saved copy.
+ */
 export function OriginalLink({
   href,
-  children = 'original on GitHub',
+  children = 'original source',
+  className,
   ...props
 }: Omit<ComponentProps<'a'>, 'href' | 'children'> & { href: string; children?: ReactNode }) {
   return (
-    <ExternalLink href={href} title={ORIGINAL_HINT} {...props}>
+    <ExternalLink href={href} title={ORIGINAL_HINT} className={cn('text-muted hover:text-ink', className)} {...props}>
       {children} ↗
     </ExternalLink>
   );

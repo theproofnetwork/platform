@@ -20,7 +20,7 @@ import { closePool, db, makeChallenge, makeTrader, resetDatabase } from './helpe
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
 const BUNDLE = '5'.repeat(64);
 const MEANS =
-  'Links to GitHub go to the original repository, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.';
+  '“Original source” links go to the repository on GitHub, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.';
 
 beforeEach(resetDatabase, 60_000);
 afterAll(closePool);
@@ -65,10 +65,10 @@ describe('#148: a submission’s page', () => {
 
   it('I148: links the repository and the commit on GitHub as the original', async () => {
     const html = await page((await submission()).id);
-    expect(html).toContain('(original on GitHub)');
+    expect(html).toContain('alice/proof <a href="https://github.com/alice/proof"');
     expect(html).toMatch(
       new RegExp(
-        `<a href="https://github.com/alice/proof/commit/${COMMIT}"[^>]*title="The original on GitHub. It may have changed or been deleted since.">on GitHub ↗</a>`,
+        `<a href="https://github.com/alice/proof/commit/${COMMIT}"[^>]*title="The original on GitHub. It may have changed or been deleted since.">original source ↗</a>`,
       ),
     );
   });
@@ -93,7 +93,7 @@ describe('#148: a verifier’s page', () => {
     const { findVerifier } = await import('@/server/views');
     const v = await findVerifier(verifierId);
     const html = renderToStaticMarkup(await VerifierPage({ params: Promise.resolve({ slug: v!.slug }) }));
-    expect(html).toContain('(original on GitHub)');
+    expect(html).toContain('original source ↗');
     expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
     expect(html).toContain('What runs is the image, pinned by its digest; the repository is its source.');
     expect(html).toContain(MEANS);

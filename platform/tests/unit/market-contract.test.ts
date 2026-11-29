@@ -133,10 +133,14 @@ describe('a market’s contract', () => {
 
   it('I148: every GitHub link is the original, which may have changed or been deleted since', () => {
     const html = renderToStaticMarkup(createElement(ContractBody, { market }));
-    expect(html).toContain('(original on GitHub)');
-    expect(html).toContain('the module, original on GitHub ↗');
+    // The saved copy is the source; GitHub's is "original source", second.
     expect(html).toContain(
-      'Links to GitHub go to the original repository, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.',
+      `<a href="/challenges/c/source" class="underline">saved copy</a> · <a href="${market.challenge.sourceUrl}"`,
+    );
+    expect(html).toContain('original source ↗');
+    expect(html).not.toContain('>github.com/o/challenges</a>');
+    expect(html).toContain(
+      '“Original source” links go to the repository on GitHub, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.',
     );
     // Each link to GitHub says so on hover too.
     const links = html.match(/<a [^>]*href="https:\/\/github\.com[^"]*"[^>]*>/g) ?? [];

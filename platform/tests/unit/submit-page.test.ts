@@ -64,6 +64,7 @@ const statement: Statement = {
   totalLines: 40,
   copiedAt: '2026-10-01T09:00:00.000Z',
   bundleSha256: 'd'.repeat(64),
+  sourcePage: '/challenges/c/source#L12',
 } as Statement;
 
 const initial = (statements: SubmitInitial['statements']): SubmitInitial => ({
@@ -98,7 +99,10 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('>12<');
     expect(html).toContain('>13<');
     expect(html).toContain(`href="${statement.url}"`);
-    expect(html).toContain('→ full source, original on GitHub (40 lines) ↗');
+    expect(html).toContain(
+      '<a class="text-ink hover:underline" href="/challenges/c/source#L12">→ view full source (40 lines)</a>',
+    );
+    expect(html).toContain('original source ↗');
     // Above the form.
     expect(html.indexOf('<figure')).toBeLessThan(html.indexOf('aria-label="Submit a proof"'));
   });
@@ -108,7 +112,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('from qedmarket’s copy of 1 Oct 2026');
     expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
     expect(html).toContain(
-      'Links to GitHub go to the original repository, which may have changed or been deleted since',
+      '“Original source” links go to the repository on GitHub, which may have changed or been deleted since',
     );
   });
 
@@ -128,7 +132,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('The source of this challenge isn’t stored on qedmarket, so it can’t be shown here.');
     expect(html).toContain('>Challenges.Collatz<');
     expect(html).toContain('>collatz<');
-    expect(html).toContain('original on GitHub ↗</a> may have changed or been deleted since.');
+    expect(html).toContain('original source ↗</a> on GitHub may have changed or been deleted since.');
     expect(html).toContain('aria-label="Submit a proof"');
   });
 
@@ -156,9 +160,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     );
     expect(html).toContain('alice/proof@fffffff');
     expect(html).toContain('Each commit was copied by qedmarket when it was');
-    expect(html).toContain('the GitHub links go to the originals, which may have changed or been deleted since.');
-    expect(html).toMatch(
-      /<a [^>]*href="https:\/\/github.com\/alice\/proof\/commit\/f{40}"[^>]*aria-label="original on GitHub"/,
-    );
+    expect(html).toContain('“original source” links go to GitHub, where it may have changed');
+    expect(html).toMatch(/<a href="https:\/\/github.com\/alice\/proof\/commit\/f{40}"[^>]*>original source ↗<\/a>/);
   });
 });
