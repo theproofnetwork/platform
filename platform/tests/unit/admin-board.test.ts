@@ -59,6 +59,7 @@ const data: AdminBoardData = {
           subject: { kind: 'submission', id: SUB, url: `http://test.local/submissions/${SUB}` },
         },
       ],
+      waiting: [],
       budget: {
         month: '2026-11',
         spentMicro: '12345678',
@@ -190,6 +191,36 @@ describe('the admin board page (issue #81)', () => {
     // Health: alarms and the budget.
     expect(html).toContain('retries_exhausted');
     expect(html).toContain('$12.34 of $80.00');
+  });
+
+  it('issue #85 shows the markets waiting for a resubmission, with their alarm', () => {
+    const MARKET = '44444444-5555-4666-8777-888888888888';
+    const sub = { kind: 'submission' as const, id: SUB, url: `http://test.local/submissions/${SUB}` };
+    const overview = A.AdminOverview.parse({
+      ...data.overview,
+      health: {
+        ...data.overview.health,
+        alarms: [{ kind: 'resubmit_hold', event: 'market.held', at: MIN_AGO(90), runId: null, subject: sub }],
+        waiting: [
+          {
+            marketId: MARKET,
+            url: 'http://test.local/problems/101',
+            dueAt: MIN_AGO(24 * 60),
+            submission: sub,
+            since: MIN_AGO(90),
+            until: '2026-12-01T10:30:00.000Z',
+            notifiedAt: null,
+          },
+        ],
+      },
+    });
+    const html = renderToStaticMarkup(createElement(AdminBoard, { data: { ...data, overview }, query }));
+    expect(html).toContain('Markets waiting for a resubmission');
+    expect(html).toContain('resubmit_hold');
+    expect(html).toContain('href="http://test.local/problems/101"');
+    expect(html).toContain('2026-12-01 10:30 UTC');
+    expect(html).toContain('not yet');
+    expect(render()).toContain('No unresolved market waits for a resubmission.');
   });
 
   it('I81: links to the next page of a list, keeping the others where they are', () => {

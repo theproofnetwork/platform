@@ -27,6 +27,7 @@ const AlarmKind = z.enum([
   'queue_stuck',
   'outbox_stuck',
   'settle_failed',
+  'resubmit_hold',
 ]);
 
 export const AdminSubject = z
@@ -65,10 +66,27 @@ const SnapshotTotals = z.object({
 
 const Alarm = z.object({
   kind: AlarmKind,
-  event: z.string().meta({ description: 'The outbox event it came with, e.g. `run.stalled`.' }),
+  event: z.string().meta({
+    description: 'The outbox event it came with, e.g. `run.stalled`; `market.held` for `resubmit_hold`.',
+  }),
   at: Timestamp,
   runId: Id.nullable(),
   subject: AdminSubject.nullable(),
+});
+
+const WaitingMarket = z.object({
+  marketId: Id,
+  url: z.string().meta({ description: 'The market’s problem page.' }),
+  dueAt: Timestamp,
+  submission: AdminSubject.meta({ description: 'The submission made in time that couldn’t finish.' }),
+  since: Timestamp.meta({ description: 'When the market started to wait.' }),
+  until: TimestampOrNull.meta({
+    description:
+      'When the wait ends and the market resolves NO unless the code passed by then; null when it no longer waits for a resubmission (one is running, or the wait is over and the market resolves on the next settling pass).',
+  }),
+  notifiedAt: TimestampOrNull.meta({
+    description: 'When admins were mailed (`resubmit_hold`); null while that mail hasn’t gone out, which is retried.',
+  }),
 });
 
 export const AdminOverview = z
@@ -132,7 +150,11 @@ export const AdminOverview = z
       }),
       alarms: z.array(Alarm).meta({
         description:
-          'Recent alarms, newest first, at most 20, of the last 7 days: from the outbox events that raise them. `settle_failed` and a submission whose repository wasn’t copied within a day aren’t recorded, so they aren’t here (they are mailed and logged).',
+          'Recent alarms, newest first, at most 20, of the last 7 days: from the outbox events that raise them, and `resubmit_hold` from the markets that started to wait for a resubmission. `settle_failed`, `market_held` (a stalled submission holds a market) and a submission whose repository wasn’t copied within a day aren’t recorded, so they aren’t here (they are mailed and logged).',
+      }),
+      waiting: z.array(WaitingMarket).meta({
+        description:
+          'Unresolved markets past their due date that waited, or still wait, for a submission that couldn’t finish to be submitted again (issue #85), newest first, at most 20.',
       }),
       budget: z.object({
         month: z.string().meta({ example: '2026-11' }),

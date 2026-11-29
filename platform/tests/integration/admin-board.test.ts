@@ -8,7 +8,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { getPool } from '@/db';
 import { applyGrants } from '@/db/grants';
-import { problems, submissions } from '@/db/schema';
+import { markets, problems, submissions } from '@/db/schema';
 import {
   archives,
   cloudSpend,
@@ -25,8 +25,10 @@ import { adminArchives, adminImages, adminJobs, adminNodes, adminOverview, admin
 import { STUCK_TRIES } from '@/server/compute/outbox';
 import { lease, monthOf, startRun } from '@/server/compute/queue';
 import type { Executor } from '@/server/ledger';
+import { createSubmission } from '@/server/submissions';
+import { settleDue } from '@/server/verification/outcome';
 import { SEED_ACCOUNTS, upsertSeedAccount } from '../../scripts/seed-accounts';
-import { standIn } from '../../scripts/stand-in';
+import { decide, standIn } from '../../scripts/stand-in';
 import { api, authCall, cookieFrom, personWithToken } from './api-client';
 import { closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers';
 
@@ -269,6 +271,46 @@ describe('what the admin board shows (issue #81)', () => {
       freeQuotaEndsAtMicro: '64000000',
     });
     expect(o.health.budget.halfAlarmedAt).not.toBeNull();
+  });
+
+  it('issue #85 lists the markets waiting for a resubmission, each with its alarm', async () => {
+    const alice = await makeTrader('alice');
+    const market = await makeMarket(alice.id, 'collatz', 'Collatz');
+    const locator = {
+      git: { repoUrl: 'https://github.com/alice/proofs', commit: 'c'.repeat(40) },
+      params: { module: 'Proofs' },
+    };
+    const { submission } = await createSubmission({ marketId: market.marketId, accountId: alice.id, locator }, db);
+    await decide(db, submission.id, { verdict: 'couldnt_finish', reason: 'timeout' });
+    await db.update(markets).set({ dueAt: new Date() }).where(eq(markets.id, market.marketId));
+    expect(await settleDue(null, db)).toEqual([]);
+    const [{ number }] = await db
+      .select({ number: problems.number })
+      .from(problems)
+      .where(eq(problems.id, market.problemId));
+
+    const o = (await api('GET', '/admin/backend', { token: await admin() })).body;
+    const sub = { kind: 'submission', id: submission.id, url: `http://test.local/submissions/${submission.id}` };
+    const [{ decidedAt }] = await db.select().from(submissions).where(eq(submissions.id, submission.id));
+    expect(o.health.waiting).toEqual([
+      {
+        marketId: market.marketId,
+        url: `http://test.local/problems/${number}`,
+        dueAt: expect.any(String),
+        submission: sub,
+        since: expect.any(String),
+        until: new Date(decidedAt!.getTime() + 2 * 86_400_000).toISOString(),
+        // Nothing has mailed it yet: the cron's settling pass, with the operators' alarms, does.
+        notifiedAt: null,
+      },
+    ]);
+    expect(o.health.alarms).toContainEqual({
+      kind: 'resubmit_hold',
+      event: 'market.held',
+      at: expect.any(String),
+      runId: null,
+      subject: sub,
+    });
   });
 
   it('I81: nodes show their pool, state, current job, last contact and what they hold', async () => {

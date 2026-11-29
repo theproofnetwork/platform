@@ -9,6 +9,7 @@ import { submissionOf } from './compute/submission';
 import type { Executor } from './ledger';
 import { pageUrl } from './site';
 import type { AlarmKind } from './verification/alarms';
+import { resubmitWindows } from './verification/outcome';
 import { decodeOffset, encodeOffset } from './views';
 
 /**
@@ -480,6 +481,39 @@ export async function adminOverview(database: Executor = getDb(), now = new Date
   const subjects = await subjectsOf(database, [
     ...new Set(alarmRows.flatMap((r) => (r.subject ? [r.subject as string] : []))),
   ]);
+  // Markets that started to wait for a `couldnt_finish` to be submitted again (issue #85): each is an alarm.
+  const holdAlarms = await rows<Row>(
+    database,
+    sql`select h.submission_id, h.created_at from market_holds h where h.created_at > ${since}
+        order by h.created_at desc, h.market_id limit ${OVERVIEW_ITEMS}`,
+  );
+  const submissionSubject = (id: string): Subject => ({
+    kind: 'submission',
+    id,
+    url: pageUrl(submissionPath(id)),
+  });
+  // Those still unresolved, however long ago they started.
+  const holdRows = await rows<Row>(
+    database,
+    sql`select h.market_id, h.submission_id, h.created_at, h.notified_at, m.due_at, p.number, p.slug
+        from market_holds h join markets m on m.id = h.market_id join problems p on p.id = m.problem_id
+        where m.status = 'open'
+        order by h.created_at desc, h.market_id limit ${OVERVIEW_ITEMS}`,
+  );
+  const windows = await resubmitWindows(
+    holdRows.map((r) => r.market_id as string),
+    database,
+    now,
+  );
+  const waiting = holdRows.map((r) => ({
+    marketId: r.market_id as string,
+    url: pageUrl(problemPath({ number: Number(r.number), slug: r.slug as string })),
+    dueAt: date(r.due_at)!,
+    submission: submissionSubject(r.submission_id as string),
+    since: date(r.created_at)!,
+    until: windows.get(r.market_id as string)?.until ?? null,
+    notifiedAt: date(r.notified_at),
+  }));
   const alarms = [
     ...alarmRows.map((r) => ({
       kind: ALARM_EVENTS[r.kind as string],
@@ -498,6 +532,13 @@ export async function adminOverview(database: Executor = getDb(), now = new Date
         runId: (r.run_id as string | null) ?? null,
         subject: null,
       })),
+    ...holdAlarms.map((r) => ({
+      kind: 'resubmit_hold' as AlarmKind,
+      event: 'market.held',
+      at: date(r.created_at)!,
+      runId: null,
+      subject: submissionSubject(r.submission_id as string),
+    })),
   ]
     .sort((a, b) => b.at.getTime() - a.at.getTime())
     .slice(0, OVERVIEW_ITEMS);
@@ -565,6 +606,7 @@ export async function adminOverview(database: Executor = getDb(), now = new Date
         })),
       },
       alarms,
+      waiting,
       budget: {
         month,
         spentMicro: BigInt((spend?.spent as string | undefined) ?? '0'),

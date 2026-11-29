@@ -52,6 +52,9 @@ export function usd(micro: string): string {
 
 const short = (s: string, n = 12) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
+/** A time to the minute, in UTC. */
+const utc = (iso: string) => `${new Date(iso).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
 function when(iso: string | null, now: number): string {
   return iso ? `${ago(iso, now)} ago` : '–';
 }
@@ -211,6 +214,45 @@ export function AdminBoard({ data, query: q }: { data: AdminBoardData; query: Ad
           </div>
         )}
         <Fine>Alarms that aren’t recorded (a market that failed to settle) are only mailed and logged.</Fine>
+        <h3 className="mt-6 font-serif text-base">Markets waiting for a resubmission</h3>
+        {o.health.waiting.length === 0 ? (
+          <EmptyState className="py-3">No unresolved market waits for a resubmission.</EmptyState>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table>
+              <TableCaption>
+                Past the due date, a submission made in time couldn’t finish: the market doesn’t resolve NO until the
+                wait ends.
+              </TableCaption>
+              <thead>
+                <tr>
+                  <Th>Market</Th>
+                  <Th>Submission</Th>
+                  <Th>Waiting since</Th>
+                  <Th>Until</Th>
+                  <Th>Admins told</Th>
+                </tr>
+              </thead>
+              <TableBody>
+                {o.health.waiting.map((w) => (
+                  <tr key={w.marketId}>
+                    <Td>
+                      <a href={w.url} className="hover:underline">
+                        market {short(w.marketId, 8)}
+                      </a>
+                    </Td>
+                    <Td>
+                      <SubjectLink subject={w.submission} />
+                    </Td>
+                    <Td>{when(w.since, now)}</Td>
+                    <Td>{w.until ? utc(w.until) : 'no longer waiting'}</Td>
+                    <Td>{w.notifiedAt ? when(w.notifiedAt, now) : 'not yet'}</Td>
+                  </tr>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
       </section>
 
       <section aria-labelledby="nodes">
