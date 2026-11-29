@@ -71,7 +71,8 @@ export interface TreeFile {
   content: Buffer | null;
 }
 
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
+// A leading BOM is part of the name, as Perl keeps it: the index must say the same.
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** The path as the index shows it, and whether it is a name the archive takes. */
 function displayPath(path: Buffer): { shown: string; ok: boolean } {

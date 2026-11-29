@@ -193,12 +193,15 @@ function File({ view, node }: { view: ExplorerView; node: Extract<ExplorerView['
           <pre className="py-3 font-mono text-[13px] leading-[1.6]">
             <code className="grid grid-cols-[auto_1fr]">
               {shown.map((line, i) => (
-                <span key={i} id={`L${i + 1}`} className="contents" data-marked={marked(i + 1) ? '' : undefined}>
+                <span key={i} className="contents" data-marked={marked(i + 1) ? '' : undefined}>
+                  {/* The line's anchor is on its number, a grid cell with a box: a `contents` span has none to
+                      scroll to. Kept clear of the top edge. */}
                   <a
+                    id={`L${i + 1}`}
                     href={`#L${i + 1}`}
                     aria-hidden
                     tabIndex={-1}
-                    className={`pr-3 pl-3.5 text-right select-none ${marked(i + 1) ? 'bg-accent/10 text-subtle' : 'text-faint'}`}
+                    className={`scroll-mt-24 pr-3 pl-3.5 text-right select-none ${marked(i + 1) ? 'bg-accent/10 text-subtle' : 'text-faint'}`}
                   >
                     {i + 1}
                   </a>

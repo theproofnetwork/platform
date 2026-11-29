@@ -182,7 +182,14 @@ open($out, '>', '/out/lines') or die "lines\n";
 print {$out} ($lines > $MAX_LINES ? $MAX_LINES : $lines), "\n";
 close $out;
 my $index = '{"version":1,"files":[' . join(',', @index) . '],"unlisted":' . $unlisted . '}';
-open($out, '>', '/out/sources') or die "sources\n";
-binmode $out;
-print {$out} tar_header($INDEX_NAME, '0000644', length $index, '0'), pad($index), $members, "\0" x 1024;
-close $out;
+# Only what pages show: without it the snapshot still counts, and the node reports none.
+if (open($out, '>', '/out/sources')) {
+    binmode $out;
+    my $ok = print {$out} tar_header($INDEX_NAME, '0000644', length $index, '0'), pad($index), $members, "\0" x 1024;
+    if (!(close($out) && $ok)) {
+        warn "the browsable copy couldn't be written\n";
+        unlink '/out/sources';
+    }
+} else {
+    warn "the browsable copy couldn't be written\n";
+}

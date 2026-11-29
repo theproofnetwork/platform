@@ -65,22 +65,23 @@ export function gitSnapshotter(store: SnapshotStore, options: Omit<TakeOptions, 
       await slot();
       try {
         const taken = await takeSnapshot(ref, { ...options, keepFile });
+        let sources: Taken['sources'] = null;
         try {
           await store.put(taken.snapshot.bundleSha256, taken.bundlePath);
-          await store.putSources(taken.sources.sha256, taken.sources.path);
+          // The browsable copy is only what pages show (#148): without it the snapshot still counts.
+          try {
+            await store.putSources(taken.sources.sha256, taken.sources.path);
+            sources = { sha256: taken.sources.sha256, bytes: taken.sources.bytes };
+          } catch (err) {
+            console.error('browsable copy upload failed', err);
+          }
         } catch (err) {
           console.error('snapshot upload failed', err);
           throw new SnapshotError('snapshots_unavailable', 'the snapshot could not be stored; try again later');
         } finally {
           await taken.cleanup();
         }
-        const { sha256, bytes } = taken.sources;
-        return {
-          snapshot: taken.snapshot,
-          keptFile: taken.keptFile,
-          lineCount: taken.lineCount,
-          sources: { sha256, bytes },
-        };
+        return { snapshot: taken.snapshot, keptFile: taken.keptFile, lineCount: taken.lineCount, sources };
       } finally {
         release();
       }
@@ -93,6 +94,20 @@ export function gitSnapshotter(store: SnapshotStore, options: Omit<TakeOptions, 
  * commit. For tests and the seed only; a runner can't run them. `lines`: each repository's line count, by URL
  * (none: as from a fetch node from before #78).
  */
+/**
+ * A text file's lines as a fetch node counts them (#78, `inspect.pl`): its newlines, and one more when it doesn't
+ * end in one. An empty file has none.
+ */
+export function countedLines(text: string): number {
+  if (text === '') return 0;
+  let newlines = 0;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) newlines += 1;
+  return newlines + (text.endsWith('\n') ? 0 : 1);
+}
+
+/** The README `fakeSnapshotter` adds to a browsable copy. */
+export const fakeReadme = (ref: GitRef) => `# ${ref.repoUrl}\n\nA made-up repository of the seed, at ${ref.commit}.\n`;
+
 export function fakeSnapshotter(
   files: Record<string, string> = {},
   lines: Record<string, number> = {},
@@ -102,7 +117,7 @@ export function fakeSnapshotter(
   const hash = (s: string) => createHash('sha256').update(s).digest('hex');
   const copy = async (ref: GitRef) => {
     if (!store) return null;
-    const tree = { 'README.md': `# ${ref.repoUrl}\n\nA made-up repository of the seed, at ${ref.commit}.\n`, ...files };
+    const tree = { 'README.md': fakeReadme(ref), ...files };
     const archive = buildArchive(
       Object.entries(tree)
         .sort(([a], [b]) => (a < b ? -1 : 1))

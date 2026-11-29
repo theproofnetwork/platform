@@ -40,9 +40,10 @@ async function ownerOf(of: Of, params: Record<string, string | string[]>, princi
 }
 
 /** Only these characters in a file name a browser offers to save; the rest as `filename*`. */
-function disposition(name: string): string {
+export function disposition(name: string): string {
   const plain = name.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100) || 'file';
-  return `attachment; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(name.slice(0, 200))}`;
+  // Cut by code points: half a surrogate pair can't be encoded.
+  return `attachment; filename="${plain}"; filename*=UTF-8''${encodeURIComponent([...name].slice(0, 200).join(''))}`;
 }
 
 const SAVE_ONLY = {
