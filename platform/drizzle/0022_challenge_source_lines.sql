@@ -1,1 +1,0 @@
-ALTER TABLE "challenges" ADD COLUMN "source_lines" integer;

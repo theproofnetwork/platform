@@ -30,6 +30,8 @@ jobs:
           done
       - name: The local tool
         run: sudo env ROOTFS=/srv/check python3 verifiers/tools/test_local.py
+      - name: Unit tests
+        run: python3 verifiers/lean-v2/test/test_dep_aliases.py -v
       - name: Tests
         run: sudo env BUILD_ROOTFS=/srv/build CHECK_ROOTFS=/srv/check python3 -u verifiers/lean-v2/test/test_verifier.py -v
 

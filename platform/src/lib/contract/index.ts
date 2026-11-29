@@ -418,6 +418,14 @@ export const FetchLease = z.strictObject({
   repoUrl: z.string().max(500).regex(PUBLIC_REPO),
   commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   keepFile: z.string().max(500).optional(),
+  /** The repository at this commit is stored already (#126): only what is kept is read from it, and nothing is uploaded. */
+  bundle: z
+    .strictObject({
+      url: z.url({ protocol: /^https$/ }),
+      sha256: Sha256,
+      bytes: z.number().int().min(1).max(100_000_000),
+    })
+    .optional(),
 });
 export type FetchLease = z.infer<typeof FetchLease>;
 

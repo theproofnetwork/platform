@@ -267,7 +267,7 @@ Answers to [backend-redesign-2026-11-24/](backend-redesign-2026-11-24/README.md)
 | BL-3 kernel limits | **Fixed** |
 | BL-4 archive cap | **Fixed:** an archive may go after an hour without use; 60 GB per run. Objects of archives that went stay 2 days for running jobs, so the store can be above the cap that long |
 | BL-5 AWS budget | **Partly wrong:** the scaler does have a maximum (2 compute, 1 fetch; never above 10). **Open, for the account's owner:** the EC2 quota, a forecast alert |
-| BL-6 another toolchain | **Accepted:** other versions are allowed when they build (issue #10). The message could be better |
+| BL-6 another toolchain | **Accepted:** other versions are allowed when they build (issue #10). **Since #45:** a package fixed to another Lean stops the run before compiling as `couldnt_finish` / `toolchain_mismatch`, and a submission made for another Lean that doesn't compile ends as `couldnt_finish`, as a dependency does; neither is a rejection |
 | BL-7, BL-8 workflows | **Fixed:** publishing is a job of its own, on tags or `main`; actions pinned; dev deploys from two branches only. Not changed: `deploy.yml` and `runner.yml`, which go at the cutover |
 | BL-9 evidence forever | **Fixed for submissions:** their export isn't kept, only its hash. Challenge exports are kept. The shared agent token: dev only, accepted |
 | BL-10, BP-02 any host | **Intended** (issue #10: any public host, never internal ones). **Fixed:** addresses in any notation and local names are refused in the schema and on the node; redirects only at the start of a fetch |
@@ -432,7 +432,7 @@ Answers to the [comment of 16:14](https://github.com/theproofnetwork/proofexchan
 
 | Finding | Answer |
 |---|---|
-| A node with a fuller disk than the reserve | **Fixed:** `make_room` fails when it can't free the room, so the node fails the job before its steps. Unpacked images of other verifiers may be evicted too, least recently used first. The reserve is 4 × `diskMb` plus 64 MB and the logs |
+| A node with a fuller disk than the reserve | **Fixed:** `make_room` fails when it can't free the room, so the node fails the job before its steps. Unpacked images of other verifiers may be evicted too, least recently used first. The reserve is 33/8 × `diskMb` (4.125) plus 64 MiB and the logs. Since the review of 2026-11-26 it gives up before evicting anything when even all of the cache and the unused images wouldn't make room, and the machine's volume is sized from the reserve (`platform/src/verify-worker/machine.ts`) |
 | The run's minute after a rejection | **Fixed:** what is given back never takes a run below its minute, also when its other jobs are cancelled |
 | A late unusable report counted twice | **Fixed:** not counted again |
 | An outbox event that always fails | **Fixed:** one alarm at its 10th try |

@@ -223,8 +223,15 @@ export async function verifierState(
   return { state: copies.state, reason: copies.state === 'failed' ? copies.error : null };
 }
 
-/** Refuses a new market on a verifier that isn't ready for one. */
-export async function requireReady(verifier: Verifier, database: Db = getDb()): Promise<void> {
+/**
+ * Refuses a new market, or a new submission (issue #82), on a verifier that isn't ready for one: a
+ * submission there would be copied and charged for a run that can never be judged.
+ */
+export async function requireReady(
+  verifier: Verifier,
+  database: Db = getDb(),
+  what: 'markets' | 'submissions' = 'markets',
+): Promise<void> {
   const { state, reason } = await verifierState(verifier, database);
   if (state === 'ready') return;
   if (state === 'preparing') {
@@ -232,7 +239,7 @@ export async function requireReady(verifier: Verifier, database: Db = getDb()): 
     await wantImages(database, imagesOf(verifier.manifest), new Date(), true);
     throw new ApiError(503, 'verifier_not_ready', 'the verifier is being prepared; try again in a few minutes');
   }
-  throw new ApiError(422, 'verifier_unusable', `this verifier takes no new markets: ${reason}`);
+  throw new ApiError(422, 'verifier_unusable', `this verifier takes no new ${what}: ${reason}`);
 }
 
 /** Blocks a verifier for new markets, or allows it again (null). */

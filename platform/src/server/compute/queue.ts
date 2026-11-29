@@ -230,6 +230,15 @@ export async function lease(database: Db, nodeId: string, options: QueueOptions 
       for (const { id, runId } of waiting) {
         // Skips runs another node is leasing from right now.
         const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update', { skipLocked: true });
+        // A run that ended without them (#127): nothing is left to do, and nothing was paid for a queued job.
+        // Cancelled, not only passed over, or machines would be started for them.
+        if (run && run.status !== 'running' && (await tryLockOpenJobs(tx, run.id))) {
+          await tx
+            .update(jobs)
+            .set({ status: 'cancelled', endedAt: now })
+            .where(and(eq(jobs.runId, run.id), eq(jobs.status, 'queued')));
+          return 'next' as const;
+        }
         // A node that is busy with one of them mustn't make this one wait.
         const [job] =
           run && (await tryLockOpenJobs(tx, run.id))
@@ -580,12 +589,21 @@ export async function settleFetches(database: Db, now: Date = new Date(), jobId?
   return went;
 }
 
-/** The node couldn't run the job: tried again, and free the first time. */
+/** Why a node couldn't run a job, as it says (`/failed`). */
+export type FailureCause = 'bad_copy' | 'no_room' | 'error';
+
+/**
+ * The node couldn't run the job: tried again, and free the first time. A node without the disk for
+ * it (`no_room`) says so only before any step of the lease ran (the executor's `after_a_step`), so
+ * that is ours alone and nothing of the lease is charged. The node is counted as for any failure
+ * once the job ends well elsewhere, so one whose disk stays full is benched. Repeated, it stalls
+ * the run like any other.
+ */
 export async function failed(
   database: Db,
   jobId: string,
   leaseNo: number,
-  options: QueueOptions & { badCopy?: { digest: string; sha256: string } } = {},
+  options: QueueOptions & { badCopy?: { digest: string; sha256: string }; cause?: FailureCause } = {},
 ): Promise<boolean> {
   const now = options.now ?? new Date();
   return database.transaction(async (tx) => {
@@ -600,7 +618,7 @@ export async function failed(
       await ourFailure(tx, run, job, now, 'at_once');
       return true;
     }
-    await ourFailure(tx, run, job, now, 'node');
+    await ourFailure(tx, run, job, now, options.cause === 'no_room' ? 'no_room' : 'node');
     return true;
   });
 }
@@ -746,19 +764,26 @@ async function giveBack(tx: Tx, job: Job, amount: bigint, now: Date): Promise<bi
   return back.free + back.paid;
 }
 
-/** Gives back up to `amount` of a job, but never so much that its run costs less than its minute. */
+/**
+ * Gives back up to `amount` of a job, but never so much that its run costs less than its minute:
+ * a minute at the highest price of its jobs that were charged, whichever of them ends first.
+ */
 async function giveBackAbove(tx: Tx, run: Run, job: Job, amount: bigint, now: Date): Promise<void> {
   const [all] = await tx
-    .select({ micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)` })
+    .select({
+      micro: sql<string>`coalesce(sum(${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro}), 0)`,
+      // Of the jobs that cost something: one cancelled before it started, or given back in full, didn't.
+      price: sql<string>`coalesce(max(${jobs.pricePerHourMicro}) filter (where ${jobs.startedAt} is not null and ${jobs.chargedFreeMicro} + ${jobs.chargedPaidMicro} > 0), 0)`,
+    })
     .from(jobs)
     .where(eq(jobs.runId, run.id));
-  const spare = BigInt(all.micro) - priceOf(MIN_PAID_MS, job.pricePerHourMicro);
+  const spare = BigInt(all.micro) - priceOf(MIN_PAID_MS, BigInt(all.price));
   const most = spare < chargedSum(job) ? spare : chargedSum(job);
   if (most > 0n) await giveBack(tx, job, amount < most ? amount : most, now);
 }
 
-/** The node failed the job, or a copy it was given was bad, or its lease ran out. */
-type Failure = 'node' | 'at_once' | 'expired';
+/** The node failed the job, or a copy it was given was bad, or it had no room for it, or its lease ran out. */
+type Failure = 'node' | 'at_once' | 'no_room' | 'expired';
 
 /**
  * A submission can make its own sandbox, or even its node, fail. So only the
@@ -775,7 +800,8 @@ async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure): 
   const free = job.failures === 0 && recent.n < FREE_FAILURES_PER_DAY;
   const most = priceOf(FREE_FAILURE_MS, job.pricePerHourMicro) + unusedWorth(job, now);
   const all = chargedSum(job);
-  const back = await giveBack(tx, job, free ? (all < most ? all : most) : unusedWorth(job, now), now);
+  const owed = how === 'no_room' ? all : free ? (all < most ? all : most) : unusedWorth(job, now);
+  const back = await giveBack(tx, job, owed, now);
   // Of a lost node nothing was left unused: what came back was for what ran.
   await retry(tx, run, job, now, how, how === 'expired' ? back : 0n);
 }

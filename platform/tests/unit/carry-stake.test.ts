@@ -29,10 +29,12 @@ function market(id: string, slug: string, status: MarketJson['status'] = 'open')
     label: 'by 31 Jan 2027',
     question: 'Collatz solved by 31 Jan 2027?',
     status,
+    creatorBanned: false,
     challenge: {
       id: 'c',
       slug: 'collatz',
       title: 'Collatz',
+      creatorBanned: false,
       sourceUrl: null,
       locator: { git: null, params: {} },
       snapshot: null,

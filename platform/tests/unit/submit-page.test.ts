@@ -19,10 +19,12 @@ const market: MarketJson = {
   label: 'by 31 Jan 2099',
   question: 'Collatz solved by 31 Jan 2099?',
   status: 'open',
+  creatorBanned: false,
   challenge: {
     id: 'c',
     slug: 'collatz',
     title: 'Collatz',
+    creatorBanned: false,
     sourceUrl: null,
     locator: { git: { repoUrl: 'https://github.com/o/challenges', commit: COMMIT }, params: {} },
     snapshot: null,
@@ -64,6 +66,7 @@ const statement: Statement = {
 } as Statement;
 
 const initial = (statements: SubmitInitial['statements']): SubmitInitial => ({
+  verifiers: {},
   problem: {
     id: 'p',
     number: 100,

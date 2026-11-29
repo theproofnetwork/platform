@@ -1,2 +1,0 @@
-ALTER TABLE "verifiers" ADD COLUMN "versions" jsonb DEFAULT '{}'::jsonb NOT NULL;--> statement-breakpoint
-ALTER TABLE "verifiers" ADD CONSTRAINT "verifiers_versions_object" CHECK (jsonb_typeof("verifiers"."versions") = 'object');
