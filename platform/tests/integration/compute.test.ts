@@ -28,6 +28,9 @@ import {
   SICK_MS,
   SLICE_MS,
   startRun,
+  ENDS_KEPT,
+  MAX_WARM_LEASED,
+  WARM_CANDIDATES,
   WARM_WAIT_MS,
   type QueueOptions,
 } from '@/server/compute/queue';
@@ -1051,6 +1054,10 @@ describe('nodes that have what a job needs (#23)', () => {
   /** As if the node had asked for work at `when` with these. */
   const said = (id: string, images: string[], trees: string[], when: Date) =>
     db.update(nodes).set({ heldImages: images, heldTrees: trees, heldAt: when }).where(eq(nodes.id, id));
+  /** Every node has ended a lease well, so what it says it has counts. */
+  const trustAll = () => db.update(nodes).set({ endedWell: [true] });
+  beforeEach(trustAll);
+  const endsOf = async (id: string) => (await db.select().from(nodes).where(eq(nodes.id, id)))[0].endedWell;
 
   it('queues a job with the digests of its images and the hashes of the directories it reads', async () => {
     const [use] = await madeTrees(T);
@@ -1149,6 +1156,7 @@ describe('nodes that have what a job needs (#23)', () => {
     for (const [why, make] of cases) {
       await resetDatabase();
       await addNodes();
+      await trustAll();
       await make();
       const j = await addOn(A, randomUUID(), T0);
       expect((await lease(db, 'n1', { now: at(1000) }))?.id, why).toBe(j.id);
@@ -1171,6 +1179,149 @@ describe('nodes that have what a job needs (#23)', () => {
     expect((await job(later.id)).status).toBe('queued');
     await said('n0', everything.images, everything.trees, at(WARM_WAIT_MS + 1));
     expect((await lease(db, 'n1', { now: at(WARM_WAIT_MS + 2) }))?.id).toBe(later.id);
+  });
+
+  it('looks at what a node has only among the first jobs in line (#23)', async () => {
+    const account = randomUUID();
+    const inLine = [];
+    for (let i = 0; i < WARM_CANDIDATES; i++) inLine.push(await addOn(A, account, at(i)));
+    const warm = await addOn(B, account, at(WARM_CANDIDATES));
+    const later = at(WARM_CANDIDATES + WARM_WAIT_MS);
+    // One past the first so many: as if it had nothing.
+    expect((await lease(db, 'n0', { now: later, held: { images: [B] } }))?.id).toBe(inLine[0].id);
+    // One of those went, so now it is among them.
+    expect((await lease(db, 'n1', { now: later, held: { images: [B] } }))?.id).toBe(warm.id);
+  });
+
+  it('writes what a node says it has only when that changed (#23)', async () => {
+    await db.execute(sql`create table if not exists public.held_writes (id text)`);
+    await db.execute(sql`truncate public.held_writes`);
+    await db.execute(sql`create or replace function public.count_held_write() returns trigger language plpgsql as $$
+      begin insert into public.held_writes values (new.id); return new; end $$`);
+    await db.execute(sql`create trigger count_held_writes before update of held_images, held_trees on verify.nodes
+      for each row execute function public.count_held_write()`);
+    try {
+      const writes = async () => (await db.execute(sql`select count(*)::int as n from public.held_writes`)).rows[0].n;
+      const held = { images: [A], trees: [T] };
+      await lease(db, 'n0', { now: at(0), held });
+      await lease(db, 'n0', { now: at(3000), held });
+      expect(await writes()).toBe(1);
+      // It still counts as asking just now.
+      expect((await db.select().from(nodes).where(eq(nodes.id, 'n0')))[0].heldAt).toEqual(at(3000));
+      await lease(db, 'n0', { now: at(6000), held: { images: [A, B], trees: [T] } });
+      await lease(db, 'n0', { now: at(9000), held: { images: [A, B] } });
+      expect(await writes()).toBe(3);
+      expect((await db.select().from(nodes).where(eq(nodes.id, 'n0')))[0]).toMatchObject({
+        heldImages: [A, B],
+        heldTrees: [],
+        heldAt: at(9000),
+      });
+    } finally {
+      await db.execute(sql`drop trigger count_held_writes on verify.nodes`);
+      await db.execute(sql`drop function public.count_held_write`);
+      await db.execute(sql`drop table public.held_writes`);
+    }
+  });
+
+  it('keeps how a node’s last leases ended (#23)', async () => {
+    await db.update(nodes).set({ endedWell: [] });
+    const ran = await add(randomUUID());
+    const l1 = (await lease(db, 'n0', { now: T0 }))!;
+    expect(l1.id).toBe(ran.id);
+    expect(await complete(db, l1.id, l1.leaseNo, null, { now: at(1) })).toBe(true);
+    await add(randomUUID(), randomUUID(), at(2));
+    const l2 = (await lease(db, 'n0', { now: at(3) }))!;
+    expect(await failed(db, l2.id, l2.leaseNo, { now: at(4) })).toBe(true);
+    await add(randomUUID(), randomUUID(), at(5));
+    const l3 = (await lease(db, 'n0', { now: at(6) }))!;
+    expect(await expire(db, { now: new Date(l3.paidUntil!.getTime() + 1) })).toBe(1);
+    expect(await endsOf('n0')).toEqual([true, false, false]);
+    // Only the last so many.
+    await db
+      .update(nodes)
+      .set({ endedWell: Array.from({ length: ENDS_KEPT }, () => true) })
+      .where(eq(nodes.id, 'n0'));
+    await add(randomUUID(), randomUUID(), at(7));
+    const later = new Date(l3.paidUntil!.getTime() + OTHER_NODE_MS);
+    const l4 = (await lease(db, 'n0', { now: later }))!;
+    expect(await failed(db, l4.id, l4.leaseNo, { now: later, cause: 'no_room' })).toBe(true);
+    const last = [...Array.from({ length: ENDS_KEPT - 1 }, () => true), false];
+    expect(await endsOf('n0')).toEqual(last);
+    // A bad copy it was given isn't its doing.
+    const l5 = (await lease(db, 'n0', { now: later }))!;
+    const badCopy = { digest: sha, sha256: 'b'.repeat(64) };
+    expect(await failed(db, l5.id, l5.leaseNo, { now: later, badCopy })).toBe(true);
+    expect(await endsOf('n0')).toEqual(last);
+  });
+
+  it('gives no first pick to a node that says it has everything and stalls (#23)', async () => {
+    const everything = { images: [A, B], trees: [T, U] };
+    await db.update(nodes).set({ endedWell: [] }).where(eq(nodes.id, 'n0'));
+    // Before any lease of it ended, what it says doesn't count.
+    await said('n0', everything.images, everything.trees, T0);
+    const first = await addOn(A, randomUUID(), T0);
+    expect((await lease(db, 'n1', { now: at(1000) }))?.id).toBe(first.id);
+    expect(await complete(db, first.id, 1, null, { now: at(1500) })).toBe(true);
+    // It ran one well, then stalls.
+    await db
+      .update(nodes)
+      .set({ endedWell: [true] })
+      .where(eq(nodes.id, 'n0'));
+    const stalled = await addOn(A, randomUUID(), at(2000));
+    expect((await lease(db, 'n0', { now: at(2000), held: everything }))?.id).toBe(stalled.id);
+    expect(await expire(db, { now: at(2000 + SLICE_MS + 1) })).toBe(1);
+    expect(await endsOf('n0')).toEqual([true, false]);
+    // Idle and saying it has everything, it no longer makes the others wait.
+    const now = at(2000 + SLICE_MS + 2);
+    await said('n0', everything.images, everything.trees, now);
+    const next = await addOn(B, randomUUID(), now);
+    expect((await lease(db, 'n2', { now: at(2000 + SLICE_MS + 3) }))?.id).toBe(next.id);
+    // Nor does it choose by what it says.
+    const older = await addOn(A, randomUUID(), now);
+    const newer = await addOn(B, randomUUID(), at(2000 + SLICE_MS + 4));
+    expect((await lease(db, 'n0', { now: at(2000 + SLICE_MS + 5), held: { images: [B] } }))?.id).toBe(older.id);
+    expect((await job(newer.id)).status).toBe('queued');
+  });
+
+  it('counts what a node says it has while most of its last leases ended well (#23)', async () => {
+    const well = (n: number, bad: number) => [
+      ...Array.from({ length: n }, () => true),
+      ...Array.from({ length: bad }, () => false),
+    ];
+    for (const [ends, counts] of [
+      [well(9, 1), true],
+      [well(8, 2), false],
+      [well(1, 0), true],
+      [well(1, 1), false],
+      [[], false],
+    ] as const) {
+      await resetDatabase();
+      await addNodes();
+      await db
+        .update(nodes)
+        .set({ endedWell: [...ends] })
+        .where(eq(nodes.id, 'n0'));
+      const older = await addOn(A, randomUUID(), T0);
+      const newer = await addOn(B, randomUUID(), at(1));
+      const got = await lease(db, 'n0', { now: at(WARM_WAIT_MS + 1), held: { images: [B] } });
+      expect(got?.id, JSON.stringify(ends)).toBe(counts ? newer.id : older.id);
+    }
+  });
+
+  it('prefers a node only while it holds fewer than so many jobs that need what it has (#23)', async () => {
+    const held = { images: [B] };
+    for (let i = 0; i < MAX_WARM_LEASED; i++) await addOn(B, randomUUID(), at(i));
+    for (let i = 0; i < MAX_WARM_LEASED; i++) await lease(db, 'n0', { now: at(10), held });
+    await addOn(B, randomUUID(), at(11));
+    expect((await lease(db, 'n1', { now: at(12), held }))?.images).toEqual([B]);
+    // n1 holds one such job, so it still gets the one it has over an older one.
+    const older = await addOn(A, randomUUID(), at(13));
+    const newer = await addOn(B, randomUUID(), at(14));
+    const later = at(14 + WARM_WAIT_MS);
+    expect((await lease(db, 'n1', { now: later, held }))?.id).toBe(newer.id);
+    // n0 holds as many as it may: the oldest, as if it had nothing.
+    await addOn(B, randomUUID(), at(15));
+    expect((await lease(db, 'n0', { now: later, held }))?.id).toBe(older.id);
   });
 
   it('takes at most so many of what a node says, and only hashes', async () => {
