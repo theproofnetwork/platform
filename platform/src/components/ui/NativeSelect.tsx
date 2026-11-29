@@ -99,12 +99,17 @@ export function NativeSelect({
 export function SortSelect({
   label = 'Sort',
   className,
+  selectClassName,
   ...props
-}: React.ComponentProps<typeof NativeSelect> & { label?: React.ReactNode }) {
+}: React.ComponentProps<typeof NativeSelect> & {
+  label?: React.ReactNode;
+  /** Classes for the select itself (`className` is the label's), e.g. a height matching the controls beside it. */
+  selectClassName?: string;
+}) {
   return (
     <label className={cn('inline-flex items-center gap-1.5 font-sans text-[13px] text-muted', className)}>
       {label}
-      <NativeSelect {...props} />
+      <NativeSelect className={selectClassName} {...props} />
     </label>
   );
 }

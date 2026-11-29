@@ -5,17 +5,21 @@ import { redirect } from 'next/navigation';
 import { OUTCOME } from '@/components/outcome';
 import { positionChange, type OutcomeLabel, type PositionJson } from '@/components/market-types';
 import { PositionsTable } from '@/components/PositionsTable';
-import { Button, EmptyState, Fine, SectionHeading, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
-import { CURRENCY, day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
+import { Button, EmptyState, Hint, SectionHeading, Table, TableBody, Td, Th, ScrollArea } from '@/components/ui';
+import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
-import { accountOrders, accountPositions } from '@/server/views';
+import { MySubmissions, type MySubmission } from '@/components/MySubmissions';
+import { toWire } from '@/server/api/http';
+import { accountOrders, accountPositions, listSubmissions, problemsOfSubmissions } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Portfolio · qedmarket' };
 
 /** Trades per page of the history. */
 const TRADES_PAGE = 25;
+/** The newest submissions shown; each links to its page. */
+const SUBMISSIONS_SHOWN = 50;
 
 const pnlClass = (v: bigint) => (v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
 
@@ -36,10 +40,17 @@ export default async function PortfolioPage({
   const { account } = viewer;
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  const [held, trades] = await Promise.all([
+  const [held, trades, submitted] = await Promise.all([
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
+    listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }),
   ]);
+  // Each submission with its problem (#78).
+  const problemOf = await problemsOfSubmissions(submitted.items);
+  const submissions: MySubmission[] = submitted.items.map((s) => ({
+    ...(toWire(s) as MySubmission),
+    problem: problemOf.get(`${s.challengeId}:${s.verifierId}`),
+  }));
   // The API's wire form: what the client table reads.
   const positions: PositionJson[] = JSON.parse(
     JSON.stringify(held, (_, v) => (typeof v === 'bigint' ? v.toString() : v)),
@@ -52,6 +63,11 @@ export default async function PortfolioPage({
   const openBasis = open.reduce((s, p) => s + BigInt(p.costBasisMicro), 0n);
   const unrealized = open.reduce((s, p) => s + positionChange(p)!, 0n);
   const waiting = positions.filter((p) => p.saleValueMicro === null);
+  const positionsHint = `Sale value of your positions in open markets, after price impact.${
+    waiting.length > 0
+      ? ` Leaves out ${waiting.length === 1 ? 'one position' : `${waiting.length} positions`} awaiting a verdict.`
+      : ''
+  }`;
 
   return (
     <main className="mx-auto max-w-[900px]">
@@ -64,95 +80,76 @@ export default async function PortfolioPage({
 
       <section className="mt-10">
         <SectionHeading className="mb-1">Summary</SectionHeading>
-        <p className="text-[15px] text-subtle">
-          Your cash, what your positions in open markets would sell for now, and how they stand against what they cost.
-        </p>
-        <div className="overflow-x-auto">
-          <Table>
-            <TableCaption>
-              <b>Table 1.</b> Your holdings now, in {CURRENCY}.
-            </TableCaption>
-            <thead>
-              <tr>
-                <Th numeric>Cash</Th>
-                <Th numeric className="pl-6">
-                  Positions<sup>a</sup>
-                </Th>
-                <Th numeric className="pl-6">
-                  Net worth
-                </Th>
-                <Th numeric className="pl-6">
-                  Unrealized P&amp;L<sup>b</sup>
-                </Th>
-              </tr>
-            </thead>
-            <TableBody>
-              <tr>
-                <Td numeric>{money(cash)}</Td>
-                <Td numeric className="pl-6">
-                  {money(sellsFor)}
-                </Td>
-                <Td numeric className="pl-6 font-semibold">
-                  {money(cash + sellsFor)}
-                </Td>
-                <Td numeric className={`pl-6 ${pnlClass(unrealized)}`}>
-                  {signedMoney(unrealized)}
-                  {openBasis > 0n && (
-                    <span className="ml-1 text-[11px] text-muted">({signedPctOf(unrealized, openBasis)})</span>
-                  )}
-                </Td>
-              </tr>
-            </TableBody>
-          </Table>
-        </div>
-        <Fine>
-          <sup>a</sup> What selling every position in an open market would pay now, slippage included; not the
-          positions’ mark.
-          {waiting.length > 0 &&
-            ` ${waiting.length === 1 ? 'One position is' : `${waiting.length} positions are`} in a market past its due date, waiting for its verdict, and not counted.`}{' '}
-          <sup>b</sup> That against what those positions cost.
-        </Fine>
+        <>
+          <ScrollArea>
+            <Table>
+              <thead>
+                <tr>
+                  <Th numeric>Cash</Th>
+                  <Th numeric className="pl-6">
+                    <Hint hint={positionsHint}>Positions</Hint>
+                  </Th>
+                  <Th numeric className="pl-6">
+                    Net worth
+                  </Th>
+                  <Th numeric className="pl-6">
+                    <Hint hint="Sale value minus cost.">Unrealized P&amp;L</Hint>
+                  </Th>
+                </tr>
+              </thead>
+              <TableBody>
+                <tr>
+                  <Td numeric>{money(cash)}</Td>
+                  <Td numeric className="pl-6">
+                    {money(sellsFor)}
+                  </Td>
+                  <Td numeric className="pl-6 font-semibold">
+                    {money(cash + sellsFor)}
+                  </Td>
+                  <Td numeric className={`pl-6 ${pnlClass(unrealized)}`}>
+                    {signedMoney(unrealized)}
+                    {openBasis > 0n && (
+                      <span className="ml-1 text-[11px] text-muted">({signedPctOf(unrealized, openBasis)})</span>
+                    )}
+                  </Td>
+                </tr>
+              </TableBody>
+            </Table>
+          </ScrollArea>
+        </>
       </section>
 
       <section className="mt-10">
         <SectionHeading className="mb-1">Open positions</SectionHeading>
-        <p className="text-[15px] text-subtle">
-          The outcomes you hold shares in. Each share pays {money(1_000_000n, 0)} if its outcome wins. You can sell all
-          of a position or part of it while its market is open.
-        </p>
         {positions.length === 0 ? (
           <EmptyState>
             No open positions. Pick a problem on the{' '}
             <Button asChild variant="link">
-              <Link href="/">markets</Link>
+              <Link href="/markets">markets</Link>
             </Button>{' '}
             page to trade.
           </EmptyState>
         ) : (
-          <PositionsTable
-            positions={positions}
-            showProblem
-            caption={
-              <>
-                <b>Table 2.</b> Your open positions, the newest market first.
-              </>
-            }
-          />
+          <PositionsTable positions={positions} showProblem />
         )}
       </section>
 
+      {/* What the viewer submitted, to follow a proof while it waits for a verdict (#78). */}
+      {submissions.length > 0 && (
+        <section className="mt-10">
+          <SectionHeading className="mb-1">Submissions</SectionHeading>
+          <MySubmissions items={submissions} showProblem />
+        </section>
+      )}
+
       <section className="mt-10">
         <SectionHeading className="mb-1">Trade history</SectionHeading>
-        <p className="text-[15px] text-subtle">Every trade you made, newest first.</p>
         {trades.items.length === 0 ? (
           <EmptyState>No trades yet.</EmptyState>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <ScrollArea>
               <Table>
-                <TableCaption>
-                  <b>Table 3.</b> Your trades{cursor ? ', older' : ''}.
-                </TableCaption>
                 <thead>
                   <tr>
                     <Th>When</Th>
@@ -161,10 +158,10 @@ export default async function PortfolioPage({
                       Shares
                     </Th>
                     <Th numeric className="pl-6">
-                      Price<sup>c</sup>
+                      <Hint hint="Average price per share.">Price</Hint>
                     </Th>
                     <Th numeric className="pl-6">
-                      Amount<sup>d</sup>
+                      Amount
                     </Th>
                   </tr>
                 </thead>
@@ -208,11 +205,7 @@ export default async function PortfolioPage({
                   })}
                 </TableBody>
               </Table>
-            </div>
-            <Fine>
-              <sup>c</sup> Average price per share of the trade. <sup>d</sup> What it did to your cash, in {CURRENCY}: a
-              buy spends, a sale pays.
-            </Fine>
+            </ScrollArea>
             {(cursor || trades.nextCursor) && (
               <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
                 {cursor && (

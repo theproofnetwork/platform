@@ -83,7 +83,8 @@ describe.skipIf(!base || !chromePath)('the home page', () => {
   });
 
   for (const width of [390, 1280]) {
-    it(`I38: each row starts with its problem's short id, level with the title (${width}px)`, async () => {
+    // Since #77 each row is a card, and its short id shows, level with the title, only while the card is hovered or focused.
+    it(`I38: a row shows its problem's short id, level with the title, when hovered or focused (${width}px)`, async () => {
       page = await openPage('about:blank');
       await page.send('Emulation.setDeviceMetricsOverride', {
         width,
@@ -101,19 +102,38 @@ describe.skipIf(!base || !chromePath)('the home page', () => {
         if (ready) break;
         await new Promise((r) => setTimeout(r, 100));
       }
-      const rows = await page.evaluate<{ id: string; href: string; drop: number }[]>(`
-        [...document.querySelectorAll('main li')].filter((li) => li.querySelector(':scope > div > span')).map((li) => {
-          const id = li.querySelector(':scope > div > span');
-          const a = li.querySelector('a[href^="/problems/"]');
-          return { id: id.textContent, href: a.getAttribute('href'), drop: Math.abs(id.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom) };
+      type Row = { id: string; href: string; shown: boolean; drop: number };
+      const rows = () =>
+        page!.evaluate<Row[]>(`
+        [...document.querySelectorAll('main li')].filter((li) => li.querySelector('[data-short-id]')).map((li) => {
+          // A wide card has its title twice, for its narrow and its wide layout; one of them is hidden.
+          const id = [...li.querySelectorAll('[data-short-id]')].find((e) => e.parentElement.querySelector('a').getClientRects().length > 0);
+          const a = id.parentElement.querySelector('a[href^="/problems/"]');
+          return {
+            id: id.textContent,
+            href: a.getAttribute('href'),
+            shown: id.getClientRects().length > 0,
+            drop: Math.abs(id.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom),
+          };
         })`);
-      expect(rows.length).toBeGreaterThan(0);
-      for (const r of rows) {
+      const before = await rows();
+      expect(before.length).toBeGreaterThan(0);
+      for (const r of before) {
         expect(r.id).toMatch(/^P\d{3,}$/);
         expect(r.href.startsWith(`/problems/${r.id.slice(1)}`)).toBe(true);
-        // On one line with the title: its baseline, give or take the fonts' descents.
-        expect(r.drop).toBeLessThan(8);
+        // Hidden until the card is hovered or focused.
+        expect(r.shown).toBe(false);
       }
+      // Focused, as by the keyboard: hovering does the same with a mouse, but Tailwind's `hover:` needs a device
+      // that reports `(hover: hover)`, and headless Chrome reports none.
+      await page.evaluate(
+        `[...[...document.querySelectorAll('main li')].find((li) => li.querySelector('[data-short-id]')).querySelectorAll('[data-short-id] + a')].find((a) => a.getClientRects().length > 0).focus()`,
+      );
+      const after = await rows();
+      expect(after[0].shown).toBe(true);
+      // On one line with the title: its baseline, give or take the fonts' descents.
+      expect(after[0].drop).toBeLessThan(8);
+      expect(after.slice(1).every((r) => !r.shown)).toBe(true);
       expect(await page.evaluate<number>('document.documentElement.scrollWidth')).toBeLessThanOrEqual(width);
     });
   }

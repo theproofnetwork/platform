@@ -1,5 +1,6 @@
 import { FORMATS, type Fields, type Values } from './contract/parameters';
 import { buildLocator, paramsFromInputs, splitRepoLink, type FieldInput } from './submissions';
+import type { CardVerifier } from './cards';
 
 /**
  * The create page's rules (issue #72), pure and client-safe: the request
@@ -20,6 +21,18 @@ export interface CreateVerifier {
   checks: boolean;
   /** `preparing`: its images are being copied, and it takes markets once they are. */
   state: 'ready' | 'preparing';
+  /** What its card shows, for picking it (#78). */
+  card: CardVerifier;
+}
+
+/**
+ * The order the Open-market page offers verifiers in, the first picked (#78): the official ones, then those that
+ * take markets now, each as listed (newest first). Stable, so ties keep their order.
+ */
+export function pickOrder<T extends { official: boolean; state: string }>(verifiers: T[]): T[] {
+  return [...verifiers].sort(
+    (a, b) => Number(b.official) - Number(a.official) || Number(b.state === 'ready') - Number(a.state === 'ready'),
+  );
 }
 
 export interface NewStatementForm {

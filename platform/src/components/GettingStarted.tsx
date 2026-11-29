@@ -3,7 +3,7 @@
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { track } from '@/lib/track';
 import type { MarketJson } from '@/components/market-types';
-import { OnboardAgent } from '@/components/OnboardAgent';
+import { OnboardAgent, prepareAgentPrompt, type PreparedPrompt } from '@/components/OnboardAgent';
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui';
 import { AGENT_GUIDE_PATH } from '@/lib/agent-prompt';
@@ -64,7 +64,7 @@ function steps(example: Example, signedIn: boolean): Step[] {
       key: 'proof',
       title: 'A proof closes the market',
       art: <ProofSketch example={example} />,
-      body: <>Anyone can submit a proof. If Lean accepts it, the market resolves YES. No judges.</>,
+      body: <>Anyone can submit a proof. If Lean accepts it, the market resolves YES.</>,
     },
     {
       key: 'create',
@@ -115,14 +115,19 @@ export function GettingStarted({
   example: market,
   signedIn,
   agentOnly: agentOnlyInitially = false,
+  button = false,
 }: {
   example?: MarketJson;
   signedIn: boolean;
   agentOnly?: boolean;
+  /** The kit's standard button instead of the bracketed link: where it stands alone in a box (#78). */
+  button?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [chosenStep, setStep] = useState(0);
   const [agentOnly, setAgentOnly] = useState(agentOnlyInitially);
+  // The prompt the click onto the agent's screen made and copied (#78), shown there instead of a new one.
+  const [prepared, setPrepared] = useState<PreparedPrompt>();
   // The tutorial was finished while the dialog is open: switch to `agentOnly` as it closes.
   const done = useRef(false);
   const content = useRef<HTMLDialogElement>(null);
@@ -203,12 +208,18 @@ export function GettingStarted({
             signedIn,
           });
         if (done.current) setAgentOnly(true);
+        // A copy still waiting for the sign-in code stops: it would land after the box is gone (#78's review).
+        prepared?.cancel();
       }}
     >
-      <DialogTrigger asChild>
-        <Button variant="link" className="font-sans text-base font-semibold text-ink">
-          {agentOnly ? '[onboard your agent]' : '[getting started]'}
-        </Button>
+      <DialogTrigger asChild onClick={() => setPrepared(agentOnly ? prepareAgentPrompt(signedIn) : undefined)}>
+        {button ? (
+          <Button size="md">{agentOnly ? 'Onboard your agent' : 'Getting started'}</Button>
+        ) : (
+          <Button variant="link" className="font-sans text-base font-semibold text-ink">
+            {agentOnly ? '[onboard your agent]' : '[getting started]'}
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent
         ref={content}
@@ -258,6 +269,7 @@ export function GettingStarted({
               signedIn={signedIn}
               source={agentOnly ? 'agent_link' : 'tour'}
               onCopied={() => (copied.current = true)}
+              prepared={prepared}
               className="mt-0"
             />
           ) : step < last ? (
@@ -277,6 +289,7 @@ export function GettingStarted({
                 onClick={() => {
                   track('tutorial_finished', { variant: TOUR_VARIANT, target: 'agent', seconds: seconds(), signedIn });
                   finished();
+                  setPrepared(prepareAgentPrompt(signedIn));
                   go(last + 1);
                 }}
               >
@@ -468,5 +481,45 @@ function AgentSketch({ example }: { example: Example }) {
         </p>
       </div>
     </div>
+  );
+}
+
+/**
+ * The dashboard's opening (#78): the tutorial's four steps side by side, each a box with its sketch, title and
+ * sentence; on a narrow screen, panels that slide sideways, one at a time. The last box, "Let your agent trade", has
+ * only its button, which copies the prompt and opens the tutorial's prompt screen.
+ */
+export function OnboardingStrip({ example: market, signedIn }: { example?: MarketJson; signedIn: boolean }) {
+  const example = exampleOf(market);
+  return (
+    <ol
+      aria-label="How it works"
+      className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:none] lg:grid lg:grid-cols-4 lg:overflow-visible [&::-webkit-scrollbar]:hidden"
+    >
+      {steps(example, signedIn).map((s, i) => (
+        <li
+          key={s.key}
+          className="flex w-[85%] shrink-0 snap-center flex-col border border-rule bg-card p-3 sm:w-[60%] lg:w-auto"
+        >
+          {/* The sketch scaled down to the box: drawn for the dialog, about twice as wide. */}
+          <div className="relative h-36 overflow-hidden">
+            <div className="absolute top-0 left-1/2 w-[200%] origin-top -translate-x-1/2 scale-50">
+              <Art>{s.art}</Art>
+            </div>
+          </div>
+          <h2 className="mt-2 font-serif text-[17px] leading-snug font-normal text-ink">
+            <span className="mr-1.5 font-mono text-xs text-muted">{i + 1}</span>
+            {/* The agent's box says it in its button: a shorter title, and no sentence (#78). */}
+            {s.key === 'agent' ? 'Let your agent trade' : s.title}
+          </h2>
+          {s.key !== 'agent' && <p className="mt-1 text-[14px] leading-snug text-subtle">{s.body}</p>}
+          {s.key === 'agent' && (
+            <div className="flex flex-1 items-center justify-center pt-2">
+              <GettingStarted example={market} signedIn={signedIn} agentOnly button />
+            </div>
+          )}
+        </li>
+      ))}
+    </ol>
   );
 }
