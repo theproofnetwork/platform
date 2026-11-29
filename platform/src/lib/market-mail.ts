@@ -45,9 +45,13 @@ export function renderResolutionMail(input: ResolutionMail): RenderedMail {
   // From the title as written: broken text broken again would read `[[.]]`.
   const short = untrustedText(input.title, SUBJECT_TITLE_CHARS);
   const one = m.markets.length === 1 ? m.markets[0] : null;
+  const yes = m.markets.filter((r) => r.outcome === 'yes').length;
+  const no = m.markets.length - yes;
+  // How they resolved, so that a YES is seen in the subject even among others.
+  const outcomes = yes === 0 ? ' NO' : no === 0 ? ' YES' : `: ${yes} YES, ${no} NO`;
   const subject = one
     ? `“${short}” ${one.label} resolved ${one.outcome.toUpperCase()}`
-    : `${m.markets.length} markets on “${short}” resolved`;
+    : `${m.markets.length} markets on “${short}” resolved${outcomes}`;
   const lead = one
     ? `The market ${m.problemId} “${m.title}” ${one.label} resolved ${one.outcome.toUpperCase()}.`
     : `${m.markets.length} markets of ${m.problemId}, “${m.title}”, resolved.`;

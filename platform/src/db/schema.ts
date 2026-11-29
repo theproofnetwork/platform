@@ -799,12 +799,12 @@ export const submissions = pgTable(
 /**
  * The resolutions to mail to the holders and followers of a problem (`server/market-mails.ts`,
  * issue #94): one row per resolved market, written in the transaction that resolved it, so a
- * rollback leaves nothing to send. At most one per market, so a market mails an account once.
+ * rollback leaves nothing to send. At most one per market.
  *
  * `holders` are the accounts that held shares of the market when it resolved: resolving zeroes the
- * positions, so who held them is only known in that transaction. Followers are read when the rows
- * are grouped into a mail: the rows of one problem queued together get one `mail_id`, the id of
- * the first of them, and a row in {@link marketMailDeliveries} per recipient.
+ * positions, so who held them is only known in that transaction. Followers are read when the row is
+ * grouped (`grouped_at`): each recipient gets a {@link marketMailItems} row in its next
+ * {@link marketMailDeliveries} for the problem. `by_proof`: it resolved YES by a passing proof.
  */
 export const marketMails = pgTable(
   'market_mails',
@@ -820,35 +820,38 @@ export const marketMails = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
-    /** Set when grouped into a mail; null while waiting. */
-    mailId: bigint('mail_id', { mode: 'bigint' }),
+    byProof: boolean('by_proof').notNull().default(false),
+    /** Set when grouped into deliveries; null while waiting. */
+    groupedAt: timestamp('grouped_at', { withTimezone: true, mode: 'date' }),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex('market_mails_market_key').on(t.marketId),
     index('market_mails_waiting_idx')
-      .on(t.id)
-      .where(sql`mail_id is null`),
-    index('market_mails_mail_idx').on(t.mailId),
+      .on(t.problemId, t.createdAt)
+      .where(sql`grouped_at is null`),
   ],
 );
 
 /**
- * One mail to one account: the unique (mail, recipient) row is written before anything is sent,
- * so two senders can never mail it twice. `pending` until sent, `failed` after three tries
- * (`MARKET_MAIL_TRIES`), `skipped` when its recipient could no longer be mailed or was
- * over its budget. A sender claims a row (`claimed_at`, counting a try) before sending; a claim
- * older than ten minutes is taken to have crashed.
+ * One mail to one account about one problem, listing the markets in its {@link marketMailItems}.
+ * While it is `pending` and not claimed, new resolutions of the problem join it, so an account gets at
+ * most one mail per problem a day (`MARKET_MAIL_GAP_MS`) unless a proof passed: `next_try_at` is when
+ * it may go. A sender claims it (`claimed_at`, counting a try) before sending; a claim older than ten
+ * minutes is taken to have crashed. `pending` until sent, `failed` after its last try
+ * (`MARKET_MAIL_TRIES`, waiting longer after each), `skipped` when its recipient could no longer be
+ * mailed. Over its budget it waits; `budgeted` once it took its one mail from the budget.
  */
 export const marketMailDeliveries = pgTable(
   'market_mail_deliveries',
   {
-    mailId: bigint('mail_id', { mode: 'bigint' })
-      .notNull()
-      .references(() => marketMails.id, { onDelete: 'cascade' }),
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id, { onDelete: 'cascade' }),
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
     /** What the mail is, for its budget. Only `resolution` so far. */
     kind: text('kind', { enum: ['resolution'] })
       .notNull()
@@ -857,16 +860,17 @@ export const marketMailDeliveries = pgTable(
       .notNull()
       .default('pending'),
     tries: integer('tries').notNull().default(0),
+    budgeted: boolean('budgeted').notNull().default(false),
+    nextTryAt: timestamp('next_try_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }),
     sentAt: timestamp('sent_at', { withTimezone: true, mode: 'date' }),
     createdAt: createdAt(),
   },
   (t) => [
-    primaryKey({ columns: [t.mailId, t.accountId] }),
     index('market_mail_deliveries_pending_idx')
-      .on(t.mailId, t.accountId)
+      .on(t.problemId, t.id)
       .where(sql`status = 'pending'`),
-    index('market_mail_deliveries_account_idx').on(t.accountId),
+    index('market_mail_deliveries_account_idx').on(t.accountId, t.problemId),
     check('market_mail_deliveries_kind', sql`${t.kind} in ('resolution')`),
     check('market_mail_deliveries_status', sql`${t.status} in ('pending', 'sent', 'failed', 'skipped')`),
   ],
@@ -888,6 +892,26 @@ export const marketHolds = pgTable('market_holds', {
     .references(() => submissions.id),
   createdAt: createdAt(),
 });
+
+/**
+ * A market in a delivery. Unique per (market, account), so a market mails an account at most once,
+ * however often it is queued or grouped.
+ */
+export const marketMailItems = pgTable(
+  'market_mail_items',
+  {
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    deliveryId: bigint('delivery_id', { mode: 'bigint' })
+      .notNull()
+      .references(() => marketMailDeliveries.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.marketId, t.accountId] }), index('market_mail_items_delivery_idx').on(t.deliveryId)],
+);
 
 /**
  * The global log, never a source of truth. No payload and no foreign keys, as

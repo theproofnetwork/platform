@@ -47,8 +47,12 @@ export interface TableCell {
  * the block out of it.
  */
 export type MailBlock = { plain?: string } & (
-  /** `untrusted`: it holds text someone else wrote (`untrustedText`), so nothing in it is made a link. */
-  | { kind: 'p'; text: string; untrusted?: boolean }
+  | {
+      kind: 'p';
+      text: string;
+      /** It holds text someone else wrote (`untrustedText`), so nothing in it is made a link. */
+      untrusted?: boolean;
+    }
   /** A one-time code, set large between rules; `label` is its small-caps heading. Plain: just `plain`, so say the code there. */
   | { kind: 'code'; label: string; code: string; plain: string }
   /** A button. Plain: the URL on its own line. */
@@ -245,12 +249,7 @@ function cutTo(text: string, max: number): string {
  * link a stranger chose. In the HTML, put it only in blocks marked `untrusted`, which are never linked.
  */
 export function untrustedText(text: string, max: number): string {
-  const line = text
-    .normalize('NFKC')
-    .replace(CONTROL, ' ')
-    .replace(INVISIBLE, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const line = text.normalize('NFKC').replace(CONTROL, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
   return cutTo(line, max).replace(SCHEME_SEPARATOR, '[:]//').replace(DOT, '[.]');
 }
 

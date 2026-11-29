@@ -29,7 +29,7 @@ describe('#94 market mails', () => {
       ],
       url: 'https://proofexchange.org/problems/101',
     });
-    expect(two.subject).toBe('2 markets on “Twin primes” resolved');
+    expect(two.subject).toBe('2 markets on “Twin primes” resolved YES');
     expect(two.text).toContain('  by 31 Jan 2027: YES\n  by 31 Jan 2028: YES');
     expect(two.text).toContain(footer.unsubscribeUrl);
   });
@@ -137,7 +137,10 @@ describe('#94 text someone else wrote', () => {
       expect(broken, title).not.toMatch(autolinkable);
       expect(broken, title).not.toMatch(/[。｡．]/);
       const mail = titleMail(title);
-      expect(hrefsOf(mail.html).every((h) => ourLinks.has(h)), title).toBe(true);
+      expect(
+        hrefsOf(mail.html).every((h) => ourLinks.has(h)),
+        title,
+      ).toBe(true);
       for (const part of [mail.subject, mail.text.split('\n')[0], mail.html.replace(/href="[^"]*"/g, '')]) {
         expect(part.replace(/https:\/\/proofexchange\.org\S*/g, ''), title).not.toMatch(/evil\.com|a\.com|:\/\/evil/i);
       }
