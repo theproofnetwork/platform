@@ -438,6 +438,13 @@ describe('what a node says it has (#23)', () => {
     });
   });
 
+  it('looks at only the first so many entries, so a long list costs no more', () => {
+    const junkFirst = [...Array.from({ length: MAX_HELD_IMAGES }, () => 'x'), hash(1)];
+    expect(heldOf({ images: junkFirst }).images).toEqual([]);
+    const flood = { images: Array.from({ length: 1_000_000 }, () => 'x'), trees: [hash(2)] };
+    expect(heldOf(flood)).toEqual({ images: [], trees: [hash(2)] });
+  });
+
   it('publishes the same limits the Worker keeps', () => {
     const many = Array.from({ length: MAX_HELD_IMAGES + 1 }, (_, i) => hash(i));
     expect(LeaseRequest.safeParse({ images: many }).success).toBe(false);
