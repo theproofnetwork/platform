@@ -58,6 +58,11 @@ export const accounts = pgTable(
     isBot: boolean('is_bot').notNull().default(false),
     isHouse: boolean('is_house').notNull().default(false),
     /**
+     * The platform's own account, `qedmarket` (#78): shown with the official tick wherever its handle is. At most
+     * one account has it (`accounts_one_platform_key`), set only by `setPlatformAccount`, never by the admin scope.
+     */
+    isPlatform: boolean('is_platform').notNull().default(false),
+    /**
      * The institution of the confirmed address this account signed up with
      * (`server/institution-domains.ts`), as the allowlist named it then; `null` for bots.
      */
@@ -84,6 +89,9 @@ export const accounts = pgTable(
     uniqueIndex('accounts_user_id_key')
       .on(t.userId)
       .where(sql`user_id is not null`),
+    uniqueIndex('accounts_one_platform_key')
+      .on(t.isPlatform)
+      .where(sql`is_platform`),
     check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
   ],
 );
@@ -185,18 +193,31 @@ export const challenges = pgTable(
      */
     bundleSha256: text('bundle_sha256'),
     /**
-     * The file it names at the commit, fetched from GitHub the first time
-     * the market page shows it (`server/challenge-source.ts`). Display only,
-     * never decides anything; null until fetched or when it can't be.
+     * The browsable copy of the repository's text files, taken with the snapshot and stored next to the bundle as
+     * `snapshots/<this>.files.tar` (#148, `server/snapshots/source-archive.ts`). Null for challenges from before it, or
+     * from a fetch node from before it. Display only.
+     */
+    sourcesSha256: text('sources_sha256'),
+    /**
+     * The file it names at the commit, as its snapshot kept it (`keepFile`,
+     * `server/challenge-source.ts`). Display only, never decides anything;
+     * null when no file was kept. Never fetched from GitHub later (#148).
      */
     source: text('source'),
     /**
      * The theorem's whole declaration with its doc comment, from `source`
      * (`lib/statement.ts` `fullStatement`), for search and the API. Written
-     * whenever `source` is; null while it is, or when the file doesn't declare
-     * the theorem. Display and search only, like `source`.
+     * whenever `source` is: null while `source` is, and `''` once the file has
+     * been read and doesn't declare the theorem, so a view doesn't work it out
+     * again (the API shows both as null). Display and search only, like `source`.
      */
     statement: text('statement'),
+    /**
+     * How many lines the repository has at the commit (#78): every text file's, as its snapshot counted them
+     * (`lineCount` in a fetch node's report). Null from a node from before it, or before this column: the
+     * market page then counts `source`'s lines, as it did. Display only.
+     */
+    sourceLines: integer('source_lines'),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /**
@@ -244,10 +265,21 @@ export const verifiers = pgTable(
     createdAt: createdAt(),
     /** No new markets on it. Those there are go on: people bet on them. */
     blockedReason: text('blocked_reason'),
+    /**
+     * Checked and maintained by the platform (issue #77): shown with a tick. Set by an admin when
+     * registering it; nothing else about the verifier changes with it.
+     */
+    official: boolean('official').notNull().default(false),
+    /**
+     * What it checks with at its commit, e.g. `{ lean: "v4.34.0-rc2" }` (issue #79,
+     * `lib/verifier-versions.ts`). Declared at registration, never changed after.
+     */
+    versions: jsonb('versions').$type<Record<string, string>>().notNull().default({}),
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
     check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
+    check('verifiers_versions_object', sql`jsonb_typeof(${t.versions}) = 'object'`),
     uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),
   ],
 );
@@ -427,6 +459,8 @@ export const orders = pgTable(
   },
   (t) => [
     index('orders_market_created_idx').on(t.marketId, t.createdAt),
+    // Trending (`server/trending.ts`) reads the last day's or week's trades.
+    index('orders_created_idx').on(t.createdAt),
     index('orders_account_id_idx').on(t.accountId),
     // Agents retry: a retry returns the original fill rather than trading twice.
     uniqueIndex('orders_account_idempotency_key')
@@ -559,8 +593,8 @@ export const submissionStatus = pgEnum('submission_status', [
  * A submission: a repository at a commit, with the values of the verifier's
  * fields, claimed to solve a challenge. It belongs to the challenge (and its
  * verifier), not to one market: a pass resolves YES every market on it whose
- * due date it was made by. Public from the start; the locator points at a
- * public repository anyway.
+ * due date it was made by. Public once it has passed; until then, and after
+ * any other end, only its submitter and admins see it (issue #144).
  *
  * `passed` and `rejected` are final and reused for the same locators; after
  * `couldnt_finish` or `stalled` the same locator may be submitted again.
@@ -581,6 +615,8 @@ export const submissions = pgTable(
     ...gitCommit(),
     /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
     bundleSha256: text('bundle_sha256'),
+    /** The browsable copy of its text files, as on `challenges`. */
+    sourcesSha256: text('sources_sha256'),
     /** The values of the verifier's fields for a submission. */
     params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),

@@ -8,7 +8,7 @@ import { createMarket } from '@/server/engine';
 import { createSubmission } from '@/server/submissions';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
-import { findEvidence } from '@/server/views';
+import { EVERY_SUBMISSION, findEvidence } from '@/server/views';
 import { decide, type MadeUp } from '../../scripts/stand-in';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
 
@@ -67,10 +67,10 @@ describe('F-005-AC2: the same submission again', () => {
 describe('F-005-AC6: evidence', () => {
   it('F-005-AC6 publishes a verdict at a permanent URL', async () => {
     const { id } = (await submit(1)).submission;
-    expect(await findEvidence(id)).toBeNull();
+    expect(await findEvidence(id, EVERY_SUBMISSION)).toBeNull();
     await decide(db, id, passed);
     expect((await row(id)).evidenceUrl).toBe(`http://test.local/api/v1/submissions/${id}/evidence`);
-    expect(await findEvidence(id)).toMatchObject({ submissionId: id, verdict: 'passed' });
+    expect(await findEvidence(id, EVERY_SUBMISSION)).toMatchObject({ submissionId: id, verdict: 'passed' });
   });
 
   it('F-005-AC6 the evidence is written once and never replaced', async () => {
@@ -78,7 +78,7 @@ describe('F-005-AC6: evidence', () => {
     await decide(db, id, rejected);
     const forged = { submissionId: id, verdict: 'passed', reason: 'ok', message: 'forged', runs: [] };
     await expect(db.insert(verificationEvidence).values({ ...forged, decidedAt: new Date() })).rejects.toThrow();
-    expect((await findEvidence(id))!.verdict).toBe('rejected');
+    expect((await findEvidence(id, EVERY_SUBMISSION))!.verdict).toBe('rejected');
   });
 });
 

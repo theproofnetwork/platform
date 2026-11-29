@@ -1,0 +1,129 @@
+/**
+ * The market and challenge cards' data (issue #77), as the browser gets it:
+ * dates as ISO strings, money as micro-unit strings. Client-safe; the server
+ * assembles it in `server/cards.ts`.
+ */
+import { forecast, type Forecast } from './forecast';
+import { cleanVersions } from './verifier-versions';
+
+export interface CardMarket {
+  id: string;
+  slug: string;
+  /** "by 31 Jan 2027". */
+  label: string;
+  dueAt: string;
+  status: 'open' | 'closed' | 'resolved';
+  resolvedOutcome: 'yes' | 'no' | null;
+  /** YES now. */
+  yes: number;
+  /** YES a day ago (`CHANGE_WINDOW_MS`), `null` if it has never traded. */
+  yesDayAgo: number | null;
+  volumeMicro: string;
+  /** YES over time, oldest first, at most a few dozen points (`priceHistories`). */
+  history: { at: string; yes: number }[];
+}
+
+export interface CardVerifier {
+  slug: string;
+  name: string;
+  repoUrl: string;
+  commit: string;
+  folder: string;
+  official: boolean;
+  /** What it checks with at its commit, by tool, e.g. `{ lean: "v4.34.0-rc2" }` (issue #79); `{}` unless official. */
+  versions: Record<string, string>;
+}
+
+export interface CardJson {
+  problem: { id: string; number: number; slug: string; title: string };
+  verifier: CardVerifier;
+  /** Every market on the problem, the soonest due first. */
+  markets: CardMarket[];
+  /** The market the card stands for when it shows one (the list row's). */
+  focus: string;
+  /** When the server read it: the "now" of the forecast. */
+  now: string;
+}
+
+/** How far back a card's recent change looks. */
+export const CHANGE_WINDOW_MS = 86_400_000;
+
+/** The four sizes in the mockups. */
+export type CardSize = 'thin' | 'narrow' | 'wide' | 'large';
+
+/** "Lean 4 + Mathlib (leanvfy)" → "Lean 4": the name up to its first qualifier. */
+export function verifierShortName(name: string): string {
+  return name.split(/\s+[+(]/)[0].trim() || name;
+}
+
+/** The open markets, which the forecast reads. */
+export function openMarkets(card: CardJson): CardMarket[] {
+  return card.markets.filter((m) => m.status === 'open');
+}
+
+/**
+ * A challenge card when two or more markets are open; else a market card for
+ * the row's market ("a challenge with a single market uses the market card").
+ */
+export function cardKind(card: CardJson): 'challenge' | 'market' {
+  return openMarkets(card).length >= 2 ? 'challenge' : 'market';
+}
+
+/** The forecast now and a day ago, from the open markets' prices then. */
+export function challengeForecasts(card: CardJson): { now: Forecast | null; dayAgo: Forecast | null } {
+  const now = Date.parse(card.now);
+  const open = openMarkets(card);
+  const at = (m: CardMarket) => Date.parse(m.dueAt);
+  return {
+    now: forecast(
+      open.map((m) => ({ at: at(m), price: m.yes })),
+      now,
+    ),
+    dayAgo: forecast(
+      open.map((m) => ({ at: at(m), price: m.yesDayAgo ?? m.yes })),
+      now - CHANGE_WINDOW_MS,
+    ),
+  };
+}
+
+/** A price change worth an arrow: at least half a percentage point. */
+export function priceChange(m: CardMarket): number | null {
+  if (m.yesDayAgo === null) return null;
+  const d = m.yes - m.yesDayAgo;
+  return Math.abs(d) >= 0.005 ? d : null;
+}
+
+/** The sum of the markets' volumes. */
+export function totalVolumeMicro(card: CardJson): bigint {
+  return card.markets.reduce((s, m) => s + BigInt(m.volumeMicro), 0n);
+}
+
+/** A verifier as the API sends it, as a card shows it. */
+export function cardVerifier(v: {
+  slug: string;
+  name: string;
+  official: boolean;
+  versions: Record<string, string>;
+  locator: { git: { repoUrl: string; commit: string }; folder: string };
+}): CardVerifier {
+  return {
+    slug: v.slug,
+    name: v.name,
+    repoUrl: v.locator.git.repoUrl,
+    commit: v.locator.git.commit,
+    folder: v.locator.folder,
+    official: v.official,
+    // What it declared at registration, plain version strings only. Only the official one's are on its
+    // card, as in #78: a third party can't wear "Lean v4.34.0-rc2" beside it (#95's review); its page has them.
+    versions: v.official ? cleanVersions(v.versions) : {},
+  };
+}
+
+/**
+ * How a challenge card shows 𝔼's move (`shift` days, later positive): later is
+ * ▼ red, since a later expected solve date means the prices sank; earlier ▲
+ * green (the user, on #77).
+ */
+export function shiftArrow(shift: number): 'up' | 'down' | null {
+  return shift > 0 ? 'down' : shift < 0 ? 'up' : null;
+}
