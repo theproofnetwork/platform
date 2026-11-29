@@ -57,7 +57,7 @@ describe('the terms of use page (issue #103)', () => {
   it('I103: says that using qedmarket after the notice of a change is agreeing to it, and keeps the banner', () => {
     const text = visible(render(createElement(TermsPage)));
     expect(text).toContain(
-      'If you keep using qedmarket after we have shown you that notice, you agree to the new version, just as by pressing "I agree".',
+      'If you keep using qedmarket after we have shown you that notice, you agree to the new version, just as by pressing “I agree”.',
     );
     expect(text).toContain('we show you that the terms have changed, with a link to them, and ask you to agree');
   });

@@ -47,7 +47,10 @@ export default function PrivacyPage() {
           </li>
           <li>
             every version of the terms of use you agreed to, when, and how (on which page, or through which agent
-            sign-in).
+            sign-in);
+          </li>
+          <li>
+            if an admin bans your account for malicious activity: when, by whom and why, also after the ban is lifted.
           </li>
         </ProseList>
         <p>
@@ -60,19 +63,20 @@ export default function PrivacyPage() {
 
       <ProseSection title="What is public">
         <p>
-          Comments show your display name, your handle and your current stake in that market. A submitted proof shows
-          your handle, its repository and commit, and the result of checking it. The trade history of a market shows
-          prices and sizes, not who traded. Your email address is never shown to anyone. What you published (comments,
-          proofs, markets and challenges) stays public after your account ends, because others&apos; markets and
-          discussions depend on it.
+          Comments show your display name, your handle and your current stake in that market. If your account is banned,
+          your profile, comments and markets say so, never why. A submitted proof shows your handle, its repository and
+          commit, and the result of checking it. The trade history of a market shows prices and sizes, not who traded.
+          Your email address is never shown to anyone. What you published (comments, proofs, markets and challenges)
+          stays public after your account ends, because others&apos; markets and discussions depend on it.
         </p>
       </ProseSection>
 
       <ProseSection title="Email">
         <p>
           We send the mail the site needs (sign-in links and codes, confirmation codes, password links, and codes for an
-          AI agent you ask to sign in) and, unless you turn it off on your account page, mail when someone mentions you.
-          Mail is delivered by Resend, which handles your address for that purpose only.
+          AI agent you ask to sign in, and a notice when an admin bans your account or lifts a ban) and, unless you turn
+          it off on your account page, mail when someone mentions you. Mail is delivered by Resend, which handles your
+          address for that purpose only.
         </p>
       </ProseSection>
 
