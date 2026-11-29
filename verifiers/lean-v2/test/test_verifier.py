@@ -3,6 +3,7 @@
     BUILD_ROOTFS=… CHECK_ROOTFS=… python3 test/test_verifier.py [name]"""
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -535,6 +536,82 @@ exit 1
         high = self.dependency("High", {"High.lean": "import Dep\ndef high := two\n"}, [dep])
         sub = self.sub("import High\nimport Dep\n" + PROOF, requires=[high, alias, {**dep, "inherited": True}])
         self.expect(("passed", "ok"), sub)
+
+    # -- the package's own modules, compiled by calling lean (#22) -------------------------------
+
+    def lake_compiles(self):
+        """compile.py as before #22: Lake compiles everything."""
+        text = (HERE.parent / "build" / "compile.py").read_text()
+        forced = self.root / "compile.py"
+        forced.write_text(text.replace('own = json.loads((px.IN / "plan.own").read_text())', 'raise Lake("forced")'))
+        self.binds = {BUILD: [(forced, "/opt/px/compile.py")]}
+
+    def compiled(self):
+        """The compiled files of the last run's compile step, by path."""
+        lib = self.run_.files["compile.archive"] / ".lake/build/lib/lean"
+        return {str(f.relative_to(lib)): f.read_bytes() for f in sorted(lib.rglob("*")) if f.suffix in (".olean", ".ilean")}
+
+    MODULES = {"Sub/A.lean": "import Dep\ndef a := two\n", "Sub/B.lean": "import Sub.A\ntheorem b : a = 2 := rfl\n",
+               "Sub/C.lean": "import Sub.A\nimport Sub.B\ndef c := a\n", "Sub.lean": "import Sub.C\nimport Sub.B\ntheorem target : 1 + 1 = 2 := b\n"}
+
+    def test_compiles_the_modules_with_lean_in_order_and_writes_what_lake_writes(self):
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
+        sub = self.lean("Sub", self.MODULES, requires=[dep])
+        self.expect(("passed", "ok"), sub)
+        log = self.run_.logs["compile"]
+        self.assertNotIn("lake build", log)
+        built = [line.split()[2] for line in log.splitlines() if line.startswith("✔ Built")]
+        self.assertEqual(built[0], "Sub.A")
+        self.assertLess(built.index("Sub.B"), built.index("Sub.C"))
+        self.assertEqual(built[-1], "Sub")
+        direct = self.compiled()
+        self.assertEqual(len(direct), 8)
+        # Lake writes the same bytes.
+        shutil.rmtree(self.root / "cache")
+        self.lake_compiles()
+        self.expect(("passed", "ok"), sub)
+        self.assertIn("Lake compiles the package: forced", self.run_.logs["compile"])
+        self.assertEqual(self.compiled(), direct)
+
+    def test_options_and_arguments_of_the_package_are_applied(self):
+        implicit = "def f (x : α) : α := x\n" + PROOF
+        self.expect(("passed", "ok"), self.sub(implicit))
+        for lib in ("leanOptions = {autoImplicit = false}\n", 'moreLeanArgs = ["-DautoImplicit=false"]\n'):
+            toml = TOML.format(n="Sub", lib="Sub", requires="") + lib
+            self.expect(("rejected", "build_failed"), self.lean("Sub", {"Sub.lean": implicit, "lakefile.toml": toml}))
+            self.assertIn("Unknown identifier `α`", self.run_.logs["compile"])
+            self.assertNotIn("lake build", self.run_.logs["compile"])
+
+    def test_a_missing_import_does_not_compile(self):
+        self.expect(("rejected", "build_failed"), self.sub("import Missing\n" + PROOF))
+        self.assertIn("unknown module prefix 'Missing'", self.run_.logs["compile"])
+        self.assertNotIn("lake build", self.run_.logs["compile"])
+        # As before: a missing module of a package that would have it stops the plan step, which reads it.
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
+        for missing in ("Sub.Missing", "Dep.Missing"):
+            self.expect(("couldnt_finish", "verifier_error"), self.sub(f"import {missing}\n" + PROOF, requires=[dep]))
+            self.assertNotIn("compile", self.run_.ran)
+
+    def test_modules_it_cannot_call_lean_for_are_left_to_lake(self):
+        # A name that isn't plain, and a source reached through a link: Lake compiles them as before.
+        for files in ({"Sub/a b.lean": "def a := 1\n", "Sub.lean": "import Sub.«a b»\n" + PROOF},
+                      {"Real.lean": "def a := 1\n", "Sub/A.lean": "->../Real.lean", "Sub.lean": "import Sub.A\n" + PROOF}):
+            self.expect(("passed", "ok"), self.lean("Sub", files))
+            self.assertIn("Lake compiles the package", self.run_.logs["compile"])
+        # A link out of the tree compiles as with Lake: not at all.
+        self.expect(("rejected", "build_failed"), self.lean("Sub", {"Sub/A.lean": "->/etc/passwd", "Sub.lean": "import Sub.A\n" + PROOF}))
+        self.assertIn("reached through a link", self.run_.logs["compile"])
+
+    def test_the_module_system_is_left_to_lake(self):
+        self.expect(("passed", "ok"), self.sub("module\n\npublic theorem target : 1 + 1 = 2 := by rfl\n"))
+        self.assertIn("Lake compiles the package: Sub uses the module system", self.run_.logs["compile"])
+
+    def test_a_package_built_elsewhere_is_left_to_lake(self):
+        # compile.py writes only where Lake would by default; the plan's own paths (untrusted) aren't followed.
+        # (`Sub` is Lean's class of subtraction, so the library has another name.)
+        lakefile = 'import Lake\nopen Lake DSL\npackage Sub where\n  buildDir := "out"\nlean_lib Proof where\n  roots := #[`Sub]\n'
+        self.expect(("passed", "ok"), self.lean("Sub", {"Sub.lean": PROOF}, lakefile=lakefile))
+        self.assertIn("Lake compiles the package: Sub is compiled to another place", self.run_.logs["compile"])
 
     # -- the allowed axioms (#45, part 2) ------------------------------------------------------
 
