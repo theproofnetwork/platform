@@ -4,7 +4,7 @@ import { exactTime } from '@/components/ExactTime';
 import { SolvedMark } from './SolvedMark';
 import { isPending, type SubmissionJson } from '@/lib/submissions';
 import { MySubmissions } from '@/components/MySubmissions';
-import { Plus, UserRound } from 'lucide-react';
+import { UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { HoverCard } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -34,6 +34,9 @@ import {
   Button,
   Clamp,
   cn,
+  Dialog,
+  DialogContent,
+  DialogTitle,
   HoverPopover,
   SectionHeading,
   SegmentedControl,
@@ -60,6 +63,7 @@ import { TapeTable, type TapeFill } from './TapeTable';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
+import { TradeBox } from './TradeBox';
 import { TradingWidget } from './TradingWidget';
 
 export interface Initial {
@@ -180,6 +184,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const [ahead, setAhead] = useState<[number, number] | null>(null);
   // Bumped after the viewer trades, so the discussion re-reads their stake.
   const [version, setVersion] = useState(0);
+  // The timeline estimator, in a dialog opened from the trade box (#171).
+  const [timeline, setTimeline] = useState(false);
+  const [now] = useState(() => Date.now());
   const filled = useCallback(() => setVersion((v) => v + 1), []);
   // Markets whose final tape is loaded: resolved ones never trade again.
   const final = useRef(new Set(initial.problem.markets.filter((m) => ended(m)).map((m) => m.id)));
@@ -256,6 +263,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     .filter((p) => BigInt(p.sharesMicro) > 0n)
     .sort((a, b) => (order.get(a.marketId) ?? 0) - (order.get(b.marketId) ?? 0));
   const anyOpen = markets.some((m) => m.status === 'open');
+  // The trade box's market: the one picked, or the first open one (#171).
+  const openMarkets = markets.filter((m) => m.status === 'open' && !m.pause);
+  const tradeMarket = (picked && openMarkets.find((m) => m.id === picked.id)) ?? openMarkets[0] ?? null;
   // A proof of theirs still waiting for a verdict: the header's button goes to it (#78).
   const pending = viewer.submissions.some((s) => isPending(s.status));
 
@@ -330,7 +340,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         </div>
       </div>
 
-      <div className="mt-2 grid gap-x-10 lg:grid-cols-[minmax(0,1fr)_260px]">
+      <div className="mt-2 grid gap-x-10 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0">
           <ProblemTags
             problemId={problemId}
@@ -361,11 +371,61 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               <SourceNotStored params={market.challenge.locator.params} sourceUrl={market.challenge.sourceUrl} />
             )
           )}
+          <DataSection
+            markets={markets}
+            fills={fills}
+            colorOf={colorOf}
+            focusId={focusId}
+            pickedId={picked?.id ?? null}
+            onHover={setHoveredId}
+            onPick={(id) => select(id === picked?.id && several ? null : id)}
+            ahead={ahead}
+            onAhead={setAhead}
+          />
         </div>
-        <aside className="flex flex-col gap-4 max-lg:mt-6 max-lg:flex-row max-lg:flex-wrap lg:pt-1">
-          <Meta problem={problem} />
-          <div className="border border-rule bg-card px-3.5 py-3 max-lg:min-w-60 max-lg:flex-1">
-            <VerifierCard verifier={cardVerifier(market.verifier)} />
+        <aside className="max-lg:mt-8">
+          {/* The trade box stays in view beside the description, charts and statement (#171). */}
+          <div className="flex flex-col gap-5 lg:sticky lg:top-4">
+            {several && (
+              <SolvedBy
+                markets={markets}
+                fills={fills}
+                now={now}
+                colorOf={colorOf}
+                focusId={focusId}
+                pickedId={picked?.id ?? null}
+                onHover={setHoveredId}
+                onPick={(id) => select(id === picked?.id ? null : id)}
+              />
+            )}
+            {tradeMarket && (
+              <TradeBox
+                market={tradeMarket}
+                markets={openMarkets}
+                onPick={(id) => select(id)}
+                signedIn={viewer.signedIn}
+                positions={viewer.positions}
+                onFilled={onFilled}
+                onTimeline={() => setTimeline(true)}
+              />
+            )}
+            {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
+            <div className="flex justify-end">
+              <Button asChild variant="quiet" size="text" className="font-sans text-[13px]">
+                <Link
+                  href={`${createPath}?problem=${problem.number}`}
+                  title="Open a new market on this problem, with a new due date"
+                >
+                  + Open a market with another due date
+                </Link>
+              </Button>
+            </div>
+          </div>
+          <div className="mt-8 flex flex-col gap-4">
+            <Meta problem={problem} />
+            <div className="border border-rule bg-card px-3.5 py-3 max-lg:min-w-60 max-lg:flex-1">
+              <VerifierCard verifier={cardVerifier(market.verifier)} />
+            </div>
           </div>
         </aside>
       </div>
@@ -374,35 +434,28 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         <AdminNotice key={m.id} market={m} several={several} />
       ))}
 
-      <DataSection
-        markets={markets}
-        fills={fills}
-        colorOf={colorOf}
-        focusId={focusId}
-        pickedId={picked?.id ?? null}
-        onHover={setHoveredId}
-        onPick={(id) => select(id === picked?.id && several ? null : id)}
-        createHref={`${createPath}?problem=${problem.number}`}
-        ahead={ahead}
-        onAhead={setAhead}
-      />
-
-      <div className="mt-8">
-        <TradingWidget
-          markets={markets}
-          colorOf={colorOf}
-          pickedId={picked?.id ?? null}
-          focusId={focusId}
-          onPick={(id) => select(id)}
-          onHover={setHoveredId}
-          signedIn={viewer.signedIn}
-          positions={viewer.positions}
-          onFilled={onFilled}
-          range={ahead}
-          carried={initial.stake}
-        />
-        {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
-      </div>
+      <Dialog open={timeline} onOpenChange={setTimeline}>
+        <DialogContent className="w-[min(1000px,calc(100vw-32px))]">
+          <DialogTitle className="mb-1 font-serif text-xl font-normal">Estimate the timeline</DialogTitle>
+          <p className="mb-4 font-sans text-sm text-muted">
+            Drag each due date&apos;s dot to how likely you think a proof is by then; the trades to get there are staged
+            on the right.
+          </p>
+          <TradingWidget
+            markets={markets}
+            colorOf={colorOf}
+            pickedId={picked?.id ?? null}
+            focusId={focusId}
+            onPick={(id) => select(id)}
+            onHover={setHoveredId}
+            signedIn={viewer.signedIn}
+            positions={viewer.positions}
+            onFilled={onFilled}
+            range={ahead}
+            carried={initial.stake}
+          />
+        </DialogContent>
+      </Dialog>
 
       {held.length > 0 && (
         <section aria-label="Your positions" className="mt-8">
@@ -507,7 +560,6 @@ function DataSection({
   pickedId,
   onHover,
   onPick,
-  createHref,
   ahead,
   onAhead,
 }: {
@@ -518,7 +570,6 @@ function DataSection({
   pickedId: string | null;
   onHover: (id: string | null) => void;
   onPick: (id: string) => void;
-  createHref: string;
   /** The zoom of the Prediction tab, from now on, shared with the trading widget (#77); `null` is all of it. */
   ahead: [number, number] | null;
   onAhead: (v: [number, number]) => void;
@@ -561,7 +612,7 @@ function DataSection({
   const byLabel = new Map(markets.map((m) => [m.label, m.id]));
 
   return (
-    <section aria-label="Markets" className="mt-10 grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_260px]">
+    <section aria-label="Markets" className="mt-10">
       <Tabs
         value={tab}
         onValueChange={(t) => {
@@ -688,26 +739,6 @@ function DataSection({
           {tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
         </TabsContent>
       </Tabs>
-      <div>
-        <SolvedBy
-          markets={markets}
-          fills={fills}
-          now={now}
-          colorOf={colorOf}
-          focusId={focusId}
-          pickedId={pickedId}
-          onHover={onHover}
-          onPick={onPick}
-        />
-        <div className="mt-5 flex justify-end">
-          <Button asChild variant="subtle" size="md">
-            <Link href={createHref} title="Open a new market on this problem, with a new due date">
-              <Plus aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-3.5 -translate-y-px" />
-              Open
-            </Link>
-          </Button>
-        </div>
-      </div>
     </section>
   );
 }
