@@ -25,6 +25,7 @@ GIT = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1
 TOML = 'name = "{n}"\n{requires}\n[[lean_lib]]\nname = "{lib}"\n'
 CHALLENGE = "theorem target : 1 + 1 = 2 := by sorry\n"
 PROOF = "theorem target : 1 + 1 = 2 := by rfl\n"
+TOOLCHAIN = "v4.34.0-rc2"
 
 
 class Verifier(unittest.TestCase):
@@ -69,9 +70,10 @@ class Verifier(unittest.TestCase):
         self.sources[(url, commit)] = bundle
         return {"name": name, "url": url, "commit": commit, **more}
 
-    def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal"):
+    def judge(self, submission, challenge=None, theorem="target", module="Sub", c_module="Chal", constructive=None):
         challenge = challenge or self.lean("Chal", {"Chal.lean": CHALLENGE})
-        params = {"challenge": {"commit": challenge[0], "params": {"module": c_module, "theorem": theorem}}}
+        params = {"challenge": {"commit": challenge[0], "params": {"module": c_module, "theorem": theorem,
+                                                                   **({"constructive": constructive} if constructive is not None else {})}}}
         done = self.go("check_challenge", {"challenge": challenge[1]}, params)
         if done != ("passed", "ok"):
             return done
@@ -459,6 +461,131 @@ exit 1
     def test_a_dependency_that_does_not_build_is_no_rejection(self):
         dep = self.dependency("Dep", {"Dep.lean": "broken\n"})
         self.expect(("couldnt_finish", "verifier_error"), self.sub("import Dep\n" + PROOF, requires=[dep]))
+
+    # -- the Lean version (#45) ------------------------------------------------------------
+
+    def fixed(self, name, files, version, fix=True, **more):
+        """A dependency made for `version`, whose manifest fixes its toolchain when `fix`."""
+        manifest = {"version": "1.2.0", "packagesDir": ".lake/packages", "packages": [], "name": name, "lakeDir": ".lake"}
+        if fix:
+            manifest["fixedToolchain"] = True
+        extra = {"lake-manifest.json": json.dumps(manifest)}
+        if version is not None:
+            extra["lean-toolchain"] = version + "\n"
+        return self.dependency(name, {**files, **extra}, **more)
+
+    def test_stops_a_dependency_fixed_to_another_lean_before_compiling(self):
+        dep = self.fixed("Dep", {"Dep.lean": "def two := 2\n"}, "leanprover/lean4:v4.9.0")
+        self.expect(("couldnt_finish", "toolchain_mismatch"), self.sub("import Dep\n" + PROOF, requires=[dep]))
+        self.assertIn("Dep is fixed to Lean v4.9.0", self.run_.logs["toolchain"])
+        self.assertNotIn("deps-0", self.run_.ran)
+        self.assertNotIn("compile", self.run_.ran)
+
+    def test_a_challenge_fixed_to_another_lean_is_refused_with_its_version(self):
+        dep = self.fixed("Dep", {"Dep.lean": "def two := 2\n"}, "v4.9.0")
+        chal = self.lean("Chal", {"Chal.lean": "import Dep\ntheorem target : 1 + 1 = two := sorry\n"}, [dep])
+        # The platform refuses a challenge that is invalid at once (`challenge_invalid`), and says why.
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), challenge=chal)
+        self.assertIn("Dep is fixed to Lean v4.9.0", self.run_.logs["toolchain"])
+
+    def test_a_package_fixed_to_another_lean_is_stopped_too(self):
+        manifest = json.dumps({"version": "1.2.0", "packages": [], "name": "Sub", "fixedToolchain": True})
+        sub = self.lean("Sub", {"Sub.lean": PROOF, "lake-manifest.json": manifest, "lean-toolchain": "leanprover/lean4:v4.9.0\n"})
+        self.expect(("couldnt_finish", "toolchain_mismatch"), sub)
+        self.assertIn("the submission is fixed to Lean v4.9.0", self.run_.logs["toolchain"])
+
+    def test_the_same_lean_written_another_way_and_packages_not_imported_go_on(self):
+        same = self.fixed("Same", {"Same.lean": "def two := 2\n"}, TOOLCHAIN.removeprefix("v"))
+        unused = self.fixed("Unused", {"Unused.lean": "def three := 3\n"}, "v4.9.0")
+        self.expect(("passed", "ok"), self.sub("import Same\n" + PROOF, requires=[same, unused]))
+
+    def test_other_versions_that_are_not_fixed_are_a_hint(self):
+        loose = self.fixed("Loose", {"Loose.lean": "def two := 2\n"}, "v4.9.0", fix=False)
+        unread = self.fixed("Unread", {"Unread.lean": "def three := 3\n"}, None)
+        self.expect(("passed", "ok"), self.sub("import Loose\nimport Unread\n" + PROOF, requires=[loose, unread]))
+        log = self.run_.logs["toolchain"]
+        self.assertIn("Loose is made for Lean v4.9.0", log)
+        self.assertIn("Unread fixes its toolchain, but its lean-toolchain is missing", log)
+
+    def test_a_proof_for_another_lean_that_does_not_compile_is_no_rejection(self):
+        # pen-test BL-6: it was never judged, as with a dependency that doesn't build.
+        old = self.lean("Sub", {"Sub.lean": "theorem target : 1 + 1 = 2 := by omg\n", "lean-toolchain": "leanprover/lean4:v4.9.0\n"})
+        self.expect(("couldnt_finish", "verifier_error"), old)
+        self.assertIn("made for Lean v4.9.0", self.run_.logs["compile"])
+        # Made for this Lean, it is.
+        self.expect(("rejected", "build_failed"), self.sub("theorem target : 1 + 1 = 2 := by omg\n"))
+
+    def test_a_repository_required_under_two_names_is_compiled_once(self):
+        # #45: before, the module was compiled for one name and looked for under the other,
+        # so an honest proof was rejected as build_failed.
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
+        alias = {**dep, "name": "Alias"}
+        high = self.dependency("High", {"High.lean": "import Dep\ndef high := two\n"}, [alias])
+        sub = self.sub("import High\nimport Dep\n" + PROOF, requires=[high, dep, {**alias, "inherited": True}])
+        self.expect(("passed", "ok"), sub)
+        built = [name for name, log in self.run_.logs.items() if name.startswith("deps") and "Built Dep" in log]
+        self.assertEqual(len(built), 1, built)
+        self.assertEqual(len([r for r in self.run_.ran if r.startswith("deps")]), 2)
+
+    def test_a_package_that_requires_the_other_name_finds_it(self):
+        # Max's review of #66: the dependency built under one name must also be found by a package
+        # that requires it under the other. "Alias" sorts first, and High requires it as "Dep".
+        dep = self.dependency("Dep", {"Dep.lean": "def two := 2\n"})
+        alias = {**dep, "name": "Alias"}
+        high = self.dependency("High", {"High.lean": "import Dep\ndef high := two\n"}, [dep])
+        sub = self.sub("import High\nimport Dep\n" + PROOF, requires=[high, alias, {**dep, "inherited": True}])
+        self.expect(("passed", "ok"), sub)
+
+    # -- the allowed axioms (#45, part 2) ------------------------------------------------------
+
+    def test_a_constructive_challenge_refuses_classical_choice(self):
+        classical = "theorem target : 1 + 1 = 2 := by\n  have _ := Classical.em True\n  rfl\n"
+        self.expect(("passed", "ok"), self.sub(classical))
+        self.expect(("passed", "ok"), self.sub(classical), constructive=False)
+        self.expect(("rejected", "disallowed_axiom"), self.sub(classical), constructive=True)
+        # A proof without it passes.
+        self.expect(("passed", "ok"), self.sub(PROOF), constructive=True)
+
+    def test_a_constructive_flag_that_is_not_a_boolean_makes_the_challenge_invalid(self):
+        for value in ("yes", 1, ["propext"]):
+            self.expect(("couldnt_finish", "challenge_invalid"), self.sub(PROOF), constructive=value)
+
+    # -- the challenge's axioms are Lean's own (#111) -------------------------------------------
+
+    # Without Init.Core, which declares propext: Lean's Nat, Eq, Quot and Classical.choice are in
+    # Init.Prelude. comparator needs the kernel's built-in constants in every export; those that come
+    # after Init.Prelude are stand-ins here.
+    PRELUDE = ("prelude\nimport Init.Prelude\nuniverse u\n"
+               "def eagerReduce {α : Sort u} (a : α) : α := a\n"
+               "abbrev autoParam (α : Sort u) (_ : Lean.Syntax) : Sort u := α\n"
+               "def String.mk (data : List Char) : String := String.ofList data\n"
+               + "".join(f"def Nat.{op} (m _ : Nat) : Nat := m\n" for op in ("gcd", "land", "lor", "xor", "shiftLeft", "shiftRight")))
+
+    def challenge_check(self):
+        """What the challenge check of the last run said, and its message."""
+        return self.run_.verdicts.get("challenge"), self.run_.logs.get("challenge", "")
+
+    def test_a_challenge_that_redefines_an_axiom_of_lean_is_invalid(self):
+        # M1ngXU's review of #66, point 2: the fake propext was "allowed" and identical to the
+        # challenge's, so a proof of False from it passed.
+        fake = self.PRELUDE + "axiom propext : False\n"
+        chal = self.lean("Chal", {"Chal.lean": fake + "theorem target : False := sorry\n"})
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(fake + "theorem target : False := propext\n"), challenge=chal)
+        verdict, log = self.challenge_check()
+        self.assertEqual(verdict, ("decline", "challenge_invalid"))
+        self.assertIn("redefines Lean's axiom propext", log)
+
+    def test_a_challenge_that_changes_what_an_axiom_of_lean_stands_on_is_invalid(self):
+        # propext stated as Lean states it, on an Iff that only goes one way: False = True.
+        fake = self.PRELUDE + ("structure Iff (a b : Prop) : Prop where\n  intro ::\n  mp : a → b\n"
+                               "axiom propext {a b : Prop} : Iff a b → Eq a b\n")
+        chal = self.lean("Chal", {"Chal.lean": fake + "theorem target : False := sorry\n"})
+        proof = ("theorem target : False :=\n  (@Eq.subst Prop (fun p => p → False) False True\n"
+                 "    (@propext False True (Iff.intro (fun _ => True.intro))) (fun x => x)) True.intro\n")
+        self.expect(("couldnt_finish", "challenge_invalid"), self.sub(fake + proof), challenge=chal)
+        verdict, log = self.challenge_check()
+        self.assertEqual(verdict, ("decline", "challenge_invalid"))
+        self.assertRegex(log, r"The challenge's Iff(\.intro)? isn't Lean's own")
 
 
 if __name__ == "__main__":
