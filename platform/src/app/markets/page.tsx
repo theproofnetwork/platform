@@ -1,12 +1,13 @@
-import { MarketsView } from '../markets-view';
+import { redirect } from 'next/navigation';
+import { queryString } from '@/lib/paths';
 
 export const dynamic = 'force-dynamic';
 
-/** Every market (#76, "Markets" in the header): searched as it is typed, filtered by status and tag, sorted. */
-export default function MarketsPage({
+/** Every market is on the home page now, with the viewer's own first (#171): old links go there. */
+export default async function MarketsPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  return <MarketsView searchParams={searchParams} mode="markets" />;
+  redirect(`/${queryString(await searchParams)}`);
 }

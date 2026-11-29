@@ -46,7 +46,7 @@ export default async function VerifierPage({ params }: Props) {
   const trending = top.items.length > 0;
   if (!trending) top = await listMarkets({ ...filter, sort: 'active' });
   const cards = new Map((await cardsFor(top.items)).map((c) => [c.focus, c]));
-  const allMarkets = `/markets?${new URLSearchParams({ q: verifierMarketsQuery(v.name), status: 'all' })}`;
+  const allMarkets = `/?${new URLSearchParams({ q: verifierMarketsQuery(v.name), status: 'all' })}`;
 
   return (
     <main className="mx-auto max-w-[860px]">

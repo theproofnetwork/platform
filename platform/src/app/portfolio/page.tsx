@@ -159,7 +159,7 @@ export default async function PortfolioPage({
           <EmptyState>
             No open positions. Pick a problem on the{' '}
             <Button asChild variant="link">
-              <Link href="/markets">markets</Link>
+              <Link href="/">markets</Link>
             </Button>{' '}
             page to trade.
           </EmptyState>
