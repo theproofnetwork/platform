@@ -5,24 +5,13 @@ import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson 
 import { COMMENT_PAGE } from '@/lib/comment-limits';
 import { plainPreview } from '@/lib/markdown-tree';
 import { COMMENT_IMAGE, commentImagePath, problemPath, queryString, UUID } from '@/lib/paths';
-import type { Statement as StatementJson } from '@/lib/statement';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { challengeStatement } from '@/server/challenge-source';
 import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@/server/comments';
 import { cardsFor } from '@/server/cards';
-import { highlightLean } from '@/server/highlight';
 import { pageUrl } from '@/server/site';
-import {
-  accountPositions,
-  findChallenge,
-  findProblem,
-  findVerifier,
-  isFollowing,
-  listMarkets,
-  marketOrders,
-  presentProblem,
-} from '@/server/views';
+import { highlightedStatements } from '@/server/statements';
+import { accountPositions, findProblem, isFollowing, listMarkets, marketOrders, presentProblem } from '@/server/views';
 import type { CommentListJson, CommentThreadJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
 
@@ -113,13 +102,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const linked = thread && thread.problemId === problem.id ? thread : null;
 
   // The Lean statement of each challenge the markets are on: usually one.
-  const statements: Record<string, StatementJson> = {};
-  for (const challengeId of new Set(problem.markets.map((m) => m.challenge.id))) {
-    const challenge = await findChallenge(challengeId);
-    const verifier = challenge && (await findVerifier(challenge.verifierId));
-    const statement = challenge && verifier ? await challengeStatement(challenge, verifier) : null;
-    if (statement) statements[challengeId] = { ...statement, tokens: await highlightLean(statement.code) };
-  }
+  const statements = await highlightedStatements(problem.markets.map((m) => m.challenge.id));
 
   // How the problem links to others (`server/links.ts`): one market per problem.
   const linkFilter = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;

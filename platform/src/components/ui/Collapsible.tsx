@@ -16,6 +16,7 @@ export function Collapsible({
   open,
   summary,
   className,
+  summaryClassName,
   id,
   children,
 }: {
@@ -24,6 +25,8 @@ export function Collapsible({
   /** The heading's content. */
   summary: React.ReactNode;
   className?: string;
+  /** Merged into the heading's classes, e.g. to change its margins. */
+  summaryClassName?: string;
   id?: string;
   children: React.ReactNode;
 }) {
@@ -37,7 +40,7 @@ export function Collapsible({
         document.cookie = `${cookie}=${v}; path=/; max-age=31536000; samesite=lax`;
       }}
     >
-      <summary className={cn('mt-7 mb-2', heading)}>
+      <summary className={cn('mt-7 mb-2', heading, summaryClassName)}>
         {summary}{' '}
         <span className="inline-block group-open:rotate-90" aria-hidden>
           ›

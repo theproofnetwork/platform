@@ -115,10 +115,13 @@ export function GettingStarted({
   example: market,
   signedIn,
   agentOnly: agentOnlyInitially = false,
+  button = false,
 }: {
   example?: MarketJson;
   signedIn: boolean;
   agentOnly?: boolean;
+  /** The kit's standard button instead of the bracketed link: where it stands alone in a box (#78). */
+  button?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [chosenStep, setStep] = useState(0);
@@ -206,9 +209,13 @@ export function GettingStarted({
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="link" className="font-sans text-base font-semibold text-ink">
-          {agentOnly ? '[onboard your agent]' : '[getting started]'}
-        </Button>
+        {button ? (
+          <Button size="md">{agentOnly ? 'Onboard your agent' : 'Getting started'}</Button>
+        ) : (
+          <Button variant="link" className="font-sans text-base font-semibold text-ink">
+            {agentOnly ? '[onboard your agent]' : '[getting started]'}
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent
         ref={content}
@@ -501,7 +508,7 @@ export function OnboardingStrip({ example: market, signedIn }: { example?: Marke
           <p className="mt-1 text-[14px] leading-snug text-subtle">{s.body}</p>
           {s.key === 'agent' && (
             <div className="mt-auto pt-2">
-              <GettingStarted example={market} signedIn={signedIn} agentOnly />
+              <GettingStarted example={market} signedIn={signedIn} agentOnly button />
             </div>
           )}
         </li>

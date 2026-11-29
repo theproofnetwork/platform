@@ -72,6 +72,10 @@ export const Ref = z
   .max(200)
   .meta({ description: 'An id (UUID) or a slug; for a problem also its number (`123` or `P123`).' });
 export const Handle = z.string().min(1).max(100).meta({ description: 'An account’s handle, as shown after @.' });
+/** Whether an account is the platform's own (#78): one account, `qedmarket`, shown with the official tick. */
+export const OfficialAccount = z
+  .boolean()
+  .meta({ description: '`true` for the platform’s own account, @qedmarket, shown with the official tick.' });
 /** An absolute link to an object's page on the site (issue #18). */
 export const PageUrl = z.string().meta({ description: 'Its page on the site, absolute.' });
 /** A problem's short id (issue #38). */
@@ -181,6 +185,19 @@ export const VerifierDetail = Verifier.extend({
   stateReason: z.string().nullable(),
   parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
 }).meta({ id: 'VerifierDetail' });
+
+export const VerifierPage = VerifierDetail.extend({
+  creator: z
+    .object({ handle: z.string(), official: OfficialAccount, url: PageUrl })
+    .nullable()
+    .meta({ description: 'Who registered it; null for one the platform registered.' }),
+  marketCount: z.number().int().meta({ description: 'Markets on it, in any status.' }),
+  volumeMicro: Micro.meta({ description: 'What its markets have traded in all.' }),
+  otherVersions: z.array(VerifierDetail).meta({
+    description:
+      'The verifiers from the same folder of the same repository at other commits: its other versions, newest first (at most 20).',
+  }),
+}).meta({ id: 'VerifierPage' });
 
 export const VerifierList = z
   .object({
@@ -389,7 +406,7 @@ export const Problem = z
     followerCount: z.number().int().meta({ description: 'Accounts following it.' }),
     traderCount: z.number().int().meta({ description: 'Accounts that have traded in any of its markets.' }),
     creator: z
-      .object({ handle: z.string(), url: PageUrl })
+      .object({ handle: z.string(), official: OfficialAccount, url: PageUrl })
       .nullable()
       .meta({ description: 'Who opened it; null for one the platform opened.' }),
     createdAt: Timestamp,
@@ -451,6 +468,7 @@ export const Ranking = z
         handle: z.string(),
         displayName: z.string(),
         isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
+        official: OfficialAccount,
         url: PageUrl,
         profitMicro: Micro.meta({
           description:
@@ -741,6 +759,7 @@ export const CommentAuthor = z
     displayName: z.string(),
     url: PageUrl,
     isBot: z.boolean(),
+    official: OfficialAccount,
     isYou: z.boolean().meta({ description: 'True when the caller wrote it.' }),
     stake: z
       .array(
@@ -868,13 +887,20 @@ export const CommentRequest = z
   .meta({ id: 'CommentRequest' });
 
 const EntryProblem = z.object({ id: Id, number: ProblemNumber, slug: z.string(), title: z.string(), url: PageUrl });
-const EntryAuthor = z.object({ handle: z.string(), displayName: z.string(), isBot: z.boolean(), url: PageUrl });
+const EntryAuthor = z.object({
+  handle: z.string(),
+  displayName: z.string(),
+  isBot: z.boolean(),
+  official: OfficialAccount,
+  url: PageUrl,
+});
 export const Profile = z
   .object({
     id: Id,
     handle: z.string(),
     displayName: z.string(),
     isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
+    official: OfficialAccount,
     commentCount: z.number().int(),
     submissionCount: z.number().int(),
     createdAt: Timestamp,

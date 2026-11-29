@@ -1,3 +1,4 @@
+import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import type { CommentEntryJson, MarketJson } from '@/components/market-types';
 import { gist } from '@/lib/markdown-tree';
@@ -38,7 +39,9 @@ export function CommentEntryList({ comments }: { comments: CommentEntryJson[] })
             {c.problem.title}
           </Link>
           <div className="truncate font-sans text-xs text-muted">
-            @{c.author.handle}, <span suppressHydrationWarning>{ago(c.createdAt)} ago</span>: {gist(c.body)}
+            @{c.author.handle}
+            <AccountTick official={c.author.official} className="ml-0.5" />,{' '}
+            <span suppressHydrationWarning>{ago(c.createdAt)} ago</span>: {gist(c.body)}
           </div>
         </li>
       ))}
