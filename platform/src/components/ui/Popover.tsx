@@ -118,3 +118,23 @@ export function HoverPopover({
     </P.Root>
   );
 }
+
+/**
+ * A label with a short explanation, in place of a footnote (#158): a dotted underline marks it, and the explanation
+ * opens on hover, a tap or the keyboard, as `HoverPopover`'s do.
+ */
+export function Hint({
+  hint,
+  children,
+  align = 'end',
+}: {
+  hint: React.ReactNode;
+  children: React.ReactNode;
+  align?: React.ComponentProps<typeof P.Content>['align'];
+}) {
+  return (
+    <HoverPopover trigger={children} align={align} className="max-w-72 font-sans text-xs leading-relaxed text-muted">
+      {hint}
+    </HoverPopover>
+  );
+}
