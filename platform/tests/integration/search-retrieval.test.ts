@@ -7,6 +7,7 @@ import { indexEmbeddings, indexSearchDocuments } from '@/server/search-index';
 import { retrieveChallenges } from '@/server/search-retrieval';
 import { setSearchAI } from '@/server/embeddings';
 import { listMarkets } from '@/server/views';
+import { api } from './api-client';
 import { closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers';
 
 beforeEach(resetDatabase);
@@ -41,14 +42,15 @@ it('I26-BM25: SQL matches the BM25 formula and indexes source updates/deletions'
   );
 });
 
-it('I26-default: BM25 is default and never invokes Workers AI; explicit keyword syntax is retained', async () => {
+it('I26-default: keyword is default and explicit BM25 never invokes Workers AI', async () => {
   const run = vi.fn();
   setSearchAI({ run });
   const trader = await makeTrader('searcher');
   await makeMarket(trader.id, 'prime', 'prime');
   await indexSearchDocuments(db);
   const page = await listMarkets({ q: 'prime', limit: 10 }, db);
-  expect(page.searchMode).toBe('bm25');
+  expect(page.searchMode).toBe('keyword');
+  expect((await listMarkets({ q: 'prime', search: 'bm25', limit: 10 }, db)).searchMode).toBe('bm25');
   expect(page.semantic).toBe(false);
   expect(page.items).toHaveLength(1);
   expect(run).not.toHaveBeenCalled();
@@ -76,11 +78,11 @@ it('I26-AC3: filters apply before ranking, one market satisfies the conjunction,
     db,
   );
   await indexSearchDocuments(db);
-  const page = await listMarkets({ q: 'prime status:open', createdBy: trader.id, limit: 1 }, db);
+  const page = await listMarkets({ q: 'prime status:open', search: 'bm25', createdBy: trader.id, limit: 1 }, db);
   expect(page.items.map((r) => r.id)).toEqual([own.marketId]);
   expect(page.nextCursor).toBeNull();
-  const first = await listMarkets({ q: 'prime', limit: 1 }, db);
-  const second = await listMarkets({ q: 'prime', limit: 1, cursor: first.nextCursor! }, db);
+  const first = await listMarkets({ q: 'prime', search: 'bm25', limit: 1 }, db);
+  const second = await listMarkets({ q: 'prime', search: 'bm25', limit: 1, cursor: first.nextCursor! }, db);
   expect(first.nextCursor).not.toBeNull();
   expect(second.items[0].id).not.toBe(first.items[0].id);
 });
@@ -200,4 +202,50 @@ it('I26-exact: qualified names outrank a closer vector and source renames invali
   expect((await retrieveChallenges({ text: 'Nat.Renamed', mode: 'bm25', eligible }, db))[0].id).toBe(
     exact.challenge.id,
   );
+});
+
+it('I26-freshness: a ranked page includes filtered keyword matches awaiting the index', async () => {
+  const trader = await makeTrader('searcher');
+  const indexed = await makeMarket(trader.id, 'indexed', 'prime');
+  const edited = await makeMarket(trader.id, 'edited', 'square');
+  await indexSearchDocuments(db);
+  await db.update(challenges).set({ title: 'prime revised' }).where(eq(challenges.id, edited.challenge.id));
+  const added = await makeMarket(trader.id, 'added', 'prime pending');
+  const closed = await makeMarket(trader.id, 'closed', 'prime closed');
+  await db
+    .update(markets)
+    .set({ dueAt: new Date(0) })
+    .where(eq(markets.id, closed.marketId));
+  const filter = { q: 'prime status:open', search: 'bm25' as const, grouped: true, limit: 1 };
+  const first = await listMarkets(filter, db);
+  expect(first.searchMode).toBe('bm25');
+  expect(first.candidateCount).toBe(3);
+  expect(first.items.map((item) => item.id)).toEqual([indexed.marketId]);
+  const second = await listMarkets({ ...filter, cursor: first.nextCursor! }, db);
+  const third = await listMarkets({ ...filter, cursor: second.nextCursor! }, db);
+  expect(new Set([...second.items, ...third.items].map((item) => item.id))).toEqual(
+    new Set([edited.marketId, added.marketId]),
+  );
+  expect(third.nextCursor).toBeNull();
+  await indexSearchDocuments(db);
+  const after = await listMarkets({ ...filter, limit: 10 }, db);
+  expect(new Set(after.items.map((item) => item.id))).toEqual(
+    new Set([indexed.marketId, edited.marketId, added.marketId]),
+  );
+});
+
+it('I26-admission: the public ranked budget falls back to keyword search for other callers', async () => {
+  const trader = await makeTrader('searcher');
+  await makeMarket(trader.id, 'prime', 'prime');
+  await indexSearchDocuments(db);
+  const admitted = await api('GET', '/markets?q=prime&search=bm25');
+  expect(admitted.status).toBe(200);
+  expect(admitted.body.searchMode).toBe('bm25');
+  await db.execute(sql`update rate_limit_buckets set tokens = 0, updated_at = now() + interval '1 hour'
+    where key = 'ranked-search:global'`);
+  const fallback = await api('GET', '/markets?q=prime&search=bm25', { headers: { 'cf-connecting-ip': '192.0.2.1' } });
+  expect(fallback.status).toBe(200);
+  expect(fallback.body.searchMode).toBe('keyword');
+  expect(fallback.body.fallbackReason).toBe('ranked_budget_unavailable');
+  expect(fallback.body.items).toHaveLength(1);
 });

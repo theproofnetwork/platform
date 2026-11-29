@@ -2,10 +2,10 @@
 export const SEARCH_VERSION = 'qwen3-0.6b-authored-v1';
 export const SEARCH_MODES = ['keyword', 'bm25', 'embedding', 'hybrid'] as const;
 export type SearchMode = (typeof SEARCH_MODES)[number];
-/** Explicit rollout setting; BM25 is the default even after a binding is installed. */
+/** Explicit rollout setting; Keyword search remains the default after installing a binding. */
 export function defaultSearchMode(): SearchMode {
   const value = process.env.SEARCH_DEFAULT_MODE;
-  return SEARCH_MODES.includes(value as SearchMode) ? (value as SearchMode) : 'bm25';
+  return SEARCH_MODES.includes(value as SearchMode) ? (value as SearchMode) : 'keyword';
 }
 export const BM25_K1 = 1.2;
 export const BM25_B = 0.75;

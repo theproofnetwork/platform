@@ -1,6 +1,6 @@
 # Workers AI retrieval pilot — 2026-11-28
 
-**Recommendation:** retain BM25 as the production default for now; use Qwen3-0.6B as the leading candidate for a semantic option. Test it on independently authored real queries before rollout. Existing descriptions help substantially; this experiment offers no reason to require generated summaries. Equal-weight RRF was worse than Qwen alone at putting the source first, so do not automatically switch the default to hybrid.
+**Recommendation:** keep keyword search as the default based on the later [direct lexical evaluation](../lexical-eval/README.md); use Qwen3-0.6B as the leading candidate for a semantic option. Test it on independently authored real queries before rollout. Existing descriptions help substantially; this experiment offers no reason to require generated summaries. Equal-weight RRF was worse than Qwen alone at putting the source first, so do not automatically switch the default to hybrid.
 
 ## Data and protocol
 
@@ -55,4 +55,4 @@ Pricing reference: [Cloudflare Workers AI pricing](https://developers.cloudflare
 2. Collect independent real user queries, including negation, hypothesis/type differences, nonexistent results and undocumented declarations. Freeze a holdout before tuning query routing or fusion weights.
 3. Run the chosen method through PostgreSQL and the actual Worker on 100k declarations. Measure p50/p95 including inference, retrieval, filters and hydration; test update/deletion freshness, overload, timeouts, long inputs and actual account billing. The existing integration tests cover plumbing with mock vectors; this pilot does not replace that operational test.
 
-TypeScript harness lint and typecheck pass; all eight shared ranking unit tests pass. Artifact validation checks corpus/query hashes, balanced headers, source-target coverage, vector-ranking bounds and metric consistency. Production remains BM25 with embeddings disabled.
+TypeScript harness lint and typecheck pass; all eight shared ranking unit tests pass. Artifact validation checks corpus/query hashes, balanced headers, source-target coverage, vector-ranking bounds and metric consistency. Keyword remains the default with embeddings disabled.

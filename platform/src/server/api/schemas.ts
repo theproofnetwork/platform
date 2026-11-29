@@ -280,7 +280,7 @@ export const MarketList = z
       .number()
       .int()
       .optional()
-      .meta({ description: 'Bounded ranked candidates, not an exhaustive semantic total.' }),
+      .meta({ description: 'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.' }),
     ignored: z.array(z.string()).meta({
       description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
     }),
@@ -299,7 +299,7 @@ export const MarketListQuery = PageQuery.extend({
     .optional()
     .meta({
       description:
-        'Retrieval: keyword, bm25, embedding or hybrid; default bm25 (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
+        'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
     }),
   status: z
     .enum([...MarketStatus.options, 'all'])

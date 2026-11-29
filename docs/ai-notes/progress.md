@@ -6,13 +6,15 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 ## Done
 
+- **#135 review:** kept keyword search as the default, preserved queued matches in ranked results, added the pgvector preflight, pinned database build inputs, and attributed Mathlib benchmark data.
+
 - **#26 lexical comparison:** ran the current keyword and proposed BM25 paths on a pinned 10k fixture, added Lean-aware query reformulations and ran grouped and ungrouped concurrency tests. [Results and reproduction](lexical-eval/README.md).
 
 - **#26 compute budget:** recorded measured and projected Workers AI usage and a proposed public rollout policy aligned with verification admission limits. [Search compute and rollout budget](search-compute-budget.md).
 
-- **#26 live embedding pilot (2026-11-28):** compared BM25, Qwen3-0.6B, BGE-M3, BGE-small and RRF on 10k pinned Mathlib source headers, two text variants and 200 known-source queries. Qwen leads the small paraphrase subset; production remains BM25 with AI off. Approximate total inference cost below $0.20 before allowance, including corpus repair. [Results, limitations and blinded judging pool](search-experiment-results/README.md). Independent relevance judgments and production-scale/end-to-end testing remain pending.
+- **#26 live embedding pilot (2026-11-28):** compared BM25, Qwen3-0.6B, BGE-M3, BGE-small and RRF on 10k pinned Mathlib source headers, two text variants and 200 known-source queries. Qwen leads the small paraphrase subset; keyword remains the default with AI off. Approximate total inference cost below $0.20 before allowance, including corpus repair. [Results, limitations and blinded judging pool](search-experiment-results/README.md). Independent relevance judgments and production-scale/end-to-end testing remain pending.
 
-- **#26, BM25-first scope (2026-11-28):** implemented default BM25 over authored market-attached challenge text, mutation-triggered indexing, filtered ranking and bounded pagination. Prepared Workers AI binding, versioned vector storage, leased indexing and hybrid/fallback paths, with inference disabled by default. No generated summaries or live AI benchmark. Migration, backfill and deployment remain operational steps; full semantic-search issue remains open. See [rollout and validation](search-rollout.md).
+- **#26, BM25-first scope (2026-11-28):** implemented optional BM25 over authored market-attached challenge text, mutation-triggered indexing, filtered ranking and bounded pagination. Prepared Workers AI binding, versioned vector storage, leased indexing and hybrid/fallback paths, with inference disabled by default. No generated summaries or live AI benchmark. Migration, backfill and deployment remain operational steps; full semantic-search issue remains open. See [rollout and validation](search-rollout.md).
 
 - **F-003 Runner (Rust, `runner/`):** clippy clean; see "In progress" for the test count.
   - the verifier contract as validating types;

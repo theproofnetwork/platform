@@ -8,3 +8,8 @@ export async function searchBudget(req: Request, accountId?: string): Promise<bo
   const key = accountId ? `search-account:${accountId}` : `search-ip:${clientIp(req) ?? 'unknown'}`;
   return (await consume(key, { burst: 20, perSecond: 1 })).allowed;
 }
+
+/** Share the cost of ranked SQL across every public caller and Worker instance. */
+export async function rankedSearchBudget(): Promise<boolean> {
+  return (await consume('ranked-search:global', { burst: 4, perSecond: 2 })).allowed;
+}

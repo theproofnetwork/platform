@@ -1,5 +1,5 @@
 import { defaultSearchMode } from '@/lib/search-ranking';
-import { searchBudget } from '../search-budget';
+import { rankedSearchBudget, searchBudget } from '../search-budget';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
@@ -144,11 +144,15 @@ export const listMarkets = route(async (req) => {
     });
   }
   const mode = rest.search ?? defaultSearchMode();
-  const semanticAllowed = q && (mode === 'embedding' || mode === 'hybrid') ? await searchBudget(req, me) : false;
+  const rankedAllowed =
+    !q || mode === 'keyword' || (rest.sort !== undefined && rest.sort !== 'relevance') || (await rankedSearchBudget());
+  const semanticAllowed =
+    rankedAllowed && q && (mode === 'embedding' || mode === 'hybrid') ? await searchBudget(req, me) : false;
   const page = await views.listMarkets({
     semanticAllowed,
     ...rest,
     q: normalizeSearch(q) ?? undefined,
+    search: rankedAllowed ? mode : 'keyword',
     followedBy: following === true ? me : undefined,
     exceptFollowedBy: following === false ? me : undefined,
     heldBy: held === true ? me : undefined,
@@ -159,7 +163,9 @@ export const listMarkets = route(async (req) => {
     tag: tag === undefined ? undefined : tagOr400(tag),
     summary: view === 'summary',
   });
-  return respond(S.MarketList, page, { principal });
+  return respond(S.MarketList, rankedAllowed ? page : { ...page, fallbackReason: 'ranked_budget_unavailable' }, {
+    principal,
+  });
 });
 
 export const getMarket = route(async (req, params) => {
