@@ -9,7 +9,7 @@ import { explorerPath, submissionSourcePath } from '@/lib/source-view';
 import { viewerFromHeaders } from '@/server/auth';
 import { explore } from '@/server/explorer';
 import { findSubmissionRow } from '@/server/sources';
-import { findSubmission } from '@/server/views';
+import { findSubmission, readerOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,7 +30,7 @@ export default async function SubmissionSourcePage({ params }: Props) {
   const viewer = await viewerFromHeaders(await headers());
   const row = await findSubmissionRow(id, viewer && { accountId: viewer.account.id, admin: viewer.isAdmin });
   if (!row) notFound();
-  const view = await findSubmission(id);
+  const view = await findSubmission(id, readerOf(viewer));
   const back = (
     <Link href={submissionPath(id)} className="hover:underline">
       ← the submission{view ? ` by @${view.submitter}` : ''}

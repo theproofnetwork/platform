@@ -17,6 +17,7 @@ import {
   accountSettlements,
   listSubmissions,
   problemsOfSubmissions,
+  readerOf,
 } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
@@ -54,7 +55,7 @@ export default async function PortfolioPage({
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
     accountSettlements(account.id, { limit: SETTLEMENTS_SHOWN }),
-    listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }),
+    listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }, readerOf(viewer)),
   ]);
   // Each submission with its problem (#78).
   const problemOf = await problemsOfSubmissions(submitted.items);

@@ -14,6 +14,14 @@ vi.mock('next/navigation', async (actual) => ({
   useRouter: () => ({ refresh() {} }),
 }));
 
+// Only passed submissions are public (#144): the page is read as the submitter.
+const as = vi.hoisted(() => ({ viewer: null as { account: { id: string }; isAdmin: boolean } | null }));
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+vi.mock('@/server/auth', async (actual) => ({
+  ...(await actual<typeof import('@/server/auth')>()),
+  viewerFromHeaders: async () => as.viewer,
+}));
+
 /**
  * Issue #120: one run of the verifier's `verify` entry point decides a
  * submission, and a submission whose run waits or runs is `queued`. Its page
@@ -30,9 +38,14 @@ afterAll(async () => {
 
 const IN_30_DAYS = () => new Date(Date.now() + 30 * 86_400_000).toISOString();
 
+/** The submitter's token: a pending submission is theirs alone to see (#144). */
+let submitter = '';
+
 async function submitted() {
   const alice = await personWithToken('alice');
   const bob = await personWithToken('bob');
+  as.viewer = { account: bob.account, isAdmin: false };
+  submitter = bob.token;
   await makeVerifier('lean');
   const challenge = await makeChallenge('one-run');
   const m = await api('POST', '/markets', {
@@ -99,7 +112,7 @@ describe('a submission’s status (issue #120)', () => {
     const leased = await lease(db, 'node-1');
     expect(leased?.run.subject).toBe(subjectOf(sub.id));
 
-    expect((await api('GET', `/submissions/${sub.id}`)).body.status).toBe('queued');
+    expect((await api('GET', `/submissions/${sub.id}`, { token: submitter })).body.status).toBe('queued');
     const html = await page(sub.id);
     expect(shownStatus(html)).toBe('queued');
     expect(html).not.toMatch(/verifying/i);

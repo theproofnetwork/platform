@@ -982,13 +982,16 @@ export const Profile = z
     official: OfficialAccount,
     banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
     commentCount: z.number().int(),
-    submissionCount: z.number().int(),
+    submissionCount: z.number().int().meta({
+      description:
+        'The submissions you may see: those that passed, or all of them on your own profile or for an admin.',
+    }),
     createdAt: Timestamp,
   })
   .meta({
     id: 'Profile',
     description:
-      'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, submitted) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
+      'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, had a proof pass) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
   });
 
 const ProfileMarket = {

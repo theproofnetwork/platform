@@ -444,7 +444,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A market’s submissions',
       description:
-        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them.',
+        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
@@ -457,7 +457,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
       ok: { status: 201, schema: S.Submission, description: 'The new submission: `snapshotting` or `queued`.' },
@@ -476,7 +476,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A problem’s submissions',
       description:
-        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them.',
+        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins. `status` filters within what you may see.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
@@ -523,7 +523,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/submissions/{id}',
       tags: ['submissions'],
       summary: 'A submission',
-      description: 'Public, like its locator.',
+      description:
+        'Public once it has `passed`. Until then, and if it ends otherwise, only its submitter and admins see it; to anyone else it is a 404, as if it didn’t exist.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Submission, description: 'The submission.' },
       errors: { 404: 'not_found' },
@@ -538,7 +539,9 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Permanent: the job, the verdict, and the result of the run (logs, hashes, machine, cost).',
       request: { params: idParam },
       ok: { status: 200, schema: S.Evidence, description: 'The evidence.' },
-      errors: { 404: 'not_found: no such submission, or no verdict yet.' },
+      errors: {
+        404: 'not_found: no such submission, no verdict yet, or a submission you may not see (one that hasn’t passed).',
+      },
     }),
   );
 

@@ -14,6 +14,7 @@ import {
   listSubmissions,
   presentProblem,
   presentVerifierDetail,
+  readerOf,
 } from '@/server/views';
 import { SubmitLive, type SubmitInitial } from './SubmitLive';
 
@@ -67,7 +68,8 @@ export default async function SubmitPage({ params, searchParams }: Props) {
   const account = viewer?.account ?? null;
   const ids = new Set(problem.markets.map((m) => m.id));
   const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
-  const submissions = await listSubmissions({ problemId: problem.id, limit: SUBMISSIONS_PAGE });
+  // The passed ones, and the viewer's own (all of them for an admin): issue #144.
+  const submissions = await listSubmissions({ problemId: problem.id, limit: SUBMISSIONS_PAGE }, readerOf(viewer));
   const statements = await highlightedStatements(problem.markets.map((m) => m.challenge.id));
 
   const initial: SubmitInitial = {
