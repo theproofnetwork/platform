@@ -35,8 +35,10 @@ This repository's checked-in Cloudflare app config currently targets **staging**
 
 ## Enable embeddings later
 
+Keep public inference disabled until the shared daily quotas, concurrency controls and spend cap described in the [search compute budget](search-compute-budget.md) are implemented and tested. The activation steps below assume those controls are in place.
+
 1. Keep `SEARCH_DEFAULT_MODE=bm25`; set `SEARCH_EMBEDDINGS_ENABLED=true` on the **web Worker only** and redeploy. Confirm the target account's Workers AI quota/billing and privacy policy. No API token is needed at runtime: the Worker binding supplies access.
-2. The minute cron now fills pending vectors, up to 10/minute (100,000 documents would take approximately seven days at that cap). Monitor the queue using:
+2. The minute cron now fills pending vectors, up to 10 per minute tick, subject to the shared admission quotas. Monitor the queue using:
 
    ```sql
    SELECT version, embedding_status, count(*) FROM search_documents GROUP BY 1, 2;
