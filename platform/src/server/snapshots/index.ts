@@ -31,6 +31,11 @@ export interface Taken {
   lineCount: number | null;
   /** The browsable copy of its text files (#148), stored as `snapshots/<sha256>.files.tar`; null from an old fetch node. */
   sources: { sha256: string; bytes: number } | null;
+  /**
+   * The path of its first submodule (#176), as text; null when it has none. A dependency may have them (their
+   * folders are empty, as Lake leaves them); `snapshot` refuses them for challenges and submissions.
+   */
+  submodule: string | null;
 }
 
 export interface Snapshotter {
@@ -81,7 +86,13 @@ export function gitSnapshotter(store: SnapshotStore, options: Omit<TakeOptions, 
         } finally {
           await taken.cleanup();
         }
-        return { snapshot: taken.snapshot, keptFile: taken.keptFile, lineCount: taken.lineCount, sources };
+        return {
+          snapshot: taken.snapshot,
+          keptFile: taken.keptFile,
+          lineCount: taken.lineCount,
+          sources,
+          submodule: taken.submodule,
+        };
       } finally {
         release();
       }
@@ -144,6 +155,7 @@ export function fakeSnapshotter(
         keptFile: keepFile ? (files[keepFile] ?? null) : null,
         lineCount: lines[ref.repoUrl] ?? null,
         sources: await copy(ref),
+        submodule: null,
       };
     },
   };
@@ -157,7 +169,11 @@ function unavailable(): Snapshotter {
   };
 }
 
-/** Takes a snapshot with the current snapshotter; its errors become API errors for the user. */
+/**
+ * Takes a snapshot of a challenge's or a submission's repository with the current snapshotter; its errors become API
+ * errors for the user. A submodule is refused here, not when copying (#176): a dependency may have one, but a module
+ * of the challenge or the submission that needs its files would fail to build, which would read as a wrong proof.
+ */
 export async function snapshot(
   ref: GitRef,
   keepFile?: string,
@@ -166,7 +182,14 @@ export async function snapshot(
   waitMs?: number,
 ): Promise<Taken> {
   try {
-    return await getSnapshotter().take(ref, keepFile, accountId, waitMs);
+    const taken = await getSnapshotter().take(ref, keepFile, accountId, waitMs);
+    if (taken.submodule !== null) {
+      throw new SnapshotError(
+        'submodules_not_supported',
+        `${JSON.stringify(taken.submodule)} is a submodule, and its content isn't copied: add those files to the repository, or require that repository as a dependency`,
+      );
+    }
+    return taken;
   } catch (err) {
     if (!(err instanceof SnapshotError)) throw err;
     const unavailable = err.code === 'snapshots_unavailable' || err.code === 'snapshots_busy';

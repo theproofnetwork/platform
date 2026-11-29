@@ -196,6 +196,7 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
         keptFile: null,
         lineCount: null,
         sources: null,
+        submodule: null,
       }),
     });
     await createSubmission({
