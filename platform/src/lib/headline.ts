@@ -10,7 +10,7 @@ export const HEADLINES = {
   a: { title: 'Bet on what gets proved.', subtitle: 'Prediction markets on math, settled by the Lean proof checker.' },
   b: {
     title: 'Prediction markets for math problems.',
-    subtitle: 'Bet on which theorems get proved in Lean, and when.',
+    subtitle: 'Bet on which theorems will be proved in Lean, and when.',
   },
 } as const;
 
