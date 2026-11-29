@@ -128,6 +128,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 - **Typecheck on `main` after #96 (issue #131, 2026-11-29):** the `submit-notice` test's market lacked the new `creatorBanned` fields; each PR passed alone. **Migration order:** once dev has `0018_account_ban_events` (journal `when` 1795904024286), drizzle skips, without an error, any migration with an older `when`, which on 2026-11-29 was all of those in #78 and #97: regenerate them with `db:generate` before they merge.
 
+- **Lake's share of `compile` (part of issue #22, 2026-11-29):** measured locally with `verifiers/lean-v2/test/lake_overhead.py`, 2 CPUs and 6 GB, for submissions that import Mathlib; results and recommendation in [lake-overhead.md](lake-overhead.md). Lake adds about 7.5 s to every `compile` without gVisor and about 20 s in gVisor (64% of a one-module `compile`), whatever the number of modules, and calling `lean` with Lake's arguments and setup file wrote the same files byte for byte. Cold runs are limited by the `build` group's 6000 MB more than by Lake. The prototype itself and the measurement on dev's machines are not done.
+
 ## In progress
 
 - **Backend redesign (issues #8 and #10, branch `backend-redesign`, PR #11; [backend-redesign.md](backend-redesign.md) says what it is and how to run it):** built and running on dev, not in production.
