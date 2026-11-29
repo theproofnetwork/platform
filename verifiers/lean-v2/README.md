@@ -12,10 +12,10 @@ Mathlib and any dependency that works with its Lean version.
 |---|---|---|
 | `ask` | check | Reads the package without running anything: rules, dependencies, what to export |
 | (fetch `src`) | – | The platform copies the dependencies and locks them by their digests |
-| `plan` | build | Asks Lake which modules of which packages are needed. Untrusted. A repository required under several names is one package, compiled once |
+| `plan` | build | Asks Lake which modules of which packages are needed, and how it would compile the package's own. Untrusted. A repository required under several names is one package, compiled once |
 | `toolchain` | check | Before anything compiles: a package the module imports whose manifest sets `fixedToolchain` and whose `lean-toolchain` names another Lean stops the run as `toolchain_mismatch`; other differences are hints in the log |
 | `deps` | build | Once per package, lowest first: compiles what its archive lacks, with only its own dependencies in reach |
-| `compile` | build | Compiles the module. Its directory is an archive, so a run that ran out of quota goes on later |
+| `compile` | build | Compiles the module by calling `lean` for each of the package's own modules, as Lake would; Lake itself only for what `lean` alone doesn't do the same (#22). Its directory is an archive, so a run that ran out of quota goes on later |
 | `build` | build | Exports the theorem with everything it depends on |
 | `comparator` | check | Statement unchanged, axioms allowed |
 | `lean`, `nanoda`, `eink0rn` | check | One kernel each, in a sandbox of its own, on the same bytes |
@@ -33,6 +33,7 @@ findings, or a rejection by the Lean kernel or eink0rn. nanoda can't reject: it 
 
     docker build -f Dockerfile --target build -t lean-build ..   # and check; then unpack both
     BUILD_ROOTFS=… CHECK_ROOTFS=… python3 test/test_verifier.py
+    python3 test/test_dep_aliases.py; python3 test/test_compile_plan.py   # without images
 
 ## Lean versions
 
