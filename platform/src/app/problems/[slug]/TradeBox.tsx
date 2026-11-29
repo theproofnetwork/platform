@@ -14,7 +14,7 @@ import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
 
 /** The quick amounts under the amount: each adds to it. */
-export const QUICK_ADD = [1, 5, 10, 100] as const;
+export const QUICK_ADD = [10, 100, 500, 1000] as const;
 
 const SIDES: OutcomeLabel[] = ['yes', 'no'];
 
