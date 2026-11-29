@@ -4,7 +4,7 @@ import { eq, ne } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { fetches, fetchUsage, jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
-import { Lease, Manifest, type StepReport } from '@/lib/contract';
+import { Lease, Manifest, MAX_HELD_IMAGES, MAX_HELD_TREES, type StepReport } from '@/lib/contract';
 import { LEAN } from '../../scripts/stand-in';
 import { processOutbox } from '@/server/compute/outbox';
 import { expire, MAX_RETRIES } from '@/server/compute/queue';
@@ -16,7 +16,7 @@ import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapsho
 import { settleDue } from '@/server/verification/outcome';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { findEvidence } from '@/server/views';
-import { handle, leaseToken, registerNode, type Deps } from '@/verify-worker/app';
+import { handle, leaseToken, MAX_LEASE_BODY_BYTES, registerNode, type Deps } from '@/verify-worker/app';
 import { presign } from '@/verify-worker/presign';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
@@ -165,6 +165,32 @@ describe('leasing', () => {
     }
     await submit();
     expect((await post('/v1/lease', token)).status).toBe(200);
+  });
+
+  it('refuses a lease request over its own limit, without reading what it says (#23)', async () => {
+    const most = (n: number) => Array.from({ length: n }, (_, i) => i.toString(16).padStart(64, '0'));
+    // As much as a node may say fits well within it.
+    const full = { images: most(MAX_HELD_IMAGES), trees: most(MAX_HELD_TREES) };
+    expect(JSON.stringify(full).length).toBeLessThan(MAX_LEASE_BODY_BYTES / 2);
+    expect((await post('/v1/lease', token, full)).status).toBe(204);
+    // 100,000 short strings, well below the 4 MB other routes take, aren't read at all.
+    const flood = { images: [sha], trees: Array.from({ length: 100_000 }, () => 'x') };
+    expect((await post('/v1/lease', token, flood)).status).toBe(413);
+    // Nor when it doesn't say how long it is.
+    const unsized = new Request('https://verify.test/v1/lease', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(JSON.stringify({ images: [sha], pad: 'x'.repeat(MAX_LEASE_BODY_BYTES) })));
+          c.close();
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit);
+    expect((await handle(unsized, deps)).status).toBe(413);
+    const [node] = await db.select().from(nodes);
+    expect(node.heldImages).toEqual(full.images);
   });
 
   it('gives a node that says it has everything the same inputs to check by hash (#23)', async () => {

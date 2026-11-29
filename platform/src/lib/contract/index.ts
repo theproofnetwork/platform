@@ -366,13 +366,15 @@ export const LeaseRequest = z.object({
   trees: z.array(Sha256).max(MAX_HELD_TREES).optional(),
 });
 
-/** What a node has, as far as it can be used: what isn't a hash is dropped, and the rest capped. */
+/**
+ * What a node has, as far as it can be used: only the first so many entries are looked at, so a long
+ * list costs nothing more, and of those what isn't a hash is dropped.
+ */
 export function heldOf(body: unknown): { images: string[]; trees: string[] } {
   const field = (name: 'images' | 'trees', max: number): string[] => {
     const list = (body as Record<string, unknown> | null)?.[name];
     if (!Array.isArray(list)) return [];
-    const hashes = list.filter((h): h is string => Sha256.safeParse(h).success);
-    return [...new Set(hashes)].slice(0, max);
+    return [...new Set(list.slice(0, max).filter((h): h is string => Sha256.safeParse(h).success))];
   };
   return { images: field('images', MAX_HELD_IMAGES), trees: field('trees', MAX_HELD_TREES) };
 }
