@@ -30,6 +30,6 @@ describe('one page for every market (#171)', () => {
     expect(navLinks(false)[0]).toMatchObject({ label: 'Markets', href: '/' });
     const { readFileSync } = await import('node:fs');
     const page = readFileSync(new URL('../../src/app/markets/page.tsx', import.meta.url), 'utf8');
-    expect(page).toContain("redirect(`/${queryString(await searchParams)}`)");
+    expect(page).toContain('redirect(`/${queryString(await searchParams)}`)');
   });
 });
