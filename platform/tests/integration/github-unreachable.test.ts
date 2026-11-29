@@ -17,7 +17,10 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect ${to}`);
   },
 }));
-vi.mock('next/headers', () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => undefined }) }));
+vi.mock('next/headers', () => ({
+  headers: async () => new Headers(),
+  cookies: async () => ({ get: () => undefined }),
+}));
 
 import ProblemPage from '@/app/problems/[slug]/page';
 import ProblemSourcePage from '@/app/problems/[slug]/source/[[...path]]/page';
