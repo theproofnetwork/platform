@@ -16,26 +16,46 @@ async function buildPrompt(signedIn: boolean): Promise<string> {
   return agentPrompt(window.location.origin, code);
 }
 
-/** The prompt being made, and whether it was copied, from a click that copies it at once. */
-export type PreparedPrompt = { prompt: Promise<string>; copied: Promise<boolean> };
+/**
+ * The prompt being made, whether it was copied, and `cancel`, which stops a copy still waiting for the prompt: the
+ * dialog closing calls it.
+ */
+export type PreparedPrompt = { prompt: Promise<string>; copied: Promise<boolean>; cancel: () => void };
+
+/** How long the copy waits for the sign-in code before it gives up (#78's review). */
+const COPY_WAIT_MS = 4000;
 
 /**
  * Makes the prompt and copies it, in the click itself (#78: "Onboard your agent" copies as it opens the box). The
  * clipboard gets the text still to come, which Safari accepts only within the click; where `ClipboardItem` can't
  * take it, the text is written once it is there, which Chrome and Firefox still allow so soon after a click.
+ *
+ * The copy gives up after {@link COPY_WAIT_MS} or on `cancel`: a late write would replace whatever the person
+ * copied since with a single-use sign-in code, to be pasted somewhere it doesn't belong (#78's review). The prompt
+ * itself still comes, for the dialog to show.
  */
 export function prepareAgentPrompt(signedIn: boolean): PreparedPrompt {
   const prompt = buildPrompt(signedIn);
-  const writeText = () => prompt.then((text) => navigator.clipboard.writeText(text));
+  let cancel = () => {};
+  const stopped = new Promise<never>((_, reject) => {
+    const timer = setTimeout(() => reject(new Error('copy-timeout')), COPY_WAIT_MS);
+    cancel = () => {
+      clearTimeout(timer);
+      reject(new Error('copy-cancelled'));
+    };
+    void prompt.finally(() => clearTimeout(timer)).catch(() => {});
+  });
+  // What the clipboard gets: the prompt, unless the copy stopped first.
+  const text = Promise.race([prompt, stopped]);
+  void text.catch(() => {});
+  const writeText = () => text.then((t) => navigator.clipboard.writeText(t));
   let write: Promise<void>;
   try {
     write =
       typeof ClipboardItem === 'undefined'
         ? writeText()
         : navigator.clipboard
-            .write([
-              new ClipboardItem({ 'text/plain': prompt.then((text) => new Blob([text], { type: 'text/plain' })) }),
-            ])
+            .write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })])
             .catch(writeText);
   } catch {
     write = writeText();
@@ -46,6 +66,7 @@ export function prepareAgentPrompt(signedIn: boolean): PreparedPrompt {
       () => true,
       () => false,
     ),
+    cancel,
   };
 }
 
