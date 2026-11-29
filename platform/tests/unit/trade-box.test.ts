@@ -94,9 +94,9 @@ describe('the trade box (#171)', () => {
     expect(html).toContain('>Sell<');
     expect(html).toMatch(/Yes <span[^>]*>63%</);
     expect(html).toMatch(/No <span[^>]*>37%</);
-    expect(html).toContain('>$<');
-    expect(html).toContain('>𝕚<');
-    for (const n of QUICK_ADD) expect(html.replaceAll('<!-- -->', '')).toContain(`>+$${n}<`);
+    // The amount, then $𝕚 (#171).
+    expect(html).toMatch(/<input[^>]*placeholder="0"[^>]*\/><span[^>]*>\$𝕚<\/span>/);
+    for (const n of QUICK_ADD) expect(html.replaceAll('<!-- -->', '')).toContain(`>+${n}<`);
     expect(html.match(/>Trade</g)).toHaveLength(1);
     expect(html).toContain('Estimate the timeline');
   });
@@ -132,7 +132,7 @@ describe('the first-trade screen (#171)', () => {
     );
   });
 
-  it('F-171-AC13: offers X and LinkedIn as the standard button, in each service\'s colours', async () => {
+  it("F-171-AC13: offers X and LinkedIn as the standard button, in each service's colours", async () => {
     const { ShareButtons } = await import('@/components/ShareDialog');
     const html = renderToStaticMarkup(
       createElement(ShareButtons, { text: 'I bet', url: 'https://q.test/p', services: ['x', 'linkedin'] }),

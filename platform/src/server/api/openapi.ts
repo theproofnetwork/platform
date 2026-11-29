@@ -498,7 +498,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.TradeRequest) },
       ok: { status: 200, schema: S.Quote, description: 'The quote.' },
       errors: {
-        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `$0𝕚`.',
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 $𝕚`.',
         404: 'not_found',
         409: 'market_not_open, market_closed, market_paused (an admin paused it) or insufficient_shares.',
       },
@@ -515,7 +515,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
-        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `$0𝕚`.',
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 $𝕚`.',
         404: 'not_found',
         409: 'market_not_open, market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
@@ -995,7 +995,7 @@ export function buildRegistry(): OpenAPIRegistry {
         'Only earned money can be sent: at most your balance less the grants you were given (`sendableMicro` on `GET /me`). ' +
         'A banned account can’t send (`403 account_banned`), but can still receive. ' +
         'Send it with a new `idempotencyKey` and retry with the same one: it then goes through at most once. Only the two of you see it. ' +
-        `A transfer is at least \`${TRANSFER_MIN_MICRO}\` micro-units (\`$0.01𝕚\`).`,
+        `A transfer is at least \`${TRANSFER_MIN_MICRO}\` micro-units (\`0.01 $𝕚\`).`,
       scope: 'trade',
       request: body(S.TransferRequest),
       ok: { status: 201, schema: S.SentTransfer, description: 'Sent. A replayed idempotent retry answers 200.' },
@@ -1297,7 +1297,7 @@ export function openApiDocument() {
       version: '1.0.0',
       description:
         'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
-        'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`$1𝕚` = 1,000,000) sent as decimal strings. ' +
+        'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
         'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets.',

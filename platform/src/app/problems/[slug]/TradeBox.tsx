@@ -8,7 +8,7 @@ import { sharesForStake, useQuote } from '@/components/quote';
 import { SignInLink } from '@/components/SignInLink';
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
-import { CURRENCY_PREFIX, CURRENCY_SUFFIX, money, pct, shares as sharesText } from '@/lib/format';
+import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
 import { parseUnits } from '@/lib/money';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
@@ -172,7 +172,6 @@ export function TradeBox({
           <label className="mt-5 flex items-center justify-between gap-3">
             <span className="text-[15px]">{mode === 'buy' ? 'Amount' : 'Shares'}</span>
             <span className="flex min-w-0 items-baseline font-mono text-[34px] leading-none">
-              {mode === 'buy' && <span className={cn(value ? 'text-ink' : 'text-faint')}>{CURRENCY_PREFIX}</span>}
               <input
                 inputMode="decimal"
                 placeholder="0"
@@ -183,7 +182,7 @@ export function TradeBox({
                 style={{ width: `${Math.max(1, amount.length || 1)}ch` }}
                 className="min-w-0 bg-transparent text-right placeholder:text-faint focus:outline-none"
               />
-              {mode === 'buy' && <span className="text-[22px] text-faint">{CURRENCY_SUFFIX}</span>}
+              {mode === 'buy' && <span className="ml-2 text-[22px] text-faint">{CURRENCY}</span>}
             </span>
           </label>
 
@@ -199,8 +198,7 @@ export function TradeBox({
                     onClick={() => add(n)}
                     className="font-mono text-[13px]"
                   >
-                    +{CURRENCY_PREFIX}
-                    {n}
+                    +{n}
                   </Button>
                 ))
               : (

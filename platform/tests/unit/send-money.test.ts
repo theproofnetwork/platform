@@ -28,9 +28,9 @@ describe('the send form (issue #70)', () => {
     expect(transferAmount('12.5', SENDABLE)).toEqual({ micro: 12_500_000n, problem: null });
     expect(transferAmount('0.01', SENDABLE)).toEqual({ micro: TRANSFER_MIN_MICRO, problem: null });
     expect(transferAmount('25', SENDABLE).problem).toBeNull();
-    expect(transferAmount('0.009', SENDABLE).problem).toMatch(/^At least \$0\.01/);
-    expect(transferAmount('0', SENDABLE).problem).toMatch(/^At least \$0\.01/);
-    expect(transferAmount('25.000001', SENDABLE).problem).toMatch(/^You can send up to \$25\.00/);
+    expect(transferAmount('0.009', SENDABLE).problem).toMatch(/^At least 0\.01\s\$𝕚/);
+    expect(transferAmount('0', SENDABLE).problem).toMatch(/^At least 0\.01\s\$𝕚/);
+    expect(transferAmount('25.000001', SENDABLE).problem).toMatch(/^You can send up to 25\.00\s\$𝕚/);
     expect(transferAmount('1,5', SENDABLE).problem).toBe('Use a dot for decimals, e.g. 1.5.');
     expect(transferAmount('ten', SENDABLE).micro).toBeNull();
   });

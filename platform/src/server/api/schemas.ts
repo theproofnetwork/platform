@@ -38,7 +38,7 @@ import { API_ERROR_CODES } from './errors';
 // primitives
 // ---------------------------------------------------------------------------
 
-const MICRO_DESCRIPTION = 'Integer micro-units of `$𝕚` (`$1𝕚` = 1,000,000), as a decimal string.';
+const MICRO_DESCRIPTION = 'Integer micro-units of `$𝕚` (`1 $𝕚` = 1,000,000), as a decimal string.';
 
 /** Output: a bigint, sent as a decimal string (`http.respond` converts it). */
 export const Micro = z
@@ -1405,7 +1405,7 @@ export const TransferRequest = z
       description: 'The recipient’s handle: any trader, person or agent (`GET /accounts?q=` finds one).',
     }),
     amountMicro: MicroInput.meta({
-      description: `${MICRO_DESCRIPTION} At least 10,000 (\`$0.01𝕚\`) and at most your \`sendableMicro\` (\`GET /me\`). A JSON integer is also accepted.`,
+      description: `${MICRO_DESCRIPTION} At least 10,000 (\`0.01 $𝕚\`) and at most your \`sendableMicro\` (\`GET /me\`). A JSON integer is also accepted.`,
     }),
     note: z
       .string()

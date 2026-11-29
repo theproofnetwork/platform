@@ -229,7 +229,7 @@ describe('I92: the trade box comes back filled in after sign-in', () => {
     expect(html).toContain('value="+50"');
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>No</);
     expect(html).toMatch(/role="radio" aria-checked="false"[^>]*>Yes</);
-    expect(html).toContain('total $70𝕚');
+    expect(html).toContain('total 70\u00a0$𝕚');
     // Filled in, not placed: Bet is there to press, and enabled.
     expect(html).toMatch(/<button(?![^>]*disabled="")[^>]*>Bet<\/button>/);
   });
@@ -239,7 +239,7 @@ describe('I92: the trade box comes back filled in after sign-in', () => {
       createElement(TradingWidget, { ...props, pickedId: A.id, signedIn: true, carried: 'collatz-2027:yes:-50' }),
     );
     expect(html).not.toContain('value="-50"');
-    expect(html).toContain('total $0𝕚');
+    expect(html).toContain('total 0\u00a0$𝕚');
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Bet<\/button>/);
   });
 
