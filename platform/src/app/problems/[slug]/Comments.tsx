@@ -8,7 +8,7 @@ import { SignInLink } from '@/components/SignInLink';
 import { profilePath } from '@/lib/links';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Markdown } from '@/components/Markdown';
-import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
+import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { useDraft } from '@/components/useDraft';
 import { commentDraft, commentKey, saveDraft } from '@/lib/drafts';
 import { OUTCOME } from '@/components/outcome';
@@ -27,7 +27,6 @@ import {
   TabsList,
   TabsTrigger,
   SortSelect,
-  Tip,
 } from '@/components/ui';
 import { COMMENT_PAGE, COMMENT_SEARCH_MAX, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { byOrder } from '@/lib/comment-order';
@@ -653,31 +652,14 @@ export function CommentForm({
             value={body}
             onChange={setBody}
             preview={preview}
-            placeholder={placeholder}
+            // Says what it takes, in place of the Markdown mark beside it (#158, #171).
+            placeholder={`${placeholder} (Markdown supported)`}
             autoFocus={autoFocus}
             mentions={handles}
             you={you}
           />
         </div>
-        {/* The Markdown mark above the buttons (#158). */}
         <div className="flex shrink-0 flex-col items-end gap-1.5">
-          {/* The details behind a small Markdown mark, in place of a paragraph under every comment box. */}
-          <Tip
-            content={
-              <>
-                {MARKDOWN_HINT} @handle mentions someone and emails them. Posted as @{you}, with your positions in this
-                problem’s markets.
-              </>
-            }
-          >
-            <span
-              tabIndex={0}
-              aria-label={`Formatting: ${MARKDOWN_HINT} @handle mentions someone. Posted as @${you}.`}
-              className="w-fit cursor-help rounded border border-rule px-1 font-mono text-[11px] leading-4 text-faint"
-            >
-              M↓
-            </span>
-          </Tip>
           <span className="flex justify-end gap-1">
             {onCancel && (
               <Button variant="ghost" size="md" disabled={busy} onClick={onCancel}>
