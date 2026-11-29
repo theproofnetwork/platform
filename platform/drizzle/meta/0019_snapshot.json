@@ -1,5 +1,5 @@
 {
-  "id": "8ea69869-277e-4198-92e9-3fb18b78d96a",
+  "id": "8820a6b9-07f7-40e3-a6e4-94af30273e93",
   "prevId": "3dce6659-e77c-46a1-af9d-78f1c5455ed8",
   "version": "7",
   "dialect": "postgresql",
@@ -611,6 +611,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "blocked_reason": {
+          "name": "blocked_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "search_vector": {
           "name": "search_vector",
@@ -1558,7 +1564,7 @@
       "checkConstraints": {
         "market_admin_events_action": {
           "name": "market_admin_events_action",
-          "value": "\"market_admin_events\".\"action\" in ('paused', 'resumed', 'voided')"
+          "value": "\"market_admin_events\".\"action\" in ('paused', 'resumed', 'voided', 'void_refused')"
         }
       },
       "isRLSEnabled": false
@@ -1675,6 +1681,12 @@
         },
         "pause_reason": {
           "name": "pause_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paused_for": {
+          "name": "paused_for",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1957,6 +1969,14 @@
         "markets_pause_has_reason": {
           "name": "markets_pause_has_reason",
           "value": "(\"markets\".\"paused_at\" is null) = (\"markets\".\"pause_reason\" is null)"
+        },
+        "markets_pause_has_cause": {
+          "name": "markets_pause_has_cause",
+          "value": "(\"markets\".\"paused_at\" is null) = (\"markets\".\"paused_for\" is null)"
+        },
+        "markets_paused_for": {
+          "name": "markets_paused_for",
+          "value": "\"markets\".\"paused_for\" in ('admin', 'verifier', 'challenge')"
         },
         "markets_void_has_reason": {
           "name": "markets_void_has_reason",

@@ -22,6 +22,7 @@ export type EventKind =
   | 'market.paused'
   | 'market.resumed'
   | 'market.voided'
+  | 'market.void_refused'
   | 'order.placed'
   | 'account.created'
   | 'account.banned'
