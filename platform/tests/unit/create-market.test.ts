@@ -4,8 +4,12 @@ import {
   buildAnotherMarket,
   buildNewMarket,
   defaultDue,
+  defaultVerifierIndex,
   dueFromLocal,
+  marketSource,
   pathOf,
+  presetDue,
+  suggestedMarketTitle,
   type CreateVerifier,
 } from '@/lib/create-market';
 import { NAV_LINKS } from '@/lib/nav';
@@ -98,5 +102,36 @@ describe('the Create tab (issue #72)', () => {
     expect(d.getFullYear()).toBe(NOW.getFullYear() + 1);
     expect([d.getHours(), d.getMinutes()]).toEqual([23, 59]);
     expect(pathOf('http://test.local/problems/100?market=a')).toBe('/problems/100?market=a');
+  });
+});
+
+describe('market creation defaults (issue #155)', () => {
+  it('I155-AC1: a pinned Lean file supplies the exact repository, commit and module', () => {
+    const url = ` https://github.com/me/stmts/blob/${SHA.toUpperCase()}/Stmts/TwinPrimes.lean#L4 `;
+    const source = marketSource(url);
+    expect(source).toEqual({ repoUrl: 'https://github.com/me/stmts', commit: SHA, module: 'Stmts.TwinPrimes' });
+    const inputs = { module: source.module!, theorem: 'Stmts.TwinPrimes.infinite' };
+    expect(buildNewMarket({ ...form, repo: url, inputs }, due, '', NOW)).toMatchObject({
+      body: { newChallenge: { locator: { git: { repoUrl: source.repoUrl, commit: SHA }, params: inputs } } },
+    });
+    expect(marketSource(`https://github.com/me/stmts/blob/main/Stmts/TwinPrimes.lean`).commit).toBeNull();
+    expect(marketSource(`https://other.example/me/stmts/blob/${SHA}/Stmts/TwinPrimes.lean`).module).toBeNull();
+    expect(marketSource(`https://github.com/me/stmts/blob/${SHA}/bad-dir/Statements.lean`).module).toBeNull();
+    expect(marketSource(`https://github.com/me/stmts/commit/${SHA}`).commit).toBe(SHA);
+  });
+
+  it('I155-AC2: titles use the entered theorem name and deadlines retain the local end of day', () => {
+    expect(suggestedMarketTitle('Nat.infinitelyMany_twin_primes')).toBe('Infinitely Many twin primes');
+    expect(suggestedMarketTitle('')).toBe('');
+    expect(suggestedMarketTitle('not a theorem name')).toBe('');
+    const local = new Date(2026, 11, 1, 12);
+    expect(presetDue(30, local)).toBe('2026-12-31T23:59');
+    expect(presetDue(90, local)).toBe('2027-03-01T23:59');
+    expect(presetDue('year', local)).toBe(defaultDue(local));
+  });
+
+  it('I155-AC3: prefers the first ready verifier and handles a preparing-only list', () => {
+    expect(defaultVerifierIndex([{ state: 'preparing' }, { state: 'ready' }, { state: 'ready' }])).toBe(1);
+    expect(defaultVerifierIndex([{ state: 'preparing' }])).toBe(0);
   });
 });
