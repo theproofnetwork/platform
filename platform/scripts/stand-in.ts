@@ -1,5 +1,5 @@
 /** A verifier that nothing runs, and verdicts made up for it: for the seed and for tests. */
-import { and, eq, inArray, like } from 'drizzle-orm';
+import { and, eq, inArray, like, or } from 'drizzle-orm';
 import { jobs, outbox, runs } from '@/db/verify-schema';
 import { Manifest } from '@/lib/contract';
 import { Parameters } from '@/lib/contract/parameters';
@@ -80,7 +80,12 @@ export async function decide(db: Db, submissionId: string, { verdict, reason }: 
   const [run] = await db
     .update(runs)
     .set({ status: 'done', result: { outcome: 'ran', verdict, reason, message: '' }, endedAt: now })
-    .where(and(eq(runs.subject, subjectOf(submissionId)), eq(runs.status, 'running')))
+    .where(
+      and(
+        or(eq(runs.subject, subjectOf(submissionId)), like(runs.subject, `${subjectOf(submissionId)}:%`)),
+        eq(runs.status, 'running'),
+      ),
+    )
     .returning();
   if (!run) throw new Error('the submission has no run');
   // As if a node had done its job: none is left in the queue (the admin board shows it, issue #81).
