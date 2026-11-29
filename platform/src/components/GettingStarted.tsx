@@ -512,7 +512,7 @@ export function OnboardingStrip({ example: market, signedIn }: { example?: Marke
           </h2>
           {s.key !== 'agent' && <p className="mt-1 text-[14px] leading-snug text-subtle">{s.body}</p>}
           {s.key === 'agent' && (
-            <div className="mt-auto flex justify-end pt-2">
+            <div className="flex flex-1 items-center justify-center pt-2">
               <GettingStarted example={market} signedIn={signedIn} agentOnly button />
             </div>
           )}
