@@ -23,7 +23,6 @@ import {
   parseAmount,
   placeable,
   placementOrder,
-  positionPrice,
   stageForTarget,
   stagedPrice,
   stagedShares,
@@ -49,12 +48,11 @@ function amountText(micro: number): string {
  * The trading widget (issue #77): bet on several of a problem's markets at
  * once. The plot shows each open market's due date and YES price (the
  * dashed "market" line) and the viewer's belief (the solid line), which
- * starts at their position: at the market without one, and where buying
- * what they hold would put the price with one (#78). Dragging anywhere moves
- * the closest market's dot, which stages the trade from that position to the
- * belief, the bar showing the change (green up, red down): moving against
- * shares held sells those first, then buys the other side with the rest
- * (`lib/staging.ts`). A click picks a market, and its amount can be typed
+ * starts at the market price, whatever they hold (#78). Dragging anywhere
+ * moves the closest market's dot, which stages the trade from the market
+ * price to the belief, the bar showing it (green up, red down): moving
+ * against shares held sells those first, then buys the other side with the
+ * rest (`lib/staging.ts`). A click picks a market, and its amount can be typed
  * (+ buys, − sells) with Yes or No. "Bet" places every staged trade, the
  * sales first, each bounded by its amount staged.
  *
@@ -114,9 +112,7 @@ export function TradingWidget({
   // Shares held, in micro-shares, as numbers: for sizing and drawing only.
   const heldOf = (m: MarketJson, side: 'yes' | 'no') =>
     Number(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
-  // Where the belief starts: the viewer's position (#78).
-  const start = (m: MarketJson) => positionPrice(yesOf(m), m.b, heldOf(m, 'yes'), heldOf(m, 'no'));
-  const belief = (m: MarketJson) => beliefOf(yesOf(m), m.b, heldOf(m, 'yes'), heldOf(m, 'no'), stageOf(m.id) ?? null);
+  const belief = (m: MarketJson) => beliefOf(yesOf(m), m.b, stageOf(m.id) ?? null);
   const setStage = (marketId: string, s: Omit<Stage, 'marketId'> | null) => {
     // Locked while Bet is sending, and a "?" stage afterwards: it can only be retried (#78's review), so
     // neither an edit nor a clear can turn an order that may have filled into a second one.
@@ -141,7 +137,8 @@ export function TradingWidget({
   const carry = signedIn ? undefined : stakeParams(markets, pickedId, staged);
   const { buysMicro, salesMicro } = stageTotals(staged);
   const beliefs = open.map(belief);
-  const starts = open.map(start);
+  // Where each belief starts: the market price (#78).
+  const starts = open.map(yesOf);
   const held = (m: MarketJson, side: 'yes' | 'no') =>
     BigInt(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
 
@@ -297,7 +294,7 @@ export function TradingWidget({
                 if (m.id !== pickedId) onPick(m.id);
                 if (busy || unresolved.has(m.id)) return;
                 setDraft(null);
-                // From the viewer's position: against shares held, those are sold first (#78).
+                // From the market price; against shares held, those are sold first (#78).
                 setStage(m.id, stageForTarget(yesOf(m), m.b, heldOf(m, 'yes'), heldOf(m, 'no'), q));
               }}
             />
@@ -527,8 +524,8 @@ export function TradingWidget({
  * The widget's plot: x from today to the last due date, y the probability.
  * Each market has a dashed vertical line at its due date, labelled at the
  * top; the dashed line joins the market prices, the solid one the beliefs,
- * and a bar from where each belief starts (the viewer's position) to where it
- * is shows each staged move (green up, red down).
+ * and a bar from where each belief starts (the market price) to where it is
+ * shows each staged move (green up, red down).
  */
 function BeliefPlot({
   markets,
@@ -544,7 +541,7 @@ function BeliefPlot({
 }: {
   markets: MarketJson[];
   beliefs: number[];
-  /** Where each belief starts: the viewer's position (#78). */
+  /** Where each belief starts: the market price (#78). */
   starts: number[];
   colorOf: (id: string) => string;
   pickedId: string | null;
@@ -698,7 +695,7 @@ function BeliefPlot({
           })}
           <path d={marketLine} fill="none" strokeDasharray="5 4" strokeWidth={1.25} className="stroke-faint" />
           {markets.map((m, i) => {
-            // From where the belief starts, the viewer's position, to where it is dragged (#78).
+            // From the market price to where the belief is dragged (#78).
             const p = starts[i];
             const q = beliefs[i];
             if (Math.abs(q - p) < 0.002) return null;

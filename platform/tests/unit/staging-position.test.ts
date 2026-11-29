@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { logit, sigmoid } from '@/lib/forecast';
 import {
   afterPlacing,
   beliefOf,
@@ -8,7 +7,6 @@ import {
   legsOf,
   orderShares,
   placementOrder,
-  positionPrice,
   stageForBelief,
   stageForTarget,
   stagedPrice,
@@ -20,9 +18,9 @@ import {
 const B = 700_000_000; // b = 700 \$ in micro-units
 const SHARE = 1_000_000; // one share in micro-shares
 
-describe('#78: the trading widget starts from your position and sells the other side first', () => {
+describe('#78: the trading widget trades from the market price and sells the other side first', () => {
   it('without a position, the belief starts at the market and a drag stages what it did before', () => {
-    expect(positionPrice(0.3, B, 0, 0)).toBeCloseTo(0.3, 12);
+    expect(beliefOf(0.3, B, null)).toBe(0.3);
     fc.assert(
       fc.property(
         fc.double({ min: 0.02, max: 0.98, noNaN: true }),
@@ -34,16 +32,11 @@ describe('#78: the trading widget starts from your position and sells the other 
     );
   });
 
-  it('with a position, the belief starts where holding it would put the price, and staying there stages nothing', () => {
-    // 100 YES held at 30 %: the dot is above the market, as if those shares were bought now.
-    const start = positionPrice(0.3, B, 100 * SHARE, 0);
-    expect(start).toBeCloseTo(sigmoid(logit(0.3) + (100 * SHARE) / B), 12);
-    expect(start).toBeGreaterThan(0.3);
-    expect(positionPrice(0.3, B, 0, 100 * SHARE)).toBeLessThan(0.3);
-    // Both sides held: only the difference counts.
-    expect(positionPrice(0.3, B, 150 * SHARE, 50 * SHARE)).toBeCloseTo(start, 12);
-    expect(stageForTarget(0.3, B, 100 * SHARE, 0, start)).toBeNull();
-    expect(beliefOf(0.3, B, 100 * SHARE, 0, null)).toBeCloseTo(start, 12);
+  it('with a position, the belief still starts at the market: staying there stages nothing, and holding YES a drag up only buys', () => {
+    expect(stageForTarget(0.3, B, 100 * SHARE, 0, 0.3)).toBeNull();
+    expect(stageForTarget(0.3, B, 0, 100 * SHARE, 0.3)).toBeNull();
+    // Nothing to sell on the way up while holding YES: the same bet as without a position.
+    expect(stageForTarget(0.3, B, 100 * SHARE, 0, 0.5)).toEqual(stageForBelief(0.3, 0.5, B));
   });
 
   it('moving up while holding NO sells the NO first, then buys YES with the rest; moving down mirrors it', () => {
@@ -66,8 +59,7 @@ describe('#78: the trading widget starts from your position and sells the other 
 
   it('a move the held shares cover is a sale only', () => {
     const held = 500 * SHARE;
-    const start = positionPrice(0.5, B, 0, held);
-    const s = stageForTarget(0.5, B, 0, held, start + 0.05)!;
+    const s = stageForTarget(0.5, B, 0, held, 0.55)!;
     expect(s.before).toBeUndefined();
     expect(s.side).toBe('no');
     expect(s.amountMicro).toBeLessThan(0);
@@ -85,7 +77,7 @@ describe('#78: the trading widget starts from your position and sells the other 
           const heldNo = no * SHARE;
           const s = stageForTarget(p, B, heldYes, heldNo, q);
           if (!s) {
-            expect(Math.abs(q - positionPrice(p, B, heldYes, heldNo))).toBeLessThan(0.01);
+            expect(Math.abs(q - p)).toBeLessThan(0.01);
             return;
           }
           let price = p;
@@ -101,7 +93,7 @@ describe('#78: the trading widget starts from your position and sells the other 
           expect(stagedPrice(p, B, s)).toBeCloseTo(price, 9);
           expect(stageProblem(p, B, s)).toBeNull();
           // Cents of rounding move the dot by far less than a point.
-          expect(Math.abs(beliefOf(p, B, heldYes, heldNo, s) - q)).toBeLessThan(5e-3);
+          expect(Math.abs(beliefOf(p, B, s) - q)).toBeLessThan(5e-3);
         },
       ),
     );
