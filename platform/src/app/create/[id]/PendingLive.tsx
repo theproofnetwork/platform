@@ -102,7 +102,7 @@ export function PendingLive({ initial, mine }: { initial: PendingMarketJson; min
                   : '.'}
               </p>
               {p.message && (
-                <pre className="mt-2 overflow-x-auto border border-rule bg-white p-2 font-mono text-xs whitespace-pre-wrap">
+                <pre className="scroll-shade-x mt-2 overflow-x-auto border border-rule p-2 font-mono text-xs whitespace-pre-wrap [--shade-bg:#fff]">
                   {p.message}
                 </pre>
               )}

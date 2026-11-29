@@ -1,5 +1,5 @@
 {
-  "id": "a29ab2dc-c76b-44eb-8ecb-2b15a368ca3b",
+  "id": "671dde61-39bf-4eb9-98b0-f2e87db937b3",
   "prevId": "3dce6659-e77c-46a1-af9d-78f1c5455ed8",
   "version": "7",
   "dialect": "postgresql",
@@ -161,6 +161,13 @@
           "notNull": true,
           "default": false
         },
+        "is_platform": {
+          "name": "is_platform",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "institution": {
           "name": "institution",
           "type": "text",
@@ -180,18 +187,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "0"
-        },
-        "terms_version": {
-          "name": "terms_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "terms_accepted_at": {
-          "name": "terms_accepted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -250,6 +245,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "accounts_one_platform_key": {
+          "name": "accounts_one_platform_key",
+          "columns": [
+            {
+              "expression": "is_platform",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "is_platform",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -284,10 +295,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "accounts_terms_together": {
-          "name": "accounts_terms_together",
-          "value": "(\"accounts\".\"terms_version\" is null) = (\"accounts\".\"terms_accepted_at\" is null)"
-        },
         "accounts_ban_has_reason": {
           "name": "accounts_ban_has_reason",
           "value": "(\"accounts\".\"banned_at\" is null) = (\"accounts\".\"ban_reason\" is null)"
@@ -612,6 +619,12 @@
         "statement": {
           "name": "statement",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_lines": {
+          "name": "source_lines",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
@@ -1902,6 +1915,21 @@
           "method": "btree",
           "with": {}
         },
+        "orders_created_idx": {
+          "name": "orders_created_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "orders_account_id_idx": {
           "name": "orders_account_id_idx",
           "columns": [
@@ -2935,87 +2963,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.terms_acceptances": {
-      "name": "terms_acceptances",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "bigserial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "how": {
-          "name": "how",
-          "type": "terms_acceptance_how",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "accepted_at": {
-          "name": "accepted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "terms_acceptances_account_version_key": {
-          "name": "terms_acceptances_account_version_key",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "version",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "terms_acceptances_account_id_accounts_id_fk": {
-          "name": "terms_acceptances_account_id_accounts_id_fk",
-          "tableFrom": "terms_acceptances",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.verification_evidence": {
       "name": "verification_evidence",
       "schema": "",
@@ -3162,6 +3109,20 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "official": {
+          "name": "official",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "versions": {
+          "name": "versions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         }
       },
       "indexes": {
@@ -3230,6 +3191,10 @@
         "verifiers_manifest_object": {
           "name": "verifiers_manifest_object",
           "value": "jsonb_typeof(\"verifiers\".\"manifest\") = 'object'"
+        },
+        "verifiers_versions_object": {
+          "name": "verifiers_versions_object",
+          "value": "jsonb_typeof(\"verifiers\".\"versions\") = 'object'"
         }
       },
       "isRLSEnabled": false
@@ -5253,18 +5218,6 @@
         "couldnt_finish",
         "snapshotting",
         "stalled"
-      ]
-    },
-    "public.terms_acceptance_how": {
-      "name": "terms_acceptance_how",
-      "schema": "public",
-      "values": [
-        "confirm",
-        "signin",
-        "banner",
-        "api_key",
-        "agent_link",
-        "agent_code"
       ]
     },
     "verify.fetch_status": {

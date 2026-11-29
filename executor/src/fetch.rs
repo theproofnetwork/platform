@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 const MAX_BUNDLE_BYTES: u64 = 100_000_000;
 const MAX_KEPT_BYTES: u64 = 512 * 1024;
+/// The browsable copy (`inspect.pl`): 20 MB of files, the index and their headers; the contract's `MAX_SOURCES_BYTES`.
+pub const MAX_SOURCES_BYTES: u64 = 30_000_000;
 /// The repository while fetching: packs and temporary files.
 const DISK_MB: u64 = 400;
 const FETCH_SECONDS: u64 = 120;
@@ -66,6 +68,7 @@ impl Fetcher<'_> {
             repo_url: "https://github.com/octocat/Hello-World".into(),
             commit: "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d".into(),
             keep_file: None,
+            bundle: None,
         };
         let dir = self.work.join("fetch-check");
         if dir.exists() {
@@ -110,29 +113,20 @@ impl Fetcher<'_> {
     /// An error is the node's failure.
     fn copy(&self, lease: &FetchLease, dir: &Path, stop: &dyn Fn() -> bool) -> Result<FetchReport> {
         lease.check()?;
-        let host = lease.host()?;
-        let Some(addresses) = net::public_addresses(host) else {
-            return Ok(FetchReport::refused("repository_unreachable"));
-        };
         let rootfs = self.images.rootfs(TOOLS, None, stop)?;
-        let (end, out, log) = self.first_half(lease, dir, &rootfs, host, &addresses, stop)?;
-        match end {
-            End::Exited { code: 0 } => {}
-            End::Exited { code: 10 } => return Ok(FetchReport::refused("repository_unreachable")),
-            End::Exited { code: 11 } => return Ok(FetchReport::refused("commit_not_found")),
-            // Whose fault it is, this node can tell by fetching something that surely works.
-            End::Limit { limit: Limit::Time } | End::Exited { code: 1 } if self.check().is_ok() => {
-                return Ok(FetchReport::refused("repository_unreachable"));
-            }
-            End::Limit { limit: Limit::Time } => anyhow::bail!("fetching took too long"),
-            End::Limit { .. } => return Ok(FetchReport::refused("repository_too_large")),
-            end => anyhow::bail!("fetching ended with {end:?}: {log}"),
-        }
         let bundle = dir.join("bundle");
-        let (sha256, bytes) = match files::take(&out.path.join("bundle"), &bundle, MAX_BUNDLE_BYTES, stop)? {
-            Taken::Ok { sha256, bytes } if bytes > 0 => (sha256, bytes),
-            Taken::Refused => return Ok(FetchReport::refused("repository_too_large")),
-            other => anyhow::bail!("the bundle is {other:?}"),
+        let (sha256, bytes) = match &lease.bundle {
+            // Stored by an earlier fetch of this commit, which kept another file (#126).
+            Some(stored) => {
+                self.api.download(&stored.url, &stored.sha256, &bundle, stop)?;
+                let bytes = fs::metadata(&bundle)?.len();
+                ensure!(bytes == stored.bytes, "not the stored bundle");
+                (stored.sha256.clone(), bytes)
+            }
+            None => match self.fetch(lease, dir, &rootfs, &bundle, stop)? {
+                Ok(fetched) => fetched,
+                Err(refused) => return Ok(refused),
+            },
         };
 
         let inspect = Step {
@@ -154,22 +148,82 @@ impl Fetcher<'_> {
         ensure!(crate::contract::is_sha256(&digest), "not a digest");
         let kept = files::read_small(&out.path.join("kept"), MAX_KEPT_BYTES)
             .map(|b| String::from_utf8_lossy(&b).replace('\0', ""));
+        let line_count = files::read_small(&out.path.join("lines"), 20).and_then(|b| line_count(&b));
         ensure!(!stop(), "out of time");
-        self.api.upload_bundle(
-            lease,
-            &Digest {
-                sha256: sha256.clone(),
-                bytes,
-            },
-            &bundle,
-            stop,
-        )?;
+        if lease.bundle.is_none() {
+            self.api.upload_bundle(
+                lease,
+                &Digest {
+                    sha256: sha256.clone(),
+                    bytes,
+                },
+                &bundle,
+                stop,
+            )?;
+        }
+        let sources = self.sources(lease, dir, &out.path.join("sources"), stop);
         Ok(FetchReport::Fetched {
             sha256: digest,
             bundle_sha256: sha256,
             bytes,
             kept_file: kept,
+            line_count,
+            sources,
         })
+    }
+
+    /// Uploads the browsable copy, if the inspection made one that fits. Without it the fetch still counts: the
+    /// bundle is what runs, the copy only what pages show (#148).
+    fn sources(&self, lease: &FetchLease, dir: &Path, made: &Path, stop: &dyn Fn() -> bool) -> Option<Digest> {
+        let path = dir.join("sources");
+        let digest = match files::take(made, &path, MAX_SOURCES_BYTES, stop) {
+            Ok(Taken::Ok { sha256, bytes }) if bytes > 0 => Digest { sha256, bytes },
+            other => {
+                eprintln!("fetch {}: no browsable copy: {other:?}", lease.fetch_id);
+                return None;
+            }
+        };
+        match self.api.upload_sources(lease, &digest, &path, stop) {
+            Ok(()) => Some(digest),
+            Err(e) => {
+                eprintln!("fetch {}: the browsable copy wasn't stored: {e:#}", lease.fetch_id);
+                None
+            }
+        }
+    }
+
+    /// The repository at the commit, as a bundle: its hash and size, or why it was refused.
+    fn fetch(
+        &self,
+        lease: &FetchLease,
+        dir: &Path,
+        rootfs: &Path,
+        bundle: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<std::result::Result<(String, u64), FetchReport>> {
+        let host = lease.host()?;
+        let Some(addresses) = net::public_addresses(host) else {
+            return Ok(Err(FetchReport::refused("repository_unreachable")));
+        };
+        let (end, out, log) = self.first_half(lease, dir, rootfs, host, &addresses, stop)?;
+        let refused = |error| Ok(Err(FetchReport::refused(error)));
+        match end {
+            End::Exited { code: 0 } => {}
+            End::Exited { code: 10 } => return refused("repository_unreachable"),
+            End::Exited { code: 11 } => return refused("commit_not_found"),
+            // Whose fault it is, this node can tell by fetching something that surely works.
+            End::Limit { limit: Limit::Time } | End::Exited { code: 1 } if self.check().is_ok() => {
+                return refused("repository_unreachable");
+            }
+            End::Limit { limit: Limit::Time } => anyhow::bail!("fetching took too long"),
+            End::Limit { .. } => return refused("repository_too_large"),
+            end => anyhow::bail!("fetching ended with {end:?}: {log}"),
+        }
+        match files::take(&out.path.join("bundle"), bundle, MAX_BUNDLE_BYTES, stop)? {
+            Taken::Ok { sha256, bytes } if bytes > 0 => Ok(Ok((sha256, bytes))),
+            Taken::Refused => refused("repository_too_large"),
+            other => anyhow::bail!("the bundle is {other:?}"),
+        }
     }
 
     fn step(
@@ -235,10 +289,47 @@ impl Fetcher<'_> {
     }
 }
 
+/// The most lines the contract takes (`lineCount`): a Postgres `integer`.
+pub const MAX_LINE_COUNT: u64 = 2_147_483_647;
+
+/// `/out/lines` as `inspect.pl` writes it: digits and a newline. Anything else, or more than the contract
+/// takes, is no count: the report then has none, as from a node from before it.
+pub fn line_count(written: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(written).ok()?.strip_suffix('\n')?;
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|n| *n <= MAX_LINE_COUNT)
+}
+
 struct Step<'a> {
     name: &'a str,
     script: &'a str,
     network: bool,
     hosts: Option<PathBuf>,
     bundle: Option<PathBuf>,
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_line_count_and_nothing_else() {
+        assert_eq!(line_count(b"0\n"), Some(0));
+        assert_eq!(line_count(b"12345\n"), Some(12345));
+        assert_eq!(line_count(b"2147483647\n"), Some(MAX_LINE_COUNT));
+        for bad in [
+            &b""[..],
+            b"\n",
+            b"12",
+            b"-1\n",
+            b"+1\n",
+            b"1 2\n",
+            b"1e3\n",
+            b"2147483648\n",
+            b"\xff\n",
+        ] {
+            assert_eq!(line_count(bad), None, "{bad:?}");
+        }
+    }
 }

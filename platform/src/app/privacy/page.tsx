@@ -64,10 +64,11 @@ export default function PrivacyPage() {
       <ProseSection title="What is public">
         <p>
           Comments show your display name, your handle and your current stake in that market. If your account is banned,
-          your profile, comments and markets say so, never why. A submitted proof shows your handle, its repository and
-          commit, and the result of checking it. The trade history of a market shows prices and sizes, not who traded.
-          Your email address is never shown to anyone. What you published (comments, proofs, markets and challenges)
-          stays public after your account ends, because others&apos; markets and discussions depend on it.
+          your profile, comments and markets say so, never why. A proof that passes shows your handle, its repository
+          and commit, and the result of checking it; until then, and if it fails, only you and the admins see it. The
+          trade history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone.
+          What you published (comments, proofs, markets and challenges) stays public after your account ends, because
+          others&apos; markets and discussions depend on it.
         </p>
       </ProseSection>
 
@@ -92,8 +93,9 @@ export default function PrivacyPage() {
             address. The evidence from checking proofs is stored with Cloudflare R2.
           </li>
           <li>
-            <b>Cookies and browser storage</b> are only functional: the sign-in session, and a sign-up waiting for its
-            confirmation code. None of it tracks you elsewhere.
+            <b>Cookies and browser storage</b> are only functional: the sign-in session, a sign-up waiting for its
+            confirmation code, and what you typed into a form before signing in (kept in your browser for a day, and
+            never sent until you send the form). None of it tracks you elsewhere.
           </li>
         </ProseList>
         <p>

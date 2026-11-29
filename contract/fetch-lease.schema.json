@@ -34,6 +34,30 @@
     "keepFile": {
       "type": "string",
       "maxLength": 500
+    },
+    "bundle": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        }
+      },
+      "required": [
+        "url",
+        "sha256",
+        "bytes"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
