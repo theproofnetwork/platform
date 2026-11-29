@@ -94,7 +94,7 @@ export function isPending(status: SubmissionStatus): boolean {
 /** A status in words, for a table cell. */
 export const STATUS_LABEL: Record<SubmissionStatus, string> = {
   snapshotting: 'copying repository',
-  queued: 'verifying',
+  queued: 'queued',
   verifying: 'verifying',
   passed: 'passed',
   rejected: 'rejected',
@@ -112,7 +112,8 @@ export function statusClass(status: SubmissionStatus): string {
 /** What a status means, in a sentence, for a submission's page. */
 export const STATUS_TEXT: Record<SubmissionStatus, string> = {
   snapshotting: 'Its repository is being copied. It already counts as submitted at the time below.',
-  queued: 'Waiting to be verified, or being verified.',
+  queued:
+    'Its run waits for a machine, or is being verified. One run of the verifier decides it; this page reloads until it has.',
   verifying: 'Being verified.',
   passed: 'The verifier accepted the proof. Every open market it counts for resolves YES.',
   rejected: 'The verifier rejected the proof.',
