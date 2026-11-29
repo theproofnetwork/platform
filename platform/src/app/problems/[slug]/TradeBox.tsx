@@ -135,7 +135,7 @@ function Verdict({ market }: { market: MarketJson }) {
     return (
       <div className="text-muted">
         <b className="text-ink">Voided by an admin</b>
-        {market.voided && ` on ${day(market.voided.at)}`}: it ended without an outcome, and its traders were refunded.
+        {market.voided && ` on ${day(market.voided.at)}`}: it ended without an outcome, and every order was reversed.
         {market.voided && ` Why: ${market.voided.reason}`}
       </div>
     );
