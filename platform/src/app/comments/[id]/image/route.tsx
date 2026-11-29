@@ -16,6 +16,7 @@ const C = {
   muted: '#777',
   faint: '#aaa',
   rule: '#ddd',
+  accent: '#1f4e8c',
   yes: '#1a7f37',
   no: '#b31b1b',
 };
@@ -65,6 +66,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           </span>
         )}
         <span style={{ fontWeight: 700, marginRight: 14 }}>{entry.author.displayName}</span>
+        {/* The platform account's official tick (#78). */}
+        {entry.author.official && (
+          <svg width="26" height="26" viewBox="0 0 24 24" style={{ marginRight: 14, alignSelf: 'center' }}>
+            <circle cx="12" cy="12" r="10" fill="none" stroke={C.accent} strokeWidth="2" />
+            <path d="m8 12 3 3 5-6" fill="none" stroke={C.accent} strokeWidth="2" />
+          </svg>
+        )}
         <span style={{ color: C.muted, marginRight: 22 }}>@{entry.author.handle}</span>
         {stake.length === 0 ? (
           <span style={{ color: C.muted }}>no position</span>

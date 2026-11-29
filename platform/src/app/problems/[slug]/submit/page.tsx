@@ -6,6 +6,7 @@ import { queryString, submitPath } from '@/lib/paths';
 import { SUBMISSIONS_PAGE, type SubmissionJson } from '@/lib/submissions';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
+import { highlightedStatements } from '@/server/statements';
 import {
   accountPositions,
   findProblem,
@@ -13,6 +14,7 @@ import {
   listSubmissions,
   presentProblem,
   presentVerifierDetail,
+  readerOf,
 } from '@/server/views';
 import { SubmitLive, type SubmitInitial } from './SubmitLive';
 
@@ -66,17 +68,20 @@ export default async function SubmitPage({ params, searchParams }: Props) {
   const account = viewer?.account ?? null;
   const ids = new Set(problem.markets.map((m) => m.id));
   const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
-  const submissions = await listSubmissions({ problemId: problem.id, limit: SUBMISSIONS_PAGE });
+  // The passed ones, and the viewer's own (all of them for an admin): issue #144.
+  const submissions = await listSubmissions({ problemId: problem.id, limit: SUBMISSIONS_PAGE }, readerOf(viewer));
+  const statements = await highlightedStatements(problem.markets.map((m) => m.challenge.id));
 
   const initial: SubmitInitial = {
     problem: {
       id: problem.id,
       number: problem.number,
-      question: problem.question,
+      title: found.title,
       url: problem.url,
       markets: toWire(problem.markets) as MarketJson[],
     },
     fields,
+    statements,
     verifiers,
     submissions: toWire(submissions) as { items: SubmissionJson[]; nextCursor: string | null },
     viewer: { signedIn: account !== null, positions: toWire(positions) as PositionJson[] },

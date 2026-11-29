@@ -6,8 +6,12 @@ import { createDb, createPool } from '@/db';
 import { isolated } from '@/server/compute/isolated';
 import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
+import { sendMarketMails } from '@/server/market-mails';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
+import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
+import { alarmLongPauses } from '@/server/market-admin';
+import { setSourcesReader } from '@/server/sources';
 import { finishSnapshots } from '@/server/submissions';
 import { OperatorAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
@@ -23,8 +27,15 @@ function connectDatabase(): void {
   setSearchAI(search.SEARCH_EMBEDDINGS_ENABLED === 'true' ? (search.AI ?? null) : null);
   const { DB } = env as { DB?: { connectionString: string } };
   if (DB) process.env.DATABASE_URL = DB.connectionString;
-  const { VERIFY } = env as { VERIFY?: { wake(): Promise<void> } };
+  const { VERIFY } = env as {
+    VERIFY?: {
+      wake(): Promise<void>;
+      readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null>;
+    };
+  };
   setWaker(VERIFY ? () => VERIFY.wake() : null);
+  // Only the verification Worker may read the bucket: the browsable copies come through it (#148).
+  setSourcesReader(VERIFY ? (sha256, start, end) => VERIFY.readSources(sha256, start, end) : null);
 }
 
 async function startWhatWasCopied(db: ReturnType<typeof createDb>): Promise<void> {
@@ -72,9 +83,14 @@ const worker = {
       await isolated('outbox', () => processOutbox(db, operators()));
       await startWhatWasCopied(db);
       await isolated('due markets', () => settleDue(null, db, new Date(), operators()));
+      await isolated('long pauses', () => alarmLongPauses(db, operators(), new Date()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
+      await isolated('held markets', () => warnOfHeld(db, operators()));
       await isolated('search documents', () => indexSearchDocuments(db));
       await isolated('search embeddings', () => indexEmbeddings(db));
+      // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
+      // together go in one mail.
+      await isolated('market mail', () => sendMarketMails(db));
     } finally {
       await pool.end();
     }
@@ -94,6 +110,8 @@ export class Verdicts extends WorkerEntrypoint {
       await isolated('outbox', () => processOutbox(db, operators()));
       // A copy may have arrived, too.
       await startWhatWasCopied(db);
+      // What the verdicts resolved, to who held or follows it (issue #94).
+      await isolated('market mail', () => sendMarketMails(db));
     } finally {
       await pool.end();
     }

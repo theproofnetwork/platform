@@ -12,7 +12,8 @@ Mathlib and any dependency that works with its Lean version.
 |---|---|---|
 | `ask` | check | Reads the package without running anything: rules, dependencies, what to export |
 | (fetch `src`) | – | The platform copies the dependencies and locks them by their digests |
-| `plan` | build | Asks Lake which modules of which packages are needed. Untrusted |
+| `plan` | build | Asks Lake which modules of which packages are needed. Untrusted. A repository required under several names is one package, compiled once |
+| `toolchain` | check | Before anything compiles: a package the module imports whose manifest sets `fixedToolchain` and whose `lean-toolchain` names another Lean stops the run as `toolchain_mismatch`; other differences are hints in the log |
 | `deps` | build | Once per package, lowest first: compiles what its archive lacks, with only its own dependencies in reach |
 | `compile` | build | Compiles the module. Its directory is an archive, so a run that ran out of quota goes on later |
 | `build` | build | Exports the theorem with everything it depends on |
@@ -33,8 +34,26 @@ findings, or a rejection by the Lean kernel or eink0rn. nanoda can't reject: it 
     docker build -f Dockerfile --target build -t lean-build ..   # and check; then unpack both
     BUILD_ROOTFS=… CHECK_ROOTFS=… python3 test/test_verifier.py
 
-## Not yet
+## Lean versions
 
-- Axioms are `propext`, `Quot.sound`, `Classical.choice`, for every challenge.
-- `fixedToolchain` isn't enforced; another toolchain is only a hint in the log.
-- A package that comes twice, under two names, from one repository is compiled twice.
+A package is made for the Lean its `lean-toolchain` names; versions compare exactly, only `leanprover/lean4:` and a
+missing `v` are evened out. When an imported package fixes its toolchain (`fixedToolchain` in its manifest, as Mathlib
+does) and names another version, nothing is compiled: a challenge is refused (`challenge_invalid`) with the version it needs, a submission
+ends as `couldnt_finish` / `toolchain_mismatch`, never as a rejection. A submission made for another Lean that doesn't
+compile ends as `couldnt_finish` too, as a dependency that doesn't build does. Neither is a security check.
+
+## Allowed axioms
+
+Proofs may use `propext`, `Quot.sound` and `Classical.choice`. A challenge can be **constructive** (its parameter
+`constructive`): then `Classical.choice` is refused, in the proof and in everything the statement stands on, so a
+statement about real numbers or using Mathlib's classical instances can't be constructive. `propext` and `Quot.sound`
+are always allowed, since Lean's own library rests on them. Nothing beyond these can be allowed (no `sorryAx`, no
+`Lean.ofReduceBool`).
+
+comparator holds a submission's axioms to the challenge's, so the challenge's must be Lean's own: a challenge written
+with `prelude` could declare `axiom propext : False`, and a "proof" from it would pass (#111). The check image has an
+export of Lean's own axioms and of the kernel's built-in constants (`Nat.add`, `eagerReduce`, ...), made from `Init`
+by the toolchain's lean4export when the image is built. The `challenge` check compares the challenge's allowed axioms
+with it, by comparator: name, universe parameters and type, and everything they and the built-in constants stand on
+(`Eq`, `Iff`, `Nat`, ...). Any difference makes the challenge `challenge_invalid`. `Quot.lift` and `Quot.ind` are
+checked by the Lean kernel, which replaces the export's `Quot` constants with its own and compares them.

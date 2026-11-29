@@ -1,5 +1,34 @@
 @import 'tailwindcss';
 
+/*
+ * The gap between an amount and 𝕚 is a narrow no-break space (U+202F, `CURRENCY_GAP`). Fonts draw it
+ * anywhere from under 2px (serif, sans) to a whole digit (monospace), and differently on every system.
+ * This face draws that one character, and nothing else (`unicode-range`), as an empty glyph of no
+ * width, in every font stack (#77; 3px, then none on #78: 𝕚 brings its own side bearing). It still keeps
+ * the amount and the symbol on one line. Embedded, so it is the same everywhere, made with fontTools
+ * (FontBuilder: one glyph, advance 0).
+ */
+@font-face {
+  font-family: 'Currency gap';
+  src: url('data:font/ttf;base64,AAEAAAAKAIAAAwAgT1MvMmUO4qEAAAEoAAAAYGNtYXAADCCCAAABkAAAADRnbHlmAAAAAAAAAcwAAAABaGVhZC144d4AAACsAAAANmhoZWEDIgAQAAAA5AAAACRobXR4AAAAAAAAAYgAAAAGbG9jYQAAAAAAAAHEAAAABm1heHAAAwACAAABCAAAACBuYW1l8V0lZwAAAdAAAABvcG9zdG9oeN4AAAJAAAAALAABAAAAAQAAuJuWTV8PPPUAAwPoAAAAAOcwy1gAAAAA5zHVpgAAAAAAAAAAAAAAAwACAAAAAAAAAAEAAAMg/zgAAADWAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAEAAAACAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwDWAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAPz8/PwAAIC8gLwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAgL///AAAgL///39IAAQAAAAAAAAAAAAAAAAAAAAAAAAAEADYAAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAwABBAkAAQAYABMAAwABBAkAAgAOACtDdXJyZW5jeSBnYXBSZWd1bGFyAEMAdQByAHIAZQBuAGMAeQAgAGcAYQBwAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIFbm5ic3A=')
+    format('truetype');
+  unicode-range: U+202F;
+}
+
+/*
+ * The currency, 𝕚 (U+1D55A, `CURRENCY`), from a proportional face, in every stack: none of the site's fonts has
+ * it, and a monospace fallback gives it a whole character's cell, which reads as a wide gap before it (#78).
+ * The first face the system has: Cambria Math (Windows), STIX Two Math (macOS), Noto Sans Math or DejaVu
+ * Serif (Linux); with none of them the stack's own fallback draws it, as before.
+ */
+@font-face {
+  font-family: 'Currency gap';
+  src:
+    local('Cambria Math'), local('STIX Two Math'), local('STIXTwoMath-Regular'), local('Noto Sans Math'),
+    local('NotoSansMath-Regular'), local('DejaVu Serif'), local('DejaVuSerif');
+  unicode-range: U+1D55A;
+}
+
 @theme {
   --color-bg: #fefefd;
   --color-ink: #1d1d1d;
@@ -16,9 +45,10 @@
   --color-up: #1a7f37;
   --color-down: #b31b1b;
 
-  --font-serif: Georgia, 'Times New Roman', serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-sans: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  /* `Currency gap` first: it only draws the gap between an amount and 𝕚, see the top of this file. */
+  --font-serif: 'Currency gap', Georgia, 'Times New Roman', serif;
+  --font-mono: 'Currency gap', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: 'Currency gap', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
 
   /* The caret in a `CodeInput` box. */
   --animate-caret-blink: caret-blink 1.2s ease-out infinite;
@@ -91,4 +121,57 @@ body *::-webkit-scrollbar-track {
 }
 body *::-webkit-scrollbar-corner {
   background: var(--scrollbar-track);
+}
+
+/*
+ * Shading at the edges of a box that scrolls sideways, where more content lies (issue #77), for boxes
+ * whose markup we don't write: code and display maths in rendered Markdown, code blocks. CSS only:
+ * covers that move with the content (`local`) hide shadows fixed to the box (`scroll`) at the ends.
+ * `--shade-bg` is the box's own background (the page's when unset). Boxes we write use `ui/ScrollArea` instead.
+ */
+@utility scroll-shade-x {
+  background:
+    linear-gradient(to right, var(--shade-bg, var(--color-bg)) 40%, transparent) left center / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--shade-bg, var(--color-bg)) 40%, transparent) right center / 28px 100% no-repeat local,
+    linear-gradient(to right, rgb(0 0 0 / 0.14), transparent) left center / 14px 100% no-repeat scroll,
+    linear-gradient(to left, rgb(0 0 0 / 0.14), transparent) right center / 14px 100% no-repeat scroll;
+  background-color: var(--shade-bg, var(--color-bg));
+}
+
+/* The same, for a box that scrolls up and down (a long dialog). */
+@utility scroll-shade-y {
+  background:
+    linear-gradient(to bottom, var(--shade-bg, var(--color-bg)) 40%, transparent) center top / 100% 28px no-repeat local,
+    linear-gradient(to top, var(--shade-bg, var(--color-bg)) 40%, transparent) center bottom / 100% 28px no-repeat local,
+    linear-gradient(to bottom, rgb(0 0 0 / 0.14), transparent) center top / 100% 14px no-repeat scroll,
+    linear-gradient(to top, rgb(0 0 0 / 0.14), transparent) center bottom / 100% 14px no-repeat scroll;
+  background-color: var(--shade-bg, var(--color-bg));
+}
+
+/*
+ * A card's title, when cut off, shown in full while the card is hovered: in a dark box above the
+ * card (issue #77). The title (`Cards.tsx` `Title`) marks itself `data-overflow` when it is cut off.
+ */
+[data-card-title] [data-title-full] {
+  display: none;
+}
+article:hover [data-card-title][data-overflow] > [data-title-full] {
+  display: block;
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  /* Positioned against the card: in line with its padding. */
+  left: 1rem;
+  z-index: 30;
+  max-width: 28rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 3px;
+  white-space: normal;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--color-card);
+  background: var(--color-ink);
+  pointer-events: none;
+  & > span {
+    color: var(--color-rule);
+  }
 }

@@ -1,0 +1,86 @@
+import Link from 'next/link';
+import { ExactTime } from '@/components/ExactTime';
+import { ScrollArea, Table, TableBody, Td, Th, Tip } from '@/components/ui';
+import { day } from '@/lib/format';
+import { problemPath } from '@/lib/links';
+import { submissionPath } from '@/lib/paths';
+import { shortId } from '@/lib/problem-numbers';
+import { isPending, repoName, shortCommit, STATUS_LABEL, statusClass, type SubmissionJson } from '@/lib/submissions';
+
+/** A submission with the problem it is for, where a list spans problems (the portfolio). */
+export type MySubmission = SubmissionJson & { problem?: { number: number; slug: string; title: string } };
+
+/**
+ * The viewer's own submissions (#78), newest first: when (to its page), the problem with `showProblem`, the commit
+ * and the status, a pending one first in ink. On the portfolio and on a problem's page, so a person can follow
+ * their proofs while they wait for a verdict.
+ */
+export function MySubmissions({ items, showProblem = false }: { items: MySubmission[]; showProblem?: boolean }) {
+  return (
+    <ScrollArea>
+      <Table>
+        <thead>
+          <tr>
+            <Th>Submitted</Th>
+            {showProblem && <Th className="pl-4">Problem</Th>}
+            <Th className="pl-4">Commit</Th>
+            <Th className="pl-4">Status</Th>
+          </tr>
+        </thead>
+        <TableBody>
+          {items.map((s) => {
+            const git = s.locator.git;
+            const status = (
+              <span className={statusClass(s.status)}>
+                {STATUS_LABEL[s.status]}
+                {s.reason && !isPending(s.status) && <span className="text-faint"> ({s.reason})</span>}
+              </span>
+            );
+            return (
+              <tr key={s.id}>
+                <Td className="whitespace-nowrap">
+                  <Link href={submissionPath(s.id)} className="underline">
+                    <ExactTime at={s.createdAt} focusable={false}>
+                      {day(s.createdAt)}
+                    </ExactTime>
+                  </Link>
+                </Td>
+                {showProblem && (
+                  <Td className="max-w-80 truncate pl-4 font-serif">
+                    {s.problem ? (
+                      <Link href={problemPath(s.problem)} className="hover:underline">
+                        <span className="mr-1.5 font-mono text-xs text-muted">{shortId(s.problem.number)}</span>
+                        {s.problem.title}
+                      </Link>
+                    ) : (
+                      '—'
+                    )}
+                  </Td>
+                )}
+                <Td className="pl-4 font-mono text-[13px]">
+                  <a
+                    href={`${git.repoUrl}/commit/${git.commit}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:underline"
+                  >
+                    {repoName(git.repoUrl)}@{shortCommit(git.commit)}
+                  </a>
+                </Td>
+                <Td className="pl-4">
+                  {s.message && !isPending(s.status) ? (
+                    <Tip content={s.message}>
+                      <span tabIndex={0}>{status}</span>
+                    </Tip>
+                  ) : (
+                    status
+                  )}
+                </Td>
+              </tr>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </ScrollArea>
+  );
+}
