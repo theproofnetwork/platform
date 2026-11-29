@@ -14,7 +14,7 @@ import { balanceOf, closePool, db, makeChallenge, makeVerifier, resetDatabase } 
  */
 
 // The portfolio page reads its viewer from the request; here it is whoever `viewer` names.
-let viewer: { account: typeof accounts.$inferSelect } | null = null;
+let viewer: { account: typeof accounts.$inferSelect; isAdmin: boolean } | null = null;
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('@/server/auth', async (actual) => ({
   ...(await actual<typeof import('@/server/auth')>()),
@@ -185,7 +185,7 @@ describe('settlements (issue #121)', () => {
     const { money } = await import('@/lib/format');
     const render = async (accountId: string) => {
       const [account] = await db.select().from(accounts).where(eq(accounts.id, accountId));
-      viewer = { account };
+      viewer = { account, isAdmin: false };
       return renderToStaticMarkup(await PortfolioPage({ searchParams: Promise.resolve({}) }));
     };
     const rowsOf = (html: string, kind: string) =>

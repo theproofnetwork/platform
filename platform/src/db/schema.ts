@@ -592,8 +592,8 @@ export const submissionStatus = pgEnum('submission_status', [
  * A submission: a repository at a commit, with the values of the verifier's
  * fields, claimed to solve a challenge. It belongs to the challenge (and its
  * verifier), not to one market: a pass resolves YES every market on it whose
- * due date it was made by. Public from the start; the locator points at a
- * public repository anyway.
+ * due date it was made by. Public once it has passed; until then, and after
+ * any other end, only its submitter and admins see it (issue #144).
  *
  * `passed` and `rejected` are final and reused for the same locators; after
  * `couldnt_finish` or `stalled` the same locator may be submitted again.

@@ -20,6 +20,7 @@ import {
   listSubmissions,
   marketOrders,
   presentProblem,
+  readerOf,
 } from '@/server/views';
 import type { CommentListJson, CommentThreadJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
@@ -129,10 +130,12 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const related = await cardsFor(relatedRows);
 
   // Solved (#78): the first proof that passed on one of its markets' challenge and verifier. Newest first, so the last.
-  const passed = await listSubmissions({ problemId: problem.id, status: 'passed', limit: 100 });
+  const passed = await listSubmissions({ problemId: problem.id, status: 'passed', limit: 100 }, readerOf(viewer));
   const proof = passed.items.at(-1) ?? null;
   // The viewer's own submissions on it (#78), for the list under their positions.
-  const mine = account ? await listSubmissions({ problemId: problem.id, accountId: account.id, limit: 50 }) : null;
+  const mine = account
+    ? await listSubmissions({ problemId: problem.id, accountId: account.id, limit: 50 }, readerOf(viewer))
+    : null;
 
   const initial: Initial = {
     problem: toWire(problem) as ProblemJson,

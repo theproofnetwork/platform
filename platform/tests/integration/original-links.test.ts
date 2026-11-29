@@ -12,6 +12,13 @@ vi.mock('next/navigation', () => ({
     throw new Error('not found');
   },
 }));
+// Only passed submissions are public (#144): the page is read as the submitter.
+const as = vi.hoisted(() => ({ viewer: null as { account: { id: string }; isAdmin: boolean } | null }));
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+vi.mock('@/server/auth', async (actual) => ({
+  ...(await actual<typeof import('@/server/auth')>()),
+  viewerFromHeaders: async () => as.viewer,
+}));
 import SubmissionPage from '@/app/submissions/[id]/page';
 import VerifierPage from '@/app/verifiers/[slug]/page';
 import { submissions, type Submission } from '@/db/schema';
@@ -28,6 +35,7 @@ afterAll(closePool);
 async function submission(over: Partial<Submission> = {}) {
   const challenge = await makeChallenge('collatz');
   const alice = await makeTrader('alice');
+  as.viewer = { account: alice, isAdmin: false };
   const [row] = await db
     .insert(submissions)
     .values({
