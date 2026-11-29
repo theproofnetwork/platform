@@ -64,10 +64,17 @@ const CONFUSABLES: Record<string, string> = Object.fromEntries(
 const DIGIT_LETTERS: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '8': 'b' };
 
 /**
+ * One upright stroke: i, l, 1, |, Cyrillic ӏ and ǀ (and I, ʟ, ɪ, ι, … once read as Latin) look alike in many fonts, so
+ * they all read as one letter, `i` (#78's review: "officiaI", "officia1", "officia|" passed).
+ */
+const ONE_STROKE = /[il1|ǀӏ]/gu;
+
+/**
  * A name as it reads, as words, for matching look-alikes (#78's review): compatibility forms folded
  * (fullwidth letters, ligatures), invisible and combining characters dropped, in lower case, letters
- * from other scripts and digits that pass for Latin letters read as them, split into words at
- * everything else. Never stored or shown.
+ * from other scripts and digits that pass for Latin letters read as them, every one-stroke sign as
+ * `i` (`ONE_STROKE`, so `l` reads as `i` too), split into words at everything else. Never stored or
+ * shown; compare it only with words read the same way.
  */
 export function readAs(name: string): string[] {
   return name
@@ -75,6 +82,7 @@ export function readAs(name: string): string[] {
     .replace(/[\p{M}\p{Cf}]/gu, '')
     .toLowerCase()
     .replace(/./gu, (c) => CONFUSABLES[c] ?? DIGIT_LETTERS[c] ?? c)
+    .replace(ONE_STROKE, 'i')
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 }
@@ -83,7 +91,9 @@ export function readAs(name: string): string[] {
  * Words a verifier's name may not hold, after `readAs`. Whole words only, so "Badminton" or
  * "Unverified" pass, but a word split by separators ("qed-market", "off.icial") counts as one.
  */
-const VERIFIER_WORDS = new Set(['official', 'qedmarket', 'proofexchange', 'proofxchange']);
+const VERIFIER_WORDS = new Set(
+  ['official', 'qedmarket', 'proofexchange', 'proofxchange'].map((w) => readAs(w).join('')),
+);
 const LONGEST_WORD = Math.max(...[...VERIFIER_WORDS].map((w) => w.length));
 
 /** Whether some run of consecutive words in `words` spells one of `VERIFIER_WORDS`. */

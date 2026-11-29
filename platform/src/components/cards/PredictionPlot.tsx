@@ -59,7 +59,7 @@ export function PredictionPlot({
   const y = (p: number) => pad.t + (1 - p) * (height - pad.t - pad.b);
   const path = (points: { at: number; price: number }[]) =>
     points.map((p, i) => `${i ? 'L' : 'M'}${x(p.at)},${y(p.price)}`).join('');
-  const sorted = markets.toSorted((a, b) => a.at - b.at);
+  const sorted = [...markets].sort((a, b) => a.at - b.at);
   // The line goes through the markets' own prices, so every dot sits on it. Where a later due date is priced
   // lower, the fit the forecast (and 𝔼) uses pools them; it is drawn faintly behind, dashed (#77).
   const line = path([{ at: f.from, price: 0 }, ...sorted.map((m) => ({ at: m.at, price: m.yes }))]);

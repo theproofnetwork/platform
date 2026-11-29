@@ -237,7 +237,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const order = new Map(markets.map((m, i) => [m.id, i]));
   const held = viewer.positions
     .filter((p) => BigInt(p.sharesMicro) > 0n)
-    .toSorted((a, b) => (order.get(a.marketId) ?? 0) - (order.get(b.marketId) ?? 0));
+    .sort((a, b) => (order.get(a.marketId) ?? 0) - (order.get(b.marketId) ?? 0));
   const anyOpen = markets.some((m) => m.status === 'open');
 
   return (
@@ -489,7 +489,7 @@ function DataSection({
   const picked = markets.find((m) => m.id === pickedId) ?? null;
   const tape: TapeFill[] = (picked ? [picked] : markets)
     .flatMap((m) => (fills[m.id] ?? []).map((x) => ({ ...x, market: m.label })))
-    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
   const byLabel = new Map(markets.map((m) => [m.label, m.id]));
 
   return (
