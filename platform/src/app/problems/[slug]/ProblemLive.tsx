@@ -415,15 +415,16 @@ function AdminNotice({ market, several }: { market: MarketJson; several: boolean
           <b>{which} is paused by an admin</b> since {day(market.pause.since)}: {market.pause.reason}
           <div className="mt-1 text-muted">
             No trading until it is resumed. Proofs can still be submitted: they are kept and verified once it is
-            resumed, and it is not decided until then. Its due date stays.
+            resumed, and it is not decided until then. When it is resumed, its due date moves out by the time it was
+            paused.
           </div>
         </>
       ) : (
         <>
           <b>{which} was voided by an admin</b> on {day(market.voided!.at)}: {market.voided!.reason}
           <div className="mt-1 text-muted">
-            It ended without an outcome. Each trader got back what they paid in net, and its creator the rest of the
-            collateral.
+            It ended without an outcome, and every order was reversed: each trader got back what they paid in net, and
+            gave back what they took out above that.
           </div>
         </>
       )}

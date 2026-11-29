@@ -57,9 +57,9 @@ export interface MarketJson {
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
   /** Paused by an admin, and why (issue #16): no trading, submissions held, no verdict until resumed. */
-  pause: { since: string; reason: string } | null;
+  pause?: { since: string; reason: string } | null;
   /** Voided by an admin, and why: ended without an outcome, traders refunded. */
-  voided: { at: string; reason: string } | null;
+  voided?: { at: string; reason: string } | null;
   createdAt: string;
 }
 

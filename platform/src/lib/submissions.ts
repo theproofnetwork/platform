@@ -29,7 +29,7 @@ export interface SubmissionJson {
   createdAt: string;
   decidedAt: string | null;
   /** Not run yet: every open market it counts for is paused by an admin (issue #16). */
-  held: boolean;
+  held?: boolean;
 }
 
 /** What a held submission waits for, to a person. */
