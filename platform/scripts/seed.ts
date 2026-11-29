@@ -471,10 +471,9 @@ async function seedMarkets(
     ['flt-three-counterexample', -3],
     // Past its due date, its proof stalled: it holds the market until an admin retries it or gives up (issue #109).
     ['twin-primes', 30, 4, 'stalled'],
-    ['erdos-straus', 30, 12],
     // Past its due date, its proof couldn't finish a day ago: it may be submitted again for 2 days from then, and the
     // market waits (admins are told, and the admin board lists it; issue #85).
-    ['lonely-runner-8', 30, 3, 'held'],
+    ['erdos-straus', 30, 12, 'held'],
     // Ran out of time: traded, a proof rejected, nobody proved it by the due date.
     ['twin-primes', 31, 20, 'no'],
     // Due soon, so the countdown shows: a clock ticking down, and a market in its last day.
