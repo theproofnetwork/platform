@@ -1,5 +1,5 @@
-import type { Fields, Values } from './contract/parameters';
-import { buildLocator, paramsFromInputs, type FieldInput } from './submissions';
+import { FORMATS, type Fields, type Values } from './contract/parameters';
+import { buildLocator, paramsFromInputs, splitRepoLink, type FieldInput } from './submissions';
 import type { CardVerifier } from './cards';
 
 /**
@@ -59,6 +59,56 @@ export interface CreateRequest {
 
 export type Built = { body: CreateRequest } | { problem: string };
 
+/** Pick a ready verifier when possible. */
+export function defaultVerifierIndex(verifiers: Pick<CreateVerifier, 'state'>[]): number {
+  return Math.max(
+    0,
+    verifiers.findIndex((verifier) => verifier.state === 'ready'),
+  );
+}
+
+/** A pinned GitHub file URL contains enough information to suggest a Lean module. */
+export function marketSource(text: string): { repoUrl: string; commit: string | null; module: string | null } {
+  const file = /^(https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+)\/blob\/([a-f0-9]{40})\/([^?#]+)(?:[?#].*)?$/i.exec(
+    text.trim(),
+  );
+  if (!file) return { ...splitRepoLink(text), module: null };
+  const filePath = file[3];
+  const moduleName = filePath.endsWith('.lean') ? filePath.slice(0, -5).replaceAll('/', '.') : '';
+  return {
+    repoUrl: file[1],
+    commit: file[2].toLowerCase(),
+    module: FORMATS.lean_module.test(moduleName) ? moduleName : null,
+  };
+}
+
+/** An editable title suggestion from the declaration name the user supplied. */
+export function suggestedMarketTitle(theorem: FieldInput | undefined): string {
+  if (typeof theorem !== 'string' || !FORMATS.lean_name.test(theorem.trim())) return '';
+  const name = theorem.trim().split('.').at(-1)!;
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/_+/g, ' ')
+    .trim();
+  if (!words || words.length > 300) return '';
+  return words[0].toUpperCase() + words.slice(1);
+}
+
+export const DUE_PRESETS = [
+  { value: 30, label: '30 days' },
+  { value: 90, label: '90 days' },
+  { value: 'year', label: '1 year' },
+] as const;
+
+/** Calendar days in the viewer's time zone, ending at 23:59 like the existing default. */
+export function presetDue(preset: (typeof DUE_PRESETS)[number]['value'], now: Date = new Date()): string {
+  if (preset === 'year') return defaultDue(now);
+  const date = new Date(now);
+  date.setDate(date.getDate() + preset);
+  date.setHours(23, 59, 0, 0);
+  return localInputValue(date);
+}
+
 /**
  * The due date from a `datetime-local` value, read in the viewer's time zone,
  * as the browser does. It must be in the future.
@@ -103,7 +153,13 @@ export function buildNewMarket(form: NewStatementForm, dueLocal: string, slug: s
   if (form.description.length > 20_000) return { problem: 'The description is at most 20,000 characters.' };
   let locator: NonNullable<CreateRequest['newChallenge']>['locator'];
   if (form.verifier.source === 'required') {
-    const built = buildLocator(form.repo, form.commit, form.verifier.fields, form.inputs);
+    const source = marketSource(form.repo);
+    const built = buildLocator(
+      source.repoUrl,
+      form.commit.trim() || source.commit || '',
+      form.verifier.fields,
+      form.inputs,
+    );
     if ('problem' in built) return built;
     locator = built.locator;
   } else {
