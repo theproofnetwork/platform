@@ -273,7 +273,7 @@ export async function MarketsView({
                 Bet on what gets proved.
               </h1>
               <p className="mt-1.5 text-[16px] text-subtle">
-                Prediction markets on math, settled by the Lean proof checker — no judges, no oracles.
+                Prediction markets on math, settled by the Lean proof checker.
               </p>
               <p className="mt-1 font-sans text-[13px] text-muted">
                 <a href={REPOSITORY_URL} className="hover:underline">
