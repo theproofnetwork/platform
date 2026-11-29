@@ -1,5 +1,6 @@
 'use client';
 
+import { Check } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { track } from '@/lib/track';
 import { Button, cn } from './ui';
@@ -135,8 +136,22 @@ export function AgentPromptField({
       </div>
       {big && (
         // Enabled while the prompt is made (a click copies nothing yet), so a dialog can focus it on open.
-        <Button type="button" className="mt-3" data-autofocus onClick={() => void copy()}>
-          {copied ? 'Prompt copied' : 'Copy the prompt'}
+        // Copied: white, framed, with a tick, so it reads as done rather than as the next thing to press.
+        <Button
+          type="button"
+          variant={copied ? 'subtle' : 'primary'}
+          className={cn('mt-3', copied && 'inline-flex items-center justify-center gap-1.5 bg-card font-semibold')}
+          data-autofocus
+          onClick={() => void copy()}
+        >
+          {copied ? (
+            <>
+              <Check aria-hidden="true" strokeWidth={2.25} className="size-4 text-up" />
+              Prompt copied
+            </>
+          ) : (
+            'Copy the prompt'
+          )}
         </Button>
       )}
       {/* The live region: always mounted, so a screen reader announces what the copy did. */}
