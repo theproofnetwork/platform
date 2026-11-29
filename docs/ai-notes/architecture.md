@@ -512,3 +512,18 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
   `/create/<id>` polls `GET /pending-markets/{id}` every 5 s. The creator can cancel while it checks
   (`DELETE /pending-markets/{id}`); `GET /me/pending-markets` lists theirs.
 
+
+## The admin board reads `verify` as `app` (issue #81, 2026-11-29)
+
+`/admin` and `GET /api/v1/admin/backend…` read the verification schema directly, as the web app's role `app`, with
+read-only grants in `db/grants.ts`: `select` on `verify.archives`, and on `verify.nodes` every column but
+`token_sha256` (a column grant, so even an injected query as `app` can't read a token's hash, and `select *` fails).
+`app` already read jobs, runs, fetches, images, the outbox and cloud spend. It gets no new write.
+
+- **Not a view:** a view would need a migration, and grants are applied after every migration anyway; a column grant
+  is smaller and says the same.
+- **Not a route on the verification Worker:** that Worker is the one with write access to `verify`. Asking it through
+  `VERIFY` would add an RPC method, a second deploy to coordinate and a way into the more privileged role, to read
+  data the web app may already read.
+- **Recent alarms** are the outbox events that raise them, read back; alarms themselves are mailed and logged, not
+  stored. Storing them would need a table.
