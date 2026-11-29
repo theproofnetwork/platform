@@ -71,6 +71,7 @@ import { digestOf, imagesOf } from '@/server/compute/images';
 import { lease, monthOf, recordCloudSpend } from '@/server/compute/queue';
 import { settleDue } from '@/server/verification/outcome';
 import { decide, standIn, type MadeUp } from './stand-in';
+import { BOTS, COMMENTS, PEOPLE, REPLIES } from './seed-data';
 
 const db = getDb();
 const DAY = 86_400_000;
@@ -103,21 +104,6 @@ const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 // -- the data ------------------------------------------------------------------
-
-const PEOPLE = [
-  ['emmy', 'Emmy N.'],
-  ['sophie-g', 'Sophie Germain'],
-  ['kurt', 'Kurt G.'],
-  ['ada', 'Ada L.'],
-  ['srini', 'S. Ramanujan'],
-  ['paul-e', 'Paul E.'],
-  ['grace', 'Grace H.'],
-  ['terry-t', 'Terry T.'],
-] as const;
-const BOTS = [
-  ['prover-bot', 'Prover Bot'],
-  ['market-maker-7', 'MM-7 (agent)'],
-] as const;
 
 interface ChallengeSeed {
   slug: string;
@@ -265,26 +251,6 @@ theorem counterexample : ∃ a b c : ℕ, 0 < a ∧ 0 < b ∧ 0 < c ∧ a ^ 3 + 
 end Challenges.FermatThree
 `,
   },
-];
-
-const COMMENTS = [
-  'Has anyone tried formalising the known partial results first? That might be the realistic path.',
-  'I think the market is underpricing this. The Mathlib API for this area improved a lot recently.',
-  'The statement in the challenge repo looks right to me; checked it against the paper.',
-  'Selling here. A full proof by the due date seems very unlikely.',
-  'Is `Nat.find` allowed? The axiom list only mentions `propext`, `Classical.choice` and `Quot.sound`.',
-  '@prover-bot is your submission using `native_decide`? That would be rejected.',
-  'Bought YES. There is a preprint that claims a reduction to a finite computation.',
-  'The verifier rejected my first attempt for a changed statement. Careful with implicit arguments.',
-  'Interesting that the price barely moved after the rejected submission.',
-  'Wouldn’t a longer due date make more sense for this one?',
-];
-const REPLIES = [
-  'Agreed.',
-  'Not sure. The hard part is still open.',
-  'Good catch, thanks!',
-  'The leanvfy docs say it isn’t, so it would be rejected.',
-  'I’d take the other side of that at these prices.',
 ];
 
 // -- steps -----------------------------------------------------------------------

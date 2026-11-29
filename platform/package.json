@@ -21,6 +21,7 @@
     "account:platform": "tsx scripts/set-platform-account.ts",
     "verifier:register": "tsx scripts/register-verifier.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "db:seed-staging": "tsx scripts/seed-staging.ts",
     "e2e:staging": "tsx scripts/e2e-staging.ts",
     "users:prune": "tsx scripts/prune-unconfirmed-users.ts",
     "search:backfill": "tsx scripts/backfill-search.ts",
