@@ -13,6 +13,7 @@ import {
   gt,
   inArray,
   isNotNull,
+  lt,
   lte,
   not,
   or,
@@ -1671,6 +1672,11 @@ export async function accountSettlements(
   const held = sql`exists (
     select 1 from ${orders} o where o.account_id = ${accountId} and o.market_id = ${markets.id}
     group by o.outcome_id having sum(o.shares_micro) > 0)`;
+  // A voided market (issue #16) reversed every order: it is listed for everyone who traded in it, gainers
+  // whose gain it took back included, with what it refunded or took back (`refund` ledger rows).
+  const traded = sql`exists (select 1 from ${orders} o where o.account_id = ${accountId} and o.market_id = ${markets.id})`;
+  const endedAt = sql<Date>`coalesce(${markets.resolvedAt}, ${markets.voidedAt})`;
+  const cursor = decodeCursor(q.cursor);
   const rows = await database
     .select({
       market: markets,
@@ -1678,19 +1684,26 @@ export async function accountSettlements(
       problemSlug: problems.slug,
       problemTitle: problems.title,
       paid: sql<string>`(select coalesce(sum(l.delta_micro), 0)::text from ${ledgerEntries} l
-        where l.account_id = ${accountId} and l.market_id = ${markets.id} and l.reason = 'settlement')`,
+        where l.account_id = ${accountId} and l.market_id = ${markets.id} and l.reason in ('settlement', 'refund'))`,
     })
     .from(markets)
     .innerJoin(problems, eq(problems.id, markets.problemId))
     .where(
       and(
-        eq(markets.status, 'resolved'),
-        isNotNull(markets.resolvedAt),
-        or(eq(markets.createdBy, accountId), held),
-        before({ createdAt: markets.resolvedAt, id: markets.id }, q.cursor),
+        or(
+          and(
+            eq(markets.status, 'resolved'),
+            isNotNull(markets.resolvedAt),
+            or(eq(markets.createdBy, accountId), held),
+          ),
+          and(eq(markets.status, 'voided'), isNotNull(markets.voidedAt), or(eq(markets.createdBy, accountId), traded)),
+        ),
+        cursor
+          ? or(lt(endedAt, cursor.createdAt), and(eq(endedAt, cursor.createdAt), lt(markets.id, cursor.id)))
+          : undefined,
       ),
     )
-    .orderBy(desc(markets.resolvedAt), desc(markets.id))
+    .orderBy(desc(endedAt), desc(markets.id))
     .limit(q.limit + 1);
   const ids = rows.map((r) => r.market.id);
   const fills = ids.length
@@ -1707,10 +1720,31 @@ export async function accountSettlements(
     : [];
   const labels = ids.length ? await database.select().from(outcomes).where(inArray(outcomes.marketId, ids)) : [];
   return page(
-    rows.map((r) => ({ ...r, createdAt: r.market.resolvedAt!, id: r.market.id })),
+    rows.map((r) => ({ ...r, createdAt: (r.market.resolvedAt ?? r.market.voidedAt)!, id: r.market.id })),
     q.limit,
     ({ market, problemNumber, problemSlug, problemTitle, paid, createdAt }) => {
       const board = labels.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
+      const creator = market.createdBy === accountId;
+      const paidMicro = BigInt(paid);
+      if (market.status === 'voided') {
+        const netMicro = fills.filter((f) => f.marketId === market.id).reduce((s, f) => s + f.costMicro, 0n);
+        return {
+          marketId: market.id,
+          marketSlug: market.slug,
+          marketLabel: marketLabel(market.kind, market),
+          url: pageUrl(marketPath({ number: problemNumber, slug: problemSlug }, market.slug)),
+          problemNumber,
+          problemSlug,
+          problemTitle,
+          status: 'voided' as const,
+          resolvedOutcome: null,
+          resolvedAt: createdAt,
+          positions: [],
+          collateral: null,
+          refund: { stakeMicro: netMicro + (creator ? market.collateralMicro : 0n), refundMicro: paidMicro },
+          paidMicro,
+        };
+      }
       const held = board.flatMap((o) => {
         const { sharesMicro, basisMicro } = costBasis(fills.filter((f) => f.outcomeId === o.id));
         if (sharesMicro <= 0n) return [];
@@ -1725,9 +1759,7 @@ export async function accountSettlements(
           },
         ];
       });
-      const paidMicro = BigInt(paid);
       const payouts = held.reduce((s, p) => s + p.payoutMicro, 0n);
-      const creator = market.createdBy === accountId;
       return {
         marketId: market.id,
         marketSlug: market.slug,
@@ -1736,10 +1768,12 @@ export async function accountSettlements(
         problemNumber,
         problemSlug,
         problemTitle,
+        status: 'resolved' as const,
         resolvedOutcome: board.find((o) => o.id === market.resolvedOutcomeId)!.label,
         resolvedAt: createdAt,
         positions: held,
         collateral: creator ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
+        refund: null,
         paidMicro,
       };
     },

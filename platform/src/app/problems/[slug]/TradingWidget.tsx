@@ -88,7 +88,7 @@ export function TradingWidget({
   carried?: string | null;
 }) {
   const router = useRouter();
-  // A market an admin paused (issue #16) trades no more until it is resumed.
+  // A market an admin paused takes no orders (issue #16).
   const open = markets.filter((m) => m.status === 'open' && !m.pause);
   const [stages, setStages] = useState<Stage[]>(() => carriedStakes(carried, markets, positions));
   // Read once: off the address again, so a reload or a shared link after betting doesn't stage it twice.
@@ -422,7 +422,7 @@ export function TradingWidget({
                 .flatMap((s) => legsOf(s).map((leg, i) => ({ s, leg, i })))
                 .map(({ s, leg, i }) => {
                   const m = markets.find((x) => x.id === s.marketId)!;
-                  const closed = m.status !== 'open' || !!m.pause;
+                  const closed = m.status !== 'open';
                   return (
                     <li
                       key={`${s.marketId}:${i}`}

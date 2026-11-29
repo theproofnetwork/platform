@@ -164,9 +164,9 @@ function Price({ m, className }: { m: CardMarket; className?: string }) {
 }
 
 function dueLine(m: CardMarket): string {
-  if (m.status === 'open') return `due ${day(m.dueAt)}`;
-  if (m.status === 'closed') return `closed ${day(m.dueAt)}, verifying`;
   if (m.status === 'voided') return 'voided';
+  if (m.status === 'open') return m.paused ? `due ${day(m.dueAt)}, paused` : `due ${day(m.dueAt)}`;
+  if (m.status === 'closed') return m.paused ? `closed ${day(m.dueAt)}, paused` : `closed ${day(m.dueAt)}, verifying`;
   return `resolved ${m.resolvedOutcome?.toUpperCase() ?? ''}`;
 }
 

@@ -1,8 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accounts, ledgerEntries, markets } from '@/db/schema';
-import { resolve } from '@/server/engine';
+import { resolve, trade as engineTrade } from '@/server/engine';
+import { voidIt } from '@/server/market-admin';
 import { api, personWithToken } from './api-client';
 import { balanceOf, closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
@@ -205,5 +206,54 @@ describe('settlements (issue #121)', () => {
     expect(collateral).toContain('Collateral returned');
     expect(collateral).toContain(money(returned));
     expect(collateral).toContain(money(market.collateralMicro));
+  });
+
+  it('#16 review-132: a voided market is listed with what it refunded or took back, the `refund` rows, and on the portfolio', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const carol = await personWithToken('carol');
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    await makeVerifier('lean');
+    const market = await openMarket(alice.token, 'voided-one');
+    const [yes] = await db
+      .execute<{ id: string }>(sql`select id from outcomes where market_id = ${market.id} and label = 'yes'`)
+      .then((r) => r.rows);
+    // Carol buys cheap and sells high: a gain the void takes back. Bob keeps his: a refund.
+    const bought = await trade(carol.token, market.id, 'yes', '50000000');
+    await trade(bob.token, market.id, 'yes', '100000000');
+    const sold = await engineTrade(carol.account.id, market.id, yes.id, -50_000_000n, 0n, null, db);
+    const gain = -sold.costMicro - bought;
+    expect(gain).toBeGreaterThan(0n);
+    await voidIt(market.id, admin.account.id, 'broken', db);
+
+    const carols = await settlementsOf(carol.token);
+    expect(carols.items).toHaveLength(1);
+    expect(carols.items[0]).toMatchObject({
+      status: 'voided',
+      resolvedOutcome: null,
+      positions: [],
+      collateral: null,
+      refund: { stakeMicro: (-gain).toString(), refundMicro: (-gain).toString() },
+      paidMicro: (-gain).toString(),
+    });
+    const bobs = await settlementsOf(bob.token);
+    expect(BigInt(bobs.items[0].refund.refundMicro)).toBeGreaterThan(0n);
+    expect(bobs.items[0].refund.refundMicro).toBe(bobs.items[0].refund.stakeMicro);
+    const alices = await settlementsOf(alice.token);
+    expect(alices.items[0].refund).toEqual({
+      stakeMicro: market.collateralMicro.toString(),
+      refundMicro: market.collateralMicro.toString(),
+    });
+    // As the ledger has it.
+    const rows = await db.select().from(ledgerEntries).where(eq(ledgerEntries.accountId, carol.account.id));
+    expect(rows.filter((r) => r.reason === 'refund').reduce((s, r) => s + r.deltaMicro, 0n)).toBe(-gain);
+
+    const { default: PortfolioPage } = await import('@/app/portfolio/page');
+    const [account] = await db.select().from(accounts).where(eq(accounts.id, carol.account.id));
+    viewer = { account, isAdmin: false };
+    const html = renderToStaticMarkup(await PortfolioPage({ searchParams: Promise.resolve({}) }));
+    const [row] = [...html.matchAll(/<tr[^>]*data-settlement="refund"[^>]*>(.*?)<\/tr>/gs)].map((m) => m[1]);
+    expect(row).toContain('Gain taken back');
+    expect(row).toContain('voided');
   });
 });

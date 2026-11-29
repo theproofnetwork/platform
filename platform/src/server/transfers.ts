@@ -126,6 +126,12 @@ async function runTransfer(
   // A banned account can't send, checked again under its lock, which a ban takes too (issue #80); it can
   // still receive: a ban stops what the account does, not what others do for it.
   requireNotBanned(sender);
+  // In debt from a voided market (issue #16), it repays before it sends anything: as for a buy.
+  if (sender.balanceMicro < 0n) {
+    throw new ApiError(409, 'account_in_debt', 'you owe money from a voided market: repay it before you send any', {
+      balanceMicro: sender.balanceMicro.toString(),
+    });
+  }
   // Read under the sender's lock: two sends at once can't both spend the same earnings.
   const sendable = await sendableMicro(sender, tx);
   if (input.amountMicro > sendable) {

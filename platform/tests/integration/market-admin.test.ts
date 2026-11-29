@@ -5,28 +5,30 @@
 import { and, asc, eq, like } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { getPool } from '@/db';
-import { events, ledgerEntries, marketAdminEvents, markets, positions, submissions } from '@/db/schema';
+import { accounts, events, ledgerEntries, marketAdminEvents, markets, positions, submissions } from '@/db/schema';
 import { runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { subjectOf } from '@/server/compute/submission';
 import {
   createMarket,
   makerValueMicro,
+  PAUSE_EXTENSION_MAX_MS,
   pauseMarket,
   quote,
   resolve,
   resumeMarket,
   trade,
-  treasuryAccount,
   voidMarket,
   type Fill,
 } from '@/server/engine';
 import { reconcileBalances } from '@/server/ledger';
 import { alarmLongPauses, pause, previewVoid, resume, setBlock, voidIt } from '@/server/market-admin';
 import { MemoryAlarms } from '@/server/verification/alarms';
-import { createSubmission, finishSnapshots } from '@/server/submissions';
+import { createSubmission, finishSnapshots, HELD } from '@/server/submissions';
 import { settleDue } from '@/server/verification/outcome';
 import { decide } from '../../scripts/stand-in';
+import { sendTransfer } from '@/server/transfers';
+import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { api, personWithToken } from './api-client';
 import {
   balanceOf,
@@ -254,16 +256,24 @@ describe('#16 submissions to a paused market are held', () => {
     expect(await marketRow(market.marketId)).toMatchObject({ status: 'resolved', resolvedSubmissionId: submission.id });
   });
 
-  it('#16 a held submission takes a place among its account’s open runs', async () => {
-    const { admin, market } = await setUp();
+  it('#16 review-132: held submissions have a cap of their own, and leave the places for runs free', async () => {
+    const { admin, creator, market } = await setUp();
+    const other = await makeMarket(creator.id, 'other-challenge');
     const prover = await makeTrader('prover');
     await pause(market.marketId, admin.id, 'r', db);
-    for (let n = 1; n <= 10; n += 1) {
+    for (let n = 1; n <= HELD; n += 1) {
       await createSubmission({ marketId: market.marketId, accountId: prover.id, locator: locator(n) });
     }
     await expect(
-      createSubmission({ marketId: market.marketId, accountId: prover.id, locator: locator(11) }),
-    ).rejects.toMatchObject({ code: 'too_many_runs' });
+      createSubmission({ marketId: market.marketId, accountId: prover.id, locator: locator(99) }),
+    ).rejects.toMatchObject({ code: 'too_many_held' });
+    // A market that isn't paused still takes its submissions, and runs them.
+    const { submission } = await createSubmission({
+      marketId: other.marketId,
+      accountId: prover.id,
+      locator: locator(100),
+    });
+    expect(await runOf(submission.id)).toMatchObject({ status: 'running' });
   });
 
   it('#16 voiding ends the submissions it held, without a run', async () => {
@@ -376,7 +386,9 @@ describe('#16 a paused market doesn’t settle', () => {
     expect(await alarmLongPauses(db, alarms, at(DAY_MS - 60_000))).toEqual([]);
     expect(await alarmLongPauses(db, alarms, at(DAY_MS + 30_000))).toEqual([market.marketId]);
     expect(await alarmLongPauses(db, alarms, at(DAY_MS + 3_600_000))).toEqual([]);
-    expect(await alarmLongPauses(db, alarms, at(2 * DAY_MS + 10_000))).toEqual([market.marketId]);
+    // A day after the last one: when it last went off is stored, so a cron that missed a minute still raises it.
+    expect(await alarmLongPauses(db, alarms, at(2 * DAY_MS + 10_000))).toEqual([]);
+    expect(await alarmLongPauses(db, alarms, at(2 * DAY_MS + 5 * 60_000))).toEqual([market.marketId]);
     expect(alarms.raised.map((a) => [a.kind, a.marketId])).toEqual([
       ['market_paused_long', market.marketId],
       ['market_paused_long', market.marketId],
@@ -419,6 +431,7 @@ describe('#16 voiding a market reverses every order', () => {
         handle: 'carol',
         owedMicro: -netOf(fills, carol.id),
         collectedMicro: -netOf(fills, carol.id),
+        debtMicro: 0n,
       },
     ]);
     expect(voided.creatorMicro).toBe(market.collateralMicro + netOf(fills, creator.id));
@@ -427,7 +440,6 @@ describe('#16 voiding a market reverses every order', () => {
     for (const a of [alice, bob, carol, dave]) expect(await balanceOf(a.id)).toBe(STARTING_MICRO);
     expect(await balanceOf(creator.id)).toBe(STARTING_MICRO);
     expect(await balanceOf(maker)).toBe(0n);
-    expect(await balanceOf((await treasuryAccount(db)).id)).toBe(0n);
 
     const held = await db.select().from(positions);
     expect(held.every((p) => p.sharesMicro === 0n)).toBe(true);
@@ -460,7 +472,7 @@ describe('#16 voiding a market reverses every order', () => {
     expect(await balanceOf(creator.id)).toBe(STARTING_MICRO);
   });
 
-  it('#16 the treasury pays what a gainer already spent, only once the admin accepted that shortfall', async () => {
+  it('#16 review-132 item 1: a gainer who spent its gain owes it, as debt, only once the admin accepted it', async () => {
     const { admin, creator, market } = await setUp();
     const gainer = await makeTrader('gainer');
     const honest = await makeTrader('honest');
@@ -487,7 +499,7 @@ describe('#16 voiding a market reverses every order', () => {
     const preview = await previewVoid(market.marketId, admin.id, db);
     expect(preview.stake).toBe(false);
     expect(preview.clawbacks).toEqual([
-      { accountId: gainer.id, handle: 'gainer', owedMicro: gain, collectedMicro: left },
+      { accountId: gainer.id, handle: 'gainer', owedMicro: gain, collectedMicro: left, debtMicro: gain - left },
     ]);
     expect(preview.shortfallMicro).toBe(gain - left);
 
@@ -501,11 +513,14 @@ describe('#16 voiding a market reverses every order', () => {
     const totalBefore = await totalBalance();
     const voided = await voidIt(market.marketId, admin.id, 'r', db, preview.shortfallMicro);
     expect(voided.shortfallMicro).toBe(gain - left);
-    // Every refund is whole, the creator's collateral too; the treasury pays what the gainer kept.
+    // Every refund is whole, the creator's collateral too; the gainer owes what it spent.
     expect(await balanceOf(honest.id)).toBe(STARTING_MICRO);
     expect(await balanceOf(creator.id)).toBe(STARTING_MICRO);
-    expect(await balanceOf(gainer.id)).toBe(0n);
-    expect(await balanceOf((await treasuryAccount(db)).id)).toBe(-(gain - left));
+    expect(await balanceOf(gainer.id)).toBe(left - gain);
+    expect(await db.select().from(accounts).where(eq(accounts.handle, 'house:treasury'))).toEqual([]);
+    // The event keeps the debt and the most the admin accepted.
+    const [event] = await db.select().from(marketAdminEvents).where(eq(marketAdminEvents.action, 'voided'));
+    expect(event).toMatchObject({ shortfallMicro: gain - left, maxShortfallMicro: gain - left });
     expect(await balanceOf((await marketRow(market.marketId)).makerAccountId)).toBe(0n);
     expect(await totalBalance()).toBe(totalBefore);
     expect(await reconcileBalances(db)).toEqual([]);
@@ -783,5 +798,375 @@ describe('#16 conservation', () => {
     expect(await totalBalance()).toBe(granted);
     for (const m of [voided, resolved]) expect(await balanceOf((await marketRow(m.marketId)).makerAccountId)).toBe(0n);
     expect(await reconcileBalances(db)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M1ngXU's review of #132 (round 33): `review-132 item N` names its point
+// ---------------------------------------------------------------------------
+
+/** Buys as many YES shares of `market` as `accountId`'s balance pays for, nearly all of it. */
+async function spendOn(accountId: string, market: { marketId: string; yes: string }): Promise<bigint> {
+  const balance = await balanceOf(accountId);
+  let lo = 1_000_000n;
+  let hi = balance * 4n;
+  while (hi - lo > 1_000n) {
+    const mid = (lo + hi) / 2n;
+    if ((await quote(market.marketId, market.yes, mid, db)).costMicro <= balance) lo = mid;
+    else hi = mid;
+  }
+  await trade(accountId, market.marketId, market.yes, lo, balance, null, db);
+  return lo;
+}
+
+async function sharesOf(accountId: string, outcomeId: string): Promise<bigint> {
+  const [row] = await db
+    .select()
+    .from(positions)
+    .where(and(eq(positions.accountId, accountId), eq(positions.outcomeId, outcomeId)));
+  return row?.sharesMicro ?? 0n;
+}
+
+/** Sets environment variables for the length of `run`. */
+async function withEnv<T>(vars: Record<string, string>, run: () => Promise<T>): Promise<T> {
+  const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  try {
+    return await run();
+  } finally {
+    for (const [k, v] of Object.entries(before)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+describe('#16 review-132 item 1: a void mints no money', () => {
+  it.each([1, 3, 6])(
+    '#16 review-132 item 1: %i accounts per side, the gain parked in a market of the group, gain nothing net',
+    async (n) => {
+      const { admin, market } = await setUp();
+      const owner = await makeTrader('group-owner');
+      const park = await makeMarket(owner.id, 'parking-lot');
+      const takers: Awaited<ReturnType<typeof makeTrader>>[] = [];
+      const pushers: Awaited<ReturnType<typeof makeTrader>>[] = [];
+      for (let i = 0; i < n; i += 1) {
+        takers.push(await makeTrader(`taker-${i}`));
+        pushers.push(await makeTrader(`pusher-${i}`));
+      }
+      const parkMaker = (await marketRow(park.marketId)).makerAccountId;
+      // What the group owns: its balances, and what the market it opened holds (its owner's again at q = 0).
+      const wealth = async () => {
+        let sum = await balanceOf(parkMaker);
+        for (const a of [owner, ...takers, ...pushers]) sum += await balanceOf(a.id);
+        return sum;
+      };
+      const before = await wealth();
+      const totalBefore = await totalBalance();
+
+      // The reviewer's probe: takers buy cheap, pushers push the price up, takers sell high and park the gain.
+      for (const a of takers) await trade(a.id, market.marketId, market.yes, 100_000_000n, MAX, null, db);
+      for (const b of pushers) await trade(b.id, market.marketId, market.yes, 300_000_000n, MAX, null, db);
+      for (const a of takers) await trade(a.id, market.marketId, market.yes, -100_000_000n, MAX, null, db);
+      for (const a of takers) await spendOn(a.id, park);
+      for (const b of pushers) await trade(b.id, market.marketId, market.yes, -300_000_000n, MAX, null, db);
+
+      const preview = await previewVoid(market.marketId, admin.id, db);
+      expect(preview.shortfallMicro).toBeGreaterThan(0n);
+      // Every taker gained (early pushers may too, selling after the later ones pushed the price up).
+      expect(preview.clawbacks.map((c) => c.handle)).toEqual(expect.arrayContaining(takers.map((a) => a.handle)));
+      await voidIt(market.marketId, admin.id, 'r', db, preview.shortfallMicro);
+      // The takers owe what they parked: below 0, they can't buy.
+      for (const a of takers) {
+        expect(await balanceOf(a.id)).toBeLessThan(0n);
+        await expect(trade(a.id, park.marketId, park.yes, 1_000_000n, MAX, null, db)).rejects.toMatchObject({
+          code: 'account_in_debt',
+        });
+      }
+      // Then the parked shares are sold back, which is allowed and repays the debt.
+      for (const a of takers) {
+        await trade(a.id, park.marketId, park.yes, -(await sharesOf(a.id, park.yes)), MAX, null, db);
+      }
+
+      expect((await wealth()) - before).toBeLessThanOrEqual(0n);
+      expect(await totalBalance()).toBe(totalBefore);
+      expect(await reconcileBalances(db)).toEqual([]);
+    },
+  );
+
+  it('#16 review-132 item 1: in debt, an account can sell and be paid a settlement, which repay it, but not buy, open a market or send money', async () => {
+    const { admin, creator, market } = await setUp();
+    const gainer = await makeTrader('gainer');
+    const pusher = await makeTrader('pusher');
+    const elsewhere = await makeMarket(creator.id, 'elsewhere');
+    await trade(gainer.id, market.marketId, market.yes, 100_000_000n, MAX, null, db);
+    await trade(pusher.id, market.marketId, market.yes, 300_000_000n, MAX, null, db);
+    await trade(gainer.id, market.marketId, market.yes, -100_000_000n, MAX, null, db);
+    const held = await spendOn(gainer.id, elsewhere);
+    const { shortfallMicro } = await previewVoid(market.marketId, admin.id, db);
+    await voidIt(market.marketId, admin.id, 'r', db, shortfallMicro);
+    const debt = await balanceOf(gainer.id);
+    expect(debt).toBeLessThan(0n);
+
+    const inDebt = { code: 'account_in_debt' };
+    await expect(trade(gainer.id, elsewhere.marketId, elsewhere.no, 1_000_000n, MAX, null, db)).rejects.toMatchObject(
+      inDebt,
+    );
+    await expect(
+      createMarket(
+        {
+          challengeId: elsewhere.challenge.id,
+          verifierId: elsewhere.verifier.id,
+          creatorId: gainer.id,
+          dueAt: new Date(Date.now() + 90 * DAY_MS),
+        },
+        db,
+      ),
+    ).rejects.toMatchObject(inDebt);
+
+    await expect(
+      sendTransfer({ fromAccountId: gainer.id, to: 'pusher', amountMicro: TRANSFER_MIN_MICRO }, db),
+    ).rejects.toMatchObject(inDebt);
+
+    // A sell pays in: it repays first.
+    const sold = await trade(gainer.id, elsewhere.marketId, elsewhere.yes, -(held / 2n), -1n, null, db);
+    expect(await balanceOf(gainer.id)).toBe(debt - sold.costMicro);
+    // So does a settlement.
+    const beforeSettling = await balanceOf(gainer.id);
+    await resolve(elsewhere.marketId, 'yes', null, db);
+    expect(await balanceOf(gainer.id)).toBe(beforeSettling + (held - held / 2n));
+    expect(await reconcileBalances(db)).toEqual([]);
+  });
+
+  it('#16 review-132 item 1: the confirm dialog’s preview lists every account it takes back from, with the amount and the debt', async () => {
+    const { creator, market } = await setUp();
+    const gainer = await makeTrader('gainer');
+    const pusher = await makeTrader('pusher');
+    await trade(gainer.id, market.marketId, market.yes, 100_000_000n, MAX, null, db);
+    await trade(pusher.id, market.marketId, market.yes, 300_000_000n, MAX, null, db);
+    await trade(gainer.id, market.marketId, market.yes, -100_000_000n, MAX, null, db);
+    await spendOn(gainer.id, await makeMarket(creator.id, 'elsewhere'));
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    const res = await api('GET', `/markets/${market.marketId}/void/preview`, { token: admin.token });
+    expect(res.status).toBe(200);
+    const body = res.body as { clawbacks: { handle: string; owedMicro: string; debtMicro: string }[] };
+    expect(body.clawbacks).toHaveLength(1);
+    expect(body.clawbacks[0].handle).toBe('gainer');
+    expect(BigInt(body.clawbacks[0].debtMicro)).toBeGreaterThan(0n);
+    expect(BigInt(body.clawbacks[0].owedMicro)).toBeGreaterThan(BigInt(body.clawbacks[0].debtMicro));
+  });
+
+  it('#16 review-132 item 4: one void pays out at most a cap, refused and flagged beyond it', async () => {
+    const { admin, market } = await setUp();
+    await withEnv({ VOID_MAX_PAYOUT_MICRO: String(market.collateralMicro - 1n) }, async () => {
+      expect((await previewVoid(market.marketId, admin.id, db)).maxPayoutMicro).toBe(market.collateralMicro - 1n);
+      await expect(voidIt(market.marketId, admin.id, 'too big', db)).rejects.toMatchObject({
+        code: 'void_too_large',
+      });
+    });
+    expect((await marketRow(market.marketId)).status).toBe('open');
+    const [refused] = await db.select().from(marketAdminEvents).where(eq(marketAdminEvents.marketId, market.marketId));
+    expect(refused).toMatchObject({ action: 'void_refused', reason: 'too big', maxShortfallMicro: 0n });
+    await voidIt(market.marketId, admin.id, 'r', db);
+  });
+
+  it('#16 review-132 item 4: at most so many markets are voided in 24 hours', async () => {
+    const { admin, creator, market } = await setUp();
+    const second = await makeMarket(creator.id, 'second-challenge');
+    const admin2 = await personWithToken('admin2', ['read', 'trade', 'admin']);
+    await withEnv({ VOIDS_PER_DAY: '1' }, async () => {
+      await voidIt(market.marketId, admin.id, 'r', db);
+      await expect(voidIt(second.marketId, admin.id, 'r', db)).rejects.toMatchObject({ code: 'void_limit' });
+      const res = await api('POST', `/markets/${second.marketId}/void`, {
+        token: admin2.token,
+        body: { reason: 'r' },
+      });
+      expect(res.status).toBe(429);
+      expect(res.body).toMatchObject({ error: { code: 'void_limit' } });
+    });
+    expect((await marketRow(second.marketId)).status).toBe('open');
+  });
+});
+
+describe('#16 review-132 item 2: a resume settles a known pass before anyone can trade', () => {
+  async function passedWhilePaused() {
+    const { admin, market } = await setUp();
+    const prover = await makeTrader('prover');
+    const { submission } = await createSubmission({
+      marketId: market.marketId,
+      accountId: prover.id,
+      locator: locator(1),
+    });
+    await pause(market.marketId, admin.id, 'r', db);
+    await decide(db, submission.id, { verdict: 'passed', reason: 'ok' });
+    expect((await marketRow(market.marketId)).status).toBe('open');
+    return { admin, market, submission };
+  }
+
+  it('#16 review-132 item 2: a trade waiting for the market while it is resumed is refused, the market resolved', async () => {
+    const { admin, market } = await passedWhilePaused();
+    const bot = await makeTrader('bot');
+    const release = await holdMarket(market.marketId);
+    const resumed = resume(market.marketId, admin.id, 'r', db);
+    await lockWaiters(1);
+    const traded = trade(bot.id, market.marketId, market.yes, 1_000_000n, MAX, null, db).catch((e: unknown) => e);
+    await lockWaiters(2);
+    await release();
+    await resumed;
+    expect(await traded).toMatchObject({ code: 'market_not_open' });
+    expect((await marketRow(market.marketId)).status).toBe('resolved');
+    expect(await balanceOf(bot.id)).toBe(STARTING_MICRO);
+  });
+
+  it('#16 review-132 item 2: if settling fails, the resume is undone: the market stays paused', async () => {
+    const { admin, market } = await passedWhilePaused();
+    await expect(
+      resumeMarket(market.marketId, admin.id, 'r', db, {
+        settle: async () => {
+          throw new Error('induced');
+        },
+      }),
+    ).rejects.toThrow('induced');
+    expect(await marketRow(market.marketId)).toMatchObject({ status: 'open', pausedFor: 'admin' });
+    await resume(market.marketId, admin.id, 'r', db);
+    expect((await marketRow(market.marketId)).status).toBe('resolved');
+  });
+
+  it('#16 review-132 item 2: the cron settles an open market with a counted pass before its due date', async () => {
+    const { market } = await setUp();
+    const prover = await makeTrader('prover');
+    const { submission } = await createSubmission({
+      marketId: market.marketId,
+      accountId: prover.id,
+      locator: locator(1),
+    });
+    // A pass whose verdict didn't settle the market (as when settling failed).
+    await db.update(submissions).set({ status: 'passed' }).where(eq(submissions.id, submission.id));
+    expect((await marketRow(market.marketId)).status).toBe('open');
+    expect(await settleDue(null, db)).toEqual([market.marketId]);
+    expect(await marketRow(market.marketId)).toMatchObject({
+      status: 'resolved',
+      resolvedSubmissionId: submission.id,
+    });
+  });
+});
+
+describe('#16 review-132 item 3: no resume while blocked', () => {
+  it.each(['verifier', 'challenge'] as const)(
+    '#16 review-132 item 3: a market paused by hand isn’t resumed while its %s is blocked (409)',
+    async (kind) => {
+      const creator = await makeTrader('creator');
+      const market = await makeMarket(creator.id);
+      const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+      await pause(market.marketId, admin.account.id, 'by hand', db);
+      const id = kind === 'verifier' ? market.verifier.id : market.challenge.id;
+      await setBlock({ kind, id }, 'broken', admin.account.id, db);
+      await expect(resume(market.marketId, admin.account.id, 'r', db)).rejects.toMatchObject({
+        code: 'market_blocked',
+        details: { blocked: kind, reason: 'broken' },
+      });
+      const res = await api('POST', `/markets/${market.marketId}/resume`, {
+        token: admin.token,
+        body: { reason: 'r' },
+      });
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ error: { code: 'market_blocked' } });
+      await expect(trade(creator.id, market.marketId, market.yes, 1_000_000n, MAX, null, db)).rejects.toMatchObject({
+        code: 'market_paused',
+      });
+      // Unblocked, the pause by hand stays until an admin resumes it.
+      await setBlock({ kind, id }, null, admin.account.id, db);
+      expect((await marketRow(market.marketId)).pausedFor).toBe('admin');
+      await resume(market.marketId, admin.account.id, 'r', db);
+      expect((await marketRow(market.marketId)).pausedAt).toBeNull();
+    },
+  );
+});
+
+describe('#16 review-132 item 4: pauses by admins with a stake, and how far pauses move the due date', () => {
+  it('#16 review-132 item 4: a pause or resume by an admin who holds a position is flagged', async () => {
+    const { admin, market } = await setUp();
+    const clean = await makeTrader('clean-admin');
+    await trade(admin.id, market.marketId, market.yes, 1_000_000n, MAX, null, db);
+    await pause(market.marketId, admin.id, 'mine', db);
+    await resume(market.marketId, admin.id, 'mine', db);
+    await pause(market.marketId, clean.id, 'not mine', db);
+    const rows = await db
+      .select()
+      .from(marketAdminEvents)
+      .where(eq(marketAdminEvents.marketId, market.marketId))
+      .orderBy(asc(marketAdminEvents.id));
+    expect(rows.map((r) => [r.action, r.actorId, r.actorHasStake])).toEqual([
+      ['paused', admin.id, true],
+      ['resumed', admin.id, true],
+      ['paused', clean.id, false],
+    ]);
+    for (let i = 0; i < 100; i += 1) {
+      const logged = await db.select().from(events).where(eq(events.kind, 'market.admin_stake_flagged'));
+      if (logged.length >= 2) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const flagged = await db.select().from(events).where(eq(events.kind, 'market.admin_stake_flagged'));
+    expect(flagged.map((e) => e.accountId)).toEqual([admin.id, admin.id]);
+  });
+
+  it('#16 review-132 item 4: resuming moves the due date out by at most 14 days over the market’s life', async () => {
+    const { admin, market } = await setUp();
+    const { dueAt } = await marketRow(market.marketId);
+    await pause(market.marketId, admin.id, 'r', db);
+    await db
+      .update(markets)
+      .set({ pausedAt: new Date(Date.now() - 20 * DAY_MS) })
+      .where(eq(markets.id, market.marketId));
+    await resume(market.marketId, admin.id, 'r', db);
+    const once = await marketRow(market.marketId);
+    expect(once.dueAt.getTime() - dueAt.getTime()).toBe(PAUSE_EXTENSION_MAX_MS);
+    expect(once.pauseExtensionMs).toBe(PAUSE_EXTENSION_MAX_MS);
+    // Used up: a second pause moves it no further.
+    await pause(market.marketId, admin.id, 'r', db);
+    await db
+      .update(markets)
+      .set({ pausedAt: new Date(Date.now() - DAY_MS) })
+      .where(eq(markets.id, market.marketId));
+    await resume(market.marketId, admin.id, 'r', db);
+    expect((await marketRow(market.marketId)).dueAt).toEqual(once.dueAt);
+  });
+});
+
+describe('#16 review-132, small points', () => {
+  it('#16 review-132: a block that commits while a market is being opened refuses it', async () => {
+    const creator = await makeTrader('creator');
+    const market = await makeMarket(creator.id);
+    const client = await getPool().connect();
+    await client.query('begin');
+    await client.query(`update challenges set blocked_reason = 'misformalised' where id = $1`, [market.challenge.id]);
+    const opened = createMarket(
+      {
+        challengeId: market.challenge.id,
+        verifierId: market.verifier.id,
+        creatorId: creator.id,
+        dueAt: new Date(Date.now() + 90 * DAY_MS),
+      },
+      db,
+    ).catch((e: unknown) => e);
+    await lockWaiters(1);
+    await client.query('commit');
+    client.release();
+    expect(await opened).toMatchObject({ code: 'challenge_blocked' });
+    const open = await db.select().from(markets).where(eq(markets.challengeId, market.challenge.id));
+    expect(open).toHaveLength(1);
+  });
+
+  it('#16 review-132: the long-pause alarm goes off although the cron missed the minute a day was up', async () => {
+    const { admin, market } = await setUp();
+    await pause(market.marketId, admin.id, 'r', db);
+    const { pausedAt } = await marketRow(market.marketId);
+    const alarms = new MemoryAlarms();
+    const late = new Date(pausedAt!.getTime() + DAY_MS + 10 * 60_000);
+    expect(await alarmLongPauses(db, alarms, late)).toEqual([market.marketId]);
+    expect((await marketRow(market.marketId)).pauseAlarmedAt).toEqual(late);
+    // Two crons at once raise it once.
+    const [a, b] = await Promise.all([alarmLongPauses(db, alarms, late), alarmLongPauses(db, alarms, late)]);
+    expect([...a, ...b]).toEqual([]);
   });
 });

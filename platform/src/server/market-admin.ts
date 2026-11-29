@@ -1,12 +1,20 @@
-import { and, eq, isNotNull, lte } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, lte, or } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { challenges, markets, verifiers, type Market } from '@/db/schema';
-import { pauseMarket, previewVoid, repause, resumeMarket, voidMarket, type PauseCause, type Voided } from './engine';
+import {
+  blockPauseReason,
+  pauseMarket,
+  previewVoid,
+  resumeMarket,
+  voidMarket,
+  type PauseCause,
+  type Voided,
+} from './engine';
 import { EngineError } from './errors';
 import type { Db } from './ledger';
 import { endVoidedRuns, releaseHeld } from './submissions';
 import type { Alarms } from './verification/alarms';
-import { settleMarket } from './verification/outcome';
+import { settleOne } from './verification/outcome';
 
 /**
  * An admin's remedies for a broken market (issue #16, after the pen-test's
@@ -21,9 +29,11 @@ export async function pause(marketId: string, adminId: string, reason: string, d
 }
 
 /**
- * Resumes a paused market, then starts the runs of the submissions it held
- * and settles it if its verdicts so far decide it. What fails after the
- * resume is done again by the minute's cron (`finishSnapshots`, `settleDue`).
+ * Resumes a paused market and, in the same transaction, settles it if its
+ * verdicts so far decide it: a market with a counted pass is never open for
+ * trading (M1ngXU's review of #132). Then starts the runs of the
+ * submissions it held; if that fails, the minute's cron does it
+ * (`finishSnapshots`), as it settles a market with a pass (`settleDue`).
  */
 export async function resume(
   marketId: string,
@@ -32,12 +42,11 @@ export async function resume(
   database: Db = getDb(),
   onlyIf?: PauseCause,
 ): Promise<Market | null> {
-  const market = await resumeMarket(marketId, adminId, reason, database, onlyIf);
-  if (market) {
-    await afterwards(market, database, async () => {
-      await settleMarket(market.id, database);
-    });
-  }
+  const market = await resumeMarket(marketId, adminId, reason, database, {
+    onlyIf,
+    settle: (tx, resumed) => settleOne(resumed, tx),
+  });
+  if (market) await afterwards(market, database);
   return market;
 }
 
@@ -79,13 +88,6 @@ async function afterwards(market: Market, database: Db, then?: () => Promise<voi
 
 type Blockable = { kind: 'verifier'; id: string } | { kind: 'challenge'; id: string };
 
-/** Who can still be blocked while the other is: a market paused for one stays paused for the other. */
-const OTHER: Record<PauseCause, PauseCause | null> = { verifier: 'challenge', challenge: 'verifier', admin: null };
-
-function pauseReason(kind: PauseCause, reason: string): string {
-  return `Its ${kind} was blocked: ${reason}`;
-}
-
 /**
  * Blocks a verifier or a challenge (`reason`), or unblocks it (`null`), and
  * pauses or resumes its open markets accordingly. A block pauses every open
@@ -113,18 +115,13 @@ export async function setBlock(
   for (const market of open) {
     try {
       if (reason !== null) {
-        if (market.pausedAt) continue;
-        await pauseMarket(market.id, adminId, pauseReason(what.kind, reason), database, what.kind);
+        // Paused already (seen under its lock: `market_paused`), it stays so for what paused it.
+        await pauseMarket(market.id, adminId, blockPauseReason(what.kind, reason), database, what.kind);
         changed.push(market.id);
         continue;
       }
       if (market.pausedFor !== what.kind) continue;
-      const other = OTHER[what.kind]!;
-      const stillBlocked = await otherBlock(market, other, database);
-      if (stillBlocked !== null) {
-        await repause(market.id, what.kind, other, pauseReason(other, stillBlocked), database);
-        continue;
-      }
+      // Stays paused, for the other block, if its challenge or verifier is still blocked (`resumeMarket`).
       const resumed = await resume(market.id, adminId, `Its ${what.kind} was unblocked`, database, what.kind);
       if (resumed) changed.push(market.id);
     } catch (err) {
@@ -133,15 +130,6 @@ export async function setBlock(
     }
   }
   return changed;
-}
-
-async function otherBlock(market: Market, other: PauseCause, database: Db): Promise<string | null> {
-  if (other === 'verifier') {
-    const [v] = await database.select().from(verifiers).where(eq(verifiers.id, market.verifierId));
-    return v?.blockedReason ?? null;
-  }
-  const [c] = await database.select().from(challenges).where(eq(challenges.id, market.challengeId));
-  return c?.blockedReason ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -153,23 +141,28 @@ const DAY_MS = 86_400_000;
 /**
  * Raises an alarm for each market paused for more than a day, once a day:
  * a pause that nobody ends keeps its traders' money and its provers waiting.
- * The web Worker calls it every minute. Returns the markets it raised one for.
+ * The web Worker calls it every minute; when it last raised one is stored
+ * (`markets.pause_alarmed_at`, M1ngXU's review of #132), so a missed minute
+ * doesn't skip a day, and two crons at once raise it once. Returns the
+ * markets it raised one for.
  */
 export async function alarmLongPauses(database: Db, alarms: Alarms, now: Date = new Date()): Promise<string[]> {
+  const dayAgo = new Date(now.getTime() - DAY_MS);
+  // Claimed before it is raised: an alarm lost on the way is lost, not raised twice.
   const long = await database
-    .select()
-    .from(markets)
+    .update(markets)
+    .set({ pauseAlarmedAt: now })
     .where(
       and(
         eq(markets.status, 'open'),
         isNotNull(markets.pausedAt),
-        lte(markets.pausedAt, new Date(now.getTime() - DAY_MS)),
+        lte(markets.pausedAt, dayAgo),
+        or(isNull(markets.pauseAlarmedAt), lte(markets.pauseAlarmedAt, dayAgo)),
       ),
-    );
+    )
+    .returning();
   const raised: string[] = [];
   for (const m of long) {
-    // In the first minute of each further day.
-    if ((now.getTime() - m.pausedAt!.getTime()) % DAY_MS >= 60_000) continue;
     const days = Math.floor((now.getTime() - m.pausedAt!.getTime()) / DAY_MS);
     const message = `Market ${m.slug} has been paused for ${days} day${days === 1 ? '' : 's'}: ${m.pauseReason}`;
     await alarms.raise({ kind: 'market_paused_long', marketId: m.id, message }).catch(() => {});

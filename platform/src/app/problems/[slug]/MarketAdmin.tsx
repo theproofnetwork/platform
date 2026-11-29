@@ -11,9 +11,11 @@ const MAX_REASON = 1000;
 /** The wire form of `S.VoidPreview`. */
 interface VoidPreviewJson {
   refunds: { handle: string; refundMicro: string }[];
-  clawbacks: { handle: string; owedMicro: string; collectedMicro: string }[];
+  clawbacks: { handle: string; owedMicro: string; collectedMicro: string; debtMicro: string }[];
   creatorMicro: string;
   shortfallMicro: string;
+  payoutMicro: string;
+  maxPayoutMicro: string;
   stake: boolean;
 }
 
@@ -22,8 +24,9 @@ interface VoidPreviewJson {
  * it, each with a reason, which the market then shows. Through
  * `POST /markets/{id}/pause`, `/resume` and `/void`; shown to admins only,
  * and the API checks again. Voiding asks first, with what it would move
- * (`GET /markets/{id}/void/preview`): a shortfall the treasury would pay is a
- * warning there, and confirming accepts that much and no more.
+ * (`GET /markets/{id}/void/preview`): every account it takes money back
+ * from, with the amount, and in red the debt it leaves those who spent their
+ * gain; confirming accepts that much debt and no more.
  */
 export function MarketAdmin({ market, onDone }: { market: MarketJson; onDone: () => void }) {
   const [reason, setReason] = useState('');
@@ -75,6 +78,7 @@ export function MarketAdmin({ market, onDone }: { market: MarketJson; onDone: ()
   const missing = !reason.trim();
   const shortfall = preview ? BigInt(preview.shortfallMicro) : 0n;
   const owed = preview?.clawbacks.filter((c) => BigInt(c.owedMicro) > 0n) ?? [];
+  const tooLarge = preview ? BigInt(preview.payoutMicro) > BigInt(preview.maxPayoutMicro) : false;
   return (
     <section aria-label="Admin" className="mt-6 border border-rule p-3 font-sans text-sm">
       <Field label={`Reason (public: the market shows it) · ${market.label}`} className="mt-0">
@@ -105,18 +109,40 @@ export function MarketAdmin({ market, onDone }: { market: MarketJson; onDone: ()
               its collateral{preview ? ` (${money(BigInt(preview.creatorMicro))})` : ''}
               {owed.length > 0 && `, and ${owed.length} that took out more than they paid in pay it back`}. Submissions
               that only this market counts end. This can’t be undone.
+              {owed.length > 0 && (
+                // Spans, not a list: the dialog's description is a paragraph.
+                <span className="mt-2 block">
+                  Taken back:
+                  <span className="mt-1 block max-h-40 overflow-y-auto pl-3">
+                    {owed.map((c) => (
+                      <span key={c.handle} className="block">
+                        @{c.handle}: {money(BigInt(c.owedMicro))}
+                        {BigInt(c.debtMicro) > 0n && (
+                          <span className="text-down"> ({money(BigInt(c.debtMicro))} of it as debt)</span>
+                        )}
+                      </span>
+                    ))}
+                  </span>
+                </span>
+              )}
               {shortfall > 0n && (
                 <b className="mt-2 block text-down">
-                  Warning: {money(shortfall)} can’t be taken back from traders who already spent it. The treasury pays
-                  it, so that every refund is whole.
+                  Warning: {money(shortfall)} can’t be taken from the balances of traders who already spent it. Their
+                  balances go below 0 by that much: they can sell, but not buy, until they have repaid it.
+                </b>
+              )}
+              {tooLarge && preview && (
+                <b className="mt-2 block text-down">
+                  It would pay out {money(BigInt(preview.payoutMicro))}, more than the{' '}
+                  {money(BigInt(preview.maxPayoutMicro))} one void may: it will be refused.
                 </b>
               )}
             </>
           }
-          confirm={shortfall > 0n ? `Void, the treasury pays ${money(shortfall)}` : 'Void market'}
+          confirm={shortfall > 0n ? `Void, leaving ${money(shortfall)} of debt` : 'Void market'}
           onConfirm={() => void send('void')}
         >
-          <Button size="md" className="bg-down" disabled={busy || missing || !preview || preview.stake}>
+          <Button size="md" className="bg-down" disabled={busy || missing || !preview || preview.stake || tooLarge}>
             Void
           </Button>
         </ConfirmDialog>

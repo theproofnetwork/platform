@@ -30,6 +30,7 @@ export async function cardsFor(rows: MarketView[], now = new Date()): Promise<Ca
           label: m.label,
           dueAt: m.dueAt.toISOString(),
           status: m.status,
+          paused: m.pause !== null && m.pause !== undefined,
           resolvedOutcome: m.resolvedOutcome,
           yes,
           yesDayAgo: m.status === 'resolved' ? null : (dayAgo.get(m.id) ?? null),

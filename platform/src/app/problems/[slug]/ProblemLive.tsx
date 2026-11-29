@@ -900,6 +900,14 @@ function SolvedBy({
                         <span className={m.resolvedOutcome === 'yes' ? 'text-up' : 'text-down'}>
                           {m.resolvedOutcome.toUpperCase()} ✓
                         </span>
+                      ) : m.status === 'voided' ? (
+                        <Tip content="Voided by an admin: every order was reversed">
+                          <span className="text-xs text-muted">voided</span>
+                        </Tip>
+                      ) : m.pause ? (
+                        <Tip content={`Paused by an admin: ${m.pause.reason}`}>
+                          <span className="text-xs text-muted">paused</span>
+                        </Tip>
                       ) : m.status === 'closed' ? (
                         <Tip
                           content={
@@ -1080,7 +1088,7 @@ function AdminNotice({ market, several }: { market: MarketJson; several: boolean
           <b>{which} was voided by an admin</b> on {day(market.voided!.at)}: {market.voided!.reason}
           <div className="mt-1 text-muted">
             It ended without an outcome, and every order was reversed: each trader got back what they paid in net, and
-            gave back what they took out above that.
+            gave back what they took out above that, owing what they had already spent.
           </div>
         </>
       )}
