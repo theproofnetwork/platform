@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
+import { logit, sigmoid } from '@/lib/forecast';
 import {
   afterPlacing,
   beliefOf,
@@ -42,7 +43,7 @@ describe('#78: the trading widget trades from the market price and sells the oth
   it('moving up while holding NO sells the NO first, then buys YES with the rest; moving down mirrors it', () => {
     const held = 50 * SHARE;
     const up = stageForTarget(0.4, B, 0, held, 0.7)!;
-    expect(up.before).toEqual({ side: 'no', amountMicro: expect.any(Number) });
+    expect(up.before).toEqual({ side: 'no', amountMicro: expect.any(Number), sharesMicro: -held });
     expect(up.before!.amountMicro).toBeLessThan(0);
     expect(up).toMatchObject({ side: 'yes' });
     expect(up.amountMicro).toBeGreaterThan(0);
@@ -97,6 +98,18 @@ describe('#78: the trading widget trades from the market price and sells the oth
         },
       ),
     );
+  });
+
+  it('a staged sale fixes its shares: all held is exactly held, whatever the price does by Bet (#78 review)', () => {
+    const held = 80 * SHARE;
+    // Holding NO, dragging far up: sell all the NO, then buy YES.
+    const s = stageForTarget(0.4, B, 0, held, 0.8)!;
+    expect(s.before).toMatchObject({ side: 'no', sharesMicro: -held });
+    // The price moved after staging, by someone else's trade: still exactly the shares held, not a money
+    // amount turned into shares at the new price.
+    for (const later of [0.35, 0.4, 0.45]) expect(orderShares(later, B, s.before!)).toBe(BigInt(-held));
+    // The YES price after the sale follows from those shares.
+    expect(stagedPrice(0.4, B, s.before!)).toBeCloseTo(sigmoid(logit(0.4) + held / B), 9);
   });
 
   it('places every sale before any buy, and a market’s sale before its buy', () => {

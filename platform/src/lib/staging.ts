@@ -6,10 +6,29 @@
  */
 import { betToPrice, logit, priceAfterSpend, PRICE_EPS, sharesBetween, sigmoid } from './forecast';
 
-/** One order of a stage: spend `amountMicro` on `side` (> 0), or sell `side` shares for that much (< 0). */
+/**
+ * One order of a stage: spend `amountMicro` on `side` (> 0), or sell `side` shares for that much (< 0). A sale
+ * also fixes its shares, `sharesMicro` (< 0), when it is staged (#78's review): the shares sold are those shown
+ * and held, whatever the price does meanwhile, and the amount is what they must fetch at least.
+ */
 export interface Leg {
   side: 'yes' | 'no';
   amountMicro: number;
+  sharesMicro?: number;
+}
+
+/** A leg's own fields, without a stage's others. */
+function legOf(l: Leg): Leg {
+  return l.sharesMicro === undefined
+    ? { side: l.side, amountMicro: l.amountMicro }
+    : { side: l.side, amountMicro: l.amountMicro, sharesMicro: l.sharesMicro };
+}
+
+/** The YES price after one leg from `q`: by its fixed shares, or by its amount. */
+function priceAfterLeg(q: number, leg: Leg, b: number): number | null {
+  if (leg.sharesMicro === undefined) return priceAfterSpend(q, leg.side, leg.amountMicro, b);
+  // Selling YES lowers the YES price as buying NO does; selling NO raises it.
+  return sigmoid(logit(q) + (leg.side === 'yes' ? leg.sharesMicro : -leg.sharesMicro) / b);
 }
 
 /**
@@ -23,7 +42,7 @@ export interface Stage extends Leg {
 
 /** A stage's orders in the order they are placed: the sale `before` it, if any, then its own. */
 export function legsOf(s: Leg & { before?: Leg }): Leg[] {
-  const main = { side: s.side, amountMicro: s.amountMicro };
+  const main = legOf(s);
   return s.before ? [s.before, main] : [main];
 }
 
@@ -41,7 +60,7 @@ type Staged = Leg & { before?: Leg };
  */
 export function stagedPrice(p: number, b: number, s: Staged): number | null {
   let q: number | null = p;
-  for (const leg of legsOf(s)) q = q === null ? null : priceAfterSpend(q, leg.side, leg.amountMicro, b);
+  for (const leg of legsOf(s)) q = q === null ? null : priceAfterLeg(q, leg, b);
   return q;
 }
 
@@ -55,6 +74,8 @@ export function legStart(p: number, b: number, s: Staged): number | null {
  * `null` when a sale is impossible.
  */
 export function stagedShares(p: number, b: number, s: Staged): number | null {
+  // A sale's shares are fixed when it is staged.
+  if (s.sharesMicro !== undefined) return s.sharesMicro;
   const from = legStart(p, b, s);
   const q = from === null ? null : priceAfterSpend(from, s.side, s.amountMicro, b);
   return from === null || q === null ? null : sharesBetween(from, q, s.side, b);
@@ -94,7 +115,8 @@ export function stageForTarget(
   const up = delta > 0;
   const other: Leg['side'] = up ? 'no' : 'yes';
   const held = up ? heldNoMicro : heldYesMicro;
-  const toSell = Math.min(held, Math.abs(delta));
+  // Whole micro-shares: never more than held.
+  const toSell = Math.floor(Math.min(held, Math.abs(delta)));
   const legs: Leg[] = [];
   let from = p;
   if (toSell > 0) {
@@ -103,8 +125,10 @@ export function stageForTarget(
     const proceeds = betToPrice(after, p, b)?.cost ?? 0;
     const amountMicro = -centsTowardZero(proceeds);
     if (amountMicro !== 0) {
-      legs.push({ side: other, amountMicro });
-      from = priceAfterSpend(p, other, amountMicro, b) ?? p;
+      // The shares sold are fixed: all held means exactly what is held, whatever the price does by Bet.
+      const sale = { side: other, amountMicro, sharesMicro: -toSell };
+      legs.push(sale);
+      from = priceAfterLeg(p, sale, b) ?? p;
     }
   }
   const rest = Math.abs(delta) - toSell;
@@ -130,8 +154,8 @@ export interface PlacedLeg extends Leg {
  */
 export function placementOrder(stages: Stage[]): PlacedLeg[] {
   const legs = stages.flatMap((s): PlacedLeg[] => [
-    ...(s.before ? [{ marketId: s.marketId, role: 'before' as const, ...s.before }] : []),
-    { marketId: s.marketId, role: 'main', side: s.side, amountMicro: s.amountMicro },
+    ...(s.before ? [{ marketId: s.marketId, role: 'before' as const, ...legOf(s.before) }] : []),
+    { marketId: s.marketId, role: 'main', ...legOf(s) },
   ]);
   return [...legs.filter((l) => l.amountMicro < 0), ...legs.filter((l) => l.amountMicro >= 0)];
 }
@@ -144,7 +168,7 @@ export function afterPlacing(stages: Stage[], filled: Pick<PlacedLeg, 'marketId'
   const did = (s: Stage, role: PlacedLeg['role']) => filled.some((f) => f.marketId === s.marketId && f.role === role);
   return stages.flatMap((s): Stage[] => {
     const before = s.before && !did(s, 'before') ? s.before : undefined;
-    const main = did(s, 'main') ? undefined : { side: s.side, amountMicro: s.amountMicro };
+    const main = did(s, 'main') ? undefined : legOf(s);
     if (main) return [before ? { marketId: s.marketId, ...main, before } : { marketId: s.marketId, ...main }];
     return before ? [{ marketId: s.marketId, ...before }] : [];
   });
