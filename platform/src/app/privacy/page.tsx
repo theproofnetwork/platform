@@ -8,11 +8,8 @@ export const metadata: Metadata = {
   alternates: { canonical: '/privacy' },
 };
 
-/** Where questions about personal data, and account deletion, go. */
-const CONTACT = CONTACT_EMAIL;
-
 function Mail() {
-  return <ProseLink href={`mailto:${CONTACT}`}>{CONTACT}</ProseLink>;
+  return <ProseLink href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</ProseLink>;
 }
 
 /**
@@ -49,22 +46,29 @@ export default function PrivacyPage() {
             them, the problems you follow, and which of the mails below you want;
           </li>
           <li>
+            every version of the terms of use you agreed to, when, and how (on which page, or through which agent
+            sign-in);
+          </li>
+          <li>
             if an admin bans your account for malicious activity: when, by whom and why, also after the ban is lifted.
           </li>
         </ProseList>
         <p>
-          The legal basis is the contract you enter by signing up (GDPR Art. 6(1)(b)). It is kept while your account
-          exists. A sign-up whose address is never confirmed is deleted after a week. To delete your account, write to{' '}
-          <Mail /> from the address you signed up with.
+          The legal basis is the contract you enter by signing up, set out in the{' '}
+          <ProseLink href="/terms">terms of use</ProseLink> (GDPR Art. 6(1)(b)). It is kept while your account exists. A
+          sign-up whose address is never confirmed is deleted after a week. To delete your account, write to <Mail />{' '}
+          from the address you signed up with.
         </p>
       </ProseSection>
 
       <ProseSection title="What is public">
         <p>
           Comments show your display name, your handle and your current stake in that market. If your account is banned,
-          your profile, comments and markets say so, never why. A submitted proof shows your handle, its repository and
-          commit, and the result of checking it. The trade history of a market shows prices and sizes, not who traded.
-          Your email address is never shown to anyone.
+          your profile, comments and markets say so, never why. A proof that passes shows your handle, its repository
+          and commit, and the result of checking it; until then, and if it fails, only you and the admins see it. The
+          trade history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone.
+          What you published (comments, proofs, markets and challenges) stays public after your account ends, because
+          others&apos; markets and discussions depend on it.
         </p>
       </ProseSection>
 
@@ -90,8 +94,9 @@ export default function PrivacyPage() {
             address. The evidence from checking proofs is stored with Cloudflare R2.
           </li>
           <li>
-            <b>Cookies and browser storage</b> are only functional: the sign-in session, and a sign-up waiting for its
-            confirmation code. None of it tracks you elsewhere.
+            <b>Cookies and browser storage</b> are only functional: the sign-in session, a sign-up waiting for its
+            confirmation code, and what you typed into a form before signing in (kept in your browser for a day, and
+            never sent until you send the form). None of it tracks you elsewhere.
           </li>
         </ProseList>
         <p>

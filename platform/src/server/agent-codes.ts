@@ -6,7 +6,8 @@ import { apikey, user } from '@/db/auth-schema';
 import { agentCodes, type Account } from '@/db/schema';
 import { agentCodeMail } from '@/lib/auth-mails';
 import { normalizeEmail } from '@/lib/email-address';
-import { ensureAccountForUser } from './accounts';
+import { TERMS_VERSION } from '@/lib/terms';
+import { acceptTerms, ensureAccountForUser } from './accounts';
 import { ApiError } from './api/errors';
 import { clientIp } from './api/http';
 import { isUserBanned, requireUserNotBanned } from './bans';
@@ -258,7 +259,12 @@ export async function redeemAgentCode(
     throw new ApiError(422, 'invalid_code', 'that code is not a live agent code; ask for a new one');
   }
   // After the commit, like Better Auth's `afterEmailVerification`; idempotent, and repeated lazily by any session.
-  const account = await ensureAccountForUser(person, database);
+  let account = await ensureAccountForUser(person, database);
+  // The mail with the code says that giving it to an agent is agreeing to the
+  // terms of use (`agentCodeMail`), and only the inbox had it (#103). A code
+  // from a signed-in person's prompt agrees to nothing here: that person is
+  // asked on the site.
+  if (person.mailed) account = await acceptTerms(account, { version: TERMS_VERSION, how: 'agent_code' }, database);
   const minted = await mintToken({ account, name: agentKeyName(input.agent), scopes: ['read', 'trade'], agent: true });
   const signInUrl = person.mailed ? await browserSignInUrl(person.email) : undefined;
   return { ...minted, accountId: account.id, ...(signInUrl ? { signInUrl } : {}) };

@@ -308,7 +308,7 @@ export function banNotice(siteUrl: string, account: Pick<Account, 'handle' | 'ba
       { kind: 'quote', text: account.banReason ?? '' },
       {
         kind: 'p',
-        text: 'The rule: an account used for malicious activity, such as abusive comments, illegal content, or misleading or malicious markets or challenges, can be banned.',
+        text: `The rule: an account used for malicious activity, such as abusive comments, illegal content, or misleading or malicious markets or challenges, can be banned (the terms of use, ${new URL('/terms', siteUrl)}, "What is not allowed" and "Moderation").`,
       },
       {
         kind: 'p',

@@ -1,5 +1,25 @@
 import type { Pool } from 'pg';
 
+/** Of `verify.nodes`, what the web app reads for the admin board (issue #81): all but `token_sha256`. */
+const NODE_COLUMNS_APP_READS = [
+  'id',
+  'pool',
+  'cpus',
+  'memory_mb',
+  'disk_mb',
+  'expires_at',
+  'revoked_at',
+  'last_seen_at',
+  'failures',
+  'failed_at',
+  'bundle',
+  'instance_id',
+  'started_at',
+  'ended_at',
+  'price_per_hour_micro',
+  'accounted_until',
+].join(', ');
+
 /**
  * What the two runtime roles may do, applied after every migration. `app` is
  * the web app, `verify` the verification Worker; a database without them
@@ -7,14 +27,17 @@ import type { Pool } from 'pg';
  *
  * `verify` writes only its own schema, so it can't touch markets or play money.
  * `app` queues jobs, tops up and opens wallets and reads the outbox, but can't
- * change a job once it's queued or rewrite the usage ledger.
+ * change a job once it's queued or rewrite the usage ledger. For the admin
+ * board (issue #81) it also reads archives and nodes, but never a node's token
+ * hash (`NODE_COLUMNS_APP_READS`), and it writes neither.
  */
 const GRANTS: Record<'app' | 'verify', string[]> = {
   app: [
     'grant usage on schema public, verify to app',
     'grant select, insert, update, delete on all tables in schema public to app',
     'grant usage on all sequences in schema public, verify to app',
-    'grant select on verify.wallets, verify.usage_entries, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.outbox, verify.images, verify.cloud_spend, verify.fetch_usage to app',
+    'grant select on verify.wallets, verify.usage_entries, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.outbox, verify.images, verify.cloud_spend, verify.fetch_usage, verify.archives to app',
+    `grant select (${NODE_COLUMNS_APP_READS}) on verify.nodes to app`,
     'grant insert on verify.images to app',
     'grant update (name, status, failures, error) on verify.images to app',
     'grant insert on verify.fetches, verify.runs, verify.steps, verify.jobs, verify.wallets, verify.usage_entries to app',

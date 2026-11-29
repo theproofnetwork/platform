@@ -17,7 +17,7 @@ export async function resetDatabase(): Promise<void> {
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.runs, verify.usage_entries, verify.wallets, verify.cloud_spend, verify.nodes, verify.run_fetches, verify.fetches, verify.fetch_usage, verify.archives, verify.images, verify.stale_objects,
       events, account_ban_events, rate_limit_buckets, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
-      ledger_entries, positions, orders, outcomes, pending_markets, markets, problems, challenges, verifiers, accounts,
+      ledger_entries, positions, orders, outcomes, pending_markets, market_admin_events, markets, problems, challenges, verifiers, accounts,
       agent_codes, agent_links, apikey, session, account, verification, "user"
     restart identity cascade
   `);

@@ -9,7 +9,11 @@ export type AlarmKind =
   | 'node_failing'
   | 'queue_stuck'
   | 'outbox_stuck'
-  | 'settle_failed';
+  | 'settle_failed'
+  /** A market waits: on a stalled submission (#109), or past its due date for a `couldnt_finish` to be submitted again (#85). */
+  | 'market_held'
+  /** A market paused by an admin for over a day (issue #16). */
+  | 'market_paused_long';
 
 export interface Alarm {
   kind: AlarmKind;
