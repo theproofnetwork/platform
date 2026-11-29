@@ -1,0 +1,358 @@
+'use client';
+
+import Link from 'next/link';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
+import {
+  cardKind,
+  challengeForecasts,
+  openMarkets,
+  priceChange,
+  shiftArrow,
+  totalVolumeMicro,
+  type CardJson,
+  type CardMarket,
+  type CardSize,
+} from '@/lib/cards';
+import { expectedShiftDays } from '@/lib/forecast';
+import { day, money, pct } from '@/lib/format';
+import { problemPath } from '@/lib/links';
+import { shortId } from '@/lib/problem-numbers';
+import { cn, Tip } from '@/components/ui';
+import { PredictionPlot } from './PredictionPlot';
+import { Sparkline } from './Sparkline';
+import { VerifierMark } from './VerifierMark';
+
+/**
+ * A problem in a list (issue #77): a challenge card when two or more of its
+ * markets are open, else a market card for the row's market.
+ */
+export function ProblemCard({ card, size, children }: { card: CardJson; size: CardSize; children?: ReactNode }) {
+  return cardKind(card) === 'challenge' ? (
+    <ChallengeCard card={card} size={size}>
+      {children}
+    </ChallengeCard>
+  ) : (
+    <MarketCard card={card} size={size}>
+      {children}
+    </MarketCard>
+  );
+}
+
+/** Where the card links: what a click on one of its hints opens. */
+const CardHref = createContext('');
+
+/**
+ * A hint on a card's figure, shown at once on hover (#78). Raised above the link that covers the card, so the pointer
+ * reaches it, and itself a link to the problem, as the rest of the card is: a click, a Ctrl-click or a middle click
+ * does what it does anywhere on the card. No focus stop: the card has many, and its title is the link to reach.
+ */
+function CardTip({ content, children }: { content: ReactNode; children: ReactNode }) {
+  const href = useContext(CardHref);
+  return (
+    <Tip content={content}>
+      <Link href={href} tabIndex={-1} className="relative z-10 text-inherit no-underline">
+        {children}
+      </Link>
+    </Tip>
+  );
+}
+
+/** The frame every card shares: a box that links to the problem as a whole, with room for links of its own above it. */
+function Frame({
+  href,
+  title,
+  size,
+  children,
+  extra,
+}: {
+  href: string;
+  title: string;
+  size: CardSize;
+  children: ReactNode;
+  extra?: ReactNode;
+}) {
+  return (
+    <article
+      aria-label={title}
+      className={cn(
+        'group relative border border-rule bg-card px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors hover:border-rule-strong',
+        size === 'large' && 'py-4',
+      )}
+    >
+      <CardHref.Provider value={href}>{children}</CardHref.Provider>
+      {extra}
+      {/* The title's link covers the card; the verifier mark and other links sit above it. */}
+      <Link href={href} aria-hidden="true" tabIndex={-1} className="absolute inset-0" />
+    </article>
+  );
+}
+
+/** The title, after the problem's short id (issue #38), which people write to link it. */
+function Title({ href, title, size, number }: { href: string; title: string; size: CardSize; number: number }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  // Whether the title is cut off, checked as the pointer enters the card: only then does hovering show it in full, in
+  // a tooltip (`[data-title-full]`, app/globals.css; issue #77).
+  useEffect(() => {
+    const el = ref.current;
+    const card = el?.closest('article');
+    if (!el || !card) return;
+    const enter = () => el.toggleAttribute('data-overflow', el.scrollWidth > el.clientWidth + 1);
+    card.addEventListener('mouseenter', enter);
+    return () => card.removeEventListener('mouseenter', enter);
+  }, []);
+  return (
+    <h3
+      ref={ref}
+      data-card-title
+      className={cn('min-w-0 truncate font-normal', size === 'large' ? 'text-[19px]' : 'text-[17px]')}
+    >
+      {/* The full title, shown above the card on hover when this one is cut off. */}
+      <span data-title-full aria-hidden="true">
+        <span className="mr-2 font-mono text-xs">{shortId(number)}</span>
+        {title}
+      </span>
+      {/* The short id shows only while the card is hovered or focused (issue #77). */}
+      <span
+        data-short-id
+        className="mr-2 hidden font-mono text-xs text-faint group-focus-within:inline group-hover:inline"
+      >
+        {shortId(number)}
+      </span>
+      <Link href={href} className="relative z-10 hover:underline">
+        {title}
+      </Link>
+    </h3>
+  );
+}
+
+function Volume({ micro, className }: { micro: bigint; className?: string }) {
+  return (
+    <CardTip content="Volume traded">
+      <span className={cn('font-mono text-[13px] whitespace-nowrap text-muted', className)}>{money(micro, 0)}</span>
+    </CardTip>
+  );
+}
+
+/** ▲ green or ▼ red. */
+function Arrow({ up }: { up: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('mr-1 inline-block align-[0.05em] text-[13px] leading-none', up ? 'text-up' : 'text-down')}
+    >
+      {up ? '▲' : '▼'}
+    </span>
+  );
+}
+
+/** A market's YES price with its change over the last day; its outcome once resolved. */
+function Price({ m, className }: { m: CardMarket; className?: string }) {
+  if (m.status === 'resolved' && m.resolvedOutcome)
+    return (
+      <span className={cn('font-mono text-[15px]', m.resolvedOutcome === 'yes' ? 'text-up' : 'text-down', className)}>
+        {m.resolvedOutcome.toUpperCase()} ✓
+      </span>
+    );
+  const d = priceChange(m);
+  return (
+    <CardTip
+      content={d === null ? 'YES price' : `YES price, ${d > 0 ? 'up' : 'down'} ${pct(Math.abs(d), true)} in a day`}
+    >
+      <span className={cn('font-mono text-[15px] whitespace-nowrap', className)}>
+        {d !== null && <Arrow up={d > 0} />}
+        {pct(m.yes)}
+      </span>
+    </CardTip>
+  );
+}
+
+function dueLine(m: CardMarket): string {
+  if (m.status === 'open') return `due ${day(m.dueAt)}`;
+  if (m.status === 'closed') return `closed ${day(m.dueAt)}, verifying`;
+  return `resolved ${m.resolvedOutcome?.toUpperCase() ?? ''}`;
+}
+
+/**
+ * One market: a problem and one due date, in four sizes (issue #77): the
+ * title, the due date, the verifier, the volume and the YES price with its
+ * change over a day; `wide` and `large` add its price history.
+ */
+export function MarketCard({ card, size, children }: { card: CardJson; size: CardSize; children?: ReactNode }) {
+  const m = card.markets.find((x) => x.id === card.focus) ?? card.markets[0];
+  const href = problemPath(card.problem, m.slug);
+  const due = <span className="whitespace-nowrap text-subtle">{dueLine(m)}</span>;
+  const verifier = <VerifierMark verifier={card.verifier} className="text-subtle" />;
+  const volume = <Volume micro={BigInt(m.volumeMicro)} />;
+  const price = <Price m={m} />;
+  const plot = <Sparkline points={m.history} now={card.now} height={size === 'large' ? 120 : 66} />;
+  return (
+    <Frame href={href} title={card.problem.title} size={size} extra={children}>
+      <Layout
+        size={size}
+        title={<Title href={href} title={card.problem.title} size={size} number={card.problem.number} />}
+        a={due}
+        b={verifier}
+        volume={volume}
+        value={price}
+        plot={m.history.length > 1 ? plot : null}
+      />
+    </Frame>
+  );
+}
+
+/**
+ * A problem with several open markets (issue #77): the expected solve date 𝔼
+ * from all of them and how it moved in a day (in days; later is ▼ red, as the prices behind it sank), the
+ * verifier, the total volume; `wide` and `large` add the prediction plot. In
+ * `narrow`, without a forecast, the next market and its price stand in.
+ */
+export function ChallengeCard({ card, size, children }: { card: CardJson; size: CardSize; children?: ReactNode }) {
+  const href = problemPath(card.problem);
+  const { now, dayAgo } = challengeForecasts(card);
+  const open = openMarkets(card);
+  const next = open[0];
+  const shift = expectedShiftDays(now, dayAgo);
+  const e = now?.expected ?? null;
+  const a =
+    e !== null ? (
+      <CardTip content="Expected solve date, from all its markets">
+        <span className="whitespace-nowrap text-subtle">𝔼 {day(new Date(e))}</span>
+      </CardTip>
+    ) : (
+      <span className="whitespace-nowrap text-subtle">next {day(next.dueAt)}</span>
+    );
+  const value =
+    e !== null ? (
+      <CardTip
+        content={
+          shift ? `𝔼 moved ${Math.abs(shift)} days ${shift > 0 ? 'later' : 'earlier'} in a day` : 'No change in a day'
+        }
+      >
+        <span className="font-mono text-[15px] whitespace-nowrap">
+          {shift ? (
+            <>
+              <Arrow up={shiftArrow(shift) === 'up'} />
+              {Math.abs(shift)}d
+            </>
+          ) : (
+            <span className="text-faint">±0d</span>
+          )}
+        </span>
+      </CardTip>
+    ) : (
+      <Price m={next} />
+    );
+  const plot = now ? (
+    <PredictionPlot
+      f={now}
+      markets={open.map((m) => ({ id: m.id, at: Date.parse(m.dueAt), yes: m.yes }))}
+      height={size === 'large' ? 130 : 66}
+      axes={size === 'large'}
+    />
+  ) : null;
+  return (
+    <Frame href={href} title={card.problem.title} size={size} extra={children}>
+      <Layout
+        size={size}
+        title={<Title href={href} title={card.problem.title} size={size} number={card.problem.number} />}
+        a={a}
+        b={<VerifierMark verifier={card.verifier} className="text-subtle" />}
+        volume={<Volume micro={totalVolumeMicro(card)} />}
+        value={value}
+        plot={plot}
+      />
+    </Frame>
+  );
+}
+
+/**
+ * Where each part goes in each size, as in the mockups. `wide` falls back to
+ * `narrow`'s arrangement in a narrow container, so one list works on a phone.
+ */
+function Layout({
+  size,
+  title,
+  a,
+  b,
+  volume,
+  value,
+  plot,
+}: {
+  size: CardSize;
+  title: ReactNode;
+  a: ReactNode;
+  b: ReactNode;
+  volume: ReactNode;
+  value: ReactNode;
+  plot: ReactNode;
+}) {
+  const meta = 'flex items-baseline justify-between gap-3 font-serif text-[14px]';
+  if (size === 'thin')
+    return (
+      <div className="space-y-1">
+        <div className="flex items-baseline justify-between gap-4">
+          {title}
+          {volume}
+        </div>
+        <div className={meta}>
+          {a}
+          {b}
+          {value}
+        </div>
+      </div>
+    );
+  const narrow = (
+    <div className="space-y-1.5">
+      {title}
+      <div className={meta}>
+        {a}
+        {b}
+      </div>
+      <div className="flex items-baseline justify-between gap-3">
+        {volume}
+        {value}
+      </div>
+    </div>
+  );
+  if (size === 'narrow') return narrow;
+  if (size === 'wide')
+    return (
+      <div className="@container">
+        {/* Side by side from 28rem, so it keeps its chart in a half-width column (the home page's grid, issue #77). */}
+        <div className="@md:hidden">{narrow}</div>
+        <div className="hidden items-center gap-5 @md:flex">
+          {/* Without a plot (no trades yet), the left block takes its room. */}
+          <div className={cn('min-w-0 space-y-1.5', plot ? 'w-[38%]' : 'flex-1')}>
+            {title}
+            <div className={meta}>
+              {a}
+              {b}
+            </div>
+          </div>
+          {plot && <div className="min-w-0 flex-1">{plot}</div>}
+          <div className="flex w-20 shrink-0 flex-col items-end gap-1.5">
+            {volume}
+            {value}
+          </div>
+        </div>
+      </div>
+    );
+  return (
+    <div className="@container">
+      <div className="flex flex-col gap-4 @xl:flex-row @xl:items-center">
+        <div className={cn('min-w-0 space-y-2', plot ? '@xl:w-[42%]' : 'flex-1')}>
+          {title}
+          <div className={meta}>
+            {a}
+            {b}
+          </div>
+          <div className="flex items-baseline justify-between gap-3">
+            {volume}
+            {value}
+          </div>
+        </div>
+        {plot && <div className="min-w-0 flex-1">{plot}</div>}
+      </div>
+    </div>
+  );
+}

@@ -5,7 +5,11 @@
  *
  *   npm run verifier:register -- --by <admin handle> verifier.json
  *
- * The file is a CreateVerifierRequest, with the manifest.
+ * The file is a CreateVerifierRequest, with the manifest and, if it has any,
+ * `versions`: what the verifier checks with at that commit, e.g.
+ * `{ "lean": "v4.34.0-rc2" }` (issue #79). For the Lean verifier, the Lean
+ * verifier workflow prints them from `verifiers/lean/toolchain.lock` at the
+ * commit it built. They can't be changed after, so take them from that commit.
  */
 import 'dotenv/config';
 import { readFileSync } from 'node:fs';
@@ -32,6 +36,7 @@ async function main() {
   if (!admin) throw new Error(`no account with the handle ${by}`);
   const verifier = await createVerifier({ ...body, createdBy: admin.id }, db);
   console.log(`registered verifier ${verifier.slug} (${verifier.id}): ${verifier.image}`);
+  console.log(`versions: ${JSON.stringify(verifier.versions)}`);
   await getPool().end();
 }
 

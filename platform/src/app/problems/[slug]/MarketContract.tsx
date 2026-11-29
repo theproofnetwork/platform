@@ -2,8 +2,10 @@
 
 import type { ReactNode } from 'react';
 import type { MarketJson } from '@/components/market-types';
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui';
+import { CopyNote, OriginalLink } from '@/components/OurCopy';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
+import { problemSourcePath } from '@/lib/source-view';
 
 /**
  * A market's contract (issue #62): its terms and everything it is pinned to,
@@ -35,7 +37,7 @@ export function ContractBody({ market }: { market: MarketJson }) {
       <Section title="Terms">
         <p className="mb-2 leading-relaxed">
           Resolves <b>YES</b> if a submission made by the due date passes the verifier below on the challenge below, and{' '}
-          <b>NO</b> once none made by then can pass. Trading stops at the due date; the market stays closed until every
+          <b>NO</b> once none made by then can pass. Trading stops at the due date. The market stays closed until every
           submission made in time has a verdict.
         </p>
         <Rows>
@@ -71,17 +73,16 @@ export function ContractBody({ market }: { market: MarketJson }) {
           {git && (
             <>
               <Row label="Repository">
-                <Ext href={git.repoUrl}>{git.repoUrl.replace(/^https:\/\//, '')}</Ext>
+                <Mono>{git.repoUrl.replace(/^https:\/\//, '')}</Mono> <OriginalLink href={git.repoUrl} />
               </Row>
               <Row label="Commit">
-                <Ext href={`${git.repoUrl}/commit/${git.commit}`} mono>
-                  {git.commit}
-                </Ext>
+                <Mono>{git.commit}</Mono> <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} />
               </Row>
             </>
           )}
           {challenge.snapshot && (
             <>
+              <Row label="Our copy">taken {utc(challenge.createdAt)}</Row>
               <Row label="Tree sha256">
                 <Mono>{challenge.snapshot.sha256}</Mono>
               </Row>
@@ -90,12 +91,29 @@ export function ContractBody({ market }: { market: MarketJson }) {
               </Row>
             </>
           )}
-          {challenge.sourceUrl && (
+          {git && (
             <Row label="Source">
-              <Ext href={challenge.sourceUrl}>the module at this commit</Ext>
+              <a href={problemSourcePath(market.problem, '', challenge.id)} className="underline">
+                saved copy
+              </a>
+              {challenge.sourceUrl && (
+                <>
+                  {' · '}
+                  <OriginalLink href={challenge.sourceUrl} />
+                </>
+              )}
             </Row>
           )}
         </Rows>
+        {git && (
+          <CopyNote
+            of="challenge"
+            commit={git.commit}
+            snapshot={challenge.snapshot}
+            takenAt={challenge.createdAt}
+            href={problemSourcePath(market.problem, '', challenge.id)}
+          />
+        )}
       </Section>
 
       <Section title="Verifier">
@@ -104,29 +122,29 @@ export function ContractBody({ market }: { market: MarketJson }) {
             {verifier.name} <Mono className="text-muted">({verifier.slug})</Mono>
           </Row>
           <Row label="Repository">
-            <Ext href={vgit.repoUrl}>{vgit.repoUrl.replace(/^https:\/\//, '')}</Ext>
+            <Mono>{vgit.repoUrl.replace(/^https:\/\//, '')}</Mono> <OriginalLink href={vgit.repoUrl} />
           </Row>
           <Row label="Commit">
-            <Ext href={`${vgit.repoUrl}/commit/${vgit.commit}`} mono>
-              {vgit.commit}
-            </Ext>
+            <Mono>{vgit.commit}</Mono> <OriginalLink href={`${vgit.repoUrl}/commit/${vgit.commit}`} />
           </Row>
           <Row label="Content sha256">
             <Mono>{vgit.sha256}</Mono>
           </Row>
           <Row label="Folder">
-            <Ext href={`${vgit.repoUrl}/tree/${vgit.commit}/${verifier.locator.folder}`} mono>
-              {verifier.locator.folder}
-            </Ext>
+            <Mono>{verifier.locator.folder}</Mono>{' '}
+            <OriginalLink href={`${vgit.repoUrl}/tree/${vgit.commit}/${verifier.locator.folder}`} />
           </Row>
           <Row label="Image">
             <Mono>{verifier.locator.image}</Mono>
           </Row>
         </Rows>
+        <Fine className="leading-relaxed">
+          What runs is the image, pinned by its digest. The repository is its source.
+        </Fine>
       </Section>
 
       <p className="text-xs text-faint">
-        The title and description never decide anything; only what is pinned here does. As JSON:{' '}
+        The title and description never decide anything. Only what is pinned here does. As JSON:{' '}
         <a href={`/api/v1/markets/${market.id}`} className="underline">
           GET /api/v1/markets/{market.id.slice(0, 8)}…
         </a>
@@ -195,17 +213,4 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 function Mono({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <span className={`font-mono text-[12.5px] break-all ${className}`}>{children}</span>;
-}
-
-/** A link off the site. Hrefs come from the server's own locators (https GitHub URLs), never free text. */
-function Ext({ href, mono = false, children }: { href: string; mono?: boolean; children: ReactNode }) {
-  const safe = /^https:\/\/[^\s<>]+$/.test(href);
-  const body = mono ? <Mono>{children}</Mono> : <span className="break-all">{children}</span>;
-  return safe ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-      {body}
-    </a>
-  ) : (
-    body
-  );
 }

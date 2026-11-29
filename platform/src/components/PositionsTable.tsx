@@ -6,7 +6,7 @@ import { positionChange, type PositionJson } from './market-types';
 import { useOrder, type OrderResult } from './orders';
 import { OUTCOME } from './outcome';
 import { SellDialog } from './SellDialog';
-import { Badge, Fine, Note, Table, TableBody, TableCaption, Td, Th } from './ui';
+import { Badge, cn, Hint, Note, Table, TableBody, TableCaption, Td, Th, ScrollArea, Tip } from './ui';
 import { CURRENCY, money, pct, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath } from '@/lib/paths';
 
@@ -17,7 +17,7 @@ function payoutMultiple(p: PositionJson): string | null {
 }
 
 /** Why a position has no value (issue #48): it can't be sold any more. */
-const NO_SALE_VALUE = 'Not for sale: the market has stopped trading. It pays out when it resolves.';
+const NO_SALE_VALUE = 'Its market has stopped trading; it pays out when it resolves.';
 
 const pnlClass = (v: bigint | null) => (v === null || v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
 
@@ -51,31 +51,44 @@ export function PositionsTable({
   const [note, setNote] = useState<OrderResult | null>(null);
   return (
     <>
-      <div className="overflow-x-auto">
+      <ScrollArea>
         <Table>
           {caption && <TableCaption>{caption}</TableCaption>}
           <thead>
             <tr>
               <Th>Position</Th>
-              <Th numeric className="pl-6">
+              <Th numeric className="pl-6 whitespace-nowrap">
                 Staked
               </Th>
-              <Th numeric className="pl-6">
-                Bought @<sup>a</sup>
+              <Th numeric className="pl-6 whitespace-nowrap">
+                <Hint hint="Average price per share.">Bought @</Hint>
               </Th>
-              <Th numeric className="pl-6">
+              <Th numeric className="pl-6 whitespace-nowrap">
                 Payout
               </Th>
-              <Th numeric className="pl-6">
-                <button
-                  type="button"
-                  className="cursor-pointer font-semibold hover:text-accent"
-                  title={`Show in ${absolute ? 'percent' : CURRENCY}`}
-                  onClick={() => setAbsolute((a) => !a)}
-                >
-                  Value ({absolute ? CURRENCY : '%'})
-                </button>
-                <sup>b</sup>
+              <Th numeric className="pl-6 whitespace-nowrap">
+                <Hint hint="Sale value now minus cost.">Value</Hint>{' '}
+                {/* Which way the value is shown: the current one underlined (#78). */}
+                <span className="font-normal text-muted">
+                  (
+                  {([false, true] as const).map((abs, i) => (
+                    <span key={String(abs)}>
+                      {i > 0 && '/'}
+                      <button
+                        type="button"
+                        aria-pressed={absolute === abs}
+                        onClick={() => setAbsolute(abs)}
+                        className={cn(
+                          'cursor-pointer px-px hover:text-ink',
+                          absolute === abs && 'text-ink underline underline-offset-2',
+                        )}
+                      >
+                        {abs ? CURRENCY : '%'}
+                      </button>
+                    </span>
+                  ))}
+                  )
+                </span>
               </Th>
               <Th />
             </tr>
@@ -93,17 +106,7 @@ export function PositionsTable({
             ))}
           </TableBody>
         </Table>
-      </div>
-      <Fine>
-        <sup>a</sup> Average price paid per share. <sup>b</sup> Profit or loss if sold now, against what it cost. Click
-        the heading to switch between percent and {CURRENCY}.
-        {positions.some((p) => p.saleValueMicro === null) && (
-          <>
-            {' '}
-            <sup>c</sup> {NO_SALE_VALUE}
-          </>
-        )}
-      </Fine>
+      </ScrollArea>
       {note && <Note ok={note.ok}>{note.text}</Note>}
     </>
   );
@@ -164,19 +167,18 @@ function Row({
         {money(p.sharesMicro)}
         {payoutMultiple(p) && <span className="ml-1 font-sans text-[11px] text-muted">{payoutMultiple(p)}</span>}
       </Td>
-      <Td
-        numeric
-        className={`pl-6 ${pnlClass(change)}`}
-        title={p.saleValueMicro === null ? NO_SALE_VALUE : `Selling it all now pays ${money(p.saleValueMicro)}`}
-      >
-        {change === null ? (
+      <Td numeric className={`pl-6 ${pnlClass(change)}`}>
+        {/* Without a sale value, footnote c says why. */}
+        {change === null || p.saleValueMicro === null ? (
           <>
-            —<sup>c</sup>
+            <Hint hint={NO_SALE_VALUE} align="center">
+              —<span className="sr-only"> {NO_SALE_VALUE}</span>
+            </Hint>
           </>
-        ) : absolute ? (
-          signedMoney(change)
         ) : (
-          signedPctOf(change, basis)
+          <Tip content={`Selling it all now pays ${money(p.saleValueMicro)}`}>
+            <span tabIndex={0}>{absolute ? signedMoney(change) : signedPctOf(change, basis)}</span>
+          </Tip>
         )}
       </Td>
       {/* Pinned to the right edge: on a phone the table scrolls, and "Sell" was out of sight (issue #48). */}
