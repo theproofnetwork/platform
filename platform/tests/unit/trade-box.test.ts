@@ -1,0 +1,108 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { MarketJson } from '@/components/market-types';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh() {}, push() {} }),
+  usePathname: () => '/problems/100',
+}));
+const { TradeBox, QUICK_ADD } = await import('@/app/problems/[slug]/TradeBox');
+
+function market(over: Partial<MarketJson> = {}): MarketJson {
+  return {
+    id: 'm1',
+    slug: 'collatz-2027',
+    url: 'http://test.local/problems/100?market=collatz-2027',
+    kind: 'solved_by',
+    problem: { id: 'p', number: 100, slug: 'collatz', title: 'Collatz', url: 'http://test.local/problems/100', tags: [] },
+    label: 'by 31 Jan 2027',
+    question: 'Collatz solved by 31 Jan 2027?',
+    status: 'open',
+    creatorBanned: false,
+    challenge: {
+      id: 'c',
+      slug: 'collatz',
+      title: 'Collatz',
+      creatorBanned: false,
+      sourceUrl: null,
+      locator: { git: null, params: {} },
+      snapshot: null,
+      sources: null,
+      createdAt: '2026-10-01T09:00:00Z',
+    },
+    verifier: {
+      id: 'v',
+      slug: 'lean',
+      name: 'Lean 4',
+      locator: { git: { repoUrl: 'https://x', commit: 'b'.repeat(40), sha256: 'e'.repeat(64) }, folder: 'f', image: 'i' },
+      official: true,
+      versions: {},
+    },
+    dueAt: '2027-01-31T23:59:59.000Z',
+    b: 144269504,
+    collateralMicro: '100000000',
+    outcomes: [
+      { id: 'y', label: 'yes', sharesMicro: '0', price: 0.63 },
+      { id: 'n', label: 'no', sharesMicro: '0', price: 0.37 },
+    ],
+    volumeMicro: '0',
+    orderCount: 0,
+    lastTradeAt: null,
+    resolvedOutcome: null,
+    resolvedAt: null,
+    solution: null,
+    resubmitUntil: null,
+    createdAt: '2026-10-01T09:00:00Z',
+    ...over,
+  };
+}
+
+const render = (props: Partial<Parameters<typeof TradeBox>[0]> = {}) => {
+  const m = props.market ?? market();
+  return renderToStaticMarkup(
+    createElement(TradeBox, {
+      market: m,
+      markets: [m],
+      onPick() {},
+      signedIn: true,
+      positions: [],
+      onFilled() {},
+      onTimeline() {},
+      ...props,
+    }),
+  );
+};
+
+describe('the trade box (#171)', () => {
+  it('F-171-AC2: shows Buy and Sell, Yes and No at their prices, the amount in $𝕚, quick adds and one Trade button', () => {
+    const html = render();
+    expect(html).toContain('>Buy<');
+    expect(html).toContain('>Sell<');
+    expect(html).toMatch(/Yes <span[^>]*>63%</);
+    expect(html).toMatch(/No <span[^>]*>37%</);
+    expect(html).toContain('>$<');
+    expect(html).toContain('>𝕚<');
+    for (const n of QUICK_ADD) expect(html.replaceAll('<!-- -->', '')).toContain(`>+$${n}<`);
+    expect(html.match(/>Trade</g)).toHaveLength(1);
+    expect(html).toContain('Estimate the timeline');
+  });
+
+  it('F-171-AC3: names the market it trades, Yes picked first', () => {
+    const html = render();
+    expect(html).toContain('31 Jan 2027');
+    expect(html).toMatch(/aria-checked="true"[^>]*>Yes/);
+  });
+
+  it('F-171-AC4: signed out, the button is a black "Sign in" back to this page, not "Sign in to bet"', () => {
+    const html = render({ signedIn: false });
+    expect(html).toMatch(/<a class="[^"]*bg-ink[^"]*" href="\/sign-in\?next=%2Fproblems%2F100">Sign in<\/a>/);
+    expect(html).not.toContain('Sign in to bet');
+  });
+
+  it('F-171-AC5: a paused market says so and takes no amount', () => {
+    const html = render({ market: market({ pause: { since: '2026-11-01T00:00:00Z', reason: 'x' } }) });
+    expect(html).toContain('an admin has paused it');
+    expect(html).toMatch(/<input[^>]*disabled/);
+  });
+});
