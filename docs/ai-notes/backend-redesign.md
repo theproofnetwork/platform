@@ -49,7 +49,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 - **Accepted:** machines are shared, and a verifier runs once. Who escapes gVisor controls that machine until it ends, and can forge reports of jobs it leases. Nodes hold no credential but their tokens, lease nothing after 6 hours and are removed after 12.
 
 ## Decisions
-- **Yannick:** quota instead of a time limit; scale to zero on AWS; a challenge belongs to one verifier, with that verifier's fields, and the repository is optional; submissions are repositories for now; axioms are fixed; submission exports aren't kept (only their hash), challenge exports are kept for good; no trial run when a verifier is registered; pausing and voiding markets is #16; a new deployment starts fresh. Merging doesn't wait for a full Mathlib build, nor for the frontend.
+- **Yannick:** quota instead of a time limit; scale to zero on AWS; a challenge belongs to one verifier, with that verifier's fields, and the repository is optional; submissions are repositories for now; axioms are fixed, except that a challenge may be constructive (no `Classical.choice`, #45); submission exports aren't kept (only their hash), challenge exports are kept for good; no trial run when a verifier is registered; pausing and voiding markets is #16; a new deployment starts fresh. Merging doesn't wait for a full Mathlib build, nor for the frontend.
 - **vinext** instead of issue #8's OpenNext, as Cloudflare recommends. Only `server/runtime.ts` and `src/worker.ts` know it. Deploy with `vinext-cloudflare deploy` (gradual), as a plain deploy answers 503 for a moment (vinext #3623).
 - **Two Workers per environment.** Previews (#15) would share the dev pair.
 - **qedmarket.com is the dev web Worker, behind a shared password (Benedict, 2026-11-26).** The old site on ben-docker-1 is gone from the apex. Cloudflare Access no longer guards the web Worker; `SITE_PASSWORD` (HTTP Basic, any user name, then a cookie) does, in `server/site-gate.ts`. API keys pass to `/api/v1/*` without it; `/healthz` is open. The verification Worker stays behind Access.
@@ -61,7 +61,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 ## Running it
 
-**Deploy dev** (`deploy-dev.yml` does the same from GitHub; token in the secret `CLOUDFLARE_DEV_TOKEN`), in `platform/`:
+**Deploy dev**, in `platform/`. `deploy-dev.yml` does **only the Worker deploys** from GitHub (token in the secret `CLOUDFLARE_DEV_TOKEN`): after a change in `executor/`, the node bundle has to be built, published and named in `wrangler.verify.jsonc` by hand, or the machines keep running the old executor. Migrations are by hand too.
 ```sh
 scripts/dev-db.sh npm run db:migrate              # through pg-dev.qedmarket.com, behind Access
 ../executor/bundle.sh node.tgz                    # what nodes run. Wait for CI first: only it tests as root

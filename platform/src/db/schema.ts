@@ -68,12 +68,23 @@ export const accounts = pgTable(
       .notNull()
       .default(sql`0`),
     createdAt: createdAt(),
+    /**
+     * Banned by an admin (issue #80, `server/bans.ts`): from then on it may only read. Set together with
+     * `ban_reason` and `banned_by`, and cleared together when the ban is lifted. Its balance and positions
+     * are left as they are.
+     */
+    bannedAt: timestamp('banned_at', { withTimezone: true, mode: 'date' }),
+    /** The admin's account. */
+    bannedBy: uuid('banned_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    /** Why, for the record: shown to admins, never in public. */
+    banReason: text('ban_reason'),
   },
   (t) => [
     uniqueIndex('accounts_handle_key').on(t.handle),
     uniqueIndex('accounts_user_id_key')
       .on(t.userId)
       .where(sql`user_id is not null`),
+    check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
   ],
 );
 
@@ -613,6 +624,37 @@ export const events = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('events_kind_created_idx').on(t.kind, t.createdAt)],
+);
+
+/**
+ * Every ban and every lifted ban, for the record (issue #80, `server/bans.ts`):
+ * who did it, why, and the reason it replaced. `accounts.ban_reason` holds
+ * only the ban in force; this keeps what it was before, a ban given again
+ * included. A table of its own, not `events`, which never carries a payload.
+ * Written in the ban's own transaction, never changed.
+ */
+export const accountBanEvents = pgTable(
+  'account_ban_events',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    /** `banned`: a ban set, or given again with a new reason; `unbanned`: lifted. */
+    action: text('action', { enum: ['banned', 'unbanned'] }).notNull(),
+    /** The admin's account. */
+    actorId: uuid('actor_id').references(() => accounts.id, { onDelete: 'set null' }),
+    /** The reason given; `null` when lifted. */
+    reason: text('reason'),
+    /** The reason of the ban in force before, if there was one. */
+    previousReason: text('previous_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('account_ban_events_account_idx').on(t.accountId, t.createdAt),
+    check('account_ban_events_action', sql`${t.action} in ('banned', 'unbanned')`),
+    check('account_ban_events_reason', sql`(${t.action} = 'banned') = (${t.reason} is not null)`),
+  ],
 );
 
 /**
