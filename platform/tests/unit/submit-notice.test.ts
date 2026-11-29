@@ -56,6 +56,7 @@ const market: MarketJson = {
   resolvedOutcome: null,
   resolvedAt: null,
   solution: null,
+  resubmitUntil: null,
   pause: null,
   voided: null,
   createdAt: '2026-11-01T10:00:00.000Z',

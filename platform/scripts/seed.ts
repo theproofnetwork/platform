@@ -436,6 +436,8 @@ interface SeededMarket {
   closedDaysAgo?: number;
   /** With `closedDaysAgo`: nothing proved by then, so it resolves NO (`expireMarkets`). */
   expired?: boolean;
+  /** With `closedDaysAgo`: its submission couldn't finish, so it waits 2 days to be submitted again (issue #85). */
+  held?: boolean;
 }
 
 async function seedMarkets(
@@ -447,7 +449,7 @@ async function seedMarkets(
   // Closed ones are created due in 30 days, so they can be traded, and closed after.
   // `closedDaysAgo`: traded while open, then moved past its due date. By default it is left closed, waiting for a
   // verdict; with 'no', every proof made in time was rejected, so it resolves NO.
-  const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number, ending?: 'no']> = [
+  const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number, ending?: 'no' | 'held']> = [
     // Several due dates on one challenge: markets of one problem, picked in its page's trade box.
     ['collatz', 365],
     ['collatz', 5 * 365],
@@ -459,7 +461,8 @@ async function seedMarkets(
     ['lonely-runner-8', 200],
     ['goldbach-small', 60],
     ['flt-three-counterexample', -3],
-    ['twin-primes', 30, 4],
+    // Past its due date, its proof couldn't finish: it may be submitted again for 2 days, and the market waits (admins are told).
+    ['twin-primes', 30, 4, 'held'],
     ['erdos-straus', 30, 12],
     // Ran out of time: traded, a proof rejected, nobody proved it by the due date.
     ['twin-primes', 31, 20, 'no'],
@@ -506,6 +509,7 @@ async function seedMarkets(
       due,
       closedDaysAgo,
       expired: ending === 'no',
+      held: ending === 'held',
     });
   }
   return out;
@@ -1272,7 +1276,14 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
     const { submission } = await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
     await moveIntoPast(market);
     await db.execute(sql`
-      update submissions s set created_at = m.due_at - interval '20 hours'
+      update submissions s set created_at = m.due_at - interval '20 hours', counts_at = m.due_at - interval '20 hours'
+        from markets m where s.id = ${submission.id} and m.id = ${market.id}
+    `);
+    if (!market.held) continue;
+    // Three days after the due date (a day ago) it couldn't finish: the market waits 2 days from then.
+    await decide(db, submission.id, { verdict: 'couldnt_finish', reason: 'timeout' });
+    await db.execute(sql`
+      update submissions s set decided_at = m.due_at + interval '3 days'
         from markets m where s.id = ${submission.id} and m.id = ${market.id}
     `);
     // The first failed on our side too often, as the queue leaves it: for an admin to retry or give up (issue #109).
@@ -1331,7 +1342,7 @@ async function expireMarkets(expired: SeededMarket[]) {
   for (const market of expired) {
     await moveIntoPast(market);
     await db.execute(sql`
-      update submissions s set created_at = m.due_at - interval '3 days'
+      update submissions s set created_at = m.due_at - interval '3 days', counts_at = m.due_at - interval '3 days'
         from markets m
        where m.id = ${market.id} and s.challenge_id = m.challenge_id and s.verifier_id = m.verifier_id
          and s.status = 'rejected' and s.created_at > m.due_at
@@ -1434,7 +1445,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board, ${remedied} markets paused or voided
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board, ${remedied} markets paused or voided
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

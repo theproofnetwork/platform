@@ -19,6 +19,7 @@ const proof: SubmissionJson = {
   message: null,
   evidenceUrl: null,
   createdAt: '2026-11-20T10:00:00.000Z',
+  countsAt: '2026-11-20T10:00:00.000Z',
   decidedAt: '2026-11-20T10:30:00.000Z',
 };
 

@@ -169,6 +169,13 @@
       "when": 1795967337302,
       "tag": "0023_market_pause_void",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795967822212,
+      "tag": "0024_resubmit_window",
+      "breakpoints": true
     }
   ]
 }

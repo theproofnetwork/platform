@@ -64,6 +64,8 @@ export interface MarketJson {
   resolvedOutcome: OutcomeLabel | null;
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
+  /** Past its due date, held by a submission that couldn't finish: it may be submitted again until then (issue #85). */
+  resubmitUntil: string | null;
   /** Paused by an admin, and why (issue #16): no trading, submissions held, no verdict until resumed. */
   pause?: { since: string; reason: string } | null;
   /** Voided by an admin, and why: ended without an outcome, traders refunded. */

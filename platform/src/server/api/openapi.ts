@@ -542,13 +542,13 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. Its submitter may do that for 2 days after the `couldnt_finish`, also past a market’s due date: the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
       ok: { status: 201, schema: S.Submission, description: 'The new submission: `snapshotting` or `queued`.' },
       errors: {
         404: 'not_found',
-        409: 'market_not_open or market_closed (past its due date).',
+        409: 'market_not_open, or market_closed (past its due date, and not the same code again within 2 days of a `couldnt_finish`).',
         422: 'invalid_job: the job doesn’t match what the verifier takes; or verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions. Nothing was queued.',
         503: 'verifier_not_ready: the market’s verifier’s images are being copied; try again in a few minutes. Nothing was queued.',
       },
@@ -561,7 +561,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A problem’s submissions',
       description:
-        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins. `status` filters within what you may see.',
+        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `countsAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins. `status` filters within what you may see.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },

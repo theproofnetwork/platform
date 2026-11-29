@@ -12,6 +12,23 @@ import type { SubmissionStatus } from './submission-summary';
 /** Submissions per page of a problem's table. */
 export const SUBMISSIONS_PAGE = 50;
 
+/**
+ * How long after a `couldnt_finish` its author may submit the same code again, also past the due
+ * date, and a market it was made in time for waits for it instead of resolving NO (issue #85).
+ * Two days, decided on PR #119; admins are told when a market starts to wait.
+ */
+export const RESUBMIT_WINDOW_MS = 2 * 86_400_000;
+
+/**
+ * Reasons of a `couldnt_finish` that give no such wait: its own account's day of copies was used up, so it
+ * was never started (pen-test RP8-1: that must not hold a market past its due date).
+ */
+export const NO_RESUBMIT_WINDOW = [
+  'too_many_snapshots',
+  // An operator gave up on it (issue #109, not on `main` yet): nothing is left to wait for.
+  'abandoned',
+];
+
 /** The wire form of `S.Submission` (`GET /submissions/{id}`). */
 export interface SubmissionJson {
   id: string;
@@ -29,6 +46,7 @@ export interface SubmissionJson {
   message: string | null;
   evidenceUrl: string | null;
   createdAt: string;
+  countsAt: string;
   decidedAt: string | null;
   /** Not run yet: every open market it counts for is paused by an admin (issue #16). */
   held?: boolean;
@@ -42,10 +60,10 @@ const onPair = (m: MarketJson, p: Pair) => m.challenge.id === p.challengeId && m
 
 /**
  * The markets a submission counts for: those on its challenge and verifier
- * whose due date is not before it was made. A pass resolves the open ones YES.
+ * whose due date is not before it counts as made (`countsAt`). A pass resolves the open ones YES.
  */
-export function countsFor(submission: Pair & { createdAt: string }, markets: MarketJson[]): MarketJson[] {
-  const made = Date.parse(submission.createdAt);
+export function countsFor(submission: Pair & { countsAt: string }, markets: MarketJson[]): MarketJson[] {
+  const made = Date.parse(submission.countsAt);
   return markets.filter((m) => onPair(m, submission) && Date.parse(m.dueAt) >= made);
 }
 
@@ -123,7 +141,7 @@ export const STATUS_TEXT: Record<SubmissionStatus, string> = {
   passed: 'The verifier accepted the proof. Every open market it counts for resolves YES.',
   rejected: 'The verifier rejected the proof.',
   couldnt_finish:
-    'The check could not finish (a limit was hit, or something failed), so there is no verdict on the proof. The same commit may be submitted again.',
+    'The check could not finish (a limit was hit, or something failed), so there is no verdict on the proof. Its submitter may submit the same commit again, also past the due date for 2 days after this result; until then the markets it counts for don’t resolve NO.',
   stalled: 'Something failed on our side; the operators are looking. This is never a verdict on the proof.',
 };
 
