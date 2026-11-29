@@ -248,7 +248,7 @@ export function PredictionPlot({
               <b>𝔼 {shortDate(e)}</b>: the expected date of a proof, from the markets’ prices.
             </p>
             <p className="mt-1 text-muted">
-              Of proofs by {shortDate(f.curve[f.curve.length - 1].at)}; {pct(1 - f.solvedByLast)} say none by then.
+              If proved by {shortDate(f.curve[f.curve.length - 1].at)} ({pct(f.solvedByLast)} likely).
               {!f.monotone && ' Dashed: the closest rising fit.'}
             </p>
           </HoverPopover>
