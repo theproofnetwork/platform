@@ -503,5 +503,5 @@ export function rankTerms(node: SearchNode | null): string[] {
 
 /** `%value%` for ILIKE, with `\`, `%` and `_` escaped (backslash is ILIKE's default escape). */
 export function containsPattern(value: string): string {
-  return `%${value.replace(/[\\%_]/g, (c) => `𝕚{c}`)}%`;
+  return `%${value.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
