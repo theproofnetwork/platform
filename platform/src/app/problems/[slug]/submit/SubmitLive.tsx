@@ -7,6 +7,7 @@ import type { MarketJson, PositionJson } from '@/components/market-types';
 import { SignInLink } from '@/components/SignInLink';
 import { VerifierInput } from '@/components/VerifierInput';
 import { MarketContract } from '../MarketContract';
+import { Statement } from '../Statement';
 import {
   Button,
   EmptyState,
@@ -44,12 +45,16 @@ import {
   type SubmissionJson,
   type Target,
 } from '@/lib/submissions';
+import { shortId } from '@/lib/problem-numbers';
+import type { Statement as StatementJson } from '@/lib/statement';
 import { track } from '@/lib/track';
 
 export interface SubmitInitial {
-  problem: { id: string; number: number; question: string; url: string; markets: MarketJson[] };
+  problem: { id: string; number: number; title: string; url: string; markets: MarketJson[] };
   /** The fields each verifier wants of a submission, by verifier id. */
   fields: Record<string, Fields>;
+  /** The Lean statement of each challenge, highlighted, by challenge id: what a proof must prove. */
+  statements: Record<string, StatementJson>;
   submissions: { items: SubmissionJson[]; nextCursor: string | null };
   viewer: { signedIn: boolean; positions: PositionJson[] };
 }
@@ -70,6 +75,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
     ),
   );
   const target = all[index];
+  const statement = initial.statements[target.challengeId] ?? null;
   // The contract a submission now would be judged by: the soonest open market's, else the last market's.
   const contracted = target.open[0] ?? target.markets[target.markets.length - 1];
   const [list, setList] = useState(initial.submissions);
@@ -114,20 +120,18 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
 
   return (
     <>
-      <div className="mt-2 text-left font-mono text-[13px] text-muted">
-        <Link href={problem.url} className="hover:underline">
-          ← P{problem.number}
-        </Link>
+      {/* The problem page's title and statement box (#78): what a proof is for, and what it must prove. */}
+      <div className="mt-1 font-mono text-[13px] text-muted">
+        <Link href={problem.url} className="hover:underline" title="Back to the problem">
+          ← {shortId(problem.number)}
+        </Link>{' '}
+        · Submit a proof
       </div>
-      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Submit a proof</h1>
-      <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
-        {problem.question} A proof that passes the verifier resolves every open market it counts for YES.
-      </p>
-
+      <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{problem.title}</h1>
       {passed.length > 0 && <Solved submission={passed[passed.length - 1]} />}
 
       {all.length > 1 && (
-        <div className="mt-6 text-center font-sans text-sm">
+        <div className="mt-4 font-sans text-sm">
           <label>
             <span className="mr-2 text-muted">Statement</span>
             <NativeSelect value={index} onChange={(e) => setIndex(Number(e.target.value))}>
@@ -140,6 +144,8 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
           </label>
         </div>
       )}
+
+      {statement && <Statement statement={statement} />}
 
       {initial.viewer.signedIn ? (
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
