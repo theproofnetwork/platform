@@ -53,6 +53,8 @@ import { setProblemTags } from '@/server/problems';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
+import { images } from '@/db/verify-schema';
+import { digestOf, imagesOf } from '@/server/compute/images';
 import { settleDue } from '@/server/verification/outcome';
 import { decide, standIn, type MadeUp } from './stand-in';
 
@@ -296,6 +298,13 @@ async function seedDevAccounts() {
 
 async function seedVerifier(admin: Account): Promise<Verifier> {
   const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
+  // Nothing copies the stand-in's image here: as copied, or the verifier takes no submissions (issue #82).
+  for (const name of imagesOf(standIn)) {
+    await db
+      .insert(images)
+      .values({ digest: digestOf(name), name, status: 'done', createdAt: new Date() })
+      .onConflictDoUpdate({ target: images.digest, set: { status: 'done', error: null } });
+  }
   return createVerifier(
     {
       name: 'Lean 4 + Mathlib (leanvfy)',
