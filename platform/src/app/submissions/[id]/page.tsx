@@ -7,6 +7,7 @@ import { ShareDialog } from '@/components/ShareDialog';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day } from '@/lib/format';
 import { submitPath, userPath } from '@/lib/paths';
+import { sourcePagePath } from '@/lib/source-view';
 import {
   countsFor,
   isPending,
@@ -127,9 +128,31 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
             <span className="font-mono text-[13px] break-all">{typeof v === 'string' ? v : JSON.stringify(v)}</span>
           </KeyValue>
         ))}
+        {s.sources && (
+          <KeyValue label="Files">
+            <Link href={sourcePagePath('submission', s.id)} className="underline">
+              our copy
+            </Link>
+          </KeyValue>
+        )}
         {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
           <KeyValue label="Proof">
-            <OriginalLink href={s.sourceUrl}>the file, original on GitHub</OriginalLink>
+            <span className="text-right">
+              {s.sources && proofPath(s.sourceUrl, git.commit) && (
+                <>
+                  <Link
+                    href={sourcePagePath('submission', s.id, proofPath(s.sourceUrl, git.commit)!)}
+                    className="underline"
+                  >
+                    the file, our copy
+                  </Link>
+                  {' · '}
+                </>
+              )}
+              <OriginalLink href={s.sourceUrl}>
+                {s.sources ? 'original on GitHub' : 'the file, original on GitHub'}
+              </OriginalLink>
+            </span>
           </KeyValue>
         )}
         <KeyValue label="Our copy">
@@ -212,6 +235,17 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
       </nav>
     </main>
   );
+}
+
+/** The file a GitHub blob link at the commit points at, or null (`views.ts` `linkOf` makes them). */
+function proofPath(url: string, commit: string): string | null {
+  const at = url.indexOf(`/blob/${commit}/`);
+  if (at < 0) return null;
+  try {
+    return decodeURIComponent(url.slice(at + `/blob/${commit}/`.length));
+  } catch {
+    return null;
+  }
 }
 
 /** A link off the site; hrefs come from the submission's checked locator (https GitHub URLs). */

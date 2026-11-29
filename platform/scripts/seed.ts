@@ -53,6 +53,7 @@ import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
+import { storeFromSpec } from '@/server/snapshots/store';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { settleDue } from '@/server/verification/outcome';
@@ -1187,10 +1188,14 @@ async function main() {
     (c) => c.lean !== undefined,
   );
   // The challenges' repository as a fetch node would count it (#78): "view full source" says its lines, not the module's.
+  // With a store at hand (`SNAPSHOT_STORE=dir:…`), a browsable copy of those files too, for the source pages (#148).
+  const spec = process.env.SNAPSHOT_STORE;
   setSnapshotter(
-    fakeSnapshotter(Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!])), {
-      'https://github.com/theproofnetwork/challenges': 4812,
-    }),
+    fakeSnapshotter(
+      Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!])),
+      { 'https://github.com/theproofnetwork/challenges': 4812 },
+      spec && spec !== 'queue' ? storeFromSpec(spec) : undefined,
+    ),
   );
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();

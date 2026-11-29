@@ -36,6 +36,25 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
+        },
+        "sources": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30000000
+            }
+          },
+          "required": [
+            "sha256",
+            "bytes"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

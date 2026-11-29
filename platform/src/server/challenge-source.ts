@@ -2,7 +2,8 @@ import { and, asc, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { parametersOf, valueOf } from '@/lib/contract/parameters';
-import { blobUrl, excerptDeclaration, fullStatement, lineCount, type Statement } from '@/lib/statement';
+import { sourcePagePath } from '@/lib/source-view';
+import { blobUrl, excerptDeclaration, fullStatement, lineCount, modulePath, type Statement } from '@/lib/statement';
 import type { Db } from './ledger';
 
 /**
@@ -42,7 +43,20 @@ export async function challengeStatement(
   // The repository's lines as its snapshot counted them (#78), else the module file's, as before.
   const totalLines = challenge.sourceLines ?? lineCount(source);
   const copiedAt = challenge.createdAt.toISOString();
-  return { ...excerpt, url, module: moduleName, commit, totalLines, copiedAt, bundleSha256: challenge.bundleSha256 };
+  // Our own copy of the whole file, when one was kept; GitHub's is only the original.
+  const sourcePage = challenge.sourcesSha256
+    ? `${sourcePagePath('challenge', challenge.id, modulePath(moduleName))}#L${excerpt.startLine}`
+    : null;
+  return {
+    ...excerpt,
+    url,
+    module: moduleName,
+    commit,
+    totalLines,
+    copiedAt,
+    bundleSha256: challenge.bundleSha256,
+    sourcePage,
+  };
 }
 
 /**

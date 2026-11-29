@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Manifest } from '@/lib/contract';
+import { Manifest, Sha256 as Sha256Hex } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
@@ -118,6 +118,71 @@ const Slug = z
   .regex(/^[a-z0-9][a-z0-9-]{0,59}$/)
   .meta({ description: 'Lower case `a-z0-9-`. Defaults to one made from the title.' });
 
+/** Where the browsable copy of a repository is (#148). */
+export const SourcesRef = z
+  .object({
+    sha256: Sha256Hex.meta({
+      description: 'sha256 over the archive: its name in the store (`snapshots/<sha256>.files.tar`).',
+    }),
+    page: z.string().meta({ description: 'Its page on the site: the file list, each file as plain text.' }),
+    url: z.string().meta({ description: 'The file list as JSON (`GET …/source`).' }),
+  })
+  .nullable()
+  .meta({
+    id: 'SourcesRef',
+    description:
+      'The browsable copy of the repository’s text files, taken with the snapshot. Null when none was kept: created before it, or by an older fetch node.',
+  });
+
+export const SourceFile = z
+  .object({
+    path: z.string().meta({
+      description:
+        'Its path in the repository, as the repository has it: untrusted text. A name that isn’t UTF-8 or is over 1024 bytes has `?` for every byte past ASCII, and is cut.',
+    }),
+    mode: z.enum(['100644', '100755', '120000']),
+    bytes: z.number().int().min(0),
+    shown: z.boolean().meta({ description: 'Whether its content is in the copy.' }),
+    why: z.enum(['link', 'name', 'large', 'binary', 'capped']).nullable().meta({
+      description:
+        'Why it isn’t: a symbolic link; a name that isn’t UTF-8 or is too long; larger than 1 MiB; binary (a NUL in its first 8000 bytes); or past the copy’s 20 MB. Null when shown.',
+    }),
+    url: z.string().nullable().meta({ description: 'Its bytes, as `text/plain` (`GET …/source/file?path=`).' }),
+  })
+  .meta({ id: 'SourceFile' });
+
+export const SourceListing = z
+  .object({
+    of: z.enum(['challenge', 'submission']),
+    id: Id,
+    locator: z.object({ repoUrl: z.string(), commit: z.string() }).nullable().meta({
+      description: 'The original repository and commit, on GitHub. It may have changed or been deleted since.',
+    }),
+    snapshot: Snapshot.nullable(),
+    takenAt: Timestamp.meta({
+      description: 'When the copy was taken: when the challenge was created or the proof submitted.',
+    }),
+    sourcesSha256: z.string().nullable().meta({
+      description:
+        'The browsable copy’s sha256; null when none was kept (created before it, or by an older fetch node).',
+    }),
+    files: z.array(SourceFile).nullable().meta({
+      description:
+        'Every file of the repository at the commit, in `git ls-tree` order. Null when no copy was kept, or it can’t be read now.',
+    }),
+    unlisted: z.number().int().min(0).meta({ description: 'Files past the list’s limit, left out.' }),
+    archiveUrl: z.string().nullable().meta({ description: 'The whole copy as a tar (`GET …/source/archive`).' }),
+  })
+  .meta({
+    id: 'SourceListing',
+    description:
+      'qedmarket’s own browsable copy of a repository at its pinned commit (#148): the text files of at most 1 MiB, up to 20 MB in all, taken with the snapshot every run uses. Read-only; never fetched from GitHub.',
+  });
+
+export const SourceFileQuery = z.object({
+  path: z.string().min(1).max(8192).meta({ description: 'The file’s `path`, as the listing gives it.' }),
+});
+
 const SnapshotOrNull = Snapshot.nullable().meta({
   description:
     'The copy of the repository the platform took when this was created, which every run uses: the commit, its tree digest and the bundle’s sha256. Null for one created before snapshots.',
@@ -134,6 +199,7 @@ export const Challenge = z
     verifierId: Id,
     locator: ChallengeLocator,
     snapshot: SnapshotOrNull,
+    sources: SourcesRef,
     sourceUrl: z.string().nullable().meta({
       description:
         'A link to the module in the original repository on GitHub, at the pinned commit. The original may have changed or been deleted since; verification uses the snapshot.',
@@ -711,6 +777,7 @@ export const Submission = z
     submitter: z.string().meta({ description: 'The submitter’s handle.' }),
     locator: SubmissionLocator,
     snapshot: SnapshotOrNull,
+    sources: SourcesRef,
     sourceUrl: z.string().nullable(),
     status: SubmissionStatus,
     reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or the platform.' }),

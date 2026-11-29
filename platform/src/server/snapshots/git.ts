@@ -1,11 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, type Hash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { GitRef, Snapshot } from '@/lib/locators';
 import { SnapshotError, type SnapshotErrorCode } from './errors';
+import { ArchiveBuilder } from './source-archive';
 
 /**
  * Taking a snapshot: a repository at a commit, copied into a git bundle without
@@ -64,6 +65,8 @@ export interface TakenSnapshot {
    * NUL in its first 8000 bytes, a line ended by `\n` or by the end of the file. As a fetch node counts them.
    */
   lineCount: number;
+  /** The browsable copy of its text files (#148, `source-archive.ts`); gone after `cleanup`. */
+  sources: { path: string; sha256: string; bytes: number };
   cleanup(): Promise<void>;
 }
 
@@ -96,6 +99,9 @@ export async function takeSnapshot(ref: GitRef, options: TakeOptions = {}): Prom
     await fetchCommit(git, repo, ref, limits);
     const entries = await listTree(git, repo, ref.commit, limits);
     const { digest, kept, lines } = await treeDigest(git, repo, entries, options.keepFile, limits);
+    const sourcesPath = path.join(dir, 'sources.tar');
+    const archive = await sourceArchive(git, repo, entries);
+    await writeFile(sourcesPath, archive);
 
     const bundlePath = path.join(dir, 'snapshot.bundle');
     await git.ok(['-C', repo, 'bundle', 'create', '--quiet', bundlePath, 'refs/heads/snapshot'], 'bundle');
@@ -111,12 +117,46 @@ export async function takeSnapshot(ref: GitRef, options: TakeOptions = {}): Prom
       bundlePath,
       keptFile: kept,
       lineCount: lines,
+      sources: { path: sourcesPath, sha256: createHash('sha256').update(archive).digest('hex'), bytes: archive.length },
       cleanup,
     };
   } catch (err) {
     await cleanup();
     if (err instanceof SnapshotError) throw err;
     throw new SnapshotError('snapshot_failed', `the snapshot failed: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * The browsable copy (#148) of a snapshot already stored, made from its bundle: for challenges and submissions from
+ * before copies were kept (`scripts/backfill-browsable-copies.ts`). As `inspect.pl` reads a bundle: into a fresh
+ * bare repository whose `shallow` file names the commit, since a fetch node's bundle has no parents. `digest` is
+ * the commit's tree digest, to check against the one recorded with the snapshot.
+ */
+export async function archiveFromBundle(
+  bundlePath: string,
+  commit: string,
+  options: { limits?: Partial<Limits> } = {},
+): Promise<{ archive: Buffer; digest: string }> {
+  const limits = { ...LIMITS, ...options.limits };
+  if (!COMMIT.test(commit)) throw new Error('not a full commit id');
+  const dir = await mkdtemp(path.join(tmpdir(), 'pxb-'));
+  try {
+    const git = gitIn(dir, true);
+    const repo = path.join(dir, 'repo.git');
+    await git.ok(['init', '--bare', '--quiet', repo], 'init');
+    await writeFile(path.join(repo, 'shallow'), `${commit}\n`);
+    await git.ok(
+      ['-C', repo, 'fetch', '--quiet', '--no-write-fetch-head', bundlePath, '+refs/heads/snapshot:refs/heads/snapshot'],
+      'fetch from the bundle',
+    );
+    const head = (await git.ok(['-C', repo, 'rev-parse', 'refs/heads/snapshot'], 'rev-parse')).toString().trim();
+    if (head !== commit) throw new Error(`the bundle holds ${head}, not ${commit}`);
+    const entries = await listTree(git, repo, commit, limits);
+    const { digest } = await treeDigest(git, repo, entries, undefined, limits);
+    return { archive: await sourceArchive(git, repo, entries), digest };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 }
 
@@ -260,6 +300,44 @@ async function treeDigest(
   };
 }
 
+/**
+ * The browsable copy (#148): every file in `ls-tree` order, with the content of each regular file the archive may
+ * take, read a second time through `git cat-file --batch`, one blob at a time.
+ */
+async function sourceArchive(git: Git, repo: string, entries: TreeEntry[]): Promise<Buffer> {
+  const builder = new ArchiveBuilder();
+  const wanted = entries.filter((e) => ArchiveBuilder.wants(e.mode, e.size));
+  let next = 0;
+  // Adds the entries up to the next one whose content comes, and that one with it.
+  const upTo = (content: Buffer | null) => {
+    for (; next < entries.length; next++) {
+      const e = entries[next];
+      if (content !== null && ArchiveBuilder.wants(e.mode, e.size)) {
+        builder.add({ mode: e.mode, path: e.path, size: e.size, content });
+        next += 1;
+        return;
+      }
+      builder.add({ mode: e.mode, path: e.path, size: e.size, content: null });
+    }
+  };
+  if (wanted.length > 0) {
+    const batch = git.start(['-C', repo, 'cat-file', '--batch'], { stdout: 'stream' });
+    let seen = 0;
+    const parser = new BatchParser((_oid, _hash, content) => {
+      seen += 1;
+      upTo(content ?? Buffer.alloc(0));
+    }, true);
+    batch.child.stdout.on('data', (chunk: Buffer) => parser.push(chunk));
+    batch.child.stdin.end(wanted.map((e) => `${e.oid}\n`).join(''));
+    const result = await batch.done;
+    if (result.code !== 0 || parser.error || seen !== wanted.length) {
+      throw new Error(parser.error ?? `cat-file failed: ${result.stderr.trim()}`);
+    }
+  }
+  upTo(null);
+  return builder.finish();
+}
+
 /** Parses `git cat-file --batch` output: `<oid> blob <size>\n<content>\n`, hashing as it goes. */
 class BatchParser {
   error: string | null = null;
@@ -281,7 +359,8 @@ class BatchParser {
   constructor(
     /** `lines`: the blob's lines, ended by `\n` or by its end; null when it is binary (a NUL in its first 8000 bytes). */
     private readonly onBlob: (oid: string, sha256: string, content: Buffer | null, lines: number | null) => void,
-    private readonly keepOid: string | undefined,
+    /** The blob whose content to keep, or `true`: every blob's. */
+    private readonly keepOid: string | true | undefined,
     /** Blobs larger than this aren't counted: their `lines` is null. */
     private readonly countUpTo = Infinity,
   ) {}
@@ -332,7 +411,7 @@ class BatchParser {
           remaining: Number(size),
           seen: 0,
           hash: createHash('sha256'),
-          keep: oid === this.keepOid ? [] : null,
+          keep: this.keepOid === true || oid === this.keepOid ? [] : null,
           newlines: 0,
           binary: false,
           counted: Number(size) <= this.countUpTo,

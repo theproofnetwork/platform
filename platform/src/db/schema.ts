@@ -182,6 +182,12 @@ export const challenges = pgTable(
      */
     bundleSha256: text('bundle_sha256'),
     /**
+     * The browsable copy of the repository's text files, taken with the snapshot and stored next to the bundle as
+     * `snapshots/<this>.files.tar` (#148, `server/snapshots/source-archive.ts`). Null for challenges from before it, or
+     * from a fetch node from before it. Display only.
+     */
+    sourcesSha256: text('sources_sha256'),
+    /**
      * The file it names at the commit, as its snapshot kept it (`keepFile`,
      * `server/challenge-source.ts`). Display only, never decides anything;
      * null when no file was kept. Never fetched from GitHub later (#148).
@@ -597,6 +603,8 @@ export const submissions = pgTable(
     ...gitCommit(),
     /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
     bundleSha256: text('bundle_sha256'),
+    /** The browsable copy of its text files, as on `challenges`. */
+    sourcesSha256: text('sources_sha256'),
     /** The values of the verifier's fields for a submission. */
     params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),
