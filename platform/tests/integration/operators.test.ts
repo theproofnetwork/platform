@@ -19,6 +19,7 @@ let marketId: string;
 let submissionId: string;
 let admin: string;
 let trader: string;
+let proverId: string;
 
 const locator: SubmissionLocator = {
   git: { repoUrl: 'https://github.com/example/solution', commit: '7'.repeat(40) },
@@ -45,6 +46,7 @@ beforeEach(async () => {
   const challenge = await makeChallenge('collatz', verifier.id);
   const creator = await makeTrader('creator');
   const prover = await makeTrader('prover');
+  proverId = prover.id;
   ({ marketId } = await createMarket({
     challengeId: challenge.id,
     verifierId: verifier.id,
@@ -203,6 +205,30 @@ describe('a market a stalled submission holds (issue #109)', () => {
     expect(told).toEqual([marketId, marketId, marketId]);
     expect(alarms.raised[0]).toMatchObject({ kind: 'market_held', marketId, submissionId });
     expect(alarms.raised[0].message).toContain(submissionId);
+  });
+
+  it('review of PR #119 2: a resubmission past the due date that stalls is reported and can be retried', async () => {
+    // Only the resubmission holds the market: the stalled one from `beforeEach` was given up on.
+    await db
+      .update(submissions)
+      .set({ status: 'couldnt_finish', reason: 'abandoned', decidedAt: new Date() })
+      .where(eq(submissions.id, submissionId));
+    const code: SubmissionLocator = { ...locator, git: { ...locator.git, commit: '8'.repeat(40) } };
+    const first = (await createSubmission({ marketId, accountId: proverId, locator: code })).submission;
+    await decide(db, first.id, { verdict: 'couldnt_finish', reason: 'timeout' });
+    const dueAt = new Date(first.createdAt.getTime() + 1);
+    await db.update(markets).set({ dueAt }).where(eq(markets.id, marketId));
+    // Within the 2 days its author submits the same code again, past the due date: it counts as made in time.
+    const again = (await createSubmission({ marketId, accountId: proverId, locator: code })).submission;
+    expect(again.createdAt.getTime()).toBeGreaterThan(dueAt.getTime());
+    expect(again.countsAt).toEqual(first.createdAt);
+    await stall(again.id);
+    const alarms = new MemoryAlarms();
+    expect(await warnOfHeld(db, alarms, new Date(dueAt.getTime() + 5_000))).toEqual([marketId]);
+    expect(alarms.raised[0]).toMatchObject({ kind: 'market_held', marketId, submissionId: again.id });
+    const res = await post(`/submissions/${again.id}/retry`, admin);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: again.id, status: 'queued' });
   });
 
   it('issue #109 is not reported before its due date, or once nothing stalled holds it', async () => {

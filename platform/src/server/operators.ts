@@ -29,7 +29,8 @@ async function stalledOr409(id: string, database: Db): Promise<Submission> {
 /**
  * Runs a stalled submission again: it goes back to `queued` with a new run,
  * paid by its author as the first was. Only while it still counts for an
- * unresolved market (it was made by that market's due date), only once it
+ * unresolved market (it counts as made by that market's due date, `countsAt`:
+ * a resubmission after a `couldnt_finish` keeps the first one's time), only once it
  * was copied, and only while its verifier can run.
  */
 export async function retrySubmission(id: string, database: Db = getDb()): Promise<Submission> {
@@ -45,7 +46,7 @@ export async function retrySubmission(id: string, database: Db = getDb()): Promi
         eq(markets.challengeId, stalled.challengeId),
         eq(markets.verifierId, stalled.verifierId),
         eq(markets.status, 'open'),
-        gte(markets.dueAt, stalled.createdAt),
+        gte(markets.dueAt, stalled.countsAt),
       ),
     )
     .limit(1);
@@ -134,7 +135,7 @@ export async function warnOfHeld(database: Db, alarms: Alarms, now: Date = new D
       and(
         eq(submissions.challengeId, markets.challengeId),
         eq(submissions.verifierId, markets.verifierId),
-        lte(submissions.createdAt, markets.dueAt),
+        lte(submissions.countsAt, markets.dueAt),
         eq(submissions.status, 'stalled'),
       ),
     )
