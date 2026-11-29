@@ -27,8 +27,7 @@ export function SearchSyntax() {
         </tbody>
       </Table>
       <p className="mt-1.5">
-        <code>&quot;a phrase&quot;</code>, <code>-word</code> to exclude, <code>OR</code> to combine. For example:{' '}
-        <code>prime yes&gt;=60 due&lt;2028</code>
+        <code>&quot;a phrase&quot;</code>, <code>-word</code> to exclude, <code>OR</code> to combine.
       </p>
     </>
   );
