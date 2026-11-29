@@ -75,7 +75,7 @@ describe('#148: "view full source"', () => {
   };
   const explorer = '/problems/7/source/Challenges.lean';
 
-  it('I148: "qedmarket’s copy" opens the explorer at the theorem, "view full source" at the copy’s root; GitHub second', () => {
+  it('I148: "qedmarket’s copy" and "view full source" open the explorer at the theorem; GitHub second', () => {
     const html = renderToStaticMarkup(createElement(Statement, { statement, explorer }));
     // The module's caption, shown when the theorem wasn't found, links the copy too.
     const whole = renderToStaticMarkup(
@@ -83,8 +83,7 @@ describe('#148: "view full source"', () => {
     );
     expect(whole).toContain(`href="${explorer}#L3">qedmarket’s copy of 1 Oct 2026</a>`);
     expect(html).toContain(
-      // The whole repository, which its line count counts (#158); the theorem is "qedmarket’s copy".
-      `<a class="text-ink hover:underline" href="${explorer.replace(/\/source\/[^?#]*/, '/source')}">→ view full source (12 lines)</a>`,
+      `<a class="text-ink hover:underline" href="${explorer}#L3">→ view full source (12 lines)</a>`,
     );
     expect(html.indexOf('view full source')).toBeLessThan(html.indexOf('original source ↗'));
   });
