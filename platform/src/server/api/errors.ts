@@ -46,6 +46,8 @@ export const API_ERROR_CODES = [
   'challenge_being_checked',
   'verifier_not_ready',
   'verifier_unusable',
+  'not_stalled',
+  'not_copied',
   'challenge_invalid',
   'challenge_not_checked',
   'method_not_allowed',
@@ -55,6 +57,7 @@ export const API_ERROR_CODES = [
   'password_already_set',
   'invalid_code',
   'link_closed',
+  'source_private',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

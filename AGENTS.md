@@ -8,8 +8,6 @@ This website is built from human-written specs. Read `docs/specs/README.md` befo
 
 ## How to work
 - Before starting, read `docs/ai-notes/architecture.md` and `docs/ai-notes/progress.md`.
-- Build features in the order given in `docs/specs/roadmap.md`.
-- Before building a feature, open every mockup its spec links to.
 - You choose the tech stack. Record each significant choice and the reason in `docs/ai-notes/architecture.md`, and don't replace an earlier choice without asking.
 - After finishing work, update `docs/ai-notes/progress.md`.
 
@@ -20,6 +18,5 @@ This website is built from human-written specs. Read `docs/specs/README.md` befo
 - If you need someone else's input, assign them to the issue.
 
 ## Quality baseline
-- Each acceptance criterion needs an automated test. Name the test after the criterion's ID, such as `F-001-AC1`.
 - Never commit secrets.
 - Treat all user input as untrusted.

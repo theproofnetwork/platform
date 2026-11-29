@@ -21,6 +21,8 @@ export interface SubmissionJson {
   submitter: string;
   locator: { git: { repoUrl: string; commit: string }; params: Record<string, unknown> };
   snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
+  /** The browsable copy of its repository's text files (#148); null when none was kept. */
+  sources: { sha256: string; page: string; url: string } | null;
   sourceUrl: string | null;
   status: SubmissionStatus;
   reason: string | null;
