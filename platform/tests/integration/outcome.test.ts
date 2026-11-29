@@ -1,7 +1,7 @@
 /** What a verdict does to a market (F-005), against a real Postgres. Verdicts are made up (`scripts/stand-in.ts`). */
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { markets, outcomes, submissions, verificationEvidence } from '@/db/schema';
+import { marketHolds, markets, outcomes, submissions, verificationEvidence } from '@/db/schema';
 import { runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { createMarket } from '@/server/engine';
@@ -138,6 +138,9 @@ describe('the outcome of a market', () => {
 
 describe('issue #85: a couldn’t finish holds the market', () => {
   const DAY = 86_400_000;
+  const HOUR = 3_600_000;
+  // Decided on PR #119.
+  const WINDOW = 2 * DAY;
   const later = (ms: number) => new Date(Date.now() + ms);
   const label = async () => {
     const m = await market();
@@ -150,41 +153,41 @@ describe('issue #85: a couldn’t finish holds the market', () => {
     await expire();
     await decide(db, id, couldntFinish);
     expect(await settleDue(null, db)).toEqual([]);
-    expect(await settleDue(null, db, later(6 * DAY))).toEqual([]);
+    expect(await settleDue(null, db, later(WINDOW - HOUR))).toEqual([]);
     expect((await market()).status).toBe('open');
     const { decidedAt } = await row(id);
-    expect((await findMarket(marketId))!.resubmitUntil).toEqual(new Date(decidedAt!.getTime() + 7 * DAY));
+    expect((await findMarket(marketId))!.resubmitUntil).toEqual(new Date(decidedAt!.getTime() + WINDOW));
   });
 
-  it('issue #85 a resubmission after the due date, within 7 days, counts and can resolve YES', async () => {
+  it('issue #85 a resubmission after the due date, within 2 days, counts and can resolve YES', async () => {
     const first = (await submit(1)).submission;
     await expire();
     await decide(db, first.id, couldntFinish);
-    const again = await createSubmission({ marketId, accountId, locator: locator(1), now: later(3 * DAY) });
+    const again = await createSubmission({ marketId, accountId, locator: locator(1), now: later(DAY) });
     expect(again.created).toBe(true);
     expect(again.submission.countsAt).toEqual(first.createdAt);
-    expect(await settleDue(null, db, later(8 * DAY))).toEqual([]);
+    expect(await settleDue(null, db, later(3 * DAY))).toEqual([]);
     await decide(db, again.submission.id, passed);
     expect(await market()).toMatchObject({ status: 'resolved', resolvedSubmissionId: again.submission.id });
     expect(await label()).toBe('yes');
   });
 
-  it('issue #85 after 7 days it counts as not verified: NO', async () => {
+  it('issue #85 after 2 days it counts as not verified: NO', async () => {
     const { id } = (await submit(1)).submission;
     await expire();
     await decide(db, id, couldntFinish);
     const { decidedAt } = await row(id);
-    expect(await settleDue(null, db, new Date(decidedAt!.getTime() + 7 * DAY - 1_000))).toEqual([]);
-    expect(await settleDue(null, db, new Date(decidedAt!.getTime() + 7 * DAY + 1_000))).toEqual([marketId]);
+    expect(await settleDue(null, db, new Date(decidedAt!.getTime() + WINDOW - 1_000))).toEqual([]);
+    expect(await settleDue(null, db, new Date(decidedAt!.getTime() + WINDOW + 1_000))).toEqual([marketId]);
     expect(await label()).toBe('no');
     expect((await findMarket(marketId))!.resubmitUntil).toBeNull();
   });
 
-  it('issue #85 after 7 days the same code past the due date is refused', async () => {
+  it('issue #85 after 2 days the same code past the due date is refused', async () => {
     const { id } = (await submit(1)).submission;
     await expire();
     await decide(db, id, couldntFinish);
-    const late = createSubmission({ marketId, accountId, locator: locator(1), now: later(7 * DAY + 60_000) });
+    const late = createSubmission({ marketId, accountId, locator: locator(1), now: later(WINDOW + 60_000) });
     await expect(late).rejects.toMatchObject({ code: 'market_closed' });
   });
 
@@ -222,13 +225,52 @@ describe('issue #85: a couldn’t finish holds the market', () => {
     await expire();
     expect(await settleDue(null, db)).toEqual([]);
     const { decidedAt } = await row(first.id);
-    // Submitted again late: it holds while it runs; when it can't finish either, it doesn't start a new week.
-    const again = await createSubmission({ marketId, accountId, locator: locator(1), now: later(5 * DAY) });
-    expect(await settleDue(null, db, later(6 * DAY))).toEqual([]);
+    // Submitted again late: it holds while it runs; when it can't finish either, it doesn't start a new wait.
+    const again = await createSubmission({ marketId, accountId, locator: locator(1), now: later(WINDOW - 2 * HOUR) });
+    expect(await settleDue(null, db, later(WINDOW - HOUR))).toEqual([]);
     await decide(db, again.submission.id, couldntFinish);
-    expect(await settleDue(null, db, later(6 * DAY))).toEqual([]);
-    expect(await settleDue(null, db, new Date(decidedAt!.getTime() + 7 * DAY + 1_000))).toEqual([marketId]);
+    expect(await settleDue(null, db, later(WINDOW - HOUR))).toEqual([]);
+    expect(await settleDue(null, db, new Date(decidedAt!.getTime() + WINDOW + 1_000))).toEqual([marketId]);
     expect(await label()).toBe('no');
+  });
+});
+
+describe('issue #85: admins hear when a market starts to wait', () => {
+  it('issue #85 a held market raises one alarm with its market and submission, and is recorded', async () => {
+    const { id } = (await submit(1)).submission;
+    await decide(db, id, couldntFinish);
+    await expire();
+    const alarms = new MemoryAlarms();
+    expect(await settleDue(null, db, new Date(), alarms)).toEqual([]);
+    expect(await settleDue(null, db, new Date(), alarms)).toEqual([]);
+    expect(alarms.raised).toEqual([{ kind: 'market_held', marketId, submissionId: id, message: expect.any(String) }]);
+    const { message } = alarms.raised[0];
+    expect(message).toContain(`http://test.local/api/v1/markets/${marketId}`);
+    expect(message).toContain(`http://test.local/submissions/${id}`);
+    // Ids and links, nothing about who submitted it.
+    expect(message).not.toContain('prover');
+    expect(message).not.toContain('example/solution');
+    expect(await db.select().from(marketHolds)).toEqual([{ marketId, submissionId: id, createdAt: expect.any(Date) }]);
+  });
+
+  it('issue #85 a result past the due date tells admins at once, from the outbox', async () => {
+    const { id } = (await submit(1)).submission;
+    await expire();
+    // `decide` acts on the outbox as the web Worker does, with alarms.
+    await decide(db, id, couldntFinish);
+    expect(await db.select().from(marketHolds)).toMatchObject([{ marketId, submissionId: id }]);
+    const alarms = new MemoryAlarms();
+    await settleDue(null, db, new Date(), alarms);
+    expect(alarms.raised).toEqual([]);
+  });
+
+  it('issue #85 a market that resolves NO without waiting raises nothing', async () => {
+    await decide(db, (await submit(1)).submission.id, rejected);
+    await expire();
+    const alarms = new MemoryAlarms();
+    expect(await settleDue(null, db, new Date(), alarms)).toEqual([marketId]);
+    expect(alarms.raised).toEqual([]);
+    expect(await db.select().from(marketHolds)).toEqual([]);
   });
 });
 

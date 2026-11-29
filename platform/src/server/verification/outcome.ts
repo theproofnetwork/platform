@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, gte, inArray, lte, notInArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { markets, submissions, type Market, type Submission } from '@/db/schema';
+import { marketHolds, markets, submissions, type Market, type Submission } from '@/db/schema';
+import { submissionPath } from '@/lib/paths';
 import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { resolve } from '../engine';
 import * as events from '../events';
@@ -23,11 +24,12 @@ import type { Alarms } from './alarms';
  * (`countsAt`). After the window it counts as not verified.
  */
 
-/** After a verdict: resolve what it decides. Idempotent. */
-export async function afterVerdict(submission: Submission, database: Db = getDb()): Promise<void> {
+/** After a verdict: resolve what it decides. Idempotent. With `alarms`, admins hear of a market it holds. */
+export async function afterVerdict(submission: Submission, database: Db = getDb(), alarms?: Alarms): Promise<void> {
   events.log('submission.decided', { accountId: submission.accountId });
   if (submission.status === 'passed') await resolvePassed(submission, database);
-  await settleDue({ challengeId: submission.challengeId, verifierId: submission.verifierId }, database);
+  const pair = { challengeId: submission.challengeId, verifierId: submission.verifierId };
+  await settleDue(pair, database, new Date(), alarms);
 }
 
 /** A pass resolves YES every open market on its pair whose due date it was made by. */
@@ -78,7 +80,7 @@ export async function settleDue(
   const resolved: string[] = [];
   for (const market of due) {
     try {
-      if (await settleOne(market, database, now)) resolved.push(market.id);
+      if (await settleOne(market, database, now, alarms)) resolved.push(market.id);
     } catch (err) {
       console.error(
         JSON.stringify({ level: 'error', msg: 'market not settled', marketId: market.id, error: String(err) }),
@@ -94,7 +96,7 @@ export async function settleDue(
 }
 
 /** Resolves one due market if its outcome is certain. Returns whether it did. */
-async function settleOne(market: Market, database: Db, now: Date): Promise<boolean> {
+async function settleOne(market: Market, database: Db, now: Date, alarms?: Alarms): Promise<boolean> {
   const counted = and(
     eq(submissions.challengeId, market.challengeId),
     eq(submissions.verifierId, market.verifierId),
@@ -112,8 +114,41 @@ async function settleOne(market: Market, database: Db, now: Date): Promise<boole
     .from(submissions)
     .where(and(counted, inArray(submissions.status, ['snapshotting', 'queued', 'verifying', 'stalled'])));
   if (pending.n > 0) return false;
-  if ((await resubmitWindows([market.id], database, now)).has(market.id)) return false;
+  const held = (await resubmitWindows([market.id], database, now)).get(market.id);
+  if (held) {
+    if (alarms) await noteHold(market, held, alarms, database);
+    return false;
+  }
   return resolve(market.id, 'no', null, database);
+}
+
+/**
+ * The first time a market waits for a `couldnt_finish` to be submitted again, it is recorded
+ * (`market_holds`) and admins are told, once, so they can look it over (decided on PR #119). The
+ * alarm names the market and the submission and links them, nothing more.
+ */
+async function noteHold(market: Market, held: Hold, alarms: Alarms, database: Db): Promise<void> {
+  const [first] = await database
+    .insert(marketHolds)
+    .values({ marketId: market.id, submissionId: held.submissionId })
+    .onConflictDoNothing()
+    .returning();
+  if (!first) return;
+  events.log('market.held', { marketId: market.id });
+  const origin = (process.env.BETTER_AUTH_URL ?? '').replace(/\/+$/, '');
+  const message =
+    `Market ${market.id} is past its due date and waits until ${held.until.toISOString()} instead of resolving NO: ` +
+    `submission ${held.submissionId} couldn't finish and may be submitted again until then. Look it over: ` +
+    `${origin}/api/v1/markets/${market.id} and ${origin}${submissionPath(held.submissionId)}`;
+  await alarms
+    .raise({ kind: 'market_held', marketId: market.id, submissionId: held.submissionId, message })
+    .catch(() => {});
+}
+
+/** A market waiting for a `couldnt_finish` to be submitted again: until when, and for which. */
+export interface Hold {
+  until: Date;
+  submissionId: string;
 }
 
 /**
@@ -127,11 +162,16 @@ export async function resubmitWindows(
   marketIds: readonly string[],
   database: Db,
   now: Date = new Date(),
-): Promise<Map<string, Date>> {
+): Promise<Map<string, Hold>> {
   if (marketIds.length === 0) return new Map();
   const since = new Date(now.getTime() - RESUBMIT_WINDOW_MS);
   const rows = await database
-    .select({ marketId: markets.id, decidedAt: sql<string>`max(${submissions.decidedAt})` })
+    .select({
+      marketId: markets.id,
+      decidedAt: sql<string>`max(${submissions.decidedAt})`,
+      // The one whose result started the wait that ends last.
+      submissionId: sql<string>`(array_agg(${submissions.id} order by ${submissions.decidedAt} desc))[1]`,
+    })
     .from(markets)
     .innerJoin(
       submissions,
@@ -156,7 +196,12 @@ export async function resubmitWindows(
       ),
     )
     .groupBy(markets.id);
-  return new Map(rows.map((r) => [r.marketId, new Date(new Date(r.decidedAt).getTime() + RESUBMIT_WINDOW_MS)]));
+  return new Map(
+    rows.map((r) => [
+      r.marketId,
+      { until: new Date(new Date(r.decidedAt).getTime() + RESUBMIT_WINDOW_MS), submissionId: r.submissionId },
+    ]),
+  );
 }
 
 /** The permanent URL of a verdict's evidence (F-005-AC6). */

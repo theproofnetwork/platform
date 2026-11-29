@@ -381,7 +381,7 @@ interface SeededMarket {
   closedDaysAgo?: number;
   /** With `closedDaysAgo`: nothing proved by then, so it resolves NO (`expireMarkets`). */
   expired?: boolean;
-  /** With `closedDaysAgo`: its submission couldn't finish, so it waits a week to be submitted again (issue #85). */
+  /** With `closedDaysAgo`: its submission couldn't finish, so it waits 2 days to be submitted again (issue #85). */
   held?: boolean;
 }
 
@@ -406,7 +406,7 @@ async function seedMarkets(
     ['lonely-runner-8', 200],
     ['goldbach-small', 60],
     ['flt-three-counterexample', -3],
-    // Past its due date, its proof couldn't finish: it may be submitted again for a week, and the market waits.
+    // Past its due date, its proof couldn't finish: it may be submitted again for 2 days, and the market waits (admins are told).
     ['twin-primes', 30, 4, 'held'],
     ['erdos-straus', 30, 12],
     // Ran out of time: traded, a proof rejected, nobody proved it by the due date.
@@ -768,10 +768,10 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
         from markets m where s.id = ${submission.id} and m.id = ${market.id}
     `);
     if (!market.held) continue;
-    // A day after the due date it couldn't finish: the market waits until a week after that.
+    // Three days after the due date (a day ago) it couldn't finish: the market waits 2 days from then.
     await decide(db, submission.id, { verdict: 'couldnt_finish', reason: 'timeout' });
     await db.execute(sql`
-      update submissions s set decided_at = m.due_at + interval '1 day'
+      update submissions s set decided_at = m.due_at + interval '3 days'
         from markets m where s.id = ${submission.id} and m.id = ${market.id}
     `);
   }

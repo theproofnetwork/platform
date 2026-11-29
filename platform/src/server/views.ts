@@ -308,7 +308,7 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
       sid ? { submissionId: sid, handle: solverBy.get(sid) ?? '' } : null,
       texts,
       banned,
-      windows.get(r.market.id) ?? null,
+      windows.get(r.market.id)?.until ?? null,
     );
   });
 }

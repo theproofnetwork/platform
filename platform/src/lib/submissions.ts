@@ -15,14 +15,19 @@ export const SUBMISSIONS_PAGE = 50;
 /**
  * How long after a `couldnt_finish` its author may submit the same code again, also past the due
  * date, and a market it was made in time for waits for it instead of resolving NO (issue #85).
+ * Two days, decided on PR #119; admins are told when a market starts to wait.
  */
-export const RESUBMIT_WINDOW_MS = 7 * 86_400_000;
+export const RESUBMIT_WINDOW_MS = 2 * 86_400_000;
 
 /**
- * Reasons of a `couldnt_finish` that give no such week: its own account's day of copies was used up, so it
+ * Reasons of a `couldnt_finish` that give no such wait: its own account's day of copies was used up, so it
  * was never started (pen-test RP8-1: that must not hold a market past its due date).
  */
-export const NO_RESUBMIT_WINDOW = ['too_many_snapshots'];
+export const NO_RESUBMIT_WINDOW = [
+  'too_many_snapshots',
+  // An operator gave up on it (issue #109, not on `main` yet): nothing is left to wait for.
+  'abandoned',
+];
 
 /** The wire form of `S.Submission` (`GET /submissions/{id}`). */
 export interface SubmissionJson {
@@ -128,7 +133,7 @@ export const STATUS_TEXT: Record<SubmissionStatus, string> = {
   passed: 'The verifier accepted the proof. Every open market it counts for resolves YES.',
   rejected: 'The verifier rejected the proof.',
   couldnt_finish:
-    'The check could not finish (a limit was hit, or something failed), so there is no verdict on the proof. Its submitter may submit the same commit again, also past the due date for 7 days after this result; until then the markets it counts for don’t resolve NO.',
+    'The check could not finish (a limit was hit, or something failed), so there is no verdict on the proof. Its submitter may submit the same commit again, also past the due date for 2 days after this result; until then the markets it counts for don’t resolve NO.',
   stalled: 'Something failed on our side; the operators are looking. This is never a verdict on the proof.',
 };
 
