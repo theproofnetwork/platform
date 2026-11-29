@@ -604,7 +604,7 @@ function DataSection({
               }}
               highlight={(label) => !!label && !!focusId && byLabel.get(label) === focusId}
               onHover={(label) => onHover(label ? (byLabel.get(label) ?? null) : null)}
-              caption={<>Every market’s trades, newest first.</>}
+              caption={null}
             />
             {tape.length > shown && <LoadMore onVisible={() => setShown((n) => n + 30)} />}
           </ScrollArea>
