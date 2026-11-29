@@ -62,6 +62,12 @@ const ROUTES = [
   'agent/link',
   'agent/link/token',
   'agent/link/answer',
+  'admin/backend',
+  'admin/backend/nodes',
+  'admin/backend/jobs',
+  'admin/backend/archives',
+  'admin/backend/snapshots',
+  'admin/backend/images',
 ];
 
 export const ROUTE_FILES = ROUTES;

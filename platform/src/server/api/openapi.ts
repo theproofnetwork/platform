@@ -1,5 +1,6 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
+import * as A from './admin-schemas';
 import * as S from './schemas';
 
 /**
@@ -893,6 +894,56 @@ export function buildRegistry(): OpenAPIRegistry {
     }),
   );
 
+  // -- admin: the backend (issue #81) ------------------------------------------
+  const admin = (path: string, summary: string, description: string, schema: z.ZodType, query?: z.ZodObject) =>
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/admin/backend${path}`,
+        tags: ['admin'],
+        summary,
+        description: `Admins only; read only. ${description}`,
+        scope: 'admin',
+        ...(query && { request: { query } }),
+        ok: { status: 200, schema, description: 'What the verification backend is doing now.' },
+      }),
+    );
+  admin(
+    '',
+    'The backend at a glance',
+    'Counts of nodes, jobs, runs, archives, snapshots and image copies; the outbox, recent alarms and this month’s platform budget. Money here is real money, in micro-dollars.',
+    A.AdminOverview,
+  );
+  admin(
+    '/nodes',
+    'Nodes',
+    'Machines that may lease jobs (`state=active`, the default) or all known ones: pool, state, current job, last contact. Never their tokens.',
+    A.AdminNodeList,
+    A.AdminNodeQuery,
+  );
+  admin(
+    '/jobs',
+    'Jobs',
+    'What nodes lease, with their run: queued and leased in the queue’s order (`state=open`), or what ended in the last 7 days with its outcome (`state=ended`).',
+    A.AdminJobList,
+    A.AdminJobQuery,
+  );
+  admin(
+    '/archives',
+    'Archives',
+    'Outputs kept between runs, most recently used first; their total against the limit is in `GET /admin/backend`.',
+    A.AdminArchiveList,
+    A.AdminPageQuery,
+  );
+  admin(
+    '/snapshots',
+    'Snapshots',
+    'The copies of challenges’ and submissions’ repositories (`kind`), newest first.',
+    A.AdminSnapshotList,
+    A.AdminSnapshotQuery,
+  );
+  admin('/images', 'Image copies', 'Copies of verifiers’ images, newest first.', A.AdminImageList, A.AdminPageQuery);
+
   return r;
 }
 
@@ -921,6 +972,7 @@ export function openApiDocument() {
       { name: 'me', description: 'The authenticated account.' },
       { name: 'sign-up', description: 'Making an account, for a person or by their agent.' },
       { name: 'meta', description: 'About the server itself.' },
+      { name: 'admin', description: 'For admins: what the verification backend is doing.' },
     ],
   });
   return cached;
