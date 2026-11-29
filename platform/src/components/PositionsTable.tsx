@@ -70,17 +70,17 @@ export function PositionsTable({
           <thead>
             <tr>
               <Th>Position</Th>
-              <Th numeric className="pl-6">
+              <Th numeric className="pl-6 whitespace-nowrap">
                 Staked
               </Th>
-              <Th numeric className="pl-6">
+              <Th numeric className="pl-6 whitespace-nowrap">
                 Bought @
                 <FootnoteRef k="a" />
               </Th>
-              <Th numeric className="pl-6">
+              <Th numeric className="pl-6 whitespace-nowrap">
                 Payout
               </Th>
-              <Th numeric className="pl-6">
+              <Th numeric className="pl-6 whitespace-nowrap">
                 Value
                 <FootnoteRef k="b" /> {/* Which way the value is shown: the current one underlined (#78). */}
                 <span className="font-normal text-muted">
