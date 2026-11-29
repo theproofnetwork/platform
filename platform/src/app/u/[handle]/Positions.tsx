@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { OUTCOME } from '@/components/outcome';
-import { Badge, RuledList, SectionHeading } from '@/components/ui';
+import { Badge, RuledList, SectionHeading, Tip } from '@/components/ui';
 import { money, pct, shares } from '@/lib/format';
 import { marketPath, problemPath, type ProblemRef } from '@/lib/paths';
 import type { ProfileOpenPosition, ProfilePositionGroup, ProfileResolvedPosition } from '@/server/views';
@@ -77,10 +77,14 @@ export function ProfilePositions({
                 right={(p) => (
                   <>
                     {p.marketStatus === 'closed' && <Badge>awaiting verdict</Badge>}
-                    <span title="The market's price now">at {pct(p.price)}</span>
-                    <span title="Shares × price: not what selling pays" className="font-mono text-ink">
-                      {money(p.markMicro)}
-                    </span>
+                    <Tip content="The market's price now">
+                      <span tabIndex={0}>at {pct(p.price)}</span>
+                    </Tip>
+                    <Tip content="Shares × price: not what selling pays">
+                      <span tabIndex={0} className="font-mono text-ink">
+                        {money(p.markMicro)}
+                      </span>
+                    </Tip>
                   </>
                 )}
               />
@@ -102,9 +106,11 @@ export function ProfilePositions({
                 right={(p) => (
                   <>
                     <span className={p.result === 'won' ? 'font-semibold text-up' : 'text-down'}>{p.result}</span>
-                    <span title="What it paid" className="font-mono text-ink">
-                      {money(p.payoutMicro)}
-                    </span>
+                    <Tip content="What it paid">
+                      <span tabIndex={0} className="font-mono text-ink">
+                        {money(p.payoutMicro)}
+                      </span>
+                    </Tip>
                   </>
                 )}
               />
