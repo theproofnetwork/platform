@@ -26,6 +26,7 @@ const market: MarketJson = {
     sourceUrl: null,
     locator: { git: { repoUrl: 'https://github.com/o/challenges', commit: COMMIT }, params: {} },
     snapshot: null,
+    createdAt: '2026-10-01T09:00:00.000Z',
   },
   verifier: {
     id: 'v',
@@ -61,6 +62,8 @@ const statement: Statement = {
   commit: COMMIT,
   url: `https://github.com/o/challenges/blob/${COMMIT}/Challenges/Collatz.lean#L12-L13`,
   totalLines: 40,
+  copiedAt: '2026-10-01T09:00:00.000Z',
+  bundleSha256: 'd'.repeat(64),
 } as Statement;
 
 const initial = (statements: SubmitInitial['statements']): SubmitInitial => ({
@@ -95,14 +98,67 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('>12<');
     expect(html).toContain('>13<');
     expect(html).toContain(`href="${statement.url}"`);
-    expect(html).toContain('view full source (40 lines)');
+    expect(html).toContain('→ full source, original on GitHub (40 lines) ↗');
     // Above the form.
     expect(html.indexOf('<figure')).toBeLessThan(html.indexOf('aria-label="Submit a proof"'));
   });
 
-  it('I78: without a statement to show (its file couldn’t be read), the page has no box and still the form', () => {
-    const html = render({});
+  it('I148: the statement box says it is from our copy, and its link that GitHub has the original', () => {
+    const html = render({ c: statement });
+    expect(html).toContain('from qedmarket’s copy of 1 Oct 2026');
+    expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
+    expect(html).toContain(
+      'Links to GitHub go to the original repository, which may have changed or been deleted since',
+    );
+  });
+
+  it('I148: without a kept file, the page says the source isn’t stored, shows the names, and still the form', () => {
+    const named = {
+      ...market,
+      challenge: {
+        ...market.challenge,
+        sourceUrl: `https://github.com/o/challenges/blob/${COMMIT}/Challenges/Collatz.lean`,
+        locator: { ...market.challenge.locator, params: { lean_module: 'Challenges.Collatz', lean_name: 'collatz' } },
+      },
+    };
+    const html = renderToStaticMarkup(
+      createElement(SubmitLive, { initial: { ...initial({}), problem: { ...initial({}).problem, markets: [named] } } }),
+    );
     expect(html).not.toContain('<figure');
+    expect(html).toContain('The source of this challenge isn’t stored on qedmarket, so it can’t be shown here.');
+    expect(html).toContain('>Challenges.Collatz<');
+    expect(html).toContain('>collatz<');
+    expect(html).toContain('original on GitHub ↗</a> may have changed or been deleted since.');
     expect(html).toContain('aria-label="Submit a proof"');
+  });
+
+  it('I148: the submissions table says each commit was copied, and links GitHub as the original', () => {
+    const submission = {
+      id: '99999999-2222-3333-4444-555555555555',
+      url: 'http://test.local/submissions/9',
+      challengeId: 'c',
+      verifierId: 'v',
+      submitter: 'alice',
+      locator: { git: { repoUrl: 'https://github.com/alice/proof', commit: 'f'.repeat(40) }, params: {} },
+      snapshot: { commit: 'f'.repeat(40), sha256: '1'.repeat(64), bundleSha256: '2'.repeat(64) },
+      sourceUrl: null,
+      status: 'rejected' as const,
+      reason: null,
+      message: null,
+      evidenceUrl: null,
+      createdAt: '2026-11-02T10:00:00.000Z',
+      decidedAt: '2026-11-02T10:05:00.000Z',
+    };
+    const html = renderToStaticMarkup(
+      createElement(SubmitLive, {
+        initial: { ...initial({ c: statement }), submissions: { items: [submission], nextCursor: null } },
+      }),
+    );
+    expect(html).toContain('alice/proof@fffffff');
+    expect(html).toContain('Each commit was copied by qedmarket when it was');
+    expect(html).toContain('the GitHub links go to the originals, which may have changed or been deleted since.');
+    expect(html).toMatch(
+      /<a [^>]*href="https:\/\/github.com\/alice\/proof\/commit\/f{40}"[^>]*aria-label="original on GitHub"/,
+    );
   });
 });

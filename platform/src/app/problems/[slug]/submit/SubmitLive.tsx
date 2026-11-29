@@ -6,8 +6,9 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { SignInLink } from '@/components/SignInLink';
 import { VerifierInput } from '@/components/VerifierInput';
+import { OriginalLink } from '@/components/OurCopy';
 import { MarketContract } from '../MarketContract';
-import { Statement } from '../Statement';
+import { SourceNotStored, Statement } from '../Statement';
 import {
   Button,
   EmptyState,
@@ -145,7 +146,13 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
         </div>
       )}
 
-      {statement && <Statement statement={statement} />}
+      {statement ? (
+        <Statement statement={statement} />
+      ) : (
+        contracted.challenge.locator.git && (
+          <SourceNotStored params={contracted.challenge.locator.params} sourceUrl={contracted.challenge.sourceUrl} />
+        )
+      )}
 
       {initial.viewer.signedIn ? (
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
@@ -364,7 +371,9 @@ function SubmissionsTable({
     <ScrollArea>
       <Table>
         <TableCaption>
-          <b>Table 1.</b> Submissions, newest first. Times in UTC.
+          <b>Table 1.</b> Submissions, newest first. Times in UTC. Each commit was copied by qedmarket when it was
+          submitted, and verification uses that copy; the GitHub links go to the originals, which may have changed or
+          been deleted since.
         </TableCaption>
         <thead>
           <tr>
@@ -391,14 +400,14 @@ function SubmissionsTable({
                   </Link>
                 </Td>
                 <Td>
-                  <a
+                  {repoName(git.repoUrl)}@{shortCommit(git.commit)}{' '}
+                  <OriginalLink
                     href={`${git.repoUrl}/commit/${git.commit}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:underline"
+                    className="text-faint no-underline hover:text-ink"
+                    aria-label="original on GitHub"
                   >
-                    {repoName(git.repoUrl)}@{shortCommit(git.commit)}
-                  </a>
+                    GitHub
+                  </OriginalLink>
                 </Td>
                 <Td className={statusClass(s.status)} title={s.message ?? undefined}>
                   {STATUS_LABEL[s.status]}

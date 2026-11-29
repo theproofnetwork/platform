@@ -30,6 +30,7 @@ const market: MarketJson = {
       params: { module: 'Challenges.Collatz', theorem: 'collatz' },
     },
     snapshot: { commit: COMMIT, sha256: TREE, bundleSha256: BUNDLE },
+    createdAt: '2026-10-01T09:00:00.000Z',
   },
   verifier: {
     id: 'v',
@@ -118,6 +119,40 @@ describe('a market’s contract', () => {
     const html = renderToStaticMarkup(createElement(ContractBody, { market }));
     expect(html).toContain('>report a problem</a>');
     expect(html).toContain('href="mailto:contracts@qedmarket.com?subject=');
+  });
+
+  it('I148: says verification uses our copy at the commit, when it was taken and its bundle hash', () => {
+    const html = renderToStaticMarkup(createElement(ContractBody, { market }));
+    expect(html).toContain('Verification uses qedmarket’s own copy of this repository at commit');
+    expect(html).toContain('>aaaaaaa<');
+    expect(html).toContain('taken on 1 Oct 2026 when the challenge was created');
+    expect(html).toContain(`(bundle sha256 <span class="font-mono break-all">${BUNDLE}</span>)`);
+    expect(html).toContain('Our copy');
+    expect(html).toContain('taken 2026-10-01 09:00:00 UTC');
+  });
+
+  it('I148: every GitHub link is the original, which may have changed or been deleted since', () => {
+    const html = renderToStaticMarkup(createElement(ContractBody, { market }));
+    expect(html).toContain('(original on GitHub)');
+    expect(html).toContain('the module, original on GitHub ↗');
+    expect(html).toContain(
+      'Links to GitHub go to the original repository, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.',
+    );
+    // Each link to GitHub says so on hover too.
+    const links = html.match(/<a [^>]*href="https:\/\/github\.com[^"]*"[^>]*>/g) ?? [];
+    expect(links.length).toBeGreaterThan(3);
+    for (const a of links) expect(a).toContain('title="The original on GitHub.');
+    // The verifier: what runs is its image, the repository only its source.
+    expect(html).toContain('What runs is the image, pinned by its digest; the repository is its source.');
+  });
+
+  it('I148: a challenge from before copies were kept says it has none', () => {
+    const old = { ...market, challenge: { ...market.challenge, snapshot: null } };
+    const html = renderToStaticMarkup(createElement(ContractBody, { market: old }));
+    expect(html).toContain('qedmarket kept no copy of this repository at commit');
+    expect(html).toContain('the challenge is from before copies were kept.');
+    expect(html).not.toContain('Verification uses');
+    expect(html).toContain('may have changed or been deleted since');
   });
 
   it('I62: closed, it is a small "Contract" link that opens a dialog', () => {

@@ -2,7 +2,8 @@
 
 import type { ReactNode } from 'react';
 import type { MarketJson } from '@/components/market-types';
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui';
+import { CopyNote, ORIGINAL_HINT, ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
 
 /**
@@ -71,17 +72,18 @@ export function ContractBody({ market }: { market: MarketJson }) {
           {git && (
             <>
               <Row label="Repository">
-                <Ext href={git.repoUrl}>{git.repoUrl.replace(/^https:\/\//, '')}</Ext>
+                <Ext href={git.repoUrl}>{git.repoUrl.replace(/^https:\/\//, '')}</Ext>{' '}
+                <Original>original on GitHub</Original>
               </Row>
               <Row label="Commit">
-                <Ext href={`${git.repoUrl}/commit/${git.commit}`} mono>
-                  {git.commit}
-                </Ext>
+                <Mono>{git.commit}</Mono>{' '}
+                <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`}>on GitHub</OriginalLink>
               </Row>
             </>
           )}
           {challenge.snapshot && (
             <>
+              <Row label="Our copy">taken {utc(challenge.createdAt)}</Row>
               <Row label="Tree sha256">
                 <Mono>{challenge.snapshot.sha256}</Mono>
               </Row>
@@ -92,10 +94,13 @@ export function ContractBody({ market }: { market: MarketJson }) {
           )}
           {challenge.sourceUrl && (
             <Row label="Source">
-              <Ext href={challenge.sourceUrl}>the module at this commit</Ext>
+              <OriginalLink href={challenge.sourceUrl}>the module, original on GitHub</OriginalLink>
             </Row>
           )}
         </Rows>
+        {git && (
+          <CopyNote of="challenge" commit={git.commit} snapshot={challenge.snapshot} takenAt={challenge.createdAt} />
+        )}
       </Section>
 
       <Section title="Verifier">
@@ -104,25 +109,29 @@ export function ContractBody({ market }: { market: MarketJson }) {
             {verifier.name} <Mono className="text-muted">({verifier.slug})</Mono>
           </Row>
           <Row label="Repository">
-            <Ext href={vgit.repoUrl}>{vgit.repoUrl.replace(/^https:\/\//, '')}</Ext>
+            <Ext href={vgit.repoUrl}>{vgit.repoUrl.replace(/^https:\/\//, '')}</Ext>{' '}
+            <Original>original on GitHub</Original>
           </Row>
           <Row label="Commit">
-            <Ext href={`${vgit.repoUrl}/commit/${vgit.commit}`} mono>
-              {vgit.commit}
-            </Ext>
+            <Mono>{vgit.commit}</Mono>{' '}
+            <OriginalLink href={`${vgit.repoUrl}/commit/${vgit.commit}`}>on GitHub</OriginalLink>
           </Row>
           <Row label="Content sha256">
             <Mono>{vgit.sha256}</Mono>
           </Row>
           <Row label="Folder">
-            <Ext href={`${vgit.repoUrl}/tree/${vgit.commit}/${verifier.locator.folder}`} mono>
-              {verifier.locator.folder}
-            </Ext>
+            <Mono>{verifier.locator.folder}</Mono>{' '}
+            <OriginalLink href={`${vgit.repoUrl}/tree/${vgit.commit}/${verifier.locator.folder}`}>
+              on GitHub
+            </OriginalLink>
           </Row>
           <Row label="Image">
             <Mono>{verifier.locator.image}</Mono>
           </Row>
         </Rows>
+        <Fine className="leading-relaxed">
+          What runs is the image, pinned by its digest; the repository is its source. {ORIGINAL_MEANS}
+        </Fine>
       </Section>
 
       <p className="text-xs text-faint">
@@ -193,16 +202,21 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** What a link next to it opens. */
+function Original({ children }: { children: ReactNode }) {
+  return <span className="text-xs text-muted">({children})</span>;
+}
+
 function Mono({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <span className={`font-mono text-[12.5px] break-all ${className}`}>{children}</span>;
 }
 
-/** A link off the site. Hrefs come from the server's own locators (https GitHub URLs), never free text. */
+/** A link to the original on GitHub. Hrefs come from the server's own locators (https GitHub URLs), never free text. */
 function Ext({ href, mono = false, children }: { href: string; mono?: boolean; children: ReactNode }) {
   const safe = /^https:\/\/[^\s<>]+$/.test(href);
   const body = mono ? <Mono>{children}</Mono> : <span className="break-all">{children}</span>;
   return safe ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+    <a href={href} target="_blank" rel="noopener noreferrer" className="underline" title={ORIGINAL_HINT}>
       {body}
     </a>
   ) : (
