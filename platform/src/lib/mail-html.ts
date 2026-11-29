@@ -202,6 +202,25 @@ function tableHtml(b: Extract<MailBlock, { kind: 'table' }>, n: number): string 
 
 const URL_PATTERN = /https?:\/\/[^\s<>"]+/g;
 
+/** A scheme, and a host name with a top-level domain: what a mail client would turn into a link. */
+const SCHEME = /\b([a-z][a-z0-9+.-]*):\/\//gi;
+const HOST = /\b([a-z0-9-]+)\.([a-z]{2,})\b/gi;
+
+/**
+ * Text someone else wrote (a problem's title, a name), made fit for a mail (issue #94): on one line,
+ * cut to `max` characters, and with anything that looks like a URL broken (`evil[.]com`,
+ * `https[:]//`), so neither this renderer nor a mail client makes it a link. Our mail must
+ * never carry a link a stranger chose.
+ */
+export function untrustedText(text: string, max: number): string {
+  const line = text
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cut = line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+  return cut.replace(SCHEME, '$1[:]//').replace(HOST, '$1[.]$2');
+}
+
 /** Text as written: escaped, line breaks kept, http(s) URLs as links. */
 function inline(text: string): string {
   let out = '';

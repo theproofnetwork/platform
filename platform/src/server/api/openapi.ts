@@ -897,6 +897,19 @@ export function buildRegistry(): OpenAPIRegistry {
   );
   r.registerPath(
     op({
+      method: 'post',
+      path: '/mail/unsubscribe',
+      tags: ['me'],
+      summary: 'Stop mail when markets you hold or follow resolve',
+      description:
+        'The unsubscribe link in that mail: sets `marketMailOptIn` to false for the account the token was made for, without signing in. A mail client’s one-click unsubscribe (RFC 8058) posts here; the body is ignored. Turn it back on with PATCH /me.',
+      request: { query: S.UnsubscribeQuery },
+      ok: { status: 200, schema: S.Unsubscribed, description: 'The mail is off.' },
+      errors: { 400: 'invalid_code: the token was not made by us.', 404: 'not_found: the account no longer exists.' },
+    }),
+  );
+  r.registerPath(
+    op({
       method: 'get',
       path: '/trades/{id}',
       tags: ['trading'],

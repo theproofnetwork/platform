@@ -4,6 +4,7 @@ import { createDb, createPool } from '@/db';
 import { isolated } from '@/server/compute/isolated';
 import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
+import { sendMarketMails } from '@/server/market-mails';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
@@ -81,6 +82,9 @@ const worker = {
       await isolated('long pauses', () => alarmLongPauses(db, operators(), new Date()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
       await isolated('held markets', () => warnOfHeld(db, operators()));
+      // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
+      // together go in one mail.
+      await isolated('market mail', () => sendMarketMails(db));
     } finally {
       await pool.end();
     }
@@ -100,6 +104,8 @@ export class Verdicts extends WorkerEntrypoint {
       await isolated('outbox', () => processOutbox(db, operators()));
       // A copy may have arrived, too.
       await startWhatWasCopied(db);
+      // What the verdicts resolved, to who held or follows it (issue #94).
+      await isolated('market mail', () => sendMarketMails(db));
     } finally {
       await pool.end();
     }
