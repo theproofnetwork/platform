@@ -107,9 +107,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     const html = render({ c: statement });
     expect(html).toContain('from qedmarket’s copy of 1 Oct 2026');
     expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
-    expect(html).toContain(
-      'Links to GitHub go to the original repository, which may have changed or been deleted since',
-    );
+    expect(html).not.toContain('Links to GitHub go to the original repository');
   });
 
   it('I148: without a kept file, the page says the source isn’t stored, shows the names, and still the form', () => {

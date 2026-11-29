@@ -9,10 +9,6 @@ import { day } from '@/lib/format';
  * private at any time; a commit id can't change what the commit contains, but the repository can disappear.
  */
 
-/** What every link to GitHub means, in one sentence. */
-export const ORIGINAL_MEANS =
-  'Links to GitHub go to the original repository, which may have changed or been deleted since: a commit id can’t change what the commit contains, but the repository can be deleted or made private.';
-
 /** A link's hint: what it opens. */
 export const ORIGINAL_HINT = 'The original on GitHub. It may have changed or been deleted since.';
 
@@ -38,8 +34,7 @@ export function OriginalLink({
 
 /**
  * Which copy verification uses, under the rows about a repository: the commit, when it was taken and the bundle's
- * hash; or that it is being taken; or that there is none (from before copies were kept). Then what the GitHub links
- * mean.
+ * hash; or that it is being taken; or that there is none (from before copies were kept).
  */
 export function CopyNote({
   of,
@@ -75,7 +70,6 @@ export function CopyNote({
           qedmarket kept no copy of this repository at commit {sha}: the {of} is from before copies were kept.{' '}
         </>
       )}
-      {ORIGINAL_MEANS}
     </Fine>
   );
 }
