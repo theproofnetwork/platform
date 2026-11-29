@@ -53,6 +53,9 @@ import { setProblemTags } from '@/server/problems';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
+import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
+import { digestOf, imagesOf } from '@/server/compute/images';
+import { lease, monthOf, recordCloudSpend } from '@/server/compute/queue';
 import { settleDue } from '@/server/verification/outcome';
 import { decide, standIn, type MadeUp } from './stand-in';
 
@@ -268,6 +271,7 @@ async function reset() {
   await db.execute(sql`
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
+      verify.nodes, verify.archives, verify.images, verify.cloud_spend,
       events, rate_limit_buckets, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
@@ -296,6 +300,13 @@ async function seedDevAccounts() {
 
 async function seedVerifier(admin: Account): Promise<Verifier> {
   const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
+  // Nothing copies the stand-in's image here: as copied, or the verifier takes no submissions (issue #82).
+  for (const name of imagesOf(standIn)) {
+    await db
+      .insert(images)
+      .values({ digest: digestOf(name), name, status: 'done', createdAt: new Date() })
+      .onConflictDoUpdate({ target: images.digest, set: { status: 'done', error: null } });
+  }
   return createVerifier(
     {
       name: 'Lean 4 + Mathlib (leanvfy)',
@@ -592,6 +603,89 @@ async function seedBan(open: SeededMarket[], admin: Account) {
 }
 
 /**
+ * Something on every part of the admin board (issue #81): a compute node
+ * working on the queued submission, an idle fetch node, a benched one and one
+ * that ended; an archive that job adds to; an image that couldn't be copied;
+ * this month's cloud spend past half the cap, with its alarm, and a stalled
+ * check's. Nodes' tokens are made-up hashes: no node can sign in with them.
+ */
+async function seedBackend() {
+  const now = new Date();
+  const far = new Date(now.getTime() + 6 * 3_600_000);
+  const machine = { cpus: 2, memoryMb: 8192, diskMb: 50_000 };
+  const fakeToken = (id: string) => createHash('sha256').update(`seed-node:${id}`).digest('hex');
+  await db.insert(nodes).values([
+    {
+      id: 'i-0seedcompute01',
+      tokenSha256: fakeToken('c'),
+      expiresAt: far,
+      ...machine,
+      startedAt: new Date(now.getTime() - 40 * 60_000),
+      lastSeenAt: now,
+      bundle: 'node-seed.tgz',
+      instanceId: 'i-0seedcompute01',
+    },
+    {
+      id: 'i-0seedfetch01',
+      tokenSha256: fakeToken('f'),
+      pool: 'fetch',
+      expiresAt: far,
+      ...machine,
+      startedAt: new Date(now.getTime() - 10 * 60_000),
+      lastSeenAt: new Date(now.getTime() - 20_000),
+    },
+    {
+      id: 'i-0seedsick01',
+      tokenSha256: fakeToken('s'),
+      expiresAt: far,
+      ...machine,
+      failures: 3,
+      failedAt: now,
+      lastSeenAt: now,
+    },
+    {
+      id: 'i-0seedold01',
+      tokenSha256: fakeToken('o'),
+      expiresAt: far,
+      ...machine,
+      startedAt: new Date(now.getTime() - 5 * 3_600_000),
+      endedAt: new Date(now.getTime() - 3_600_000),
+    },
+  ]);
+  const [queued] = await db.select().from(jobs).where(eq(jobs.status, 'queued')).limit(1);
+  if (queued) {
+    const key = createHash('sha256').update('seed-archive').digest('hex');
+    await db.update(jobs).set({ archiveKey: key }).where(eq(jobs.id, queued.id));
+    await db.insert(archives).values({
+      key,
+      sha256: createHash('sha256').update('seed-archive-content').digest('hex'),
+      bytes: 6_400_000_000n,
+      has: ['Mathlib', 'Batteries'],
+      usedAt: now,
+      madeAt: new Date(now.getTime() - 2 * 3_600_000),
+    });
+    await lease(db, 'i-0seedcompute01', { now });
+  }
+  await db.insert(images).values({
+    digest: 'f'.repeat(64),
+    name: `ghcr.io/example/missing@sha256:${'f'.repeat(64)}`,
+    status: 'failed',
+    failures: 3,
+    error: 'the registry answered 404',
+    createdAt: new Date(now.getTime() - DAY),
+    endedAt: new Date(now.getTime() - DAY),
+  });
+  await recordCloudSpend(db, 43_210_000n, now);
+  await recordCloudSpend(db, 3_100_000n, now, 'fetch');
+  await db
+    .update(cloudSpend)
+    .set({ alarmedAt: now })
+    .where(eq(cloudSpend.month, monthOf(now)));
+  await db.insert(outbox).values({ kind: 'spend.half', createdAt: now, processedAt: now });
+  await db.insert(outbox).values({ kind: 'node.failing', createdAt: now, processedAt: now });
+}
+
+/**
  * A discussion longer than its first page on the first open problem (issue
  * #37): its oldest new thread, a reply three levels deep, ends up on page 2,
  * and the last comment links to that reply, so following the link shows the
@@ -848,6 +942,7 @@ async function main() {
   // Last of the random steps, so the ones before draw the same numbers as before it was added.
   const long = await seedLongDiscussion(open, traders);
   await seedBan(open, dev.admin);
+  await seedBackend();
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
@@ -865,7 +960,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
