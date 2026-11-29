@@ -297,14 +297,15 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             signedIn={viewer.signedIn}
             count={problem.followerCount}
           />
-          <Tip
-            content={`${problem.traderCount} ${problem.traderCount === 1 ? 'trader has' : 'traders have'} traded on it`}
-          >
-            <span tabIndex={0} className="inline-flex items-center gap-1 px-1 font-mono text-[13px] text-subtle">
-              <UserRound aria-hidden="true" strokeWidth={1.5} className="size-4" />
-              {problem.traderCount}
-            </span>
-          </Tip>
+          {/* Only once more than ten have traded: a small count says little and looks empty. */}
+          {problem.traderCount > 10 && (
+            <Tip content={`${problem.traderCount} traders have traded on it`}>
+              <span tabIndex={0} className="inline-flex items-center gap-1 px-1 font-mono text-[13px] text-subtle">
+                <UserRound aria-hidden="true" strokeWidth={1.5} className="size-4" />
+                {problem.traderCount}
+              </span>
+            </Tip>
+          )}
         </div>
         <div className="pt-6 max-sm:pt-0">
           {/* Solved, the proof takes the main action's place (#78): nothing is left to prove. */}
@@ -376,6 +377,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             colorOf={colorOf}
             focusId={focusId}
             onHover={setHoveredId}
+            onPick={(id) => select(id === picked?.id ? null : id)}
             ahead={ahead}
             onAhead={setAhead}
           />
@@ -571,6 +573,7 @@ function DataSection({
   colorOf,
   focusId,
   onHover,
+  onPick,
   ahead,
   onAhead,
 }: {
@@ -579,6 +582,8 @@ function DataSection({
   colorOf: (id: string) => string;
   focusId: string | null;
   onHover: (id: string | null) => void;
+  /** Picks a market (or unpicks the one picked): by a click on its line in the history. */
+  onPick: (id: string) => void;
   /** The zoom of the Prediction tab, from now on, shared with the trading widget (#77); `null` is all of it. */
   ahead: [number, number] | null;
   onAhead: (v: [number, number]) => void;
@@ -622,16 +627,16 @@ function DataSection({
         }}
         className="min-w-0"
       >
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule">
-          <TabsList aria-label="Market data">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <TabsList aria-label="Market data" className="gap-5">
             {(['history', 'prediction'] as const).map((t) => (
-              <TabsTrigger key={t} value={t} className="capitalize">
+              <TabsTrigger key={t} value={t} variant="underline" className="capitalize">
                 {t}
               </TabsTrigger>
             ))}
           </TabsList>
           {tab === 'history' && charted && (
-            <div className="mb-1.5 flex items-center gap-2 font-sans text-xs text-muted">
+            <div className="flex items-center gap-2 font-sans text-xs text-muted">
               scale
               {/* Plain words, the chosen one underlined: a quiet switch beside the tabs. */}
               <ToggleGroup.Root
@@ -666,6 +671,7 @@ function DataSection({
                 colors={markets.map((m) => colorOf(m.id))}
                 linear={linear}
                 onFocusLine={(i) => onHover(i === null ? null : (markets[i]?.id ?? null))}
+                onPickLine={several ? (i) => markets[i] && onPick(markets[i].id) : undefined}
                 legend={false}
               />
               {points.length > 2 && (
