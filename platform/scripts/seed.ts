@@ -1137,7 +1137,12 @@ async function main() {
   const files = [...CHALLENGES, ...Object.values(LINKED), ...Object.values(VARIETY)].filter(
     (c) => c.lean !== undefined,
   );
-  setSnapshotter(fakeSnapshotter(Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!]))));
+  // The challenges' repository as a fetch node would count it (#78): "view full source" says its lines, not the module's.
+  setSnapshotter(
+    fakeSnapshotter(Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!])), {
+      'https://github.com/theproofnetwork/challenges': 4812,
+    }),
+  );
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
   const verifier = await seedVerifier(dev.admin);
