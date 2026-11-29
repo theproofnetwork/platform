@@ -15,12 +15,12 @@ import {
   Checkbox,
   CopyButton,
   cn,
-  Fine,
   HoverPopover,
   Note,
   SearchInput,
   SectionHeading,
   SortSelect,
+  Tip,
 } from '@/components/ui';
 import { COMMENT_PAGE, COMMENT_SEARCH_MAX, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { byOrder } from '@/lib/comment-order';
@@ -627,10 +627,23 @@ function CommentForm({
           </Button>
         </span>
       </div>
-      <Fine>
-        Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them. A link
-        to another problem, market or comment lists this comment there. {MARKDOWN_HINT}
-      </Fine>
+      {/* The details behind a small Markdown mark (#158), in place of a paragraph under every comment box. */}
+      <Tip
+        content={
+          <>
+            {MARKDOWN_HINT} @handle mentions someone and emails them. Posted as @{you}, with your positions in this
+            problem’s markets.
+          </>
+        }
+      >
+        <span
+          tabIndex={0}
+          aria-label={`Formatting: ${MARKDOWN_HINT} @handle mentions someone. Posted as @${you}.`}
+          className="w-fit cursor-help rounded border border-rule px-1 font-mono text-[11px] leading-4 text-faint"
+        >
+          M↓
+        </span>
+      </Tip>
       {error && <Note ok={false}>{error}</Note>}
     </div>
   );
