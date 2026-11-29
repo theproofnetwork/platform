@@ -4,9 +4,9 @@ name: Platform
 on:
   push:
     branches: [main]
-    paths: ["platform/**", "contract/**", ".github/workflows/platform.yml"]
+    paths: ["platform/**", "contract/**", "infra/postgres/**", ".github/workflows/platform.yml"]
   pull_request:
-    paths: ["platform/**", "contract/**", ".github/workflows/platform.yml"]
+    paths: ["platform/**", "contract/**", "infra/postgres/**", ".github/workflows/platform.yml"]
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
         working-directory: platform
     services:
       postgres:
-        image: postgres:19.0
+        image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
         env:
           POSTGRES_PASSWORD: test
           POSTGRES_DB: proofexchange_test
@@ -46,6 +46,7 @@ jobs:
         run: |
           docker cp ../infra/postgres/install-pgvector.sh '${{ job.services.postgres.id }}:/tmp/install-pgvector.sh'
           docker exec -u root '${{ job.services.postgres.id }}' sh /tmp/install-pgvector.sh
+          docker exec '${{ job.services.postgres.id }}' psql -U postgres -d proofexchange_test -Atc "select name from pg_available_extensions where name = 'vector'" | grep -qx vector
       - run: npm run db:migrate
       - run: npm run test:all
       - run: npm run build:workers

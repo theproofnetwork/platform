@@ -675,7 +675,7 @@ export interface MarketPage extends Page<MarketView> {
   semantic: boolean;
   searchMode: SearchMode;
   fallbackReason?: string;
-  /** Size of the bounded ranked result set, not an exhaustive semantic total. */
+  /** Size of the ranked result set, including queued keyword matches. */
   candidateCount?: number;
   /** The parts of `q` that couldn't be read and were left out, one line each. */
   ignored: string[];
@@ -806,16 +806,34 @@ async function rankedSearchPage(
     sql`, `,
   )}], e.challenge_id)`;
   const offset = decodeOffset(q.cursor);
+  const keywordKeys = sortKeys('relevance', rankTerms(node));
+  const keywordScore = keywordKeys?.[0]?.value(sql`${markets}`) ?? sql`0`;
+  // The trigger adds new or edited declarations to the queue in the same transaction.
+  // Keep their keyword matches visible alongside ranked results until the index catches up.
+  const unindexed = sql`select ${markets.id} as id, ${markets.problemId} as problem_id,
+      ${markets.dueAt} as due_at,
+      case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end as tier,
+      null::integer as rank, ${keywordScore}::float8 as keyword_score
+    from ${marketsFrom(q, keywordKeys)}
+    join search_dirty dirty on dirty.challenge_id = ${markets.challengeId}
+    where ${marketWhere(q) ?? sql`true`}
+      and not exists (select 1 from search_documents d
+        where d.challenge_id = dirty.challenge_id and d.version = ${SEARCH_VERSION})
+      ${q.grouped && q.exceptHeldBy ? sql`and not exists (select 1 from eligible h where h.problem_id = ${markets.problemId} and h.held)` : sql``}`;
   const result = await database.execute<{ id: string; total: number }>(sql`
-    with eligible as (${eligibleMarkets}), ranked as (
-      select e.*, ${position} as rank,
-        row_number() over (partition by ${q.grouped ? sql`e.problem_id` : sql`e.id`} order by ${position}, e.tier, e.due_at, e.id) as representative
+    with eligible as (${eligibleMarkets}), candidates as (
+      select e.id, e.problem_id, e.due_at, e.tier, ${position} as rank, 0::float8 as keyword_score
       from eligible e where not held and e.challenge_id in (${sql.join(
         rankIds.map((id) => sql`${id}::uuid`),
         sql`, `,
       )})
+      union all ${unindexed}
+    ), ranked as (
+      select *, row_number() over (partition by ${q.grouped ? sql`problem_id` : sql`id`}
+        order by rank nulls last, keyword_score desc, tier, due_at, id) as representative
+      from candidates
     ) select id, count(*) over ()::int as total from ranked where representative = 1
-      order by rank, tier, due_at, id limit ${q.limit + 1} offset ${offset}`);
+      order by rank nulls last, keyword_score desc, tier, due_at, id limit ${q.limit + 1} offset ${offset}`);
   return {
     items: await marketsInOrder(
       result.rows.slice(0, q.limit).map((r) => r.id),

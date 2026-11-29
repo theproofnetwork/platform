@@ -25,7 +25,7 @@ export default defineConfig({
       AI: bindings.ai(),
       // No paid inference until explicitly enabled. Build the index before switching the default.
       SEARCH_EMBEDDINGS_ENABLED: bindings.text('false'),
-      SEARCH_DEFAULT_MODE: bindings.text('bm25'),
+      SEARCH_DEFAULT_MODE: bindings.text('keyword'),
       BETTER_AUTH_URL: bindings.text('https://staging.qedmarket.com'),
       // Repositories are copied by fetch nodes.
       SNAPSHOT_STORE: bindings.text('queue'),

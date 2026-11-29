@@ -1,6 +1,6 @@
 import { defaultSearchMode } from '@/lib/search-ranking';
 import { Fine } from '@/components/ui';
-import { searchBudget } from '@/server/search-budget';
+import { rankedSearchBudget, searchBudget } from '@/server/search-budget';
 import { Funnel } from 'lucide-react';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
@@ -118,8 +118,11 @@ export default async function Home({
   const tagFilter = parsed?.node?.kind === 'tag' && parsed.node.op === '=' ? parsed.node.value : undefined;
   const account = (await viewerFromHeaders(await headers()))?.account;
   const me = account?.id;
+  const mode = defaultSearchMode();
+  const rankedAllowed =
+    !words || mode === 'keyword' || (sort !== undefined && sort !== 'relevance') || (await rankedSearchBudget());
   const semanticAllowed =
-    q && ['embedding', 'hybrid'].includes(defaultSearchMode())
+    rankedAllowed && words && (mode === 'embedding' || mode === 'hybrid')
       ? await searchBudget(new Request('https://search.local', { headers: await headers() }), me)
       : false;
   const pins = me !== undefined && !q;
@@ -134,6 +137,7 @@ export default async function Home({
       {
         status: statusFilter,
         q,
+        search: rankedAllowed ? mode : 'keyword',
         semanticAllowed,
         exceptHeldBy: pins ? me : undefined,
         exceptFollowedBy: pins ? me : undefined,
