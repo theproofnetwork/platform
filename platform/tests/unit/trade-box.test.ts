@@ -15,7 +15,14 @@ function market(over: Partial<MarketJson> = {}): MarketJson {
     slug: 'collatz-2027',
     url: 'http://test.local/problems/100?market=collatz-2027',
     kind: 'solved_by',
-    problem: { id: 'p', number: 100, slug: 'collatz', title: 'Collatz', url: 'http://test.local/problems/100', tags: [] },
+    problem: {
+      id: 'p',
+      number: 100,
+      slug: 'collatz',
+      title: 'Collatz',
+      url: 'http://test.local/problems/100',
+      tags: [],
+    },
     label: 'by 31 Jan 2027',
     question: 'Collatz solved by 31 Jan 2027?',
     status: 'open',
@@ -35,7 +42,11 @@ function market(over: Partial<MarketJson> = {}): MarketJson {
       id: 'v',
       slug: 'lean',
       name: 'Lean 4',
-      locator: { git: { repoUrl: 'https://x', commit: 'b'.repeat(40), sha256: 'e'.repeat(64) }, folder: 'f', image: 'i' },
+      locator: {
+        git: { repoUrl: 'https://x', commit: 'b'.repeat(40), sha256: 'e'.repeat(64) },
+        folder: 'f',
+        image: 'i',
+      },
       official: true,
       versions: {},
     },
@@ -116,6 +127,8 @@ describe('the first-trade screen (#171)', () => {
     const yes = firstTradeStatement({ side: 'yes', title: 'The Collatz conjecture', due: '15 Mar 2032' });
     expect(yes).toBe('I bet that The Collatz conjecture will be proved in Lean by 15 Mar 2032. What do you think?');
     expect(firstTradeStatement({ side: 'no', title: 'X', due: 'D' })).toContain("won't be proved");
-    expect(shareHref('x', yes, 'https://qedmarket.com/problems/100')).toMatch(/^https:\/\/x\.com\/intent\/post\?text=I%20bet/);
+    expect(shareHref('x', yes, 'https://qedmarket.com/problems/100')).toMatch(
+      /^https:\/\/x\.com\/intent\/post\?text=I%20bet/,
+    );
   });
 });

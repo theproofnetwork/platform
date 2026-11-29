@@ -24,7 +24,10 @@ export async function Navbar() {
         <Link href="/" aria-label="qedmarket home" className="shrink-0">
           <Logo className="block h-5 w-auto sm:h-7" />
         </Link>
-        <NavTabs links={links} className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden" />
+        <NavTabs
+          links={links}
+          className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden"
+        />
         <div className="flex items-center gap-3 sm:gap-5">
           {viewer ? (
             <>
