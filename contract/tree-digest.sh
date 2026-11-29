@@ -44,7 +44,7 @@ if [ -z "$dir" ] || [ ! -d "$dir" ] || ! [[ "$commit" =~ ^([a-f0-9]{40}|[a-f0-9]
     exit 1
 fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=scripts/git-jail.sh
+# shellcheck source=contract/git-jail.sh
 source "$here/git-jail.sh"
 
 # Runs inside the jail (bash, git and sha256sum from /usr/bin). Paths are taken
