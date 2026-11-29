@@ -22,6 +22,7 @@ const ROUTES = [
   'verifiers',
   'verifiers/[id]',
   'verifiers/[id]/block',
+  'verifiers/[id]/images/retry',
   'markets',
   'markets/[id]',
   'markets/[id]/quote',
@@ -46,6 +47,8 @@ const ROUTES = [
   'accounts/[handle]/ban',
   'submissions/[id]',
   'submissions/[id]/evidence',
+  'submissions/[id]/retry',
+  'submissions/[id]/give-up',
   'me',
   'me/mentions',
   'me/positions',
@@ -62,6 +65,12 @@ const ROUTES = [
   'agent/link',
   'agent/link/token',
   'agent/link/answer',
+  'admin/backend',
+  'admin/backend/nodes',
+  'admin/backend/jobs',
+  'admin/backend/archives',
+  'admin/backend/snapshots',
+  'admin/backend/images',
 ];
 
 export const ROUTE_FILES = ROUTES;

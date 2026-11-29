@@ -24,6 +24,7 @@ import * as events from '../events';
 import { mailMentions } from '../mentions';
 import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
 import { createSubmission } from '../submissions';
+import { abandonSubmission, retryImages, retrySubmission } from '../operators';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
@@ -128,6 +129,15 @@ export const putVerifierBlock = route(async (req, params) => {
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
   const blocked = await blockVerifier(verifier.id, body.reason);
   return respond(S.VerifierDetail, await views.presentVerifierDetail(blocked), { principal });
+});
+
+/** Queues a verifier's failed image copies again (issue #109). */
+export const postVerifierImagesRetry = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  await retryImages(verifier);
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { principal });
 });
 
 // -- markets ------------------------------------------------------------------
@@ -381,6 +391,28 @@ export const listProblemSubmissions = route(async (req, params) => {
   const page = await views.listSubmissions({ ...q, problemId: problem.id });
   return respond(S.SubmissionList, page, { principal });
 });
+
+/** Runs a stalled submission again (issue #109). */
+export const postSubmissionRetry = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const { id } = await retrySubmission(submissionRef(params));
+  return respond(S.Submission, await views.findSubmission(id), { principal });
+});
+
+/** Gives up on a stalled submission (issue #109). */
+export const postSubmissionGiveUp = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const { id } = await abandonSubmission(submissionRef(params));
+  return respond(S.Submission, await views.findSubmission(id), { principal });
+});
+
+function submissionRef(params: Record<string, string | string[]>): string {
+  const id = ref(params).toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+    throw new ApiError(404, 'not_found', 'no such submission');
+  }
+  return id;
+}
 
 export const getSubmission = route(async (req, params) => {
   const principal = await authenticate(req);
