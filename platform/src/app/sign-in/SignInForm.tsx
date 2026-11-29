@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { track } from '@/lib/track';
 import { useEffect, useRef, useState } from 'react';
+import { TermsNotice } from '@/components/TermsNotice';
 import { Button, Field, Fine, Input, Note } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 import { hasSubaddress, SUBADDRESS_REFUSED } from '@/lib/email-address';
@@ -183,6 +184,7 @@ export function SignInForm({ next }: { next: string }) {
             address.
           </Fine>
           <Button disabled={busy}>Email me a sign-in link</Button>
+          <TermsNotice lead="If the link makes you an account, by using it" />
           <div className="my-3 text-center font-sans text-[13px] text-faint">or</div>
           <Button type="button" variant="secondary" disabled={busy} onClick={() => setWithPassword(true)}>
             Use a password

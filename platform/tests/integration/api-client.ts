@@ -66,6 +66,7 @@ const ROUTES = [
   'me/tokens',
   'me/tokens/[id]',
   'me/password',
+  'me/terms',
   'me/agent-code',
   'onboarding',
   'agent/code',

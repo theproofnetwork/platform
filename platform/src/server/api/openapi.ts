@@ -948,6 +948,23 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'post',
+      path: '/me/terms',
+      tags: ['me'],
+      summary: 'Agree to the terms of use',
+      description:
+        'Records that you agree to the version of the terms of use in force (`/terms`), with the time. ' +
+        '`GET /me` says which version that is (`terms.currentVersion`) and which one you last agreed to. ' +
+        'Agreeing again to the same version keeps the first time. Every agreement is kept, with how it was given (here: `banner` for a session, `api_key` for a key). ' +
+        'An agent should call this only when its person asks it to: agents agree through their person. API keys keep working while an account has agreed only to an older version. A banned account can still agree.',
+      scope: 'trade',
+      request: body(S.AcceptTermsRequest),
+      ok: { status: 200, schema: S.TermsAcceptance, description: 'What you have agreed to now.' },
+      errors: { 409: 'terms_outdated: `version` is not the version in force; read /terms again.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
       path: '/me/agent-code',
       tags: ['me'],
       summary: 'A code for your agent',
@@ -1053,12 +1070,14 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Approve or decline an agent’s sign-in link',
       description:
         'For the person, on `/agent/connect/<id>`. Signed-in session only, never with a token. ' +
-        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link.',
+        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link. ' +
+        'Approving with `termsVersion` is agreeing to the terms of use the page showed.',
       sessionOnly: true,
       request: body(S.AgentLinkAnswerRequest),
       ok: { status: 204, description: 'Answered.' },
       errors: {
         403: 'session_required, or account_banned: the account is banned by an admin.',
+        409: 'terms_outdated: `termsVersion` is not the version in force; nothing was answered.',
         410: 'link_closed',
         422: 'invalid_code: the code is missing or wrong (`details.triesLeft`).',
       },

@@ -43,7 +43,8 @@ import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
-import { createAccount, setPlatformAccount } from '@/server/accounts';
+import { TERMS_VERSION } from '@/lib/terms';
+import { acceptTerms, createAccount, setPlatformAccount } from '@/server/accounts';
 import { banAccount } from '@/server/bans';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
@@ -307,9 +308,21 @@ async function seedAccounts() {
 
 async function seedDevAccounts() {
   const password = process.env.SEED_DEV_PASSWORD || '1234';
-  const dev = await upsertSeedAccount('dev', password, db);
+  // The trader agreed to the terms in force; the admin only to an older version, so it is asked again (#103).
+  const dev = await acceptTerms(
+    await upsertSeedAccount('dev', password, db),
+    { version: TERMS_VERSION, how: 'confirm' },
+    db,
+  );
   // The admin is also the platform's own account, @qedmarket with the official tick (#78).
-  const admin = await setPlatformAccount(await upsertSeedAccount('admin', password, db), db);
+  const admin = await setPlatformAccount(
+    await acceptTerms(
+      await upsertSeedAccount('admin', password, db),
+      { version: '2026-01-01-draft', how: 'confirm' },
+      db,
+    ),
+    db,
+  );
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };
