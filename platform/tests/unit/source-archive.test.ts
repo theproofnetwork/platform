@@ -62,6 +62,8 @@ beforeAll(async () => {
   put('rtl-‮gnp.lean', 'x\n');
   put('ünïcödé ✓.md', '# ✓\n');
   put('empty', '');
+  // A name starting with a byte-order mark: the index keeps it, in Perl and in TypeScript (#158's review).
+  put('\ufeffbom.lean', 'b\n');
   put('run.sh', '#!/bin/sh\necho hi\n');
   chmodSync(path.join(repo, 'run.sh'), 0o755);
   put('binary.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1, 2]));
@@ -118,6 +120,7 @@ describe('#148: the browsable copy', () => {
     expect('at' in by['rtl-‮gnp.lean']).toBe(true);
     expect('at' in by['ünïcödé ✓.md']).toBe(true);
     expect('at' in by['empty']).toBe(true);
+    expect('at' in by['\ufeffbom.lean']).toBe(true);
     expect(by['run.sh']).toMatchObject({ mode: '100755' });
     expect('at' in by['late-nul.txt']).toBe(true);
     expect(by['binary.png']).toMatchObject({ why: 'binary', bytes: 8 });
