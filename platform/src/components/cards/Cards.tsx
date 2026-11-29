@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import {
   cardKind,
@@ -44,16 +43,16 @@ const CardHref = createContext('');
 
 /**
  * A hint on a card's figure, shown at once on hover (#78). Raised above the link that covers the card, so the pointer
- * reaches it, and opening the problem on a click as the rest of the card does. No focus stop: the card has many.
+ * reaches it, and itself a link to the problem, as the rest of the card is: a click, a Ctrl-click or a middle click
+ * does what it does anywhere on the card. No focus stop: the card has many, and its title is the link to reach.
  */
 function CardTip({ content, children }: { content: ReactNode; children: ReactNode }) {
   const href = useContext(CardHref);
-  const router = useRouter();
   return (
     <Tip content={content}>
-      <span className="relative z-10 cursor-pointer" onClick={() => router.push(href)}>
+      <Link href={href} tabIndex={-1} className="relative z-10 text-inherit no-underline">
         {children}
-      </span>
+      </Link>
     </Tip>
   );
 }
