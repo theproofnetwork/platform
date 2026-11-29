@@ -17,7 +17,7 @@ export const CURRENCY = '\u{1D55A}';
 
 /**
  * Between an amount and the symbol after it: a narrow no-break space (U+202F), so "12.50 𝕚"
- * never wraps apart. On the site a face of its own draws it 1.5px wide at 14px in every font
+ * never wraps apart. On the site a face of its own draws it with no width (𝕚's own side bearing is gap enough) in every font
  * (`Currency gap`, app/globals.css); elsewhere, as mail, the font's own narrow space (#77).
  */
 export const CURRENCY_GAP = '\u202f';
