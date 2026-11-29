@@ -15,6 +15,20 @@
   unicode-range: U+202F;
 }
 
+/*
+ * The currency, 𝕚 (U+1D55A, `CURRENCY`), from a proportional face, in every stack: none of the site's fonts has
+ * it, and a monospace fallback gives it a whole character's cell, which reads as a wide gap before it (#78).
+ * The first face the system has: Cambria Math (Windows), STIX Two Math (macOS), Noto Sans Math or DejaVu
+ * Serif (Linux); with none of them the stack's own fallback draws it, as before.
+ */
+@font-face {
+  font-family: 'Currency gap';
+  src:
+    local('Cambria Math'), local('STIX Two Math'), local('STIXTwoMath-Regular'), local('Noto Sans Math'),
+    local('NotoSansMath-Regular'), local('DejaVu Serif'), local('DejaVuSerif');
+  unicode-range: U+1D55A;
+}
+
 @theme {
   --color-bg: #fefefd;
   --color-ink: #1d1d1d;
