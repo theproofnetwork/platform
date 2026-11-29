@@ -17,6 +17,11 @@ import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './hel
 // The pages read their viewer from the request's cookie; here the test says who it is.
 const page = vi.hoisted(() => ({ viewer: null as Viewer | null }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+// The profile's send form (issue #70) asks for a router; outside Next there is none.
+vi.mock('next/navigation', async (actual) => ({
+  ...(await actual<typeof import('next/navigation')>()),
+  useRouter: () => ({ refresh() {}, push() {} }),
+}));
 vi.mock('@/server/auth', async (original) => ({
   ...(await original<typeof import('@/server/auth')>()),
   viewerFromHeaders: async () => page.viewer,

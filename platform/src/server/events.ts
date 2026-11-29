@@ -25,6 +25,7 @@ export type EventKind =
   | 'market.voided'
   | 'market.void_refused'
   | 'order.placed'
+  | 'transfer.sent'
   | 'account.created'
   | 'account.platform'
   | 'account.platform_handle_freed'

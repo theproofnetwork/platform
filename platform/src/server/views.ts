@@ -31,6 +31,7 @@ import {
   positions,
   problems,
   submissions,
+  transfers,
   verificationEvidence,
   verifiers,
   type Challenge,
@@ -38,6 +39,7 @@ import {
   type Outcome,
   type Problem,
   type Submission,
+  type Transfer,
   type Verifier,
 } from '@/db/schema';
 import { sourceUrl, type Verdict } from '@/lib/locators';
@@ -60,7 +62,7 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
-import type { Db } from './ledger';
+import type { Db, Executor } from './ledger';
 import type { RankingSort } from '@/lib/ranking';
 import { coarseStakeMicro } from '@/lib/stake';
 import { cleanVersions } from '@/lib/verifier-versions';
@@ -1139,6 +1141,39 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
 
 export type ProfileView = NonNullable<Awaited<ReturnType<typeof findProfile>>>;
 
+/** `%` and `_` match themselves in a LIKE pattern built from what someone typed. */
+function likePrefix(text: string): string {
+  return `${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/**
+ * Traders whose handle, or a word of whose name, starts with `q`, for picking
+ * whom to send money to (issue #70). Any account but the house's (decided on
+ * #97: anyone can receive), and only its handle, name, whether an agent and whether banned:
+ * never an email, an institution or whether an address signed up. Handles that
+ * start with it first, then names; at most `limit`.
+ */
+export async function searchTraders(q: string, limit: number, database: Executor = getDb()) {
+  const prefix = likePrefix(q.toLowerCase());
+  const handleMatch = sql`${accounts.handle} like ${prefix}`;
+  const nameMatch = sql`lower(${accounts.displayName}) like ${prefix} or lower(${accounts.displayName}) like ${`% ${prefix}`}`;
+  const rows = await database
+    .select({
+      handle: accounts.handle,
+      displayName: accounts.displayName,
+      isBot: accounts.isBot,
+      // The platform's own account, with the official tick (#78).
+      official: accounts.isPlatform,
+      // Banned accounts can still receive (issue #80), so they are listed, marked.
+      banned: sql<boolean>`${accounts.bannedAt} is not null`,
+    })
+    .from(accounts)
+    .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false)))
+    .orderBy(sql`(${accounts.handle} = ${q.toLowerCase()}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))
+    .limit(limit);
+  return rows;
+}
+
 export function presentAccount(a: typeof accounts.$inferSelect) {
   return { id: a.id, handle: a.handle, displayName: a.displayName, isBot: a.isBot, balanceMicro: a.balanceMicro };
 }
@@ -1543,6 +1578,58 @@ export async function accountSettlements(
 }
 
 // ---------------------------------------------------------------------------
+// transfers (issue #70)
+// ---------------------------------------------------------------------------
+
+/**
+ * A transfer as one of its two sides sees it: whether they sent or received
+ * it, and the other side. The amount is always positive; `direction` says
+ * which way it went.
+ */
+export function presentTransfer(
+  t: Transfer,
+  viewerId: string,
+  counterparty: { handle: string; displayName: string; isBot: boolean },
+) {
+  return {
+    id: t.id,
+    direction: t.fromAccountId === viewerId ? ('sent' as const) : ('received' as const),
+    counterparty: { handle: counterparty.handle, displayName: counterparty.displayName, isBot: counterparty.isBot },
+    amountMicro: t.amountMicro,
+    note: t.note,
+    createdAt: t.createdAt,
+  };
+}
+
+export type TransferView = ReturnType<typeof presentTransfer>;
+
+/** The transfers an account sent and received, newest first: only its own, never anyone else's. */
+export async function accountTransfers(
+  accountId: string,
+  q: { cursor?: string; limit: number },
+  database: Db = getDb(),
+): Promise<Page<TransferView>> {
+  const other = sql`case when ${transfers.fromAccountId} = ${accountId} then ${transfers.toAccountId} else ${transfers.fromAccountId} end`;
+  const rows = await database
+    .select({ transfer: transfers, handle: accounts.handle, displayName: accounts.displayName, isBot: accounts.isBot })
+    .from(transfers)
+    .innerJoin(accounts, eq(accounts.id, other))
+    .where(
+      and(
+        or(eq(transfers.fromAccountId, accountId), eq(transfers.toAccountId, accountId)),
+        before(transfers, q.cursor),
+      ),
+    )
+    .orderBy(desc(transfers.createdAt), desc(transfers.id))
+    .limit(q.limit + 1);
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.transfer.createdAt, id: r.transfer.id })),
+    q.limit,
+    (r) => presentTransfer(r.transfer, accountId, r),
+  );
+}
+
+// ---------------------------------------------------------------------------
 // submissions
 // ---------------------------------------------------------------------------
 
@@ -1640,7 +1727,9 @@ export async function problemsOfSubmissions(
     .from(markets)
     .innerJoin(problems, eq(problems.id, markets.problemId))
     .where(inArray(markets.challengeId, challengeIds));
-  return new Map(rows.map((r) => [`${r.challengeId}:${r.verifierId}`, { number: r.number, slug: r.slug, title: r.title }]));
+  return new Map(
+    rows.map((r) => [`${r.challengeId}:${r.verifierId}`, { number: r.number, slug: r.slug, title: r.title }]),
+  );
 }
 
 export async function listSubmissions(

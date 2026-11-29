@@ -640,7 +640,47 @@ export const ledgerReason = pgEnum('ledger_reason', [
   'settlement',
   'adjustment',
   'refund',
+  'transfer',
 ]);
+
+/**
+ * Play money one trader sent another (issue #70): to pool it, lend it, pay it
+ * back. Each is one balanced pair of `transfer` ledger rows, the sender's
+ * negative and the recipient's positive, written in the same transaction as
+ * this row (`server/transfers.ts`). Private to the two of them: no page or
+ * endpoint shows it to anyone else.
+ */
+export const transfers = pgTable(
+  'transfers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    fromAccountId: uuid('from_account_id')
+      .notNull()
+      .references(() => accounts.id),
+    toAccountId: uuid('to_account_id')
+      .notNull()
+      .references(() => accounts.id),
+    amountMicro: money('amount_micro').notNull(),
+    /** The sender's words to the recipient, as plain text; untrusted. At most `TRANSFER_NOTE_MAX` (`lib/transfer-note.ts`). */
+    note: text('note'),
+    idempotencyKey: text('idempotency_key'),
+    /** `clock_timestamp()`, like an order's: the moment it was written, under the accounts' locks. */
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    check('transfers_amount_positive', sql`${t.amountMicro} > 0`),
+    check('transfers_not_to_self', sql`${t.fromAccountId} <> ${t.toAccountId}`),
+    check('transfers_note_length', sql`char_length(${t.note}) <= 200`),
+    index('transfers_from_created_idx').on(t.fromAccountId, t.createdAt),
+    index('transfers_to_created_idx').on(t.toAccountId, t.createdAt),
+    // A retried send returns the first one rather than sending twice.
+    uniqueIndex('transfers_from_idempotency_key')
+      .on(t.fromAccountId, t.idempotencyKey)
+      .where(sql`idempotency_key is not null`),
+  ],
+);
 
 /**
  * The ledger, the source of truth; `accounts.balance_micro` caches its sum per
@@ -658,10 +698,13 @@ export const ledgerEntries = pgTable(
     reason: ledgerReason('reason').notNull(),
     orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
     marketId: uuid('market_id').references(() => markets.id, { onDelete: 'set null' }),
+    /** The transfer a `transfer` row is half of. */
+    transferId: uuid('transfer_id').references(() => transfers.id),
     createdAt: createdAt(),
   },
   (t) => [
     index('ledger_entries_account_id_idx').on(t.accountId),
+    index('ledger_entries_transfer_id_idx').on(t.transferId),
     index('ledger_entries_order_id_idx').on(t.orderId),
     index('ledger_entries_market_id_idx').on(t.marketId),
   ],
@@ -1084,6 +1127,7 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
 });
 
 export type Account = typeof accounts.$inferSelect;
+export type Transfer = typeof transfers.$inferSelect;
 export type Challenge = typeof challenges.$inferSelect;
 export type Verifier = typeof verifiers.$inferSelect;
 export type Problem = typeof problems.$inferSelect;

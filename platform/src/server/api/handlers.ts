@@ -32,12 +32,13 @@ import {
   setVerifierOfficial,
 } from '../challenges';
 import { createSubmission } from '../submissions';
+import { sendableMicro, sendTransfer } from '../transfers';
 import { abandonSubmission, retryImages, retrySubmission } from '../operators';
 import * as marketAdmin from '../market-admin';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
-import { tradePath } from '@/lib/paths';
+import { tradePath, userPath } from '@/lib/paths';
 import { runningVersion } from '../version';
 import { problemForecast } from '../cards';
 import * as views from '../views';
@@ -103,6 +104,21 @@ function outcomeId(market: views.MarketView, label: 'yes' | 'no'): string {
   const outcome = market.outcomes.find((o) => o.label === label);
   if (!outcome) throw new ApiError(409, 'invalid_market', `market ${market.id} has no outcome ${label}`);
   return outcome.id;
+}
+
+/**
+ * A write's idempotency key, from its body or its `Idempotency-Key` header. A header that is there but
+ * empty, or that names another key than the body, is a client's mistake: guessing which key was meant
+ * could trade, or send money, twice (issue #48).
+ */
+function idempotencyKeyOf(req: Request, fromBody: string | undefined): string | null {
+  const raw = req.headers.get('idempotency-key');
+  const header = S.IdempotencyKey.optional().safeParse(raw ?? undefined);
+  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key header is empty or invalid');
+  if (fromBody !== undefined && header.data !== undefined && fromBody !== header.data) {
+    throw new ApiError(400, 'validation_error', 'idempotencyKey and the Idempotency-Key header differ');
+  }
+  return fromBody ?? header.data ?? null;
 }
 
 // -- meta ---------------------------------------------------------------------
@@ -357,15 +373,7 @@ export const postOrder = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.OrderRequest);
-  // A header that is there but empty, or that names another key than the body, is a client's mistake:
-  // guessing which key was meant could trade twice (issue #48).
-  const raw = req.headers.get('idempotency-key');
-  const header = S.IdempotencyKey.optional().safeParse(raw ?? undefined);
-  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key header is empty or invalid');
-  if (body.idempotencyKey !== undefined && header.data !== undefined && body.idempotencyKey !== header.data) {
-    throw new ApiError(400, 'validation_error', 'idempotencyKey and the Idempotency-Key header differ');
-  }
-  const idempotencyKey = body.idempotencyKey ?? header.data ?? null;
+  const idempotencyKey = idempotencyKeyOf(req, body.idempotencyKey);
   const fill = await engine.trade(
     principal.account.id,
     market.id,
@@ -648,6 +656,19 @@ async function profileOr404(handle: string, principal: Principal | null) {
   return profile;
 }
 
+/**
+ * Traders whose handle or name starts with `q`, to pick whom to send money to
+ * (issue #70). Signed in only, so the account's rate limit bounds it; it shows
+ * a handle, a name and whether an agent, nothing else (`views.searchTraders`).
+ */
+export const searchAccounts = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.AccountSearchQuery);
+  const rows = await views.searchTraders(q.q, q.limit);
+  const items = rows.map((r) => ({ ...r, url: pageUrl(userPath(r.handle)) }));
+  return respond(S.AccountSearch, { items }, { principal });
+});
+
 /** Someone's public profile, by handle. */
 export const getProfile = route(async (req, params) => {
   const principal = await authenticate(req);
@@ -701,9 +722,10 @@ function presentTerms(account: typeof accounts.$inferSelect) {
   };
 }
 
-function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
+async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
+    sendableMicro: await sendableMicro(account),
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
@@ -716,7 +738,7 @@ function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<strin
 export const getMe = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const [account] = await getDb().select().from(accounts).where(eq(accounts.id, principal.account.id));
-  return respond(S.Me, presentMe(account, principal.scopes), { principal });
+  return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
 /** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, and the name shown for them. */
@@ -738,7 +760,7 @@ export const patchMe = route(async (req) => {
       .where(eq(accounts.id, principal.account.id));
   }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
-  return respond(S.Me, presentMe(account, principal.scopes), { principal });
+  return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
 /**
@@ -795,6 +817,27 @@ export const getMyOrders = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const q = parseQuery(req, S.PageQuery);
   return respond(S.Orders, await views.accountOrders(principal.account.id, q), { principal });
+});
+
+/** Play money to another trader (issue #70). */
+export const postTransfer = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.TransferRequest);
+  const sent = await sendTransfer({
+    fromAccountId: principal.account.id,
+    to: body.to,
+    amountMicro: body.amountMicro,
+    note: body.note ?? null,
+    idempotencyKey: idempotencyKeyOf(req, body.idempotencyKey),
+  });
+  return respond(S.SentTransfer, sent, { status: sent.replayed ? 200 : 201, principal });
+});
+
+/** The transfers you sent and received, newest first. */
+export const getMyTransfers = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.TransferList, await views.accountTransfers(principal.account.id, q), { principal });
 });
 
 export const getMySettlements = route(async (req) => {

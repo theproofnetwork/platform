@@ -65,6 +65,10 @@ export const API_ERROR_CODES = [
   'source_private',
   // the terms of use (lib/terms.ts)
   'terms_outdated',
+  // transfers (issue #70)
+  'invalid_recipient',
+  'amount_too_small',
+  'exceeds_sendable',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

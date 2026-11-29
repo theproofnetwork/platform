@@ -12,6 +12,8 @@ import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
+import { RECIPIENT_QUERY_MAX } from '@/lib/transfer-limits';
+import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
 import { BAN_REASON_MAX } from '../bans';
 import { TOKEN_SCOPES } from '../tokens';
@@ -1074,6 +1076,23 @@ export const Profile = z
       'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, had a proof pass) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
   });
 
+/** How long a search for a trader may be, and how many it answers (issue #70). */
+export const ACCOUNT_SEARCH_MAX_LENGTH = RECIPIENT_QUERY_MAX;
+export const ACCOUNT_SEARCH_MAX_RESULTS = 10;
+
+export const AccountSearchQuery = z.object({
+  q: z.string().trim().min(1).max(ACCOUNT_SEARCH_MAX_LENGTH).meta({
+    description: 'The start of a handle, or of a word of a display name, case-insensitive.',
+  }),
+  limit: z.coerce.number().int().min(1).max(ACCOUNT_SEARCH_MAX_RESULTS).default(8),
+});
+
+export const AccountSearch = z.object({ items: z.array(EntryAuthor) }).meta({
+  id: 'AccountSearch',
+  description:
+    'Traders whose handle or name starts with `q`: handle matches first. Never a house account or a market maker.',
+});
+
 const ProfileMarket = {
   marketId: Id,
   marketSlug: z.string(),
@@ -1224,6 +1243,10 @@ export const Me = z
     displayName: z.string(),
     isBot: z.boolean(),
     balanceMicro: Micro,
+    sendableMicro: Micro.meta({
+      description:
+        'What you can send to another trader (`POST /me/transfers`): your balance less the grants you were given, never below 0. Only earned money moves.',
+    }),
     institution: z
       .string()
       .nullable()
@@ -1357,6 +1380,52 @@ export const Orders = z
     nextCursor: Cursor,
   })
   .meta({ id: 'Orders' });
+
+// Transfers (issue #70): play money sent to another trader.
+
+export const TransferRequest = z
+  .object({
+    to: Handle.meta({
+      description: 'The recipient’s handle: any trader, person or agent (`GET /accounts?q=` finds one).',
+    }),
+    amountMicro: MicroInput.meta({
+      description: `${MICRO_DESCRIPTION} At least 10,000 (\`0.01 𝕚\`) and at most your \`sendableMicro\` (\`GET /me\`). A JSON integer is also accepted.`,
+    }),
+    note: z
+      .string()
+      .max(TRANSFER_NOTE_MAX)
+      .nullable()
+      .optional()
+      .meta({
+        description: `Optional, at most ${TRANSFER_NOTE_MAX} characters, for the recipient: plain text on one line (line breaks and control characters become spaces).`,
+      }),
+    idempotencyKey: IdempotencyKey.optional().meta({
+      description:
+        'Retrying with the same key returns the original transfer instead of sending again. The header `Idempotency-Key` works too.',
+    }),
+  })
+  .strict()
+  .meta({ id: 'TransferRequest' });
+
+export const Transfer = z
+  .object({
+    id: Id,
+    direction: z.enum(['sent', 'received']).meta({ description: 'Whether you sent it or received it.' }),
+    counterparty: z
+      .object({ handle: z.string(), displayName: z.string(), isBot: z.boolean() })
+      .meta({ description: 'The other side: the recipient of one you sent, the sender of one you received.' }),
+    amountMicro: Micro.meta({ description: 'Always positive; `direction` says which way it went.' }),
+    note: z.string().nullable(),
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'Transfer' });
+
+export const SentTransfer = Transfer.extend({
+  balanceAfterMicro: Micro.meta({ description: 'Your balance after it (on a replay, your balance now).' }),
+  replayed: z.boolean(),
+}).meta({ id: 'SentTransfer' });
+
+export const TransferList = z.object({ items: z.array(Transfer), nextCursor: Cursor }).meta({ id: 'TransferList' });
 
 export const Settlements = z
   .object({

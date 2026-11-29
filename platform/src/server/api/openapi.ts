@@ -2,6 +2,7 @@ import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteaso
 import { z } from 'zod';
 import * as A from './admin-schemas';
 import * as S from './schemas';
+import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 
 /**
  * The OpenAPI 3.1 document for `/api/v1`, generated from the same Zod schemas
@@ -791,6 +792,20 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/accounts',
+      tags: ['accounts'],
+      summary: 'Find a trader',
+      description:
+        'Traders whose handle, or a word of whose name, starts with `q` (case-insensitive), handle matches first, at most `limit` (10). ' +
+        'Any trader, person or agent, never a house account or a market maker; only a handle, a name and whether an agent: for picking whom to send money to (`POST /me/transfers`).',
+      scope: 'read',
+      request: { query: S.AccountSearchQuery },
+      ok: { status: 200, schema: S.AccountSearch, description: 'The matches.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/accounts/{handle}',
       tags: ['accounts'],
       summary: 'A trader’s profile',
@@ -953,6 +968,43 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'read',
       request: { query: S.PageQuery },
       ok: { status: 200, schema: S.Orders, description: 'Newest first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/me/transfers',
+      tags: ['me'],
+      summary: 'Your transfers',
+      description:
+        'The play money you sent to other traders and received from them. Only yours: transfers are private.',
+      scope: 'read',
+      request: { query: S.PageQuery },
+      ok: { status: 200, schema: S.TransferList, description: 'Newest first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/transfers',
+      tags: ['me'],
+      summary: 'Send money to another trader',
+      description:
+        'Moves `amountMicro` of your balance to the trader `to`, at once and for good: only they can send it back. ' +
+        'Any trader can receive, person or agent (find one with `GET /accounts?q=`); house accounts and market makers are not traders. ' +
+        'Only earned money can be sent: at most your balance less the grants you were given (`sendableMicro` on `GET /me`). ' +
+        'A banned account can’t send (`403 account_banned`), but can still receive. ' +
+        'Send it with a new `idempotencyKey` and retry with the same one: it then goes through at most once. Only the two of you see it. ' +
+        `A transfer is at least \`${TRANSFER_MIN_MICRO}\` micro-units (\`0.01 𝕚\`).`,
+      scope: 'trade',
+      request: body(S.TransferRequest),
+      ok: { status: 201, schema: S.SentTransfer, description: 'Sent. A replayed idempotent retry answers 200.' },
+      errors: {
+        400: 'validation_error (an amount of 0 or less, a note too long), amount_too_small (`details.minMicro`), or invalid_recipient: yourself.',
+        404: 'not_found: no trader with that handle.',
+        409: 'exceeds_sendable: more than you can send (`details.sendableMicro`): your balance less your grants.',
+        422: 'idempotency_conflict: the key was used for another transfer.',
+      },
     }),
   );
   r.registerPath(
