@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, gt, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import {
   archives,
   cloudSpend,
@@ -100,6 +100,20 @@ const CANDIDATES = 50;
 export const WARM_WAIT_MS = 15_000;
 /** What a node said it has counts for this long. An idle one asks every few seconds. */
 export const HELD_FRESH_MS = 10_000;
+/**
+ * Only so many of the first jobs in line (in the order without what nodes have) are looked at for
+ * what a node has, so that a long queue costs each lease little.
+ */
+export const WARM_CANDIDATES = 100;
+/** How many of its last leases count for whether a node is trusted with what it says it has. */
+export const ENDS_KEPT = 10;
+/**
+ * What a node has counts only while at least this share (in percent) of its last leases ended well,
+ * and at least one did. So a node that says it has everything and then stalls never gets first pick.
+ */
+export const WELL_PERCENT = 90;
+/** And only while it holds fewer than this many jobs that need what it says it has. */
+export const MAX_WARM_LEASED = 2;
 
 /** A unit is one CPU with 4 GB. The dearer of the two counts. */
 const UNIT_PER_HOUR_MICRO = 60_000n;
@@ -212,8 +226,48 @@ function treeOf(ref: string, own: Set<string>, entry: Plan, reports: StepReport[
 }
 
 /** How many of a job's images and the directories it reads a node has, by what it said. */
-function warmth(images: SQL, trees: SQL): SQL {
-  return sql`((select count(*) from unnest(${jobs.images}) i where i = any(${images})) + (select count(*) from unnest(${jobs.reads}) r where r = any(${trees})))`;
+function warmth(images: SQL, trees: SQL, job = { images: sql`${jobs.images}`, reads: sql`${jobs.reads}` }): SQL {
+  return sql`((select count(*) from unnest(${job.images}) i where i = any(${images})) + (select count(*) from unnest(${job.reads}) r where r = any(${trees})))`;
+}
+
+/** Whether enough of a node's last leases ended well (`WELL_PERCENT`) for what it says it has to count. */
+function endsWell(endedWell: SQL): SQL {
+  return sql`(cardinality(${endedWell}) > 0 and (select count(*) from unnest(${endedWell}) e where e) * 100 >= cardinality(${endedWell}) * ${WELL_PERCENT})`;
+}
+
+/** Keeps how a node's lease ended, with at most `ENDS_KEPT` before it. */
+async function endedLease(tx: Tx, nodeId: string | null, well: boolean): Promise<void> {
+  if (!nodeId) return;
+  await tx
+    .update(nodes)
+    .set({
+      endedWell: sql`(array_append(${nodes.endedWell}, ${well}))[greatest(1, cardinality(${nodes.endedWell}) + 2 - ${ENDS_KEPT}::int):]`,
+    })
+    .where(eq(nodes.id, nodeId));
+}
+
+/**
+ * Keeps what a node says it has, writing the lists only when they changed, as an idle node asks every
+ * few seconds. Returns whether it counts: only while its leases end well and it holds fewer than
+ * `MAX_WARM_LEASED` jobs that need what it has.
+ */
+async function sayHeld(database: Db, nodeId: string, held: Held, now: Date): Promise<boolean> {
+  const counts = {
+    counts: sql<boolean>`${endsWell(sql`${nodes.endedWell}`)} and (select count(*) from ${jobs} busy
+      where busy.node_id = ${nodeId} and busy.status = 'leased'
+        and ${warmth(sql`${nodes.heldImages}`, sql`${nodes.heldTrees}`, { images: sql`busy.images`, reads: sql`busy.reads` })} > 0) < ${MAX_WARM_LEASED}`,
+  };
+  const images = held.images ?? [];
+  const trees = held.trees ?? [];
+  const [changed] = await database
+    .update(nodes)
+    .set({ heldImages: images, heldTrees: trees, heldAt: now })
+    .where(and(eq(nodes.id, nodeId), or(ne(nodes.heldImages, images), ne(nodes.heldTrees, trees))))
+    .returning(counts);
+  const [same] = changed
+    ? [changed]
+    : await database.update(nodes).set({ heldAt: now }).where(eq(nodes.id, nodeId)).returning(counts);
+  return !!same?.counts;
 }
 
 /** A leased job with what its node needs to know. */
@@ -230,8 +284,11 @@ export interface Leased {
  *
  * What the node has unpacked (`held`) counts only among the accounts with the
  * fewest jobs running: of their jobs, the one it has most of goes first. And a
- * job waits up to `WARM_WAIT_MS` for an idle node that has more of it. A node
- * that says nothing has nothing, which is the order without either.
+ * job waits up to `WARM_WAIT_MS` for an idle node that has more of it. Both
+ * look only at the first `WARM_CANDIDATES` in line, and count what a node has
+ * only while its leases end well (`WELL_PERCENT`) and it holds fewer than
+ * `MAX_WARM_LEASED` jobs that need it. A node that says nothing, or doesn't
+ * count, has nothing, which is the order without either.
  */
 export async function lease(
   database: Db,
@@ -241,16 +298,14 @@ export async function lease(
   const now = options.now ?? new Date();
   const cap = options.platformCapMicro ?? PLATFORM_CAP_MICRO;
   // Capped again: whatever it says, it costs the queue little.
-  const held = heldOf(options.held);
-  await database
-    .update(nodes)
-    .set({ heldImages: held.images, heldTrees: held.trees, heldAt: now })
-    .where(eq(nodes.id, nodeId));
-  const mine = warmth(sql`${nodes.heldImages}`, sql`${nodes.heldTrees}`);
+  const counts = await sayHeld(database, nodeId, heldOf(options.held), now);
+  // What a node that doesn't count has, is as nothing.
+  const mine = counts ? warmth(sql`${nodes.heldImages}`, sql`${nodes.heldTrees}`) : sql`0`;
   const theirs = warmth(sql.raw('other.held_images'), sql.raw('other.held_trees'));
   const waitsSince = new Date(now.getTime() - WARM_WAIT_MS);
   const freshSince = new Date(now.getTime() - HELD_FRESH_MS);
   const sickSince = new Date(now.getTime() - SICK_MS);
+  const fewestRunning = sql`(select count(*) from ${jobs} busy where busy.account_id = ${jobs.accountId} and busy.status = 'leased')`;
   for (;;) {
     const found = await database.transaction(async (tx) => {
       const [spend] = await tx
@@ -258,8 +313,9 @@ export async function lease(
         .from(cloudSpend)
         .where(eq(cloudSpend.month, monthOf(now)));
       if (spend && spend.spentMicro >= cap) return null;
-      const waiting = await tx
-        .select({ id: jobs.id, runId: jobs.runId })
+      // The first in line it could take, in the order without what nodes have.
+      const first = tx
+        .select({ id: jobs.id })
         .from(jobs)
         .innerJoin(nodes, eq(nodes.id, nodeId))
         .where(
@@ -274,12 +330,24 @@ export async function lease(
             sql`(${jobs.resources}->>'diskMb')::int <= ${nodes.diskMb}`,
             // One job at a time adds to an archive; the next one then has less to do.
             sql`not exists (select 1 from ${jobs} other where other.archive_key = ${jobs.archiveKey} and other.status = 'leased')`,
-            // Not yet, if an idle node that could take it has more of it.
+          ),
+        )
+        .orderBy(fewestRunning, asc(jobs.seq))
+        .limit(WARM_CANDIDATES);
+      const waiting = await tx
+        .select({ id: jobs.id, runId: jobs.runId })
+        .from(jobs)
+        .innerJoin(nodes, eq(nodes.id, nodeId))
+        .where(
+          and(
+            inArray(jobs.id, first),
+            // Not yet, if an idle node that could take it has more of it, and counts.
             sql`not (coalesce(${jobs.retryAt}, ${jobs.createdAt}) > ${waitsSince} and exists (
               select 1 from ${nodes} other
               where other.id <> ${nodeId} and other.pool = 'compute' and other.revoked_at is null
                 and other.expires_at > ${now} and other.held_at > ${freshSince}
                 and not (other.failures >= ${SICK_FAILURES} and other.failed_at > ${sickSince})
+                and ${endsWell(sql.raw('other.ended_well'))}
                 and (${jobs.resources}->>'cpus')::int <= other.cpus
                 and (${jobs.resources}->>'memoryMb')::int <= other.memory_mb
                 and (${jobs.resources}->>'diskMb')::int <= other.disk_mb
@@ -289,11 +357,7 @@ export async function lease(
           ),
         )
         // Whoever has the least running goes first; of those, what this node has most of; the oldest of those.
-        .orderBy(
-          sql`(select count(*) from ${jobs} busy where busy.account_id = ${jobs.accountId} and busy.status = 'leased')`,
-          sql`${mine} desc`,
-          asc(jobs.seq),
-        )
+        .orderBy(...(counts ? [fewestRunning, sql`${mine} desc`] : [fewestRunning]), asc(jobs.seq))
         .limit(CANDIDATES);
       for (const { id, runId } of waiting) {
         // Skips runs another node is leasing from right now.
@@ -496,7 +560,8 @@ export async function report(
       await ourFailure(tx, run, job, now, 'node');
       return 'again';
     }
-    // It wasn't lost after all.
+    // It wasn't lost after all; a lease that ran out ended badly already.
+    if (!job.expired) await endedLease(tx, job.nodeId, true);
     const ended = { endedAt: now, paidUntil: null, retryAt: null, expired: false, failedOn: [] };
     if (job.expired) {
       // Then it isn't free either, as far as there is money.
@@ -861,6 +926,8 @@ async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure): 
   const all = chargedSum(job);
   const owed = how === 'no_room' ? all : free ? (all < most ? all : most) : unusedWorth(job, now);
   const back = await giveBack(tx, job, owed, now);
+  // A bad copy it was given isn't its doing.
+  if (how !== 'at_once') await endedLease(tx, job.nodeId, false);
   // Of a lost node nothing was left unused: what came back was for what ran.
   await retry(tx, run, job, now, how, how === 'expired' ? back : 0n);
 }

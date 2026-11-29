@@ -1,5 +1,5 @@
 {
-  "id": "376bf1a4-9efa-492f-83fd-4ffb45c5ab74",
+  "id": "6cb6bfe4-88a5-45ab-a88b-0763b961201b",
   "prevId": "3dce6659-e77c-46a1-af9d-78f1c5455ed8",
   "version": "7",
   "dialect": "postgresql",
@@ -4497,6 +4497,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "ended_well": {
+          "name": "ended_well",
+          "type": "boolean[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
         },
         "instance_id": {
           "name": "instance_id",
