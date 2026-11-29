@@ -165,8 +165,37 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('alice/proof@fffffff');
     // No caption explaining copies (#158): the "original source" link says it.
     expect(html).not.toContain('Each commit was copied by qedmarket');
-    expect(html).toContain('aria-label="Submissions, newest first"');
+    expect(html).toContain('aria-label="Submissions, newest first, times in UTC"');
     expect(html).toMatch(/<a href="https:\/\/github.com\/alice\/proof\/commit\/f{40}"[^>]*>original source ↗<\/a>/);
+  });
+
+  it('R158-utc: without the caption, the submissions table still says its times are in UTC', () => {
+    const submission = {
+      id: '99999999-2222-3333-4444-555555555555',
+      url: 'http://test.local/submissions/9',
+      challengeId: 'c',
+      verifierId: 'v',
+      submitter: 'alice',
+      locator: { git: { repoUrl: 'https://github.com/alice/proof', commit: 'f'.repeat(40) }, params: {} },
+      snapshot: null,
+      sources: null,
+      sourceUrl: null,
+      status: 'queued' as const,
+      reason: null,
+      message: null,
+      evidenceUrl: null,
+      createdAt: '2026-11-02T10:00:00.000Z',
+      decidedAt: null,
+    };
+    const html = renderToStaticMarkup(
+      createElement(SubmitLive, {
+        initial: { ...initial({ c: statement }), submissions: { items: [submission], nextCursor: null } },
+      }),
+    );
+    expect(html).not.toContain('<caption');
+    // In the table's name for screen readers, and on hover, a tap or the keyboard on the time column's header.
+    expect(html).toContain('aria-label="Submissions, newest first, times in UTC"');
+    expect(html).toMatch(/<th[^>]*><button[^>]*>Submitted<\/button><\/th>/);
   });
 
   // The challenge's values as some verifier names them, which the form reads by their fields' formats.

@@ -15,6 +15,7 @@ import {
   EmptyState,
   Field,
   Fine,
+  Hint,
   Input,
   KeyValue,
   NativeSelect,
@@ -438,10 +439,15 @@ function SubmissionsTable({
 }) {
   return (
     <ScrollArea>
-      <Table aria-label="Submissions, newest first">
+      {/* No caption (#158): the table's name says what it lists, and the time column's hint says the zone. */}
+      <Table aria-label="Submissions, newest first, times in UTC">
         <thead>
           <tr>
-            <Th>Submitted</Th>
+            <Th>
+              <Hint hint="Times in UTC." align="start">
+                Submitted
+              </Hint>
+            </Th>
             <Th>By</Th>
             <Th>Commit</Th>
             <Th>Status</Th>
