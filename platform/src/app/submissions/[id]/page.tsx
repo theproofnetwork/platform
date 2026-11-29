@@ -110,16 +110,13 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
         )}
         <KeyValue label="Repository">
           <span className="text-right">
-            <Ext href={git.repoUrl}>{repoName(git.repoUrl)}</Ext>{' '}
-            <span className="text-xs text-muted">(original on GitHub)</span>
+            {repoName(git.repoUrl)} <OriginalLink href={git.repoUrl} className="text-xs" />
           </span>
         </KeyValue>
         <KeyValue label="Commit">
           <span className="text-right">
             <span className="font-mono text-[13px]">{git.commit.slice(0, 12)}</span>{' '}
-            <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} className="text-xs">
-              on GitHub
-            </OriginalLink>
+            <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} className="text-xs" />
           </span>
         </KeyValue>
         {params_.map(([k, v]) => (
@@ -128,8 +125,8 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           </KeyValue>
         ))}
         {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
-          <KeyValue label="Proof">
-            <OriginalLink href={s.sourceUrl}>the file, original on GitHub</OriginalLink>
+          <KeyValue label="Proof file">
+            <OriginalLink href={s.sourceUrl} />
           </KeyValue>
         )}
         <KeyValue label="Our copy">
@@ -211,17 +208,5 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
         )}
       </nav>
     </main>
-  );
-}
-
-/** A link off the site; hrefs come from the submission's checked locator (https GitHub URLs). */
-function Ext({ href, mono = false, children }: { href: string; mono?: boolean; children: React.ReactNode }) {
-  const body = <span className={mono ? 'font-mono text-[13px]' : 'break-all'}>{children}</span>;
-  return isPlainHttps(href) ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-      {body}
-    </a>
-  ) : (
-    body
   );
 }

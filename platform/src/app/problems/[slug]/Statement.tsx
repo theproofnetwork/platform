@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
 import { Fine, ScrollArea } from '@/components/ui';
@@ -66,11 +67,12 @@ export function Statement({ statement, action }: { statement: StatementJson; act
             <span className="font-mono">{statement.commit.slice(0, 7)}</span>, from qedmarket’s copy of{' '}
             {day(statement.copiedAt)}
           </span>
-          {statement.url && (
-            <OriginalLink href={statement.url} className="text-ink no-underline hover:underline">
-              → full source, original on GitHub{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}
-            </OriginalLink>
-          )}
+          <span className="flex flex-wrap items-baseline gap-x-3">
+            <Link href={statement.sourcePage} className="text-ink hover:underline">
+              → view full source{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}
+            </Link>
+            {statement.url && <OriginalLink href={statement.url} />}
+          </span>
         </div>
         {statement.url && <Fine className="mt-0.5">{ORIGINAL_MEANS}</Fine>}
       </figcaption>
@@ -109,7 +111,7 @@ export function SourceNotStored({
         {sourceUrl && (
           <>
             {' '}
-            The <OriginalLink href={sourceUrl}>original on GitHub</OriginalLink> may have changed or been deleted since.
+            The <OriginalLink href={sourceUrl} /> on GitHub may have changed or been deleted since.
           </>
         )}
       </p>

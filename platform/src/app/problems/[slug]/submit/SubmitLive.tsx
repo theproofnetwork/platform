@@ -372,7 +372,7 @@ function SubmissionsTable({
       <Table>
         <TableCaption>
           <b>Table 1.</b> Submissions, newest first. Times in UTC. Each commit was copied by qedmarket when it was
-          submitted, and verification uses that copy; the GitHub links go to the originals, which may have changed or
+          submitted, and verification uses that copy; “original source” links go to GitHub, where it may have changed or
           been deleted since.
         </TableCaption>
         <thead>
@@ -404,10 +404,7 @@ function SubmissionsTable({
                   <OriginalLink
                     href={`${git.repoUrl}/commit/${git.commit}`}
                     className="text-faint no-underline hover:text-ink"
-                    aria-label="original on GitHub"
-                  >
-                    GitHub
-                  </OriginalLink>
+                  />
                 </Td>
                 <Td className={statusClass(s.status)} title={s.message ?? undefined}>
                   {STATUS_LABEL[s.status]}
