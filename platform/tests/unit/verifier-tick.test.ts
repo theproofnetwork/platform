@@ -21,7 +21,9 @@ describe('#78: the verifier mark’s tick explains itself at once', () => {
       expect(html).not.toMatch(/title="(Official verifier|Not maintained)/);
       // The kit's Tip (Radix Tooltip) marks its trigger with data-state.
       expect(html).toContain('data-state="closed"');
-      expect(html).toContain(official ? 'aria-label="official verifier"' : 'third-party');
+      if (official) expect(html).toContain('aria-label="official verifier"');
+      // Cards carry no "third-party" label any more (#78, 3458196): only the official tick marks a verifier.
+      else expect(html).not.toContain('third-party');
     }
   });
 });

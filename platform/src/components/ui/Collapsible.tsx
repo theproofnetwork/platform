@@ -4,6 +4,11 @@ import { X } from 'lucide-react';
 import { useRef } from 'react';
 import { cn } from './cn';
 
+/** Stores whether a section is open in its cookie for a year, which the server reads on the next page load. */
+export function rememberOpen(cookie: string, open: boolean): void {
+  document.cookie = `${cookie}=${open ? '1' : '0'}; path=/; max-age=31536000; samesite=lax`;
+}
+
 const heading =
   'font-serif text-lg leading-snug font-normal [font-variant-caps:small-caps] text-ink cursor-pointer list-none [&::-webkit-details-marker]:hidden';
 
@@ -76,10 +81,7 @@ export function Collapsible({
       id={id}
       open={open}
       className={cn('group', className)}
-      onToggle={(e) => {
-        const v = (e.currentTarget as HTMLDetailsElement).open ? '1' : '0';
-        document.cookie = `${cookie}=${v}; path=/; max-age=31536000; samesite=lax`;
-      }}
+      onToggle={(e) => rememberOpen(cookie, (e.currentTarget as HTMLDetailsElement).open)}
     >
       <summary
         className={cn('mt-7 mb-2', heading, summaryClassName, dismiss && 'group-open:hidden')}
