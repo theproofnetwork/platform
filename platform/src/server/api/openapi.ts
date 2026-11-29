@@ -31,7 +31,7 @@ function op(
     alsoOk?: { status: 200 | 201 | 202; schema: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
+    errors?: Partial<Record<400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
   },
 ): RouteConfig {
   const { ok, alsoOk, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -154,6 +154,20 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'admin',
       request: { params: idParam, ...body(S.BlockVerifierRequest) },
       ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/verifiers/{id}/images/retry',
+      tags: ['verifiers'],
+      summary: 'Copy a verifier’s images again',
+      description:
+        'Admins only. Queues every image copy of the verifier that failed (its `state` is `failed`), without registering it again. The verifier is `preparing` until the copies are done; nothing changes for images already copied.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, as it is now.' },
       errors: { 404: 'not_found' },
     }),
   );
@@ -409,6 +423,41 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/submissions/{id}/retry',
+      tags: ['submissions'],
+      summary: 'Retry a stalled submission',
+      description:
+        'Admins only. A `stalled` submission failed on our side too often and holds every market it counts for open. This runs it again: it goes back to `queued` with a new run, paid by its author like the first. Only while an unresolved market still counts for it (it was made by that market’s due date), and only while its verifier can run.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Submission, description: 'The submission, queued again.' },
+      errors: {
+        402: 'quota_exhausted: its author’s verification quota is used up.',
+        404: 'not_found',
+        409: 'not_stalled; not_copied (its repository was never copied: give up instead); market_not_open (no unresolved market counts for it); or locator_conflict (its author submitted the same again).',
+        422: 'verifier_unusable: the verifier is blocked or its images could not be copied.',
+        429: 'rate_limited, or too_many_runs for its author.',
+        503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/submissions/{id}/give-up',
+      tags: ['submissions'],
+      summary: 'Give up on a stalled submission',
+      description:
+        'Admins only. Ends a `stalled` submission as `couldnt_finish` with reason `abandoned`. The markets it held settle without it: one past its due date resolves NO if nothing else made in time passed or is still waiting.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Submission, description: 'The submission, ended.' },
+      errors: { 404: 'not_found', 409: 'not_stalled' },
     }),
   );
   r.registerPath(

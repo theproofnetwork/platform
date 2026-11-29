@@ -31,10 +31,12 @@ import {
   problemParticipants,
   problems,
   outcomes,
+  submissions,
   type Account,
   type Challenge,
   type Verifier,
 } from '@/db/schema';
+import { jobs, runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
@@ -51,6 +53,7 @@ import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
+import { subjectOf } from '@/server/compute/submission';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { settleDue } from '@/server/verification/outcome';
@@ -763,11 +766,27 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
       update submissions s set created_at = m.due_at - interval '20 hours'
         from markets m where s.id = ${submission.id} and m.id = ${market.id}
     `);
+    // The first failed on our side too often, as the queue leaves it: for an admin to retry or give up (issue #109).
+    if (i === 0) await stall(submission.id);
   }
   // Nothing may settle them: each still waits for its submission's verdict.
   const settled = await settleDue(null, db);
   if (settled.some((id) => closed.some((m) => m.id === id))) throw new Error('a closed market resolved');
   return closed.length;
+}
+
+/** Stalls a submission's run as the queue does after its last retry on our side. */
+async function stall(submissionId: string) {
+  const [run] = await db
+    .select()
+    .from(runs)
+    .where(eq(runs.subject, subjectOf(submissionId)));
+  await db.update(jobs).set({ status: 'stalled' }).where(eq(jobs.runId, run.id));
+  await db.update(runs).set({ status: 'stalled', endedAt: new Date() }).where(eq(runs.id, run.id));
+  await db
+    .update(submissions)
+    .set({ status: 'stalled', stalledReason: 'retries_exhausted' })
+    .where(eq(submissions.id, submissionId));
 }
 
 /**

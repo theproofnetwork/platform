@@ -14,6 +14,8 @@ export async function runSubmission(
   submission: Submission,
   challenge: Challenge,
   manifest: Manifest,
+  /** 0 for its first run; an operator's retry of a stalled one is the next (issue #109). */
+  attempt = 0,
 ): Promise<void> {
   if (!submission.bundleSha256) throw new Error('a run needs the submission');
   const payload: RunPayload = {
@@ -33,17 +35,23 @@ export async function runSubmission(
     },
     resources: {},
   };
-  const run = { accountId: submission.accountId, subject: subjectOf(submission.id), entrypoint: VERIFY, payload };
+  const run = {
+    accountId: submission.accountId,
+    subject: subjectOf(submission.id, attempt),
+    entrypoint: VERIFY,
+    payload,
+  };
   await reserveSlice(tx, submission.accountId, manifest, VERIFY);
   await startRun(tx, run, new Date());
 }
 
-export function subjectOf(submissionId: string): string {
-  return `submission:${submissionId}`;
+/** A run's subject: one run per subject. An operator's retry (issue #109) is `submission:<id>:<attempt>`. */
+export function subjectOf(submissionId: string, attempt = 0): string {
+  return attempt === 0 ? `submission:${submissionId}` : `submission:${submissionId}:${attempt}`;
 }
 
 export function submissionOf(subject: string): string | null {
-  return /^submission:([0-9a-f-]{36})$/.exec(subject)?.[1] ?? null;
+  return /^submission:([0-9a-f-]{36})(?::[1-9][0-9]*)?$/.exec(subject)?.[1] ?? null;
 }
 
 export async function findSubmission(id: string, database: Executor): Promise<Submission | undefined> {
