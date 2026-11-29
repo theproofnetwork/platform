@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { jobs, nodes, runs } from '@/db/verify-schema';
 import { lease } from '@/server/compute/queue';
 import { subjectOf } from '@/server/compute/submission';
+import { copySubmission } from '@/server/submissions';
 import SubmissionPage from '@/app/submissions/[id]/page';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
@@ -62,8 +63,9 @@ async function submitted() {
       },
     },
   });
-  expect(sub.status).toBe(201);
-  return sub.body as { id: string; status: string };
+  expect([sub.status, sub.body.status]).toEqual([201, 'snapshotting']);
+  // Copied now, as the minute's `finishSnapshots` would (#144).
+  return (await copySubmission(sub.body.id)) as { id: string; status: string };
 }
 
 async function page(id: string): Promise<string> {
