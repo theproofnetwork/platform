@@ -256,37 +256,37 @@ export async function MarketsView({
     <main>
       {dashboard ? (
         <>
-          {/* What it is, in a line, and how it works, in four steps (#78), in place of a title and an abstract. */}
-          <div className="mb-6 text-center">
-            <h1 className="font-serif text-[clamp(1.75rem,5vw,2.5rem)] leading-tight font-normal">
-              Bet on what gets proved.
-            </h1>
-            <p className="mt-1.5 text-[16px] text-subtle">
-              Prediction markets on math, settled by the Lean proof checker — no judges, no oracles.
-            </p>
-            <p className="mt-1 font-sans text-[13px] text-muted">
-              <a href={REPOSITORY_URL} className="hover:underline">
-                Source on GitHub
-              </a>{' '}
-              ·{' '}
-              <a href={WHITEPAPER_URL} className="hover:underline">
-                Whitepaper
-              </a>
-            </p>
-          </div>
-          {tutorial && (
-            // Folds away under its heading, remembered in a cookie so a reload renders it folded (#78).
-            <Collapsible
-              id="how-it-works"
-              cookie={ONBOARDING_COOKIE}
-              open={onboardingOpen}
-              summary="How it works"
-              className="mb-6"
-              summaryClassName="mt-0"
-            >
-              <OnboardingStrip example={example} signedIn={me !== undefined} />
-            </Collapsible>
-          )}
+          {/* What it is, in a line, and how it works, in four steps (#78), in place of a title and an abstract.
+              It all folds away under "How it works" by a × in its corner, remembered in a cookie so a reload
+              renders it folded. */}
+          <Collapsible
+            id="how-it-works"
+            cookie={ONBOARDING_COOKIE}
+            open={onboardingOpen}
+            summary="How it works"
+            dismiss="Hide how it works"
+            className="mb-6"
+            summaryClassName="mt-0"
+          >
+            <div className={tutorial ? 'mb-6 px-11 text-center' : 'px-11 text-center'}>
+              <h1 className="font-serif text-[clamp(1.75rem,5vw,2.5rem)] leading-tight font-normal">
+                Bet on what gets proved.
+              </h1>
+              <p className="mt-1.5 text-[16px] text-subtle">
+                Prediction markets on math, settled by the Lean proof checker — no judges, no oracles.
+              </p>
+              <p className="mt-1 font-sans text-[13px] text-muted">
+                <a href={REPOSITORY_URL} className="hover:underline">
+                  Source on GitHub
+                </a>{' '}
+                ·{' '}
+                <a href={WHITEPAPER_URL} className="hover:underline">
+                  Whitepaper
+                </a>
+              </p>
+            </div>
+            {tutorial && <OnboardingStrip example={example} signedIn={me !== undefined} />}
+          </Collapsible>
           {search}
         </>
       ) : (

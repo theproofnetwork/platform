@@ -18,6 +18,7 @@ export function AgentPromptField({
   big = false,
   source,
   onCopied,
+  copied: copiedBefore,
   className,
 }: {
   prompt: string;
@@ -27,11 +28,31 @@ export function AgentPromptField({
   /** Where it is shown, sent with `agent_prompt_copied`: 'tour' | 'agent_link' | 'account'. */
   source: 'tour' | 'agent_link' | 'account';
   onCopied?: () => void;
+  /** A copy the click that showed it already made: shown as copied once it is done; a failed one says nothing. */
+  copied?: Promise<boolean>;
   className?: string;
 }) {
   const [result, setResult] = useState<'copied' | 'failed' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  useEffect(() => {
+    let live = true;
+    void copiedBefore?.then((ok) => {
+      if (!live || !ok) return;
+      track('agent_prompt_copied', { target: source });
+      onCopied?.();
+      clearTimeout(timer.current);
+      setResult('copied');
+      // Longer than a click's: the dialog is still opening.
+      timer.current = setTimeout(() => setResult(null), 4000);
+    });
+    return () => {
+      live = false;
+    };
+    // Once per copy: `onCopied` and `source` don't change it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [copiedBefore]);
 
   async function copy() {
     if (!prompt) return;
