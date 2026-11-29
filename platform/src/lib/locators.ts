@@ -71,7 +71,7 @@ export const Snapshot = z
   .object({
     commit: CommitId,
     sha256: Sha256.meta({
-      description: 'The commit’s tree digest (`verifiers/lean/scripts/tree-digest.sh`); the verifier recomputes it.',
+      description: 'The commit’s tree digest (`contract/tree-digest.sh`); the verifier recomputes it.',
     }),
     bundleSha256: Sha256.meta({
       description: 'sha256 over the bundle file: its name in the snapshot store (`snapshots/<bundleSha256>.bundle`).',

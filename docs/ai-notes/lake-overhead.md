@@ -4,7 +4,7 @@ Maintained by the AI. Measured on 2026-11-29 on a developer's machine, before an
 
 ## Method
 
-The script is [`verifiers/lean-v2/test/lake_overhead.py`](../../verifiers/lean-v2/test/lake_overhead.py). It runs the `build` image built from `main` at `8bd7ff6`, one container per run, with `--cpus 2 --memory 6g --network none` (the `build` group has 2 CPUs and 6000 MB). `/in` and `/out` are laid out as the `compile` step gets them: the submission's bundle, `job.json`, `plan.packages`, and one read-only archive per dependency.
+The script is [`lean-v2/test/lake_overhead.py`](https://github.com/theproofnetwork/lean-verifier/blob/main/lean-v2/test/lake_overhead.py) of the Lean verifier's repository (`verifiers/lean-v2/test/lake_overhead.py` here until #167). It runs the `build` image built from `main` at `8bd7ff6`, one container per run, with `--cpus 2 --memory 6g --network none` (the `build` group has 2 CPUs and 6000 MB). `/in` and `/out` are laid out as the `compile` step gets them: the submission's bundle, `job.json`, `plan.packages`, and one read-only archive per dependency.
 
 The dependencies are Mathlib `85e3a25e` and the eight packages it needs, compiled for Lean `v4.34.0-rc2` (commit `6a10ac8c`). I took them from the retired verifier image (`lean-verifier:local`, which has the same Lean and Mathlib commits) instead of running the `deps` step, because compiling Mathlib on 2 CPUs takes hours. Lake accepts them as they are: `lake build --no-build +Mathlib` reports "All targets up-to-date (8761 jobs)", and no run rebuilt a dependency. As after the `deps` step, `.lake/config` is absent and `.lake/archived` is present.
 

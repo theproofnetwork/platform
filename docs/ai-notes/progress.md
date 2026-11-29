@@ -6,6 +6,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 ## Done
 
+- **The Lean verifier in its own repository, #167 (2026-11-29, asked for directly):** [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier) holds `lean-v2/` and `toolchain/` with their history, its workflow (tests, publishing, tags `lean-v2-*`) and a new `test_manifest.py` (the groups fit the platform's machine; was `machine.test.ts` here). Here `verifiers/lean-v2`, `verifiers/lean` and `lean-verifier.yml` are gone; `tree-digest.sh` and `git-jail.sh` are in `contract/`; `verifier-tools.yml` tests `local.py`; docs, the seed and comments point to the new repository. Unit tests and both image builds pass there locally; the whole-verification suite runs in its CI. Open PRs #162 and #117 change `verifiers/` and must be moved there. Decision in [architecture.md](architecture.md).
+
 - **#155 market creation:** selects a ready verifier, suggests the commit and Lean module from a pinned GitHub file link, and suggests an editable title from the entered theorem. Both creation forms label required and optional fields and offer 30-day, 90-day and one-year due dates. The form still submits through `POST /markets`. Tests `I155-AC1`…`AC3` cover the defaults and `I155-AC4` checks the seeded form in Chromium.
 
 - **#135 review:** kept keyword search as the default, preserved queued matches in ranked results, added the pgvector preflight, pinned database build inputs, and attributed Mathlib benchmark data.

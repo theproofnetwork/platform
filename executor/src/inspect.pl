@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # In a sandbox without network: the tree digest of a bundle's commit
-# (verifiers/lean/scripts/tree-digest.sh is the reference) into /out/digest, and the file to
+# (contract/tree-digest.sh is the reference) into /out/digest, and the file to
 # keep into /out/kept, and how many lines the tree's text files have into /out/lines (every regular file of at most
 # 1 MiB without a NUL in its first 8000 bytes, as git tells text; a line is ended by "\n" or by the end of a file).
 # And the browsable copy into /out/sources (#148): a tar of those text files while they fit in 20 MB, its first
