@@ -8,7 +8,7 @@ import { shortDate, useWidth } from '@/components/cards/useWidth';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { refusal } from '@/components/orders';
 import { SignInLink } from '@/components/SignInLink';
-import { Button, cn, Input, Note, SegmentedControl } from '@/components/ui';
+import { Button, cn, Input, Note, SegmentedControl, Tip } from '@/components/ui';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
 import {
@@ -395,12 +395,11 @@ export function TradingWidget({
                       <span className={leg.side === 'yes' ? 'text-up' : 'text-down'}>
                         {leg.side === 'yes' ? 'Yes' : 'No'}
                         {unresolved.has(s.marketId) && (
-                          <span
-                            className="ml-1 font-sans text-[11px] text-muted"
-                            title="No answer came for this order: press Bet to find out whether it filled. It can't fill twice."
-                          >
-                            ?
-                          </span>
+                          <Tip content="No answer came for this order: press Bet to find out whether it filled. It can't fill twice.">
+                            <span tabIndex={0} className="relative z-10 ml-1 font-sans text-[11px] text-muted">
+                              ?
+                            </span>
+                          </Tip>
                         )}
                       </span>
                       <span className="flex items-center gap-1.5">
@@ -411,28 +410,39 @@ export function TradingWidget({
                         />
                         {shortDate(m.dueAt)}
                         {closed && (
-                          <span
-                            className="font-sans text-[11px] text-muted"
-                            title="Its market has closed. Press Bet to find out whether this order filled before it did."
-                          >
-                            market closed
-                          </span>
+                          <Tip content="Its market has closed. Press Bet to find out whether this order filled before it did.">
+                            <span tabIndex={0} className="relative z-10 font-sans text-[11px] text-muted">
+                              market closed
+                            </span>
+                          </Tip>
                         )}
                       </span>
-                      <button
-                        type="button"
-                        disabled={busy || unresolved.has(s.marketId)}
-                        title={
-                          unresolved.has(s.marketId)
-                            ? 'No answer came for this order yet: press Bet to find out whether it filled'
-                            : undefined
-                        }
-                        aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
-                        onClick={() => setStage(s.marketId, null)}
-                        className="relative z-10 cursor-pointer text-faint hover:text-ink"
-                      >
-                        <X aria-hidden="true" className="size-3.5" />
-                      </button>
+                      {unresolved.has(s.marketId) ? (
+                        // Disabled, so it gets no pointer events: the hint sits on a span around it.
+                        <Tip content="No answer came for this order yet: press Bet to find out whether it filled">
+                          <span className="relative z-10 inline-flex">
+                            <button
+                              type="button"
+                              disabled={busy || unresolved.has(s.marketId)}
+                              aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
+                              onClick={() => setStage(s.marketId, null)}
+                              className="relative z-10 cursor-pointer text-faint hover:text-ink"
+                            >
+                              <X aria-hidden="true" className="size-3.5" />
+                            </button>
+                          </span>
+                        </Tip>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy || unresolved.has(s.marketId)}
+                          aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
+                          onClick={() => setStage(s.marketId, null)}
+                          className="relative z-10 cursor-pointer text-faint hover:text-ink"
+                        >
+                          <X aria-hidden="true" className="size-3.5" />
+                        </button>
+                      )}
                     </li>
                   );
                 })}
