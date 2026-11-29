@@ -118,10 +118,7 @@ export default async function VerifierPage({ params }: Props) {
         <div className="border-t border-rule-soft pt-3">
           <KeyValue label="Repository" className="py-0.5">
             <span className="text-right">
-              <OriginalLink href={tree} className="break-all text-accent">
-                {v.locator.git.repoUrl}
-              </OriginalLink>{' '}
-              <span className="text-xs text-muted">(original on GitHub)</span>
+              <span className="break-all">{v.locator.git.repoUrl}</span> <OriginalLink href={tree} />
             </span>
           </KeyValue>
           <KeyValue label="Folder" className="py-0.5">
