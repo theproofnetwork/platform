@@ -47,4 +47,39 @@ describe.skipIf(!base || !chromePath)('#78’s pages', () => {
     await load(page, '/', hydrated(block));
     expect(await page.evaluate(open)).toBe(true);
   });
+
+  it('I78: the verifier page shows when and by whom it was released, its markets, its other versions and a link to its markets', async () => {
+    page = await openPage('about:blank');
+    await load(page, '/verifiers/lean', `document.querySelector('main h1')`);
+    const facts = await page.evaluate<string>(
+      `document.querySelector('dl[aria-label="About this verifier"]').innerText`,
+    );
+    expect(facts).toMatch(/Released/);
+    expect(facts).toMatch(/by/);
+    expect(facts).toMatch(/Markets\s*\d+/);
+    expect(facts).toMatch(/Volume/);
+    // The parameters challenges and submissions give, from its manifest.
+    const box = await page.evaluate<string>(`document.querySelector('main .border-frame').innerText`);
+    expect(box).toContain('A challenge gives');
+    expect(box).toContain('A submission gives');
+    expect(box).toContain('Lean module name');
+    // The seed's earlier version of the Lean verifier, from the same folder.
+    const versions = await page.evaluate<string[]>(
+      `[...document.querySelectorAll('section[aria-labelledby="versions"] li a')].map((a) => a.getAttribute('href'))`,
+    );
+    expect(versions).toContain('/verifiers/lean-v4-21');
+    const all = await page.evaluate<string>(
+      `[...document.querySelectorAll('section[aria-labelledby="markets"] a')].find((a) => a.textContent.startsWith('All its markets')).getAttribute('href')`,
+    );
+    expect(new URL(all, base).searchParams.get('q')).toMatch(/^verifier:"/);
+  });
+
+  it('I78: the Submit page has the problem’s title and its statement box', async () => {
+    const list = await (await fetch(`${base}/api/v1/markets?status=open&grouped=true&limit=1`)).json();
+    const { number, title } = list.items[0].problem as { number: number; title: string };
+    page = await openPage('about:blank');
+    await load(page, `/problems/${number}/submit`, `document.querySelector('main h1')`);
+    expect(await page.evaluate<string>(`document.querySelector('main h1').textContent`)).toBe(title);
+    expect(await page.evaluate<boolean>(`!!document.querySelector('main figure pre code')`)).toBe(true);
+  });
 });
