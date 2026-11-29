@@ -123,7 +123,12 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['verifiers'],
       summary: 'A verifier',
       request: { params: idParam },
-      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, by id or slug.' },
+      ok: {
+        status: 200,
+        schema: S.VerifierPage,
+        description:
+          'The verifier, by id or slug, with who registered it, its markets’ count and volume, and its other versions.',
+      },
       errors: { 404: 'not_found' },
     }),
   );
