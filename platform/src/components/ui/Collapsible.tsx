@@ -7,6 +7,11 @@ import { cn } from './cn';
 const heading =
   'font-serif text-lg leading-snug font-normal [font-variant-caps:small-caps] text-ink cursor-pointer list-none [&::-webkit-details-marker]:hidden';
 
+/** Stores whether a section was left open, for a year, in the cookie the next page load reads. */
+export function rememberOpen(cookie: string, open: boolean) {
+  document.cookie = `${cookie}=${open ? '1' : '0'}; path=/; max-age=31536000; samesite=lax`;
+}
+
 /**
  * A section that folds away under its heading, and remembers whether it was
  * left open in a cookie the server reads (`cookies().get(cookie)`), so the
@@ -76,10 +81,7 @@ export function Collapsible({
       id={id}
       open={open}
       className={cn('group', className)}
-      onToggle={(e) => {
-        const v = (e.currentTarget as HTMLDetailsElement).open ? '1' : '0';
-        document.cookie = `${cookie}=${v}; path=/; max-age=31536000; samesite=lax`;
-      }}
+      onToggle={(e) => rememberOpen(cookie, (e.currentTarget as HTMLDetailsElement).open)}
     >
       <summary
         className={cn('mt-7 mb-2', heading, summaryClassName, dismiss && 'group-open:hidden')}

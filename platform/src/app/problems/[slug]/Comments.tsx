@@ -1,5 +1,6 @@
 'use client';
 
+import { ExactTime } from '@/components/ExactTime';
 import { Check, Share } from 'lucide-react';
 import Link from 'next/link';
 import { AccountTick } from '@/components/AccountHandle';
@@ -722,12 +723,11 @@ function CommentItem({
       </div>
       <Link
         href={commentPath(c.id)}
-        title="A link to this comment"
         className="shrink-0 font-sans text-xs whitespace-nowrap text-muted hover:underline"
       >
-        <time dateTime={c.createdAt} title={c.createdAt} suppressHydrationWarning>
+        <ExactTime at={c.createdAt} focusable={false}>
           {ago(c.createdAt)} ago
-        </time>
+        </ExactTime>
       </Link>
     </div>
   );

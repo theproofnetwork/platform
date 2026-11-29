@@ -8,8 +8,7 @@ import { toolLabel } from '@/lib/verifier-versions';
 import { cn, HoverPopover, Tip } from '@/components/ui';
 
 /** What the tick means: hovering it says so (issue #77). */
-export const OFFICIAL_TITLE =
-  'Official verifier: checked and maintained by qedmarket. Others are third-party: read their source.';
+export const OFFICIAL_TITLE = 'Official verifier: checked and maintained by qedmarket.';
 
 /**
  * A market's verifier, short ("Lean 4"), with a tick when it is the official
@@ -77,11 +76,13 @@ export function VerifierCardBody({ verifier, action }: { verifier: CardVerifier;
         {verifier.official && <OfficialVerifierTick focusable={false} />}
       </div>
       {verifier.official && Object.keys(verifier.versions).length > 0 && (
-        <div className="mt-1 font-mono text-xs text-subtle" title="What it checks with, at the commit it is pinned to">
-          {Object.entries(verifier.versions)
-            .map(([tool, version]) => `${toolLabel(tool)} ${version}`)
-            .join(' · ')}
-        </div>
+        <Tip content="What it checks with, at the commit it is pinned to">
+          <div className="mt-1 w-fit font-mono text-xs text-subtle">
+            {Object.entries(verifier.versions)
+              .map(([tool, version]) => `${toolLabel(tool)} ${version}`)
+              .join(' · ')}
+          </div>
+        </Tip>
       )}
       <div className="mt-1 font-mono text-xs text-muted">
         {verifier.folder} · {verifier.commit.slice(0, 7)}
