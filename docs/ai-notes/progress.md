@@ -6,6 +6,8 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
 
 ## Done
 
+- **#155 market creation:** selects a ready verifier, suggests the commit and Lean module from a pinned GitHub file link, and suggests an editable title from the entered theorem. Both creation forms label required and optional fields and offer 30-day, 90-day and one-year due dates. The form still submits through `POST /markets`. Tests `I155-AC1`…`AC3` cover the defaults and `I155-AC4` checks the seeded form in Chromium.
+
 - **F-003 Runner (Rust, `runner/`):** clippy clean; see "In progress" for the test count.
   - the verifier contract as validating types;
   - a single run on a fresh machine (`prepare`, the tamper check against `sources.json`, `check`, the runner's rules, the machine always destroyed, the cost);
