@@ -10,7 +10,7 @@ import { EngineError } from './errors';
 import * as events from './events';
 import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
-import { credit, type Db, type Executor } from './ledger';
+import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { problemForChallenge } from './problems';
 
 /**
@@ -41,7 +41,11 @@ import { problemForChallenge } from './problems';
  * ## Lock order
  *
  * Market rows before account rows, always. Two transactions that took them the
- * other way round would deadlock. A pause or resume also takes the lock of the
+ * other way round would deadlock. Several account rows are locked together, in
+ * id order (`lockAccounts`), before any of them is credited: a trade's trader
+ * and maker, a settlement's winners, maker and creator, a transfer's two sides.
+ * (A new market's maker is a row only its own transaction can see.)
+ * A pause or resume also takes the lock of the
  * market's (challenge, verifier) pair (`lockPair`) after the market's, which is
  * what starting a submission's run takes (`submissions.ts`).
  */
@@ -419,7 +423,11 @@ async function runTrade(
     }
     requireTradable(market, new Date());
 
-    const account = await lockAccount(tx, accountId);
+    // The trader and the maker, in id order, as every write that moves money between accounts takes them.
+    const account = (await lockAccounts(tx, [accountId, market.makerAccountId])).find((a) => a.id === accountId);
+    if (!account) throw new EngineError('not_found', `no account ${accountId}`);
+    // Under the lock a ban takes too (issue #80), as `lockAccount` refuses it.
+    if (account.bannedAt) throw new EngineError('account_banned', 'this account is banned: it can read, but not write');
     const board = await readBoard(tx, market);
     const index = outcomeIndex(board, outcomeId, marketId);
     const priced = priceTrade(board, index, sharesMicro, marketId);
@@ -568,6 +576,10 @@ export async function resolve(
       .where(inArray(positions.outcomeId, outcomeIds))
       .orderBy(asc(positions.accountId), asc(positions.outcomeId))
       .for('update');
+    // Every account this pays or debits, locked up front in id order: paid one by one, the creator came last
+    // whatever its id, and a transfer between two of them deadlocked against it (review of #97).
+    const winners = held.filter((p) => p.outcomeId === winner.id && p.sharesMicro > 0n).map((p) => p.accountId);
+    await lockAccounts(tx, [...winners, market.makerAccountId, market.createdBy]);
     for (const position of held) {
       if (position.outcomeId === winner.id && position.sharesMicro > 0n) {
         await credit(tx, position.accountId, position.sharesMicro, 'settlement', { marketId });

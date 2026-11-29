@@ -183,6 +183,13 @@
       "when": 1795968275468,
       "tag": "0025_market_mails",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795968734058,
+      "tag": "0026_transfers",
+      "breakpoints": true
     }
   ]
 }
