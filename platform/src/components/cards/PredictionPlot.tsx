@@ -79,7 +79,22 @@ export function PredictionPlot({
   const showStart = clear(pad.l, pad.l + labelWidth(startText.length));
   const showEnd = clear(width - pad.r - labelWidth(endText.length), width - pad.r);
   // Regular date markers (#77), their labels only where nothing else is written.
-  const marks = axes ? dateMarks(width, pad, true, [], t0, t1, () => 0, 40) : [];
+  const marks = axes
+    ? dateMarks(
+        width,
+        pad,
+        true,
+        [],
+        t0,
+        t1,
+        () => 0,
+        {
+          l: showStart ? labelWidth(startText.length) : 0,
+          r: showEnd ? labelWidth(endText.length) : 0,
+        },
+        labelWidth(1),
+      )
+    : [];
 
   // Hover: the market whose due date the pointer is near, within a quarter of the way to the next one either side.
   const [pointer, setPointer] = useState<number | null>(null);
@@ -147,7 +162,7 @@ export function PredictionPlot({
         {marks.map((m) => (
           <g key={m.x}>
             <line x1={m.x} x2={m.x} y1={pad.t} y2={height - pad.b} className="stroke-rule-soft" />
-            {clear(m.x - 20, m.x + 20) && (
+            {clear(m.x - labelWidth(m.label.length) / 2, m.x + labelWidth(m.label.length) / 2) && (
               <text x={m.x} y={height - 4} textAnchor="middle" className="fill-muted font-mono text-[10px]">
                 {m.label}
               </text>

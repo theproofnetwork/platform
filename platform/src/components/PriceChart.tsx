@@ -159,7 +159,12 @@ export function PriceChart({
   const endsToday = day(new Date(t1)) === today;
   // Regular markers between the two ends, kept clear of their labels: by time, whole days at a
   // step that gives about five; by trade, every so many fills.
-  const marks = dateMarks(width, pad, linear, times, t0, t1, xk, 48);
+  const startText = date(t0);
+  const endText = endsToday ? 'now' : date(t1);
+  const marks = dateMarks(width, pad, linear, times, t0, t1, xk, {
+    l: startText.length * 6.7,
+    r: endText.length * 6.7,
+  });
 
   // Even: the pointer snaps to the nearest fill. Linear: it reads the price in force.
   const [hoverPx, setHoverPx] = useState<number | null>(null);
@@ -288,10 +293,10 @@ export function PriceChart({
             </g>
           ))}
           <text x={pad.l} y={height - 4} className="fill-muted font-mono text-[11px]">
-            {date(t0)}
+            {startText}
           </text>
           <text x={width - pad.r} y={height - 4} textAnchor="end" className="fill-muted font-mono text-[11px]">
-            {endsToday ? 'now' : date(t1)}
+            {endText}
           </text>
           {/* A dot where each line ends, as in the mockup. */}
           {lines.map((i) => {
@@ -382,9 +387,12 @@ const HOUR = 3_600_000;
 /**
  * The chart's date markers: about five, at round times when spaced by time (1,
  * 2, 3, 6 or 12 hours, or 1, 2, 7, 14 or 30 days apart), or at evenly spaced
- * fills when spaced by trade. Those within `edge` of either end are left out.
- * Labelled by `markLabels` (#78): days while a day or more apart; closer, the
- * hour, with the date only on a day's first marker.
+ * fills when spaced by trade. Labelled by `markLabels` (#78): days while a day
+ * or more apart; closer, the hour, with the date only on a day's first marker.
+ *
+ * No label overlaps another (#78): `ends` are the widths of the labels written at
+ * the left and right ends, and a marker whose label (`charWidth` a character)
+ * would run into one of them, or into the marker's before it, is left out.
  */
 export function dateMarks(
   width: number,
@@ -394,7 +402,8 @@ export function dateMarks(
   t0: number,
   t1: number,
   xk: (k: number) => number,
-  edge = 0,
+  ends: { l: number; r: number } = { l: 0, r: 0 },
+  charWidth = 6.7,
 ): { x: number; label: string }[] {
   const want = Math.max(2, Math.floor((width - pad.l - pad.r) / 120));
   const marks: { x: number; at: number }[] = [];
@@ -410,8 +419,21 @@ export function dateMarks(
       marks.push({ x: xk(k), at: times[k] });
     }
   }
-  // Left out before labelling, so the first marker shown carries its date.
-  const shown = marks.filter((m) => m.x - pad.l > edge && width - pad.r - m.x > edge);
-  const labels = markLabels(shown.map((m) => m.at));
-  return shown.map((m, i) => ({ x: m.x, label: labels[i] }));
+  // Space kept between two labels.
+  const gap = 8;
+  let shown = marks;
+  // Left out and labelled again until all fit: a marker left out can change the next one's label (the first shown
+  // carries its date), so the first marker shown always does.
+  for (;;) {
+    const labels = markLabels(shown.map((m) => m.at));
+    let right = pad.l + ends.l;
+    const fits = shown.map((m, i) => {
+      const half = (labels[i].length * charWidth) / 2;
+      const ok = m.x - half >= right + gap && m.x + half <= width - pad.r - ends.r - gap;
+      if (ok) right = m.x + half;
+      return ok;
+    });
+    if (fits.every(Boolean)) return shown.map((m, i) => ({ x: m.x, label: labels[i] }));
+    shown = shown.filter((_, i) => fits[i]);
+  }
 }
