@@ -1,5 +1,6 @@
 'use client';
 
+import { Check } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { track } from '@/lib/track';
 import { Button, cn } from './ui';
@@ -18,6 +19,7 @@ export function AgentPromptField({
   big = false,
   source,
   onCopied,
+  copied: copiedBefore,
   className,
 }: {
   prompt: string;
@@ -27,11 +29,31 @@ export function AgentPromptField({
   /** Where it is shown, sent with `agent_prompt_copied`: 'tour' | 'agent_link' | 'account'. */
   source: 'tour' | 'agent_link' | 'account';
   onCopied?: () => void;
+  /** A copy the click that showed it already made: shown as copied once it is done; a failed one says nothing. */
+  copied?: Promise<boolean>;
   className?: string;
 }) {
   const [result, setResult] = useState<'copied' | 'failed' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  useEffect(() => {
+    let live = true;
+    void copiedBefore?.then((ok) => {
+      if (!live || !ok) return;
+      track('agent_prompt_copied', { target: source });
+      onCopied?.();
+      clearTimeout(timer.current);
+      setResult('copied');
+      // Longer than a click's: the dialog is still opening.
+      timer.current = setTimeout(() => setResult(null), 4000);
+    });
+    return () => {
+      live = false;
+    };
+    // Once per copy: `onCopied` and `source` don't change it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [copiedBefore]);
 
   async function copy() {
     if (!prompt) return;
@@ -81,14 +103,14 @@ export function AgentPromptField({
         </button>
         {!big && (
           <div className="flex items-center justify-end border-t border-rule-soft bg-highlight/60 px-2 py-1">
-            <button
+            {/* The kit's small utility button, as Copy is elsewhere (#78: the panel's own style looked out of place). */}
+            <Button
               type="button"
+              variant="subtle"
+              size="sm"
               disabled={!prompt}
               onClick={() => void copy()}
-              className={cn(
-                'inline-flex cursor-pointer items-center gap-1.5 px-2 py-0.5 font-sans text-xs font-semibold',
-                copied ? 'text-up' : 'text-accent hover:underline',
-              )}
+              className={cn('inline-flex items-center gap-1.5 bg-card text-xs', copied && 'border-up text-up')}
             >
               <svg
                 aria-hidden
@@ -108,14 +130,28 @@ export function AgentPromptField({
                 )}
               </svg>
               {copied ? 'Copied' : 'Copy'}
-            </button>
+            </Button>
           </div>
         )}
       </div>
       {big && (
         // Enabled while the prompt is made (a click copies nothing yet), so a dialog can focus it on open.
-        <Button type="button" className="mt-3" data-autofocus onClick={() => void copy()}>
-          {copied ? 'Prompt copied' : 'Copy the prompt'}
+        // Copied: white, framed, with a tick, so it reads as done rather than as the next thing to press.
+        <Button
+          type="button"
+          variant={copied ? 'subtle' : 'primary'}
+          className={cn('mt-3', copied && 'inline-flex items-center justify-center gap-1.5 bg-card font-semibold')}
+          data-autofocus
+          onClick={() => void copy()}
+        >
+          {copied ? (
+            <>
+              <Check aria-hidden="true" strokeWidth={2.25} className="size-4 text-up" />
+              Prompt copied
+            </>
+          ) : (
+            'Copy the prompt'
+          )}
         </Button>
       )}
       {/* The live region: always mounted, so a screen reader announces what the copy did. */}

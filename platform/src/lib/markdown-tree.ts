@@ -149,12 +149,27 @@ export function problemRefs(markdown: string | Root): number[] {
 const TEXT_BLOCKS = new Set<Nodes['type']>(['paragraph', 'heading', 'code', 'math']);
 
 /**
+ * `markdown`'s tree, or null for a text the parser can't read: nested thousands
+ * of levels deep, from before such texts were refused. A preview of one must
+ * not fail the page that shows it.
+ */
+function readableTree(markdown: string): Root | null {
+  try {
+    return parseMarkdown(markdown);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A text's first paragraph (or heading, code block or formula) as plain text on
  * one line, for a one-line preview: links become their text, and no Markdown
- * syntax is left.
+ * syntax is left. For a text the parser can't read, its first line as written.
  */
 export function gist(markdown: string): string {
-  for (const node of nodesOf(parseMarkdown(markdown))) {
+  const tree = readableTree(markdown);
+  if (!tree) return (markdown.split('\n').find((line) => line.trim() !== '') ?? '').trim().slice(0, 200);
+  for (const node of nodesOf(tree)) {
     if (TEXT_BLOCKS.has(node.type)) return toString(node).replace(/\s+/g, ' ').trim();
   }
   return '';
@@ -165,11 +180,14 @@ export function gist(markdown: string): string {
  * formulas; not code) one after another, a "·" between them where one does
  * not end a sentence, cut at a word to at most `max` characters with an
  * ellipsis: a longer preview than {@link gist}, for a link's preview image.
+ * For a text the parser can't read, the text as written.
  */
 export function plainPreview(markdown: string, max: number): string {
+  const tree = readableTree(markdown);
+  if (!tree) return cutAtWord(markdown.replace(/\s+/g, ' ').trim(), max);
   const parts: string[] = [];
   let length = 0;
-  for (const node of nodesOf(parseMarkdown(markdown))) {
+  for (const node of nodesOf(tree)) {
     if (!TEXT_BLOCKS.has(node.type) || node.type === 'code') continue;
     const text = toString(node, { includeHtml: false }).replace(/\s+/g, ' ').trim();
     if (!text) continue;
@@ -179,9 +197,13 @@ export function plainPreview(markdown: string, max: number): string {
     length += text.length + 3;
     if (length > max) break;
   }
-  const all = parts.join('');
-  if (all.length <= max) return all;
-  const cut = all.slice(0, max - 1);
+  return cutAtWord(parts.join(''), max);
+}
+
+/** `text` cut at a word to at most `max` characters, with an ellipsis when cut. */
+function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
   const space = cut.lastIndexOf(' ');
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:·–—-]+$/, '')}…`;
 }

@@ -9,20 +9,20 @@
 const MICRO = 1_000_000n;
 
 /**
- * The play currency's symbol: a backslash and a dollar, `\$`, LaTeX's escaped
- * dollar, before the amount as in "\$12.50" (issue #55). Play money with no cash
- * value. The backslash is part of the symbol and must stay visible: in Markdown
- * (and so in KaTeX) `\$` is an escape that shows as a bare `$`, so the symbol
- * never goes through the renderer; only people's own comments and descriptions
- * are rendered that way. In Markdown meant to be read rendered, write it in a
- * code span (`` `\$` ``), where a backslash is literal.
+ * The play currency's symbol: 𝕚, a double-struck i (U+1D55A, LaTeX's `\mathbb{i}`), after the amount as in
+ * "12.50 𝕚". Play money with no cash value. It replaced `\$` (issue #55), which Markdown and KaTeX read as an
+ * escape; 𝕚 is an ordinary character there, so it needs no code span.
  */
-export const CURRENCY = '\\$';
+export const CURRENCY = '\u{1D55A}';
 
-/** Between an amount and the symbol after it: a no-break space, so "12.50 \\$" never wraps apart. */
-export const CURRENCY_GAP = '\u00a0';
+/**
+ * Between an amount and the symbol after it: a narrow no-break space (U+202F), so "12.50 𝕚"
+ * never wraps apart. On the site a face of its own draws it with no width (𝕚's own side bearing is gap enough) in every font
+ * (`Currency gap`, app/globals.css); elsewhere, as mail, the font's own narrow space (#77).
+ */
+export const CURRENCY_GAP = '\u202f';
 
-/** A number followed by the symbol: "12.50 \\$". */
+/** A number followed by the symbol: "12.50 𝕚". */
 export function withCurrency(amount: string): string {
   return `${amount}${CURRENCY_GAP}${CURRENCY}`;
 }
@@ -42,20 +42,20 @@ export function qed(micro: string | bigint, decimals = 2): string {
 }
 
 /**
- * A balance as the navbar and `/account` show it: to the cent, "797.54 \\$".
+ * A balance as the navbar and `/account` show it: to the cent, "797.54 𝕚".
  * The navbar once floored it to "797", which next to the account page looked like a loss (issue #48).
  */
 export function balance(micro: string | bigint): string {
   return money(micro);
 }
 
-/** An amount in the currency, the symbol after it: "1,184.20 \\$", "−3.00 \\$" (issue #55). */
+/** An amount in the currency, the symbol after it: "1,184.20 𝕚", "−3.00 𝕚" (issue #55). */
 export function money(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
   return withCurrency(qed(v, decimals));
 }
 
-/** A P&L in the currency: "+12.30 \\$", "−3.00 \\$", "0.00 \\$". */
+/** A P&L in the currency: "+12.30 𝕚", "−3.00 𝕚", "0.00 𝕚". */
 export function signedMoney(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
   return `${v > 0n ? '+' : ''}${money(v, decimals)}`;

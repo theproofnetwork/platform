@@ -1,6 +1,6 @@
 /** A verifier that nothing runs, and verdicts made up for it: for the seed and for tests. */
-import { and, eq, like } from 'drizzle-orm';
-import { outbox, runs } from '@/db/verify-schema';
+import { and, eq, inArray, like, or } from 'drizzle-orm';
+import { jobs, outbox, runs } from '@/db/verify-schema';
 import { Manifest } from '@/lib/contract';
 import { Parameters } from '@/lib/contract/parameters';
 import { subjectOf } from '@/server/compute/submission';
@@ -80,9 +80,19 @@ export async function decide(db: Db, submissionId: string, { verdict, reason }: 
   const [run] = await db
     .update(runs)
     .set({ status: 'done', result: { outcome: 'ran', verdict, reason, message: '' }, endedAt: now })
-    .where(and(eq(runs.subject, subjectOf(submissionId)), eq(runs.status, 'running')))
+    .where(
+      and(
+        or(eq(runs.subject, subjectOf(submissionId)), like(runs.subject, `${subjectOf(submissionId)}:%`)),
+        eq(runs.status, 'running'),
+      ),
+    )
     .returning();
   if (!run) throw new Error('the submission has no run');
+  // As if a node had done its job: none is left in the queue (the admin board shows it, issue #81).
+  await db
+    .update(jobs)
+    .set({ status: 'done', endedAt: now })
+    .where(and(eq(jobs.runId, run.id), inArray(jobs.status, ['queued', 'leased'])));
   await db.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });
   await processOutbox(db, new MemoryAlarms());
 }
@@ -100,6 +110,11 @@ export async function decideCheck(
     .where(and(like(runs.subject, `challenge:${pair.challengeId}:${pair.verifierId}:%`), eq(runs.status, 'running')))
     .returning();
   if (!run) throw new Error('the challenge has no check running');
+  // The same: no node leases its jobs, which have nothing to read (#127).
+  await db
+    .update(jobs)
+    .set({ status: 'done', endedAt: now })
+    .where(and(eq(jobs.runId, run.id), inArray(jobs.status, ['queued', 'leased'])));
   await db.insert(outbox).values({ kind: 'run.done', runId: run.id, createdAt: now });
   await processOutbox(db, new MemoryAlarms());
 }

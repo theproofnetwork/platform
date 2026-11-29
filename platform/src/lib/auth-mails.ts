@@ -115,6 +115,10 @@ export function agentCodeMail(code: string, siteUrl: string, { newAccount }: { n
           ' the key under API tokens on your account page at any time. If you did not ask for this, ignore it; ' +
           'nothing happens without the code.',
       },
+      {
+        kind: 'p',
+        text: `Your agent will act in your name. By giving it this code you agree to the terms of use (${new URL('/terms', siteUrl)}) and the privacy notice (${new URL('/privacy', siteUrl)}).`,
+      },
     ],
   });
 }

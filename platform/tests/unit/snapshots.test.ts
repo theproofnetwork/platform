@@ -108,6 +108,31 @@ describe('taking a snapshot', () => {
     expect(existsSync(taken.bundlePath)).toBe(false);
   });
 
+  it('#78: counts the lines of the text files only, as a fetch node does', async () => {
+    const theorem = 'theorem x : True := sorry\n\n-- end\n';
+    const r = repo('lines', {
+      'dir/A.lean': theorem, // 3
+      'copy.lean': theorem, // 3 again: each path counts
+      README: 'no final newline', // 1
+      'crlf.txt': 'a\r\nb\r\n', // 2
+      empty: '', // 0
+      binary: '\x89PNG\r\n\x1a\n\0\0\nmore\n', // binary: 0
+      'huge.txt': 'x\n'.repeat(600_000), // over 1 MiB: 0
+      'late-nul.txt': `${'y\n'.repeat(5000)}\0`, // the NUL past the first 8000 bytes: text, 5001
+    });
+    symlinkSync('README', path.join(r.dir, 'link')); // a link: 0
+    git(r.dir, 'add', '-A');
+    git(r.dir, 'commit', '-q', '-m', 'second');
+    const commit = git(r.dir, 'rev-parse', 'HEAD');
+    const taken = await takeSnapshot({ repoUrl: r.url, commit }, { allowLocal: true });
+    try {
+      // The same files and count as executor/tests/inspect.rs.
+      expect(taken.lineCount).toBe(3 + 3 + 1 + 2 + 5001);
+    } finally {
+      await taken.cleanup();
+    }
+  });
+
   it('writes a complete bundle: its history passes index-pack --strict, as the verifier checks it', async () => {
     const r = repo('history', { a: '1' });
     writeFileSync(path.join(r.dir, 'b'), '2');
