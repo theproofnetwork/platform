@@ -54,6 +54,11 @@ The seed makes two ordinary accounts to test with (`scripts/seed-accounts.ts`): 
 and `admin@proofexchange.test`, an admin through `ADMIN_EMAILS` (set in `.env.example`). Both sign in at `/sign-in`
 with the password `1234`, or `SEED_DEV_PASSWORD`. Never seed a database with real users.
 
+**Not on staging:** its verifiers run a stand-in image that doesn't exist. Staging is filled by `scripts/seed-staging.ts`
+(`npm run db:seed-staging -- clear|markets|activity [--write]`, a dry run without `--write`): real statements from
+theproofnetwork/open-problems on the official verifier, then made-up trades and comments once their markets opened.
+Run it with staging's `DATABASE_URL`, `SNAPSHOT_STORE=queue` and `BETTER_AUTH_URL=https://staging.qedmarket.com`.
+
 ## UI components
 
 Shared UI lives in `src/components/ui/` (import from `@/components/ui`): `Button`, `Input`, `Textarea`, `Field`,

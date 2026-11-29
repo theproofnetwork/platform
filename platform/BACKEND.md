@@ -58,6 +58,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 - **Hyperdrive** through Tunnel and Workers VPC, with `verify_full`, without query caching. A pool per request: Workers cancels a request that uses another's connection.
 - **CloudFormation for AWS,** once, by the account's owner; OpenTofu for Cloudflare. The Workers deploy themselves.
 - **A manifest without expressions:** all logic is in the verifier's containers.
+- **Staging gets real statements, not the dev seed (Benedict, 2026-11-29, #182).** The dev seed's verifiers run the stand-in manifest, whose image doesn't exist, and its statements' repository doesn't exist, so on staging nothing on them could take a submission. `scripts/seed-staging.ts` fills staging instead: statements of theproofnetwork/open-problems (#170) at one pinned commit, on the official verifier, asked for as the API does (copied by a fetch node, checked by a compute node, opened by the Worker), then made-up trades and comments. No made-up verdicts. Its `clear` removes only the stand-in's verifiers, what is on them and unreferenced made-up accounts; `db:seed --reset` would wipe the nodes, archives and image copies too.
 - **Replaced:** the runner service with SQLite and its HTTP API, one VM per run, the two-run rule, S3 with Object Lock, Postgres in compose, Traefik.
 
 ## Running it

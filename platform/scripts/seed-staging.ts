@@ -563,7 +563,8 @@ async function main() {
       if (!(err instanceof DryRun)) throw err;
     }
   }
-  console.log(Array.isArray(result) ? result.join('\n') : result);
+  // `markets` printed its lines as it went.
+  if (step !== 'markets' || !write) console.log(Array.isArray(result) ? result.join('\n') : result);
   console.log(write ? 'written' : 'dry run, rolled back: add --write to keep it');
 }
 
