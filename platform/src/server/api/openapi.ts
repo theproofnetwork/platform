@@ -127,7 +127,12 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['verifiers'],
       summary: 'A verifier',
       request: { params: idParam },
-      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, by id or slug.' },
+      ok: {
+        status: 200,
+        schema: S.VerifierPage,
+        description:
+          'The verifier, by id or slug, with who registered it, its markets’ count and volume, and its other versions.',
+      },
       errors: { 404: 'not_found' },
     }),
   );
@@ -143,6 +148,19 @@ export function buildRegistry(): OpenAPIRegistry {
       request: body(S.CreateVerifierRequest),
       ok: { status: 201, schema: S.VerifierDetail, description: 'The verifier.' },
       errors: { 403: 'forbidden, or account_banned', 409: 'locator_conflict or slug_taken.', 429: 'rate_limited' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/verifiers/{id}/official',
+      tags: ['verifiers'],
+      summary: 'Mark a verifier official',
+      description: 'Admins only. Official: checked and maintained by the platform, shown with a tick.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.OfficialVerifierRequest) },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found' },
     }),
   );
   r.registerPath(
@@ -334,6 +352,44 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/problems/{id}/forecast',
+      tags: ['problems'],
+      summary: 'When it gets solved',
+      description:
+        'Its open markets read together: each due date’s YES price is P(solved by then). The prices are fitted to rise with the due date, linear in between from 0 now, and give 𝔼, the expected solve date given a solve by the last due date; also as it was a day ago.',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.ProblemForecast, description: 'The forecast.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/markets/{id}/history',
+      tags: ['markets'],
+      summary: 'YES price history, sampled',
+      description:
+        'At most `points` + 1 points, however many fills: for sparklines. Every fill: `GET /markets/{id}/orders`.',
+      request: { params: idParam, query: S.HistoryQuery },
+      ok: { status: 200, schema: S.PriceHistory, description: 'The history.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/ranking',
+      tags: ['accounts'],
+      summary: 'The traders’ ranking',
+      description:
+        'Traders by profit realised in resolved markets (winning shares paid minus what every order in them cost), the most first. Only accounts with a public profile are listed.',
+      request: { query: S.RankingQuery },
+      ok: { status: 200, schema: S.Ranking, description: 'The ranking.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/markets/{id}/orders',
       tags: ['markets'],
       summary: 'The price tape',
@@ -356,7 +412,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.TradeRequest) },
       ok: { status: 200, schema: S.Quote, description: 'The quote.' },
       errors: {
-        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
         409: 'market_not_open, market_closed or insufficient_shares.',
       },
@@ -373,7 +429,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
-        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
         409: 'market_not_open, slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
@@ -388,7 +444,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A market’s submissions',
       description:
-        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them.',
+        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
@@ -401,10 +457,10 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. A pass takes two agreeing runs on different machines. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
-      ok: { status: 201, schema: S.Submission, description: 'The submission, queued for checking.' },
+      ok: { status: 201, schema: S.Submission, description: 'The new submission: `snapshotting` or `queued`.' },
       errors: {
         404: 'not_found',
         409: 'market_not_open or market_closed (past its due date).',
@@ -420,7 +476,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A problem’s submissions',
       description:
-        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them.',
+        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins. `status` filters within what you may see.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
@@ -467,7 +523,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/submissions/{id}',
       tags: ['submissions'],
       summary: 'A submission',
-      description: 'Public, like its locator.',
+      description:
+        'Public once it has `passed`. Until then, and if it ends otherwise, only its submitter and admins see it; to anyone else it is a 404, as if it didn’t exist.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Submission, description: 'The submission.' },
       errors: { 404: 'not_found' },
@@ -482,9 +539,61 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Permanent: the job, the verdict, and the result of the run (logs, hashes, machine, cost).',
       request: { params: idParam },
       ok: { status: 200, schema: S.Evidence, description: 'The evidence.' },
-      errors: { 404: 'not_found: no such submission, or no verdict yet.' },
+      errors: {
+        404: 'not_found: no such submission, no verdict yet, or a submission you may not see (one that hasn’t passed).',
+      },
     }),
   );
+
+  // -- browsable copies (#148) ----------------------------------------------------
+  for (const [of, plural, tag] of [
+    ['challenge', 'challenges', 'markets'],
+    ['submission', 'submissions', 'submissions'],
+  ] as const) {
+    const hidden =
+      of === 'submission'
+        ? { 403: 'source_private: it hasn’t passed, and the viewer is neither its submitter nor an admin.' }
+        : {};
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source`,
+        tags: [tag],
+        summary: `A ${of}’s files, from our copy`,
+        description:
+          'The files of qedmarket’s own copy of the repository at the pinned commit, taken with the snapshot every run uses; never GitHub. A submission’s are shown to everyone once it passes, before only to its submitter and admins.',
+        request: { params: idParam },
+        ok: { status: 200, schema: S.SourceListing, description: 'The file list.' },
+        errors: { 404: `not_found: no such ${of}.`, ...hidden },
+      }),
+    );
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source/file`,
+        tags: [tag],
+        summary: 'One file of the copy',
+        description:
+          'Its bytes, as `text/plain; charset=utf-8`, to save (`Content-Disposition: attachment`). Only files the listing shows.',
+        request: { params: idParam, query: S.SourceFileQuery },
+        ok: { status: 200, description: 'The file, as plain text.' },
+        errors: { 404: 'not_found: no copy, or no such file shown in it.', ...hidden },
+      }),
+    );
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source/archive`,
+        tags: [tag],
+        summary: 'The whole copy, as a tar',
+        description:
+          'The archive as stored (`application/x-tar`): `qedmarket-index.json`, the list of every file, then the text files.',
+        request: { params: idParam },
+        ok: { status: 200, description: 'The tar.' },
+        errors: { 404: 'not_found: no copy was kept.', ...hidden },
+      }),
+    );
+  }
 
   // -- comments ---------------------------------------------------------------
   r.registerPath(
@@ -751,6 +860,19 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/me/settlements',
+      tags: ['me'],
+      summary: 'What resolved markets paid you',
+      description:
+        'One item per resolved market you held shares in when it resolved, or created: the payout of each position (one unit per winning share) and, for your own markets, the collateral returned. Positions are zeroed when a market resolves, so they leave `/me/positions`; this is where their result is.',
+      scope: 'read',
+      request: { query: S.PageQuery },
+      ok: { status: 200, schema: S.Settlements, description: 'The latest resolved first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/me/pending-markets',
       tags: ['me'],
       summary: 'Your pending markets',
@@ -1006,7 +1128,7 @@ export function openApiDocument() {
       version: '1.0.0',
       description:
         'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
-        'Amounts are in `\\$`, the play currency, as integer micro-units (`1 \\$` = 1,000,000) sent as decimal strings. ' +
+        'Amounts are in `𝕚`, the play currency, as integer micro-units (`1 𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API.',
     },

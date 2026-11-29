@@ -117,7 +117,9 @@ fn worker(bundle: Vec<u8>) -> (String, Calls) {
             let answer = if path.ends_with("/upload") {
                 let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 let bytes = body["file"]["bytes"].as_u64().unwrap();
-                format!(r#"{{"url":"{base}/put","headers":{{"content-length":"{bytes}"}}}}"#).into_bytes()
+                // The browsable copy (#148) goes to its own place, so a test can tell it from the bundle.
+                let put = if body["of"] == "sources" { "put-sources" } else { "put" };
+                format!(r#"{{"url":"{base}/{put}","headers":{{"content-length":"{bytes}"}}}}"#).into_bytes()
             } else if path == "/bundle" {
                 bundle.clone()
             } else {
@@ -186,10 +188,24 @@ impl Setup {
 
     /// Returns the report and the bundle that was uploaded.
     fn fetch(&self, half: &Half, commit: &str, keep: Option<&str>) -> (Option<serde_json::Value>, Option<Vec<u8>>) {
-        self.fetch_stored(half, commit, keep, Vec::new()).0
+        let (report, bundle, _) = self.fetch_all(half, commit, keep);
+        (report, bundle)
     }
 
-    /// The same, with `bundle` as the stored bundle unless it is empty; and what the Worker was asked.
+    /// And the browsable copy that was uploaded after the bundle (#148).
+    #[allow(clippy::type_complexity)]
+    fn fetch_all(
+        &self,
+        half: &Half,
+        commit: &str,
+        keep: Option<&str>,
+    ) -> (Option<serde_json::Value>, Option<Vec<u8>>, Option<Vec<u8>>) {
+        let ((report, bundle), (sources, _)) = self.fetch_stored(half, commit, keep, Vec::new());
+        (report, bundle, sources)
+    }
+
+    /// The same, with `bundle` as the stored bundle unless it is empty; and the browsable copy and what the
+    /// Worker was asked.
     #[allow(clippy::type_complexity)]
     fn fetch_stored(
         &self,
@@ -197,7 +213,10 @@ impl Setup {
         commit: &str,
         keep: Option<&str>,
         bundle: Vec<u8>,
-    ) -> ((Option<serde_json::Value>, Option<Vec<u8>>), Vec<String>) {
+    ) -> (
+        (Option<serde_json::Value>, Option<Vec<u8>>),
+        (Option<Vec<u8>>, Vec<String>),
+    ) {
         let stored = (!bundle.is_empty()).then(|| (sha256_hex(&bundle), bundle.len() as u64));
         let (url, calls) = worker(bundle);
         let images = Images {
@@ -238,7 +257,10 @@ impl Setup {
         let find = |end: &str| calls.iter().find(|(p, _)| p.ends_with(end)).map(|(_, b)| b.clone());
         let report =
             find("/report").map(|b| serde_json::from_slice::<serde_json::Value>(&b).unwrap()["report"].clone());
-        ((report, find("/put")), calls.iter().map(|(p, _)| p.clone()).collect())
+        (
+            (report, find("/put")),
+            (find("/put-sources"), calls.iter().map(|(p, _)| p.clone()).collect()),
+        )
     }
 }
 
@@ -261,12 +283,33 @@ fn copies_a_repository_with_the_reference_digest() {
     });
     let commit = git(&repo, &["rev-parse", "HEAD"]);
     let half = s.sandbox(&repo, None);
-    let (report, bundle) = s.fetch(&half, &commit, Some("dir/A.lean"));
-    let (report, bundle) = (report.unwrap(), bundle.unwrap());
+    let (report, bundle, sources) = s.fetch_all(&half, &commit, Some("dir/A.lean"));
+    let (report, bundle, sources) = (report.unwrap(), bundle.unwrap(), sources.unwrap());
     assert_eq!(report["kind"], "fetched");
     assert_eq!(report["sha256"], digest(&repo));
     assert_eq!(report["keptFile"], "theorem x : True := sorry\n");
+    // A.lean, .gitattributes and `large` (no newline: one line); not the binary file, the empty one or the link.
+    assert_eq!(report["lineCount"], 3);
     assert_eq!(report["bundleSha256"], sha256_hex(&bundle));
+    // The browsable copy (#148): uploaded after the bundle, its hash reported; a tar whose first member is the index.
+    assert_eq!(report["sources"]["sha256"], sha256_hex(&sources));
+    assert_eq!(report["sources"]["bytes"], sources.len());
+    assert_eq!(&sources[..20], b"qedmarket-index.json");
+    assert_eq!(sources.len() % 512, 0);
+    let text = String::from_utf8_lossy(&sources);
+    assert!(
+        text.contains(r#"{"path":"dir/A.lean","mode":"100644","bytes":26,"at":"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"{"path":"link","mode":"120000","bytes":11,"why":"link"}"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"{"path":"odd name\n.txt","mode":"100644","bytes":3,"why":"binary"}"#),
+        "{text}"
+    );
+    assert!(text.contains("theorem x : True := sorry\n"), "{text}");
     let saw = half.saw.lock().unwrap();
     assert!(matches!(&saw[0], (n, Allow::Https(ips)) if n == "fetch" && !ips.is_empty()));
     assert_eq!(saw[1], ("inspect".into(), Allow::Nothing));
@@ -275,7 +318,7 @@ fn copies_a_repository_with_the_reference_digest() {
 /// #126: a challenge and a submission on one commit keep different files. The second fetch
 /// reads its file from the bundle the first stored, and neither fetches nor uploads it.
 #[test]
-fn reads_a_stored_bundle_and_uploads_nothing() {
+fn reads_a_stored_bundle_and_uploads_no_bundle() {
     let s = setup!();
     let repo = s.repo(|r| fs::write(r.join("B.lean"), "theorem b : True := trivial\n").unwrap());
     let commit = git(&repo, &["rev-parse", "HEAD"]);
@@ -298,7 +341,7 @@ fn reads_a_stored_bundle_and_uploads_nothing() {
             message: "fetched".into(),
         }),
     );
-    let ((report, uploaded), asked) = s.fetch_stored(&half, &commit, Some("B.lean"), bundle.clone());
+    let ((report, uploaded), (_, asked)) = s.fetch_stored(&half, &commit, Some("B.lean"), bundle.clone());
     let report = report.unwrap();
     assert_eq!(report["kind"], "fetched");
     assert_eq!(report["sha256"], digest(&repo));
@@ -306,7 +349,8 @@ fn reads_a_stored_bundle_and_uploads_nothing() {
     assert_eq!(report["bundleSha256"], sha256_hex(&bundle));
     assert_eq!(report["bytes"], bundle.len());
     assert!(uploaded.is_none());
-    assert!(asked.iter().all(|p| !p.ends_with("/upload")), "{asked:?}");
+    // Only the browsable copy (#148) may still be uploaded, never the bundle again.
+    assert!(asked.iter().all(|p| !p.ends_with("/put")), "{asked:?}");
     let saw: Vec<String> = half.saw.lock().unwrap().iter().map(|(n, _)| n.clone()).collect();
     assert_eq!(saw, ["inspect"]);
 }
