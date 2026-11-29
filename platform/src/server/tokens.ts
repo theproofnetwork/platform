@@ -3,6 +3,7 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { apikey, user } from '@/db/auth-schema';
 import { accounts, type Account } from '@/db/schema';
+import { requireNotBanned } from './bans';
 import { API_KEY_PREFIX, API_KEY_RESOURCE, getAuth } from './better-auth';
 
 /**
@@ -105,6 +106,8 @@ export async function mintToken(input: {
 }): Promise<MintedToken> {
   const scopes = TOKEN_SCOPES.filter((s) => input.scopes.includes(s));
   if (scopes.length === 0) throw new Error('a token needs at least one scope');
+  // However it is asked for (the account page, an agent code, an agent link): no new keys while banned (issue #80).
+  requireNotBanned(input.account);
   const userId = await userIdFor(input.account);
 
   const created = await getAuth().api.createApiKey({
