@@ -6,7 +6,7 @@ import { parseAmount } from './money';
  * the form and the API agree.
  */
 
-/** The smallest transfer, `$0.01𝕚`: against flooding a recipient with dust. */
+/** The smallest transfer, `0.01 $𝕚`: against flooding a recipient with dust. */
 export const TRANSFER_MIN_MICRO = 10_000n;
 
 /** The longest search for a recipient, as `GET /accounts?q=` takes it. */
