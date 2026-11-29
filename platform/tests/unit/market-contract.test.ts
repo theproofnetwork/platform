@@ -133,8 +133,12 @@ describe('a market’s contract', () => {
 
   it('I148: every GitHub link is the original, which may have changed or been deleted since', () => {
     const html = renderToStaticMarkup(createElement(ContractBody, { market }));
-    expect(html).toContain('(original on GitHub)');
-    expect(html).toContain('the module, original on GitHub ↗');
+    // The saved copy is the source; GitHub's is "original source", second.
+    expect(html).toContain(
+      `<a href="/challenges/c/source" class="underline">saved copy</a> · <a href="${market.challenge.sourceUrl}"`,
+    );
+    expect(html).toContain('original source ↗');
+    expect(html).not.toContain('>github.com/o/challenges</a>');
     // No long note about what a commit id guarantees (#158): the link's label and hint say it.
     expect(html).not.toContain('a commit id can’t change');
     // Each link to GitHub says so on hover too.

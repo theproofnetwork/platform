@@ -65,10 +65,10 @@ describe('#148: a submission’s page', () => {
 
   it('I148: links the repository and the commit on GitHub as the original', async () => {
     const html = await page((await submission()).id);
-    expect(html).toContain('(original on GitHub)');
+    expect(html).toContain('alice/proof <a href="https://github.com/alice/proof"');
     expect(html).toMatch(
       new RegExp(
-        `<a href="https://github.com/alice/proof/commit/${COMMIT}"[^>]*title="The original on GitHub. It may have changed or been deleted since.">on GitHub ↗</a>`,
+        `<a href="https://github.com/alice/proof/commit/${COMMIT}"[^>]*title="The original on GitHub. It may have changed or been deleted since.">original source ↗</a>`,
       ),
     );
   });
@@ -93,7 +93,7 @@ describe('#148: a verifier’s page', () => {
     const { findVerifier } = await import('@/server/views');
     const v = await findVerifier(verifierId);
     const html = renderToStaticMarkup(await VerifierPage({ params: Promise.resolve({ slug: v!.slug }) }));
-    expect(html).toContain('(original on GitHub)');
+    expect(html).toContain('original source ↗');
     expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
     expect(html).toContain('What runs is the image, pinned by its digest; the repository is its source.');
     expect(html).not.toContain(MEANS);

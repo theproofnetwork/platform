@@ -19,14 +19,18 @@ export interface CopyJson {
   bundleSha256: string;
 }
 
-/** A link to the original on GitHub, said so: "original on GitHub ↗". */
+/**
+ * A link to the original on GitHub, said so and set second: "original source ↗", muted. The main link to a source
+ * is always qedmarket's saved copy.
+ */
 export function OriginalLink({
   href,
-  children = 'original on GitHub',
+  children = 'original source',
+  className,
   ...props
 }: Omit<ComponentProps<'a'>, 'href' | 'children'> & { href: string; children?: ReactNode }) {
   return (
-    <ExternalLink href={href} title={ORIGINAL_HINT} {...props}>
+    <ExternalLink href={href} title={ORIGINAL_HINT} className={cn('text-muted hover:text-ink', className)} {...props}>
       {children} ↗
     </ExternalLink>
   );

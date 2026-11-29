@@ -38,7 +38,7 @@ describe('#148: which copy verification uses', () => {
   it('I148: an original link says what it opens, and links only plain https', () => {
     const html = renderToStaticMarkup(createElement(OriginalLink, { href: 'https://github.com/o/r' }));
     expect(html).toBe(
-      '<a href="https://github.com/o/r" target="_blank" rel="noopener noreferrer" class="underline" title="The original on GitHub. It may have changed or been deleted since.">original on GitHub ↗</a>',
+      '<a href="https://github.com/o/r" target="_blank" rel="noopener noreferrer" class="underline text-muted hover:text-ink" title="The original on GitHub. It may have changed or been deleted since.">original source ↗</a>',
     );
     const odd = renderToStaticMarkup(createElement(OriginalLink, { href: 'javascript:alert(1)' }));
     expect(odd).not.toContain('<a');
@@ -59,7 +59,7 @@ describe('#148: a challenge whose source wasn’t kept', () => {
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(html).not.toContain('<img');
     expect(html).toContain('The source of this challenge isn’t stored on qedmarket, so it can’t be shown here.');
-    expect(html).toContain('original on GitHub ↗</a> may have changed or been deleted since.');
+    expect(html).toContain('original source ↗</a> on GitHub may have changed or been deleted since.');
   });
 
   it('I148: without a GitHub file to link, only says the source isn’t stored', () => {
