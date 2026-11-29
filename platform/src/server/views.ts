@@ -25,6 +25,7 @@ import {
   challenges,
   comments,
   follows,
+  ledgerEntries,
   markets,
   orders,
   outcomes,
@@ -1294,6 +1295,98 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       priceAfter: order.priceAfter,
       createdAt: order.createdAt,
     }),
+  );
+}
+
+/**
+ * What resolved markets paid the account (issue #121), the latest resolved
+ * first: per market, each position it held when the market resolved (the
+ * engine zeroes positions then, so they are summed from its orders, as on a
+ * profile) with its payout, one unit per winning share, and for the market's
+ * creator the collateral that came back (what the market maker had left).
+ * `paidMicro` is the sum of the account's `settlement` ledger entries in the
+ * market, so the payouts and the collateral returned add up to it exactly.
+ */
+export async function accountSettlements(
+  accountId: string,
+  q: { cursor?: string; limit: number },
+  database: Db = getDb(),
+) {
+  const held = sql`exists (
+    select 1 from ${orders} o where o.account_id = ${accountId} and o.market_id = ${markets.id}
+    group by o.outcome_id having sum(o.shares_micro) > 0)`;
+  const rows = await database
+    .select({
+      market: markets,
+      problemNumber: problems.number,
+      problemSlug: problems.slug,
+      problemTitle: problems.title,
+      paid: sql<string>`(select coalesce(sum(l.delta_micro), 0)::text from ${ledgerEntries} l
+        where l.account_id = ${accountId} and l.market_id = ${markets.id} and l.reason = 'settlement')`,
+    })
+    .from(markets)
+    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .where(
+      and(
+        eq(markets.status, 'resolved'),
+        isNotNull(markets.resolvedAt),
+        or(eq(markets.createdBy, accountId), held),
+        before({ createdAt: markets.resolvedAt, id: markets.id }, q.cursor),
+      ),
+    )
+    .orderBy(desc(markets.resolvedAt), desc(markets.id))
+    .limit(q.limit + 1);
+  const ids = rows.map((r) => r.market.id);
+  const fills = ids.length
+    ? await database
+        .select({
+          marketId: orders.marketId,
+          outcomeId: orders.outcomeId,
+          sharesMicro: orders.sharesMicro,
+          costMicro: orders.costMicro,
+        })
+        .from(orders)
+        .where(and(eq(orders.accountId, accountId), inArray(orders.marketId, ids)))
+        .orderBy(asc(orders.createdAt), asc(orders.id))
+    : [];
+  const labels = ids.length ? await database.select().from(outcomes).where(inArray(outcomes.marketId, ids)) : [];
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.market.resolvedAt!, id: r.market.id })),
+    q.limit,
+    ({ market, problemNumber, problemSlug, problemTitle, paid, createdAt }) => {
+      const board = labels.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
+      const held = board.flatMap((o) => {
+        const { sharesMicro, basisMicro } = costBasis(fills.filter((f) => f.outcomeId === o.id));
+        if (sharesMicro <= 0n) return [];
+        const won = o.id === market.resolvedOutcomeId;
+        return [
+          {
+            outcome: o.label,
+            sharesMicro,
+            costBasisMicro: basisMicro,
+            result: won ? ('won' as const) : ('lost' as const),
+            payoutMicro: won ? sharesMicro : 0n,
+          },
+        ];
+      });
+      const paidMicro = BigInt(paid);
+      const payouts = held.reduce((s, p) => s + p.payoutMicro, 0n);
+      const creator = market.createdBy === accountId;
+      return {
+        marketId: market.id,
+        marketSlug: market.slug,
+        marketLabel: marketLabel(market.kind, market),
+        url: pageUrl(marketPath({ number: problemNumber, slug: problemSlug }, market.slug)),
+        problemNumber,
+        problemSlug,
+        problemTitle,
+        resolvedOutcome: board.find((o) => o.id === market.resolvedOutcomeId)!.label,
+        resolvedAt: createdAt,
+        positions: held,
+        collateral: creator ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
+        paidMicro,
+      };
+    },
   );
 }
 

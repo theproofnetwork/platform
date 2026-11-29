@@ -1000,6 +1000,55 @@ export const Orders = z
   })
   .meta({ id: 'Orders' });
 
+export const Settlements = z
+  .object({
+    items: z.array(
+      z.object({
+        marketId: Id,
+        marketSlug: z.string(),
+        marketLabel: z.string().meta({ description: 'The market’s `label`, such as `by 31 Jan 2027`.' }),
+        url: PageUrl,
+        problemNumber: ProblemNumber,
+        problemSlug: z.string(),
+        problemTitle: z.string(),
+        resolvedOutcome: OutcomeLabel,
+        resolvedAt: Timestamp,
+        positions: z
+          .array(
+            z.object({
+              outcome: OutcomeLabel,
+              sharesMicro: Micro.meta({ description: 'The shares held when the market resolved.' }),
+              costBasisMicro: Micro.meta({
+                description: 'What they cost, by the average-cost method, as on `/me/positions`.',
+              }),
+              result: z.enum(['won', 'lost']),
+              payoutMicro: Micro.meta({ description: 'One unit per share if its outcome won; 0 if it lost.' }),
+            }),
+          )
+          .meta({ description: 'What you held in the market when it resolved; empty if you only created it.' }),
+        collateral: z
+          .object({
+            collateralMicro: Micro.meta({ description: 'What you put in when you created the market.' }),
+            returnedMicro: Micro.meta({
+              description: 'What the market maker had left after the payouts, returned to you.',
+            }),
+          })
+          .nullable()
+          .meta({ description: 'Only for the market’s creator.' }),
+        paidMicro: Micro.meta({
+          description:
+            'Everything the resolution paid you in this market: the sum of the payouts and the collateral returned, as the ledger has it.',
+        }),
+      }),
+    ),
+    nextCursor: Cursor,
+  })
+  .meta({
+    id: 'Settlements',
+    description:
+      'What resolved markets paid you: payouts per position and, for a market you created, the collateral returned.',
+  });
+
 export const TokenRecord = z
   .object({
     id: z.string(),

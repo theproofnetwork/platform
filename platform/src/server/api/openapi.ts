@@ -701,6 +701,19 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/me/settlements',
+      tags: ['me'],
+      summary: 'What resolved markets paid you',
+      description:
+        'One item per resolved market you held shares in when it resolved, or created: the payout of each position (one unit per winning share) and, for your own markets, the collateral returned. Positions are zeroed when a market resolves, so they leave `/me/positions`; this is where their result is.',
+      scope: 'read',
+      request: { query: S.PageQuery },
+      ok: { status: 200, schema: S.Settlements, description: 'The latest resolved first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/me/pending-markets',
       tags: ['me'],
       summary: 'Your pending markets',
