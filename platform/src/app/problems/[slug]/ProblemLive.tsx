@@ -407,6 +407,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 positions={viewer.positions}
                 onFilled={onFilled}
                 onTimeline={() => setTimeline(true)}
+                problemTitle={problem.title}
+                shareUrl={problem.shareUrl}
               />
             )}
             {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}

@@ -183,3 +183,29 @@ article:hover [data-card-title][data-overflow] > [data-title-full] {
     opacity: 0;
   }
 }
+
+/* The first-trade screen's confetti (#171, `FirstTrade.tsx`): each piece falls from the top, drifting
+   sideways by `--dx` and turning by `--r`. Still for anyone who asks for reduced motion. */
+.confetti-piece {
+  position: absolute;
+  top: -8px;
+  width: 7px;
+  height: 11px;
+  opacity: 0;
+  animation: confetti-fall 1.4s cubic-bezier(0.2, 0.6, 0.4, 1) both;
+}
+@keyframes confetti-fall {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), 220px) rotate(var(--r));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .confetti-piece {
+    display: none;
+  }
+}

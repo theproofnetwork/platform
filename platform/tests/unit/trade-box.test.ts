@@ -69,6 +69,8 @@ const render = (props: Partial<Parameters<typeof TradeBox>[0]> = {}) => {
       positions: [],
       onFilled() {},
       onTimeline() {},
+      problemTitle: 'Collatz',
+      shareUrl: 'http://test.local/problems/100',
       ...props,
     }),
   );
@@ -104,5 +106,16 @@ describe('the trade box (#171)', () => {
     const html = render({ market: market({ pause: { since: '2026-11-01T00:00:00Z', reason: 'x' } }) });
     expect(html).toContain('an admin has paused it');
     expect(html).toMatch(/<input[^>]*disabled/);
+  });
+});
+
+describe('the first-trade screen (#171)', () => {
+  it('F-171-AC13: says what was bet as a sentence to post, and posts it on X with the link', async () => {
+    const { firstTradeStatement } = await import('@/app/problems/[slug]/FirstTrade');
+    const { shareHref } = await import('@/components/ShareDialog');
+    const yes = firstTradeStatement({ side: 'yes', title: 'The Collatz conjecture', due: '15 Mar 2032' });
+    expect(yes).toBe('I bet that The Collatz conjecture will be proved in Lean by 15 Mar 2032. What do you think?');
+    expect(firstTradeStatement({ side: 'no', title: 'X', due: 'D' })).toContain("won't be proved");
+    expect(shareHref('x', yes, 'https://qedmarket.com/problems/100')).toMatch(/^https:\/\/x\.com\/intent\/post\?text=I%20bet/);
   });
 });
