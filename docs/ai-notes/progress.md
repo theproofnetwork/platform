@@ -85,7 +85,7 @@ Since the backend redesign (#11, merged 2026-11-26) the stack is the one in [bac
   - **Cards** in four sizes (`components/cards/`).
     - Market card: due date, verifier with the official tick and a hover card, volume, YES price with its change in a day, and the price history (green above 50 %, red below).
     - Challenge card, for a problem with two or more open markets: 𝔼 and how it moved in a day, and the prediction plot.
-    - The home page lists cards; they keep the short id (#38).
+    - The home page lists cards. They used to show the short id (#38) on hover; since 2026-11-29 they show none.
   - **Problem page:**
     - Header: title, share, follow count, trader count, Submit proof. Then the tags in one scrolling row; created, by and Report (mailto); the verifier card, which links to the new `/verifiers/<slug>`.
     - The description is marked *untrusted*; the hover text links the new `/pitfalls`.

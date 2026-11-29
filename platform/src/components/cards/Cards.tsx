@@ -16,7 +16,6 @@ import {
 import { expectedShiftDays } from '@/lib/forecast';
 import { day, money, pct } from '@/lib/format';
 import { problemPath } from '@/lib/links';
-import { shortId } from '@/lib/problem-numbers';
 import { cn, Tip } from '@/components/ui';
 import { PredictionPlot } from './PredictionPlot';
 import { Sparkline } from './Sparkline';
@@ -93,8 +92,8 @@ function Frame({
   );
 }
 
-/** The title, after the problem's short id (issue #38), which people write to link it. */
-function Title({ href, title, size, number }: { href: string; title: string; size: CardSize; number: number }) {
+/** The title. Cards show no short id (`P123`), not even on hover: the problem's page shows it. */
+function Title({ href, title, size }: { href: string; title: string; size: CardSize }) {
   const ref = useRef<HTMLHeadingElement>(null);
   // Whether the title is cut off, checked as the pointer enters the card: only then does hovering show it in full, in
   // a tooltip (`[data-title-full]`, app/globals.css; issue #77).
@@ -114,15 +113,7 @@ function Title({ href, title, size, number }: { href: string; title: string; siz
     >
       {/* The full title, shown above the card on hover when this one is cut off. */}
       <span data-title-full aria-hidden="true">
-        <span className="mr-2 font-mono text-xs">{shortId(number)}</span>
         {title}
-      </span>
-      {/* The short id shows only while the card is hovered or focused (issue #77). */}
-      <span
-        data-short-id
-        className="mr-2 hidden font-mono text-xs text-faint group-focus-within:inline group-hover:inline"
-      >
-        {shortId(number)}
       </span>
       <Link href={href} className="relative z-10 hover:underline">
         {title}
@@ -196,7 +187,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
     <Frame href={href} title={card.problem.title} size={size} extra={children}>
       <Layout
         size={size}
-        title={<Title href={href} title={card.problem.title} size={size} number={card.problem.number} />}
+        title={<Title href={href} title={card.problem.title} size={size} />}
         a={due}
         b={verifier}
         volume={volume}
@@ -261,7 +252,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
     <Frame href={href} title={card.problem.title} size={size} extra={children}>
       <Layout
         size={size}
-        title={<Title href={href} title={card.problem.title} size={size} number={card.problem.number} />}
+        title={<Title href={href} title={card.problem.title} size={size} />}
         a={a}
         b={SHOW_VERIFIER ? <VerifierMark verifier={card.verifier} className="text-subtle" /> : null}
         volume={<Volume micro={totalVolumeMicro(card)} />}
