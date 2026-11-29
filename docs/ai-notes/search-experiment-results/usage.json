@@ -1,0 +1,41 @@
+{
+  "qwen": {
+    "requests": 661,
+    "texts": 40326,
+    "reported_tokens": 2984436,
+    "reported_neurons": 3207.0387206578325,
+    "neuron_cost_before_free_usd": 0.03527742592723616,
+    "token_cost_estimate_usd": 0.035813232,
+    "usage_missing_calls": 0,
+    "successful_call_cost_upper_bound_usd": 0.129654888,
+    "single_query_n": 21,
+    "single_query_p50_seconds": 0.3844332539993047,
+    "single_query_p95_seconds": 1.0117843759999232
+  },
+  "m3": {
+    "requests": 422,
+    "texts": 25278,
+    "reported_tokens": 0,
+    "reported_neurons": 0,
+    "neuron_cost_before_free_usd": null,
+    "token_cost_estimate_usd": null,
+    "usage_missing_calls": 422,
+    "successful_call_cost_upper_bound_usd": 0.081097716,
+    "single_query_n": 21,
+    "single_query_p50_seconds": 0.26270360499984236,
+    "single_query_p95_seconds": 0.384063857000001
+  },
+  "small": {
+    "requests": 343,
+    "texts": 20222,
+    "reported_tokens": 3177544,
+    "reported_neurons": 0,
+    "neuron_cost_before_free_usd": null,
+    "token_cost_estimate_usd": 0.064348443544,
+    "usage_missing_calls": 0,
+    "successful_call_cost_upper_bound_usd": 0.10997279369999999,
+    "single_query_n": 21,
+    "single_query_p50_seconds": 0.1898079869997673,
+    "single_query_p95_seconds": 0.32662370199977886
+  }
+}

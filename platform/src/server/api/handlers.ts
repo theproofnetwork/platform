@@ -1,9 +1,11 @@
+import { defaultSearchMode } from '@/lib/search-ranking';
+import { rankedSearchBudget, searchBudget } from '../search-budget';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
-import { setDisplayName } from '../accounts';
+import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
 import {
@@ -22,6 +24,7 @@ import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
+import { accountOfUnsubscribeToken } from '../unsubscribe';
 import {
   blockVerifier,
   createChallenge,
@@ -31,16 +34,19 @@ import {
   setVerifierOfficial,
 } from '../challenges';
 import { createSubmission } from '../submissions';
+import { sendableMicro, sendTransfer } from '../transfers';
 import { abandonSubmission, retryImages, retrySubmission } from '../operators';
+import * as marketAdmin from '../market-admin';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
-import { tradePath } from '@/lib/paths';
+import { tradePath, userPath } from '@/lib/paths';
 import { runningVersion } from '../version';
 import { problemForecast } from '../cards';
 import * as views from '../views';
 import { ApiError } from './errors';
-import { parseBody, parseParam, parseQuery, respond, route, toIso } from './http';
+import { parseBody, parseParam, parseQuery, respond, route, toIso, toIsoOrNull } from './http';
+import { TERMS_VERSION, termsPrompt } from '@/lib/terms';
 import { openApiDocument } from './openapi';
 import * as S from './schemas';
 import { normalizeSearch } from '@/lib/search';
@@ -102,6 +108,21 @@ function outcomeId(market: views.MarketView, label: 'yes' | 'no'): string {
   return outcome.id;
 }
 
+/**
+ * A write's idempotency key, from its body or its `Idempotency-Key` header. A header that is there but
+ * empty, or that names another key than the body, is a client's mistake: guessing which key was meant
+ * could trade, or send money, twice (issue #48).
+ */
+function idempotencyKeyOf(req: Request, fromBody: string | undefined): string | null {
+  const raw = req.headers.get('idempotency-key');
+  const header = S.IdempotencyKey.optional().safeParse(raw ?? undefined);
+  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key header is empty or invalid');
+  if (fromBody !== undefined && header.data !== undefined && fromBody !== header.data) {
+    throw new ApiError(400, 'validation_error', 'idempotencyKey and the Idempotency-Key header differ');
+  }
+  return fromBody ?? header.data ?? null;
+}
+
 // -- meta ---------------------------------------------------------------------
 
 export const getVersion = route(async () => respond(S.Version, runningVersion()));
@@ -154,8 +175,28 @@ export const putVerifierBlock = route(async (req, params) => {
   const body = await parseBody(req, S.BlockVerifierRequest);
   const verifier = await views.findVerifier(ref(params));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
-  const blocked = await blockVerifier(verifier.id, body.reason);
+  // Pauses its open markets, or resumes those its block paused (issue #16).
+  await marketAdmin.setBlock({ kind: 'verifier', id: verifier.id }, body.reason, principal.account.id);
+  const blocked = (await views.findVerifier(verifier.id))!;
   return respond(S.VerifierDetail, await views.presentVerifierDetail(blocked), { principal });
+});
+
+/** Blocks a challenge for new markets and pauses its markets, or allows it again and resumes them (issue #16). */
+export const putChallengeBlock = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.BlockVerifierRequest);
+  const challenge = await views.findChallenge(ref(params));
+  if (!challenge) throw new ApiError(404, 'not_found', 'no such challenge');
+  const changed = await marketAdmin.setBlock(
+    { kind: 'challenge', id: challenge.id },
+    body.reason,
+    principal.account.id,
+  );
+  return respond(
+    S.ChallengeBlock,
+    { challengeId: challenge.id, blockedReason: body.reason, changedMarkets: changed },
+    { principal },
+  );
 });
 
 /** Queues a verifier's failed image copies again (issue #109). */
@@ -178,9 +219,16 @@ export const listMarkets = route(async (req) => {
       'WWW-Authenticate': 'Bearer',
     });
   }
+  const mode = rest.search ?? defaultSearchMode();
+  const rankedAllowed =
+    !q || mode === 'keyword' || (rest.sort !== undefined && rest.sort !== 'relevance') || (await rankedSearchBudget());
+  const semanticAllowed =
+    rankedAllowed && q && (mode === 'embedding' || mode === 'hybrid') ? await searchBudget(req, me) : false;
   const page = await views.listMarkets({
+    semanticAllowed,
     ...rest,
     q: normalizeSearch(q) ?? undefined,
+    search: rankedAllowed ? mode : 'keyword',
     followedBy: following === true ? me : undefined,
     exceptFollowedBy: following === false ? me : undefined,
     heldBy: held === true ? me : undefined,
@@ -191,7 +239,9 @@ export const listMarkets = route(async (req) => {
     tag: tag === undefined ? undefined : tagOr400(tag),
     summary: view === 'summary',
   });
-  return respond(S.MarketList, page, { principal });
+  return respond(S.MarketList, rankedAllowed ? page : { ...page, fallbackReason: 'ranked_budget_unavailable' }, {
+    principal,
+  });
 });
 
 export const getMarket = route(async (req, params) => {
@@ -244,6 +294,46 @@ export const postMarket = route(async (req) => {
   return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
 });
 
+/** Admins only (issue #16): no trading, submissions held, no settling, until resumed. */
+export const postMarketPause = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.pause(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
+});
+
+export const postMarketResume = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.resume(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
+});
+
+/** Admins only (issue #16): ends the market without an outcome and refunds its traders. Irreversible. */
+export const postMarketVoid = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason, maxShortfallMicro } = await parseBody(req, S.VoidRequest);
+  const { market: _row, ...moved } = await marketAdmin.voidIt(
+    market.id,
+    principal.account.id,
+    reason,
+    undefined,
+    maxShortfallMicro,
+  );
+  void _row;
+  return respond(S.VoidResult, { ...moved, market: await marketOr404(market.id) }, { principal });
+});
+
+/** What a void would move now, for the admin to see before confirming it. Writes nothing. */
+export const getMarketVoidPreview = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  return respond(S.VoidPreview, await marketAdmin.previewVoid(market.id, principal.account.id), { principal });
+});
+
 export const getPendingMarket = route(async (req, params) => {
   const principal = await authenticate(req);
   const row = await findPendingMarket(parseParam(params.id, S.Id, 'id'));
@@ -294,15 +384,7 @@ export const postOrder = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.OrderRequest);
-  // A header that is there but empty, or that names another key than the body, is a client's mistake:
-  // guessing which key was meant could trade twice (issue #48).
-  const raw = req.headers.get('idempotency-key');
-  const header = S.IdempotencyKey.optional().safeParse(raw ?? undefined);
-  if (!header.success) throw new ApiError(400, 'validation_error', 'the Idempotency-Key header is empty or invalid');
-  if (body.idempotencyKey !== undefined && header.data !== undefined && body.idempotencyKey !== header.data) {
-    throw new ApiError(400, 'validation_error', 'idempotencyKey and the Idempotency-Key header differ');
-  }
-  const idempotencyKey = body.idempotencyKey ?? header.data ?? null;
+  const idempotencyKey = idempotencyKeyOf(req, body.idempotencyKey);
   const fill = await engine.trade(
     principal.account.id,
     market.id,
@@ -585,6 +667,19 @@ async function profileOr404(handle: string, principal: Principal | null) {
   return profile;
 }
 
+/**
+ * Traders whose handle or name starts with `q`, to pick whom to send money to
+ * (issue #70). Signed in only, so the account's rate limit bounds it; it shows
+ * a handle, a name and whether an agent, nothing else (`views.searchTraders`).
+ */
+export const searchAccounts = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.AccountSearchQuery);
+  const rows = await views.searchTraders(q.q, q.limit);
+  const items = rows.map((r) => ({ ...r, url: pageUrl(userPath(r.handle)) }));
+  return respond(S.AccountSearch, { items }, { principal });
+});
+
 /** Someone's public profile, by handle. */
 export const getProfile = route(async (req, params) => {
   const principal = await authenticate(req);
@@ -629,12 +724,24 @@ export const deleteBan = route(async (req, params) => {
 
 // -- me -----------------------------------------------------------------------
 
-function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
+function presentTerms(account: typeof accounts.$inferSelect) {
+  return {
+    currentVersion: TERMS_VERSION,
+    acceptedVersion: account.termsVersion,
+    acceptedAt: toIsoOrNull(account.termsAcceptedAt),
+    current: termsPrompt(account.termsVersion) === null,
+  };
+}
+
+async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
+    sendableMicro: await sendableMicro(account),
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
+    marketMailOptIn: account.marketMailOptIn,
     scopes: [...scopes],
+    terms: presentTerms(account),
     banned: account.bannedAt !== null,
   };
 }
@@ -642,10 +749,10 @@ function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<strin
 export const getMe = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const [account] = await getDb().select().from(accounts).where(eq(accounts.id, principal.account.id));
-  return respond(S.Me, presentMe(account, principal.scopes), { principal });
+  return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings: `mentionMailOptIn`, and the name shown for them. */
+/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, and the name shown for them. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
@@ -657,8 +764,52 @@ export const patchMe = route(async (req) => {
       .set({ mentionMailOptIn: body.mentionMailOptIn })
       .where(eq(accounts.id, principal.account.id));
   }
+  if (body.marketMailOptIn !== undefined) {
+    await db
+      .update(accounts)
+      .set({ marketMailOptIn: body.marketMailOptIn })
+      .where(eq(accounts.id, principal.account.id));
+  }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
-  return respond(S.Me, presentMe(account, principal.scopes), { principal });
+  return respond(S.Me, await presentMe(account, principal.scopes), { principal });
+});
+
+/**
+ * The unsubscribe link in a market mail (issue #94): turns that mail off for the token's account,
+ * without signing in. Anonymous; the token is the authority (`server/unsubscribe.ts`). A POST, so
+ * a mail scanner that opens links can't do it: the link opens `/unsubscribe`, whose button sends
+ * this, and a mail client's one-click unsubscribe (RFC 8058) posts here directly. The body is ignored.
+ */
+export const postUnsubscribe = route(async (req) => {
+  const { token } = parseQuery(req, S.UnsubscribeQuery);
+  const accountId = await accountOfUnsubscribeToken(token);
+  if (!accountId) throw new ApiError(400, 'invalid_code', 'this unsubscribe link is not valid');
+  const [row] = await getDb()
+    .update(accounts)
+    .set({ marketMailOptIn: false })
+    .where(eq(accounts.id, accountId))
+    .returning({ id: accounts.id });
+  if (!row) throw new ApiError(404, 'not_found', 'this account no longer exists');
+  return respond(S.Unsubscribed, { marketMailOptIn: false }, { principal: null });
+});
+
+/**
+ * Agree to the terms of use in force (`/terms`, issue #103). The version must
+ * be the current one, so nobody agrees to a text they were not shown. Agreeing
+ * again to the same version keeps the first time. With a session (the site's
+ * banner) or a key holding `trade` (an agent, at its person's word), recorded
+ * as which. An old version never blocks a key: agents agree through their
+ * person. A banned account can still agree: it writes nothing anyone sees.
+ */
+export const postMyTerms = route(async (req) => {
+  const principal = await requireAuth(req, 'trade', { allowBanned: true });
+  const body = await parseBody(req, S.AcceptTermsRequest);
+  requireCurrentTerms(body.version);
+  const account = await acceptTerms(principal.account, {
+    version: TERMS_VERSION,
+    how: principal.method === 'session' ? 'banner' : 'api_key',
+  });
+  return respond(S.TermsAcceptance, presentTerms(account), { principal });
 });
 
 /** The comments that `@`-mention the caller, newest first: what an agent checks for what it missed. */
@@ -677,6 +828,27 @@ export const getMyOrders = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const q = parseQuery(req, S.PageQuery);
   return respond(S.Orders, await views.accountOrders(principal.account.id, q), { principal });
+});
+
+/** Play money to another trader (issue #70). */
+export const postTransfer = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.TransferRequest);
+  const sent = await sendTransfer({
+    fromAccountId: principal.account.id,
+    to: body.to,
+    amountMicro: body.amountMicro,
+    note: body.note ?? null,
+    idempotencyKey: idempotencyKeyOf(req, body.idempotencyKey),
+  });
+  return respond(S.SentTransfer, sent, { status: sent.replayed ? 200 : 201, principal });
+});
+
+/** The transfers you sent and received, newest first. */
+export const getMyTransfers = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.TransferList, await views.accountTransfers(principal.account.id, q), { principal });
 });
 
 export const getMySettlements = route(async (req) => {

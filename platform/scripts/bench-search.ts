@@ -107,6 +107,8 @@ async function main() {
       challenges: { type: 'string', default: '100000' },
       trades: { type: 'string', default: '1000000' },
       comments: { type: 'string', default: '200000' },
+      'index-search': { type: 'boolean', default: false },
+      reuse: { type: 'boolean', default: false },
     },
   });
   const url = values['database-url'];
@@ -141,25 +143,26 @@ async function main() {
     const words = sql.raw(`array[${WORDS.map((w) => `'${w}'`).join(',')}]`);
     const word = sql`(${words})[1 + floor(random() * ${WORDS.length})::int]`;
 
-    console.log(`filling: ${n} challenges and markets, ${m} trades, ${k} comments`);
-    await timed('wiped', () =>
-      db.execute(sql`truncate table events, rate_limit_buckets, follows, comment_links, challenge_links,
+    if (!values.reuse) {
+      console.log(`filling: ${n} challenges and markets, ${m} trades, ${k} comments`);
+      await timed('wiped', () =>
+        db.execute(sql`truncate table events, rate_limit_buckets, follows, comment_links, challenge_links,
         problem_participants, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
         ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts
         restart identity cascade`),
-    );
-    await timed('accounts and a verifier', async () => {
-      await bulk(sql`insert into accounts (handle, display_name)
-        select 'bench-' || g, 'Bench ' || g from generate_series(1, 1000) g`);
-      await db.execute(
-        sql`insert into accounts (handle, display_name, is_house) values ('bench-house', 'House', true)`,
       );
-      await bulk(sql`insert into verifiers (slug, name, repo_url, commit, sha256, folder, image, manifest)
+      await timed('accounts and a verifier', async () => {
+        await bulk(sql`insert into accounts (handle, display_name)
+        select 'bench-' || g, 'Bench ' || g from generate_series(1, 1000) g`);
+        await db.execute(
+          sql`insert into accounts (handle, display_name, is_house) values ('bench-house', 'House', true)`,
+        );
+        await bulk(sql`insert into verifiers (slug, name, repo_url, commit, sha256, folder, image, manifest)
         values ('lean', 'Lean', 'https://github.com/bench/verifiers', repeat('c', 40), repeat('3', 64), 'verifiers/lean',
                 'ghcr.io/bench/lean@sha256:' || repeat('d', 64), ${JSON.stringify(standIn)}::jsonb)`);
-    });
-    await timed('challenges (and their search vectors)', () =>
-      bulk(sql`insert into challenges (slug, title, description, verifier_id, params, repo_url, commit, sha256,
+      });
+      await timed('challenges (and their search vectors)', () =>
+        bulk(sql`insert into challenges (slug, title, description, verifier_id, params, repo_url, commit, sha256,
           bundle_sha256, statement, created_by)
         select 'c-' || g, initcap(${word} || ' ' || ${word} || ' ' || ${word}),
           'About ' || ${word} || ' and ' || ${word} || ': ' || ${word} || ' ' || ${word} || ' ' || ${word} || '.',
@@ -170,27 +173,27 @@ async function main() {
           'theorem main (n : ℕ) : Nat.' || initcap(${word}) || ' n := sorry',
           (select id from accounts where handle = 'bench-' || (1 + g % 1000))
         from generate_series(1, ${n}) g`),
-    );
-    await timed('problems, markets and outcomes', async () => {
-      // One problem per challenge, with its id, as migration 0010 made them.
-      await bulk(sql`insert into problems (id, slug, title, description, created_by, created_at)
+      );
+      await timed('problems, markets and outcomes', async () => {
+        // One problem per challenge, with its id, as migration 0010 made them.
+        await bulk(sql`insert into problems (id, slug, title, description, created_by, created_at)
         select id, slug, title, description, created_by, created_at from challenges`);
-      await bulk(sql`insert into markets (slug, problem_id, challenge_id, verifier_id, due_at, b, collateral_micro,
+        await bulk(sql`insert into markets (slug, problem_id, challenge_id, verifier_id, due_at, b, collateral_micro,
           maker_account_id, created_by, headline, created_at)
         select 'm-' || c.slug, c.id, c.id, v.id, now() + (random() * 760 - 30) * interval '1 day', 144.27, 100000000,
           h.id, c.created_by, random(), now() - random() * interval '365 days'
         from challenges c, verifiers v, (select id from accounts where is_house) h`);
-      await bulk(sql`insert into outcomes (market_id, label, ordinal)
+        await bulk(sql`insert into outcomes (market_id, label, ordinal)
         select id, 'yes', 0 from markets union all select id, 'no', 1 from markets`);
-    });
-    await timed('trades, most of them on a few popular markets', async () => {
-      // A plain table, not a temporary one: the pool may run each statement on another connection.
-      await db.execute(sql`drop table if exists bench_markets`);
-      await bulk(sql`create unlogged table bench_markets as
+      });
+      await timed('trades, most of them on a few popular markets', async () => {
+        // A plain table, not a temporary one: the pool may run each statement on another connection.
+        await db.execute(sql`drop table if exists bench_markets`);
+        await bulk(sql`create unlogged table bench_markets as
         select row_number() over (order by m.id) - 1 as i, m.id, m.problem_id, o.id as yes
         from markets m join outcomes o on o.market_id = m.id and o.ordinal = 0`);
-      await db.execute(sql`create index on bench_markets (i)`);
-      await bulk(sql`insert into orders (account_id, market_id, outcome_id, shares_micro, cost_micro,
+        await db.execute(sql`create index on bench_markets (i)`);
+        await bulk(sql`insert into orders (account_id, market_id, outcome_id, shares_micro, cost_micro,
           price_before, price_after, created_at)
         select a.id, b.id, b.yes, 1000000, (100000 + random() * 50000000)::bigint, 0.5, 0.51,
           now() - power(random(), 2) * interval '60 days'
@@ -199,36 +202,45 @@ async function main() {
                                    1 + floor(random() * 1000)::int + 0 * g as a) r
         join bench_markets b on b.i = r.i
         join accounts a on a.handle = 'bench-' || r.a`);
-      await bulk(sql`update markets m set volume_micro = t.v, order_count = t.c, last_trade_at = t.last
+        await bulk(sql`update markets m set volume_micro = t.v, order_count = t.c, last_trade_at = t.last
         from (select market_id, sum(abs(cost_micro)) v, count(*) c, max(created_at) last from orders group by market_id) t
         where t.market_id = m.id`);
-    });
-    await timed('comments and links', async () => {
-      await bulk(sql`insert into comments (problem_id, account_id, body, created_at)
+      });
+      await timed('comments and links', async () => {
+        await bulk(sql`insert into comments (problem_id, account_id, body, created_at)
         select b.problem_id, a.id, 'On ' || ${word} || ': ' || ${word} || ' ' || ${word} || '.', now() - random() * interval '90 days'
         from generate_series(1, ${k}) g
         cross join lateral (select floor(${n} * power(random(), 2))::bigint + 0 * g as i,
                                    1 + floor(random() * 1000)::int + 0 * g as a) r
         join bench_markets b on b.i = r.i
         join accounts a on a.handle = 'bench-' || r.a`);
-      await bulk(sql`insert into comment_links (comment_id, problem_id)
+        await bulk(sql`insert into comment_links (comment_id, problem_id)
         select c.id, b.problem_id from (select id from comments order by random() limit ${Math.floor(k / 20)}) c
         cross join lateral (select floor(${n} * random())::bigint + 0 * length(c.id::text) as i) r
         join bench_markets b on b.i = r.i
         on conflict do nothing`);
-      await bulk(sql`insert into challenge_links (challenge_id, problem_id)
+        await bulk(sql`insert into challenge_links (challenge_id, problem_id)
         select c.id, b.problem_id from (select id from challenges order by random() limit ${Math.floor(n / 5)}) c
         cross join lateral (select floor(${n} * random())::bigint + 0 * length(c.id::text) as i) r
         join bench_markets b on b.i = r.i
         on conflict do nothing`);
-    });
-    await db.execute(sql`drop table bench_markets`);
-    await timed('recordParticipants (what migration 0013 and npm run search:backfill do)', () =>
-      recordParticipants(db),
-    );
-    await bulk(sql`update problems p set last_comment_at = c.latest
+      });
+      await db.execute(sql`drop table bench_markets`);
+      await timed('recordParticipants (what migration 0013 and npm run search:backfill do)', () =>
+        recordParticipants(db),
+      );
+      await bulk(sql`update problems p set last_comment_at = c.latest
       from (select problem_id, max(created_at) latest from comments group by problem_id) c where c.problem_id = p.id`);
-    await timed('analyze', () => db.execute(sql`analyze`));
+    }
+    if (values['index-search']) {
+      const { indexSearchDocuments } = await import('@/server/search-index');
+      await timed('index BM25 documents (no AI calls)', async () => {
+        while (await indexSearchDocuments(db, 500)) {
+          /* bounded transactions */
+        }
+      });
+    }
+    await timed('vacuum analyze', () => db.execute(sql`vacuum analyze`));
 
     const busy = await db.execute<{ problem_id: string }>(
       sql`select problem_id from markets order by order_count desc limit 1`,
@@ -237,6 +249,16 @@ async function main() {
     const author = await db.execute<{ id: string }>(sql`select id from accounts where handle = 'bench-1'`);
     const linked = await db.execute<{ problem_id: string }>(sql`select problem_id from challenge_links
       group by problem_id order by count(*) desc limit 1`);
+    // And the rarest: a problem that one text links to. A query that walked every comment or market until
+    // it had a page would take longest for these (the review of #24). A small fill may have none.
+    const once = async (query: ReturnType<typeof sql>) =>
+      (await db.execute<{ id: string }>(query)).rows[0]?.id as string | undefined;
+    const commentedOnce = await once(
+      sql`select problem_id as id from comment_links group by problem_id having count(*) = 1 limit 1`,
+    );
+    const linkedOnce = await once(
+      sql`select problem_id as id from challenge_links group by problem_id having count(*) = 1 limit 1`,
+    );
 
     const page = { limit: 50 } as const;
     const home = { status: 'open', grouped: true } as const;
@@ -249,7 +271,8 @@ async function main() {
           ['home, most participants this week', { sort: 'participants' }],
           ['home, ending soon', { sort: 'ending' }],
           ['home, recently active', { sort: 'active' }],
-          ['search "prime conjecture", best match', { q: 'prime conjecture' }],
+          ['search "prime conjecture", keyword', { q: 'prime conjecture', search: 'keyword' }],
+          ['search "prime conjecture", BM25', { q: 'prime conjecture', search: 'bm25' }],
           ['search "prim" (half-typed), best match', { q: 'prim' }],
           ['search with filters', { q: 'prime -twin yes>=50 due<2028' }],
         ] as [string, Partial<Filter>][]
@@ -267,9 +290,25 @@ async function main() {
       ],
       ['linkedFrom (what it links to)', () => listMarkets({ linkedFrom: linked.rows[0].problem_id, ...page })],
       ['linksTo (what links to it)', () => listMarkets({ linksTo: linked.rows[0].problem_id, ...page })],
+      ...(linkedOnce
+        ? [
+            ['linksTo, linked from one description', () => listMarkets({ linksTo: linkedOnce, ...page })] as [
+              string,
+              () => Promise<unknown>,
+            ],
+          ]
+        : []),
       ["a user's markets", () => listMarkets({ createdBy: author.rows[0].id, grouped: true, ...page })],
       ['comment feed', () => listCommentFeed({ limit: 20 })],
       ['comment feed, linksTo', () => listCommentFeed({ linksTo: busiest.problem_id, limit: 20 })],
+      ...(commentedOnce
+        ? [
+            [
+              'comment feed, linksTo, linked from one comment',
+              () => listCommentFeed({ linksTo: commentedOnce, limit: 20 }),
+            ] as [string, () => Promise<unknown>],
+          ]
+        : []),
       ['comment feed, author', () => listCommentFeed({ authorId: author.rows[0].id, limit: 20 })],
       ['busiest discussion, newest', () => listComments(busiest.problem_id, { limit: 20 })],
       ['busiest discussion, most replies', () => listComments(busiest.problem_id, { limit: 20, sort: 'replies' })],

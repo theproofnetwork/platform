@@ -88,7 +88,7 @@ async function handle(kind: string, run: Run | null, database: Db, alarms: Alarm
     return;
   }
   const decided = await record(id, run, database);
-  if (decided) await afterVerdict(decided, database);
+  if (decided) await afterVerdict(decided, database, alarms);
 }
 
 async function record(id: string, run: Run, database: Db) {

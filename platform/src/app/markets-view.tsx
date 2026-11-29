@@ -1,4 +1,6 @@
 import { Funnel, Plus } from 'lucide-react';
+import { defaultSearchMode } from '@/lib/search-ranking';
+import { rankedSearchBudget, searchBudget } from '@/server/search-budget';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
@@ -86,7 +88,7 @@ async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, curso
     listMarkets({ ...filter, summary: true, cursor, limit }),
     countMarkets(filter),
   ]);
-  return { ...page, total, paged: cursor !== undefined };
+  return { ...page, total: page.candidateCount ?? total, paged: cursor !== undefined };
 }
 
 /**
@@ -134,6 +136,13 @@ export async function MarketsView({
   const account = (await viewerFromHeaders(await headers()))?.account;
   const me = account?.id;
   // Positions and following are the dashboard's; the markets page lists everything.
+  const searchMode = defaultSearchMode();
+  const rankedAllowed =
+    !words || searchMode === 'keyword' || (sort !== undefined && sort !== 'relevance') || (await rankedSearchBudget());
+  const semanticAllowed =
+    rankedAllowed && words && (searchMode === 'embedding' || searchMode === 'hybrid')
+      ? await searchBudget(new Request('https://search.local', { headers: await headers() }), me)
+      : false;
   const pins = dashboard && me !== undefined && !q;
   // `?list=all` asks for the full list, which trending otherwise stands in for.
   const listAll = !dashboard;
@@ -152,6 +161,8 @@ export async function MarketsView({
       {
         status: statusFilter,
         q,
+        search: rankedAllowed ? searchMode : 'keyword',
+        semanticAllowed,
         ...except,
         grouped: true,
         sort,
@@ -309,6 +320,7 @@ export async function MarketsView({
           <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
             {q && (
               <span>
+                {all.semantic ? 'Top matches: ' : all.candidateCount !== undefined ? 'Top keyword matches: ' : ''}
                 {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
                 {statusFilter !== 'all' && `, ${statusFilter}`}.
               </span>

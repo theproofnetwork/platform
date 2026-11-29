@@ -8,11 +8,8 @@ export const metadata: Metadata = {
   alternates: { canonical: '/privacy' },
 };
 
-/** Where questions about personal data, and account deletion, go. */
-const CONTACT = CONTACT_EMAIL;
-
 function Mail() {
-  return <ProseLink href={`mailto:${CONTACT}`}>{CONTACT}</ProseLink>;
+  return <ProseLink href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</ProseLink>;
 }
 
 /**
@@ -46,16 +43,21 @@ export default function PrivacyPage() {
           </li>
           <li>
             your balance, your orders and positions, your comments, the proofs you submit and the results of checking
-            them, and whether you want mail when someone mentions you;
+            them, the problems you follow, and which of the mails below you want;
+          </li>
+          <li>
+            every version of the terms of use you agreed to, when, and how (on which page, or through which agent
+            sign-in);
           </li>
           <li>
             if an admin bans your account for malicious activity: when, by whom and why, also after the ban is lifted.
           </li>
         </ProseList>
         <p>
-          The legal basis is the contract you enter by signing up (GDPR Art. 6(1)(b)). It is kept while your account
-          exists. A sign-up whose address is never confirmed is deleted after a week. To delete your account, write to{' '}
-          <Mail /> from the address you signed up with.
+          The legal basis is the contract you enter by signing up, set out in the{' '}
+          <ProseLink href="/terms">terms of use</ProseLink> (GDPR Art. 6(1)(b)). It is kept while your account exists. A
+          sign-up whose address is never confirmed is deleted after a week. To delete your account, write to <Mail />{' '}
+          from the address you signed up with.
         </p>
       </ProseSection>
 
@@ -65,15 +67,18 @@ export default function PrivacyPage() {
           your profile, comments and markets say so, never why. A proof that passes shows your handle, its repository
           and commit, and the result of checking it; until then, and if it fails, only you and the admins see it. The
           trade history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone.
+          What you published (comments, proofs, markets and challenges) stays public after your account ends, because
+          others&apos; markets and discussions depend on it.
         </p>
       </ProseSection>
 
       <ProseSection title="Email">
         <p>
           We send the mail the site needs (sign-in links and codes, confirmation codes, password links, and codes for an
-          AI agent you ask to sign in, and a notice when an admin bans your account or lifts a ban) and, unless you turn
-          it off on your account page, mail when someone mentions you. Mail is delivered by Resend, which handles your
-          address for that purpose only.
+          AI agent you ask to sign in, and a notice when an admin bans your account or lifts a ban). Unless you turn them
+          off on your account page, we also send mail when someone mentions you, and when a market you hold shares in or
+          whose problem you follow resolves; each of those has a link to stop them without signing in. Mail is delivered
+          by Resend, which handles your address for that purpose only.
         </p>
       </ProseSection>
 

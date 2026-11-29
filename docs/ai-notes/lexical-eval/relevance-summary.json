@@ -1,0 +1,424 @@
+[
+  {
+    "variant": "authored",
+    "category": "paraphrase",
+    "queries": 30,
+    "keyword": {
+      "top1": 1,
+      "top10": 1,
+      "top20": 1,
+      "mrr20": 0.03333333333333333,
+      "empty": 29,
+      "avg_results": 0.03333333333333333,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 18,
+      "top10": 27,
+      "top20": 29,
+      "mrr20": 0.6758213083213084,
+      "empty": 0,
+      "avg_results": 20.0,
+      "fallbacks": 0
+    },
+    "recall20_paired_bootstrap_95": [
+      0.8333333333333334,
+      1.0
+    ]
+  },
+  {
+    "variant": "authored",
+    "category": "positive_total",
+    "queries": 240,
+    "keyword": {
+      "top1": 167,
+      "top10": 184,
+      "top20": 185,
+      "mrr20": 0.7232291666666666,
+      "empty": 54,
+      "avg_results": 1.4916666666666667,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 216,
+      "top10": 231,
+      "top20": 233,
+      "mrr20": 0.9189915524290524,
+      "empty": 2,
+      "avg_results": 14.4,
+      "fallbacks": 54
+    }
+  },
+  {
+    "variant": "authored",
+    "category": "copied_docstring",
+    "queries": 70,
+    "keyword": {
+      "top1": 65,
+      "top10": 68,
+      "top20": 68,
+      "mrr20": 0.95,
+      "empty": 2,
+      "avg_results": 1.0285714285714285,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 66,
+      "top10": 68,
+      "top20": 68,
+      "mrr20": 0.9571428571428572,
+      "empty": 2,
+      "avg_results": 5.3428571428571425,
+      "fallbacks": 54
+    }
+  },
+  {
+    "variant": "authored",
+    "category": "identifier",
+    "queries": 50,
+    "keyword": {
+      "top1": 43,
+      "top10": 50,
+      "top20": 50,
+      "mrr20": 0.9116666666666667,
+      "empty": 0,
+      "avg_results": 2.72,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 50,
+      "top10": 50,
+      "top20": 50,
+      "mrr20": 1.0,
+      "empty": 0,
+      "avg_results": 20.0,
+      "fallbacks": 0
+    }
+  },
+  {
+    "variant": "authored",
+    "category": "formal_fragment",
+    "queries": 50,
+    "keyword": {
+      "top1": 39,
+      "top10": 45,
+      "top20": 46,
+      "mrr20": 0.8198333333333333,
+      "empty": 3,
+      "avg_results": 2.56,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 43,
+      "top10": 46,
+      "top20": 46,
+      "mrr20": 0.8806666666666666,
+      "empty": 0,
+      "avg_results": 20.0,
+      "fallbacks": 0
+    }
+  },
+  {
+    "variant": "authored",
+    "category": "module_filter",
+    "queries": 20,
+    "keyword": {
+      "top1": 19,
+      "top10": 20,
+      "top20": 20,
+      "mrr20": 0.975,
+      "empty": 0,
+      "avg_results": 1.05,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 20,
+      "top10": 20,
+      "top20": 20,
+      "mrr20": 1.0,
+      "empty": 0,
+      "avg_results": 4.1,
+      "fallbacks": 0
+    }
+  },
+  {
+    "variant": "authored",
+    "category": "identifier_plus_noise",
+    "queries": 20,
+    "keyword": {
+      "top1": 0,
+      "top10": 0,
+      "top20": 0,
+      "mrr20": 0.0,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 19,
+      "top10": 20,
+      "top20": 20,
+      "mrr20": 0.9625,
+      "empty": 0,
+      "avg_results": 20.0,
+      "fallbacks": 0
+    }
+  },
+  {
+    "variant": "authored",
+    "category": "impossible_filter",
+    "queries": 20,
+    "keyword": {
+      "top1": null,
+      "top10": null,
+      "top20": null,
+      "mrr20": null,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": null,
+      "top10": null,
+      "top20": null,
+      "mrr20": null,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 20
+    }
+  },
+  {
+    "variant": "authored",
+    "category": "unknown_terms",
+    "queries": 20,
+    "keyword": {
+      "top1": null,
+      "top10": null,
+      "top20": null,
+      "mrr20": null,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": null,
+      "top10": null,
+      "top20": null,
+      "mrr20": null,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 20
+    }
+  },
+  {
+    "variant": "formal",
+    "category": "paraphrase",
+    "queries": 30,
+    "keyword": {
+      "top1": 0,
+      "top10": 0,
+      "top20": 0,
+      "mrr20": 0.0,
+      "empty": 30,
+      "avg_results": 0.0,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 7,
+      "top10": 14,
+      "top20": 16,
+      "mrr20": 0.3061507936507937,
+      "empty": 0,
+      "avg_results": 20.0,
+      "fallbacks": 0
+    },
+    "recall20_paired_bootstrap_95": [
+      0.36666666666666664,
+      0.7
+    ]
+  },
+  {
+    "variant": "formal",
+    "category": "positive_total",
+    "queries": 240,
+    "keyword": {
+      "top1": 102,
+      "top10": 116,
+      "top20": 117,
+      "mrr20": 0.4462202380952381,
+      "empty": 122,
+      "avg_results": 1.1833333333333333,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 145,
+      "top10": 161,
+      "top20": 164,
+      "mrr20": 0.6259540343915344,
+      "empty": 53,
+      "avg_results": 14.183333333333334,
+      "fallbacks": 54
+    }
+  },
+  {
+    "variant": "formal",
+    "category": "copied_docstring",
+    "queries": 70,
+    "keyword": {
+      "top1": 1,
+      "top10": 1,
+      "top20": 1,
+      "mrr20": 0.014285714285714285,
+      "empty": 69,
+      "avg_results": 0.02857142857142857,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 6,
+      "top10": 11,
+      "top20": 12,
+      "mrr20": 0.11015873015873016,
+      "empty": 53,
+      "avg_results": 4.6,
+      "fallbacks": 54
+    }
+  },
+  {
+    "variant": "formal",
+    "category": "identifier",
+    "queries": 50,
+    "keyword": {
+      "top1": 43,
+      "top10": 50,
+      "top20": 50,
+      "mrr20": 0.9116666666666667,
+      "empty": 0,
+      "avg_results": 2.68,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 50,
+      "top10": 50,
+      "top20": 50,
+      "mrr20": 1.0,
+      "empty": 0,
+      "avg_results": 20.0,
+      "fallbacks": 0
+    }
+  },
+  {
+    "variant": "formal",
+    "category": "formal_fragment",
+    "queries": 50,
+    "keyword": {
+      "top1": 39,
+      "top10": 45,
+      "top20": 46,
+      "mrr20": 0.8201904761904762,
+      "empty": 3,
+      "avg_results": 2.54,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 43,
+      "top10": 46,
+      "top20": 46,
+      "mrr20": 0.8816666666666667,
+      "empty": 0,
+      "avg_results": 20.0,
+      "fallbacks": 0
+    }
+  },
+  {
+    "variant": "formal",
+    "category": "module_filter",
+    "queries": 20,
+    "keyword": {
+      "top1": 19,
+      "top10": 20,
+      "top20": 20,
+      "mrr20": 0.975,
+      "empty": 0,
+      "avg_results": 1.05,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 20,
+      "top10": 20,
+      "top20": 20,
+      "mrr20": 1.0,
+      "empty": 0,
+      "avg_results": 4.1,
+      "fallbacks": 0
+    }
+  },
+  {
+    "variant": "formal",
+    "category": "identifier_plus_noise",
+    "queries": 20,
+    "keyword": {
+      "top1": 0,
+      "top10": 0,
+      "top20": 0,
+      "mrr20": 0.0,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": 19,
+      "top10": 20,
+      "top20": 20,
+      "mrr20": 0.9625,
+      "empty": 0,
+      "avg_results": 20.0,
+      "fallbacks": 0
+    }
+  },
+  {
+    "variant": "formal",
+    "category": "impossible_filter",
+    "queries": 20,
+    "keyword": {
+      "top1": null,
+      "top10": null,
+      "top20": null,
+      "mrr20": null,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": null,
+      "top10": null,
+      "top20": null,
+      "mrr20": null,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 20
+    }
+  },
+  {
+    "variant": "formal",
+    "category": "unknown_terms",
+    "queries": 20,
+    "keyword": {
+      "top1": null,
+      "top10": null,
+      "top20": null,
+      "mrr20": null,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 0
+    },
+    "bm25": {
+      "top1": null,
+      "top10": null,
+      "top20": null,
+      "mrr20": null,
+      "empty": 20,
+      "avg_results": 0.0,
+      "fallbacks": 20
+    }
+  }
+]

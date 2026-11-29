@@ -26,6 +26,9 @@ export default defineConfig({
   plugins: [
     vinext(),
     cloudflare({
+      // AI has no local implementation. Keep preview/dev offline unless explicitly opted in;
+      // otherwise merely declaring the disabled production binding requires Cloudflare login.
+      remoteBindings: process.env.CLOUDFLARE_REMOTE_BINDINGS === 'true',
       viteEnvironment: {
         name: 'rsc',
         childEnvironments: ['ssr'],

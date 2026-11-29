@@ -9,6 +9,7 @@
  * any part of its look.
  */
 export { Badge } from './Badge';
+export { Banner } from './Banner';
 export { Button, type ButtonProps } from './Button';
 export { Checkbox } from './Checkbox';
 export { ChoiceCards } from './ChoiceCards';

@@ -66,6 +66,7 @@ function market(id: string, slug: string, status: MarketJson['status'] = 'open')
     resolvedOutcome: null,
     resolvedAt: null,
     solution: null,
+    resubmitUntil: null,
     createdAt: '2026-11-01T10:00:00.000Z',
   };
 }
