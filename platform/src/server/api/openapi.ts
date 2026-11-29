@@ -444,7 +444,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A market’s submissions',
       description:
-        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them.',
+        'Every submission for the market’s challenge and verifier, with its status: what decides the market. Other markets on the same challenge share them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
@@ -457,10 +457,10 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. A pass takes two agreeing runs on different machines. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
-      ok: { status: 201, schema: S.Submission, description: 'The submission, queued for checking.' },
+      ok: { status: 201, schema: S.Submission, description: 'The new submission: `snapshotting` or `queued`.' },
       errors: {
         404: 'not_found',
         409: 'market_not_open or market_closed (past its due date).',
@@ -476,7 +476,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A problem’s submissions',
       description:
-        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them.',
+        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins. `status` filters within what you may see.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
@@ -523,7 +523,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/submissions/{id}',
       tags: ['submissions'],
       summary: 'A submission',
-      description: 'Public, like its locator.',
+      description:
+        'Public once it has `passed`. Until then, and if it ends otherwise, only its submitter and admins see it; to anyone else it is a 404, as if it didn’t exist.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Submission, description: 'The submission.' },
       errors: { 404: 'not_found' },
@@ -538,7 +539,9 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Permanent: the job, the verdict, and the result of the run (logs, hashes, machine, cost).',
       request: { params: idParam },
       ok: { status: 200, schema: S.Evidence, description: 'The evidence.' },
-      errors: { 404: 'not_found: no such submission, or no verdict yet.' },
+      errors: {
+        404: 'not_found: no such submission, no verdict yet, or a submission you may not see (one that hasn’t passed).',
+      },
     }),
   );
 
@@ -857,6 +860,19 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/me/settlements',
+      tags: ['me'],
+      summary: 'What resolved markets paid you',
+      description:
+        'One item per resolved market you held shares in when it resolved, or created: the payout of each position (one unit per winning share) and, for your own markets, the collateral returned. Positions are zeroed when a market resolves, so they leave `/me/positions`; this is where their result is.',
+      scope: 'read',
+      request: { query: S.PageQuery },
+      ok: { status: 200, schema: S.Settlements, description: 'The latest resolved first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/me/pending-markets',
       tags: ['me'],
       summary: 'Your pending markets',
@@ -927,6 +943,23 @@ export function buildRegistry(): OpenAPIRegistry {
         403: 'session_required, or account_banned: the account is banned by an admin.',
         409: 'password_already_set',
       },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/terms',
+      tags: ['me'],
+      summary: 'Agree to the terms of use',
+      description:
+        'Records that you agree to the version of the terms of use in force (`/terms`), with the time. ' +
+        '`GET /me` says which version that is (`terms.currentVersion`) and which one you last agreed to. ' +
+        'Agreeing again to the same version keeps the first time. Every agreement is kept, with how it was given (here: `banner` for a session, `api_key` for a key). ' +
+        'An agent should call this only when its person asks it to: agents agree through their person. API keys keep working while an account has agreed only to an older version. A banned account can still agree.',
+      scope: 'trade',
+      request: body(S.AcceptTermsRequest),
+      ok: { status: 200, schema: S.TermsAcceptance, description: 'What you have agreed to now.' },
+      errors: { 409: 'terms_outdated: `version` is not the version in force; read /terms again.' },
     }),
   );
   r.registerPath(
@@ -1037,12 +1070,14 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Approve or decline an agent’s sign-in link',
       description:
         'For the person, on `/agent/connect/<id>`. Signed-in session only, never with a token. ' +
-        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link.',
+        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link. ' +
+        'Approving with `termsVersion` is agreeing to the terms of use the page showed.',
       sessionOnly: true,
       request: body(S.AgentLinkAnswerRequest),
       ok: { status: 204, description: 'Answered.' },
       errors: {
         403: 'session_required, or account_banned: the account is banned by an admin.',
+        409: 'terms_outdated: `termsVersion` is not the version in force; nothing was answered.',
         410: 'link_closed',
         422: 'invalid_code: the code is missing or wrong (`details.triesLeft`).',
       },

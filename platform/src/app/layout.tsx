@@ -4,6 +4,8 @@ import { Analytics } from '@/components/Analytics';
 import { ConfirmBanner } from '@/components/ConfirmBanner';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
+import { TermsBanner } from '@/components/TermsBanner';
+import { termsPrompt } from '@/lib/terms';
 import { viewerFromHeaders } from '@/server/auth';
 import { headers } from 'next/headers';
 import 'katex/dist/katex.min.css';
@@ -33,11 +35,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // Render per request, so the env above is read at runtime, not baked in at build.
   await connection();
   const tracker = analytics();
-  const signedIn = (await viewerFromHeaders(await headers())) !== null;
+  const viewer = await viewerFromHeaders(await headers());
   return (
     <html lang="en">
       <body>
-        <ConfirmBanner signedIn={signedIn} />
+        <ConfirmBanner signedIn={viewer !== null} />
+        <TermsBanner prompt={viewer ? termsPrompt(viewer.account.termsVersion) : null} />
         <Navbar />
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{children}</div>
         <Footer />

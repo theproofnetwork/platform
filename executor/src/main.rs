@@ -9,6 +9,7 @@
 //!   EXECUTOR_MODE=fetch              copy repositories instead of running verifiers; needs root
 //!   EXECUTOR_ALLOW_HTTP=1            development only
 use anyhow::{Context, Result};
+use executor::contract::{Held, MAX_HELD_IMAGES, MAX_HELD_TREES};
 use executor::{api::Api, cache::Cache, fetch::Fetcher, images::Images, job::Runner, runsc::Runsc, selftest};
 use std::env;
 use std::path::PathBuf;
@@ -115,7 +116,11 @@ fn main() -> Result<()> {
             }
             continue;
         }
-        match api.lease() {
+        let held = Held {
+            images: images.held(MAX_HELD_IMAGES),
+            trees: cache.held(MAX_HELD_TREES),
+        };
+        match api.lease(&held) {
             Ok(Some(lease)) => {
                 println!("job {} lease {}", lease.job_id, lease.lease_no);
                 match runner.run(&lease, asked) {

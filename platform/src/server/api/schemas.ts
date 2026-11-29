@@ -766,7 +766,7 @@ export const SubmissionStatus = z
   .enum(['snapshotting', 'queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
   .meta({
     description:
-      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: waiting to be verified, or being verified. `verifying`: no longer used. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (out of memory, out of quota, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
+      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: its run of the verifier’s `verify` entry point waits for a machine or is running; one run decides it. `verifying`: no longer used. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (out of memory, out of quota, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict.',
   });
 
 export const SubmitRequest = z
@@ -982,13 +982,16 @@ export const Profile = z
     official: OfficialAccount,
     banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
     commentCount: z.number().int(),
-    submissionCount: z.number().int(),
+    submissionCount: z.number().int().meta({
+      description:
+        'The submissions you may see: those that passed, or all of them on your own profile or for an admin.',
+    }),
     createdAt: Timestamp,
   })
   .meta({
     id: 'Profile',
     description:
-      'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, submitted) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
+      'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, had a proof pass) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
   });
 
 const ProfileMarket = {
@@ -1108,6 +1111,32 @@ export const MentionsQuery = PageQuery.extend({
 // me
 // ---------------------------------------------------------------------------
 
+export const TermsAcceptance = z
+  .object({
+    currentVersion: z.string().meta({ description: 'The version of the terms of use in force (`/terms`).' }),
+    acceptedVersion: z.string().nullable().meta({
+      description:
+        'The version you last agreed to: at sign-up, or with `POST /me/terms`. `null` if you never agreed to any (an account made by a sign-in link or an agent’s code).',
+    }),
+    acceptedAt: TimestampOrNull.meta({ description: 'When you agreed to `acceptedVersion`.' }),
+    current: z.boolean().meta({
+      description:
+        'Whether `acceptedVersion` is `currentVersion`. If not, the website asks the person to agree. API keys keep working either way.',
+    }),
+  })
+  .meta({ id: 'TermsAcceptance' });
+
+export const AcceptTermsRequest = z
+  .object({
+    version: z.string().min(1).max(64).meta({
+      description:
+        'The version of the terms you read and agree to: `currentVersion` from `GET /me`, also shown at the top of `/terms`.',
+      example: '2026-11-29',
+    }),
+  })
+  .strict()
+  .meta({ id: 'AcceptTermsRequest' });
+
 export const Me = z
   .object({
     id: Id,
@@ -1123,6 +1152,7 @@ export const Me = z
       .boolean()
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
+    terms: TermsAcceptance,
     banned: z.boolean().meta({
       description: 'Banned by an admin: every write is refused with `account_banned` (issue #80). Reading works.',
     }),
@@ -1232,6 +1262,55 @@ export const Orders = z
     nextCursor: Cursor,
   })
   .meta({ id: 'Orders' });
+
+export const Settlements = z
+  .object({
+    items: z.array(
+      z.object({
+        marketId: Id,
+        marketSlug: z.string(),
+        marketLabel: z.string().meta({ description: 'The market’s `label`, such as `by 31 Jan 2027`.' }),
+        url: PageUrl,
+        problemNumber: ProblemNumber,
+        problemSlug: z.string(),
+        problemTitle: z.string(),
+        resolvedOutcome: OutcomeLabel,
+        resolvedAt: Timestamp,
+        positions: z
+          .array(
+            z.object({
+              outcome: OutcomeLabel,
+              sharesMicro: Micro.meta({ description: 'The shares held when the market resolved.' }),
+              costBasisMicro: Micro.meta({
+                description: 'What they cost, by the average-cost method, as on `/me/positions`.',
+              }),
+              result: z.enum(['won', 'lost']),
+              payoutMicro: Micro.meta({ description: 'One unit per share if its outcome won; 0 if it lost.' }),
+            }),
+          )
+          .meta({ description: 'What you held in the market when it resolved; empty if you only created it.' }),
+        collateral: z
+          .object({
+            collateralMicro: Micro.meta({ description: 'What you put in when you created the market.' }),
+            returnedMicro: Micro.meta({
+              description: 'What the market maker had left after the payouts, returned to you.',
+            }),
+          })
+          .nullable()
+          .meta({ description: 'Only for the market’s creator.' }),
+        paidMicro: Micro.meta({
+          description:
+            'Everything the resolution paid you in this market: the sum of the payouts and the collateral returned, as the ledger has it.',
+        }),
+      }),
+    ),
+    nextCursor: Cursor,
+  })
+  .meta({
+    id: 'Settlements',
+    description:
+      'What resolved markets paid you: payouts per position and, for a market you created, the collateral returned.',
+  });
 
 export const TokenRecord = z
   .object({
@@ -1370,6 +1449,11 @@ export const AgentLinkAnswerRequest = z
     code: z.string().trim().max(20).optional().meta({
       description: 'The code the agent shows; needed to approve from another network than the agent’s.',
       example: 'K7Q-2MX',
+    }),
+    termsVersion: z.string().min(1).max(64).optional().meta({
+      description:
+        'With `approve`: the version of the terms of use the approval page showed. Approving with it is agreeing to that version, recorded as `agent_link`; it must be the version in force (`409 terms_outdated`).',
+      example: '2026-11-29',
     }),
   })
   .strict()

@@ -263,14 +263,21 @@ it('a copy that isn’t what it should be is made again', async () => {
         .where(eq(images.digest, sha('a')))
     )[0];
   const bad = (await status()).sha256!;
-  const tell = async (badCopy: object) => {
-    const l = Lease.parse(await (await post('/v1/lease', compute)).json());
+  const tell = async (badCopy: object, node = compute) => {
+    const l = Lease.parse(await (await post('/v1/lease', node)).json());
     await post(`/v1/jobs/${l.jobId}/failed`, l.token, { leaseNo: l.leaseNo, badCopy });
   };
   // Only the copy it got, and of an image it was given.
   await tell({ digest: sha('a'), sha256: sha('9') });
   expect((await status()).status).toBe('done');
-  await tell({ digest: sha('a'), sha256: bad });
+  // Of a copy that isn't the one in use, the job goes to another node first (#23).
+  expect((await post('/v1/lease', compute)).status).toBe(204);
+  const other = await registerNode(db, 'c2', new Date(now.getTime() + 1e8), {
+    cpus: 2,
+    memoryMb: 7000,
+    diskMb: 20_000,
+  });
+  await tell({ digest: sha('a'), sha256: bad }, other);
   expect(await status()).toMatchObject({ status: 'queued', sha256: null });
   expect(await db.select().from(outbox)).toMatchObject([{ kind: 'image.bad' }]);
   // Until it is there, nodes take the image from its registry.

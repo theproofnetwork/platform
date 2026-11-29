@@ -8,7 +8,6 @@ import {
   gt,
   inArray,
   isNotNull,
-  lt,
   lte,
   not,
   or,
@@ -25,6 +24,7 @@ import {
   challenges,
   comments,
   follows,
+  ledgerEntries,
   markets,
   orders,
   outcomes,
@@ -46,6 +46,7 @@ import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costBasis } from '@/lib/cost-basis';
 import { costToMicro, microToFloat } from '@/lib/money';
+import { isCursorTime } from '@/lib/cursor-time';
 import { marketPath, problemPath, problemSharePath, submissionPath, tradePath, userPath } from '@/lib/paths';
 import { numberOfRef } from '@/lib/problem-numbers';
 import { prefixTsquery } from '@/lib/search';
@@ -79,21 +80,32 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // keyset pagination: newest first, by (created_at, id)
 // ---------------------------------------------------------------------------
 
-export function encodeCursor(createdAt: Date, id: string): string {
-  return Buffer.from(`${createdAt.toISOString()}|${id}`).toString('base64url');
+/**
+ * A row's `created_at` as Postgres keeps it, to the microsecond, for a keyset
+ * cursor. A JS `Date` keeps milliseconds: a cursor made from one skips a row of
+ * the same millisecond whose microseconds come before the page's last, and,
+ * oldest first, repeats a page forever (the review of #24).
+ */
+const createdAtText = (column: AnyColumn) =>
+  sql<string>`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/** A keyset cursor: the last row's `created_at` (best from {@link createdAtText}) and id. */
+export function encodeCursor(createdAt: Date | string, id: string): string {
+  const at = typeof createdAt === 'string' ? createdAt : createdAt.toISOString();
+  return Buffer.from(`${at}|${id}`).toString('base64url');
 }
 
-function decodeCursor(cursor: string | undefined): { createdAt: Date; id: string } | null {
+/** The cursor's time, as written (it goes to Postgres as text: `isCursorTime`), and id; null for anything else. */
+function decodeCursor(cursor: string | undefined): { createdAt: string; id: string } | null {
   if (!cursor) return null;
-  const [iso, id] = Buffer.from(cursor, 'base64url').toString().split('|');
-  const createdAt = new Date(iso);
-  return id && !Number.isNaN(createdAt.getTime()) && UUID.test(id) ? { createdAt, id } : null;
+  const [at, id] = Buffer.from(cursor, 'base64url').toString().split('|');
+  return id && UUID.test(id) && isCursorTime(at) ? { createdAt: at, id } : null;
 }
 
 function before(col: { createdAt: AnyColumn; id: AnyColumn }, cursor: string | undefined): SQL | undefined {
   const c = decodeCursor(cursor);
   if (!c) return undefined;
-  return or(lt(col.createdAt, c.createdAt), and(eq(col.createdAt, c.createdAt), lt(col.id, c.id)));
+  return sql`(${col.createdAt}, ${col.id}) < (${c.createdAt}::timestamptz, ${c.id}::uuid)`;
 }
 
 export interface Page<T> {
@@ -101,7 +113,16 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-function page<T extends { createdAt: Date; id: string }, U>(rows: T[], limit: number, map: (r: T) => U): Page<U> {
+/**
+ * A page of `rows` (one more than `limit` was asked for), with a cursor after
+ * its last row. Give `createdAt` as `createdAtText`, not a `Date`, so the cursor
+ * keeps the microseconds.
+ */
+function page<T extends { createdAt: Date | string; id: string }, U>(
+  rows: T[],
+  limit: number,
+  map: (r: T) => U,
+): Page<U> {
   const more = rows.length > limit;
   const items = rows.slice(0, limit);
   const last = items[items.length - 1];
@@ -166,7 +187,8 @@ export function presentChallenge(
     snapshot: snapshotOf(c),
     sources: sourcesOf('challenge', c),
     sourceUrl: linkOf(git, parametersOf(v).challenge.fields, c.params),
-    ...(texts === 'all' && { statement: c.statement }),
+    // `''`: the file was read and doesn't declare the theorem (`schema.ts`).
+    ...(texts === 'all' && { statement: c.statement || null }),
     createdAt: c.createdAt,
   };
 }
@@ -374,7 +396,13 @@ function marketQuery(database: Db, texts: ChallengeTexts) {
     statement: texts === 'all' ? challenges.statement : sql<string | null>`null`,
   };
   return database
-    .select({ market: markets, problem: problems, challenge, verifier: verifiers })
+    .select({
+      market: markets,
+      problem: problems,
+      challenge,
+      verifier: verifiers,
+      createdAtText: createdAtText(markets.createdAt),
+    })
     .from(markets)
     .innerJoin(problems, eq(problems.id, markets.problemId))
     .innerJoin(challenges, eq(challenges.id, markets.challengeId))
@@ -731,8 +759,8 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
       .limit(q.limit + 1);
     const more = rows.length > q.limit;
     const items = await hydrate(rows.slice(0, q.limit), database, texts);
-    const last = items[items.length - 1];
-    return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null, ignored };
+    const last = rows[q.limit - 1];
+    return { items, nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null, ignored };
   }
 
   const offset = decodeOffset(q.cursor);
@@ -801,7 +829,7 @@ async function groupedPage(
       where ${marketWhere(q) ?? sql`true`}
     ) ranked
     where ranked.rk = 1 and not ranked.held
-      ${cursor ? sql`and (ranked.created_at < ${cursor.createdAt} or (ranked.created_at = ${cursor.createdAt} and ranked.id < ${cursor.id}))` : sql``}
+      ${cursor ? sql`and (ranked.created_at, ranked.id) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)` : sql``}
     order by ${sql.join(
       [
         ...(keys ?? []).map((k, i) => ordered(sql`ranked.${sql.identifier(`k${i}`)}`, k.direction)),
@@ -814,10 +842,21 @@ async function groupedPage(
   const ids = result.rows.map((r) => r.id).slice(0, q.limit);
   const items = await marketsInOrder(ids, q.summary ? 'none' : 'description', database);
   const more = result.rows.length > q.limit;
-  const last = items[items.length - 1];
-  const nextCursor =
-    !more || !last ? null : keys ? encodeOffset(offset + q.limit) : encodeCursor(last.createdAt, last.id);
-  return { items, nextCursor };
+  const last = result.rows[q.limit - 1];
+  if (!more || !last) return { items, nextCursor: null };
+  if (keys) return { items, nextCursor: encodeOffset(offset + q.limit) };
+  // The last row's time to the microsecond, read for it alone: formatting every row before the limit costs a third.
+  const at = await createdAtOf(last.id, database);
+  return { items, nextCursor: at ? encodeCursor(at, last.id) : null };
+}
+
+/** A market's `created_at` to the microsecond ({@link createdAtText}); markets are never deleted. */
+async function createdAtOf(marketId: string, database: Db): Promise<string | undefined> {
+  const [row] = await database
+    .select({ at: createdAtText(markets.createdAt) })
+    .from(markets)
+    .where(eq(markets.id, marketId));
+  return row?.at;
 }
 
 /**
@@ -954,17 +993,16 @@ export async function marketOrders(
 ) {
   const c = decodeCursor(q.after);
   const newestFirst = q.order === 'desc';
-  const past = newestFirst ? lt : gt;
   const dir = newestFirst ? desc : asc;
   const rows = await database
-    .select({ order: orders, label: outcomes.label })
+    .select({ order: orders, label: outcomes.label, createdAtText: createdAtText(orders.createdAt) })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .where(
       and(
         eq(orders.marketId, marketId),
         c
-          ? or(past(orders.createdAt, c.createdAt), and(eq(orders.createdAt, c.createdAt), past(orders.id, c.id)))
+          ? sql`(${orders.createdAt}, ${orders.id}) ${sql.raw(newestFirst ? '<' : '>')} (${c.createdAt}::timestamptz, ${c.id}::uuid)`
           : undefined,
       ),
     )
@@ -981,8 +1019,8 @@ export async function marketOrders(
     priceAfter: order.priceAfter,
     createdAt: order.createdAt,
   }));
-  const last = rows[q.limit - 1]?.order;
-  return { items, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
+  const last = rows[q.limit - 1];
+  return { items, nextCursor: more && last ? encodeCursor(last.createdAtText, last.order.id) : null };
 }
 
 /**
@@ -1032,14 +1070,18 @@ export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
 /**
  * Someone's public profile, or null when there is no such account, it is a
  * house account, or it has done nothing public. Only an account that has
- * commented, opened a market or a challenge, or submitted a proof has one, all
+ * commented, opened a market or a challenge, or submitted a proof the reader
+ * may see (one that passed, or any to its submitter and admins) has one, all
  * of which show its handle anyway: handles come from real names, so a profile
  * for every account would tell anyone whether a named person has signed up
  * (the review of #24).
  */
-export async function findProfile(handle: string, database: Db = getDb()) {
-  const did = (table: AnyTable, account: AnyColumn) =>
-    sql`exists (select 1 from ${table} where ${account} = ${accounts.id})`;
+export async function findProfile(handle: string, reader: SubmissionReader, database: Db = getDb()) {
+  const did = (table: AnyTable, account: AnyColumn, also?: SQL) =>
+    sql`exists (select 1 from ${table} where ${account} = ${accounts.id}${also ? sql` and ${also}` : sql``})`;
+  // Only the submissions the reader may see (issue #144): a pending or failed one doesn't make a profile.
+  const own = reader.accountId === null ? undefined : eq(accounts.id, reader.accountId);
+  const seen = reader.admin ? undefined : or(eq(submissions.status, 'passed'), own);
   const [a] = await database
     .select()
     .from(accounts)
@@ -1051,7 +1093,7 @@ export async function findProfile(handle: string, database: Db = getDb()) {
           did(comments, comments.accountId),
           did(markets, markets.createdBy),
           did(challenges, challenges.createdBy),
-          did(submissions, submissions.accountId),
+          did(submissions, submissions.accountId, seen),
         ),
       ),
     );
@@ -1059,7 +1101,11 @@ export async function findProfile(handle: string, database: Db = getDb()) {
   const [counts] = await database
     .select({
       comments: sql<number>`(select count(*)::int from comments c where c.account_id = ${a.id})`,
-      submissions: sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id})`,
+      // As many as the reader may see (issue #144).
+      submissions:
+        reader.admin || reader.accountId === a.id
+          ? sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id})`
+          : sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id} and s.status = 'passed')`,
     })
     .from(sql`(select 1) one`);
   return {
@@ -1358,6 +1404,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       problemNumber: problems.number,
       problemSlug: problems.slug,
       problemTitle: problems.title,
+      createdAtText: createdAtText(orders.createdAt),
     })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
@@ -1367,7 +1414,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
     .orderBy(desc(orders.createdAt), desc(orders.id))
     .limit(q.limit + 1);
   return page(
-    rows.map((r) => ({ ...r, createdAt: r.order.createdAt, id: r.order.id })),
+    rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.order.id })),
     q.limit,
     ({ order, label, market, problemNumber, problemSlug, problemTitle }) => ({
       id: order.id,
@@ -1388,11 +1435,135 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
   );
 }
 
+/**
+ * What resolved markets paid the account (issue #121), the latest resolved
+ * first: per market, each position it held when the market resolved (the
+ * engine zeroes positions then, so they are summed from its orders, as on a
+ * profile) with its payout, one unit per winning share, and for the market's
+ * creator the collateral that came back (what the market maker had left).
+ * `paidMicro` is the sum of the account's `settlement` ledger entries in the
+ * market, so the payouts and the collateral returned add up to it exactly.
+ */
+export async function accountSettlements(
+  accountId: string,
+  q: { cursor?: string; limit: number },
+  database: Db = getDb(),
+) {
+  const held = sql`exists (
+    select 1 from ${orders} o where o.account_id = ${accountId} and o.market_id = ${markets.id}
+    group by o.outcome_id having sum(o.shares_micro) > 0)`;
+  const rows = await database
+    .select({
+      market: markets,
+      problemNumber: problems.number,
+      problemSlug: problems.slug,
+      problemTitle: problems.title,
+      paid: sql<string>`(select coalesce(sum(l.delta_micro), 0)::text from ${ledgerEntries} l
+        where l.account_id = ${accountId} and l.market_id = ${markets.id} and l.reason = 'settlement')`,
+    })
+    .from(markets)
+    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .where(
+      and(
+        eq(markets.status, 'resolved'),
+        isNotNull(markets.resolvedAt),
+        or(eq(markets.createdBy, accountId), held),
+        before({ createdAt: markets.resolvedAt, id: markets.id }, q.cursor),
+      ),
+    )
+    .orderBy(desc(markets.resolvedAt), desc(markets.id))
+    .limit(q.limit + 1);
+  const ids = rows.map((r) => r.market.id);
+  const fills = ids.length
+    ? await database
+        .select({
+          marketId: orders.marketId,
+          outcomeId: orders.outcomeId,
+          sharesMicro: orders.sharesMicro,
+          costMicro: orders.costMicro,
+        })
+        .from(orders)
+        .where(and(eq(orders.accountId, accountId), inArray(orders.marketId, ids)))
+        .orderBy(asc(orders.createdAt), asc(orders.id))
+    : [];
+  const labels = ids.length ? await database.select().from(outcomes).where(inArray(outcomes.marketId, ids)) : [];
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.market.resolvedAt!, id: r.market.id })),
+    q.limit,
+    ({ market, problemNumber, problemSlug, problemTitle, paid, createdAt }) => {
+      const board = labels.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
+      const held = board.flatMap((o) => {
+        const { sharesMicro, basisMicro } = costBasis(fills.filter((f) => f.outcomeId === o.id));
+        if (sharesMicro <= 0n) return [];
+        const won = o.id === market.resolvedOutcomeId;
+        return [
+          {
+            outcome: o.label,
+            sharesMicro,
+            costBasisMicro: basisMicro,
+            result: won ? ('won' as const) : ('lost' as const),
+            payoutMicro: won ? sharesMicro : 0n,
+          },
+        ];
+      });
+      const paidMicro = BigInt(paid);
+      const payouts = held.reduce((s, p) => s + p.payoutMicro, 0n);
+      const creator = market.createdBy === accountId;
+      return {
+        marketId: market.id,
+        marketSlug: market.slug,
+        marketLabel: marketLabel(market.kind, market),
+        url: pageUrl(marketPath({ number: problemNumber, slug: problemSlug }, market.slug)),
+        problemNumber,
+        problemSlug,
+        problemTitle,
+        resolvedOutcome: board.find((o) => o.id === market.resolvedOutcomeId)!.label,
+        resolvedAt: createdAt,
+        positions: held,
+        collateral: creator ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
+        paidMicro,
+      };
+    },
+  );
+}
+
 // ---------------------------------------------------------------------------
 // submissions
 // ---------------------------------------------------------------------------
 
-/** Submissions are public: the locator points at a public repository anyway. */
+/**
+ * Who is reading submissions: their account (null when signed out) and
+ * whether they are an admin. A submission is public once it has passed;
+ * until then, and after any other end (rejected, couldn't finish, stalled),
+ * only its submitter and admins see it (issue #144). Otherwise anyone could
+ * watch a check start and trade on it before the verdict (#130).
+ */
+export interface SubmissionReader {
+  accountId: string | null;
+  admin: boolean;
+}
+
+export const ANONYMOUS: SubmissionReader = { accountId: null, admin: false };
+
+/** For the platform's own code and the tests: every submission. */
+export const EVERY_SUBMISSION: SubmissionReader = { accountId: null, admin: true };
+
+/** The reader behind an API principal (an admin only with the `admin` scope) or a page's viewer. */
+export function readerOf(
+  who: { account: { id: string }; scopes: readonly string[] } | { account: { id: string }; isAdmin: boolean } | null,
+): SubmissionReader {
+  if (!who) return ANONYMOUS;
+  return { accountId: who.account.id, admin: 'isAdmin' in who ? who.isAdmin : who.scopes.includes('admin') };
+}
+
+/** What `reader` may see, as a condition on `submissions`; `undefined` when it sees every submission. */
+function visibleSubmissions(reader: SubmissionReader): SQL | undefined {
+  if (reader.admin) return undefined;
+  const passed = eq(submissions.status, 'passed');
+  return reader.accountId === null ? passed : or(passed, eq(submissions.accountId, reader.accountId));
+}
+
+/** A submission as `GET /submissions/{id}` shows it, to a reader allowed to see it (`visibleSubmissions`). */
 export function presentSubmission(s: Submission, handle: string, v: Verifier) {
   return {
     id: s.id,
@@ -1415,14 +1586,19 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
 
 export type SubmissionView = ReturnType<typeof presentSubmission>;
 
-export async function findSubmission(id: string, database: Db = getDb()): Promise<SubmissionView | null> {
+/** A submission, or null when there is none or `reader` may not see it: the two look the same (issue #144). */
+export async function findSubmission(
+  id: string,
+  reader: SubmissionReader,
+  database: Db = getDb(),
+): Promise<SubmissionView | null> {
   if (!UUID.test(id)) return null;
   const [row] = await database
     .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
-    .where(eq(submissions.id, id));
+    .where(and(eq(submissions.id, id), visibleSubmissions(reader)));
   return row ? presentSubmission(row.submission, row.handle, row.verifier) : null;
 }
 
@@ -1461,10 +1637,17 @@ export async function listSubmissions(
     cursor?: string;
     limit: number;
   },
+  /** Only what this reader may see (issue #144); `status` filters within that. */
+  reader: SubmissionReader,
   database: Db = getDb(),
 ) {
   const rows = await database
-    .select({ submission: submissions, handle: accounts.handle, verifier: verifiers })
+    .select({
+      submission: submissions,
+      handle: accounts.handle,
+      verifier: verifiers,
+      createdAtText: createdAtText(submissions.createdAt),
+    })
     .from(submissions)
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
@@ -1477,27 +1660,28 @@ export async function listSubmissions(
           ? sql`exists (select 1 from ${markets} m where m.problem_id = ${q.problemId} and m.challenge_id = ${submissions.challengeId} and m.verifier_id = ${submissions.verifierId})`
           : undefined,
         q.status ? eq(submissions.status, q.status) : undefined,
+        visibleSubmissions(reader),
         before(submissions, q.cursor),
       ),
     )
     .orderBy(desc(submissions.createdAt), desc(submissions.id))
     .limit(q.limit + 1);
   return page(
-    rows.map((r) => ({ ...r, createdAt: r.submission.createdAt, id: r.submission.id })),
+    rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.submission.id })),
     q.limit,
     (r) => presentSubmission(r.submission, r.handle, r.verifier),
   );
 }
 
-/** A verdict's evidence (F-005-AC6), or null before the verdict. */
-export async function findEvidence(submissionId: string, database: Db = getDb()) {
+/** A verdict's evidence (F-005-AC6), or null before the verdict or when `reader` may not see its submission. */
+export async function findEvidence(submissionId: string, reader: SubmissionReader, database: Db = getDb()) {
   const [row] = await database
     .select({ evidence: verificationEvidence, submission: submissions, challenge: challenges, verifier: verifiers })
     .from(verificationEvidence)
     .innerJoin(submissions, eq(submissions.id, verificationEvidence.submissionId))
     .innerJoin(challenges, eq(challenges.id, submissions.challengeId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
-    .where(eq(verificationEvidence.submissionId, submissionId));
+    .where(and(eq(verificationEvidence.submissionId, submissionId), visibleSubmissions(reader)));
   if (!row) return null;
   const { evidence: e } = row;
   return {

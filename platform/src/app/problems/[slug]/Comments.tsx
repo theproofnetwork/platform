@@ -346,9 +346,11 @@ export function Comments({
               selectClassName="h-8"
               value={sort}
               aria-busy={sorting}
-              onChange={(e) => {
-                track('comments_sorted', { target: e.target.value });
-                void sortBy(e.target.value as CommentSort);
+              // Shows a change at once; sorts once it is a choice (`ui/NativeSelect`), not on each arrow key.
+              onChange={(e) => setSort(e.target.value as CommentSort)}
+              onChoose={(value) => {
+                track('comments_sorted', { target: value });
+                void sortBy(value as CommentSort);
               }}
             >
               {SORT_MENU.map((s) => (

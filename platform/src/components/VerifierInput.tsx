@@ -16,6 +16,7 @@ export function VerifierInput({
   onChange,
   disabled,
   hint,
+  showRequirement = false,
 }: {
   field: VerifierField;
   value: FieldInput | undefined;
@@ -23,11 +24,12 @@ export function VerifierInput({
   disabled: boolean;
   /** The platform's own words on the field, after the verifier's description. */
   hint?: ReactNode;
+  showRequirement?: boolean;
 }) {
   const label = (
     <>
       {field.label}
-      {field.optional && ' (optional)'}
+      {field.optional ? ' (optional)' : showRequirement && field.type !== 'boolean' ? ' (required)' : ''}
       {(field.description || hint) && (
         <span className="block text-xs text-faint">
           {field.description}
@@ -44,6 +46,7 @@ export function VerifierInput({
           <Checkbox checked={value === true} onCheckedChange={onChange} disabled={disabled}>
             {label}
           </Checkbox>
+          {showRequirement && !field.optional && <span className="block text-xs text-faint">Unchecked means No.</span>}
         </div>
       );
     case 'choice':
@@ -54,8 +57,9 @@ export function VerifierInput({
               value={typeof value === 'string' ? value : ''}
               onChange={(e) => onChange(e.target.value)}
               disabled={disabled}
+              required={showRequirement && !field.optional}
             >
-              <option value="">—</option>
+              <option value="">{showRequirement ? 'Choose an option' : '—'}</option>
               {field.options.map((o) => (
                 <option key={o}>{o}</option>
               ))}

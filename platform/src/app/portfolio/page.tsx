@@ -11,13 +11,22 @@ import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
 import { MySubmissions, type MySubmission } from '@/components/MySubmissions';
 import { toWire } from '@/server/api/http';
-import { accountOrders, accountPositions, listSubmissions, problemsOfSubmissions } from '@/server/views';
+import {
+  accountOrders,
+  accountPositions,
+  accountSettlements,
+  listSubmissions,
+  problemsOfSubmissions,
+  readerOf,
+} from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Portfolio · qedmarket' };
 
 /** Trades per page of the history. */
 const TRADES_PAGE = 25;
+/** Resolved markets shown; the rest are in `GET /api/v1/me/settlements`. */
+const SETTLEMENTS_SHOWN = 25;
 /** The newest submissions shown; each links to its page. */
 const SUBMISSIONS_SHOWN = 50;
 
@@ -27,8 +36,10 @@ const pnlClass = (v: bigint) => (v === 0n ? '' : v < 0n ? 'text-down' : 'text-up
  * The viewer's portfolio, after acceptodds' `/portfolio`: what they have
  * (cash, what their positions would sell for now, and how those stand
  * against what they cost), the positions themselves, each sellable in part
- * or in full, and every trade they made, newest first, paged with plain
- * links. What `GET /api/v1/me/positions` and `/me/orders` return.
+ * or in full, what resolved markets paid them (payouts and returned
+ * collateral, issue #121), and every trade they made, newest first, paged
+ * with plain links. What `GET /api/v1/me/positions`, `/me/settlements` and
+ * `/me/orders` return.
  */
 export default async function PortfolioPage({
   searchParams,
@@ -40,10 +51,11 @@ export default async function PortfolioPage({
   const { account } = viewer;
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  const [held, trades, submitted] = await Promise.all([
+  const [held, trades, settled, submitted] = await Promise.all([
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
-    listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }),
+    accountSettlements(account.id, { limit: SETTLEMENTS_SHOWN }),
+    listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }, readerOf(viewer)),
   ]);
   // Each submission with its problem (#78).
   const problemOf = await problemsOfSubmissions(submitted.items);
@@ -141,6 +153,110 @@ export default async function PortfolioPage({
           <MySubmissions items={submissions} showProblem />
         </section>
       )}
+
+      <section className="mt-10">
+        <SectionHeading className="mb-1">Settlements</SectionHeading>
+        <p className="text-[15px] text-subtle">
+          What resolved markets paid you, the latest first: each position you held when its market resolved, and the
+          collateral that came back from the markets you created.
+        </p>
+        {settled.items.length === 0 ? (
+          <EmptyState>No resolved markets yet.</EmptyState>
+        ) : (
+          <>
+            <ScrollArea>
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Resolved</Th>
+                    <Th className="pl-4">Settlement</Th>
+                    <Th numeric className="pl-6">
+                      <Hint hint="What it added to your cash: one unit per winning share, and what the market maker had left for a market you created.">
+                        Paid
+                      </Hint>
+                    </Th>
+                    <Th numeric className="pl-6">
+                      <Hint hint="That against what the shares cost, or the collateral you put in.">Result</Hint>
+                    </Th>
+                  </tr>
+                </thead>
+                <TableBody>
+                  {settled.items.flatMap((m) => {
+                    const when = (
+                      <Td className="text-muted">
+                        {day(m.resolvedAt)} {clock(m.resolvedAt)}
+                      </Td>
+                    );
+                    const market = (what: React.ReactNode) => (
+                      <Td className="w-full max-w-0 pl-4">
+                        <Link
+                          href={marketPath({ number: m.problemNumber, slug: m.problemSlug }, m.marketSlug)}
+                          className="block truncate font-serif text-[15px] text-ink hover:underline"
+                          title={m.problemTitle}
+                        >
+                          {m.problemTitle}
+                        </Link>
+                        <span className="block">
+                          {what}{' '}
+                          <span className="text-muted">
+                            @ {m.marketLabel}, resolved {m.resolvedOutcome.toUpperCase()}
+                          </span>
+                        </span>
+                      </Td>
+                    );
+                    const rows = m.positions.map((p) => {
+                      const result = p.payoutMicro - p.costBasisMicro;
+                      return (
+                        <tr key={`${m.marketId}:${p.outcome}`} data-settlement="payout">
+                          {when}
+                          {market(
+                            <>
+                              {shares(p.sharesMicro, 2)}{' '}
+                              <span className={OUTCOME[p.outcome as OutcomeLabel].text}>{p.outcome.toUpperCase()}</span>{' '}
+                              {p.result}
+                            </>,
+                          )}
+                          <Td numeric className={`pl-6 ${p.payoutMicro > 0n ? 'text-up' : ''}`}>
+                            {money(p.payoutMicro)}
+                          </Td>
+                          <Td numeric className={`pl-6 ${pnlClass(result)}`}>
+                            {signedMoney(result)}
+                          </Td>
+                        </tr>
+                      );
+                    });
+                    if (m.collateral) {
+                      const result = m.collateral.returnedMicro - m.collateral.collateralMicro;
+                      rows.push(
+                        <tr key={`${m.marketId}:collateral`} data-settlement="collateral">
+                          {when}
+                          {market(<>Collateral returned, of {money(m.collateral.collateralMicro)}</>)}
+                          <Td numeric className={`pl-6 ${m.collateral.returnedMicro > 0n ? 'text-up' : ''}`}>
+                            {money(m.collateral.returnedMicro)}
+                          </Td>
+                          <Td numeric className={`pl-6 ${pnlClass(result)}`}>
+                            {signedMoney(result)}
+                          </Td>
+                        </tr>,
+                      );
+                    }
+                    return rows;
+                  })}
+                </TableBody>
+              </Table>
+            </ScrollArea>
+            {settled.nextCursor && (
+              <p className="mt-2 text-xs text-muted">
+                The latest {SETTLEMENTS_SHOWN} markets only; all of them:{' '}
+                <a href={`/api/v1/me/settlements`} className="underline">
+                  GET /api/v1/me/settlements
+                </a>
+                .
+              </p>
+            )}
+          </>
+        )}
+      </section>
 
       <section className="mt-10">
         <SectionHeading className="mb-1">Trade history</SectionHeading>
