@@ -7,6 +7,7 @@ import { ShareDialog } from '@/components/ShareDialog';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day } from '@/lib/format';
 import { submitPath, userPath } from '@/lib/paths';
+import { submissionSourcePath } from '@/lib/source-view';
 import {
   countsFor,
   isPending,
@@ -124,9 +125,26 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
             <span className="font-mono text-[13px] break-all">{typeof v === 'string' ? v : JSON.stringify(v)}</span>
           </KeyValue>
         ))}
+        {s.sources && (
+          <KeyValue label="Files">
+            <Link href={submissionSourcePath(s.id)} className="underline">
+              saved copy
+            </Link>
+          </KeyValue>
+        )}
         {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
           <KeyValue label="Proof file">
-            <OriginalLink href={s.sourceUrl} />
+            <span className="text-right">
+              {s.sources && proofPath(s.sourceUrl, git.commit) && (
+                <>
+                  <Link href={submissionSourcePath(s.id, proofPath(s.sourceUrl, git.commit)!)} className="underline">
+                    saved copy
+                  </Link>
+                  {' · '}
+                </>
+              )}
+              <OriginalLink href={s.sourceUrl} />
+            </span>
           </KeyValue>
         )}
         <KeyValue label="Our copy">
@@ -209,4 +227,15 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
       </nav>
     </main>
   );
+}
+
+/** The file a GitHub blob link at the commit points at, or null (`views.ts` `linkOf` makes them). */
+function proofPath(url: string, commit: string): string | null {
+  const at = url.indexOf(`/blob/${commit}/`);
+  if (at < 0) return null;
+  try {
+    return decodeURIComponent(url.slice(at + `/blob/${commit}/`.length));
+  } catch {
+    return null;
+  }
 }

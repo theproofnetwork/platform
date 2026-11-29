@@ -15,8 +15,18 @@ import { linesLabel, type Statement as StatementJson } from '@/lib/statement';
  * only; the verifier checks the real file, from the same copy. `action` sits inside the frame, at its bottom right
  * (the problem page's "Submit a proof", issue #68).
  */
-export function Statement({ statement, action }: { statement: StatementJson; action?: ReactNode }) {
+export function Statement({
+  statement,
+  explorer,
+  action,
+}: {
+  statement: StatementJson;
+  /** The module file in the saved copy's file explorer (`problemSourcePath`), without the line anchor. */
+  explorer: string;
+  action?: ReactNode;
+}) {
   const lines = statement.code.split('\n');
+  const at = `${explorer}#L${statement.startLine}`;
   return (
     <figure className="mt-6 max-w-[760px]">
       <div className="border border-frame bg-card">
@@ -64,11 +74,13 @@ export function Statement({ statement, action }: { statement: StatementJson; act
           <span>
             {statement.found ? 'The statement checked' : 'The challenge’s module'}:{' '}
             <span className="font-mono">{statement.module}</span> at{' '}
-            <span className="font-mono">{statement.commit.slice(0, 7)}</span>, from qedmarket’s copy of{' '}
-            {day(statement.copiedAt)}
+            <span className="font-mono">{statement.commit.slice(0, 7)}</span>, from{' '}
+            <Link href={at} className="underline decoration-dotted underline-offset-2 hover:text-ink">
+              qedmarket’s copy of {day(statement.copiedAt)}
+            </Link>
           </span>
           <span className="flex flex-wrap items-baseline gap-x-3">
-            <Link href={statement.sourcePage} className="text-ink hover:underline">
+            <Link href={at} className="text-ink hover:underline">
               → view full source{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}
             </Link>
             {statement.url && <OriginalLink href={statement.url} />}

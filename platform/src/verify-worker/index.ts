@@ -12,6 +12,7 @@ import type { Db } from '@/server/ledger';
 import { handle } from './app';
 import { ec2 } from './aws';
 import { presign, type StoreCredentials } from './presign';
+import { readSources } from './sources';
 import { bootScript, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
@@ -132,6 +133,14 @@ async function wakeNodes(env: Env, db: Db): Promise<void> {
 export class Machines extends WorkerEntrypoint<Env> {
   async wake(): Promise<void> {
     await withDb(this.env, this.ctx, (db) => isolated('wake', () => wakeNodes(this.env, db)));
+  }
+
+  /**
+   * Bytes `start` to `end` (exclusive) of a browsable copy (#148), for its pages; null when it isn't there. Only
+   * this Worker may read the bucket, and only browsable copies (`snapshots/*.files.tar`) this way.
+   */
+  async readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null> {
+    return readSources(storeOf(this.env), sha256, start, end);
   }
 }
 

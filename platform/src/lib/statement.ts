@@ -56,8 +56,8 @@ export interface Statement extends Excerpt {
   copiedAt: string;
   /** The copy's bundle sha256; null for a challenge from before snapshots. */
   bundleSha256: string | null;
-  /** The saved copy of the whole module file, at the excerpt (#148): what "view full source" opens. */
-  sourcePage: string;
+  /** The module's path in the repository, where the file explorer of the saved copy opens it (#148). */
+  filePath: string;
   /** The excerpt's lines as coloured tokens (`server/highlight.ts`); absent: shown plain. */
   tokens?: StatementToken[][] | null;
 }

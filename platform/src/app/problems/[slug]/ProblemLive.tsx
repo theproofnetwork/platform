@@ -50,6 +50,7 @@ import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
 import type { LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
+import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
 import { CONTRACTS_EMAIL } from './MarketContract';
@@ -299,7 +300,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             </section>
           )}
           {statement ? (
-            <Statement statement={statement} />
+            <Statement
+              statement={statement}
+              explorer={challengeExplorerPath(problem, markets, market.challenge.id, statement.filePath)}
+            />
           ) : (
             market.challenge.locator.git && (
               <SourceNotStored params={market.challenge.locator.params} sourceUrl={market.challenge.sourceUrl} />

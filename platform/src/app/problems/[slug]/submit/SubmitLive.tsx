@@ -8,6 +8,7 @@ import { SignInLink } from '@/components/SignInLink';
 import { VerifierInput } from '@/components/VerifierInput';
 import { OriginalLink } from '@/components/OurCopy';
 import { MarketContract } from '../MarketContract';
+import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from '../Statement';
 import {
   Button,
@@ -147,7 +148,10 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
       )}
 
       {statement ? (
-        <Statement statement={statement} />
+        <Statement
+          statement={statement}
+          explorer={challengeExplorerPath(problem, problem.markets, contracted.challenge.id, statement.filePath)}
+        />
       ) : (
         contracted.challenge.locator.git && (
           <SourceNotStored params={contracted.challenge.locator.params} sourceUrl={contracted.challenge.sourceUrl} />

@@ -4,6 +4,10 @@ import { ApiError } from '../api/errors';
 import { SnapshotError, takeSnapshot, type TakeOptions } from './git';
 import { queueSnapshotter } from './queue';
 import { storeFromSpec, type SnapshotStore } from './store';
+import { buildArchive } from './source-archive';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 export { SnapshotError } from './git';
 
@@ -25,6 +29,8 @@ export interface Taken {
   snapshot: Snapshot;
   keptFile: string | null;
   lineCount: number | null;
+  /** The browsable copy of its text files (#148), stored as `snapshots/<sha256>.files.tar`; null from an old fetch node. */
+  sources: { sha256: string; bytes: number } | null;
 }
 
 export interface Snapshotter {
@@ -61,13 +67,20 @@ export function gitSnapshotter(store: SnapshotStore, options: Omit<TakeOptions, 
         const taken = await takeSnapshot(ref, { ...options, keepFile });
         try {
           await store.put(taken.snapshot.bundleSha256, taken.bundlePath);
+          await store.putSources(taken.sources.sha256, taken.sources.path);
         } catch (err) {
           console.error('snapshot upload failed', err);
           throw new SnapshotError('snapshots_unavailable', 'the snapshot could not be stored; try again later');
         } finally {
           await taken.cleanup();
         }
-        return { snapshot: taken.snapshot, keptFile: taken.keptFile, lineCount: taken.lineCount };
+        const { sha256, bytes } = taken.sources;
+        return {
+          snapshot: taken.snapshot,
+          keptFile: taken.keptFile,
+          lineCount: taken.lineCount,
+          sources: { sha256, bytes },
+        };
       } finally {
         release();
       }
@@ -80,8 +93,34 @@ export function gitSnapshotter(store: SnapshotStore, options: Omit<TakeOptions, 
  * commit. For tests and the seed only; a runner can't run them. `lines`: each repository's line count, by URL
  * (none: as from a fetch node from before #78).
  */
-export function fakeSnapshotter(files: Record<string, string> = {}, lines: Record<string, number> = {}): Snapshotter {
+export function fakeSnapshotter(
+  files: Record<string, string> = {},
+  lines: Record<string, number> = {},
+  /** Where to put a browsable copy of `files` (#148), so the seed's source pages show something. */
+  store?: SnapshotStore,
+): Snapshotter {
   const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+  const copy = async (ref: GitRef) => {
+    if (!store) return null;
+    const tree = { 'README.md': `# ${ref.repoUrl}\n\nA made-up repository of the seed, at ${ref.commit}.\n`, ...files };
+    const archive = buildArchive(
+      Object.entries(tree)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([p, text]) => {
+          const content = Buffer.from(text);
+          return { mode: '100644', path: Buffer.from(p), size: content.length, content };
+        }),
+    );
+    const sha256 = createHash('sha256').update(archive).digest('hex');
+    const dir = await mkdtemp(path.join(tmpdir(), 'pxf-'));
+    try {
+      await writeFile(path.join(dir, 'sources.tar'), archive);
+      await store.putSources(sha256, path.join(dir, 'sources.tar'));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    return { sha256, bytes: archive.length };
+  };
   return {
     async take(ref, keepFile) {
       const key = `${ref.repoUrl}@${ref.commit}`;
@@ -89,6 +128,7 @@ export function fakeSnapshotter(files: Record<string, string> = {}, lines: Recor
         snapshot: { commit: ref.commit, sha256: hash(`tree:${key}`), bundleSha256: hash(`bundle:${key}`) },
         keptFile: keepFile ? (files[keepFile] ?? null) : null,
         lineCount: lines[ref.repoUrl] ?? null,
+        sources: await copy(ref),
       };
     },
   };

@@ -236,6 +236,10 @@ pub enum FetchReport {
         /// contract: a node from before it sends none, and the platform counts the kept file instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         line_count: Option<u64>,
+        /// The browsable copy of the tree's text files (`inspect.pl`, #148), uploaded before. Optional in the
+        /// contract: a node from before it sends none, and pages say no browsable copy was kept.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sources: Option<Digest>,
     },
     Refused {
         error: &'static str,
@@ -550,6 +554,7 @@ mod tests {
             bytes: 1,
             kept_file: None,
             line_count: None,
+            sources: None,
         });
         assert_eq!(
             json.unwrap(),
@@ -561,10 +566,26 @@ mod tests {
             bytes: 1,
             kept_file: None,
             line_count: Some(42),
+            sources: None,
         });
         assert_eq!(
             json.unwrap(),
             r#"{"kind":"fetched","sha256":"s","bundleSha256":"b","bytes":1,"keptFile":null,"lineCount":42}"#
+        );
+        let json = serde_json::to_string(&FetchReport::Fetched {
+            sha256: "s".into(),
+            bundle_sha256: "b".into(),
+            bytes: 1,
+            kept_file: None,
+            line_count: None,
+            sources: Some(Digest {
+                sha256: "a".into(),
+                bytes: 2,
+            }),
+        });
+        assert_eq!(
+            json.unwrap(),
+            r#"{"kind":"fetched","sha256":"s","bundleSha256":"b","bytes":1,"keptFile":null,"sources":{"sha256":"a","bytes":2}}"#
         );
     }
 }

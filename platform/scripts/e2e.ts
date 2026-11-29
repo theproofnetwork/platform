@@ -195,6 +195,7 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
         snapshot: { ...git, sha256: sha(source.data), bundleSha256 },
         keptFile: null,
         lineCount: null,
+        sources: null,
       }),
     });
     await createSubmission({
