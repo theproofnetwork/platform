@@ -66,6 +66,7 @@ impl Fetcher<'_> {
             repo_url: "https://github.com/octocat/Hello-World".into(),
             commit: "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d".into(),
             keep_file: None,
+            bundle: None,
         };
         let dir = self.work.join("fetch-check");
         if dir.exists() {
@@ -110,29 +111,20 @@ impl Fetcher<'_> {
     /// An error is the node's failure.
     fn copy(&self, lease: &FetchLease, dir: &Path, stop: &dyn Fn() -> bool) -> Result<FetchReport> {
         lease.check()?;
-        let host = lease.host()?;
-        let Some(addresses) = net::public_addresses(host) else {
-            return Ok(FetchReport::refused("repository_unreachable"));
-        };
         let rootfs = self.images.rootfs(TOOLS, None, stop)?;
-        let (end, out, log) = self.first_half(lease, dir, &rootfs, host, &addresses, stop)?;
-        match end {
-            End::Exited { code: 0 } => {}
-            End::Exited { code: 10 } => return Ok(FetchReport::refused("repository_unreachable")),
-            End::Exited { code: 11 } => return Ok(FetchReport::refused("commit_not_found")),
-            // Whose fault it is, this node can tell by fetching something that surely works.
-            End::Limit { limit: Limit::Time } | End::Exited { code: 1 } if self.check().is_ok() => {
-                return Ok(FetchReport::refused("repository_unreachable"));
-            }
-            End::Limit { limit: Limit::Time } => anyhow::bail!("fetching took too long"),
-            End::Limit { .. } => return Ok(FetchReport::refused("repository_too_large")),
-            end => anyhow::bail!("fetching ended with {end:?}: {log}"),
-        }
         let bundle = dir.join("bundle");
-        let (sha256, bytes) = match files::take(&out.path.join("bundle"), &bundle, MAX_BUNDLE_BYTES, stop)? {
-            Taken::Ok { sha256, bytes } if bytes > 0 => (sha256, bytes),
-            Taken::Refused => return Ok(FetchReport::refused("repository_too_large")),
-            other => anyhow::bail!("the bundle is {other:?}"),
+        let (sha256, bytes) = match &lease.bundle {
+            // Stored by an earlier fetch of this commit, which kept another file (#126).
+            Some(stored) => {
+                self.api.download(&stored.url, &stored.sha256, &bundle, stop)?;
+                let bytes = fs::metadata(&bundle)?.len();
+                ensure!(bytes == stored.bytes, "not the stored bundle");
+                (stored.sha256.clone(), bytes)
+            }
+            None => match self.fetch(lease, dir, &rootfs, &bundle, stop)? {
+                Ok(fetched) => fetched,
+                Err(refused) => return Ok(refused),
+            },
         };
 
         let inspect = Step {
@@ -155,21 +147,57 @@ impl Fetcher<'_> {
         let kept = files::read_small(&out.path.join("kept"), MAX_KEPT_BYTES)
             .map(|b| String::from_utf8_lossy(&b).replace('\0', ""));
         ensure!(!stop(), "out of time");
-        self.api.upload_bundle(
-            lease,
-            &Digest {
-                sha256: sha256.clone(),
-                bytes,
-            },
-            &bundle,
-            stop,
-        )?;
+        if lease.bundle.is_none() {
+            self.api.upload_bundle(
+                lease,
+                &Digest {
+                    sha256: sha256.clone(),
+                    bytes,
+                },
+                &bundle,
+                stop,
+            )?;
+        }
         Ok(FetchReport::Fetched {
             sha256: digest,
             bundle_sha256: sha256,
             bytes,
             kept_file: kept,
         })
+    }
+
+    /// The repository at the commit, as a bundle: its hash and size, or why it was refused.
+    fn fetch(
+        &self,
+        lease: &FetchLease,
+        dir: &Path,
+        rootfs: &Path,
+        bundle: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<std::result::Result<(String, u64), FetchReport>> {
+        let host = lease.host()?;
+        let Some(addresses) = net::public_addresses(host) else {
+            return Ok(Err(FetchReport::refused("repository_unreachable")));
+        };
+        let (end, out, log) = self.first_half(lease, dir, rootfs, host, &addresses, stop)?;
+        let refused = |error| Ok(Err(FetchReport::refused(error)));
+        match end {
+            End::Exited { code: 0 } => {}
+            End::Exited { code: 10 } => return refused("repository_unreachable"),
+            End::Exited { code: 11 } => return refused("commit_not_found"),
+            // Whose fault it is, this node can tell by fetching something that surely works.
+            End::Limit { limit: Limit::Time } | End::Exited { code: 1 } if self.check().is_ok() => {
+                return refused("repository_unreachable");
+            }
+            End::Limit { limit: Limit::Time } => anyhow::bail!("fetching took too long"),
+            End::Limit { .. } => return refused("repository_too_large"),
+            end => anyhow::bail!("fetching ended with {end:?}: {log}"),
+        }
+        match files::take(&out.path.join("bundle"), bundle, MAX_BUNDLE_BYTES, stop)? {
+            Taken::Ok { sha256, bytes } if bytes > 0 => Ok(Ok((sha256, bytes))),
+            Taken::Refused => refused("repository_too_large"),
+            other => anyhow::bail!("the bundle is {other:?}"),
+        }
     }
 
     fn step(
