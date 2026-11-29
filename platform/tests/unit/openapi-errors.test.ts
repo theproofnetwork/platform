@@ -32,4 +32,17 @@ describe('error codes in the OpenAPI document (issue #83)', () => {
     expect(responses('/markets/{id}/void')['409']?.description).toContain('admin_has_stake');
     expect(openApiDocument().info.description).toContain('`voided`');
   });
+
+  it('#16 review-132: POST /markets lists challenge_blocked and account_in_debt', () => {
+    expect(responses('/markets')['422']?.description).toContain('challenge_blocked');
+    expect(responses('/markets')['409']?.description).toContain('account_in_debt');
+  });
+
+  it('#16 review-132: orders list account_in_debt, resume market_blocked, void its caps', () => {
+    expect(responses('/markets/{id}/orders')['409']?.description).toContain('account_in_debt');
+    expect(responses('/markets/{id}/resume')['409']?.description).toContain('market_blocked');
+    expect(responses('/markets/{id}/void')['409']?.description).toContain('void_too_large');
+    expect(responses('/markets/{id}/void')['429']?.description).toContain('void_limit');
+    expect(responses('/markets/{id}/submissions')['429']?.description).toContain('too_many_held');
+  });
 });

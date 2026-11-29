@@ -180,7 +180,8 @@ export default async function PortfolioPage({
         <SectionHeading className="mb-1">Settlements</SectionHeading>
         <p className="text-[15px] text-subtle">
           What resolved markets paid you, the latest first: each position you held when its market resolved, and the
-          collateral that came back from the markets you created.
+          collateral that came back from the markets you created. A market an admin voided reversed every order: it
+          shows what the void gave back, or took back.
         </p>
         {settled.items.length === 0 ? (
           <EmptyState>No resolved markets yet.</EmptyState>
@@ -221,7 +222,8 @@ export default async function PortfolioPage({
                         <span className="block">
                           {what}{' '}
                           <span className="text-muted">
-                            @ {m.marketLabel}, resolved {m.resolvedOutcome.toUpperCase()}
+                            @ {m.marketLabel},{' '}
+                            {m.resolvedOutcome ? `resolved ${m.resolvedOutcome.toUpperCase()}` : 'voided'}
                           </span>
                         </span>
                       </Td>
@@ -247,6 +249,26 @@ export default async function PortfolioPage({
                         </tr>
                       );
                     });
+                    if (m.refund) {
+                      const result = m.refund.refundMicro - m.refund.stakeMicro;
+                      rows.push(
+                        <tr key={`${m.marketId}:refund`} data-settlement="refund">
+                          {when}
+                          {market(
+                            <>
+                              {m.refund.refundMicro < 0n ? 'Gain taken back' : 'Refunded'}, of{' '}
+                              {money(m.refund.stakeMicro)} paid in net
+                            </>,
+                          )}
+                          <Td numeric className={`pl-6 ${pnlClass(m.refund.refundMicro)}`}>
+                            {signedMoney(m.refund.refundMicro)}
+                          </Td>
+                          <Td numeric className={`pl-6 ${pnlClass(result)}`}>
+                            {signedMoney(result)}
+                          </Td>
+                        </tr>,
+                      );
+                    }
                     if (m.collateral) {
                       const result = m.collateral.returnedMicro - m.collateral.collateralMicro;
                       rows.push(

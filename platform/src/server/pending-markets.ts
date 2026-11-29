@@ -16,7 +16,7 @@ import { renderMail } from '@/lib/mail-html';
 import { marketPath, pendingMarketPath } from '@/lib/paths';
 import { ApiError } from './api/errors';
 import { checkState, requireChecked } from './compute/challenge';
-import { createMarket, marketCollateralMicro } from './engine';
+import { createMarket, marketCollateralMicro, requireBalance } from './engine';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
@@ -75,6 +75,8 @@ export async function askForMarket(
   }
   const [creator] = await database.select().from(accounts).where(eq(accounts.id, input.creatorId));
   const collateral = marketCollateralMicro();
+  // In debt from a voided market (issue #16): `account_in_debt`, as when the market opens.
+  if (creator) requireBalance(creator, collateral);
   if (!creator || creator.balanceMicro < collateral) {
     throw new EngineError('insufficient_balance', 'your balance is below the collateral a market needs', {
       collateralMicro: collateral.toString(),

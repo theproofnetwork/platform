@@ -463,6 +463,16 @@ export const markets = pgTable(
     voidedAt: timestamp('voided_at', { withTimezone: true, mode: 'date' }),
     voidedBy: uuid('voided_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
     voidReason: text('void_reason'),
+    /**
+     * When the alarm about a long pause last went off for the pause in force (`market-admin.ts`,
+     * `alarmLongPauses`): once a day, whenever the cron runs. Cleared on resume.
+     */
+    pauseAlarmedAt: timestamp('pause_alarmed_at', { withTimezone: true, mode: 'date' }),
+    /**
+     * How far resuming after pauses has moved the due date out, in total, in milliseconds: capped
+     * (`engine.PAUSE_EXTENSION_MAX_MS`), so pausing can't keep a market open for good.
+     */
+    pauseExtensionMs: bigint('pause_extension_ms', { mode: 'number' }).notNull().default(0),
     /** Caches of the fills, for sorting lists: written in the fill's own transaction. */
     volumeMicro: money('volume_micro')
       .notNull()
@@ -923,6 +933,14 @@ export const marketAdminEvents = pgTable(
     /** The admin's account. */
     actorId: uuid('actor_id').references(() => accounts.id, { onDelete: 'set null' }),
     reason: text('reason').notNull(),
+    /**
+     * The admin held a position in the market or opened it (`engine.hasStake`, which sees only that account):
+     * a pause or resume by such an admin goes through, but is flagged here. A void is refused (`void_refused`).
+     */
+    actorHasStake: boolean('actor_has_stake').notNull().default(false),
+    /** For a void: what its gainers couldn't pay from their balances and now owe (debt), and the most the admin accepted. */
+    shortfallMicro: money('shortfall_micro'),
+    maxShortfallMicro: money('max_shortfall_micro'),
     createdAt: createdAt(),
   },
   (t) => [

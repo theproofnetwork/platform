@@ -13,6 +13,8 @@ export interface CardMarket {
   label: string;
   dueAt: string;
   status: 'open' | 'closed' | 'resolved' | 'voided';
+  /** Paused by an admin (issue #16): no trading until it is resumed. */
+  paused?: boolean;
   resolvedOutcome: 'yes' | 'no' | null;
   /** YES now. */
   yes: number;

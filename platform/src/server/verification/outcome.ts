@@ -1,11 +1,11 @@
-import { and, asc, eq, gt, gte, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { marketHolds, markets, submissions, type Market, type Submission } from '@/db/schema';
 import { submissionPath } from '@/lib/paths';
 import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { resolve } from '../engine';
 import * as events from '../events';
-import type { Db } from '../ledger';
+import type { Db, Executor } from '../ledger';
 import type { Alarms } from './alarms';
 
 /**
@@ -56,8 +56,9 @@ async function resolvePassed(submission: Submission, database: Db): Promise<void
 const REMIND_MS = 3_600_000;
 
 /**
- * Resolve every open market whose due date has passed and whose outcome is
- * now certain. Idempotent; the web Worker calls it every minute, and every verdict calls it for its own pair.
+ * Resolve every open market whose outcome is now certain: those past their due date, and those that a
+ * counted submission passed, which a verdict resolves at once but which may have missed it, for instance
+ * when a resume's settling failed (M1ngXU's review of #132). Paused ones wait. Idempotent; the web Worker calls it every minute, and every verdict calls it for its own pair.
  * Each market is settled on its own: one that fails is logged (and, with `alarms`, reported) and tried
  * again next time, and the others go on (issue #87).
  * Returns the ids of the markets it resolved.
@@ -68,6 +69,7 @@ export async function settleDue(
   now: Date = new Date(),
   alarms?: Alarms,
 ): Promise<string[]> {
+  const hasPass = sql<boolean>`exists (select 1 from ${submissions} s where s.challenge_id = ${markets.challengeId} and s.verifier_id = ${markets.verifierId} and s.created_at <= ${markets.dueAt} and s.status = 'passed')`;
   const due = await database
     .select()
     .from(markets)
@@ -75,7 +77,7 @@ export async function settleDue(
       and(
         eq(markets.status, 'open'),
         isNull(markets.pausedAt),
-        lte(markets.dueAt, now),
+        or(lte(markets.dueAt, now), hasPass),
         pair ? eq(markets.challengeId, pair.challengeId) : undefined,
         pair ? eq(markets.verifierId, pair.verifierId) : undefined,
       ),
@@ -90,9 +92,11 @@ export async function settleDue(
       console.error(
         JSON.stringify({ level: 'error', msg: 'market not settled', marketId: market.id, error: String(err) }),
       );
-      // The first minute after its due date, and each hour after that.
-      if (alarms && (now.getTime() - market.dueAt.getTime()) % REMIND_MS < 60_000) {
-        const message = `Market ${market.id} is past its due date and could not be settled: ${String(err)}`;
+      // The first minute after its due date, and each hour after that; before it (a pass), each hour.
+      const due = now >= market.dueAt;
+      const since = due ? now.getTime() - market.dueAt.getTime() : now.getTime();
+      if (alarms && since % REMIND_MS < 60_000) {
+        const message = `Market ${market.id} is ${due ? 'past its due date' : 'passed'} and could not be settled: ${String(err)}`;
         await alarms.raise({ kind: 'settle_failed', marketId: market.id, message }).catch(() => {});
       }
     }
@@ -111,8 +115,16 @@ export async function settleMarket(marketId: string, database: Db = getDb(), now
   return settleOne(market, database, now);
 }
 
-/** Resolves one market if its outcome is certain. Returns whether it did. */
-async function settleOne(market: Market, database: Db, now: Date, alarms?: Alarms): Promise<boolean> {
+/**
+ * Resolves one market if its outcome is certain. Returns whether it did. In a transaction too: a resume
+ * settles the market it resumed in its own (`market-admin.resume`).
+ */
+export async function settleOne(
+  market: Market,
+  database: Executor,
+  now: Date = new Date(),
+  alarms?: Alarms,
+): Promise<boolean> {
   const counted = and(
     eq(submissions.challengeId, market.challengeId),
     eq(submissions.verifierId, market.verifierId),

@@ -366,7 +366,7 @@ export const MarketActionRequest = z
 export const VoidRequest = MarketActionRequest.extend({
   maxShortfallMicro: MicroInput.optional().meta({
     description:
-      'The most the treasury may pay, as `GET /markets/{id}/void/preview` showed it (`shortfallMicro`). Default 0: a void that needs the treasury is refused with `void_shortfall`, with the amount in `details`.',
+      'The most debt the void may leave, as `GET /markets/{id}/void/preview` showed it (`shortfallMicro`). Default 0: a void that leaves debt is refused with `void_shortfall`, with the amount in `details`.',
   }),
 }).meta({ id: 'VoidRequest' });
 
@@ -374,15 +374,22 @@ const VoidPlanFields = {
   refunds: z
     .array(z.object({ accountId: Id, handle: z.string(), refundMicro: Micro }))
     .meta({ description: 'Each account that paid in net (buys minus sells), and gets it back.' }),
-  clawbacks: z.array(z.object({ accountId: Id, handle: z.string(), owedMicro: Micro, collectedMicro: Micro })).meta({
-    description:
-      'Each account that took out more than it paid in: it pays that back, as far as its balance goes (`collectedMicro`).',
-  }),
+  clawbacks: z
+    .array(z.object({ accountId: Id, handle: z.string(), owedMicro: Micro, collectedMicro: Micro, debtMicro: Micro }))
+    .meta({
+      description:
+        'Each account that took out more than it paid in: it pays all of it back (`owedMicro`). What its balance covers is `collectedMicro`; the rest, `debtMicro`, takes its balance below 0, a debt it repays before it can buy again (`account_in_debt`).',
+    }),
   creatorMicro: Micro.meta({
     description: 'What the creator gets back: its collateral, plus or minus its own trades.',
   }),
   shortfallMicro: Micro.meta({
-    description: 'What the clawbacks can’t collect, which the treasury pays so that every refund is whole.',
+    description:
+      'The debt the void leaves in total: what gainers who spent their gain can’t pay from their balances. The admin accepts it with `maxShortfallMicro`.',
+  }),
+  payoutMicro: Micro.meta({ description: 'What the void pays out: the refunds and the creator’s.' }),
+  maxPayoutMicro: Micro.meta({
+    description: 'The most one void may pay out; a larger one is refused with `void_too_large`.',
   }),
   makerMicro: Micro.meta({ description: 'What the market maker holds before the void.' }),
 };
@@ -475,7 +482,10 @@ export const MarketList = z
       .number()
       .int()
       .optional()
-      .meta({ description: 'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.' }),
+      .meta({
+        description:
+          'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.',
+      }),
     ignored: z.array(z.string()).meta({
       description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
     }),
@@ -489,13 +499,10 @@ const QueryFlag = z
   .optional();
 
 export const MarketListQuery = PageQuery.extend({
-  search: z
-    .enum(SEARCH_MODES)
-    .optional()
-    .meta({
-      description:
-        'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
-    }),
+  search: z.enum(SEARCH_MODES).optional().meta({
+    description:
+      'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
+  }),
   status: z
     .enum([...MarketStatus.options, 'all'])
     .optional()
@@ -1258,7 +1265,10 @@ export const Me = z
     handle: z.string(),
     displayName: z.string(),
     isBot: z.boolean(),
-    balanceMicro: Micro,
+    balanceMicro: Micro.meta({
+      description:
+        'Below 0 is a debt from a voided market (issue #16): you can sell, which repays it first, but not buy, open markets or send money until it is repaid.',
+    }),
     sendableMicro: Micro.meta({
       description:
         'What you can send to another trader (`POST /me/transfers`): your balance less the grants you were given, never below 0. Only earned money moves.',
@@ -1454,8 +1464,12 @@ export const Settlements = z
         problemNumber: ProblemNumber,
         problemSlug: z.string(),
         problemTitle: z.string(),
-        resolvedOutcome: OutcomeLabel,
-        resolvedAt: Timestamp,
+        status: z.enum(['resolved', 'voided']).optional().meta({
+          description:
+            'Added 2026-11-29 (issue #16): `voided` for a market an admin voided, which reversed every order (`refund`). Absent means `resolved`.',
+        }),
+        resolvedOutcome: OutcomeLabel.nullable().meta({ description: '`null` for a voided market.' }),
+        resolvedAt: Timestamp.meta({ description: 'When it resolved, or was voided.' }),
         positions: z
           .array(
             z.object({
@@ -1478,9 +1492,24 @@ export const Settlements = z
           })
           .nullable()
           .meta({ description: 'Only for the market’s creator.' }),
+        refund: z
+          .object({
+            stakeMicro: Micro.meta({
+              description: 'What you had paid in, in net: buys minus sells, plus the collateral if you created it.',
+            }),
+            refundMicro: Micro.meta({
+              description:
+                'What the void gave back; below 0 when it took back a gain (and, past your balance, as debt).',
+            }),
+          })
+          .nullable()
+          .optional()
+          .meta({
+            description: 'Added 2026-11-29 (issue #16): only for a voided market, whose positions it cancelled.',
+          }),
         paidMicro: Micro.meta({
           description:
-            'Everything the resolution paid you in this market: the sum of the payouts and the collateral returned, as the ledger has it.',
+            'Everything the resolution paid you in this market: the sum of the payouts and the collateral returned, as the ledger has it; for a voided market the refund, which can be below 0.',
         }),
       }),
     ),

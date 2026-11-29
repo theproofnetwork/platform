@@ -153,11 +153,6 @@ export async function createSubmission(
         .select({ n: count() })
         .from(submissions)
         .where(and(eq(submissions.accountId, accountId), eq(submissions.status, 'snapshotting')));
-      // Held ones start a run when their market is resumed, so they take a place too.
-      const [held] = await tx
-        .select({ n: count() })
-        .from(submissions)
-        .where(and(eq(submissions.accountId, accountId), isNotNull(submissions.heldAt)));
       if (open.n >= SNAPSHOTTING) {
         throw new ApiError(
           429,
@@ -166,7 +161,22 @@ export async function createSubmission(
         );
       }
       // Its run needs a place once the copy is there, so it takes one now.
-      await requireRoom(accountId, tx, open.n + held.n);
+      await requireRoom(accountId, tx, open.n);
+      // Held ones have a cap of their own (M1ngXU's review of #132): they don't fill the places for runs on
+      // markets that aren't paused, and a held one starts its run once one is free (`releaseHeld`).
+      if (market.pausedAt) {
+        const [held] = await tx
+          .select({ n: count() })
+          .from(submissions)
+          .where(and(eq(submissions.accountId, accountId), isNotNull(submissions.heldAt)));
+        if (held.n >= HELD) {
+          throw new ApiError(
+            429,
+            'too_many_held',
+            `${held.n} of your submissions wait for paused markets, the most there may be; wait for a market to resume`,
+          );
+        }
+      }
       const [row] = await tx
         .insert(submissions)
         .values({
@@ -393,6 +403,8 @@ export async function endVoidedRuns(
 
 /** Submissions of an account whose repositories are being copied. */
 const SNAPSHOTTING = 5;
+/** Submissions of an account held for paused markets (issue #16): a cap of their own, beside `OPEN_RUNS`. */
+export const HELD = 10;
 /**
  * A copy takes as long as others are before it. One that takes this long needs
  * a look: until then, and then, the market waits for it. Only that a

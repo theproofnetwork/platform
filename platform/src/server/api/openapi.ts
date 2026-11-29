@@ -244,8 +244,8 @@ export function buildRegistry(): OpenAPIRegistry {
       },
       errors: {
         404: 'not_found: no such challenge, verifier or problem.',
-        409: 'insufficient_balance, market_exists or slug_taken.',
-        422: 'challenge_invalid: the verifier can’t use the challenge; or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
+        409: 'insufficient_balance; account_in_debt (you owe money from a voided market); market_exists or slug_taken.',
+        422: 'challenge_invalid: the verifier can’t use the challenge; challenge_blocked: an admin blocked the challenge; or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
         503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
       },
     }),
@@ -312,13 +312,13 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Resume a paused market',
       description:
-        'Admins only. Trading goes on until the due date (moved out by the pause’s length if the pause began before it), held submissions start their runs, and the market resolves if its verdicts so far decide it (YES on a pass made by the due date; NO past the due date with every submission made by then decided).',
+        'Admins only. Trading goes on until the due date (moved out by the pause’s length if the pause began before it, at most 14 days over the market’s life), held submissions start their runs, and the market resolves in the same step if its verdicts so far decide it (YES on a pass made by the due date; NO past the due date with every submission made by then decided), so it never trades on a known pass. Refused with `market_blocked` while its verifier or challenge is blocked: unblocking resumes it. A resume (or pause) by an admin who traded in the market or opened it goes through, flagged for the other admins.',
       scope: 'admin',
       request: { params: idParam, ...body(S.MarketActionRequest) },
       ok: { status: 200, schema: S.Market, description: 'The market, resumed.' },
       errors: {
         404: 'not_found',
-        409: 'market_not_paused; market_already_resolved or market_not_open: it has ended.',
+        409: 'market_not_paused; market_blocked: its verifier or challenge is blocked; market_already_resolved or market_not_open: it has ended.',
       },
     }),
   );
@@ -329,13 +329,14 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Void a market',
       description:
-        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and the creator gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in the market or opened it is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
+        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays all of it back, and the creator gets its collateral back. What a gainer’s balance doesn’t cover takes it below 0: a debt, and while in debt it can sell (which repays it first, as settlements do) but not buy or open markets (`account_in_debt`). The debt the void leaves in total (`shortfallMicro`) must be accepted with `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. One void pays out at most `maxPayoutMicro` (`void_too_large`), and at most 10 markets are voided in any 24 hours (`void_limit`). An admin who traded in the market or opened it is refused with `admin_has_stake`. These three refusals are recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
       scope: 'admin',
       request: { params: idParam, ...body(S.VoidRequest) },
       ok: { status: 200, schema: S.VoidResult, description: 'The market, voided, and what the void moved.' },
       errors: {
         404: 'not_found',
-        409: 'market_already_resolved; market_not_open: already voided; void_shortfall: the treasury would pay more than `maxShortfallMicro`; admin_has_stake: you traded in it or opened it.',
+        409: 'market_already_resolved; market_not_open: already voided; void_shortfall: it would leave more debt than `maxShortfallMicro`; void_too_large: it would pay out more than one void may; admin_has_stake: you traded in it or opened it.',
+        429: 'rate_limited; void_limit: the most markets a day were voided already.',
       },
     }),
   );
@@ -346,7 +347,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'What voiding a market would move',
       description:
-        'Admins only. Writes nothing. Who would get what back, who would pay what back, and the `shortfallMicro` the treasury would pay, as of now; `stake` says whether you must leave the void to another admin.',
+        'Admins only. Writes nothing. Who would get what back, who would pay what back and how much of it as debt, the `shortfallMicro` (the debt in total) and what it would pay out, as of now; `stake` says whether you must leave the void to another admin.',
       scope: 'admin',
       request: { params: idParam },
       ok: { status: 200, schema: S.VoidPreview, description: 'What a void would move now.' },
@@ -517,7 +518,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
-        409: 'market_not_open, market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
+        409: 'market_not_open, market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance, account_in_debt (a buy while you owe money from a voided market; selling is allowed and repays it) or insufficient_shares.',
       },
     }),
   );
@@ -550,6 +551,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         404: 'not_found',
         409: 'market_not_open, or market_closed (past its due date, and not the same code again within 2 days of a `couldnt_finish`).',
+        429: 'rate_limited; too_many_runs; too_many_snapshots; or too_many_held: you have 10 submissions waiting for paused markets already (a market that is paused holds the runs of its submissions).',
         422: 'invalid_job: the job doesn’t match what the verifier takes; or verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions. Nothing was queued.',
         503: 'verifier_not_ready: the market’s verifier’s images are being copied; try again in a few minutes. Nothing was queued.',
       },
@@ -1002,7 +1004,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error (an amount of 0 or less, a note too long), amount_too_small (`details.minMicro`), or invalid_recipient: yourself.',
         404: 'not_found: no trader with that handle.',
-        409: 'exceeds_sendable: more than you can send (`details.sendableMicro`): your balance less your grants.',
+        409: 'exceeds_sendable: more than you can send (`details.sendableMicro`): your balance less your grants; account_in_debt: you owe money from a voided market (issue #16).',
         422: 'idempotency_conflict: the key was used for another transfer.',
       },
     }),
@@ -1300,7 +1302,7 @@ export function openApiDocument() {
         'Amounts are in `𝕚`, the play currency, as integer micro-units (`1 𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `market_blocked`, `void_shortfall`, `void_too_large`, `void_limit`, `admin_has_stake`, `account_in_debt`, `too_many_held` and `challenge_blocked`; a balance can be below 0 (a debt from a voided market); new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [
