@@ -3,7 +3,7 @@
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { track } from '@/lib/track';
 import type { MarketJson } from '@/components/market-types';
-import { OnboardAgent } from '@/components/OnboardAgent';
+import { OnboardAgent, prepareAgentPrompt, type PreparedPrompt } from '@/components/OnboardAgent';
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui';
 import { AGENT_GUIDE_PATH } from '@/lib/agent-prompt';
@@ -126,6 +126,8 @@ export function GettingStarted({
   const [open, setOpen] = useState(false);
   const [chosenStep, setStep] = useState(0);
   const [agentOnly, setAgentOnly] = useState(agentOnlyInitially);
+  // The prompt the click onto the agent's screen made and copied (#78), shown there instead of a new one.
+  const [prepared, setPrepared] = useState<PreparedPrompt>();
   // The tutorial was finished while the dialog is open: switch to `agentOnly` as it closes.
   const done = useRef(false);
   const content = useRef<HTMLDialogElement>(null);
@@ -208,7 +210,7 @@ export function GettingStarted({
         if (done.current) setAgentOnly(true);
       }}
     >
-      <DialogTrigger asChild>
+      <DialogTrigger asChild onClick={() => setPrepared(agentOnly ? prepareAgentPrompt(signedIn) : undefined)}>
         {button ? (
           <Button size="md">{agentOnly ? 'Onboard your agent' : 'Getting started'}</Button>
         ) : (
@@ -265,6 +267,7 @@ export function GettingStarted({
               signedIn={signedIn}
               source={agentOnly ? 'agent_link' : 'tour'}
               onCopied={() => (copied.current = true)}
+              prepared={prepared}
               className="mt-0"
             />
           ) : step < last ? (
@@ -284,6 +287,7 @@ export function GettingStarted({
                 onClick={() => {
                   track('tutorial_finished', { variant: TOUR_VARIANT, target: 'agent', seconds: seconds(), signedIn });
                   finished();
+                  setPrepared(prepareAgentPrompt(signedIn));
                   go(last + 1);
                 }}
               >
@@ -507,7 +511,7 @@ export function OnboardingStrip({ example: market, signedIn }: { example?: Marke
           </h2>
           <p className="mt-1 text-[14px] leading-snug text-subtle">{s.body}</p>
           {s.key === 'agent' && (
-            <div className="mt-auto pt-2">
+            <div className="mt-auto flex justify-end pt-2">
               <GettingStarted example={market} signedIn={signedIn} agentOnly button />
             </div>
           )}

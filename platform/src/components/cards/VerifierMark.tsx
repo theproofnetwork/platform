@@ -18,23 +18,18 @@ export const OFFICIAL_TITLE =
  * (issue #77).
  */
 export function VerifierMark({ verifier, className }: { verifier: CardVerifier; className?: string }) {
+  // Shrinks first in a card's line, a long name cut with an ellipsis; the full name is in the hover card (#78).
   return (
-    <span className={className}>
+    <span className={cn('min-w-0', className)}>
       <HoverPopover
         align="center"
-        triggerClassName="relative z-10 inline-flex items-center gap-1 whitespace-nowrap hover:text-ink"
+        triggerClassName="relative z-10 inline-flex max-w-full min-w-0 items-center gap-1 whitespace-nowrap hover:text-ink"
         trigger={
           <>
-            {verifierShortName(verifier.name)}
-            {/* What the tick or "third-party" means shows at once on hover (#78), not after a title's delay. */}
-            {verifier.official ? (
-              <OfficialVerifierTick focusable={false} />
-            ) : (
-              // Said in the mark itself, not only on hover: a name can't pass for official beside one that is.
-              <Tip content="Not maintained by qedmarket: read its source">
-                <span className="text-[11px] text-muted">third-party</span>
-              </Tip>
-            )}
+            <span className="min-w-0 truncate">{verifierShortName(verifier.name)}</span>
+            {/* What the tick means shows at once on hover (#78), not after a title's delay. A third-party verifier
+                has no mark on the card (#78): its hover card says so. */}
+            {verifier.official && <OfficialVerifierTick focusable={false} />}
           </>
         }
       >
@@ -58,7 +53,7 @@ export function OfficialVerifierTick({
 }) {
   return (
     <Tip content={OFFICIAL_TITLE}>
-      <span tabIndex={focusable ? 0 : undefined} className="inline-flex">
+      <span tabIndex={focusable ? 0 : undefined} className="inline-flex shrink-0">
         <CircleCheck
           aria-label="official verifier"
           strokeWidth={1.75}
