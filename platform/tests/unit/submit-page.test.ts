@@ -107,9 +107,9 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html.indexOf('<figure')).toBeLessThan(html.indexOf('aria-label="Submit a proof"'));
   });
 
-  it('I148: the statement box says it is from our copy, and its link that GitHub has the original', () => {
+  it('I148: an extracted statement has no caption line (#158), and its link says GitHub has the original', () => {
     const html = render({ c: statement });
-    expect(html).toContain('from qedmarket’s copy of 1 Oct 2026');
+    expect(html).not.toContain('The statement checked');
     expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
     expect(html).not.toContain('a commit id can’t change');
   });
