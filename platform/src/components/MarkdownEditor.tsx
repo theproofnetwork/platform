@@ -15,6 +15,8 @@ export function MarkdownEditor({
   preview,
   placeholder,
   autoFocus = false,
+  label = 'Comment',
+  maxLength = MAX_COMMENT_LENGTH,
   mentions,
   you,
 }: {
@@ -23,6 +25,8 @@ export function MarkdownEditor({
   preview: boolean;
   placeholder?: string;
   autoFocus?: boolean;
+  label?: string;
+  maxLength?: number;
   /** Handles a `@` mention may name, highlighted in the preview as they will be once posted. */
   mentions?: ReadonlySet<string>;
   you?: string | null;
@@ -41,10 +45,10 @@ export function MarkdownEditor({
     <Textarea
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      maxLength={MAX_COMMENT_LENGTH}
+      maxLength={maxLength}
       placeholder={placeholder}
       autoFocus={autoFocus}
-      aria-label="Comment"
+      aria-label={label}
       className="border-rule"
     />
   );

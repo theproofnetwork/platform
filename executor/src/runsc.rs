@@ -94,6 +94,10 @@ impl Runsc {
             if network { "--network=sandbox" } else { "--network=none" },
             "--platform=systrap",
             "--overlay2=none",
+            // gVisor may cache what it reads from the inputs instead of asking the host again
+            // each time (issue #19). Nothing changes them while a step runs, and they are
+            // read-only either way. `/out` stays as it was (`out_hint`).
+            "--file-access-mounts=exclusive",
             "--ignore-cgroups",
         ]);
         if Self::rootless() {
@@ -131,6 +135,7 @@ impl Runsc {
         json!({
             "ociVersion": "1.0.2",
             "hostname": "sandbox",
+            "annotations": out_hint(&run.out),
             "root": {"path": run.rootfs, "readonly": true},
             "process": {
                 "terminal": false,
@@ -283,6 +288,17 @@ impl Runsc {
     }
 }
 
+/// `/out` without gVisor's cache, whatever `--file-access-mounts` says: the node looks at
+/// its size while the step runs. A mount hint, found by its source; "shared" changes
+/// nothing else about the mount (gVisor's `runsc/boot/sentryapi/mount_hints.go`).
+fn out_hint(out: &Path) -> serde_json::Value {
+    json!({
+        "dev.gvisor.spec.mount.out.source": out,
+        "dev.gvisor.spec.mount.out.type": "bind",
+        "dev.gvisor.spec.mount.out.share": "shared",
+    })
+}
+
 /// systemd 253 and newer end a whole scope when one process runs out of memory,
 /// which would hide from us what happened. Older ones don't know the property.
 fn oom_policy() -> Option<&'static str> {
@@ -376,6 +392,50 @@ impl Sandbox for Runsc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contract::{Limits, Resources};
+
+    /// Issue #19: gVisor caches what it reads of the inputs, and nothing of `/out`.
+    #[test]
+    fn caches_the_inputs_but_not_out() {
+        let sandbox = Runsc {
+            binary: "runsc".into(),
+            work: "/w".into(),
+        };
+        let args: Vec<_> = sandbox.command(false).get_args().map(|a| a.to_owned()).collect();
+        assert!(args.iter().any(|a| a == "--file-access-mounts=exclusive"), "{args:?}");
+        let run = Run {
+            name: "t".into(),
+            rootfs: "/r".into(),
+            command: vec!["true".into()],
+            inputs: vec![("a".into(), "/i/a".into()), ("b".into(), "/i/b".into())],
+            out: "/o/out".into(),
+            log: "/o/log".into(),
+            max_log_bytes: 1,
+            limits: Limits { pids: 1, seconds: None },
+            resources: Resources {
+                cpus: 1,
+                memory_mb: 1,
+                disk_mb: 1,
+            },
+            network: Default::default(),
+            hosts: Some("/i/hosts".into()),
+        };
+        let spec = Runsc::spec(&run, None);
+        assert_eq!(
+            spec["annotations"],
+            json!({
+                "dev.gvisor.spec.mount.out.source": "/o/out",
+                "dev.gvisor.spec.mount.out.type": "bind",
+                "dev.gvisor.spec.mount.out.share": "shared",
+            })
+        );
+        let out = spec["mounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["destination"] == "/out");
+        assert_eq!(out.unwrap()["source"], "/o/out");
+    }
 
     #[test]
     fn reads_what_the_limits_did() {

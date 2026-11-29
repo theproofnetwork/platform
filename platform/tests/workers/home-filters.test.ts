@@ -24,7 +24,7 @@ describe.skipIf(!base || !chromePath)('the home page’s filters', () => {
     await page.evaluate('new Promise((r) => requestAnimationFrame(() => r(1)))');
   };
   beforeAll(async () => {
-    page = await openPage(`${base}/?status=resolved`);
+    page = await openPage(`${base}/markets?status=resolved`);
   }, 30_000);
   afterAll(async () => page?.close());
 
@@ -33,7 +33,7 @@ describe.skipIf(!base || !chromePath)('the home page’s filters', () => {
     expect(await page.evaluate(shown(FUNNEL))).toBe(true);
     expect(await page.evaluate(shown(`document.querySelector('nav[aria-label="Status"]')`))).toBe(false);
     expect(await page.evaluate(shown(`document.querySelector('select[name="sort"]').closest('label')`))).toBe(false);
-    expect(await page.evaluate(shown(`document.querySelector('[title="Search syntax"]')`))).toBe(false);
+    expect(await page.evaluate(shown(`document.querySelector('[aria-label="Search syntax"]')`))).toBe(false);
     // A status other than the default: the funnel says so.
     expect(await page.evaluate<string>(`${FUNNEL}.getAttribute('aria-label')`)).toContain('filtered');
     expect(await page.evaluate<number>('document.documentElement.scrollWidth')).toBeLessThanOrEqual(390);
@@ -51,8 +51,8 @@ describe.skipIf(!base || !chromePath)('the home page’s filters', () => {
     expect(menu.text).toMatch(/Sort[\s\S]*Newest[\s\S]*Status[\s\S]*open[\s\S]*Search syntax/i);
     expect(menu.current).toEqual(['Newest', 'resolved']);
     // Plain links that keep the other choice: no JavaScript needed to follow them.
-    expect(menu.links).toContain('/');
-    expect(menu.links).toContain('/?status=resolved&sort=ending');
+    expect(menu.links).toContain('/markets');
+    expect(menu.links).toContain('/markets?status=resolved&sort=ending');
   });
 
   it('I58: on a wide screen the row stays, and there is no funnel', async () => {
@@ -61,6 +61,6 @@ describe.skipIf(!base || !chromePath)('the home page’s filters', () => {
     expect(await page.evaluate(shown(FUNNEL))).toBe(false);
     expect(await page.evaluate(shown(`document.querySelector('nav[aria-label="Status"]')`))).toBe(true);
     expect(await page.evaluate(shown(`document.querySelector('select[name="sort"]').closest('label')`))).toBe(true);
-    expect(await page.evaluate(shown(`document.querySelector('[title="Search syntax"]')`))).toBe(true);
+    expect(await page.evaluate(shown(`document.querySelector('[aria-label="Search syntax"]')`))).toBe(true);
   });
 });
