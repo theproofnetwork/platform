@@ -9,7 +9,7 @@ import { checkedInputs, requireChecked } from '@/server/compute/challenge';
 import { failed, lease, MAX_RETRIES, report } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
 import { createSubmission } from '@/server/submissions';
-import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
+import { closePool, db, makeChallenge, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
 const sha = (c: string) => c.repeat(64);
 const small = { cpus: 1, memoryMb: 128, diskMb: 16 };
@@ -54,6 +54,7 @@ beforeEach(async () => {
     .returning();
   const made = await makeVerifier();
   [verifier] = await db.update(verifiers).set({ manifest }).where(eq(verifiers.id, made.id)).returning();
+  await imagesCopied(manifest);
   account = (await makeTrader('creator')).id;
   await db.insert(nodes).values({ id: 'n', tokenSha256: 'n', expiresAt: new Date(now.getTime() + 1e9), ...small });
 });

@@ -6,6 +6,7 @@ import { fetches, runs } from '@/db/verify-schema';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
 import { canonical, SubmissionLocator } from '@/lib/locators';
 import { ApiError } from './api/errors';
+import { requireReady } from './challenges';
 import { OPEN_RUNS, requireQuota, requireRoom } from './compute/quota';
 import { runSubmission } from './compute/submission';
 import { wakeMachines } from './compute/wake';
@@ -94,6 +95,8 @@ export async function createSubmission(
   if (pair.challenge.repoUrl && !pair.challenge.bundleSha256) {
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
+  // Before anything is copied or charged (issue #82).
+  await requireReady(pair.verifier, database, 'submissions');
 
   await requireQuota(input.accountId, pair.verifier.manifest, database);
   const { accountId } = input;

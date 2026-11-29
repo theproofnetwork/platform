@@ -13,6 +13,7 @@ import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
 import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
+import { BAN_REASON_MAX } from '../bans';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -34,7 +35,7 @@ import { API_ERROR_CODES } from './errors';
 // primitives
 // ---------------------------------------------------------------------------
 
-const MICRO_DESCRIPTION = 'Integer micro-units of `\\$` (`1 \\$` = 1,000,000), as a decimal string.';
+const MICRO_DESCRIPTION = 'Integer micro-units of `𝕚` (`1 𝕚` = 1,000,000), as a decimal string.';
 
 /** Output: a bigint, sent as a decimal string (`http.respond` converts it). */
 export const Micro = z
@@ -197,6 +198,7 @@ export const Challenge = z
     id: Id,
     slug: z.string(),
     title: z.string(),
+    creatorBanned: z.boolean().meta({ description: 'Whoever made it is banned by an admin (issue #80).' }),
     description: z.string().nullable().optional().meta({
       description: 'Markdown with TeX math. Never decides anything. Left out of summaries (`view=summary`).',
     }),
@@ -362,6 +364,10 @@ export const Market = z
     }),
     question: z.string().meta({ description: 'The market as a question on its own.' }),
     status: MarketStatus,
+    creatorBanned: z.boolean().meta({
+      description:
+        'Whoever opened it is banned by an admin (issue #80). It trades and resolves as any market; see also `challenge.creatorBanned`.',
+    }),
     challenge: Challenge,
     verifier: Verifier,
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
@@ -406,7 +412,7 @@ export const MarketListQuery = PageQuery.extend({
     .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
   q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
     description:
-      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `\\$`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is left out and listed in `ignored`.',
+      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `𝕚`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is left out and listed in `ignored`.',
   }),
   sort: z.enum(MARKET_SORTS).optional().meta({
     description:
@@ -831,6 +837,7 @@ export const CommentAuthor = z
     url: PageUrl,
     isBot: z.boolean(),
     official: OfficialAccount,
+    banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
     isYou: z.boolean().meta({ description: 'True when the caller wrote it.' }),
     stake: z
       .array(
@@ -963,6 +970,7 @@ const EntryAuthor = z.object({
   displayName: z.string(),
   isBot: z.boolean(),
   official: OfficialAccount,
+  banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
   url: PageUrl,
 });
 export const Profile = z
@@ -972,6 +980,7 @@ export const Profile = z
     displayName: z.string(),
     isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
     official: OfficialAccount,
+    banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
     commentCount: z.number().int(),
     submissionCount: z.number().int(),
     createdAt: Timestamp,
@@ -1114,8 +1123,47 @@ export const Me = z
       .boolean()
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
+    banned: z.boolean().meta({
+      description: 'Banned by an admin: every write is refused with `account_banned` (issue #80). Reading works.',
+    }),
   })
   .meta({ id: 'Me' });
+
+export const BanRequest = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(BAN_REASON_MAX)
+      .regex(/^[^\u0000]*$/)
+      .meta({ description: 'Why, for the record. Admins see it; it is never shown in public.' }),
+  })
+  .meta({ id: 'BanRequest' });
+
+export const AccountBan = z
+  .object({
+    handle: z.string(),
+    banned: z.boolean(),
+    bannedAt: TimestampOrNull,
+    bannedBy: z.string().nullable().meta({ description: 'The admin who banned it, by handle.' }),
+    reason: z.string().nullable(),
+    history: z
+      .array(
+        z.object({
+          action: z.enum(['banned', 'unbanned']).meta({ description: '`banned` also when a ban was given again.' }),
+          by: z.string().nullable().meta({ description: 'The admin, by handle.' }),
+          reason: z.string().nullable().meta({ description: 'The reason given; `null` when lifted.' }),
+          previousReason: z.string().nullable().meta({ description: 'The reason of the ban in force before.' }),
+          at: Timestamp,
+        }),
+      )
+      .meta({ description: 'Every ban and lift, the latest first (at most 50).' }),
+  })
+  .meta({
+    id: 'AccountBan',
+    description: 'An account’s ban, for admins. All but `handle` and `banned` are `null` when it is not banned.',
+  });
 
 export const UpdateMeRequest = z
   .object({

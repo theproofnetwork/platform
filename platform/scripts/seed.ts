@@ -32,16 +32,19 @@ import {
   problemParticipants,
   problems,
   outcomes,
+  submissions,
   type Account,
   type Challenge,
   type Verifier,
   verifiers,
 } from '@/db/schema';
+import { runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
 import { createAccount, setPlatformAccount } from '@/server/accounts';
+import { banAccount } from '@/server/bans';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
@@ -54,11 +57,13 @@ import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { storeFromSpec } from '@/server/snapshots/store';
+import { subjectOf } from '@/server/compute/submission';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
-import { settleDue } from '@/server/verification/outcome';
-import { images } from '@/db/verify-schema';
+import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
 import { digestOf, imagesOf } from '@/server/compute/images';
+import { lease, monthOf, recordCloudSpend } from '@/server/compute/queue';
+import { settleDue } from '@/server/verification/outcome';
 import { decide, standIn, type MadeUp } from './stand-in';
 
 const db = getDb();
@@ -282,6 +287,7 @@ async function reset() {
   await db.execute(sql`
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
+      verify.nodes, verify.archives, verify.images, verify.cloud_spend,
       events, rate_limit_buckets, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
@@ -317,6 +323,13 @@ const LEAN_DESCRIPTION =
 
 async function seedVerifier(admin: Account): Promise<Verifier> {
   const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
+  // Nothing copies the stand-in's image here: as copied, or the verifier takes no submissions (issue #82).
+  for (const name of imagesOf(standIn)) {
+    await db
+      .insert(images)
+      .values({ digest: digestOf(name), name, status: 'done', createdAt: new Date() })
+      .onConflictDoUpdate({ target: images.digest, set: { status: 'done', error: null } });
+  }
   const lean = (commit: string, versions: Record<string, string>) => ({
     name: 'Lean 4 + Mathlib',
     description: LEAN_DESCRIPTION,
@@ -647,6 +660,113 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
     }
   }
   return count;
+}
+
+/**
+ * A banned account (issue #80): it posted spam on the first open problem and
+ * opened a market on the second, and the admin banned it. Its comment stays,
+ * marked as from a banned account, and its market shows "creator banned".
+ */
+async function seedBan(open: SeededMarket[], admin: Account) {
+  const spammer = await createAccount({ handle: 'cheap-qed', displayName: 'Cheap QED' }, db);
+  await postComment(
+    { problemId: open[0].problemId, accountId: spammer.id, body: 'Buy QED cheap, message me for a deal!!!' },
+    db,
+  );
+  const [on] = await db.select().from(markets).where(eq(markets.id, open[1].id));
+  await createMarket(
+    {
+      challengeId: on.challengeId,
+      verifierId: on.verifierId,
+      creatorId: spammer.id,
+      dueAt: new Date(on.dueAt.getTime() + 200 * 86_400_000),
+    },
+    db,
+  );
+  await banAccount({ handle: spammer.handle, reason: 'Spam in the comments.', by: admin }, db);
+}
+
+/**
+ * Something on every part of the admin board (issue #81): a compute node
+ * working on the queued submission, an idle fetch node, a benched one and one
+ * that ended; an archive that job adds to; an image that couldn't be copied;
+ * this month's cloud spend past half the cap, with its alarm, and a stalled
+ * check's. Nodes' tokens are made-up hashes: no node can sign in with them.
+ */
+async function seedBackend() {
+  const now = new Date();
+  const far = new Date(now.getTime() + 6 * 3_600_000);
+  const machine = { cpus: 2, memoryMb: 8192, diskMb: 50_000 };
+  const fakeToken = (id: string) => createHash('sha256').update(`seed-node:${id}`).digest('hex');
+  await db.insert(nodes).values([
+    {
+      id: 'i-0seedcompute01',
+      tokenSha256: fakeToken('c'),
+      expiresAt: far,
+      ...machine,
+      startedAt: new Date(now.getTime() - 40 * 60_000),
+      lastSeenAt: now,
+      bundle: 'node-seed.tgz',
+      instanceId: 'i-0seedcompute01',
+    },
+    {
+      id: 'i-0seedfetch01',
+      tokenSha256: fakeToken('f'),
+      pool: 'fetch',
+      expiresAt: far,
+      ...machine,
+      startedAt: new Date(now.getTime() - 10 * 60_000),
+      lastSeenAt: new Date(now.getTime() - 20_000),
+    },
+    {
+      id: 'i-0seedsick01',
+      tokenSha256: fakeToken('s'),
+      expiresAt: far,
+      ...machine,
+      failures: 3,
+      failedAt: now,
+      lastSeenAt: now,
+    },
+    {
+      id: 'i-0seedold01',
+      tokenSha256: fakeToken('o'),
+      expiresAt: far,
+      ...machine,
+      startedAt: new Date(now.getTime() - 5 * 3_600_000),
+      endedAt: new Date(now.getTime() - 3_600_000),
+    },
+  ]);
+  const [queued] = await db.select().from(jobs).where(eq(jobs.status, 'queued')).limit(1);
+  if (queued) {
+    const key = createHash('sha256').update('seed-archive').digest('hex');
+    await db.update(jobs).set({ archiveKey: key }).where(eq(jobs.id, queued.id));
+    await db.insert(archives).values({
+      key,
+      sha256: createHash('sha256').update('seed-archive-content').digest('hex'),
+      bytes: 6_400_000_000n,
+      has: ['Mathlib', 'Batteries'],
+      usedAt: now,
+      madeAt: new Date(now.getTime() - 2 * 3_600_000),
+    });
+    await lease(db, 'i-0seedcompute01', { now });
+  }
+  await db.insert(images).values({
+    digest: 'f'.repeat(64),
+    name: `ghcr.io/example/missing@sha256:${'f'.repeat(64)}`,
+    status: 'failed',
+    failures: 3,
+    error: 'the registry answered 404',
+    createdAt: new Date(now.getTime() - DAY),
+    endedAt: new Date(now.getTime() - DAY),
+  });
+  await recordCloudSpend(db, 43_210_000n, now);
+  await recordCloudSpend(db, 3_100_000n, now, 'fetch');
+  await db
+    .update(cloudSpend)
+    .set({ alarmedAt: now })
+    .where(eq(cloudSpend.month, monthOf(now)));
+  await db.insert(outbox).values({ kind: 'spend.half', createdAt: now, processedAt: now });
+  await db.insert(outbox).values({ kind: 'node.failing', createdAt: now, processedAt: now });
 }
 
 /**
@@ -1106,11 +1226,27 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
       update submissions s set created_at = m.due_at - interval '20 hours'
         from markets m where s.id = ${submission.id} and m.id = ${market.id}
     `);
+    // The first failed on our side too often, as the queue leaves it: for an admin to retry or give up (issue #109).
+    if (i === 0) await stall(submission.id);
   }
   // Nothing may settle them: each still waits for its submission's verdict.
   const settled = await settleDue(null, db);
   if (settled.some((id) => closed.some((m) => m.id === id))) throw new Error('a closed market resolved');
   return closed.length;
+}
+
+/** Stalls a submission's run as the queue does after its last retry on our side. */
+async function stall(submissionId: string) {
+  const [run] = await db
+    .select()
+    .from(runs)
+    .where(eq(runs.subject, subjectOf(submissionId)));
+  await db.update(jobs).set({ status: 'stalled' }).where(eq(jobs.runId, run.id));
+  await db.update(runs).set({ status: 'stalled', endedAt: new Date() }).where(eq(runs.id, run.id));
+  await db
+    .update(submissions)
+    .set({ status: 'stalled', stalledReason: 'retries_exhausted' })
+    .where(eq(submissions.id, submissionId));
 }
 
 /**
@@ -1227,6 +1363,8 @@ async function main() {
   const long = await seedLongDiscussion(open, traders);
   const variety = await seedVariety(verifier, dev.admin, people, traders);
   await markImagesCopied();
+  await seedBan(open, dev.admin);
+  await seedBackend();
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
@@ -1245,7 +1383,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

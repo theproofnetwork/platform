@@ -11,6 +11,7 @@ import { expire, settleFetches } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
 import { ec2 } from './aws';
+import { diskGbFor, MACHINE } from './machine';
 import { presign, type StoreCredentials } from './presign';
 import { readSources } from './sources';
 import { bootScript, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
@@ -53,14 +54,6 @@ interface Env {
 /** A machine without work ends after this long. */
 const IDLE_SECONDS = { fetch: 180, compute: 300 };
 
-/** The machine of both pools, as long as the AWS account is on the free plan: 2 CPUs, 8 GB. */
-const MACHINE = {
-  type: 'm7i-flex.large',
-  capacity: { cpus: 2, memoryMb: 7_000, diskMb: 20_000 },
-  // With its disk and address.
-  pricePerHourMicro: 115_000n,
-};
-
 /** Never many, whatever is configured. */
 function machines(value: string | undefined, standard: number): number {
   const n = Number(value ?? standard);
@@ -83,8 +76,8 @@ function scaler(env: Env, db: Db): ScalerOptions | null {
     securityGroupId: AWS_SECURITY_GROUP_ID,
     imageId: AWS_IMAGE_ID,
     environment: ENVIRONMENT,
-    // Room for all of Mathlib beside the images.
-    diskGb: 80,
+    // Room for the largest job the pools advertise, beside the system and images.
+    diskGb: diskGbFor(MACHINE.capacity.diskMb),
   });
   const userData = (pool: 'compute' | 'fetch', token: string) =>
     bootScript(

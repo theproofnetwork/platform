@@ -48,6 +48,7 @@ describe('comments', () => {
       url: 'http://test.local/u/bob',
       isBot: false,
       official: false,
+      banned: false,
       isYou: true,
       stake: [],
     });

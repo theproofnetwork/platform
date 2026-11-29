@@ -2,7 +2,8 @@
 
 import { exactTime } from '@/components/ExactTime';
 import { SolvedMark } from './SolvedMark';
-import type { SubmissionJson } from '@/lib/submissions';
+import { isPending, type SubmissionJson } from '@/lib/submissions';
+import { MySubmissions } from '@/components/MySubmissions';
 import { Plus, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { HoverCard } from 'radix-ui';
@@ -87,12 +88,16 @@ export interface Initial {
     positions: PositionJson[];
     /** May change the problem's tags: its creator, or an admin. */
     canTag: boolean;
+    /** Their own submissions on it, newest first (#78). */
+    submissions: SubmissionJson[];
   };
 }
 
 /** Fills shown in the Trades tab, and how many more each "Show older trades" adds. */
 const TAPE_SHOWN = 30;
 
+/** The anchor of the viewer's own submissions on the page (#78). */
+const MY_SUBMISSIONS = 'your-submissions';
 const DAY = 86_400_000;
 
 async function json<T>(url: string, credentials: RequestCredentials = 'omit'): Promise<T> {
@@ -247,6 +252,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     .filter((p) => BigInt(p.sharesMicro) > 0n)
     .sort((a, b) => (order.get(a.marketId) ?? 0) - (order.get(b.marketId) ?? 0));
   const anyOpen = markets.some((m) => m.status === 'open');
+  // A proof of theirs still waiting for a verdict: the header's button goes to it (#78).
+  const pending = viewer.submissions.some((s) => isPending(s.status));
 
   return (
     <>
@@ -260,6 +267,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               </span>
             </Tip>
             {several && ` · ${markets.length} markets`}
+            {/* Whoever opened one of its markets or made its challenge is banned (issue #80). */}
+            {markets.some((m) => m.creatorBanned || m.challenge.creatorBanned) && (
+              <Badge tone="down" className="ml-2">
+                creator banned
+              </Badge>
+            )}
           </div>
           <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{problem.title}</h1>
         </div>
@@ -290,7 +303,24 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             />
           ) : (
             <Button asChild variant="outline" size="md" className="font-serif text-[15px] whitespace-nowrap">
-              <Link href={submitPath(problem)}>{anyOpen ? 'Submit proof' : 'Proof submissions'}</Link>
+              {/* With a proof of theirs waiting for a verdict, it goes to that first (#78). */}
+              {pending ? (
+                <a
+                  href={`#${MY_SUBMISSIONS}`}
+                  onClick={(e) => {
+                    const to = document.getElementById(MY_SUBMISSIONS);
+                    if (!to) return;
+                    e.preventDefault();
+                    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    to.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+                    history.replaceState(null, '', `#${MY_SUBMISSIONS}`);
+                  }}
+                >
+                  Submission pending ↓
+                </a>
+              ) : (
+                <Link href={submitPath(problem)}>{anyOpen ? 'Submit proof' : 'Proof submissions'}</Link>
+              )}
             </Button>
           )}
         </div>
@@ -369,6 +399,21 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         <section aria-label="Your positions" className="mt-8">
           <SectionHeading className="mb-3">Your positions</SectionHeading>
           <PositionsTable positions={held} onFilled={onFilled} />
+        </section>
+      )}
+
+      {/* The viewer's own proofs, to follow one while it waits for a verdict (#78); only once they have one. */}
+      {viewer.submissions.length > 0 && (
+        <section id={MY_SUBMISSIONS} aria-label="Your submissions" className="mt-8 scroll-mt-20">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
+            <SectionHeading className="mb-0">Your submissions</SectionHeading>
+            {!initial.solution && anyOpen && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={submitPath(problem)}>Submit another proof</Link>
+              </Button>
+            )}
+          </div>
+          <MySubmissions items={viewer.submissions} />
         </section>
       )}
 

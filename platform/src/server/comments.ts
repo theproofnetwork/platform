@@ -89,6 +89,8 @@ export interface CommentView {
     isBot: boolean;
     /** The platform's own account, @qedmarket: shown with the official tick (#78). */
     official: boolean;
+    /** Banned by an admin (issue #80). Their comments stay, marked so. */
+    banned: boolean;
     /** Their page, absolute. */
     url: string;
     /** True when the viewer wrote it. */
@@ -240,6 +242,7 @@ const commentColumns = {
   accountId: comments.accountId,
   isBot: accounts.isBot,
   official: accounts.isPlatform,
+  banned: sql<boolean>`${accounts.bannedAt} is not null`,
   handle: accounts.handle,
   displayName: accounts.displayName,
   parentId: comments.parentId,
@@ -256,6 +259,7 @@ type CommentRow = {
   accountId: string;
   isBot: boolean;
   official: boolean;
+  banned: boolean;
   handle: string;
   displayName: string;
   parentId: string | null;
@@ -568,6 +572,7 @@ async function decorate(
       url: pageUrl(userPath(r.handle)),
       isBot: r.isBot,
       official: r.official,
+      banned: r.banned,
       isYou: viewerAccountId === r.accountId,
       stake: stakes
         .filter((s) => s.accountId === r.accountId)
@@ -660,7 +665,7 @@ export interface CommentEntry {
   body: string;
   createdAt: Date;
   problem: { id: string; number: number; slug: string; title: string; url: string };
-  author: { handle: string; displayName: string; isBot: boolean; official: boolean; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; official: boolean; banned: boolean; url: string };
 }
 
 /** A comment that mentions the caller, for their inbox (`GET /me/mentions`). */
@@ -694,6 +699,7 @@ function toEntry(r: EntryRow): CommentEntry {
       displayName: r.displayName,
       isBot: r.isBot,
       official: r.official,
+      banned: r.banned,
       url: pageUrl(userPath(r.handle)),
     },
   };
