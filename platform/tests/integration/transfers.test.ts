@@ -5,7 +5,6 @@ import { createAccount } from '@/server/accounts';
 import { credit, reconcileBalances } from '@/server/ledger';
 import { mintToken } from '@/server/tokens';
 import { sendTransfer } from '@/server/transfers';
-import { banAccount } from '@/server/bans';
 import { resolve, trade } from '@/server/engine';
 import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { api, personWithToken } from './api-client';
@@ -311,9 +310,19 @@ describe('only earned money can be sent (decided on #97)', () => {
 });
 
 describe('transfers and bans (issues #70 and #80)', () => {
+  /** Banned by an admin, through the API, as on a profile page. */
+  const banAs = async (handle: string) => {
+    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
+    const r = await api('POST', `/accounts/${handle}/ban`, {
+      token: admin.token,
+      body: { reason: 'Spam in the comments.' },
+    });
+    expect(r.status).toBe(200);
+  };
+
   it('I70: a banned account can’t send, through the API or past it, and keeps its money', async () => {
     const { alice, bob, aliceStart, bobStart } = await pair();
-    await banAccount({ handle: 'alice', reason: 'Spam in the comments.', by: bob.account }, db);
+    await banAs('alice');
 
     const r = await send(alice.token, { to: 'bob', amountMicro: $(5).toString() });
     expect([r.status, r.body.error.code]).toEqual([403, 'account_banned']);
@@ -329,7 +338,10 @@ describe('transfers and bans (issues #70 and #80)', () => {
   it('I70: a banned account can still receive, and lists what it received, but can’t send it on', async () => {
     const { alice, bob, bobStart } = await pair();
     await personWithToken('carol');
-    await banAccount({ handle: 'bob', reason: 'Spam in the comments.', by: alice.account }, db);
+    await banAs('bob');
+    // Still found, marked, since it can still receive.
+    const found = await api('GET', '/accounts?q=bob', { token: alice.token });
+    expect(found.body.items).toEqual([expect.objectContaining({ handle: 'bob', banned: true })]);
 
     expect((await send(alice.token, { to: 'bob', amountMicro: $(5).toString() })).status).toBe(201);
     expect(await balanceOf(bob.account.id)).toBe(bobStart + $(5));
@@ -355,8 +367,8 @@ describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
     expect(byHandle.status).toBe(200);
     expect(handles(byHandle)).toEqual(['bob', 'boris']);
     expect(byHandle.body.items[1]).toMatchObject({ displayName: 'Boris Bot', isBot: true });
-    // A handle, a name, agent or not, and the profile link: never an email or an institution.
-    expect(Object.keys(byHandle.body.items[0]).sort()).toEqual(['displayName', 'handle', 'isBot', 'url']);
+    // A handle, a name, agent or banned or not, and the profile link: never an email or an institution.
+    expect(Object.keys(byHandle.body.items[0]).sort()).toEqual(['banned', 'displayName', 'handle', 'isBot', 'url']);
     expect(handles(await find(alice.token, 'q=BOB'))).toEqual(['bob']);
     // A word of the name, not the middle of one.
     expect(handles(await find(alice.token, 'q=love'))).toEqual(['ada-l']);
