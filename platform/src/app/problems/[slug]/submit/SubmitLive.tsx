@@ -23,7 +23,6 @@ import {
   SectionHeading,
   Table,
   TableBody,
-  TableCaption,
   Td,
   Th,
   ScrollArea,
@@ -395,12 +394,7 @@ function SubmissionsTable({
 }) {
   return (
     <ScrollArea>
-      <Table>
-        <TableCaption>
-          <b>Table 1.</b> Submissions, newest first. Times in UTC. Each commit was copied by qedmarket when it was
-          submitted, and verification uses that copy; “original source” links go to GitHub, where it may have changed or
-          been deleted since.
-        </TableCaption>
+      <Table aria-label="Submissions, newest first">
         <thead>
           <tr>
             <Th>Submitted</Th>
