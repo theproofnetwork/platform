@@ -22,7 +22,7 @@ import type { Plan, PlannedStep } from '@/lib/contract/expand';
 import { archiveKey, archiveObject, archiveOf, kept } from '@/server/compute/archive';
 import { evidenceKey } from '@/server/compute/evidence';
 import { copiesOf, endImage, holdsImage, IMAGE_LEASE_MS, imageKey, leaseImage } from '@/server/compute/images';
-import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch } from '@/server/compute/fetches';
+import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch, storedBundle } from '@/server/compute/fetches';
 import { snapshotKey, sourcesKey } from '@/server/snapshots/key';
 import {
   failed,
@@ -268,6 +268,10 @@ async function takeFetch(req: Request, deps: Deps): Promise<Response> {
     commit: row.commit,
     ...(row.keepFile ? { keepFile: row.keepFile } : {}),
   };
+  // Of a commit fetched before, keeping another file: that bundle is read, and none is uploaded again.
+  const stored = await storedBundle(deps.db, row);
+  if (stored)
+    body.bundle = { url: presign(deps.store, 'GET', snapshotKey(stored.sha256), URL_SECONDS, {}, now), ...stored };
   return json(body);
 }
 
@@ -285,9 +289,8 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
     const file = z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(max) }).safeParse(body?.file);
     if (!file.success) throw new HttpError(400, 'invalid_body');
     if (!(await holdsFetch(deps.db, id, leaseNo.data, now))) throw new HttpError(409, 'lease_lost');
-    const headers = uploadHeaders(file.data);
     const key = sources ? sourcesKey(file.data.sha256) : snapshotKey(file.data.sha256);
-    return json({ url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers });
+    return json(single(deps, key, file.data, now));
   }
   let result: FetchReport | null = null;
   if (action === 'report') {
@@ -374,8 +377,20 @@ async function place(deps: Deps, key: string, file: { sha256: string; bytes: num
   if (file.bytes > SINGLE_BYTES) {
     return { multipart: await openMultipart(deps.store, key, file.bytes, now, deps.send) };
   }
+  return single(deps, key, file, now);
+}
+
+/**
+ * Where to put a file in one request. The store may refuse one that is there before it has read
+ * the body, which a node may see only as a broken connection: then it asks (`headUrl`, #126).
+ */
+function single(deps: Deps, key: string, file: { sha256: string; bytes: number }, now: Date) {
   const headers = uploadHeaders(file);
-  return { url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now), headers };
+  return {
+    url: presign(deps.store, 'PUT', key, URL_SECONDS, headers, now),
+    headers,
+    headUrl: presign(deps.store, 'HEAD', key, URL_SECONDS, {}, now),
+  };
 }
 
 async function close(
@@ -405,6 +420,8 @@ function uploadHeaders(file: { sha256: string; bytes: number }): Record<string, 
 }
 
 const LeaseNo = z.number().int().min(1);
+/** Why a node couldn't run a job (`/failed`): a bad copy of an image, no disk for it, or else. */
+const FailureCause = z.enum(['bad_copy', 'no_room', 'error']);
 
 async function onJob(req: Request, deps: Deps, jobId: string, action: string): Promise<Response> {
   const now = deps.now?.() ?? new Date();
@@ -425,11 +442,13 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     });
   }
   if (action === 'failed') {
-    const badCopy = z
-      .strictObject({ digest: Sha256, sha256: Sha256 })
-      .safeParse((body as { badCopy?: unknown } | null)?.badCopy);
-    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data })))
+    const given = body as { badCopy?: unknown; cause?: unknown } | null;
+    const badCopy = z.strictObject({ digest: Sha256, sha256: Sha256 }).safeParse(given?.badCopy);
+    // Only a word from a list: what else a node knows of it stays in its own log.
+    const cause = FailureCause.catch('error').parse(given?.cause);
+    if (!(await failed(deps.db, jobId, leaseNo.data, { ...options, badCopy: badCopy.data, cause })))
       throw new HttpError(409, 'lease_lost');
+    console.warn(JSON.stringify({ level: 'warn', msg: 'job failed on its node', jobId, cause }));
     return json({});
   }
   if (action === 'report') {

@@ -27,6 +27,7 @@ export const API_ERROR_CODES = [
   'unauthorized',
   'forbidden',
   'session_required',
+  'account_banned',
   'rate_limited',
   'locator_conflict',
   'invalid_job',
@@ -45,6 +46,8 @@ export const API_ERROR_CODES = [
   'challenge_being_checked',
   'verifier_not_ready',
   'verifier_unusable',
+  'not_stalled',
+  'not_copied',
   'challenge_invalid',
   'challenge_not_checked',
   'method_not_allowed',
@@ -99,6 +102,7 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   insufficient_shares: 409,
   slippage_exceeded: 409,
   invalid_market: 409,
+  account_banned: 403,
 };
 
 export function fromEngineError(err: EngineError): ApiError {

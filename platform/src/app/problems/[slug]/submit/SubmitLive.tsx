@@ -45,6 +45,8 @@ import {
   type FieldInput,
   type SubmissionJson,
   type Target,
+  type VerifierStatus,
+  verifierNotice,
 } from '@/lib/submissions';
 import { shortId } from '@/lib/problem-numbers';
 import type { Statement as StatementJson } from '@/lib/statement';
@@ -58,6 +60,8 @@ export interface SubmitInitial {
   fields: Record<string, Fields>;
   /** The Lean statement of each challenge, highlighted, by challenge id: what a proof must prove. */
   statements: Record<string, StatementJson>;
+  /** Whether each verifier takes submissions now, by verifier id (issue #82). */
+  verifiers: Record<string, VerifierStatus>;
   submissions: { items: SubmissionJson[]; nextCursor: string | null };
   viewer: { signedIn: boolean; positions: PositionJson[] };
 }
@@ -87,6 +91,8 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
   const passed = list.items.filter((s) => s.status === 'passed');
   const rest = list.items.filter((s) => s.status !== 'passed');
   const pending = list.items.some((s) => isPending(s.status));
+  // A verifier that can't run takes no submissions: the form would only make a run nobody can judge.
+  const notice = verifierNotice(initial.verifiers[target.verifierId]);
 
   const refresh = useCallback(async () => {
     try {
@@ -161,23 +167,33 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
         )
       )}
 
-      {/* Signed out too: the repository and commit typed are kept through sign-in (#140's review). */}
-      <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
-        <SubmitForm
-          key={`${index}:${kept ? 'kept' : 'new'}`}
-          kept={kept}
-          problemId={problem.id}
-          target={target}
-          fields={initial.fields[target.verifierId] ?? {}}
-          signedOut={!initial.viewer.signedIn}
-        />
-        <div>
-          <Payout target={target} positions={initial.viewer.positions} signedIn={initial.viewer.signedIn} />
-          <div className="mt-1.5 text-right text-xs text-faint">
+      {notice ? (
+        // The verifier takes no submissions now (issue #82): say so instead of the form.
+        <Panel role="status" title="No submissions for now" className="mx-auto mt-8 max-w-[640px]">
+          <p className="text-subtle">{notice}</p>
+          <div className="mt-2 text-xs text-faint">
             <MarketContract market={contracted} />
           </div>
+        </Panel>
+      ) : (
+        // Signed out too: the repository and commit typed are kept through sign-in (#140's review).
+        <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
+          <SubmitForm
+            key={`${index}:${kept ? 'kept' : 'new'}`}
+            kept={kept}
+            problemId={problem.id}
+            target={target}
+            fields={initial.fields[target.verifierId] ?? {}}
+            signedOut={!initial.viewer.signedIn}
+          />
+          <div>
+            <Payout target={target} positions={initial.viewer.positions} signedIn={initial.viewer.signedIn} />
+            <div className="mt-1.5 text-right text-xs text-faint">
+              <MarketContract market={contracted} />
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="mt-12">
         <SectionHeading className="mb-1">Submissions</SectionHeading>

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { MarketJson } from '@/components/market-types';
@@ -19,8 +20,10 @@ import {
   type SubmissionJson,
 } from '@/lib/submissions';
 import { toWire } from '@/server/api/http';
+import { viewerFromHeaders } from '@/server/auth';
 import { findSubmission, marketsOnPair } from '@/server/views';
 import { MarketContract } from '@/app/problems/[slug]/MarketContract';
+import { OperatorActions } from './OperatorActions';
 import { RefreshWhile } from './RefreshWhile';
 
 export const dynamic = 'force-dynamic';
@@ -60,10 +63,12 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
   const git = s.locator.git;
   const pending = isPending(s.status);
   const params_ = Object.entries(s.locator.params);
+  // Admins can move a stalled submission on (issue #109).
+  const operator = s.status === 'stalled' && (await viewerFromHeaders(await headers()))?.isAdmin === true;
 
   return (
     <main className="mx-auto max-w-[560px]">
-      {pending && <RefreshWhile ms={10_000} />}
+      {pending && !operator && <RefreshWhile ms={10_000} />}
       <p className="mt-2 text-center font-sans text-[13px] text-muted">A proof submitted for</p>
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">
         {problem ? (
@@ -175,6 +180,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           className="mt-2"
         />
       </Panel>
+      {operator && <OperatorActions id={s.id} />}
 
       <div className="mt-6 font-sans text-sm">
         <h2 className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">Counts for</h2>

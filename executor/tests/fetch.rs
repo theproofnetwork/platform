@@ -2,7 +2,7 @@
 //! needs a network and root, is played by the git on this machine, except in
 //! `reaches_one_host_only`. Needs `EXECUTOR_TEST_RUNSC` and `EXECUTOR_TEST_GIT_ROOTFS`.
 use executor::api::Api;
-use executor::contract::{End, FetchLease, Limits, Resources};
+use executor::contract::{End, FetchLease, Limits, Resources, StoredBundle};
 use executor::fetch::Fetcher;
 use executor::files::sha256_hex;
 use executor::images::TOOLS;
@@ -90,7 +90,8 @@ fn digest(repo: &Path) -> String {
 /// What a Worker was asked.
 type Calls = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
-fn worker() -> (String, Calls) {
+/// Serves `bundle` as the stored bundle.
+fn worker(bundle: Vec<u8>) -> (String, Calls) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let calls = Calls::default();
@@ -116,16 +117,22 @@ fn worker() -> (String, Calls) {
             let answer = if path.ends_with("/upload") {
                 let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 let bytes = body["file"]["bytes"].as_u64().unwrap();
-                format!(r#"{{"url":"{base}/put","headers":{{"content-length":"{bytes}"}}}}"#)
+                // The browsable copy (#148) goes to its own place, so a test can tell it from the bundle.
+                let put = if body["of"] == "sources" { "put-sources" } else { "put" };
+                format!(r#"{{"url":"{base}/{put}","headers":{{"content-length":"{bytes}"}}}}"#).into_bytes()
+            } else if path == "/bundle" {
+                bundle.clone()
             } else {
-                "{}".into()
+                b"{}".to_vec()
             };
             seen.lock().unwrap().push((path, body));
+            let stream = reader.get_mut();
             let _ = write!(
-                reader.get_mut(),
-                "HTTP/1.1 200 x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                stream,
+                "HTTP/1.1 200 x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                 answer.len()
             );
+            let _ = stream.write_all(&answer);
         }
     });
     (url, calls)
@@ -193,7 +200,25 @@ impl Setup {
         commit: &str,
         keep: Option<&str>,
     ) -> (Option<serde_json::Value>, Option<Vec<u8>>, Option<Vec<u8>>) {
-        let (url, calls) = worker();
+        let ((report, bundle), (sources, _)) = self.fetch_stored(half, commit, keep, Vec::new());
+        (report, bundle, sources)
+    }
+
+    /// The same, with `bundle` as the stored bundle unless it is empty; and the browsable copy and what the
+    /// Worker was asked.
+    #[allow(clippy::type_complexity)]
+    fn fetch_stored(
+        &self,
+        half: &Half,
+        commit: &str,
+        keep: Option<&str>,
+        bundle: Vec<u8>,
+    ) -> (
+        (Option<serde_json::Value>, Option<Vec<u8>>),
+        (Option<Vec<u8>>, Vec<String>),
+    ) {
+        let stored = (!bundle.is_empty()).then(|| (sha256_hex(&bundle), bundle.len() as u64));
+        let (url, calls) = worker(bundle);
         let images = Images {
             dir: self.dir.path().join("images"),
             crane: "/bin/false".into(),
@@ -214,6 +239,11 @@ impl Setup {
             repo_url: "https://github.com/example/x".into(),
             commit: commit.into(),
             keep_file: keep.map(Into::into),
+            bundle: stored.map(|(sha256, bytes)| StoredBundle {
+                url: format!("{url}/bundle"),
+                sha256,
+                bytes,
+            }),
         };
         Fetcher {
             api: &api,
@@ -227,11 +257,10 @@ impl Setup {
         let find = |end: &str| calls.iter().find(|(p, _)| p.ends_with(end)).map(|(_, b)| b.clone());
         let report =
             find("/report").map(|b| serde_json::from_slice::<serde_json::Value>(&b).unwrap()["report"].clone());
-        let mut puts = calls
-            .iter()
-            .filter(|(p, _)| p.ends_with("/put"))
-            .map(|(_, b)| b.clone());
-        (report, puts.next(), puts.next())
+        (
+            (report, find("/put")),
+            (find("/put-sources"), calls.iter().map(|(p, _)| p.clone()).collect()),
+        )
     }
 }
 
@@ -284,6 +313,91 @@ fn copies_a_repository_with_the_reference_digest() {
     let saw = half.saw.lock().unwrap();
     assert!(matches!(&saw[0], (n, Allow::Https(ips)) if n == "fetch" && !ips.is_empty()));
     assert_eq!(saw[1], ("inspect".into(), Allow::Nothing));
+}
+
+/// #126: a challenge and a submission on one commit keep different files. The second fetch
+/// reads its file from the bundle the first stored, and neither fetches nor uploads it.
+#[test]
+fn reads_a_stored_bundle_and_uploads_no_bundle() {
+    let s = setup!();
+    let repo = s.repo(|r| fs::write(r.join("B.lean"), "theorem b : True := trivial\n").unwrap());
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let bundle = s.dir.path().join("stored.bundle");
+    git(
+        &repo,
+        &[
+            "bundle",
+            "create",
+            "--quiet",
+            bundle.to_str().unwrap(),
+            "refs/heads/snapshot",
+        ],
+    );
+    let bundle = fs::read(bundle).unwrap();
+    // Were the repository fetched, this would end it.
+    let half = s.sandbox(
+        &repo,
+        Some(End::SandboxError {
+            message: "fetched".into(),
+        }),
+    );
+    let ((report, uploaded), (_, asked)) = s.fetch_stored(&half, &commit, Some("B.lean"), bundle.clone());
+    let report = report.unwrap();
+    assert_eq!(report["kind"], "fetched");
+    assert_eq!(report["sha256"], digest(&repo));
+    assert_eq!(report["keptFile"], "theorem b : True := trivial\n");
+    assert_eq!(report["bundleSha256"], sha256_hex(&bundle));
+    assert_eq!(report["bytes"], bundle.len());
+    assert!(uploaded.is_none());
+    // Only the browsable copy (#148) may still be uploaded, never the bundle again.
+    assert!(asked.iter().all(|p| !p.ends_with("/put")), "{asked:?}");
+    let saw: Vec<String> = half.saw.lock().unwrap().iter().map(|(n, _)| n.clone()).collect();
+    assert_eq!(saw, ["inspect"]);
+}
+
+/// A stored bundle whose bytes aren't those the lease names is never read: the node failed.
+#[test]
+fn a_stored_bundle_with_another_hash_is_not_taken() {
+    let s = setup!();
+    let repo = s.repo(|r| fs::write(r.join("a"), "a").unwrap());
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let half = s.sandbox(&repo, None);
+    let (url, calls) = worker(b"not this".to_vec());
+    let images = Images {
+        dir: s.dir.path().join("images"),
+        crane: "/bin/false".into(),
+        max_bytes: 1,
+        sandbox: &half,
+    };
+    fs::create_dir_all(&images.dir).unwrap();
+    std::os::unix::fs::symlink(&s.rootfs, images.dir.join(digest_of(TOOLS).unwrap())).unwrap();
+    let api = Api::new(&url, "t", true).unwrap();
+    let lease = FetchLease {
+        fetch_id: "7434476e-e70d-4d74-82e0-d2fce96099f0".into(),
+        lease_no: 1,
+        token: "t".into(),
+        leased_for_ms: 100_000,
+        repo_url: "https://github.com/example/x".into(),
+        commit,
+        keep_file: None,
+        bundle: Some(StoredBundle {
+            url: format!("{url}/bundle"),
+            sha256: "a".repeat(64),
+            bytes: 8,
+        }),
+    };
+    let fetcher = Fetcher {
+        api: &api,
+        images: &images,
+        sandbox: &half,
+        work: s.dir.path(),
+    };
+    fetcher.run(&lease, Instant::now()).unwrap();
+    let calls = calls.lock().unwrap();
+    let paths: Vec<&str> = calls.iter().map(|(p, _)| p.as_str()).collect();
+    assert!(paths.iter().any(|p| p.ends_with("/failed")), "{paths:?}");
+    assert!(!paths.iter().any(|p| p.ends_with("/report")), "{paths:?}");
+    assert!(half.saw.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -407,7 +521,7 @@ fn reaches_one_host_only() {
         work: s.dir.path().join("runsc2"),
     });
     fs::create_dir_all(&half.0.work).unwrap();
-    let (url, calls) = worker();
+    let (url, calls) = worker(Vec::new());
     let images = Images {
         dir: s.dir.path().join("images2"),
         crane: "/bin/false".into(),
@@ -425,6 +539,7 @@ fn reaches_one_host_only() {
         repo_url: repo.into(),
         commit: commit.into(),
         keep_file: Some("README".into()),
+        bundle: None,
     };
     let fetcher = Fetcher {
         api: &api,

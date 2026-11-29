@@ -11,6 +11,7 @@ import { ProblemCard } from '@/components/cards/Cards';
 import type { CardJson } from '@/lib/cards';
 import { cardsFor } from '@/server/cards';
 import {
+  Badge,
   BoxHeading,
   Button,
   Collapsible,
@@ -600,6 +601,12 @@ function MarketList({
           card && (
             <li key={m.id} className="[&>article]:h-full">
               <ProblemCard card={card} size="wide">
+                {(m.creatorBanned || m.challenge.creatorBanned) && (
+                  // Whoever opened the market or made its challenge is banned (issue #80).
+                  <Badge tone="down" className="relative z-10 mt-1.5 inline-block">
+                    creator banned
+                  </Badge>
+                )}
                 {held && held.length > 0 && <Holdings m={m} held={held} pnl={pnl} />}
               </ProblemCard>
             </li>

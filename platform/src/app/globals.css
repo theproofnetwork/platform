@@ -1,17 +1,32 @@
 @import 'tailwindcss';
 
 /*
- * The gap between an amount and \$ is a narrow no-break space (U+202F, `CURRENCY_GAP`). Fonts draw it
+ * The gap between an amount and 𝕚 is a narrow no-break space (U+202F, `CURRENCY_GAP`). Fonts draw it
  * anywhere from under 2px (serif, sans) to a whole digit (monospace), and differently on every system.
- * This face draws that one character, and nothing else (`unicode-range`), as an empty glyph 0.214em
- * wide: 3px at 14px, in every font stack (#77). Embedded, so it is the same everywhere; 620 bytes,
- * made with fontTools (FontBuilder: one glyph, advance 214 of 1000 units).
+ * This face draws that one character, and nothing else (`unicode-range`), as an empty glyph of no
+ * width, in every font stack (#77; 3px, then none on #78: 𝕚 brings its own side bearing). It still keeps
+ * the amount and the symbol on one line. Embedded, so it is the same everywhere, made with fontTools
+ * (FontBuilder: one glyph, advance 0).
  */
 @font-face {
   font-family: 'Currency gap';
-  src: url('data:font/ttf;base64,AAEAAAAKAIAAAwAgT1MvMmUO4qEAAAEoAAAAYGNtYXAADCCCAAABkAAAADRnbHlmAAAAAAAAAcwAAAABaGVhZC1315AAAACsAAAANmhoZWEDIgARAAAA5AAAACRobXR4ANYAAAAAAYgAAAAIbG9jYQAAAAAAAAHEAAAABm1heHAAAwACAAABCAAAACBuYW1l8V0lZwAAAdAAAABvcG9zdG9oeN4AAAJAAAAALAABAAAAAQAAtvGq5V8PPPUAAwPoAAAAAOcwy1gAAAAA5zDLWAAAAAAAAAAAAAAAAwACAAAAAAAAAAEAAAMg/zgAAADWAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAACAAEAAAACAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwDWAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAPz8/PwAAIC8gLwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAAAAAAANYAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAgL///AAAgL///39IAAQAAAAAAAAAAAAAAAAAAAAAAAAAEADYAAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAwABBAkAAQAYABMAAwABBAkAAgAOACtDdXJyZW5jeSBnYXBSZWd1bGFyAEMAdQByAHIAZQBuAGMAeQAgAGcAYQBwAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIFbm5ic3A=')
+  src: url('data:font/ttf;base64,AAEAAAAKAIAAAwAgT1MvMmUO4qEAAAEoAAAAYGNtYXAADCCCAAABkAAAADRnbHlmAAAAAAAAAcwAAAABaGVhZC144d4AAACsAAAANmhoZWEDIgAQAAAA5AAAACRobXR4AAAAAAAAAYgAAAAGbG9jYQAAAAAAAAHEAAAABm1heHAAAwACAAABCAAAACBuYW1l8V0lZwAAAdAAAABvcG9zdG9oeN4AAAJAAAAALAABAAAAAQAAuJuWTV8PPPUAAwPoAAAAAOcwy1gAAAAA5zHVpgAAAAAAAAAAAAAAAwACAAAAAAAAAAEAAAMg/zgAAADWAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAEAAAACAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwDWAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAPz8/PwAAIC8gLwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAgL///AAAgL///39IAAQAAAAAAAAAAAAAAAAAAAAAAAAAEADYAAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAwABBAkAAQAYABMAAwABBAkAAgAOACtDdXJyZW5jeSBnYXBSZWd1bGFyAEMAdQByAHIAZQBuAGMAeQAgAGcAYQBwAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIFbm5ic3A=')
     format('truetype');
   unicode-range: U+202F;
+}
+
+/*
+ * The currency, 𝕚 (U+1D55A, `CURRENCY`), from a proportional face, in every stack: none of the site's fonts has
+ * it, and a monospace fallback gives it a whole character's cell, which reads as a wide gap before it (#78).
+ * The first face the system has: Cambria Math (Windows), STIX Two Math (macOS), Noto Sans Math or DejaVu
+ * Serif (Linux); with none of them the stack's own fallback draws it, as before.
+ */
+@font-face {
+  font-family: 'Currency gap';
+  src:
+    local('Cambria Math'), local('STIX Two Math'), local('STIXTwoMath-Regular'), local('Noto Sans Math'),
+    local('NotoSansMath-Regular'), local('DejaVu Serif'), local('DejaVuSerif');
+  unicode-range: U+1D55A;
 }
 
 @theme {
@@ -30,7 +45,7 @@
   --color-up: #1a7f37;
   --color-down: #b31b1b;
 
-  /* `Currency gap` first: it only draws the gap between an amount and \$, see the top of this file. */
+  /* `Currency gap` first: it only draws the gap between an amount and 𝕚, see the top of this file. */
   --font-serif: 'Currency gap', Georgia, 'Times New Roman', serif;
   --font-mono: 'Currency gap', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-sans: 'Currency gap', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
