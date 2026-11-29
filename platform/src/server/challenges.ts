@@ -233,12 +233,6 @@ export async function requireReady(
   throw new ApiError(422, 'verifier_unusable', `this verifier takes no new ${what}: ${reason}`);
 }
 
-/** Blocks a verifier for new markets, or allows it again (null). */
-export async function blockVerifier(id: string, reason: string | null, database: Db = getDb()): Promise<Verifier> {
-  const [row] = await database.update(verifiers).set({ blockedReason: reason }).where(eq(verifiers.id, id)).returning();
-  return row;
-}
-
 /** Verifiers an account may register per day, when not only admins may. */
 const PER_DAY = 5;
 

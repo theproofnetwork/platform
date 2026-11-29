@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, inArray, isNotNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
@@ -301,6 +301,53 @@ export async function releaseHeld(
   }
   if (started) wakeMachines();
   return done;
+}
+
+/**
+ * After a void: ends the submissions on the pair whose run had already
+ * started (or stalled) but that only voided markets count, as
+ * `couldnt_finish` with reason `market_voided`. The web app can't stop a run
+ * in the compute queue (its role can't change a job once queued,
+ * `db/grants.ts`), so the run goes on and is paid for, but its verdict is
+ * ignored: the outbox records a verdict only on a submission still waiting
+ * for one. Returns how many it ended.
+ */
+export async function endVoidedRuns(
+  pair: { challengeId: string; verifierId: string },
+  database: Db = getDb(),
+  now: Date = new Date(),
+): Promise<number> {
+  const waiting = inArray(submissions.status, ['queued', 'verifying', 'stalled']);
+  const live = await database
+    .select()
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, pair.challengeId),
+        eq(submissions.verifierId, pair.verifierId),
+        waiting,
+        isNull(submissions.heldAt),
+      ),
+    );
+  let ended = 0;
+  for (const submission of live) {
+    const row = await database.transaction(async (tx) => {
+      await lockPair(tx, submission);
+      if ((await fateOf(tx, submission)) !== 'cancel') return undefined;
+      const message = 'Every market it counted for was voided: its run was not stopped, but its verdict is ignored.';
+      const [done] = await tx
+        .update(submissions)
+        .set({ status: 'couldnt_finish', reason: 'market_voided', message, decidedAt: now })
+        .where(and(eq(submissions.id, submission.id), waiting, isNull(submissions.heldAt)))
+        .returning();
+      return done;
+    });
+    if (row) {
+      await afterVerdict(row, database);
+      ended++;
+    }
+  }
+  return ended;
 }
 
 /** Submissions of an account whose repositories are being copied. */
