@@ -91,6 +91,17 @@ export function isPending(status: SubmissionStatus): boolean {
   return status === 'snapshotting' || status === 'queued' || status === 'verifying' || status === 'stalled';
 }
 
+/**
+ * How often the submit page reloads its list, in ms, or null for never. Often
+ * while a listed submission waits for a verdict; slowly while a market is
+ * unresolved, since others' undecided submissions aren't listed (issue #144)
+ * and a pass can arrive with nothing pending in sight.
+ */
+export function pollEvery(statuses: SubmissionStatus[], markets: Pick<MarketJson, 'status'>[]): number | null {
+  if (statuses.some(isPending)) return 10_000;
+  return markets.some((m) => m.status !== 'resolved') ? 60_000 : null;
+}
+
 /** A status in words, for a table cell. */
 export const STATUS_LABEL: Record<SubmissionStatus, string> = {
   snapshotting: 'copying repository',
