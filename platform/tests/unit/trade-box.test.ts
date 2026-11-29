@@ -131,4 +131,15 @@ describe('the first-trade screen (#171)', () => {
       /^https:\/\/x\.com\/intent\/post\?text=I%20bet/,
     );
   });
+
+  it('F-171-AC13: offers X and LinkedIn as the standard button, in each service\'s colours', async () => {
+    const { ShareButtons } = await import('@/components/ShareDialog');
+    const html = renderToStaticMarkup(
+      createElement(ShareButtons, { text: 'I bet', url: 'https://q.test/p', services: ['x', 'linkedin'] }),
+    );
+    expect(html).toContain('href="https://x.com/intent/post?text=I%20bet&amp;url=https%3A%2F%2Fq.test%2Fp"');
+    expect(html).toContain('href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fq.test%2Fp"');
+    expect(html).not.toContain('bluesky');
+    expect(html.match(/class="cursor-pointer text-center/g)).toHaveLength(2);
+  });
 });

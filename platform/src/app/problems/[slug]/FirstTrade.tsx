@@ -1,7 +1,7 @@
 'use client';
 
 import { CopyField, Dialog, DialogContent, DialogTitle } from '@/components/ui';
-import { shareHref } from '@/components/ShareDialog';
+import { ShareButtons } from '@/components/ShareDialog';
 import { track } from '@/lib/track';
 
 /** Set once the first-trade screen has shown in this browser: it shows once, never again (#171). */
@@ -58,7 +58,7 @@ function Confetti() {
 
 /**
  * After a person's first trade (#171): congratulations, with confetti, and what they bet as a sentence to
- * copy or post on X, linking the problem. Shown once per browser (`FIRST_TRADE_KEY`).
+ * copy, or post on X or LinkedIn, linking the problem. The text shows once: in the field it is copied from. Shown once per browser (`FIRST_TRADE_KEY`).
  */
 export function FirstTradeDialog({
   trade,
@@ -76,25 +76,21 @@ export function FirstTradeDialog({
         <p className="mt-1 text-sm text-muted">
           Congratulations: you&apos;re in the market. Tell people what you think.
         </p>
-        <blockquote className="mt-5 border border-rule bg-highlight px-4 py-3 text-left font-serif text-[16px] leading-snug">
-          {statement}
-        </blockquote>
-        <div className="mt-3 text-left">
+        <div className="mt-5 text-left">
           <CopyField
+            wrap
             value={trade ? `${statement} ${trade.url}` : ''}
             onCopied={() => track('share_copied', { target: 'link', variant: 'first_trade' })}
           />
         </div>
         {trade && (
-          <a
-            href={shareHref('x', statement, trade.url)}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => track('share_sent', { target: 'x', variant: 'first_trade' })}
-            className="mt-4 block w-full bg-black py-2.5 text-center font-sans text-[15px] font-semibold text-white hover:no-underline"
-          >
-            Post on X
-          </a>
+          <ShareButtons
+            text={statement}
+            url={trade.url}
+            services={['x', 'linkedin']}
+            variant="first_trade"
+            className="mt-4"
+          />
         )}
       </DialogContent>
     </Dialog>

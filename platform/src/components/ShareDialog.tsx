@@ -1,7 +1,7 @@
 'use client';
 
 import { Share } from 'lucide-react';
-import { Button, CopyField, Dialog, DialogContent, DialogTitle, DialogTrigger } from './ui';
+import { Button, CopyField, Dialog, DialogContent, DialogTitle, DialogTrigger, cn } from './ui';
 import { track } from '@/lib/track';
 
 /** The marks are Simple Icons' (CC0), drawn in `currentColor` on a 24-unit square. */
@@ -51,6 +51,53 @@ export function shareHref(service: ShareService, text: string, url: string): str
 }
 
 /**
+ * Each service's share link, as a `Button` in the service's own colours and mark. Plain links: no script
+ * of theirs is loaded, and nothing is posted until the person does it there. Counted as `share_sent`,
+ * with `variant` when given (the first-trade screen's, #171).
+ */
+export function ShareButtons({
+  text,
+  url,
+  services = Object.keys(SERVICES) as ShareService[],
+  variant,
+  className,
+}: {
+  text: string;
+  url: string;
+  services?: ShareService[];
+  variant?: string;
+  className?: string;
+}) {
+  return (
+    <div className={cn('grid grid-cols-2 gap-2 max-[360px]:grid-cols-1', className)}>
+      {services.map((service) => {
+        const s = SERVICES[service];
+        return (
+          <Button
+            key={service}
+            asChild
+            size="md"
+            className={cn('inline-flex items-center justify-center gap-2 hover:opacity-90', s.className)}
+          >
+            <a
+              href={shareHref(service, text, url)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => track('share_sent', variant ? { target: service, variant } : { target: service })}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4 fill-current">
+                <path d={s.path} />
+              </svg>
+              {s.name}
+            </a>
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
  * Share a page: a button that opens a dialog with X, LinkedIn, Bluesky and
  * WhatsApp, each in its own colours and mark, then the link to copy. Each
  * service's button is a plain link to its share page: no script of theirs
@@ -86,26 +133,7 @@ export function ShareDialog({
       <DialogContent>
         <DialogTitle className="mb-1 font-serif text-lg font-normal">{title}</DialogTitle>
         <p className="mb-4 text-muted">{text}</p>
-        <div className="grid grid-cols-2 gap-2 max-[360px]:grid-cols-1">
-          {(Object.keys(SERVICES) as ShareService[]).map((service) => {
-            const s = SERVICES[service];
-            return (
-              <a
-                key={service}
-                href={shareHref(service, text, url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => track('share_sent', { target: service })}
-                className={`inline-flex items-center justify-center gap-2 px-3 py-2 font-sans text-sm leading-[normal] font-semibold hover:no-underline hover:opacity-90 ${s.className}`}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4 fill-current">
-                  <path d={s.path} />
-                </svg>
-                {s.name}
-              </a>
-            );
-          })}
-        </div>
+        <ShareButtons text={text} url={url} />
         <div className="mt-5 mb-1 font-sans text-[13px] text-muted">Or copy the link</div>
         <CopyField value={url} onCopied={() => track('share_copied', { target: 'link' })} />
       </DialogContent>
