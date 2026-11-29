@@ -884,7 +884,11 @@ fn passes_access_at_the_worker_and_nowhere_else() {
         }
     });
     let api = Api::new(&url, "t", true).unwrap().with_access("id1", "secret1");
-    assert!(api.lease().unwrap().is_none());
+    let held = executor::contract::Held {
+        images: vec!["a".repeat(64)],
+        trees: vec![],
+    };
+    assert!(api.lease(&held).unwrap().is_none());
     let to = tempfile::tempdir().unwrap();
     assert!(
         api.download(&format!("{url}/get"), "x", &to.path().join("f"), &|| false)
@@ -892,6 +896,10 @@ fn passes_access_at_the_worker_and_nowhere_else() {
     );
     let heads = heads.lock().unwrap();
     assert!(heads[0].contains("cf-access-client-id: id1") && heads[0].contains("cf-access-client-secret: secret1"));
+    // And what it has unpacked, so that it gets a job that needs it (#23).
+    let (_, body) = heads[0].split_once("\r\n\r\n").unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body, serde_json::json!({ "images": ["a".repeat(64)], "trees": [] }));
     assert!(heads[1].starts_with("get") && !heads[1].contains("access"));
 }
 

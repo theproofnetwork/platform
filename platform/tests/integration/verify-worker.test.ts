@@ -4,7 +4,7 @@ import { asc, eq, ne } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { fetches, fetchUsage, jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
-import { Lease, Manifest, type StepReport } from '@/lib/contract';
+import { Lease, Manifest, MAX_HELD_IMAGES, MAX_HELD_TREES, type StepReport } from '@/lib/contract';
 import { LEAN } from '../../scripts/stand-in';
 import { processOutbox } from '@/server/compute/outbox';
 import { expire, MAX_RETRIES } from '@/server/compute/queue';
@@ -16,7 +16,7 @@ import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapsho
 import { settleDue } from '@/server/verification/outcome';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { EVERY_SUBMISSION, findEvidence } from '@/server/views';
-import { handle, leaseToken, registerNode, type Deps } from '@/verify-worker/app';
+import { handle, leaseToken, MAX_LEASE_BODY_BYTES, registerNode, type Deps } from '@/verify-worker/app';
 import { presign } from '@/verify-worker/presign';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
@@ -139,6 +139,80 @@ describe('leasing', () => {
   });
 
   it('answers 204 when there is nothing to do', async () => expect((await post('/v1/lease', token)).status).toBe(204));
+
+  it('keeps what a node says it has unpacked, capped and only hashes (#23)', async () => {
+    const hashes = (n: number, from: number) =>
+      Array.from({ length: n }, (_, i) => (from + i).toString(16).padStart(64, '0'));
+    const images = [...hashes(70, 0), 'x', 7];
+    const trees = [...hashes(300, 1000), '../etc'];
+    expect((await post('/v1/lease', token, { images, trees, more: 'ignored' })).status).toBe(204);
+    const [node] = await db.select().from(nodes);
+    expect(node.heldImages).toEqual(hashes(64, 0));
+    expect(node.heldTrees).toEqual(hashes(256, 1000));
+    expect(node.heldAt).toEqual(now);
+  });
+
+  it('leases as before to a node that says nothing, or nothing that can be read (#23)', async () => {
+    await post('/v1/lease', token, { images: [sha] });
+    for (const body of ['not json', JSON.stringify({ images: 'all' })]) {
+      const res = await handle(
+        new Request('https://verify.test/v1/lease', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+          body,
+        }),
+        deps,
+      );
+      expect(res.status).toBe(204);
+      expect((await db.select().from(nodes))[0]).toMatchObject({ heldImages: [], heldTrees: [] });
+    }
+    await submit();
+    expect((await post('/v1/lease', token)).status).toBe(200);
+  });
+
+  it('refuses a lease request over its own limit, without reading what it says (#23)', async () => {
+    const most = (n: number) => Array.from({ length: n }, (_, i) => i.toString(16).padStart(64, '0'));
+    // As much as a node may say fits well within it.
+    const full = { images: most(MAX_HELD_IMAGES), trees: most(MAX_HELD_TREES) };
+    expect(JSON.stringify(full).length).toBeLessThan(MAX_LEASE_BODY_BYTES / 2);
+    expect((await post('/v1/lease', token, full)).status).toBe(204);
+    // 100,000 short strings, well below the 4 MB other routes take, aren't read at all.
+    const flood = { images: [sha], trees: Array.from({ length: 100_000 }, () => 'x') };
+    expect((await post('/v1/lease', token, flood)).status).toBe(413);
+    // Nor when it doesn't say how long it is.
+    const unsized = new Request('https://verify.test/v1/lease', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(JSON.stringify({ images: [sha], pad: 'x'.repeat(MAX_LEASE_BODY_BYTES) })));
+          c.close();
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit);
+    expect((await handle(unsized, deps)).status).toBe(413);
+    const [node] = await db.select().from(nodes);
+    expect(node.heldImages).toEqual(full.images);
+  });
+
+  it('gives a node that says it has everything the same inputs to check by hash (#23)', async () => {
+    await submit(1);
+    await submit(2);
+    const other = await registerNode(db, 'node-2', new Date(now.getTime() + 3_600_000), FOUR);
+    const said = Lease.parse(await (await post('/v1/lease', token, { images: [sha], trees: ['c'.repeat(64)] })).json());
+    const silent = Lease.parse(await (await post('/v1/lease', other)).json());
+    expect(said.jobId).not.toBe(silent.jobId);
+    // What is given with a hash is checked by the node, whatever it said it has.
+    const hashes = (l: Lease) => [
+      Object.keys(l.inputs).sort(),
+      at(l.inputs['job.challenge']).sha256,
+      at(l.inputs['job.challenge']).tree,
+      l.images,
+    ];
+    expect(hashes(said)).toEqual(hashes(silent));
+    expect(at(said.inputs['job.challenge']).sha256).toBe('c'.repeat(64));
+  });
 
   it.each([
     ['no token', async () => null],
@@ -679,10 +753,12 @@ describe('quota', () => {
     await db.update(markets).set({ dueAt: new Date(Date.now() - 1) });
     expect(await settleDue(null, db)).toEqual([]);
     expect(await finishSnapshots(db, new Date(Date.now() + 25 * 3_600_000))).toBe(1);
-    expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0]).toMatchObject({
-      status: 'couldnt_finish',
-      reason: 'too_many_runs',
-    });
+    const [ended] = await db.select().from(submissions).where(eq(submissions.id, mine.id));
+    expect(ended).toMatchObject({ status: 'couldnt_finish', reason: 'too_many_runs' });
+    // That is ours, not a verdict: it may be submitted again for 2 days, and then the market resolves (issue #85).
+    expect((await db.select().from(markets))[0].status).toBe('open');
+    const over = new Date(ended.decidedAt!.getTime() + 2 * 86_400_000 + 1_000);
+    expect(await settleDue(null, db, over)).toHaveLength(1);
     expect((await db.select().from(markets))[0].status).toBe('resolved');
   });
 

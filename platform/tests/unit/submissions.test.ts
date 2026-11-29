@@ -103,7 +103,7 @@ describe('proof submissions (issue #68)', () => {
 
   it('I68-AC6: a submission counts for the markets on its pair due at or after it was made', () => {
     const markets = [market('a', -5), market('b', 0), market('c', 30), market('d', 30, {}, 'c2')];
-    const counted = countsFor({ challengeId: 'c1', verifierId: 'v1', createdAt: at(0) }, markets);
+    const counted = countsFor({ challengeId: 'c1', verifierId: 'v1', countsAt: at(0) }, markets);
     expect(counted.map((m) => m.id)).toEqual(['b', 'c']);
   });
 

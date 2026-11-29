@@ -198,6 +198,10 @@ export const jobs = verify.table(
     halfBytes: bigint('half_bytes', { mode: 'bigint' })
       .notNull()
       .default(sql`0`),
+    /** The digests of its steps' images, for a node that has them unpacked (`lease`). */
+    images: text('images').array().notNull().default([]),
+    /** The hashes of the directories it reads from earlier groups, which nodes keep unpacked. */
+    reads: text('reads').array().notNull().default([]),
   },
   (t) => [
     uniqueIndex('jobs_group_key').on(t.runId, t.group),
@@ -299,6 +303,19 @@ export const nodes = verify.table(
     failedAt: at('failed_at'),
     /** Which executor it runs. */
     bundle: text('bundle'),
+    /**
+     * What it said it has, when it last asked for a job: unpacked images by digest, and unpacked
+     * directories by hash. Only for choosing which job it gets; its inputs are checked anyway.
+     */
+    heldImages: text('held_images').array().notNull().default([]),
+    heldTrees: text('held_trees').array().notNull().default([]),
+    heldAt: at('held_at'),
+    /**
+     * How its last leases ended, the oldest first: true when it reported what it ran, false when
+     * it failed a job (or had no room for it, or its lease ran out) that then ended well on another
+     * node, as for `failures`. Only what it has unpacked counts on this (`lease`); at most `ENDS_KEPT`.
+     */
+    endedWell: boolean('ended_well').array().notNull().default([]),
     /** Machines the autoscaler started. Others, such as a developer's, have none of these. */
     instanceId: text('instance_id'),
     startedAt: at('started_at'),

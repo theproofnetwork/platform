@@ -105,7 +105,7 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
 export const MARKET_SORTS = ['relevance', 'new', 'participants', 'ending', 'active', 'trending'] as const;
 export type MarketSort = (typeof MARKET_SORTS)[number];
 
-export const STATUS_VALUES = ['open', 'closed', 'resolved'] as const;
+export const STATUS_VALUES = ['open', 'closed', 'resolved', 'voided'] as const;
 export type StatusValue = (typeof STATUS_VALUES)[number];
 
 export type CompareOp = '=' | '!=' | '>' | '<' | '>=' | '<=';

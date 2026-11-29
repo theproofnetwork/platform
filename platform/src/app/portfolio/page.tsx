@@ -5,16 +5,19 @@ import { redirect } from 'next/navigation';
 import { OUTCOME } from '@/components/outcome';
 import { positionChange, type OutcomeLabel, type PositionJson } from '@/components/market-types';
 import { PositionsTable } from '@/components/PositionsTable';
+import { SendMoney } from '@/components/SendMoney';
 import { Button, EmptyState, Hint, SectionHeading, Table, TableBody, Td, Th, ScrollArea } from '@/components/ui';
 import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
+import { sendableMicro } from '@/server/transfers';
 import { MySubmissions, type MySubmission } from '@/components/MySubmissions';
 import { toWire } from '@/server/api/http';
 import {
   accountOrders,
   accountPositions,
   accountSettlements,
+  accountTransfers,
   listSubmissions,
   problemsOfSubmissions,
   readerOf,
@@ -29,6 +32,8 @@ const TRADES_PAGE = 25;
 const SETTLEMENTS_SHOWN = 25;
 /** The newest submissions shown; each links to its page. */
 const SUBMISSIONS_SHOWN = 50;
+/** Transfers per page of their history (issue #70). */
+const TRANSFERS_PAGE = 25;
 
 const pnlClass = (v: bigint) => (v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
 
@@ -49,13 +54,30 @@ export default async function PortfolioPage({
   const viewer = await viewerFromHeaders(await headers());
   if (!viewer) redirect('/sign-in?next=%2Fportfolio');
   const { account } = viewer;
-  const raw = (await searchParams).cursor;
-  const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  const [held, trades, settled, submitted] = await Promise.all([
+  const query = await searchParams;
+  const param = (name: string) => {
+    const raw = query[name];
+    return (Array.isArray(raw) ? raw[0] : raw) || undefined;
+  };
+  const cursor = param('cursor');
+  const transfersCursor = param('transfers');
+  /** This page with one of its two cursors changed, keeping the other. */
+  const pageHref = (change: { cursor?: string | null; transfers?: string | null }) => {
+    const next = new URLSearchParams();
+    const c = change.cursor === undefined ? cursor : change.cursor;
+    const t = change.transfers === undefined ? transfersCursor : change.transfers;
+    if (c) next.set('cursor', c);
+    if (t) next.set('transfers', t);
+    const qs = next.toString();
+    return qs ? `/portfolio?${qs}` : '/portfolio';
+  };
+  const [held, trades, settled, submitted, sent, sendable] = await Promise.all([
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
     accountSettlements(account.id, { limit: SETTLEMENTS_SHOWN }),
     listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }, readerOf(viewer)),
+    accountTransfers(account.id, { cursor: transfersCursor, limit: TRANSFERS_PAGE }),
+    sendableMicro(account),
   ]);
   // Each submission with its problem (#78).
   const problemOf = await problemsOfSubmissions(submitted.items);
@@ -326,12 +348,83 @@ export default async function PortfolioPage({
               <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
                 {cursor && (
                   <Button asChild variant="quiet">
-                    <Link href="/portfolio">← newest</Link>
+                    <Link href={pageHref({ cursor: null })}>← newest</Link>
                   </Button>
                 )}
                 {trades.nextCursor && (
                   <Button asChild variant="quiet">
-                    <Link href={`/portfolio?cursor=${encodeURIComponent(trades.nextCursor)}`} rel="next">
+                    <Link href={pageHref({ cursor: trades.nextCursor })} rel="next">
+                      older →
+                    </Link>
+                  </Button>
+                )}
+              </nav>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="mt-10">
+        <SectionHeading className="mb-1">Transfers</SectionHeading>
+        <p className="text-[15px] text-subtle">
+          Money you sent to other traders and received from them, newest first. Only the two sides of a transfer see it.
+          Find a trader by handle or name to send them some (or use the form on their profile).
+        </p>
+        <SendMoney self={account.handle} sendableMicro={sendable.toString()} className="mt-3 mb-4 max-w-sm" />
+        {sent.items.length === 0 ? (
+          <EmptyState>No transfers yet.</EmptyState>
+        ) : (
+          <>
+            <ScrollArea>
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>When</Th>
+                    <Th className="pl-4">Transfer</Th>
+                    <Th numeric className="pl-6">
+                      <Hint hint="What it did to your cash.">Amount</Hint>
+                    </Th>
+                  </tr>
+                </thead>
+                <TableBody>
+                  {sent.items.map((t) => {
+                    const out = t.direction === 'sent';
+                    return (
+                      <tr key={t.id}>
+                        <Td className="whitespace-nowrap text-muted">
+                          {day(t.createdAt)} {clock(t.createdAt)}
+                        </Td>
+                        <Td className="w-full max-w-0 pl-4">
+                          <span className="block truncate">
+                            {out ? 'To' : 'From'} <bdi>{t.counterparty.displayName}</bdi>{' '}
+                            <span className="text-muted">@{t.counterparty.handle}</span>
+                            {t.counterparty.isBot && <span className="text-muted"> (agent)</span>}
+                          </span>
+                          {t.note && (
+                            <span className="block truncate text-muted" title={t.note}>
+                              “<bdi>{t.note}</bdi>”
+                            </span>
+                          )}
+                        </Td>
+                        <Td numeric className={`pl-6 ${out ? '' : 'text-up'}`}>
+                          {signedMoney(out ? -t.amountMicro : t.amountMicro)}
+                        </Td>
+                      </tr>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </ScrollArea>
+            {(transfersCursor || sent.nextCursor) && (
+              <nav aria-label="Pages of transfers" className="mt-3 flex justify-center gap-6 font-serif text-sm">
+                {transfersCursor && (
+                  <Button asChild variant="quiet">
+                    <Link href={pageHref({ transfers: null })}>← newest</Link>
+                  </Button>
+                )}
+                {sent.nextCursor && (
+                  <Button asChild variant="quiet">
+                    <Link href={pageHref({ transfers: sent.nextCursor })} rel="next">
                       older →
                     </Link>
                   </Button>

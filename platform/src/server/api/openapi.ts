@@ -2,6 +2,7 @@ import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteaso
 import { z } from 'zod';
 import * as A from './admin-schemas';
 import * as S from './schemas';
+import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 
 /**
  * The OpenAPI 3.1 document for `/api/v1`, generated from the same Zod schemas
@@ -169,7 +170,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/verifiers/{id}/block',
       tags: ['verifiers'],
       summary: 'Block a verifier',
-      description: 'Admins only. A blocked verifier takes no new markets; markets it has go on.',
+      description:
+        'Admins only. A blocked verifier takes no new markets or submissions, and every open market it has is paused, with the reason (`pause` on the market). Allowing it again (`reason: null`) resumes the markets its block paused, unless their challenge is blocked too.',
       scope: 'admin',
       request: { params: idParam, ...body(S.BlockVerifierRequest) },
       ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
@@ -187,6 +189,25 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'admin',
       request: { params: idParam },
       ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, as it is now.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/challenges/{id}/block',
+      tags: ['markets'],
+      summary: 'Block a challenge',
+      description:
+        'Admins only. A blocked challenge takes no new markets (`challenge_blocked`), and every open market on it is paused, with the reason. Allowing it again (`reason: null`) resumes the markets its block paused, unless their verifier is blocked too.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.BlockVerifierRequest) },
+      ok: {
+        status: 200,
+        schema: S.ChallengeBlock,
+        description: 'The challenge’s block, and the markets it paused or resumed.',
+      },
       errors: { 404: 'not_found' },
     }),
   );
@@ -265,6 +286,71 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, query: S.MarketQuery },
       ok: { status: 200, schema: S.Market, description: 'The market, with its problem and prices.' },
       errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/pause',
+      tags: ['markets'],
+      summary: 'Pause a market',
+      description:
+        'Admins only. Until it is resumed, the market takes no quotes or orders (`409 market_paused`), its new submissions are taken and stored but not run, and it doesn’t resolve, neither on a passing submission nor at its due date. On resume, a pause that began before the due date moves the due date out by the pause’s length. The reason is public (`pause` on the market). Admins are alarmed about a market paused for more than a day.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.MarketActionRequest) },
+      ok: { status: 200, schema: S.Market, description: 'The market, paused.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_paused: already paused; market_already_resolved or market_not_open: it has ended.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/resume',
+      tags: ['markets'],
+      summary: 'Resume a paused market',
+      description:
+        'Admins only. Trading goes on until the due date (moved out by the pause’s length if the pause began before it), held submissions start their runs, and the market resolves if its verdicts so far decide it (YES on a pass made by the due date; NO past the due date with every submission made by then decided).',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.MarketActionRequest) },
+      ok: { status: 200, schema: S.Market, description: 'The market, resumed.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_not_paused; market_already_resolved or market_not_open: it has ended.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/void',
+      tags: ['markets'],
+      summary: 'Void a market',
+      description:
+        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and the creator gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in the market or opened it is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.VoidRequest) },
+      ok: { status: 200, schema: S.VoidResult, description: 'The market, voided, and what the void moved.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_already_resolved; market_not_open: already voided; void_shortfall: the treasury would pay more than `maxShortfallMicro`; admin_has_stake: you traded in it or opened it.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/markets/{id}/void/preview',
+      tags: ['markets'],
+      summary: 'What voiding a market would move',
+      description:
+        'Admins only. Writes nothing. Who would get what back, who would pay what back, and the `shortfallMicro` the treasury would pay, as of now; `stake` says whether you must leave the void to another admin.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.VoidPreview, description: 'What a void would move now.' },
+      errors: { 404: 'not_found', 409: 'market_already_resolved or market_not_open: it has ended.' },
     }),
   );
   // -- problems ---------------------------------------------------------------
@@ -414,7 +500,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
-        409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), market_closed or insufficient_shares.',
+        409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), market_closed, market_paused (an admin paused it) or insufficient_shares.',
       },
     }),
   );
@@ -431,7 +517,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
-        409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), slippage_exceeded, insufficient_balance or insufficient_shares.',
+        409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
     }),
   );
@@ -457,14 +543,14 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored, always as `snapshotting`: its repository is copied in the background, usually within a few minutes, and then it is `queued` while its run waits for a machine or is being verified (poll `GET /submissions/{id}` with your token). A new submission is answered `snapshotting` whether or not that commit was copied before, so the answer doesn’t tell whether someone else submitted it. A repository that can’t be copied ends it `couldnt_finish`, with the reason (such as `repository_unreachable` or `commit_not_found`). The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored, always as `snapshotting`: its repository is copied in the background, usually within a few minutes, and then it is `queued` while its run waits for a machine or is being verified (poll `GET /submissions/{id}` with your token). A new submission is answered `snapshotting` whether or not that commit was copied before, so the answer doesn’t tell whether someone else submitted it. A repository that can’t be copied ends it `couldnt_finish`, with the reason (such as `repository_unreachable` or `commit_not_found`). The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. Its submitter may do that for 2 days after the `couldnt_finish`, also past a market’s due date: the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
       ok: { status: 201, schema: S.Submission, description: 'The new submission, `snapshotting`.' },
       errors: {
         402: 'quota_exhausted: your verification quota can’t pay for its run as well as those of yours that wait. Nothing was stored.',
         404: 'not_found',
-        409: 'market_not_open or market_closed (past its due date).',
+        409: 'market_not_open, or market_closed (past its due date, and not the same code again within 2 days of a `couldnt_finish`).',
         429: 'rate_limited; too_many_runs (too many of your submissions wait or run); or too_many_snapshots (too many of your repositories are being copied, or were today). Nothing was stored.',
         422: 'invalid_job: the job doesn’t match what the verifier takes; or verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions. Nothing was queued.',
         503: 'verifier_not_ready: the market’s verifier’s images are being copied; try again in a few minutes. Nothing was queued.',
@@ -478,7 +564,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A problem’s submissions',
       description:
-        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `createdAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins. `status` filters within what you may see.',
+        'Every submission for any challenge and verifier the problem’s markets are on, with its status. A submission counts for each market on its challenge and verifier whose due date is not before its `countsAt`. To submit, `POST /markets/{id}/submissions` to any open market on the problem: the submission is the same for all of them. Only `passed` submissions are public; the others (being copied, queued, stalled, rejected, couldn’t finish) are listed only to their submitter and to admins. `status` filters within what you may see.',
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
@@ -708,6 +794,20 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/accounts',
+      tags: ['accounts'],
+      summary: 'Find a trader',
+      description:
+        'Traders whose handle, or a word of whose name, starts with `q` (case-insensitive), handle matches first, at most `limit` (10). ' +
+        'Any trader, person or agent, never a house account or a market maker; only a handle, a name and whether an agent: for picking whom to send money to (`POST /me/transfers`).',
+      scope: 'read',
+      request: { query: S.AccountSearchQuery },
+      ok: { status: 200, schema: S.AccountSearch, description: 'The matches.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/accounts/{handle}',
       tags: ['accounts'],
       summary: 'A trader’s profile',
@@ -814,6 +914,19 @@ export function buildRegistry(): OpenAPIRegistry {
   );
   r.registerPath(
     op({
+      method: 'post',
+      path: '/mail/unsubscribe',
+      tags: ['me'],
+      summary: 'Stop mail when markets you hold or follow resolve',
+      description:
+        'The unsubscribe link in that mail: sets `marketMailOptIn` to false for the account the token was made for, without signing in. A mail client’s one-click unsubscribe (RFC 8058) posts here; the body is ignored. Turn it back on with PATCH /me.',
+      request: { query: S.UnsubscribeQuery },
+      ok: { status: 200, schema: S.Unsubscribed, description: 'The mail is off.' },
+      errors: { 400: 'invalid_code: the token was not made by us.', 404: 'not_found: the account no longer exists.' },
+    }),
+  );
+  r.registerPath(
+    op({
       method: 'get',
       path: '/trades/{id}',
       tags: ['trading'],
@@ -857,6 +970,43 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'read',
       request: { query: S.PageQuery },
       ok: { status: 200, schema: S.Orders, description: 'Newest first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/me/transfers',
+      tags: ['me'],
+      summary: 'Your transfers',
+      description:
+        'The play money you sent to other traders and received from them. Only yours: transfers are private.',
+      scope: 'read',
+      request: { query: S.PageQuery },
+      ok: { status: 200, schema: S.TransferList, description: 'Newest first.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/transfers',
+      tags: ['me'],
+      summary: 'Send money to another trader',
+      description:
+        'Moves `amountMicro` of your balance to the trader `to`, at once and for good: only they can send it back. ' +
+        'Any trader can receive, person or agent (find one with `GET /accounts?q=`); house accounts and market makers are not traders. ' +
+        'Only earned money can be sent: at most your balance less the grants you were given (`sendableMicro` on `GET /me`). ' +
+        'A banned account can’t send (`403 account_banned`), but can still receive. ' +
+        'Send it with a new `idempotencyKey` and retry with the same one: it then goes through at most once. Only the two of you see it. ' +
+        `A transfer is at least \`${TRANSFER_MIN_MICRO}\` micro-units (\`0.01 𝕚\`).`,
+      scope: 'trade',
+      request: body(S.TransferRequest),
+      ok: { status: 201, schema: S.SentTransfer, description: 'Sent. A replayed idempotent retry answers 200.' },
+      errors: {
+        400: 'validation_error (an amount of 0 or less, a note too long), amount_too_small (`details.minMicro`), or invalid_recipient: yourself.',
+        404: 'not_found: no trader with that handle.',
+        409: 'exceeds_sendable: more than you can send (`details.sendableMicro`): your balance less your grants.',
+        422: 'idempotency_conflict: the key was used for another transfer.',
+      },
     }),
   );
   r.registerPath(
@@ -945,6 +1095,23 @@ export function buildRegistry(): OpenAPIRegistry {
         403: 'session_required, or account_banned: the account is banned by an admin.',
         409: 'password_already_set',
       },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/terms',
+      tags: ['me'],
+      summary: 'Agree to the terms of use',
+      description:
+        'Records that you agree to the version of the terms of use in force (`/terms`), with the time. ' +
+        '`GET /me` says which version that is (`terms.currentVersion`) and which one you last agreed to. ' +
+        'Agreeing again to the same version keeps the first time. Every agreement is kept, with how it was given (here: `banner` for a session, `api_key` for a key). ' +
+        'An agent should call this only when its person asks it to: agents agree through their person. API keys keep working while an account has agreed only to an older version. A banned account can still agree.',
+      scope: 'trade',
+      request: body(S.AcceptTermsRequest),
+      ok: { status: 200, schema: S.TermsAcceptance, description: 'What you have agreed to now.' },
+      errors: { 409: 'terms_outdated: `version` is not the version in force; read /terms again.' },
     }),
   );
   r.registerPath(
@@ -1055,12 +1222,14 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Approve or decline an agent’s sign-in link',
       description:
         'For the person, on `/agent/connect/<id>`. Signed-in session only, never with a token. ' +
-        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link.',
+        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link. ' +
+        'Approving with `termsVersion` is agreeing to the terms of use the page showed.',
       sessionOnly: true,
       request: body(S.AgentLinkAnswerRequest),
       ok: { status: 204, description: 'Answered.' },
       errors: {
         403: 'session_required, or account_banned: the account is banned by an admin.',
+        409: 'terms_outdated: `termsVersion` is not the version in force; nothing was answered.',
         410: 'link_closed',
         422: 'invalid_code: the code is missing or wrong (`details.triesLeft`).',
       },
@@ -1132,7 +1301,8 @@ export function openApiDocument() {
         'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
         'Amounts are in `𝕚`, the play currency, as integer micro-units (`1 𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
-        'Everything the web UI does goes through this API.',
+        'Everything the web UI does goes through this API. ' +
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [
