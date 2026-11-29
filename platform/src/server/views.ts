@@ -174,6 +174,42 @@ export async function presentVerifierDetail(v: Verifier, database: Db = getDb())
   return { ...presentVerifier(v), state, stateReason: reason, parameters: parametersOf(v) };
 }
 
+/**
+ * A verifier with what its page shows beside the title (#78): who registered it, how many markets are on it and
+ * what they traded in all, and its other versions: the verifiers from the same folder of the same repository at
+ * other commits, newest first.
+ */
+export async function presentVerifierPage(v: Verifier, database: Db = getDb()) {
+  const [[creator], [totals], others] = await Promise.all([
+    v.createdBy
+      ? database
+          .select({ handle: accounts.handle })
+          .from(accounts)
+          .where(and(eq(accounts.id, v.createdBy), eq(accounts.isHouse, false)))
+      : Promise.resolve([]),
+    database
+      .select({
+        count: sql<number>`count(*)::int`,
+        volume: sql<string>`coalesce(sum(${markets.volumeMicro}), 0)::text`,
+      })
+      .from(markets)
+      .where(eq(markets.verifierId, v.id)),
+    database
+      .select()
+      .from(verifiers)
+      .where(and(eq(verifiers.repoUrl, v.repoUrl), eq(verifiers.folder, v.folder), not(eq(verifiers.id, v.id))))
+      .orderBy(desc(verifiers.createdAt), desc(verifiers.id))
+      .limit(20),
+  ]);
+  return {
+    ...(await presentVerifierDetail(v, database)),
+    creator: creator ? { handle: creator.handle, url: pageUrl(userPath(creator.handle)) } : null,
+    marketCount: totals?.count ?? 0,
+    volumeMicro: BigInt(totals?.volume ?? '0'),
+    otherVersions: await Promise.all(others.map((o) => presentVerifierDetail(o, database))),
+  };
+}
+
 function byRef<T extends AnyColumn>(id: T, slug: AnyColumn, ref: string): SQL {
   return UUID.test(ref) ? eq(id, ref) : eq(slug, ref);
 }

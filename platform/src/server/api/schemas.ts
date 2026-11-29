@@ -182,6 +182,19 @@ export const VerifierDetail = Verifier.extend({
   parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
 }).meta({ id: 'VerifierDetail' });
 
+export const VerifierPage = VerifierDetail.extend({
+  creator: z
+    .object({ handle: z.string(), url: PageUrl })
+    .nullable()
+    .meta({ description: 'Who registered it; null for one the platform registered.' }),
+  marketCount: z.number().int().meta({ description: 'Markets on it, in any status.' }),
+  volumeMicro: Micro.meta({ description: 'What its markets have traded in all.' }),
+  otherVersions: z.array(VerifierDetail).meta({
+    description:
+      'The verifiers from the same folder of the same repository at other commits: its other versions, newest first (at most 20).',
+  }),
+}).meta({ id: 'VerifierPage' });
+
 export const VerifierList = z
   .object({
     items: z.array(VerifierDetail),
