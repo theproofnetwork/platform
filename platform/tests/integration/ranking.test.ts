@@ -65,6 +65,7 @@ describe('the ranking', () => {
       'handle',
       'investedMicro',
       'isBot',
+      'official',
       'profitMicro',
       'proofs',
       'rank',

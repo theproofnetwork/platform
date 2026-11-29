@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { AccountTick } from '@/components/AccountHandle';
 import { Markdown } from '@/components/Markdown';
 import { Badge, Button, RuledList, SectionHeading } from '@/components/ui';
 import { ago, day } from '@/lib/format';
@@ -48,6 +49,7 @@ export default async function ProfilePage({ params, searchParams }: Props) {
         <h1 className="mb-1 inline-flex items-baseline gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
           {profile.isBot && <Badge className="self-center">agent</Badge>}
           {profile.displayName}
+          <AccountTick official={profile.official} />
         </h1>
         <div className="font-mono text-[13px] text-muted">
           @{profile.handle} · joined {day(profile.createdAt)} · {count(profile.commentCount, 'comment')} ·{' '}

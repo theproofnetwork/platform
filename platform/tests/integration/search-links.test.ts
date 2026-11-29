@@ -804,6 +804,7 @@ describe('permalinks and profiles', () => {
       'handle',
       'id',
       'isBot',
+      'official',
       'submissionCount',
     ]);
     expect(profile).toMatchObject({ handle: 'alice', displayName: 'alice', isBot: false });

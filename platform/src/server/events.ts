@@ -21,6 +21,7 @@ export type EventKind =
   | 'market.resolved'
   | 'order.placed'
   | 'account.created'
+  | 'account.platform'
   | 'challenge.created'
   | 'problem.created'
   | 'verifier.created'

@@ -117,7 +117,7 @@ export const getVerifier = route(async (req, params) => {
   const principal = await authenticate(req);
   const verifier = await views.findVerifier(ref(params));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
-  return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { principal });
+  return respond(S.VerifierPage, await views.presentVerifierPage(verifier), { principal });
 });
 
 export const postVerifier = route(async (req) => {

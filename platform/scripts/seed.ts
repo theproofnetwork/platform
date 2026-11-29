@@ -8,7 +8,8 @@
  * an admin, which sign in at `/sign-in` with their email and password, and
  * prints an API token for each. The password, the same for both, is
  * `SEED_DEV_PASSWORD`, or `1234`. The admin is one only while
- * its address is in `ADMIN_EMAILS`.
+ * its address is in `ADMIN_EMAILS`. It is also the platform's own account,
+ * @qedmarket, shown with the official tick (#78).
  *
  * Everything goes through the same server functions the API uses (accounts,
  * challenges, the engine, submissions, verification, comments), so the data
@@ -40,13 +41,14 @@ import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
-import { createAccount } from '@/server/accounts';
+import { createAccount, setPlatformAccount } from '@/server/accounts';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
 import { postComment, react } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
+import { THIRD_PARTY_VERIFIER } from './seed-third-party';
 import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
@@ -299,34 +301,44 @@ async function seedAccounts() {
 async function seedDevAccounts() {
   const password = process.env.SEED_DEV_PASSWORD || '1234';
   const dev = await upsertSeedAccount('dev', password, db);
-  const admin = await upsertSeedAccount('admin', password, db);
+  // The admin is also the platform's own account, @qedmarket with the official tick (#78).
+  const admin = await setPlatformAccount(await upsertSeedAccount('admin', password, db), db);
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };
 }
 
+/** What the Lean verifier (`verifiers/lean-v2`) checks, as its page says it (#78). */
+const LEAN_DESCRIPTION =
+  'Checks a Lean 4 proof of the challenge’s theorem, with any Mathlib and dependencies that build with its Lean version. ' +
+  'The statement must be unchanged, the proof may use only the standard axioms (propext, Quot.sound, ' +
+  'Classical.choice), and three kernels (Lean’s own, nanoda and eink0rn) must each accept it.';
+
 async function seedVerifier(admin: Account): Promise<Verifier> {
   const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
-  return createVerifier(
-    {
-      name: 'Lean 4 + Mathlib (leanvfy)',
-      slug: 'lean',
-      description:
-        'Lean 4 with a prebuilt Mathlib, checked by leanvfy: no `sorry`, standard axioms only, statement unchanged.',
-      locator: {
-        git: { repoUrl, commit: sha1('verifier:lean'), sha256: sha256('verifier:lean') },
-        folder: 'verifiers/lean',
-        image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256('image:lean')}`,
-      },
-      manifest: standIn,
-      createdBy: admin.id,
-      // Ours, checked and maintained by the platform (issue #77).
-      official: true,
-      // What it checks with at its commit, as the admin declares it (issue #79).
-      versions: { lean: 'v4.34.0-rc2' },
+  const lean = (commit: string, versions: Record<string, string>) => ({
+    name: 'Lean 4 + Mathlib',
+    description: LEAN_DESCRIPTION,
+    locator: {
+      git: { repoUrl, commit: sha1(commit), sha256: sha256(commit) },
+      folder: 'verifiers/lean-v2',
+      image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256(`image:${commit}`)}`,
     },
-    db,
-  );
+    manifest: standIn,
+    createdBy: admin.id,
+    // Ours, checked and maintained by the platform (issue #77).
+    official: true,
+    // What it checks with at its commit, as the admin declares it (issue #79).
+    versions,
+  });
+  // An earlier version of it, from the same folder at an older commit, now closed to new markets: the verifier's
+  // page lists it under "Other versions" (#78).
+  const earlier = await createVerifier({ ...lean('verifier:lean:v4.21', { lean: 'v4.21.0' }), slug: 'lean-v4-21' }, db);
+  await db
+    .update(verifiers)
+    .set({ createdAt: new Date(Date.now() - 120 * DAY), blockedReason: 'Replaced by a newer version.' })
+    .where(eq(verifiers.id, earlier.id));
+  return createVerifier({ ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), slug: 'lean' }, db);
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
@@ -760,7 +772,7 @@ end Challenges.ABC
 
 ## What counts
 
-A proof of the statement below, checked by the community verifier. Computer-assisted proofs are welcome, but every
+A proof of the statement below, checked by the Community Checker. Computer-assisted proofs are welcome, but every
 certificate must be checked in Lean: \`native_decide\` and \`decide := true\` with external oracles are **not** allowed.
 
 1. The lower bound is a single colouring and should be quick.
@@ -800,18 +812,17 @@ const BUSY_TAGS = [
 async function seedVariety(verifier: Verifier, admin: Account, people: Account[], traders: Account[]) {
   const community = await createVerifier(
     {
-      name: 'Lean 4 (community rules)',
-      slug: 'lean-community',
-      description:
-        'A community fork of leanvfy with its own rules for computer-assisted proofs. Not maintained by the platform.',
+      name: THIRD_PARTY_VERIFIER.name,
+      slug: THIRD_PARTY_VERIFIER.slug,
+      description: THIRD_PARTY_VERIFIER.description,
       locator: {
         git: {
-          repoUrl: 'https://github.com/lean-community-verifiers/leanvfy',
-          commit: sha1('verifier:lean-community'),
-          sha256: sha256('verifier:lean-community'),
+          repoUrl: THIRD_PARTY_VERIFIER.repoUrl,
+          commit: sha1(`verifier:${THIRD_PARTY_VERIFIER.slug}`),
+          sha256: sha256(`verifier:${THIRD_PARTY_VERIFIER.slug}`),
         },
         folder: 'verifier',
-        image: `ghcr.io/lean-community-verifiers/leanvfy@sha256:${sha256('image:lean-community')}`,
+        image: `${THIRD_PARTY_VERIFIER.image}@sha256:${sha256(`image:${THIRD_PARTY_VERIFIER.slug}`)}`,
       },
       manifest: standIn,
       createdBy: admin.id,
@@ -905,7 +916,16 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
     {
       problemId: wordy.problemId,
       accountId: pick(people).id,
-      body: 'Is the community verifier’s `decide` rule stricter than leanvfy’s?',
+      body: 'Is the Community Checker’s `decide` rule stricter than leanvfy’s?',
+    },
+    db,
+  );
+  // The platform account speaks, with its official tick (#78). No random draw: the steps after see the same numbers.
+  await postComment(
+    {
+      problemId: wordy.problemId,
+      accountId: admin.id,
+      body: 'A reminder from the platform: this market’s verifier is third-party. We don’t maintain it, so read its rules and source before you trade.',
     },
     db,
   );
