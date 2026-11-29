@@ -31,7 +31,7 @@ function op(
     alsoOk?: { status: 200 | 201 | 202; schema: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429, string>>;
+    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
   },
 ): RouteConfig {
   const { ok, alsoOk, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -46,7 +46,10 @@ function op(
     ...(scope
       ? {
           401: 'unauthorized: missing, malformed or revoked credential.',
-          403: `forbidden: the credential lacks the "${scope}" scope.`,
+          403:
+            scope === 'read'
+              ? `forbidden: the credential lacks the "${scope}" scope.`
+              : `forbidden: the credential lacks the "${scope}" scope. account_banned: the account is banned by an admin, and may only read.`,
         }
       : { 401: 'unauthorized: a token was sent and it is invalid. (No token at all is fine.)' }),
     429: 'rate_limited: this account’s bucket is empty (its browser and all its tokens share one). See Retry-After.',
@@ -138,7 +141,7 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'trade',
       request: body(S.CreateVerifierRequest),
       ok: { status: 201, schema: S.VerifierDetail, description: 'The verifier.' },
-      errors: { 403: 'forbidden', 409: 'locator_conflict or slug_taken.', 429: 'rate_limited' },
+      errors: { 403: 'forbidden, or account_banned', 409: 'locator_conflict or slug_taken.', 429: 'rate_limited' },
     }),
   );
   r.registerPath(
@@ -188,7 +191,8 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         404: 'not_found: no such challenge, verifier or problem.',
         409: 'insufficient_balance, market_exists or slug_taken.',
-        422: 'challenge_invalid: the verifier can’t use the challenge.',
+        422: 'challenge_invalid: the verifier can’t use the challenge; or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
+        503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
       },
     }),
   );
@@ -216,7 +220,7 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'trade',
       request: { params: idParam },
       ok: { status: 200, schema: S.PendingMarket, description: 'The pending market, as it now is.' },
-      errors: { 403: 'forbidden: not its creator.', 404: 'not_found' },
+      errors: { 403: 'forbidden: not its creator. account_banned: the account is banned.', 404: 'not_found' },
     }),
   );
   r.registerPath(
@@ -296,7 +300,7 @@ export function buildRegistry(): OpenAPIRegistry {
       ok: { status: 200, schema: S.TagsState, description: 'Its tags now, normalized.' },
       errors: {
         400: 'validation_error: not a tag, or too many.',
-        403: 'forbidden: not its creator or an admin, or the credential lacks the "trade" scope.',
+        403: 'forbidden: not its creator or an admin, or the credential lacks the "trade" scope. account_banned: the account is banned.',
         404: 'not_found',
       },
     }),
@@ -388,8 +392,9 @@ export function buildRegistry(): OpenAPIRegistry {
       ok: { status: 201, schema: S.Submission, description: 'The submission, queued for checking.' },
       errors: {
         404: 'not_found',
-        409: 'market_not_open, or market_closed (past its due date, and not the same code again within 7 days of a `couldnt_finish`).',
-        422: 'invalid_job: the job doesn’t match what the verifier takes; nothing was queued.',
+        409: 'market_not_open, or market_closed (past its due date, and not the same code again within 2 days of a `couldnt_finish`).',
+        422: 'invalid_job: the job doesn’t match what the verifier takes; or verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions. Nothing was queued.',
+        503: 'verifier_not_ready: the market’s verifier’s images are being copied; try again in a few minutes. Nothing was queued.',
       },
     }),
   );
@@ -578,6 +583,52 @@ export function buildRegistry(): OpenAPIRegistry {
     }),
   );
 
+  const handleParam = z.object({ handle: z.string() });
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/accounts/{handle}/ban',
+      tags: ['accounts'],
+      summary: 'An account’s ban',
+      description: 'Admins only. Whether the account is banned, and if so by whom, when and why.',
+      scope: 'admin',
+      request: { params: handleParam },
+      ok: { status: 200, schema: S.AccountBan, description: 'The ban, or `banned: false`.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/accounts/{handle}/ban',
+      tags: ['accounts'],
+      summary: 'Ban an account',
+      description:
+        'Admins only, for malicious activity. From then on its sessions and API keys can read, but every write is refused with `403 account_banned`, and no new API keys are minted for it. Its comments stay, marked `banned`; its balance, positions and markets are not touched. Banning a banned account records the new reason; `history` keeps the old one. The person is mailed the reason and how to object. You can’t ban your own account.',
+      scope: 'admin',
+      request: { params: handleParam, ...body(S.BanRequest) },
+      ok: { status: 200, schema: S.AccountBan, description: 'The ban.' },
+      errors: {
+        400: 'validation_error: the request did not match the schema, or it is your own account.',
+        404: 'not_found',
+        409: 'forbidden: the ban would leave no admin who isn’t banned.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'delete',
+      path: '/accounts/{handle}/ban',
+      tags: ['accounts'],
+      summary: 'Lift a ban',
+      description: 'Admins only. The account can write again. Idempotent.',
+      scope: 'admin',
+      request: { params: handleParam },
+      ok: { status: 200, schema: S.AccountBan, description: '`banned: false`.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
   // -- me ---------------------------------------------------------------------
   r.registerPath(
     op({
@@ -689,7 +740,7 @@ export function buildRegistry(): OpenAPIRegistry {
       sessionOnly: true,
       request: body(S.MintTokenRequest),
       ok: { status: 201, schema: S.MintedToken, description: 'The token, once.' },
-      errors: { 403: 'session_required' },
+      errors: { 403: 'session_required, or account_banned: the account is banned by an admin.' },
     }),
   );
   r.registerPath(
@@ -716,7 +767,10 @@ export function buildRegistry(): OpenAPIRegistry {
       sessionOnly: true,
       request: body(S.SetPasswordRequest),
       ok: { status: 204, description: 'Set.' },
-      errors: { 403: 'session_required', 409: 'password_already_set' },
+      errors: {
+        403: 'session_required, or account_banned: the account is banned by an admin.',
+        409: 'password_already_set',
+      },
     }),
   );
   r.registerPath(
@@ -729,7 +783,7 @@ export function buildRegistry(): OpenAPIRegistry {
         'A one-time code for your AI agent to trade for a token at `POST /agent/token`; the code alone names you. No mail is sent. Works once, for an hour; asking again replaces it.',
       sessionOnly: true,
       ok: { status: 201, schema: S.AgentPromptCode, description: 'The code.' },
-      errors: { 403: 'session_required' },
+      errors: { 403: 'session_required, or account_banned: the account is banned by an admin.' },
     }),
   );
 
@@ -784,6 +838,7 @@ export function buildRegistry(): OpenAPIRegistry {
         description: 'The token, once; for a mailed code, also a link that signs the person in on the site.',
       },
       errors: {
+        403: 'account_banned: the person’s account is banned by an admin; it gets no new tokens.',
         422: 'invalid_code: not a live code; ask for a new one.',
         429: 'rate_limited: too many codes tried; wait.',
       },
@@ -831,7 +886,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: body(S.AgentLinkAnswerRequest),
       ok: { status: 204, description: 'Answered.' },
       errors: {
-        403: 'session_required',
+        403: 'session_required, or account_banned: the account is banned by an admin.',
         410: 'link_closed',
         422: 'invalid_code: the code is missing or wrong (`details.triesLeft`).',
       },

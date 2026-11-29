@@ -20,10 +20,12 @@ const market: MarketJson = {
   label: 'by 31 Jan 2027',
   question: 'Collatz solved by 31 Jan 2027?',
   status: 'open',
+  creatorBanned: false,
   challenge: {
     id: 'c',
     slug: 'collatz',
     title: 'Collatz',
+    creatorBanned: false,
     sourceUrl: `https://github.com/o/challenges/blob/${COMMIT}/Challenges/Collatz.lean`,
     locator: {
       git: { repoUrl: 'https://github.com/o/challenges', commit: COMMIT },

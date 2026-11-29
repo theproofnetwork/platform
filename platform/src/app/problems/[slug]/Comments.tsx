@@ -42,6 +42,8 @@ export interface CommentJson {
     displayName: string;
     url: string;
     isBot: boolean;
+    /** Banned by an admin (issue #80): the comment stays, marked so. */
+    banned: boolean;
     isYou: boolean;
     /** Per market of the problem, named by its label: "NO @ by 31 Jan 2027". */
     stake: { marketId: string; market: string; outcome: 'yes' | 'no'; sharesMicro: string }[];
@@ -609,6 +611,7 @@ function CommentItem({
             <bdi className="font-semibold text-ink group-hover:underline">{c.author.displayName}</bdi>
             <span className="font-mono text-xs group-hover:text-ink">@{c.author.handle}</span>
           </Link>
+          {c.author.banned && <Badge tone="down">banned</Badge>}
           {c.author.isYou && <span>(you)</span>}
           <Stake stake={c.author.stake} />
         </div>

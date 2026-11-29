@@ -19,6 +19,24 @@ SAVE_SECONDS = int(os.environ.get("SAVE_SECONDS", 1200))
 LIB = ".lake/build/lib/lean"
 
 
+def overrides_of(needs, aliases):
+    """Where Lake finds each need: under its own name, and under its other names (#45). The names
+    come from the untrusted plan step, so an alias that repeats a name, or that is another need's
+    own name, is dropped: it could only point one package at another's archive."""
+    own = {n["name"] for n in needs}
+    aliases = aliases if isinstance(aliases, dict) else {}
+    seen, entries = set(), []
+    for i, n in enumerate(needs):
+        others = aliases.get(str(i))
+        others = [a for a in others if isinstance(a, str) and px.PACKAGE.match(a)] if isinstance(others, list) else []
+        for name in [n["name"], *others]:
+            if name in seen or (name != n["name"] and name in own):
+                continue
+            seen.add(name)
+            entries.append(({**n, "name": name, "inherited": False}, px.IN / f"need-{i}.archive" / n["subDir"]))
+    return entries
+
+
 def main():
     item = json.loads((px.IN / "item.json").read_text())
     key = item["key"]
@@ -34,8 +52,7 @@ def main():
     (package / ".lake").mkdir(exist_ok=True)
     (package / ".lake" / "archived").touch()
     px.ensure_manifest(package, key["manifestFile"])
-    px.overrides([({**n, "inherited": False}, px.IN / f"need-{i}.archive" / n["subDir"])
-                  for i, n in enumerate(key["needs"])], px.TMP / "overrides.json")
+    px.overrides(overrides_of(key["needs"], (item.get("value") or {}).get("aliases")), px.TMP / "overrides.json")
     if modules:
         options = [f"-K{k}={v}" for k, v in sorted(key["opts"].items())]
         # In parts, so that a run that is cut short loses little: between two of them nothing is half written.
@@ -54,4 +71,5 @@ def main():
     px.clean(package)
 
 
-main()
+if __name__ == "__main__":
+    main()
