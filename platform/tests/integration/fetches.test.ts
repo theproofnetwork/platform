@@ -233,6 +233,74 @@ it('a copy that came is told to both sides at once', async () => {
   expect([arrived.mock.calls.length, queued.mock.calls.length]).toEqual([1, 1]);
 });
 
+// #126: a challenge keeps its module file and a submission keeps none, so one commit is fetched once for each.
+describe('a commit whose bundle is stored', () => {
+  const taker = (keptFile: string | null, seen: FetchLease[]) =>
+    queueSnapshotter({
+      db: () => db,
+      waitMs: 3_000,
+      everyMs: 3_000,
+      sleep: async () => {
+        const res = await post('/v1/fetches', token);
+        if (res.status !== 200) return;
+        const lease = FetchLease.parse(await res.json());
+        seen.push(lease);
+        // What the node reads from the bundle it was given, or from the one it fetched.
+        const bundleSha256 = lease.bundle?.sha256 ?? 'b'.repeat(64);
+        await report(lease, { ...fetched, bundleSha256, keptFile });
+      },
+    });
+  const snapshot = { commit: ref.commit, sha256: sha, bundleSha256: 'b'.repeat(64) };
+  const storedBundle = (lease: FetchLease) => {
+    expect(lease.bundle).toMatchObject({ sha256: 'b'.repeat(64), bytes: 10 });
+    expect(new URL(lease.bundle!.url).pathname).toBe(`/b/snapshots/${'b'.repeat(64)}.bundle`);
+  };
+
+  it('#126: a submission on a challenge’s commit is given the stored bundle to read, not to upload again', async () => {
+    const seen: FetchLease[] = [];
+    expect(await taker('theorem', seen).take(ref, 'A.lean')).toEqual({ snapshot, keptFile: 'theorem' });
+    expect(seen[0].bundle, 'nothing stored yet').toBeUndefined();
+    expect(await taker(null, seen).take(ref)).toEqual({ snapshot, keptFile: null });
+    expect(seen).toHaveLength(2);
+    storedBundle(seen[1]);
+    expect((await db.select().from(fetches)).map((f) => f.status)).toEqual(['done', 'done']);
+  });
+
+  it('#126: a second challenge on one commit reads its own file from the stored bundle', async () => {
+    const seen: FetchLease[] = [];
+    expect(await taker('theorem a', seen).take(ref, 'A.lean')).toEqual({ snapshot, keptFile: 'theorem a' });
+    expect(await taker('theorem b', seen).take(ref, 'B.lean')).toEqual({ snapshot, keptFile: 'theorem b' });
+    expect(seen.map((l) => l.keepFile)).toEqual(['A.lean', 'B.lean']);
+    storedBundle(seen[1]);
+    // And each is answered with its own file from then on.
+    expect((await taker(null, seen).take(ref, 'A.lean')).keptFile).toBe('theorem a');
+    expect(seen).toHaveLength(2);
+  });
+
+  it('#126: is only one that was fetched: not of another commit, nor one that failed or is still being fetched', async () => {
+    await ask({ commit: 'd'.repeat(40) });
+    await report(await leased(), fetched);
+    await ask({}, 'A.lean');
+    await report(await leased(), { kind: 'refused', error: 'commit_not_found' });
+    await ask({}, 'B.lean');
+    expect((await leased()).bundle).toBeUndefined();
+    await ask({}, 'C.lean');
+    expect((await leased()).bundle).toBeUndefined();
+  });
+
+  it('#126: lets a node ask whether an upload is there, which the store may answer early with 412', async () => {
+    await ask();
+    const l = await leased();
+    const res = await post(`/v1/fetches/${l.fetchId}/upload`, l.token, {
+      leaseNo: 1,
+      file: { sha256: sha, bytes: 10 },
+    });
+    const answer = await res.json();
+    expect(new URL(answer.headUrl).pathname).toBe(new URL(answer.url).pathname);
+    expect(new URL(answer.headUrl).searchParams.get('X-Amz-SignedHeaders')).toBe('host');
+  });
+});
+
 describe('the order of fetches', () => {
   const a = '00000000-0000-4000-8000-00000000000a';
   const b = '00000000-0000-4000-8000-00000000000b';

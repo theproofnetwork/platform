@@ -47,6 +47,26 @@ def main(side):
     plan = json.loads((px.TMP / "plan.json").read_text())["packages"]
 
     by_name = {p["name"]: p for p in plan}
+
+    # One package, under however many names it is required: the same repository, directory,
+    # configuration and options are compiled once, into one archive all its names point to (#45).
+    def identity(name):
+        p, source = found[name]
+        return json.dumps([source, p["subDir"], by_name[name]["config"], p["manifestFile"], sorted(by_name[name]["opts"].items())])
+
+    first = {}
+    for name in sorted(by_name):
+        first.setdefault(identity(name), name)
+    one = {name: first[identity(name)] for name in by_name}
+    needs_of, modules_of = {}, {}
+    for name in sorted(by_name):
+        c = one[name]
+        needs_of.setdefault(c, set()).update(one[n] for n in by_name[name]["needs"] if one[n] != c)
+        modules_of.setdefault(c, {})
+        for m, olean in by_name[name]["modules"]:
+            modules_of[c].setdefault(m, olean)
+
+    aliases_of = {c: sorted(a for a in by_name if one[a] == c and a != c) for c in set(one.values())}
     order, below = [], {}
 
     def add(name, path=()):
@@ -55,13 +75,13 @@ def main(side):
         if name in path:
             raise SystemExit("packages need each other in a circle")
         needs = set()
-        for n in by_name[name]["needs"]:
+        for n in sorted(needs_of[name]):
             add(n, path + (name,))
             needs |= {n} | below[n]
         below[name] = needs
         order.append(name)
 
-    for name in sorted(by_name):
+    for name in sorted(needs_of):
         add(name)
     place = {n: i for i, n in enumerate(order)}
 
@@ -74,7 +94,7 @@ def main(side):
     for name in order:
         p, source = found[name]
         needs = sorted(below[name], key=place.get)
-        modules = by_name[name]["modules"]
+        modules = sorted(modules_of[name].items())
         config = by_name[name]["config"]
         sub = p["subDir"]
         items.append({
@@ -83,11 +103,16 @@ def main(side):
             "key": {**about(name), "opts": by_name[name]["opts"], "needs": [about(n) for n in needs], "commit": p["commit"]},
             "wants": sorted(set([f"{sub}/{config}" if sub else config] + wants(sub, modules))),
             # Most modules follow from what is wanted (dep.py); only the others are named.
-            "value": {"lib": LIB, "modules": [m for m, o in modules if o != default(m)]},
+            "value": {"lib": LIB, "modules": [m for m, o in modules if o != default(m)],
+                      # The other names of a need, so that its dependents find it by any of them (#45).
+                      **({"aliases": others} if (others := {str(j): aliases_of[n] for j, n in enumerate(needs) if aliases_of[n]}) else {})},
         })
+    # Every name Lake knows the package by, with the item whose archive it is.
+    packages = [{**about(n), "item": place[one[n]], "wants": items[place[one[n]]]["wants"]}
+                for n in sorted(by_name, key=lambda n: (place[one[n]], n))]
     (px.OUT / "items").write_text(json.dumps(items))
-    (px.OUT / "packages").write_text(json.dumps([{**about(n), "wants": item["wants"]} for n, item in zip(order, items)]))
-    print(json.dumps([(n, len(by_name[n]["modules"])) for n in order]))
+    (px.OUT / "packages").write_text(json.dumps(packages))
+    print(json.dumps([(n, len(modules_of[n]), sorted(a for a in by_name if one[a] == n and a != n)) for n in order]))
 
 
 main(sys.argv[1])

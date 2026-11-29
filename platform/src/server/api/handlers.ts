@@ -5,6 +5,7 @@ import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-code
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
 import { setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession } from '../auth';
+import { banAccount, findBan, liftBan } from '../bans';
 import {
   getComment,
   getCommentEntry,
@@ -511,6 +512,27 @@ export const getProfilePositions = route(async (req, params) => {
   return respond(S.ProfilePositions, await views.profilePositions(profile.id), { principal });
 });
 
+/** An account's ban: who banned it, when and why. Admins only. */
+export const getBan = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  return respond(S.AccountBan, await findBan(parseParam(params.handle, S.Ref, 'handle')), { principal });
+});
+
+/** Ban an account (issue #80): from then on it can read, but not write. Admins only. */
+export const postBan = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const handle = parseParam(params.handle, S.Ref, 'handle');
+  const body = await parseBody(req, S.BanRequest);
+  return respond(S.AccountBan, await banAccount({ handle, reason: body.reason, by: principal.account }), { principal });
+});
+
+/** Lift an account's ban. Admins only; idempotent. */
+export const deleteBan = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const ban = await liftBan({ handle: parseParam(params.handle, S.Ref, 'handle'), by: principal.account });
+  return respond(S.AccountBan, ban, { principal });
+});
+
 // -- me -----------------------------------------------------------------------
 
 function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
@@ -519,6 +541,7 @@ function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<strin
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
     scopes: [...scopes],
+    banned: account.bannedAt !== null,
   };
 }
 

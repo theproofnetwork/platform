@@ -23,11 +23,15 @@ export interface MarketJson {
   question: string;
   /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
   status: 'open' | 'closed' | 'resolved';
+  /** Whoever opened it is banned (issue #80). */
+  creatorBanned: boolean;
   /** `description` is left out of summaries (`view=summary`). */
   challenge: {
     id: string;
     slug: string;
     title: string;
+    /** Whoever made it is banned (issue #80). */
+    creatorBanned: boolean;
     description?: string | null;
     sourceUrl: string | null;
     /** What decides: the verifier's field values, and a repository at a commit if it wants one. */
