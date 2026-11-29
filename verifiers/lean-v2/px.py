@@ -15,6 +15,19 @@ URL = re.compile(r"^https://[a-z0-9.-]+(:443)?/[A-Za-z0-9._~%/-]+$")
 SUBDIR = re.compile(r"^[A-Za-z0-9_.@+-]+(/[A-Za-z0-9_.@+-]+)*$")
 PACKAGE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9_][A-Za-z0-9_.«»-]*$")
 TOOLCHAIN = "v4.34.0-rc2"
+LEAN4 = "leanprover/lean4:"
+
+
+def lean_version(text):
+    """The Lean version a `lean-toolchain` names, written one way (`v4.34.0-rc2`), or None for none.
+    Versions compare exactly; only how they are written is evened out: the `leanprover/lean4:`
+    prefix, and a missing `v`."""
+    version = (text or "").strip()
+    if version.startswith(LEAN4):
+        version = version[len(LEAN4):]
+    if version[:1].isdigit():
+        version = "v" + version
+    return version[:100] or None
 
 
 class Bad(Exception):
@@ -160,7 +173,9 @@ def source(side, to):
 def deps():
     """The option that tells Lake where the dependencies are."""
     packages = json.loads((IN / "plan.packages").read_text())
-    overrides([({**p, "inherited": False}, IN / f"deps-{i}.archive" / p["subDir"]) for i, p in enumerate(packages)], TMP / "overrides.json")
+    # Several names of one package share its archive (`item`).
+    overrides([({**p, "inherited": False}, IN / f"deps-{p.get('item', i)}.archive" / p["subDir"]) for i, p in enumerate(packages)],
+              TMP / "overrides.json")
     return f"--packages={TMP}/overrides.json"
 
 
