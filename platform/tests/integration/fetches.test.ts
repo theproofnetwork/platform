@@ -259,9 +259,9 @@ describe('a commit whose bundle is stored', () => {
 
   it('#126: a submission on a challenge’s commit is given the stored bundle to read, not to upload again', async () => {
     const seen: FetchLease[] = [];
-    expect(await taker('theorem', seen).take(ref, 'A.lean')).toEqual({ snapshot, keptFile: 'theorem' });
+    expect(await taker('theorem', seen).take(ref, 'A.lean')).toEqual({ snapshot, keptFile: 'theorem', lineCount: null });
     expect(seen[0].bundle, 'nothing stored yet').toBeUndefined();
-    expect(await taker(null, seen).take(ref)).toEqual({ snapshot, keptFile: null });
+    expect(await taker(null, seen).take(ref)).toEqual({ snapshot, keptFile: null, lineCount: null });
     expect(seen).toHaveLength(2);
     storedBundle(seen[1]);
     expect((await db.select().from(fetches)).map((f) => f.status)).toEqual(['done', 'done']);
@@ -269,8 +269,8 @@ describe('a commit whose bundle is stored', () => {
 
   it('#126: a second challenge on one commit reads its own file from the stored bundle', async () => {
     const seen: FetchLease[] = [];
-    expect(await taker('theorem a', seen).take(ref, 'A.lean')).toEqual({ snapshot, keptFile: 'theorem a' });
-    expect(await taker('theorem b', seen).take(ref, 'B.lean')).toEqual({ snapshot, keptFile: 'theorem b' });
+    expect(await taker('theorem a', seen).take(ref, 'A.lean')).toEqual({ snapshot, keptFile: 'theorem a', lineCount: null });
+    expect(await taker('theorem b', seen).take(ref, 'B.lean')).toEqual({ snapshot, keptFile: 'theorem b', lineCount: null });
     expect(seen.map((l) => l.keepFile)).toEqual(['A.lean', 'B.lean']);
     storedBundle(seen[1]);
     // And each is answered with its own file from then on.
