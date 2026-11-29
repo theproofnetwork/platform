@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { jobs, nodes, outbox, runs, type Job, type Run, type StoredReport } from '@/db/verify-schema';
 import {
   FetchReport,
+  heldOf,
   ImageReport,
   MAX_IMAGE_BYTES,
   MAX_SOURCES_BYTES,
@@ -46,7 +47,7 @@ import { presign, type StoreCredentials } from './presign';
  * and with a token made for that one lease after that. It reports what
  * happened; the verdict is decided here (`lib/contract/verdict.ts`).
  *
- *   POST /v1/lease                 204, or a Lease
+ *   POST /v1/lease                 204, or a Lease; with what the node has unpacked (LeaseRequest)
  *   POST /v1/jobs/{id}/heartbeat   { paidForMs, affordableMs }, or 409: stop now
  *   POST /v1/jobs/{id}/uploads     where to put logs, and outputs other groups need
  *   POST /v1/jobs/{id}/uploaded    the parts of a large one are there
@@ -79,6 +80,11 @@ export interface Deps {
 }
 
 const MAX_BODY_BYTES = 4_000_000;
+/**
+ * What a node says it has, at its most (`MAX_HELD_IMAGES` and `MAX_HELD_TREES` hashes), is about
+ * 21 KB. More isn't read.
+ */
+export const MAX_LEASE_BODY_BYTES = 64_000;
 /** Long enough for any input, short enough to be useless later. */
 const URL_SECONDS = 900;
 
@@ -118,9 +124,12 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
 async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
+  if (Number(req.headers.get('content-length') ?? 0) > MAX_LEASE_BODY_BYTES) throw new HttpError(413, 'too_large');
   const { id: nodeId, bundle } = await nodeOf(req, deps.db, 'compute', now);
   if (outdated(bundle, deps)) return new Response(null, { status: 204 });
-  const leased = await lease(deps.db, nodeId, { ...deps.queue, now });
+  // Only to choose its job, so a body that can't be read is a node that says nothing.
+  const asked = req.body ? await readJson(req, MAX_LEASE_BODY_BYTES).catch(unlessTooLarge) : null;
+  const leased = await lease(deps.db, nodeId, { ...deps.queue, now, held: heldOf(asked) });
   if (!leased) return new Response(null, { status: 204 });
   const { job, run, reports } = leased;
   const entry = planOf(run, reports);
@@ -163,6 +172,11 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
     keep: kept(entry, job.group),
   };
   return json(body);
+}
+
+function unlessTooLarge(err: unknown): null {
+  if (err instanceof HttpError && err.status === 413) throw err;
+  return null;
 }
 
 /** The archive as it was when the job was leased; a later one isn't taken. */
@@ -560,7 +574,7 @@ function sha256(text: string): string {
 }
 
 /** Reads the body up to a limit, whatever its Content-Length says. */
-async function readJson(req: Request): Promise<unknown> {
+async function readJson(req: Request, max = MAX_BODY_BYTES): Promise<unknown> {
   if (!req.body) throw new HttpError(400, 'invalid_body');
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -569,7 +583,7 @@ async function readJson(req: Request): Promise<unknown> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > max) {
       await reader.cancel().catch(() => {});
       throw new HttpError(413, 'too_large');
     }
