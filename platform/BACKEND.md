@@ -84,7 +84,7 @@ Each Worker names the other, so a new pair is deployed twice. Nodes already runn
 
 **What a run did:** `verify.jobs` and `verify.steps` (how long each step ran, and what else the node spent time on: `ms`, `took`). Logs are in R2 under `evidence/<job>/<lease>/<step>.log`.
 
-**Before production** (fresh data): Access in front of the verification Worker, `ADMIN_EMAILS` on the web Worker (without it alarms are only logged), the scaler's settings, and a verifier with a manifest.
+**Setting up production, step by step:** [PRODUCTION.md](PRODUCTION.md). **Before production** (fresh data): Access in front of the verification Worker, `ADMIN_EMAILS` on the web Worker (without it alarms are only logged), the scaler's settings, and a verifier with a manifest.
 
 ## Measured (dev, `m7i-flex.large`)
 - `import Mathlib`, archives loaded: challenge check on a fresh machine 8 min 20 s; a submission on the same machine 2 min 20 s; a submission whose `build` landed on a fresh one 9 min 20 s (#23).
