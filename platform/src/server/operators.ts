@@ -13,8 +13,8 @@ import type { Alarms } from './verification/alarms';
 import { afterVerdict } from './verification/outcome';
 
 /**
- * What operators do about work the platform can't finish alone (issue #109;
- * `docs/ai-notes/market-lifecycle.md`, problem 3). A `stalled` submission
+ * What operators do about work the platform can't finish alone (issue #109).
+ * A `stalled` submission
  * holds every market it counts for open, past its due date: an admin retries
  * it or gives up on it. All of it is admin-only API.
  */

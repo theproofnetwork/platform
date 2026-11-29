@@ -17,8 +17,8 @@ import type { Alarms } from './alarms';
  *     yet, so it holds the market open until operators act.
  *
  * A `couldnt_finish` says nothing about the proof (often our limits did it), so
- * it is no verdict for NO either (issue #85; `docs/ai-notes/market-lifecycle.md`,
- * problem 2): one made by the due date holds the market for `RESUBMIT_WINDOW_MS`
+ * it is no verdict for NO either (issue #85):
+ * one made by the due date holds the market for `RESUBMIT_WINDOW_MS`
  * after its result, and its author may submit the same code again meanwhile,
  * also past the due date. That submission counts as made when the first one was
  * (`countsAt`). After the window it counts as not verified.

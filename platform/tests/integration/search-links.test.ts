@@ -25,7 +25,7 @@ import { api, personWithToken } from './api-client';
 import { closePool, db, makeVerifier, resetDatabase } from './helpers';
 
 /**
- * Search and links, issue #18 (`docs/ai-notes/search.md`): each `I18-ACn` is
+ * Search and links, issue #18: each `I18-ACn` is
  * an acceptance criterion there.
  */
 

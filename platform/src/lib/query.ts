@@ -88,7 +88,7 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
 ];
 
 /**
- * A market list's orders (issue #18, `docs/ai-notes/search.md`), most useful
+ * A market list's orders (issue #18), most useful
  * first:
  *
  * - `relevance`: how well the challenge matches the search's words ({@link rankTerms});

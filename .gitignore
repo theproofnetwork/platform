@@ -1,7 +1,3 @@
-# Local spec drafts by the AI; humans copy what they want into specs/. Never committed.
-ai-notes/drafts/
-docs/ai-notes/drafts/
-
 node_modules/
 .env
 .env.*
@@ -9,6 +5,3 @@ node_modules/
 
 __pycache__/
 .wrangler/
-
-# A stale local copy: the specs now live in docs/specs.
-/specs/

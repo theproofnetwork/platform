@@ -1,7 +1,7 @@
 # qedmarket architecture
 
 How qedmarket is built and deployed.
-The backend in detail, with its decisions and how to run it: [docs/ai-notes/backend-redesign.md](../docs/ai-notes/backend-redesign.md).
+The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEND.md).
 
 ## Principles
 
@@ -151,7 +151,7 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
 | dev         | its own pair of Workers, database, bucket and machines, behind Cloudflare Access                     |
 | prod        | planned, the same from `../infra`; not deployed yet                                                  |
 
-How to deploy dev is in [backend-redesign.md](../docs/ai-notes/backend-redesign.md#running-it).
+How to deploy dev is in [BACKEND.md](BACKEND.md#running-it).
 
 ## Layout
 

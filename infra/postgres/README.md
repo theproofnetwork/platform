@@ -1,6 +1,6 @@
 # Postgres on the VPS
 
-The proofexchange databases for the Cloudflare backend ([backend-redesign.md](../../docs/ai-notes/backend-redesign.md)): two Postgres 19 instances, **dev** and **prod**, on Benedict's VPS (`ben-docker-1`), each reached by Cloudflare through its own Tunnel. No public port.
+The proofexchange databases for the Cloudflare backend ([platform/BACKEND.md](../../platform/BACKEND.md)): two Postgres 19 instances, **dev** and **prod**, on Benedict's VPS (`ben-docker-1`), each reached by Cloudflare through its own Tunnel. No public port.
 
 | | dev | prod |
 |---|---|---|
