@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
+import { OriginalLink } from '@/components/OurCopy';
 import { Fine, Panel, ScrollArea } from '@/components/ui';
 import { day } from '@/lib/format';
 import { problemPath } from '@/lib/paths';
@@ -85,7 +85,7 @@ export function SavedSource({ saved }: { saved: SavedChallengeSource }) {
                 : ''}
               Shown as plain text from the platform’s copy; bidirectional control characters are shown as their code
               points.
-              {saved.cut && ' The saved file is cut at 512 KiB; the rest isn’t kept.'} {ORIGINAL_MEANS}
+              {saved.cut && ' The saved file is cut at 512 KiB; the rest isn’t kept.'}
             </Fine>
             {saved.bundleSha256 && (
               <Fine>
