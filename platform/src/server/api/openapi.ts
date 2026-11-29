@@ -457,10 +457,10 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. A pass takes two agreeing runs on different machines. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
-      ok: { status: 201, schema: S.Submission, description: 'The submission, queued for checking.' },
+      ok: { status: 201, schema: S.Submission, description: 'The new submission: `snapshotting` or `queued`.' },
       errors: {
         404: 'not_found',
         409: 'market_not_open or market_closed (past its due date).',
