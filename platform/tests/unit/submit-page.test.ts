@@ -101,7 +101,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('>13<');
     expect(html).toContain(`href="${statement.url}"`);
     expect(html).toContain(
-      '<a class="text-ink hover:underline" href="/problems/100/source">→ view full source (40 lines)</a>',
+      '<a class="text-ink hover:underline" href="/problems/100/source/Challenges/Collatz.lean#L12">→ view full source (40 lines)</a>',
     );
     expect(html).toContain('original source ↗');
     // Above the form.
