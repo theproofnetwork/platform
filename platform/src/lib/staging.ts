@@ -61,34 +61,12 @@ export function stagedShares(p: number, b: number, s: Staged): number | null {
 }
 
 /**
- * Where the viewer's belief starts for a market (#78): the YES price their net position (YES held minus NO
- * held, in micro-shares) would leave behind if it were bought now. With no position it is the market price;
- * dragging back to it sells everything held.
+ * The viewer's belief for a market with a stage (#78): the YES price the stage leaves behind; without one, the
+ * market price. It starts at the market whatever is held: the best trade for a belief doesn't depend on the shares
+ * already paid for, so the position isn't drawn as a belief.
  */
-export function positionPrice(p: number, b: number, heldYesMicro: number, heldNoMicro: number): number {
-  const q = sigmoid(logit(p) + (heldYesMicro - heldNoMicro) / b);
-  return Math.min(1 - PRICE_EPS, Math.max(PRICE_EPS, q));
-}
-
-/** The net YES shares a stage adds: YES bought or NO sold count up, NO bought or YES sold down. */
-function netShares(p: number, b: number, s: Staged): number | null {
-  let from: number | null = p;
-  let net = 0;
-  for (const leg of legsOf(s)) {
-    if (from === null) return null;
-    const q = priceAfterSpend(from, leg.side, leg.amountMicro, b);
-    if (q === null) return null;
-    const d = sharesBetween(from, q, leg.side, b);
-    net += leg.side === 'yes' ? d : -d;
-    from = q;
-  }
-  return net;
-}
-
-/** The viewer's belief with a stage (#78): the position price of what they hold plus what it trades. */
-export function beliefOf(p: number, b: number, heldYesMicro: number, heldNoMicro: number, s: Staged | null): number {
-  const net = s ? netShares(p, b, s) : 0;
-  return positionPrice(p, b, heldYesMicro + (net ?? 0), heldNoMicro);
+export function beliefOf(p: number, b: number, s: Staged | null): number {
+  return (s && stagedPrice(p, b, s)) ?? p;
 }
 
 /** Rounds toward zero to whole cents: a sale never sells more than the shares it was sized from. */
@@ -97,10 +75,10 @@ function centsTowardZero(micro: number): number {
 }
 
 /**
- * The stage that moves the viewer's position to the belief `q` (#78): the net YES shares that would put
- * `positionPrice` at `q`, less those held. Moving up while holding NO sells NO first (`before`), at most what
- * is held, and buys YES with the rest; moving down mirrors it. In whole cents; `null` when `q` is within
- * `MIN_MOVE` of where the belief starts. With no position this is `stageForBelief`.
+ * The stage that trades the market from its price to the belief `q` (#78): the net YES shares that move it
+ * there. Moving up while holding NO sells NO first (`before`), at most what is held, and buys YES with the
+ * rest; moving down mirrors it. In whole cents; `null` when `q` is within `MIN_MOVE` of the price. With no
+ * position this is `stageForBelief`.
  */
 export function stageForTarget(
   p: number,
@@ -110,9 +88,9 @@ export function stageForTarget(
   q: number,
 ): Omit<Stage, 'marketId'> | null {
   if (heldYesMicro === 0 && heldNoMicro === 0) return stageForBelief(p, q, b);
-  if (Math.abs(q - positionPrice(p, b, heldYesMicro, heldNoMicro)) < MIN_MOVE) return null;
+  if (Math.abs(q - p) < MIN_MOVE) return null;
   const target = Math.min(1 - PRICE_EPS, Math.max(PRICE_EPS, q));
-  const delta = b * (logit(target) - logit(p)) - (heldYesMicro - heldNoMicro);
+  const delta = b * (logit(target) - logit(p));
   const up = delta > 0;
   const other: Leg['side'] = up ? 'no' : 'yes';
   const held = up ? heldNoMicro : heldYesMicro;
