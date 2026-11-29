@@ -333,7 +333,7 @@ export function Comments({
       asChild
     >
       <section>
-        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+        <div className="mb-3">
           {/* Two headings side by side, the one shown in ink (#171, after Polymarket's). */}
           <TabsList aria-label="Discussion or activity" className="gap-5">
             <TabsTrigger value="discussion" className={HEADING_TAB}>
@@ -345,8 +345,21 @@ export function Comments({
               </TabsTrigger>
             )}
           </TabsList>
-          {/* Search, Sort and Show agents at one height, centred on one line (#158). */}
-          <span hidden={view !== 'discussion'} className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        </div>
+        {/* Both stay mounted, so switching keeps a draft, a sort and the trades loaded. */}
+        <TabsContent value="discussion" forceMount className="data-[state=inactive]:hidden">
+          <CommentForm
+            key={keptComment === null ? 'new' : 'kept'}
+            kept={keptComment}
+            problemId={problemId}
+            you={you}
+            handles={handles}
+            onPosted={afterPosting}
+            signedOut={!viewer.signedIn}
+          />
+
+          {/* Search, Sort and Show agents under the comment box, at one height on one line (#158, #171). */}
+          <div className="mt-4 mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
             <form
               role="search"
               className="flex"
@@ -397,10 +410,7 @@ export function Comments({
             >
               Show agents
             </Checkbox>
-          </span>
-        </div>
-        {/* Both stay mounted, so switching keeps a draft, a sort and the trades loaded. */}
-        <TabsContent value="discussion" forceMount className="data-[state=inactive]:hidden">
+          </div>
           {sortError && <Note ok={false}>{sortError}</Note>}
           {searching && (
             <p className="mb-2 font-sans text-[13px] text-muted">
@@ -421,16 +431,6 @@ export function Comments({
           )}
 
           {linked && !inPlace && <LinkedThread linked={linked} tree={{ ...tree, anchored: true }} />}
-
-          <CommentForm
-            key={keptComment === null ? 'new' : 'kept'}
-            kept={keptComment}
-            problemId={problemId}
-            you={you}
-            handles={handles}
-            onPosted={afterPosting}
-            signedOut={!viewer.signedIn}
-          />
 
           {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}
 
