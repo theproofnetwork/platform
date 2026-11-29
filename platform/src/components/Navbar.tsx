@@ -1,4 +1,4 @@
-import { Menu, UserRound } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import Link from 'next/link';
 import { headers } from 'next/headers';
 import { qed, CURRENCY_GAP, CURRENCY } from '@/lib/format';
@@ -19,12 +19,12 @@ export async function Navbar() {
   const viewer = await viewerFromHeaders(await headers());
   const links = navLinks(viewer !== null, viewer?.isAdmin === true);
   return (
-    <header className="border-b border-rule-soft">
+    <header>
       <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6 sm:py-5">
         <Link href="/" aria-label="qedmarket home" className="shrink-0">
           <Logo className="block h-5 w-auto sm:h-7" />
         </Link>
-        <NavTabs links={links} className="flex items-center gap-6 text-[15px] max-md:hidden" />
+        <NavTabs links={links} className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden" />
         <div className="flex items-center gap-3 sm:gap-5">
           {viewer ? (
             <>
@@ -42,14 +42,14 @@ export async function Navbar() {
               <Link
                 href={accountPath}
                 title="Your settings"
-                className="flex items-center gap-1.5 text-[15px] text-ink hover:underline"
+                className="font-sans text-[15px] text-ink/80 hover:text-ink"
               >
-                <UserRound aria-hidden="true" strokeWidth={1.5} className="size-5" />
-                <span className="max-sm:sr-only">@{viewer.account.handle}</span>
+                <span className="max-sm:hidden">@{viewer.account.handle}</span>
+                <span className="sm:hidden">@</span>
               </Link>
             </>
           ) : (
-            <Button asChild variant="outline" size="sm" className="shrink-0 px-2.5 font-serif text-[15px]">
+            <Button asChild variant="primary" size="sm" className="shrink-0 px-3 py-1.5 font-medium">
               <SignInLink>Sign in</SignInLink>
             </Button>
           )}
@@ -59,7 +59,7 @@ export async function Navbar() {
                 <Menu aria-hidden="true" strokeWidth={1.5} className="size-5" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-48 p-1.5 font-serif text-[15px]">
+            <PopoverContent align="end" className="w-48 p-1.5 font-sans text-[15px]">
               <PopoverClose asChild>
                 <NavTabs links={links} className="flex flex-col" itemClassName="px-2.5 py-2 hover:bg-highlight" />
               </PopoverClose>
