@@ -29,7 +29,7 @@ import { afterVerdict } from './verification/outcome';
  * one: a stored `passed` or `rejected` verdict is reused without a new run, a
  * queued or running one is not run twice. After `couldnt_finish` it queues a
  * new one (F-005-AC2), and after `stalled`, which was our fault. Only submissions made by a market's due date count
- * for it, and the same code submitted again by its author within 7 days of a `couldnt_finish`, also past the due
+ * for it, and the same code submitted again by its author within 2 days of a `couldnt_finish`, also past the due
  * date: it counts as made when the first one was (issue #85).
  */
 export async function createSubmission(
@@ -253,7 +253,7 @@ export async function finishSnapshots(
       if (!(err instanceof ApiError)) throw err;
       // It was made in time. It starts when others of its account are over.
       if (err.code === 'too_many_runs') continue;
-      if (await endUnstarted(submission, err.code, now, database)) done++;
+      if (await endUnstarted(submission, err.code, now, database, alarms)) done++;
     }
   }
   const overdue = await database
@@ -265,7 +265,7 @@ export async function finishSnapshots(
   for (const { submission, copied: there } of overdue) {
     // Its account has had no room for it all day.
     if (there) {
-      if (await endUnstarted(submission, 'too_many_runs', now, database)) done++;
+      if (await endUnstarted(submission, 'too_many_runs', now, database, alarms)) done++;
       continue;
     }
     const [row] = await database
@@ -281,12 +281,18 @@ export async function finishSnapshots(
   return done;
 }
 
-async function endUnstarted(submission: Submission, reason: string, now: Date, database: Db): Promise<boolean> {
+async function endUnstarted(
+  submission: Submission,
+  reason: string,
+  now: Date,
+  database: Db,
+  alarms?: Alarms,
+): Promise<boolean> {
   const [row] = await database
     .update(submissions)
     .set({ status: 'couldnt_finish', reason, message: 'The submission could not be started.', decidedAt: now })
     .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
     .returning();
-  if (row) await afterVerdict(row, database);
+  if (row) await afterVerdict(row, database, alarms);
   return row !== undefined;
 }

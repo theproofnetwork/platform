@@ -386,7 +386,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. Its submitter may do that for 7 days after the `couldnt_finish`, also past a market’s due date: the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 7 days are over. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when queued. The same locators again return the existing submission with 200: a `passed` or `rejected` verdict is reused, never run again; after `couldnt_finish` a new one is queued. Its submitter may do that for 2 days after the `couldnt_finish`, also past a market’s due date: the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
       ok: { status: 201, schema: S.Submission, description: 'The submission, queued for checking.' },

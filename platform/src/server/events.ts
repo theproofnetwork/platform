@@ -19,6 +19,7 @@ export type EventKind =
   | 'market.created'
   | 'market.pending'
   | 'market.resolved'
+  | 'market.held'
   | 'order.placed'
   | 'account.created'
   | 'account.banned'

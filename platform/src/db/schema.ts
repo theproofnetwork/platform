@@ -619,6 +619,23 @@ export const submissions = pgTable(
 );
 
 /**
+ * A market that waited past its due date for a `couldnt_finish` to be submitted again (issue #85), from
+ * the moment it started to: admins are told once per market and can look it over. Written by
+ * `verification/outcome.ts` (`settleDue`), never changed. Whether it still waits is
+ * `Market.resubmitUntil`, worked out from the submissions.
+ */
+export const marketHolds = pgTable('market_holds', {
+  marketId: uuid('market_id')
+    .primaryKey()
+    .references(() => markets.id),
+  /** The submission that couldn't finish and made the market wait. */
+  submissionId: uuid('submission_id')
+    .notNull()
+    .references(() => submissions.id),
+  createdAt: createdAt(),
+});
+
+/**
  * The global log, never a source of truth. No payload and no foreign keys, as
  * in acceptodds: a log insert must never take a lock the engine holds.
  */

@@ -134,6 +134,13 @@
       "when": 1795904024286,
       "tag": "0018_account_ban_events",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795944270612,
+      "tag": "0019_resubmit_window",
+      "breakpoints": true
     }
   ]
 }

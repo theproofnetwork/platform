@@ -583,7 +583,7 @@ export const Submission = z
     createdAt: Timestamp.meta({ description: 'When it was submitted.' }),
     countsAt: Timestamp.meta({
       description:
-        'What counts against a market’s due date: `createdAt`, except for the same locator submitted again by its submitter within 7 days of a `couldnt_finish`, also past the due date, which keeps the earlier one’s.',
+        'What counts against a market’s due date: `createdAt`, except for the same locator submitted again by its submitter within 2 days of a `couldnt_finish`, also past the due date, which keeps the earlier one’s.',
     }),
     decidedAt: TimestampOrNull,
   })
