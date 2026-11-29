@@ -69,6 +69,8 @@ let dir: string;
 let sha: string;
 let archive: Buffer;
 let fetched: string[] = [];
+/** Every range read from the store. */
+let reads: [number, number][] = [];
 
 beforeAll(async () => {
   dir = mkdtempSync(path.join(tmpdir(), 'pxs-store-'));
@@ -78,7 +80,10 @@ beforeAll(async () => {
   const tmp = path.join(dir, 'a.tar');
   await writeFile(tmp, archive);
   await store.putSources(sha, tmp);
-  setSourcesReader((s, start, end) => store.readSources(s, start, end));
+  setSourcesReader((s, start, end) => {
+    reads.push([start, end]);
+    return store.readSources(s, start, end);
+  });
 });
 beforeEach(async () => {
   viewer.current = null;
@@ -187,18 +192,29 @@ describe('#148: a problem’s file explorer', () => {
     // The bidirectional override is shown, not obeyed.
     expect(html).toContain('let ⟨U+202E⟩evil = 1');
     expect(html).not.toContain('‮');
-    expect(html).toContain('<span id="L3" class="contents">');
+    // The anchor of a line is on its number, an element with a box, kept clear of the top.
+    expect(html).toMatch(
+      /<span class="contents"><a id="L3" href="#L3" aria-hidden="true" tabindex="-1" class="scroll-mt-24 /,
+    );
+    expect(html).not.toMatch(/<span [^>]*id="L3"/);
     expect(html).toContain(
       `href="/api/v1/challenges/${challenge.id}/source/file?path=Main.lean" class="underline">raw</a>`,
     );
   });
 
+  it('I148: reads the copy’s index once for a file: its header, the index, then the file', async () => {
+    const { number } = await problemWith(sha);
+    reads = [];
+    await explorer(number, ['Main.lean']);
+    expect(reads).toHaveLength(3);
+  });
+
   it('I148: marks the theorem’s lines in the module file', async () => {
     const { number } = await problemWith(sha);
     const html = await explorer(number, ['Challenges.lean']);
-    expect(html).toContain('<span id="L3" class="contents" data-marked="">');
-    expect(html).toContain('<span id="L4" class="contents" data-marked="">');
-    expect(html).not.toContain('<span id="L1" class="contents" data-marked="">');
+    expect(html).toContain('<span class="contents" data-marked=""><a id="L3" href="#L3"');
+    expect(html).toContain('<span class="contents" data-marked=""><a id="L4" href="#L4"');
+    expect(html).not.toContain('<span class="contents" data-marked=""><a id="L1" href="#L1"');
   });
 
   it('I148: refuses `..`, empty, encoded-slash and malformed segments, and paths that aren’t there (404)', async () => {
@@ -231,7 +247,7 @@ describe('#148: a problem’s file explorer', () => {
     expect(root.match(/<tr>/g)?.length).toBe(2);
     const html = await explorer(number, ['Challenges.lean']);
     expect(html).toContain('theorem collatz : True := trivial');
-    expect(html).toContain('<span id="L4" class="contents" data-marked="">');
+    expect(html).toContain('<span class="contents" data-marked=""><a id="L4" href="#L4"');
     await expect(explorer(number, ['Main.lean'])).rejects.toThrow('not found');
   });
 

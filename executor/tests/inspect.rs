@@ -73,3 +73,38 @@ fn counts_the_lines_of_text_files_only() {
     let written = fs::read(out.join("lines")).unwrap();
     assert_eq!(line_count(&written), Some(3 + 3 + 1 + 2 + 5001));
 }
+
+#[test]
+fn a_browsable_copy_that_cannot_be_written_is_skipped_not_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "-b", "snapshot"]);
+    fs::write(repo.join("A.lean"), "theorem x : True := sorry\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "--quiet", "-m", "x"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let bundle = dir.path().join("bundle");
+    git(
+        &repo,
+        &["bundle", "create", "--quiet", bundle.to_str().unwrap(), "snapshot"],
+    );
+    let out = dir.path().join("out");
+    // Something in its way: the copy can't be written there.
+    fs::create_dir_all(out.join("sources")).unwrap();
+    let script = INSPECT
+        .replace("/in/bundle", bundle.to_str().unwrap())
+        .replace("/out/", &format!("{}/", out.display()));
+    let path = dir.path().join("inspect.pl");
+    fs::write(&path, script).unwrap();
+    let ran = Command::new("perl")
+        .arg(&path)
+        .args(["https://github.com/example/x", &commit, ""])
+        .env("HOME", dir.path())
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    assert!(String::from_utf8_lossy(&ran.stderr).contains("the browsable copy couldn't be written"));
+    assert_eq!(line_count(&fs::read(out.join("lines")).unwrap()), Some(1));
+    assert!(fs::read(out.join("digest")).is_ok());
+}

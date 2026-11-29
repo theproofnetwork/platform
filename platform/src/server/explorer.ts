@@ -1,5 +1,5 @@
 import type { Why } from './snapshots/source-archive';
-import { readSaved, sourceListing, theoremLines, type SourceListing, type SourceOwner } from './sources';
+import { loadSaved, readFrom, sourceListing, theoremLines, type SourceListing, type SourceOwner } from './sources';
 
 /**
  * What the file explorer of a saved copy shows at a path (#148), like a classic "Index of /" page: a directory's
@@ -41,10 +41,12 @@ const byName = (a: DirEntry, b: DirEntry) =>
 
 /** The explorer at `path` (`explorerPath`'s, already checked); null when nothing is there. */
 export async function explore(owner: SourceOwner, path: string): Promise<ExplorerView | null> {
-  const listing = await sourceListing(owner);
+  // The archive's index is read once, for the list and the file.
+  const found = await loadSaved(owner);
+  const listing = await sourceListing(owner, undefined, found);
   const file = listing.files.find((f) => f.path === path);
   if (file) {
-    const content = file.shown ? await readSaved(owner, path) : null;
+    const content = file.shown ? await readFrom(found, path) : null;
     const marked =
       owner.of === 'challenge' && content
         ? await theoremLines(owner.row, new TextDecoder().decode(content)).then((t) =>
