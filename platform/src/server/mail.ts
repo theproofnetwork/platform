@@ -18,6 +18,8 @@ export interface Mail {
   html: string;
   /** Extra headers, such as `List-Unsubscribe` (RFC 8058) on mail people can turn off. */
   headers?: Record<string, string>;
+  /** Where a reply goes, when not to `MAIL_FROM`. */
+  replyTo?: string;
 }
 
 const outbox: Mail[] = [];
@@ -33,7 +35,29 @@ export function clearDevOutbox(): void {
 
 let client: Resend | undefined;
 
-export async function sendMail(mail: Mail): Promise<void> {
+/** Control characters (CR and LF among them) and line separators, which have no place in a header. */
+const NOT_IN_A_HEADER = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+
+/** A header value on one line: what a subject or name holds can never start a header of its own. */
+export function headerValue(value: string): string {
+  return value.replace(NOT_IN_A_HEADER, ' ').trim();
+}
+
+/** Every header value of `mail` on one line (issue #94); the body is left as it is. */
+function withSafeHeaders(mail: Mail): Mail {
+  return {
+    ...mail,
+    to: headerValue(mail.to),
+    subject: headerValue(mail.subject),
+    ...(mail.replyTo !== undefined ? { replyTo: headerValue(mail.replyTo) } : {}),
+    ...(mail.headers
+      ? { headers: Object.fromEntries(Object.entries(mail.headers).map(([k, v]) => [headerValue(k), headerValue(v)])) }
+      : {}),
+  };
+}
+
+export async function sendMail(unsafe: Mail): Promise<void> {
+  const mail = withSafeHeaders(unsafe);
   const key = process.env.RESEND_API_KEY;
   if (!key) {
     if (process.env.NODE_ENV === 'production') {
@@ -57,6 +81,7 @@ export async function sendMail(mail: Mail): Promise<void> {
     text: mail.text,
     html: mail.html,
     ...(mail.headers ? { headers: mail.headers } : {}),
+    ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
   });
   if (error) throw new Error(`resend: ${error.message}`);
 }

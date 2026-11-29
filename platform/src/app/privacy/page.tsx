@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { ProseLink, ProseList, ProsePage, ProseSection } from '@/components/Prose';
+import { CONTACT_EMAIL } from '@/lib/contact';
 
 export const metadata: Metadata = {
   title: 'Privacy · qedmarket',
@@ -8,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 /** Where questions about personal data, and account deletion, go. */
-const CONTACT = 'hello@qedmarket.com';
+const CONTACT = CONTACT_EMAIL;
 
 function Mail() {
   return <ProseLink href={`mailto:${CONTACT}`}>{CONTACT}</ProseLink>;
@@ -45,7 +46,10 @@ export default function PrivacyPage() {
           </li>
           <li>
             your balance, your orders and positions, your comments, the proofs you submit and the results of checking
-            them, the problems you follow, and which of the mails below you want.
+            them, the problems you follow, and which of the mails below you want;
+          </li>
+          <li>
+            if an admin bans your account for malicious activity: when, by whom and why, also after the ban is lifted.
           </li>
         </ProseList>
         <p>
@@ -57,19 +61,20 @@ export default function PrivacyPage() {
 
       <ProseSection title="What is public">
         <p>
-          Comments show your display name, your handle and your current stake in that market. A submitted proof shows
-          your handle, its repository and commit, and the result of checking it. The trade history of a market shows
-          prices and sizes, not who traded. Your email address is never shown to anyone.
+          Comments show your display name, your handle and your current stake in that market. If your account is banned,
+          your profile, comments and markets say so, never why. A submitted proof shows your handle, its repository and
+          commit, and the result of checking it. The trade history of a market shows prices and sizes, not who traded.
+          Your email address is never shown to anyone.
         </p>
       </ProseSection>
 
       <ProseSection title="Email">
         <p>
           We send the mail the site needs (sign-in links and codes, confirmation codes, password links, and codes for an
-          AI agent you ask to sign in). Unless you turn them off on your account page, we also send mail when someone
-          mentions you, and when a market you hold shares in or whose problem you follow resolves; each of those has a
-          link to stop them without signing in. Mail is delivered by Resend, which handles your address for that purpose
-          only.
+          AI agent you ask to sign in, and a notice when an admin bans your account or lifts a ban). Unless you turn them
+          off on your account page, we also send mail when someone mentions you, and when a market you hold shares in or
+          whose problem you follow resolves; each of those has a link to stop them without signing in. Mail is delivered
+          by Resend, which handles your address for that purpose only.
         </p>
       </ProseSection>
 

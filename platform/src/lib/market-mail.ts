@@ -1,4 +1,4 @@
-import { renderMail, type RenderedMail } from './mail-html';
+import { renderMail, untrustedText, type RenderedMail } from './mail-html';
 
 /**
  * The mail to the holders and followers of a problem when some of its
@@ -24,9 +24,9 @@ export interface ResolutionMail extends MarketMailFooter {
   url: string;
 }
 
-function short(title: string): string {
-  return title.length > 90 ? `${title.slice(0, 89).trimEnd()}…` : title;
-}
+/** How much of a problem's title the mail shows, in its subject and in its body. */
+export const SUBJECT_TITLE_CHARS = 90;
+export const BODY_TITLE_CHARS = 200;
 
 function notes(m: MarketMailFooter): string[] {
   return [
@@ -36,7 +36,13 @@ function notes(m: MarketMailFooter): string[] {
   ];
 }
 
-export function renderResolutionMail(m: ResolutionMail): RenderedMail {
+/**
+ * The problem's title is anyone's text: it is put on one line, cut, and its URLs broken
+ * (`untrustedText`), so the mail carries no link its creator chose.
+ */
+export function renderResolutionMail(input: ResolutionMail): RenderedMail {
+  const m = { ...input, title: untrustedText(input.title, BODY_TITLE_CHARS) };
+  const short = (t: string) => untrustedText(t, SUBJECT_TITLE_CHARS);
   const one = m.markets.length === 1 ? m.markets[0] : null;
   const subject = one
     ? `“${short(m.title)}” ${one.label} resolved ${one.outcome.toUpperCase()}`

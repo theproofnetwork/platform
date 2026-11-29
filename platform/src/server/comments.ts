@@ -87,6 +87,8 @@ export interface CommentView {
     handle: string;
     displayName: string;
     isBot: boolean;
+    /** Banned by an admin (issue #80). Their comments stay, marked so. */
+    banned: boolean;
     /** Their page, absolute. */
     url: string;
     /** True when the viewer wrote it. */
@@ -237,6 +239,7 @@ const commentColumns = {
   ts: sql<string>`to_char(${comments.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
   accountId: comments.accountId,
   isBot: accounts.isBot,
+  banned: sql<boolean>`${accounts.bannedAt} is not null`,
   handle: accounts.handle,
   displayName: accounts.displayName,
   parentId: comments.parentId,
@@ -252,6 +255,7 @@ type CommentRow = {
   ts: string;
   accountId: string;
   isBot: boolean;
+  banned: boolean;
   handle: string;
   displayName: string;
   parentId: string | null;
@@ -543,6 +547,7 @@ async function decorate(
       displayName: r.displayName,
       url: pageUrl(userPath(r.handle)),
       isBot: r.isBot,
+      banned: r.banned,
       isYou: viewerAccountId === r.accountId,
       stake: stakes
         .filter((s) => s.accountId === r.accountId)
@@ -635,7 +640,7 @@ export interface CommentEntry {
   body: string;
   createdAt: Date;
   problem: { id: string; number: number; slug: string; title: string; url: string };
-  author: { handle: string; displayName: string; isBot: boolean; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; banned: boolean; url: string };
 }
 
 /** A comment that mentions the caller, for their inbox (`GET /me/mentions`). */
@@ -664,7 +669,13 @@ function toEntry(r: EntryRow): CommentEntry {
       title: r.title,
       url: pageUrl(problemPath({ number: r.problemNumber, slug: r.problemSlug })),
     },
-    author: { handle: r.handle, displayName: r.displayName, isBot: r.isBot, url: pageUrl(userPath(r.handle)) },
+    author: {
+      handle: r.handle,
+      displayName: r.displayName,
+      isBot: r.isBot,
+      banned: r.banned,
+      url: pageUrl(userPath(r.handle)),
+    },
   };
 }
 
