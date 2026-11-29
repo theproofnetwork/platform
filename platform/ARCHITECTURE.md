@@ -64,7 +64,7 @@ The platform stores repositories as git bundles, copied when the challenge or th
 What is in them is entirely the verifier's business.
 
 How to write one: [verifiers/README.md](../verifiers/README.md).
-The Lean verifier: [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier) (folder `lean-v2`).
+The Lean verifier: [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier) (folder `src`).
 
 Every verifier has a manifest.
 
