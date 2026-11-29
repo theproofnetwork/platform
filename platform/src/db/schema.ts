@@ -73,12 +73,23 @@ export const accounts = pgTable(
       .notNull()
       .default(sql`0`),
     createdAt: createdAt(),
+    /**
+     * Banned by an admin (issue #80, `server/bans.ts`): from then on it may only read. Set together with
+     * `ban_reason` and `banned_by`, and cleared together when the ban is lifted. Its balance and positions
+     * are left as they are.
+     */
+    bannedAt: timestamp('banned_at', { withTimezone: true, mode: 'date' }),
+    /** The admin's account. */
+    bannedBy: uuid('banned_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    /** Why, for the record: shown to admins, never in public. */
+    banReason: text('ban_reason'),
   },
   (t) => [
     uniqueIndex('accounts_handle_key').on(t.handle),
     uniqueIndex('accounts_user_id_key')
       .on(t.userId)
       .where(sql`user_id is not null`),
+    check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
   ],
 );
 
@@ -605,27 +616,80 @@ export const submissions = pgTable(
 );
 
 /**
- * Mail waiting to go to the holders and followers of a problem whose market resolved
- * (`server/market-mails.ts`, issue #94): written in the transaction that resolved the market, so a
- * rollback leaves nothing to send, and taken (deleted) by whoever sends it, after the commit.
+ * The resolutions to mail to the holders and followers of a problem (`server/market-mails.ts`,
+ * issue #94): one row per resolved market, written in the transaction that resolved it, so a
+ * rollback leaves nothing to send. At most one per market, so a market mails an account once.
  *
  * `holders` are the accounts that held shares of the market when it resolved: resolving zeroes the
- * positions, so who held them is only known in that transaction. Followers are read when it is sent.
+ * positions, so who held them is only known in that transaction. Followers are read when the rows
+ * are grouped into a mail: the rows of one problem queued together get one `mail_id`, the id of
+ * the first of them, and a row in {@link marketMailDeliveries} per recipient.
  */
-export const marketMails = pgTable('market_mails', {
-  id: bigserial('id', { mode: 'bigint' }).primaryKey(),
-  problemId: uuid('problem_id')
-    .notNull()
-    .references(() => problems.id, { onDelete: 'cascade' }),
-  marketId: uuid('market_id')
-    .notNull()
-    .references(() => markets.id, { onDelete: 'cascade' }),
-  holders: uuid('holders')
-    .array()
-    .notNull()
-    .default(sql`'{}'::uuid[]`),
-  createdAt: createdAt(),
-});
+export const marketMails = pgTable(
+  'market_mails',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    holders: uuid('holders')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    /** Set when grouped into a mail; null while waiting. */
+    mailId: bigint('mail_id', { mode: 'bigint' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('market_mails_market_key').on(t.marketId),
+    index('market_mails_waiting_idx')
+      .on(t.id)
+      .where(sql`mail_id is null`),
+    index('market_mails_mail_idx').on(t.mailId),
+  ],
+);
+
+/**
+ * One mail to one account: the unique (mail, recipient) row is written before anything is sent,
+ * so two senders can never mail it twice. `pending` until sent, `failed` after three tries
+ * (`MARKET_MAIL_TRIES`), `skipped` when its recipient could no longer be mailed or was
+ * over its budget. A sender claims a row (`claimed_at`, counting a try) before sending; a claim
+ * older than ten minutes is taken to have crashed.
+ */
+export const marketMailDeliveries = pgTable(
+  'market_mail_deliveries',
+  {
+    mailId: bigint('mail_id', { mode: 'bigint' })
+      .notNull()
+      .references(() => marketMails.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** What the mail is, for its budget. Only `resolution` so far. */
+    kind: text('kind', { enum: ['resolution'] })
+      .notNull()
+      .default('resolution'),
+    status: text('status', { enum: ['pending', 'sent', 'failed', 'skipped'] })
+      .notNull()
+      .default('pending'),
+    tries: integer('tries').notNull().default(0),
+    claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }),
+    sentAt: timestamp('sent_at', { withTimezone: true, mode: 'date' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.mailId, t.accountId] }),
+    index('market_mail_deliveries_pending_idx')
+      .on(t.mailId, t.accountId)
+      .where(sql`status = 'pending'`),
+    index('market_mail_deliveries_account_idx').on(t.accountId),
+    check('market_mail_deliveries_kind', sql`${t.kind} in ('resolution')`),
+    check('market_mail_deliveries_status', sql`${t.status} in ('pending', 'sent', 'failed', 'skipped')`),
+  ],
+);
 
 /**
  * The global log, never a source of truth. No payload and no foreign keys, as
@@ -641,6 +705,37 @@ export const events = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('events_kind_created_idx').on(t.kind, t.createdAt)],
+);
+
+/**
+ * Every ban and every lifted ban, for the record (issue #80, `server/bans.ts`):
+ * who did it, why, and the reason it replaced. `accounts.ban_reason` holds
+ * only the ban in force; this keeps what it was before, a ban given again
+ * included. A table of its own, not `events`, which never carries a payload.
+ * Written in the ban's own transaction, never changed.
+ */
+export const accountBanEvents = pgTable(
+  'account_ban_events',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    /** `banned`: a ban set, or given again with a new reason; `unbanned`: lifted. */
+    action: text('action', { enum: ['banned', 'unbanned'] }).notNull(),
+    /** The admin's account. */
+    actorId: uuid('actor_id').references(() => accounts.id, { onDelete: 'set null' }),
+    /** The reason given; `null` when lifted. */
+    reason: text('reason'),
+    /** The reason of the ban in force before, if there was one. */
+    previousReason: text('previous_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('account_ban_events_account_idx').on(t.accountId, t.createdAt),
+    check('account_ban_events_action', sql`${t.action} in ('banned', 'unbanned')`),
+    check('account_ban_events_reason', sql`(${t.action} = 'banned') = (${t.reason} is not null)`),
+  ],
 );
 
 /**

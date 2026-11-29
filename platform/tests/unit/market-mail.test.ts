@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { untrustedText } from '@/lib/mail-html';
 import { renderResolutionMail } from '@/lib/market-mail';
+import { clearDevOutbox, devOutbox, sendMail } from '@/server/mail';
 import { accountOfUnsubscribeToken, unsubscribeToken } from '@/server/unsubscribe';
 
 const footer = {
@@ -84,5 +86,56 @@ describe('#94 unsubscribe tokens', () => {
     for (const t of ['', '.', id, `${id}.`, 'x.y', `${id}.${'A'.repeat(43)}`, `${id}.${'A'.repeat(200)}`]) {
       expect(await accountOfUnsubscribeToken(t)).toBeNull();
     }
+  });
+});
+
+describe('#94 text someone else wrote', () => {
+  const hostile = 'Win big at https://evil.example/login\r\nBcc: victim@example.org and www.phish.com  ';
+
+  it('#94 untrustedText puts it on one line, cuts it and breaks its URLs', () => {
+    const t = untrustedText(hostile, 500);
+    expect(t).not.toMatch(/[\r\n]/);
+    expect(t).not.toContain('https://');
+    expect(t).not.toContain('evil.example');
+    expect(t).not.toContain('www.phish.com');
+    expect(t).toContain('https[:]//evil[.]example/login');
+    expect(untrustedText('x'.repeat(300), 50)).toHaveLength(50);
+    // Mathematics stays as written.
+    expect(untrustedText('Theorem 3.1 holds, e.g. for n > 2', 100)).toBe('Theorem 3.1 holds, e.g. for n > 2');
+  });
+
+  it('#94 a hostile problem title makes no link and no header in the resolution mail', () => {
+    const mail = renderResolutionMail({
+      ...footer,
+      title: hostile,
+      problemId: 'P1',
+      markets: [{ label: 'by 31 Jan 2027', outcome: 'yes' }],
+      url: 'https://proofexchange.org/problems/1',
+    });
+    expect(mail.subject).not.toMatch(/[\r\n]/);
+    expect(mail.html).not.toContain('href="https://evil');
+    expect(mail.html).not.toContain('evil.example');
+    expect(mail.text).not.toContain('evil.example');
+    expect(mail.text).not.toContain('https://evil');
+    // Our own links still are links.
+    expect(mail.html).toContain('href="https://proofexchange.org/problems/1"');
+  });
+
+  it('#94 sendMail strips control characters from every header value', async () => {
+    clearDevOutbox();
+    await sendMail({
+      to: 'a@example.org\r\nBcc: b@example.org',
+      subject: 'Hello\r\nBcc: b@example.org',
+      text: 'line one\nline two',
+      html: '<p>x</p>',
+      replyTo: 'c@example.org\n',
+      headers: { 'List-Unsubscribe': '<https://x.example/u>\r\nX-Evil: 1' },
+    });
+    const [sent] = devOutbox();
+    for (const value of [sent.to, sent.subject, sent.replyTo!, ...Object.values(sent.headers!)]) {
+      expect(value).not.toMatch(/[\r\n]/);
+    }
+    expect(sent.subject).toBe('Hello Bcc: b@example.org');
+    expect(sent.text).toBe('line one\nline two');
   });
 });

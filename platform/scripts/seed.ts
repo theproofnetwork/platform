@@ -41,6 +41,7 @@ import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
 import { createAccount } from '@/server/accounts';
+import { banAccount } from '@/server/bans';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
@@ -268,7 +269,7 @@ async function reset() {
   await db.execute(sql`
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
-      events, rate_limit_buckets, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
+      events, rate_limit_buckets, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
@@ -568,6 +569,30 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
 }
 
 /**
+ * A banned account (issue #80): it posted spam on the first open problem and
+ * opened a market on the second, and the admin banned it. Its comment stays,
+ * marked as from a banned account, and its market shows "creator banned".
+ */
+async function seedBan(open: SeededMarket[], admin: Account) {
+  const spammer = await createAccount({ handle: 'cheap-qed', displayName: 'Cheap QED' }, db);
+  await postComment(
+    { problemId: open[0].problemId, accountId: spammer.id, body: 'Buy QED cheap, message me for a deal!!!' },
+    db,
+  );
+  const [on] = await db.select().from(markets).where(eq(markets.id, open[1].id));
+  await createMarket(
+    {
+      challengeId: on.challengeId,
+      verifierId: on.verifierId,
+      creatorId: spammer.id,
+      dueAt: new Date(on.dueAt.getTime() + 200 * 86_400_000),
+    },
+    db,
+  );
+  await banAccount({ handle: spammer.handle, reason: 'Spam in the comments.', by: admin }, db);
+}
+
+/**
  * A discussion longer than its first page on the first open problem (issue
  * #37): its oldest new thread, a reply three levels deep, ends up on page 2,
  * and the last comment links to that reply, so following the link shows the
@@ -823,6 +848,7 @@ async function main() {
   const tagged = await seedTags(all);
   // Last of the random steps, so the ones before draw the same numbers as before it was added.
   const long = await seedLongDiscussion(open, traders);
+  await seedBan(open, dev.admin);
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
   await spreadHistory();
@@ -843,7 +869,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges, ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

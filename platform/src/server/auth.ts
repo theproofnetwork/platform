@@ -4,6 +4,7 @@ import { getDb } from '@/db';
 import { accounts, type Account } from '@/db/schema';
 import { ApiError } from './api/errors';
 import { ensureAccountForUser } from './accounts';
+import { requireNotBanned } from './bans';
 import { getAuth } from './better-auth';
 import { consume, rateLimitConfig, rateLimitHeaders, type RateLimitResult } from './ratelimit';
 import { verifyToken, type TokenScope } from './tokens';
@@ -135,13 +136,18 @@ async function authenticateSession(req: Request): Promise<Principal | null> {
   return { account, method: 'session', scopes, credentialId: session.session.id, rateLimit };
 }
 
-/** A principal holding `scope`, or a 401/403. */
+/**
+ * A principal holding `scope`, or a 401/403. Anything beyond `read` writes,
+ * so a banned account is refused it (`account_banned`, issue #80), whatever
+ * its credential's scopes.
+ */
 export async function requireAuth(req: Request, scope: TokenScope): Promise<Principal> {
   const principal = await authenticate(req);
   if (!principal) {
     throw new ApiError(401, 'unauthorized', 'authentication required', undefined, { 'WWW-Authenticate': 'Bearer' });
   }
   requireScope(principal, scope);
+  if (scope !== 'read') requireNotBanned(principal.account);
   return principal;
 }
 
@@ -156,7 +162,8 @@ export function requireScope(principal: Principal, scope: TokenScope): void {
 
 /**
  * For endpoints that must never be reachable with a bearer token: minting a
- * token with a token would let a leaked token outlive its revocation.
+ * token with a token would let a leaked token outlive its revocation. Each
+ * of them writes, so a banned account is refused, as by `requireAuth`.
  */
 export async function requireSession(req: Request): Promise<Principal> {
   if (bearer(req) !== undefined) {
@@ -164,6 +171,7 @@ export async function requireSession(req: Request): Promise<Principal> {
   }
   const principal = await authenticate(req);
   if (!principal) throw new ApiError(401, 'unauthorized', 'sign in required');
+  requireNotBanned(principal.account);
   return principal;
 }
 

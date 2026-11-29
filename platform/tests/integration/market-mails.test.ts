@@ -3,14 +3,23 @@
  * resolve, and none when a proof is merely submitted. Against a real
  * Postgres; verdicts are made up (`scripts/stand-in.ts`).
  */
+import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { accounts, marketMails, markets } from '@/db/schema';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { user } from '@/db/auth-schema';
+import { accounts, follows, marketMailDeliveries, marketMails, markets } from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
+import { createAccount } from '@/server/accounts';
 import { createMarket, resolve } from '@/server/engine';
 import type { Db } from '@/server/ledger';
 import { clearDevOutbox, devOutbox } from '@/server/mail';
-import { MARKET_MAIL_BUDGET, sendMarketMails } from '@/server/market-mails';
+import {
+  MARKET_MAIL_BATCH,
+  MARKET_MAIL_BUDGET,
+  MARKET_MAIL_TRIES,
+  queueResolutionMail,
+  sendMarketMails,
+} from '@/server/market-mails';
 import { consume } from '@/server/ratelimit';
 import { createSubmission } from '@/server/submissions';
 import { unsubscribeToken } from '@/server/unsubscribe';
@@ -20,6 +29,23 @@ import { api, personWithToken } from './api-client';
 import { closePool, db, makeMarket, resetDatabase } from './helpers';
 
 const DAY_MS = 86_400_000;
+
+// Sending to an address in `failing` throws, as a provider's error would.
+const failing = vi.hoisted(() => new Map<string, number>());
+vi.mock('@/server/mail', async (original) => {
+  const real = await original<typeof import('@/server/mail')>();
+  return {
+    ...real,
+    sendMail: async (mail: Parameters<typeof real.sendMail>[0]) => {
+      const left = failing.get(mail.to);
+      if (left !== undefined && left > 0) {
+        failing.set(mail.to, left - 1);
+        throw new Error('resend: unavailable');
+      }
+      return real.sendMail(mail);
+    },
+  };
+});
 
 type Person = Awaited<ReturnType<typeof personWithToken>>;
 let alice: Person; // made the market
@@ -45,6 +71,7 @@ async function buy(who: Person, market = marketId, outcome: 'yes' | 'no' = 'yes'
 beforeEach(async () => {
   await resetDatabase();
   clearDevOutbox();
+  failing.clear();
   [alice, bob, carol, dave, robot, erin, prover] = await Promise.all(
     ['alice', 'bob', 'carol', 'dave', 'robot', 'erin', 'prover'].map((n) => personWithToken(n)),
   );
@@ -147,14 +174,115 @@ describe('#94 who is mailed', () => {
   });
 });
 
-describe('#94 budget', () => {
-  it('#94 nothing goes to an account over its daily budget; the others still get theirs', async () => {
+describe('#94 budget and caps', () => {
+  it('#94 nothing goes to an account over its daily budget for resolutions; the others still get theirs', async () => {
     for (let i = 0; i < MARKET_MAIL_BUDGET.burst; i++) {
-      await consume(`market-mail:${bob.account.id}`, MARKET_MAIL_BUDGET);
+      await consume(`market-mail:resolution:${bob.account.id}`, MARKET_MAIL_BUDGET);
     }
     await resolve(marketId, 'no', null, db);
     expect(await sendMarketMails(db)).toBe(2);
     expect(recipients().sort()).toEqual(['carol@example.org', 'prover@example.org']);
+    // Its budget is per kind of mail: another kind's bucket is untouched.
+    expect((await consume(`market-mail:other:${bob.account.id}`, MARKET_MAIL_BUDGET)).allowed).toBe(true);
+  });
+
+  it('#94 a market mails an account once, however often it is queued', async () => {
+    await resolve(marketId, 'no', null, db);
+    await queueResolutionMail(db, problemId, marketId, [bob.account.id]);
+    expect(await db.select().from(marketMails)).toHaveLength(1);
+    await sendMarketMails(db);
+    await queueResolutionMail(db, problemId, marketId, [bob.account.id]);
+    await sendMarketMails(db);
+    expect(mailTo('bob')).toHaveLength(1);
+  });
+
+  it('#94 two senders at once mail nobody twice', async () => {
+    await resolve(marketId, 'no', null, db);
+    const counts = await Promise.all([sendMarketMails(db), sendMarketMails(db), sendMarketMails(db)]);
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(3);
+    expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org', 'prover@example.org']);
+  });
+});
+
+describe('#94 recipients are filtered as for mentions', () => {
+  it('#94 a banned account and an unconfirmed address get nothing', async () => {
+    await db.update(accounts).set({ bannedAt: new Date(), banReason: 'spam' }).where(eq(accounts.id, bob.account.id));
+    const unconfirmed = await personWithToken('frank');
+    expect((await api('PUT', `/problems/${problemId}/follow`, { token: unconfirmed.token })).status).toBe(200);
+    await db.update(user).set({ emailVerified: false }).where(eq(user.email, 'frank@example.org'));
+    await resolve(marketId, 'no', null, db);
+    await sendMarketMails(db);
+    expect(recipients().sort()).toEqual(['carol@example.org', 'prover@example.org']);
+  });
+
+  it('#94 an account banned after the mail was grouped is skipped', async () => {
+    failing.set('bob@example.org', 1);
+    await resolve(marketId, 'no', null, db);
+    await sendMarketMails(db); // grouped; bob's send fails and waits for the next run
+    await db.update(accounts).set({ bannedAt: new Date(), banReason: 'spam' }).where(eq(accounts.id, bob.account.id));
+    await sendMarketMails(db);
+    expect(mailTo('bob')).toEqual([]);
+    const [bobs] = await db
+      .select()
+      .from(marketMailDeliveries)
+      .where(eq(marketMailDeliveries.accountId, bob.account.id));
+    expect(bobs.status).toBe('skipped');
+  });
+});
+
+/** A follower with a confirmed address, made straight in the database. */
+async function follower(i: number) {
+  const id = randomUUID();
+  const email = `follower-${i}@example.org`;
+  await db.insert(user).values({ id, name: `follower ${i}`, email, emailVerified: true });
+  const account = await createAccount({ handle: `follower-${i}`, displayName: `follower ${i}`, userId: id }, db);
+  await db.insert(follows).values({ accountId: account.id, problemId });
+  return email;
+}
+
+describe('#94 sending in batches, and failures', () => {
+  it('#94 sends at most a batch per run and goes on from there on the next', async () => {
+    for (let i = 0; i < MARKET_MAIL_BATCH + 10; i++) await follower(i);
+    await resolve(marketId, 'no', null, db);
+    // The follower carol, bob and the prover, and the 60 above.
+    expect(await sendMarketMails(db)).toBe(MARKET_MAIL_BATCH);
+    expect(await sendMarketMails(db)).toBe(13);
+    expect(await sendMarketMails(db)).toBe(0);
+    expect(new Set(recipients()).size).toBe(MARKET_MAIL_BATCH + 13);
+  });
+
+  it('#94 a failed send is tried again for that recipient only, and the others are mailed', async () => {
+    failing.set('carol@example.org', 1);
+    await resolve(marketId, 'no', null, db);
+    expect(await sendMarketMails(db)).toBe(2);
+    expect(recipients().sort()).toEqual(['bob@example.org', 'prover@example.org']);
+    expect(await sendMarketMails(db)).toBe(1);
+    expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org', 'prover@example.org']);
+  });
+
+  it('#94 a recipient whose mail failed three times is given up on', async () => {
+    failing.set('carol@example.org', 99);
+    await resolve(marketId, 'no', null, db);
+    for (let i = 0; i < MARKET_MAIL_TRIES + 2; i++) await sendMarketMails(db);
+    const [carols] = await db
+      .select()
+      .from(marketMailDeliveries)
+      .where(eq(marketMailDeliveries.accountId, carol.account.id));
+    expect(carols).toMatchObject({ status: 'failed', tries: MARKET_MAIL_TRIES });
+    expect(failing.get('carol@example.org')).toBe(99 - MARKET_MAIL_TRIES);
+    expect(mailTo('bob')).toHaveLength(1);
+  });
+
+  it('#94 a market held by 70,000 accounts is grouped without failing', async () => {
+    const many = Array.from({ length: 70_000 }, () => randomUUID());
+    await resolve(marketId, 'no', null, db);
+    await db
+      .update(marketMails)
+      .set({ holders: [...many, bob.account.id] })
+      .where(eq(marketMails.marketId, marketId));
+    expect(await sendMarketMails(db)).toBe(2);
+    expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org']);
+    expect(await db.select().from(marketMailDeliveries)).toHaveLength(2);
   });
 });
 
