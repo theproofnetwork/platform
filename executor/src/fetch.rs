@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 const MAX_BUNDLE_BYTES: u64 = 100_000_000;
 const MAX_KEPT_BYTES: u64 = 512 * 1024;
+/// A submodule's path, as `inspect.pl` cuts it.
+const MAX_SUBMODULE_BYTES: u64 = 1024;
 /// The browsable copy (`inspect.pl`): 20 MB of files, the index and their headers; the contract's `MAX_SOURCES_BYTES`.
 pub const MAX_SOURCES_BYTES: u64 = 30_000_000;
 /// The repository while fetching: packs and temporary files.
@@ -139,7 +141,6 @@ impl Fetcher<'_> {
         let (end, out, log) = self.step(lease, dir, &rootfs, &inspect, &[], stop)?;
         match end {
             End::Exited { code: 0 } => {}
-            End::Exited { code: 12 } => return Ok(FetchReport::refused("submodules_not_supported")),
             End::Exited { code: 13 } | End::Limit { .. } => return Ok(FetchReport::refused("repository_too_large")),
             end => anyhow::bail!("inspecting ended with {end:?}: {log}"),
         }
@@ -149,6 +150,10 @@ impl Fetcher<'_> {
         let kept = files::read_small(&out.path.join("kept"), MAX_KEPT_BYTES)
             .map(|b| String::from_utf8_lossy(&b).replace('\0', ""));
         let line_count = files::read_small(&out.path.join("lines"), 20).and_then(|b| line_count(&b));
+        // The first submodule's path (#176): the platform refuses one in a challenge or a submission.
+        let submodule = files::read_small(&out.path.join("submodule"), MAX_SUBMODULE_BYTES)
+            .filter(|b| !b.is_empty())
+            .map(|b| String::from_utf8_lossy(&b).into_owned());
         ensure!(!stop(), "out of time");
         if lease.bundle.is_none() {
             self.api.upload_bundle(
@@ -169,6 +174,7 @@ impl Fetcher<'_> {
             kept_file: kept,
             line_count,
             sources,
+            submodule,
         })
     }
 

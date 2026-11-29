@@ -264,6 +264,10 @@ pub enum FetchReport {
         /// contract: a node from before it sends none, and pages say no browsable copy was kept.
         #[serde(skip_serializing_if = "Option::is_none")]
         sources: Option<Digest>,
+        /// The path of the commit's first submodule (#176), whose content isn't in the bundle. Optional in the
+        /// contract: absent when there is none; a node from before it refused such a commit.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        submodule: Option<String>,
     },
     Refused {
         error: &'static str,
@@ -600,6 +604,7 @@ mod tests {
             kept_file: None,
             line_count: None,
             sources: None,
+            submodule: None,
         });
         assert_eq!(
             json.unwrap(),
@@ -612,6 +617,7 @@ mod tests {
             kept_file: None,
             line_count: Some(42),
             sources: None,
+            submodule: None,
         });
         assert_eq!(
             json.unwrap(),
@@ -627,10 +633,24 @@ mod tests {
                 sha256: "a".into(),
                 bytes: 2,
             }),
+            submodule: None,
         });
         assert_eq!(
             json.unwrap(),
             r#"{"kind":"fetched","sha256":"s","bundleSha256":"b","bytes":1,"keptFile":null,"sources":{"sha256":"a","bytes":2}}"#
+        );
+        let json = serde_json::to_string(&FetchReport::Fetched {
+            sha256: "s".into(),
+            bundle_sha256: "b".into(),
+            bytes: 1,
+            kept_file: None,
+            line_count: None,
+            sources: None,
+            submodule: Some("vendor/x".into()),
+        });
+        assert_eq!(
+            json.unwrap(),
+            r#"{"kind":"fetched","sha256":"s","bundleSha256":"b","bytes":1,"keptFile":null,"submodule":"vendor/x"}"#
         );
     }
 }
