@@ -142,8 +142,7 @@ export default async function PortfolioPage({
                       <Hint hint="Average price per share.">Price</Hint>
                     </Th>
                     <Th numeric className="pl-6">
-                      {/* Δ: the change to your cash (#158). */}
-                      <span aria-label="Change to your cash">Δ</span>
+                      Amount
                     </Th>
                   </tr>
                 </thead>
