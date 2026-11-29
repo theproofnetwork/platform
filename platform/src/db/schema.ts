@@ -5,6 +5,7 @@ import {
   bigserial,
   boolean,
   customType,
+  halfvec,
   doublePrecision,
   type AnyPgColumn,
   index,
@@ -1127,6 +1128,55 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
 });
 
 export type Account = typeof accounts.$inferSelect;
+/** Derived search data, never used by verification or settlement. */
+export const searchDocuments = pgTable(
+  'search_documents',
+  {
+    challengeId: uuid('challenge_id')
+      .primaryKey()
+      .references(() => challenges.id, { onDelete: 'cascade' }),
+    version: text('version').notNull(),
+    contentHash: text('content_hash').notNull(),
+    document: text('document').notNull(),
+    names: text('names')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    terms: jsonb('terms').$type<Record<string, number>>().notNull(),
+    length: integer('length').notNull(),
+    embedding: halfvec('embedding', { dimensions: 1024 }),
+    embeddingStatus: text('embedding_status').notNull().default('pending'),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    lease: uuid('lease'),
+  },
+  (t) => [
+    index('search_documents_version_idx').on(t.version, t.challengeId, t.length),
+    index('search_documents_names_idx').using('gin', t.names),
+    index('search_documents_pending_idx')
+      .on(t.nextAttemptAt)
+      .where(sql`embedding_status = 'pending'`),
+  ],
+);
+
+export const searchTerms = pgTable(
+  'search_terms',
+  {
+    term: text('term').notNull(),
+    challengeId: uuid('challenge_id')
+      .notNull()
+      .references(() => searchDocuments.challengeId, { onDelete: 'cascade' }),
+    frequency: integer('frequency').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.term, t.challengeId] }), index('search_terms_challenge_idx').on(t.challengeId)],
+);
+
+export const searchDirty = pgTable('search_dirty', {
+  challengeId: uuid('challenge_id')
+    .primaryKey()
+    .references(() => challenges.id, { onDelete: 'cascade' }),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type Transfer = typeof transfers.$inferSelect;
 export type Challenge = typeof challenges.$inferSelect;
 export type Verifier = typeof verifiers.$inferSelect;

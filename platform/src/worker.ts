@@ -1,3 +1,5 @@
+import { indexSearchDocuments, indexEmbeddings } from '@/server/search-index';
+import { setSearchAI, type SearchAI } from '@/server/embeddings';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import handler from 'vinext/server/fetch-handler';
 import { createDb, createPool } from '@/db';
@@ -21,6 +23,8 @@ const DAILY = '17 3 * * *';
 
 /** `db/index.ts` reads it, as in Node. Not while modules load: Workers forbids that. */
 function connectDatabase(): void {
+  const search = env as { AI?: SearchAI; SEARCH_EMBEDDINGS_ENABLED?: string };
+  setSearchAI(search.SEARCH_EMBEDDINGS_ENABLED === 'true' ? (search.AI ?? null) : null);
   const { DB } = env as { DB?: { connectionString: string } };
   if (DB) process.env.DATABASE_URL = DB.connectionString;
   const { VERIFY } = env as {
@@ -82,6 +86,8 @@ const worker = {
       await isolated('long pauses', () => alarmLongPauses(db, operators(), new Date()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
       await isolated('held markets', () => warnOfHeld(db, operators()));
+      await isolated('search documents', () => indexSearchDocuments(db));
+      await isolated('search embeddings', () => indexEmbeddings(db));
       // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
       // together go in one mail.
       await isolated('market mail', () => sendMarketMails(db));
