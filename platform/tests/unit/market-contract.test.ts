@@ -30,6 +30,7 @@ const market: MarketJson = {
       params: { module: 'Challenges.Collatz', theorem: 'collatz' },
     },
     snapshot: { commit: COMMIT, sha256: TREE, bundleSha256: BUNDLE },
+    sources: null,
     createdAt: '2026-10-01T09:00:00.000Z',
   },
   verifier: {
@@ -135,7 +136,7 @@ describe('a market’s contract', () => {
     const html = renderToStaticMarkup(createElement(ContractBody, { market }));
     // The saved copy is the source; GitHub's is "original source", second.
     expect(html).toContain(
-      `<a href="/challenges/c/source" class="underline">saved copy</a> · <a href="${market.challenge.sourceUrl}"`,
+      `<a href="/problems/100/source?challenge=c" class="underline">saved copy</a> · <a href="${market.challenge.sourceUrl}"`,
     );
     expect(html).toContain('original source ↗');
     expect(html).not.toContain('>github.com/o/challenges</a>');

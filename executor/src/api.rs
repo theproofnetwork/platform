@@ -322,6 +322,20 @@ impl Api {
         self.put(&res.body_mut().read_json::<Upload>()?, "the bundle", path, stop)
     }
 
+    /// The browsable copy of the tree's text files (#148), next to the bundle.
+    pub fn upload_sources(
+        &self,
+        lease: &FetchLease,
+        digest: &Digest,
+        path: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let body = serde_json::json!({ "of": "sources", "file": { "sha256": digest.sha256, "bytes": digest.bytes } });
+        let mut res = self.on_fetch(lease, "upload", body)?;
+        ensure!(res.status() == 200, "upload answered {}", res.status());
+        self.put(&res.body_mut().read_json::<Upload>()?, "the browsable copy", path, stop)
+    }
+
     pub fn fetch_report(&self, lease: &FetchLease, report: &FetchReport) -> Result<bool> {
         ended(
             self.on_fetch(lease, "report", serde_json::json!({ "report": report }))?

@@ -5,7 +5,7 @@ import type { MarketJson } from '@/components/market-types';
 import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
-import { savedSourcePath } from '@/lib/source-view';
+import { problemSourcePath } from '@/lib/source-view';
 
 /**
  * A market's contract (issue #62): its terms and everything it is pinned to,
@@ -93,7 +93,7 @@ export function ContractBody({ market }: { market: MarketJson }) {
           )}
           {git && (
             <Row label="Source">
-              <a href={savedSourcePath(challenge.id)} className="underline">
+              <a href={problemSourcePath(market.problem, '', challenge.id)} className="underline">
                 saved copy
               </a>
               {challenge.sourceUrl && (

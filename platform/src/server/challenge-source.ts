@@ -1,9 +1,7 @@
 import { and, asc, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { challenges, markets, problems, verifiers, type Challenge, type Verifier } from '@/db/schema';
+import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { parametersOf, valueOf } from '@/lib/contract/parameters';
-import { UUID } from '@/lib/paths';
-import { savedSourcePath } from '@/lib/source-view';
 import { blobUrl, excerptDeclaration, fullStatement, lineCount, modulePath, type Statement } from '@/lib/statement';
 import type { Db } from './ledger';
 
@@ -44,8 +42,8 @@ export async function challengeStatement(
   // The repository's lines as its snapshot counted them (#78), else the module file's, as before.
   const totalLines = challenge.sourceLines ?? lineCount(source);
   const copiedAt = challenge.createdAt.toISOString();
-  // "View full source" opens the saved copy, at the excerpt; GitHub's is only the original.
-  const sourcePage = `${savedSourcePath(challenge.id)}#L${excerpt.startLine}`;
+  // The file explorer of the saved copy opens it there (#148); GitHub's is only the original.
+  const filePath = modulePath(moduleName);
   return {
     ...excerpt,
     url,
@@ -54,59 +52,9 @@ export async function challengeStatement(
     totalLines,
     copiedAt,
     bundleSha256: challenge.bundleSha256,
-    sourcePage,
+    filePath,
   };
 }
-
-/** The kept module file is cut here (`LIMITS.maxKeptFileBytes` in `snapshots/git.ts`, `inspect.pl`). */
-export const MAX_KEPT_BYTES = 512 * 1024;
-
-/**
- * What a challenge's saved-source page shows (#148): the module file its snapshot kept (`challenges.source`), the
- * lines of the theorem's declaration in it, where and when the copy was taken, and the original on GitHub. `source`
- * is null when no file was kept; nothing is fetched to make up for it.
- */
-export async function savedChallengeSource(id: string, database: Db = getDb()) {
-  if (!UUID.test(id)) return null;
-  const [row] = await database
-    .select({ challenge: challenges, verifier: verifiers })
-    .from(challenges)
-    .innerJoin(verifiers, eq(verifiers.id, challenges.verifierId))
-    .where(eq(challenges.id, id));
-  if (!row) return null;
-  const { challenge, verifier } = row;
-  const { fields } = parametersOf(verifier).challenge;
-  const moduleName = valueOf(fields, 'lean_module', challenge.params);
-  const theorem = valueOf(fields, 'lean_name', challenge.params);
-  const { repoUrl, commit, source } = challenge;
-  const git = repoUrl && commit ? { repoUrl, commit } : null;
-  const declaration = source && theorem ? excerptDeclaration(source, theorem, Number.POSITIVE_INFINITY) : null;
-  const [problem] = await database
-    .select({ number: problems.number, slug: problems.slug, title: problems.title })
-    .from(markets)
-    .innerJoin(problems, eq(problems.id, markets.problemId))
-    .where(eq(markets.challengeId, challenge.id))
-    .limit(1);
-  return {
-    id: challenge.id,
-    title: challenge.title,
-    git,
-    takenAt: challenge.createdAt.toISOString(),
-    bundleSha256: challenge.bundleSha256,
-    module: moduleName,
-    path: moduleName ? modulePath(moduleName) : null,
-    source,
-    /** The theorem's declaration, 1-based and inclusive; null when the file doesn't declare it. */
-    theoremLines: declaration?.found ? { start: declaration.startLine, end: declaration.endLine } : null,
-    /** The kept file was cut at `MAX_KEPT_BYTES`. */
-    cut: source !== null && new TextEncoder().encode(source).length >= MAX_KEPT_BYTES - 3,
-    /** The module's original, or the repository's at the commit. */
-    originalUrl: git ? ((moduleName && blobUrl(git, moduleName)) ?? `${git.repoUrl}/tree/${git.commit}`) : null,
-    problem: problem ?? null,
-  };
-}
-
-export type SavedChallengeSource = NonNullable<Awaited<ReturnType<typeof savedChallengeSource>>>;
 
 /**
  * The statement of every challenge without one (`challenges.statement`, issue

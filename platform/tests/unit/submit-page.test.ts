@@ -26,6 +26,7 @@ const market: MarketJson = {
     sourceUrl: null,
     locator: { git: { repoUrl: 'https://github.com/o/challenges', commit: COMMIT }, params: {} },
     snapshot: null,
+    sources: null,
     createdAt: '2026-10-01T09:00:00.000Z',
   },
   verifier: {
@@ -64,7 +65,7 @@ const statement: Statement = {
   totalLines: 40,
   copiedAt: '2026-10-01T09:00:00.000Z',
   bundleSha256: 'd'.repeat(64),
-  sourcePage: '/challenges/c/source#L12',
+  filePath: 'Challenges/Collatz.lean',
 } as Statement;
 
 const initial = (statements: SubmitInitial['statements']): SubmitInitial => ({
@@ -100,7 +101,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('>13<');
     expect(html).toContain(`href="${statement.url}"`);
     expect(html).toContain(
-      '<a class="text-ink hover:underline" href="/challenges/c/source#L12">→ view full source (40 lines)</a>',
+      '<a class="text-ink hover:underline" href="/problems/100/source/Challenges/Collatz.lean#L12">→ view full source (40 lines)</a>',
     );
     expect(html).toContain('original source ↗');
     // Above the form.
@@ -109,7 +110,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
 
   it('I148: the statement box says it is from our copy, and its link that GitHub has the original', () => {
     const html = render({ c: statement });
-    expect(html).toContain('from qedmarket’s copy of 1 Oct 2026');
+    expect(html).toContain('>qedmarket’s copy of 1 Oct 2026</a>');
     expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
     expect(html).not.toContain('a commit id can’t change');
   });
@@ -143,6 +144,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
       submitter: 'alice',
       locator: { git: { repoUrl: 'https://github.com/alice/proof', commit: 'f'.repeat(40) }, params: {} },
       snapshot: { commit: 'f'.repeat(40), sha256: '1'.repeat(64), bundleSha256: '2'.repeat(64) },
+      sources: null,
       sourceUrl: null,
       status: 'rejected' as const,
       reason: null,

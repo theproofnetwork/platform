@@ -130,6 +130,7 @@ export async function createChallenge(
             commit: git?.commit ?? null,
             sha256: taken?.snapshot.sha256 ?? null,
             bundleSha256: taken?.snapshot.bundleSha256 ?? null,
+            sourcesSha256: taken?.sources?.sha256 ?? null,
             source: taken?.keptFile ?? null,
             statement: taken?.keptFile && theorem ? fullStatement(taken.keptFile, theorem) : null,
             // The repository's lines, from the snapshot (#78); null from a fetch node from before it.
