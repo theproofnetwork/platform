@@ -1,4 +1,4 @@
-CREATE TYPE "public"."terms_acceptance_how" AS ENUM('confirm', 'sign_in_link', 'banner', 'api_key', 'agent_link', 'agent_code');--> statement-breakpoint
+CREATE TYPE "public"."terms_acceptance_how" AS ENUM('confirm', 'signin', 'banner', 'api_key', 'agent_link', 'agent_code');--> statement-breakpoint
 CREATE TABLE "terms_acceptances" (
 	"id" bigserial PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,

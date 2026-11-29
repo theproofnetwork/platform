@@ -346,7 +346,7 @@ export function createAuth(database: Database) {
           after: async (user, ctx) => {
             if (!user.emailVerified || ctx?.path !== '/magic-link/verify') return;
             await ensureAccountForUser({ id: user.id, name: user.name, email: user.email }, database, {
-              terms: { version: TERMS_VERSION, how: 'sign_in_link' },
+              terms: { version: TERMS_VERSION, how: 'signin' },
             });
           },
         },
