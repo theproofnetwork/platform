@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { accounts, orders } from '@/db/schema';
 import { coarseStakeMicro } from '@/lib/stake';
 import { resolve } from '@/server/engine';
+import { ranking } from '@/server/views';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeMarket, resetDatabase } from './helpers';
 
@@ -111,5 +112,47 @@ describe('the ranking', () => {
     const fewest = (await api('GET', '/ranking?sort=winRate&order=asc')).body.items;
     expect(fewest.map((i: { handle: string }) => i.handle)).toEqual(['carol', 'bob']);
     expect((await api('GET', '/ranking?sort=balance')).status).toBe(400);
+  });
+
+  it('#78: the viewer sees its own row, listed or not, ranked where it would be, past the cut too', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const carol = await personWithToken('carol');
+    const quiet = await personWithToken('quiet');
+    const idle = await personWithToken('idle');
+    const won = await makeMarket(alice.account.id, 'won', 'Won one');
+    await buy(bob.token, won.marketId, 'no', '7000000');
+    await buy(quiet.token, won.marketId, 'no', '2000000');
+    await buy(carol.token, won.marketId, 'yes', '3000000');
+    await comment(bob.token, won.marketId);
+    await comment(carol.token, won.marketId);
+    await resolve(won.marketId, 'no', null, db);
+
+    // Quiet has no public activity: only quiet's own view lists it, between bob and carol, and carol stays #2.
+    const own = await ranking({ limit: 500, agents: true, viewer: quiet.account.id });
+    expect(own.map((r) => [r.handle, r.rank, r.listed])).toEqual([
+      ['bob', 1, true],
+      ['quiet', 2, false],
+      ['carol', 2, true],
+    ]);
+    expect((await ranking({ limit: 500, agents: true })).map((r) => r.handle)).toEqual(['bob', 'carol']);
+    // Past the cut: still there.
+    const cut = await ranking({ limit: 1, agents: true, viewer: carol.account.id });
+    expect(cut.map((r) => [r.handle, r.rank, r.listed])).toEqual([
+      ['bob', 1, true],
+      ['carol', 2, true],
+    ]);
+    // Never traded: a row of nothing, where a profit of 0 sorts (above carol's loss).
+    const fresh = await ranking({ limit: 500, agents: true, viewer: idle.account.id });
+    expect(fresh.map((r) => [r.handle, r.rank, r.listed])).toEqual([
+      ['bob', 1, true],
+      ['idle', 2, false],
+      ['carol', 2, true],
+    ]);
+    expect(fresh[1]).toMatchObject({ profitMicro: 0n, proofs: 0 });
+    // The API has no viewer and no such field.
+    const res = await api('GET', '/ranking', { token: quiet.token });
+    expect(res.body.items.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol']);
+    expect(res.body.items[0]).not.toHaveProperty('listed');
   });
 });

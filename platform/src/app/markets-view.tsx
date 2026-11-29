@@ -221,12 +221,12 @@ export async function MarketsView({
     `${href({ ...cursors, [key]: cursor })}${anchor}`;
 
   const search = (
-    // A plain GET form, so search works without JavaScript. On the markets page it filters as it is typed (#78); the
-    // dashboard's searches the markets page.
+    // A plain GET form, so search works without JavaScript. It filters as it is typed (#78): on the dashboard, by
+    // moving to the markets page, whose box takes over the typing.
     <form id="search" action="/markets" method="get" role="search" className="flex gap-2">
       {status !== 'open' && <input type="hidden" name="status" value={status} />}
       <SearchInput
-        live={dashboard ? undefined : 'navigate'}
+        live="navigate"
         name="q"
         defaultValue={q ?? ''}
         maxLength={SEARCH_MAX_LENGTH}
