@@ -6,7 +6,7 @@ import { isPending, type SubmissionJson } from '@/lib/submissions';
 import { MySubmissions } from '@/components/MySubmissions';
 import { UserRound } from 'lucide-react';
 import Link from 'next/link';
-import { HoverCard } from 'radix-ui';
+import { HoverCard, ToggleGroup } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccountHandle } from '@/components/AccountHandle';
 import { ProblemCard } from '@/components/cards/Cards';
@@ -39,7 +39,6 @@ import {
   DialogTitle,
   HoverPopover,
   SectionHeading,
-  SegmentedControl,
   Tabs,
   TabsContent,
   TabsList,
@@ -634,15 +633,24 @@ function DataSection({
           {tab === 'history' && charted && (
             <div className="mb-1.5 flex items-center gap-2 font-sans text-xs text-muted">
               scale
-              <SegmentedControl
+              {/* Plain words, the chosen one underlined: a quiet switch beside the tabs. */}
+              <ToggleGroup.Root
+                type="single"
                 value={linear ? 'time' : 'trades'}
-                onValueChange={(v) => setLinear(v === 'time')}
-                options={[
-                  { value: 'trades', label: 'trades' },
-                  { value: 'time', label: 'time' },
-                ]}
+                onValueChange={(v) => v && setLinear(v === 'time')}
                 aria-label="Space the history by trade or by time"
-              />
+                className="flex gap-2"
+              >
+                {(['trades', 'time'] as const).map((v) => (
+                  <ToggleGroup.Item
+                    key={v}
+                    value={v}
+                    className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline"
+                  >
+                    {v}
+                  </ToggleGroup.Item>
+                ))}
+              </ToggleGroup.Root>
             </div>
           )}
         </div>
