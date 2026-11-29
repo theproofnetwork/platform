@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { SHOW_VERIFIER } from '@/components/cards/Cards';
 import { chromePath, openPage, type Page } from './chrome';
 
 /**
  * Issue #77 in a browser, against the seeded database: what scrolls shows a
- * shade where more lies, and the market picked is shaded in the Trades tab.
+ * shade where more lies, and the market picked is shaded in Activity.
  */
 const base = process.env.WORKERS_URL;
 
@@ -46,7 +47,7 @@ describe.skipIf(!base || !chromePath)('issue #77', () => {
     expect(await page.evaluate(shades)).toEqual({ start: '1', end: '0' });
   });
 
-  it('I77-AC12: the market picked in Solved by …? is shaded in the Trades tab', async () => {
+  it('I77-AC12: the market picked in Solved by …? is shaded in Activity', async () => {
     // A seeded problem with several traded markets.
     const list = await (await fetch(`${base}/api/v1/markets?grouped=true&limit=50`)).json();
     let number: number | null = null;
@@ -72,7 +73,7 @@ describe.skipIf(!base || !chromePath)('issue #77', () => {
       return b.querySelector('span.text-ink').textContent;
     })()`);
     await page.evaluate(
-      `[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === 'trades').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))`,
+      `[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === 'Activity').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))`,
     );
     await new Promise((r) => setTimeout(r, 400));
     const rows = await page.evaluate<{ shaded: boolean; text: string }[]>(
@@ -99,35 +100,43 @@ describe.skipIf(!base || !chromePath)('issue #77', () => {
     await new Promise((r) => setTimeout(r, 300));
   };
 
-  it('I78: a hover card opened from the keyboard takes the focus, so Tab reaches its links', async () => {
-    page = await openPage('about:blank');
-    await load(page, '/', 1280, hydrated);
-    await page.evaluate(`${mark}.focus()`);
-    await press(page, 'Enter', 'Enter', 13, '\r');
-    expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
-    // Radix focuses the card itself (it skips links on opening); Tab goes on to the card's link.
-    expect(await page.evaluate<boolean>(inCard)).toBe(true);
-    await press(page, 'Tab', 'Tab', 9, '\t');
-    expect(await page.evaluate<boolean>(inCard)).toBe(true);
-    expect(await page.evaluate<string>(`document.activeElement.getAttribute('href')`)).toMatch(/^\/verifiers\//);
-  });
+  // Cards show no verifier mark since #171 (`SHOW_VERIFIER`): these run again once it is back.
+  it.skipIf(!SHOW_VERIFIER)(
+    'I78: a hover card opened from the keyboard takes the focus, so Tab reaches its links',
+    async () => {
+      page = await openPage('about:blank');
+      await load(page, '/', 1280, hydrated);
+      await page.evaluate(`${mark}.focus()`);
+      await press(page, 'Enter', 'Enter', 13, '\r');
+      expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
+      // Radix focuses the card itself (it skips links on opening); Tab goes on to the card's link.
+      expect(await page.evaluate<boolean>(inCard)).toBe(true);
+      await press(page, 'Tab', 'Tab', 9, '\t');
+      expect(await page.evaluate<boolean>(inCard)).toBe(true);
+      expect(await page.evaluate<string>(`document.activeElement.getAttribute('href')`)).toMatch(/^\/verifiers\//);
+    },
+  );
 
-  it('I78: a hover card opened by the mouse leaves the focus, and a click keeps it open', async () => {
-    page = await openPage('about:blank');
-    await load(page, '/', 1280, hydrated);
-    const [x, y] = await page.evaluate<[number, number]>(
-      `(() => { const r = ${mark}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`,
-    );
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x - 30, y: y - 30 });
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-    await new Promise((r) => setTimeout(r, 300));
-    expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
-    expect(await page.evaluate<boolean>(inCard)).toBe(false);
-    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-    await new Promise((r) => setTimeout(r, 300));
-    expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
-  });
+  // Cards show no verifier mark since #171 (`SHOW_VERIFIER`): these run again once it is back.
+  it.skipIf(!SHOW_VERIFIER)(
+    'I78: a hover card opened by the mouse leaves the focus, and a click keeps it open',
+    async () => {
+      page = await openPage('about:blank');
+      await load(page, '/', 1280, hydrated);
+      const [x, y] = await page.evaluate<[number, number]>(
+        `(() => { const r = ${mark}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`,
+      );
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x - 30, y: y - 30 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
+      expect(await page.evaluate<boolean>(inCard)).toBe(false);
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(await page.evaluate<boolean>(cardOpen)).toBe(true);
+    },
+  );
 
   it('I78: a ranking address with a sort the page lacks goes to the order shown', async () => {
     page = await openPage('about:blank');

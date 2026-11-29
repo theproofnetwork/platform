@@ -61,7 +61,7 @@ function CardTip({ content, children }: { content: ReactNode; children: ReactNod
  * Whether a card names its market's verifier ("Lean 4"). Not while every market has the same one (#171): it
  * only takes room. The problem's page still shows it; turn this on when a second verifier is in use.
  */
-const SHOW_VERIFIER = false;
+export const SHOW_VERIFIER = false;
 
 /** The frame every card shares: a box that links to the problem as a whole, with room for links of its own above it. */
 function Frame({
