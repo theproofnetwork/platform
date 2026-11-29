@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { verifierShortName, type CardVerifier } from '@/lib/cards';
 import { verifierPath } from '@/lib/paths';
 import { toolLabel } from '@/lib/verifier-versions';
-import { HoverPopover } from '@/components/ui';
+import { cn, HoverPopover, Tip } from '@/components/ui';
 
 /** What the tick means: hovering it says so (issue #77). */
 export const OFFICIAL_TITLE =
@@ -45,17 +45,42 @@ export function VerifierMark({ verifier, className }: { verifier: CardVerifier; 
   );
 }
 
-/** The verifier card: the box the mark opens, and the one on a problem's page. */
-export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
+/**
+ * The official tick, with what it means shown at once on hover or focus (#78: "the checkmark should get the same
+ * hover as the others"), wherever a verifier's tick appears outside its mark: the card, the verifier's page.
+ */
+export function OfficialVerifierTick({
+  focusable = true,
+  className,
+}: {
+  /** False inside a link or a button, which the keyboard reaches already: no focus stop within another. */
+  focusable?: boolean;
+  className?: string;
+}) {
   return (
-    <Link href={verifierPath(verifier.slug)} className="block min-w-56 font-sans text-[13px] no-underline">
+    <Tip content={OFFICIAL_TITLE}>
+      <span tabIndex={focusable ? 0 : undefined} className="inline-flex">
+        <CircleCheck
+          aria-label="official verifier"
+          strokeWidth={1.75}
+          className={cn('size-4 text-accent', className)}
+        />
+      </span>
+    </Tip>
+  );
+}
+
+/**
+ * What the verifier card says: its short name and tick, what it checks with, the folder and commit it is pinned to,
+ * and who publishes it, with `action` at the right of the last line. Not a link itself: the hover card wraps it in
+ * one, and the Open-market page's choice of verifier in a radio button (#78).
+ */
+export function VerifierCardBody({ verifier, action }: { verifier: CardVerifier; action?: React.ReactNode }) {
+  return (
+    <div className="min-w-56 font-sans text-[13px]">
       <div className="flex items-center gap-1.5 font-serif text-[15px] text-ink">
         {verifierShortName(verifier.name)}
-        {verifier.official && (
-          <span title={OFFICIAL_TITLE} className="inline-flex">
-            <CircleCheck aria-label="official verifier" strokeWidth={1.75} className="size-4 text-accent" />
-          </span>
-        )}
+        {verifier.official && <OfficialVerifierTick focusable={false} />}
       </div>
       {verifier.official && Object.keys(verifier.versions).length > 0 && (
         <div className="mt-1 font-mono text-xs text-subtle" title="What it checks with, at the commit it is pinned to">
@@ -75,8 +100,17 @@ export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
         ) : (
           <span title="Not maintained by qedmarket: read its source">third-party</span>
         )}
-        <span className="text-accent">details ›</span>
+        {action}
       </div>
+    </div>
+  );
+}
+
+/** The verifier card: the box the mark opens, and the one on a problem's page. A link to the verifier's page. */
+export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
+  return (
+    <Link href={verifierPath(verifier.slug)} className="block no-underline">
+      <VerifierCardBody verifier={verifier} action={<span className="text-accent">details ›</span>} />
     </Link>
   );
 }
