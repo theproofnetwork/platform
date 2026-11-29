@@ -674,6 +674,12 @@ export const getMyOrders = route(async (req) => {
   return respond(S.Orders, await views.accountOrders(principal.account.id, q), { principal });
 });
 
+export const getMySettlements = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.Settlements, await views.accountSettlements(principal.account.id, q), { principal });
+});
+
 export const getMySubmissions = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const q = parseQuery(req, S.SubmissionListQuery);
