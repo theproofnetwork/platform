@@ -58,6 +58,7 @@ import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
 import { CONTRACTS_EMAIL } from './MarketContract';
+import { MarketAdmin } from './MarketAdmin';
 import { TradingWidget } from './TradingWidget';
 
 export interface Initial {
@@ -90,6 +91,8 @@ export interface Initial {
     canTag: boolean;
     /** Their own submissions on it, newest first (#78). */
     submissions: SubmissionJson[];
+    /** Sees the admin's controls: pause, resume and void a market (issue #16). The API checks again. */
+    isAdmin: boolean;
   };
 }
 
@@ -178,14 +181,14 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const [version, setVersion] = useState(0);
   const filled = useCallback(() => setVersion((v) => v + 1), []);
   // Markets whose final tape is loaded: resolved ones never trade again.
-  const final = useRef(new Set(initial.problem.markets.filter((m) => m.status === 'resolved').map((m) => m.id)));
+  const final = useRef(new Set(initial.problem.markets.filter((m) => ended(m)).map((m) => m.id)));
 
   const refresh = useCallback(async () => {
     try {
       const p = await json<ProblemJson>(`/api/v1/problems/${problemId}`);
       const live = p.markets.filter((m) => !final.current.has(m.id));
       const tapes = await Promise.all(live.map((m) => allFills(m.id)));
-      for (const m of live) if (m.status === 'resolved') final.current.add(m.id);
+      for (const m of live) if (ended(m)) final.current.add(m.id);
       setProblem(p);
       setFills((f) => ({ ...f, ...Object.fromEntries(live.map((m, i) => [m.id, tapes[i]])) }));
       if (initial.viewer.signedIn) {
@@ -208,7 +211,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const markets = problem.markets;
   const picked = pickedMarket(markets, selectedId);
   const market = picked ?? leadMarket(markets);
-  const live = markets.some((m) => m.status !== 'resolved');
+  const live = markets.some((m) => !ended(m));
   const traded = markets.some((m) => m.orderCount > 0);
   usePoll(refresh, live ? (traded ? 5_000 : 15_000) : 0);
 
@@ -366,6 +369,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         </aside>
       </div>
 
+      {markets.map((m) => (
+        <AdminNotice key={m.id} market={m} several={several} />
+      ))}
+
       <DataSection
         markets={markets}
         fills={fills}
@@ -393,6 +400,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           range={ahead}
           carried={initial.stake}
         />
+        {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
       </div>
 
       {held.length > 0 && (
@@ -954,4 +962,40 @@ function marketDetails(m: MarketJson, picked: boolean): string {
     `Liquidity b = ${money(BigInt(Math.round(m.b)), 0)}, collateral ${money(m.collateralMicro, 0)}; ${m.orderCount} ${m.orderCount === 1 ? 'trade' : 'trades'}, volume ${money(m.volumeMicro, 0)}.`,
     picked ? 'Click to unpick it.' : 'Click to trade it in the widget below.',
   ].join('\n');
+}
+
+/** It trades no more and its tape is final. */
+function ended(m: MarketJson): boolean {
+  return m.status === 'resolved' || m.status === 'voided';
+}
+
+/**
+ * A banner for a market an admin paused or voided (issue #16), with the
+ * admin's reason, where everybody sees it.
+ */
+function AdminNotice({ market, several }: { market: MarketJson; several: boolean }) {
+  if (!market.pause && !market.voided) return null;
+  const which = several ? `The market ${market.label}` : 'This market';
+  return (
+    <div role="status" className="mt-6 border border-rule-strong bg-card px-4 py-3 font-sans text-sm">
+      {market.pause ? (
+        <>
+          <b>{which} is paused by an admin</b> since {day(market.pause.since)}: {market.pause.reason}
+          <div className="mt-1 text-muted">
+            No trading until it is resumed. Proofs can still be submitted: they are kept and verified once it is
+            resumed, and it is not decided until then. When it is resumed, its due date moves out by the time it was
+            paused.
+          </div>
+        </>
+      ) : (
+        <>
+          <b>{which} was voided by an admin</b> on {day(market.voided!.at)}: {market.voided!.reason}
+          <div className="mt-1 text-muted">
+            It ended without an outcome, and every order was reversed: each trader got back what they paid in net, and
+            gave back what they took out above that.
+          </div>
+        </>
+      )}
+    </div>
+  );
 }

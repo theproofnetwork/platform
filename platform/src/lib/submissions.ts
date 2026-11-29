@@ -30,7 +30,12 @@ export interface SubmissionJson {
   evidenceUrl: string | null;
   createdAt: string;
   decidedAt: string | null;
+  /** Not run yet: every open market it counts for is paused by an admin (issue #16). */
+  held?: boolean;
 }
+
+/** What a held submission waits for, to a person. */
+export const HELD_TEXT = 'Held: the markets it counts for are paused by an admin. It is verified once one is resumed.';
 
 type Pair = { challengeId: string; verifierId: string };
 const onPair = (m: MarketJson, p: Pair) => m.challenge.id === p.challengeId && m.verifier.id === p.verifierId;

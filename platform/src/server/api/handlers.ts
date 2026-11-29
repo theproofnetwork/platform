@@ -32,6 +32,7 @@ import {
 } from '../challenges';
 import { createSubmission } from '../submissions';
 import { abandonSubmission, retryImages, retrySubmission } from '../operators';
+import * as marketAdmin from '../market-admin';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
@@ -155,8 +156,28 @@ export const putVerifierBlock = route(async (req, params) => {
   const body = await parseBody(req, S.BlockVerifierRequest);
   const verifier = await views.findVerifier(ref(params));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
-  const blocked = await blockVerifier(verifier.id, body.reason);
+  // Pauses its open markets, or resumes those its block paused (issue #16).
+  await marketAdmin.setBlock({ kind: 'verifier', id: verifier.id }, body.reason, principal.account.id);
+  const blocked = (await views.findVerifier(verifier.id))!;
   return respond(S.VerifierDetail, await views.presentVerifierDetail(blocked), { principal });
+});
+
+/** Blocks a challenge for new markets and pauses its markets, or allows it again and resumes them (issue #16). */
+export const putChallengeBlock = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.BlockVerifierRequest);
+  const challenge = await views.findChallenge(ref(params));
+  if (!challenge) throw new ApiError(404, 'not_found', 'no such challenge');
+  const changed = await marketAdmin.setBlock(
+    { kind: 'challenge', id: challenge.id },
+    body.reason,
+    principal.account.id,
+  );
+  return respond(
+    S.ChallengeBlock,
+    { challengeId: challenge.id, blockedReason: body.reason, changedMarkets: changed },
+    { principal },
+  );
 });
 
 /** Queues a verifier's failed image copies again (issue #109). */
@@ -243,6 +264,46 @@ export const postMarket = route(async (req) => {
     slug: body.slug,
   });
   return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
+});
+
+/** Admins only (issue #16): no trading, submissions held, no settling, until resumed. */
+export const postMarketPause = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.pause(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
+});
+
+export const postMarketResume = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.resume(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
+});
+
+/** Admins only (issue #16): ends the market without an outcome and refunds its traders. Irreversible. */
+export const postMarketVoid = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason, maxShortfallMicro } = await parseBody(req, S.VoidRequest);
+  const { market: _row, ...moved } = await marketAdmin.voidIt(
+    market.id,
+    principal.account.id,
+    reason,
+    undefined,
+    maxShortfallMicro,
+  );
+  void _row;
+  return respond(S.VoidResult, { ...moved, market: await marketOr404(market.id) }, { principal });
+});
+
+/** What a void would move now, for the admin to see before confirming it. Writes nothing. */
+export const getMarketVoidPreview = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  return respond(S.VoidPreview, await marketAdmin.previewVoid(market.id, principal.account.id), { principal });
 });
 
 export const getPendingMarket = route(async (req, params) => {

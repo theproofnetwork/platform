@@ -7,6 +7,7 @@ import { processOutbox } from '@/server/compute/outbox';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
+import { alarmLongPauses } from '@/server/market-admin';
 import { setSourcesReader } from '@/server/sources';
 import { finishSnapshots } from '@/server/submissions';
 import { OperatorAlarms } from '@/server/verification/alarms';
@@ -77,6 +78,7 @@ const worker = {
       await isolated('outbox', () => processOutbox(db, operators()));
       await startWhatWasCopied(db);
       await isolated('due markets', () => settleDue(null, db, new Date(), operators()));
+      await isolated('long pauses', () => alarmLongPauses(db, operators(), new Date()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
       await isolated('held markets', () => warnOfHeld(db, operators()));
     } finally {

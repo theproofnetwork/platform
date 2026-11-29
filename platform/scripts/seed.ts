@@ -59,6 +59,7 @@ import { setProblemTags } from '@/server/problems';
 import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { storeFromSpec } from '@/server/snapshots/store';
 import { subjectOf } from '@/server/compute/submission';
+import { pause, voidIt } from '@/server/market-admin';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
@@ -661,6 +662,28 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
       await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
   }
   return plan.length;
+}
+
+/**
+ * An admin's remedies (issue #16): one market paused, with a proof submitted since that is held until it is
+ * resumed, and one voided, its traders refunded. Each shows the admin's reason.
+ */
+async function pauseAndVoid(open: SeededMarket[], admin: Account, prover: Account) {
+  const paused = open.find((m) => m.challengeSlug === 'lonely-runner-8')!;
+  await pause(
+    paused.id,
+    admin.id,
+    'Its verifier may accept proofs it should not; trading waits until that is checked.',
+    db,
+  );
+  const locator: SubmissionLocator = {
+    git: { repoUrl: `https://github.com/${prover.handle}/proofs`, commit: sha1(`submission:${prover.handle}:held`) },
+    params: { module: 'Proofs.Main' },
+  };
+  await createSubmission({ marketId: paused.id, accountId: prover.id, locator }, db);
+  const voided = open.filter((m) => m.challengeSlug === 'collatz')[1];
+  await voidIt(voided.id, admin.id, 'The challenge states an easier theorem than the conjecture.', db);
+  return 2;
 }
 
 /** A discussion on every problem, longer where it has more markets. */
@@ -1397,6 +1420,7 @@ async function main() {
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
   await expireMarkets(expired);
+  const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
@@ -1410,7 +1434,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board, ${remedied} markets paused or voided
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);

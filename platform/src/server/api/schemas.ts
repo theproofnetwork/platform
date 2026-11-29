@@ -297,9 +297,20 @@ export const BlockVerifierRequest = z
       .max(1000)
       .regex(/^[^\u0000]*$/)
       .nullable()
-      .meta({ description: 'null allows it again.' }),
+      .meta({
+        description:
+          'Why, or null to allow it again. A block pauses every open market of it (the reason is shown on them); allowing it again resumes the markets the block paused.',
+      }),
   })
   .meta({ id: 'BlockVerifierRequest' });
+
+export const ChallengeBlock = z
+  .object({
+    challengeId: Id,
+    blockedReason: z.string().nullable(),
+    changedMarkets: z.array(Id).meta({ description: 'The markets it paused (block) or resumed (unblock).' }),
+  })
+  .meta({ id: 'ChallengeBlock' });
 
 export const CreateVerifierRequest = z
   .object({
@@ -332,10 +343,55 @@ export const CreateVerifierRequest = z
 // markets
 // ---------------------------------------------------------------------------
 
-export const MarketStatus = z.enum(['open', 'closed', 'resolved']).meta({
+export const MarketStatus = z.enum(['open', 'closed', 'resolved', 'voided']).meta({
   description:
-    '`open` for trading until the due date; `closed` after it, while the submissions made by then are verified; `resolved` YES or NO.',
+    '`open` for trading until the due date; `closed` after it, while the submissions made by then are verified; `resolved` YES or NO; `voided`: ended by an admin without an outcome, its traders refunded (`voided`). A paused market stays `open` or `closed`, with `pause` set.',
 });
+
+/** Why an admin paused, resumed or voided a market: shown on the market. */
+const AdminReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1000)
+  .regex(/^[^\u0000]*$/);
+
+export const MarketActionRequest = z
+  .object({ reason: AdminReason.meta({ description: 'Why, in a sentence. Public: the market shows it.' }) })
+  .meta({ id: 'MarketActionRequest' });
+
+export const VoidRequest = MarketActionRequest.extend({
+  maxShortfallMicro: MicroInput.optional().meta({
+    description:
+      'The most the treasury may pay, as `GET /markets/{id}/void/preview` showed it (`shortfallMicro`). Default 0: a void that needs the treasury is refused with `void_shortfall`, with the amount in `details`.',
+  }),
+}).meta({ id: 'VoidRequest' });
+
+const VoidPlanFields = {
+  refunds: z
+    .array(z.object({ accountId: Id, handle: z.string(), refundMicro: Micro }))
+    .meta({ description: 'Each account that paid in net (buys minus sells), and gets it back.' }),
+  clawbacks: z.array(z.object({ accountId: Id, handle: z.string(), owedMicro: Micro, collectedMicro: Micro })).meta({
+    description:
+      'Each account that took out more than it paid in: it pays that back, as far as its balance goes (`collectedMicro`).',
+  }),
+  creatorMicro: Micro.meta({
+    description: 'What the creator gets back: its collateral, plus or minus its own trades.',
+  }),
+  shortfallMicro: Micro.meta({
+    description: 'What the clawbacks can’t collect, which the treasury pays so that every refund is whole.',
+  }),
+  makerMicro: Micro.meta({ description: 'What the market maker holds before the void.' }),
+};
+
+export const VoidPreview = z
+  .object({
+    ...VoidPlanFields,
+    stake: z.boolean().meta({
+      description: 'You traded in this market or opened it: another admin must void it (`admin_has_stake`).',
+    }),
+  })
+  .meta({ id: 'VoidPreview', description: 'What a void would move now. Writes nothing.' });
 
 export const MarketKind = z.enum(MARKET_KINDS).meta({
   description:
@@ -385,9 +441,21 @@ export const Market = z
       .object({ submissionId: Id, handle: z.string() })
       .nullable()
       .meta({ description: 'On YES: the passing submission and who submitted it.' }),
+    pause: z.object({ since: Timestamp, reason: z.string() }).nullable().optional().meta({
+      description:
+        'Added 2026-11-29. Paused by an admin, or because its verifier or challenge is blocked, and why: no quotes or orders (`market_paused`), submissions are taken but held until it is resumed, and it doesn’t resolve meanwhile. On resume, a pause that began before the due date moves the due date out by its length. `null` or absent when not paused.',
+    }),
+    voided: z.object({ at: Timestamp, reason: z.string() }).nullable().optional().meta({
+      description:
+        'Added 2026-11-29. Voided by an admin, and why (status `voided`): it ended without an outcome, and every order was reversed. `null` or absent otherwise.',
+    }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Market' });
+
+export const VoidResult = z
+  .object({ ...VoidPlanFields, market: Market })
+  .meta({ id: 'VoidResult', description: 'The voided market, and what the void moved.' });
 
 export const MarketList = z
   .object({
@@ -797,6 +865,10 @@ export const Submission = z
     }),
     createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
     decidedAt: TimestampOrNull,
+    held: z.boolean().optional().meta({
+      description:
+        'Stored but not yet run, because every open market it counts for is paused. It runs once one is resumed. Ends as `couldnt_finish` (`market_voided`) if they are all voided instead.',
+    }),
   })
   .meta({ id: 'Submission' });
 
