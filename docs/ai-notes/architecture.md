@@ -512,34 +512,53 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
   `/create/<id>` polls `GET /pending-markets/{id}` every 5 s. The creator can cancel while it checks
   (`DELETE /pending-markets/{id}`); `GET /me/pending-markets` lists theirs.
 
-## Pausing and voiding markets (issue #16, 2026-11-28)
+## Pausing and voiding markets (issue #16, 2026-11-28; reviewed on #132, 2026-11-29)
 
 An admin's remedies for a broken market, on any market (decided on #16; pen-test PF-04). Admins only
-(`requireAuth(req, 'admin')`): `POST /markets/{id}/pause`, `/resume` and `/void`, each with a public `reason`.
+(`requireAuth(req, 'admin')`): `POST /markets/{id}/pause`, `/resume` and `/void`, each with a public `reason`,
+`GET /markets/{id}/void/preview`, and `PUT /challenges/{id}/block` beside `PUT /verifiers/{id}/block`.
 
-- **State:** `markets.paused_at`/`paused_by`/`pause_reason` while paused; status `voided` (a new value of
-  `market_status`) with `voided_at`/`voided_by`/`void_reason` once voided (migration `0019_market_pause_void.sql`).
-  Every pause, resume and void is also a row of `market_admin_events` (admin, action, reason), because `events`
-  carries no payload; the same choice as #96's `account_ban_events`. `events` gets `market.paused`, `market.resumed`
-  and `market.voided`.
+- **State:** `markets.paused_at`/`paused_by`/`pause_reason`/`paused_for` (`admin`, `verifier` or `challenge`) while
+  paused; status `voided` (a new value of `market_status`) with `voided_at`/`voided_by`/`void_reason`;
+  `challenges.blocked_reason` (migration `0019_market_pause_void.sql`). Every pause, resume, void and refused void is
+  a row of `market_admin_events` (admin, action, reason), because `events` carries no payload; the same choice as
+  #96's `account_ban_events`. `events` gets `market.paused`, `market.resumed`, `market.voided` and
+  `market.void_refused`.
 - **Pause:** `requireTradable` refuses quotes and orders with `409 market_paused`; `engine.resolve` returns `false`
   for a paused market, under its lock, and `settleDue` and a verdict's `resolvePassed` skip paused markets. Resuming
-  calls `settleMarket` for it, which decides it as the verdicts so far would have.
+  moves the due date out by the pause's length if the pause began before it (M1ngXU's review), then calls
+  `settleMarket`, which decides it as the verdicts so far would have. The web Worker's cron alarms
+  (`market_paused_long`) once a day about a market paused for more than a day (`market-admin.ts`, `alarmLongPauses`).
+- **Blocks** (real-yfprojects on #132): blocking a verifier or a challenge pauses each of its open markets that
+  isn't paused already, with `paused_for` set to what was blocked; unblocking resumes only those, and a market whose
+  other half is still blocked stays paused under that block (`market-admin.ts`, `setBlock`). A blocked challenge takes
+  no new markets (`challenge_blocked`, in `engine.createMarket`, so pending markets too). A blocked verifier still
+  refuses submissions (#82), so its markets hold none; the due date moved out on resume gives provers the time back.
 - **Held submissions:** submissions are per (challenge, verifier) pair, not per market, so "held" is decided per
   submission (`submissions.ts`, `fateOf`): its run waits while every open market it counts for (on its pair, due at
   or after it was made) is paused; it runs if one of them isn't. A held submission is `queued` with `held_at` set and
   no run in the compute queue at all; `releaseHeld` starts its run when that changes (on resume, and every minute
   from `finishSnapshots` for those that waited for room). If every market it counts for was voided, it ends as
-  `couldnt_finish` with reason `market_voided`, without a run. A held submission takes one of its account's ten
-  places for open runs. Runs that started before a pause go on; their verdicts are stored and applied on resume.
-  A pause or resume and the start of a submission's run take the same advisory lock of the pair (`engine.lockPair`),
-  so neither can miss the other.
-- **Void:** from the market's maker only: each account gets back its net (the sum of its orders' costs, buys minus
-  sells) if positive, and the creator what the maker has left; positions are zeroed. The thread assumed the maker
-  always covers the refunds. It doesn't always: one trader's realised profit can come from another trader's loss, so
-  the net sellers' profits can exceed the collateral. Then the maker's balance is shared out pro rata to what each is
-  owed, rounded down, the creator gets the rounding dust, and nothing comes from the treasury
-  ([spec-questions.md](spec-questions.md), "#16"). Lock order: market, positions in account order, then the accounts
-  it pays and the maker in id order.
+  `couldnt_finish` with reason `market_voided`, without a run. A submission whose run had already started ends the
+  same way (`endVoidedRuns`); the web app's role can't stop a queued or running job (`db/grants.ts`), so that run goes
+  on and is paid for, and the outbox ignores its verdict, as it records verdicts only on submissions still waiting
+  for one. A held submission takes one of its account's ten places for open runs. A pause or resume and the start of
+  a submission's run take the same advisory lock of the pair (`engine.lockPair`), so neither can miss the other.
+- **Void** (`engine.voidMarket`, M1ngXU's review and real-yfprojects's decision on #132): every order is reversed.
+  Each account's stake is the sum of its orders' costs (buys minus sells), plus the collateral for the creator. A
+  positive stake is paid back in full; a negative one, a realised gain, is taken back as far as the account's balance
+  goes. The maker holds the collateral plus every net, so what it can't pay is exactly what couldn't be taken back:
+  the treasury (`house:treasury`, a house account made when first needed) pays that shortfall. So two accounts
+  wash-trading gain nothing, and everyone ends as if the market had never been, except gainers who spent their
+  gain. The admin sees the shortfall first (`void/preview`) and must accept it (`maxShortfallMicro`), else
+  `409 void_shortfall`. An admin who traded in the market or opened it is refused (`admin_has_stake`) and the attempt
+  is recorded as `void_refused`. Lock order: market, positions in account order, then every account it moves money
+  for, the maker and the treasury, in id order.
+- **The treasury's balance:** grants still mint (`accounts.ts`), so the treasury starts at 0 and a covered shortfall
+  takes it below 0. The sum of all balances stays what was granted; the treasury's negative balance is what the
+  gainers kept. Once a genesis mint funds the treasury, this is an ordinary debit.
 - **UI:** a banner with the reason on the problem page for each paused or voided market, the trade box says so, and
-  admins get Pause/Resume and Void (with `ConfirmDialog`) under the trade box (`MarketAdmin.tsx`).
+  admins get Pause/Resume and Void under the trade box (`MarketAdmin.tsx`); the void's `ConfirmDialog` shows what it
+  moves and, in red, a shortfall the treasury would pay, and is disabled for an admin with a stake.
+- **API compatibility:** `pause`, `voided` and `held` are optional in the schemas, and the OpenAPI description lists
+  the changes of 2026-11-29 (the `voided` status, the fields, the error codes and endpoints).

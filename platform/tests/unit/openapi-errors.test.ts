@@ -26,4 +26,10 @@ describe('error codes in the OpenAPI document (issue #83)', () => {
       expect(responses(path)['409']?.description).toContain('market_paused');
     },
   );
+
+  it('issue #16 POST /markets/{id}/void lists void_shortfall and admin_has_stake, and the info lists the changes', () => {
+    expect(responses('/markets/{id}/void')['409']?.description).toContain('void_shortfall');
+    expect(responses('/markets/{id}/void')['409']?.description).toContain('admin_has_stake');
+    expect(openApiDocument().info.description).toContain('`voided`');
+  });
 });
