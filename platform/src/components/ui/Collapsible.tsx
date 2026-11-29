@@ -103,7 +103,7 @@ export function Collapsible({
             type="button"
             aria-label={dismiss}
             title={dismiss}
-            className="absolute top-0 right-0 flex size-9 cursor-pointer items-center justify-center border border-rule bg-card text-subtle hover:border-ink hover:text-ink"
+            className="absolute top-0 right-0 flex size-9 cursor-pointer items-center justify-center text-muted hover:text-ink"
             onClick={() => toggle(false)}
           >
             <X aria-hidden="true" strokeWidth={2} className="size-5" />
