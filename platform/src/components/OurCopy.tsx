@@ -46,6 +46,7 @@ export function CopyNote({
   snapshot,
   takenAt,
   copying = false,
+  href,
   className,
 }: {
   /** What the repository belongs to, for the sentence: the copy was taken when the challenge was created or the proof submitted. */
@@ -56,19 +57,28 @@ export function CopyNote({
   takenAt: string;
   /** The copy is being taken now (a submission that is `snapshotting`). */
   copying?: boolean;
+  /** Where the saved copy can be browsed: "qedmarket’s own copy" links there (#158). */
+  href?: string;
   className?: string;
 }) {
   const sha = <span className="font-mono">{commit.slice(0, 7)}</span>;
+  const own = href ? (
+    <a href={href} className="underline">
+      qedmarket’s own copy
+    </a>
+  ) : (
+    'qedmarket’s own copy'
+  );
   const when = of === 'challenge' ? 'when the challenge was created' : 'when the proof was submitted';
   return (
     <Fine className={cn('leading-relaxed', className)}>
       {snapshot ? (
         <>
-          Verification uses qedmarket’s own copy of this repository at commit {sha}, taken on {day(takenAt)} {when}{' '}
-          (bundle sha256 <span className="font-mono break-all">{snapshot.bundleSha256}</span>).{' '}
+          Verification uses {own} of this repository at commit {sha}, taken on {day(takenAt)} {when} (bundle sha256{' '}
+          <span className="font-mono break-all">{snapshot.bundleSha256}</span>).{' '}
         </>
       ) : copying ? (
-        <>qedmarket is taking its own copy of this repository at commit {sha}; verification will use that copy. </>
+        <>qedmarket is taking its own copy of this repository at commit {sha}. Verification will use that copy. </>
       ) : (
         <>
           qedmarket kept no copy of this repository at commit {sha}: the {of} is from before copies were kept.{' '}
