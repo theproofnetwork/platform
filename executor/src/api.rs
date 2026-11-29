@@ -1,5 +1,5 @@
 //! The verification Worker, as a node sees it.
-use crate::contract::{Digest, FetchLease, FetchReport, ImageLease, ImageReport, Lease, Report};
+use crate::contract::{Digest, FetchLease, FetchReport, Held, ImageLease, ImageReport, Lease, Report};
 use crate::images::BadCopy;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
@@ -166,8 +166,9 @@ impl Api {
         self
     }
 
-    pub fn lease(&self) -> Result<Option<Lease>> {
-        let mut res = self.post("/v1/lease", &self.token, &serde_json::json!({}))?;
+    /// With what this node has unpacked, so that it gets a job that needs it.
+    pub fn lease(&self, held: &Held) -> Result<Option<Lease>> {
+        let mut res = self.post("/v1/lease", &self.token, &serde_json::to_value(held)?)?;
         match res.status().as_u16() {
             204 => Ok(None),
             200 => Ok(Some(res.body_mut().read_json().context("read the lease")?)),
@@ -321,6 +322,20 @@ impl Api {
         let mut res = self.on_fetch(lease, "upload", body)?;
         ensure!(res.status() == 200, "upload answered {}", res.status());
         self.put(&res.body_mut().read_json::<Upload>()?, "the bundle", path, stop)
+    }
+
+    /// The browsable copy of the tree's text files (#148), next to the bundle.
+    pub fn upload_sources(
+        &self,
+        lease: &FetchLease,
+        digest: &Digest,
+        path: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let body = serde_json::json!({ "of": "sources", "file": { "sha256": digest.sha256, "bytes": digest.bytes } });
+        let mut res = self.on_fetch(lease, "upload", body)?;
+        ensure!(res.status() == 200, "upload answered {}", res.status());
+        self.put(&res.body_mut().read_json::<Upload>()?, "the browsable copy", path, stop)
     }
 
     pub fn fetch_report(&self, lease: &FetchLease, report: &FetchReport) -> Result<bool> {

@@ -1,5 +1,5 @@
 {
-  "id": "0245d731-fd4f-476f-bacd-4587e0117fe6",
+  "id": "671dde61-39bf-4eb9-98b0-f2e87db937b3",
   "prevId": "3dce6659-e77c-46a1-af9d-78f1c5455ed8",
   "version": "7",
   "dialect": "postgresql",
@@ -161,6 +161,13 @@
           "notNull": true,
           "default": false
         },
+        "is_platform": {
+          "name": "is_platform",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "institution": {
           "name": "institution",
           "type": "text",
@@ -235,6 +242,22 @@
           ],
           "isUnique": true,
           "where": "user_id is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "accounts_one_platform_key": {
+          "name": "accounts_one_platform_key",
+          "columns": [
+            {
+              "expression": "is_platform",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "is_platform",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -596,6 +619,12 @@
         "statement": {
           "name": "statement",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_lines": {
+          "name": "source_lines",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
@@ -1459,65 +1488,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.market_holds": {
-      "name": "market_holds",
-      "schema": "",
-      "columns": {
-        "market_id": {
-          "name": "market_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "submission_id": {
-          "name": "submission_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "market_holds_market_id_markets_id_fk": {
-          "name": "market_holds_market_id_markets_id_fk",
-          "tableFrom": "market_holds",
-          "tableTo": "markets",
-          "columnsFrom": [
-            "market_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "market_holds_submission_id_submissions_id_fk": {
-          "name": "market_holds_submission_id_submissions_id_fk",
-          "tableFrom": "market_holds",
-          "tableTo": "submissions",
-          "columnsFrom": [
-            "submission_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.markets": {
       "name": "markets",
       "schema": "",
@@ -1933,6 +1903,21 @@
               "asc": true,
               "nulls": "last"
             },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "orders_created_idx": {
+          "name": "orders_created_idx",
+          "columns": [
             {
               "expression": "created_at",
               "isExpression": false,
@@ -2806,13 +2791,6 @@
           "notNull": true,
           "default": "clock_timestamp()"
         },
-        "counts_at": {
-          "name": "counts_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "clock_timestamp()"
-        },
         "stalled_reason": {
           "name": "stalled_reason",
           "type": "text",
@@ -3131,6 +3109,20 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "official": {
+          "name": "official",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "versions": {
+          "name": "versions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         }
       },
       "indexes": {
@@ -3199,6 +3191,10 @@
         "verifiers_manifest_object": {
           "name": "verifiers_manifest_object",
           "value": "jsonb_typeof(\"verifiers\".\"manifest\") = 'object'"
+        },
+        "verifiers_versions_object": {
+          "name": "verifiers_versions_object",
+          "value": "jsonb_typeof(\"verifiers\".\"versions\") = 'object'"
         }
       },
       "isRLSEnabled": false

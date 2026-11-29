@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { clearPending, parsePending, readPendingRaw, subscribePending } from '@/lib/pending-confirmation';
 import { AUTH_PAGES, authHref, VERIFY_EMAIL } from '@/lib/return-to';
-import { Button } from './ui';
+import { Banner, Button } from './ui';
 
 /**
  * "Confirm your email" across the site while a sign-up waits for its code
@@ -24,7 +24,7 @@ export function ConfirmBanner({ signedIn }: { signedIn: boolean }) {
 
   if (signedIn || !pending || AUTH_PAGES.includes(pathname)) return null;
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 border-b border-rule bg-highlight px-4 py-2 sm:px-6 font-sans text-[13px]">
+    <Banner aria-label="Confirm your email">
       <span>
         Confirm <b>{pending.email}</b> to start trading: enter the code we emailed you.
       </span>
@@ -35,6 +35,6 @@ export function ConfirmBanner({ signedIn }: { signedIn: boolean }) {
       <Button variant="quiet" className="text-faint" onClick={clearPending} aria-label="dismiss">
         ×
       </Button>
-    </div>
+    </Banner>
   );
 }

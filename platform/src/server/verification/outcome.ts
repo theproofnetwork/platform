@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, lte, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { marketHolds, markets, submissions, type Market, type Submission } from '@/db/schema';
 import { submissionPath } from '@/lib/paths';
@@ -22,6 +22,9 @@ import type { Alarms } from './alarms';
  * after its result, and its author may submit the same code again meanwhile,
  * also past the due date. That submission counts as made when the first one was
  * (`countsAt`). After the window it counts as not verified.
+ *
+ * Neither while an admin has paused the market (issue #16): the verdict is
+ * stored, and `settleMarket` applies it when the market is resumed.
  */
 
 /** After a verdict: resolve what it decides. Idempotent. With `alarms`, admins hear of a market it holds. */
@@ -42,6 +45,7 @@ async function resolvePassed(submission: Submission, database: Db): Promise<void
         eq(markets.challengeId, submission.challengeId),
         eq(markets.verifierId, submission.verifierId),
         eq(markets.status, 'open'),
+        isNull(markets.pausedAt),
         gte(markets.dueAt, submission.countsAt),
       ),
     );
@@ -70,6 +74,7 @@ export async function settleDue(
     .where(
       and(
         eq(markets.status, 'open'),
+        isNull(markets.pausedAt),
         lte(markets.dueAt, now),
         pair ? eq(markets.challengeId, pair.challengeId) : undefined,
         pair ? eq(markets.verifierId, pair.verifierId) : undefined,
@@ -95,7 +100,18 @@ export async function settleDue(
   return resolved;
 }
 
-/** Resolves one due market if its outcome is certain. Returns whether it did. */
+/**
+ * Resolves one market if its outcome is certain now, as the verdicts so far would have: YES on a passing
+ * submission made by its due date, NO once that date has passed with none left to decide. For a market
+ * that was resumed (issue #16), which waited for both. Returns whether it resolved.
+ */
+export async function settleMarket(marketId: string, database: Db = getDb(), now: Date = new Date()): Promise<boolean> {
+  const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
+  if (!market || market.status !== 'open' || market.pausedAt) return false;
+  return settleOne(market, database, now);
+}
+
+/** Resolves one market if its outcome is certain. Returns whether it did. */
 async function settleOne(market: Market, database: Db, now: Date, alarms?: Alarms): Promise<boolean> {
   const counted = and(
     eq(submissions.challengeId, market.challengeId),
@@ -109,6 +125,7 @@ async function settleOne(market: Market, database: Db, now: Date, alarms?: Alarm
     .orderBy(asc(submissions.countsAt), asc(submissions.createdAt))
     .limit(1);
   if (passed) return resolve(market.id, 'yes', passed.id, database);
+  if (now.getTime() < market.dueAt.getTime()) return false;
   const [pending] = await database
     .select({ n: sql<number>`count(*)::int` })
     .from(submissions)

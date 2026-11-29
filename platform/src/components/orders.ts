@@ -12,6 +12,7 @@ export const MESSAGES: Record<string, string> = {
   insufficient_balance: 'Not enough money for this order.',
   insufficient_shares: 'You can only sell shares you hold.',
   market_not_open: 'This market is not open.',
+  market_paused: 'An admin has paused this market: no trading until it is resumed.',
   unauthorized: 'You are signed out: your session has ended.',
   rate_limited: 'Too many requests. Wait a moment.',
 };
@@ -20,15 +21,16 @@ export type OrderResult = { ok: boolean; text: string; code?: string };
 
 /**
  * What a refused order means to the page: the message, whether a retry may
- * keep the idempotency key (only after a 429: a refused order is final, the
- * next attempt is a new order), and whether to refresh the server-rendered
+ * keep the idempotency key (after a 429, or a 5xx, which a gateway can send after
+ * the order committed; any other refusal is final, the next attempt is a new
+ * order), and whether to refresh the server-rendered
  * page. A 401 means the session ended meanwhile: refreshing shows it in the
  * navbar and the trade box, which then offers to sign in (issue #48).
  */
 export function refusal(
   status: number,
   body: { error?: { code?: string; message?: string } } | null,
-): { result: OrderResult; keepKey: boolean; refresh: boolean } {
+): { result: OrderResult; keepKey: boolean; unknown: boolean; refresh: boolean } {
   const code = body?.error?.code ?? (status === 401 ? 'unauthorized' : undefined);
   return {
     result: {
@@ -36,7 +38,8 @@ export function refusal(
       code,
       text: (code && MESSAGES[code]) ?? body?.error?.message ?? 'Something went wrong.',
     },
-    keepKey: status === 429,
+    keepKey: status === 429 || status >= 500,
+    unknown: status >= 500,
     refresh: status === 401,
   };
 }

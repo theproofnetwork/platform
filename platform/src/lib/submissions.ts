@@ -38,6 +38,8 @@ export interface SubmissionJson {
   submitter: string;
   locator: { git: { repoUrl: string; commit: string }; params: Record<string, unknown> };
   snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
+  /** The browsable copy of its repository's text files (#148); null when none was kept. */
+  sources: { sha256: string; page: string; url: string } | null;
   sourceUrl: string | null;
   status: SubmissionStatus;
   reason: string | null;
@@ -46,7 +48,12 @@ export interface SubmissionJson {
   createdAt: string;
   countsAt: string;
   decidedAt: string | null;
+  /** Not run yet: every open market it counts for is paused by an admin (issue #16). */
+  held?: boolean;
 }
+
+/** What a held submission waits for, to a person. */
+export const HELD_TEXT = 'Held: the markets it counts for are paused by an admin. It is verified once one is resumed.';
 
 type Pair = { challengeId: string; verifierId: string };
 const onPair = (m: MarketJson, p: Pair) => m.challenge.id === p.challengeId && m.verifier.id === p.verifierId;
@@ -110,7 +117,7 @@ export function isPending(status: SubmissionStatus): boolean {
 /** A status in words, for a table cell. */
 export const STATUS_LABEL: Record<SubmissionStatus, string> = {
   snapshotting: 'copying repository',
-  queued: 'verifying',
+  queued: 'queued',
   verifying: 'verifying',
   passed: 'passed',
   rejected: 'rejected',
@@ -128,7 +135,8 @@ export function statusClass(status: SubmissionStatus): string {
 /** What a status means, in a sentence, for a submission's page. */
 export const STATUS_TEXT: Record<SubmissionStatus, string> = {
   snapshotting: 'Its repository is being copied. It already counts as submitted at the time below.',
-  queued: 'Waiting to be verified, or being verified.',
+  queued:
+    'Its run waits for a machine, or is being verified. One run of the verifier decides it; this page reloads until it has.',
   verifying: 'Being verified.',
   passed: 'The verifier accepted the proof. Every open market it counts for resolves YES.',
   rejected: 'The verifier rejected the proof.',

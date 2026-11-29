@@ -512,3 +512,94 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
   `/create/<id>` polls `GET /pending-markets/{id}` every 5 s. The creator can cancel while it checks
   (`DELETE /pending-markets/{id}`); `GET /me/pending-markets` lists theirs.
 
+
+## UI overhaul, issue #77 (2026-11-28)
+
+Asked for directly; the issue's six SVG mockups are the requirement ("specs aren't very relevant anymore, use gh issues as guidance", the user, 2026-11-28). The hand-sketch PDF, which the issue calls the source of truth, could not be read in this session (see spec-questions.md). The choices, all inside the stack above:
+
+- **The maths in one pure module.** `lib/forecast.ts` turns a problem's markets into a distribution of the solve time (an isotonic fit, linear between due dates) and 𝔼, and converts between beliefs and LMSR bets. `lib/staging.ts` sizes the trading widget's bets. Derivation: [forecast.md](forecast.md).
+- **Cards are fed by three queries per list** (`server/cards.ts`): every market of the listed problems, each market's price a day ago (`pricesAt`), and a history sampled to 40 points (`priceHistories`: the last fill in each of 40 equal time slices, a window function). Each sparkline costs the same whatever the number of fills. The public equivalents are `GET /markets/{id}/history?points=` and `GET /problems/{id}/forecast` (invariant 1).
+- **The ranking** (`GET /ranking?sort=&order=`) is one SQL query with CTEs over public-profile accounts: profit, ROI, win rate and volume from resolved markets only, and accepted proofs, rounded (amounts and ROI to two significant figures, win rate to tens of percent), with no count of trades or markets, which would show who traded in a market as it resolves. Balances and open positions stay private, as on profiles (#24, #47).
+- **"Official verifier"** is `verifiers.official` (migration `0019_ui_overhaul`; `0017_verifier_official` before `main` was merged in): checked and maintained by the platform, set only by an admin (at registration, or `PUT /verifiers/{id}/official`). It is never inferred from the repository URL: GitHub serves a fork's commits under the parent repository's URL.
+- **The trading widget sends one order per market**, each quoted on the live board and bounded by that quote, like every other order on the site. There is no atomic multi-market order: the engine locks one market row per trade, and a batch endpoint would need its own design.
+- **Comment relevance** is `(1 + reactions + 2·replies) / (hours + 2)^1.5`, computed in the query and paged by offset like "Most replies". The search is an `ILIKE` with the wildcards escaped. It is fine at a problem's size; full-text search can come later.
+- **One colour per market** (`lib/market-colors.ts`), the same in the chart, "Solved by …?", the plot, the widget and the trades table.
+- `TradeBox` is gone: the widget buys and sells. `PositionsTable` keeps "sell".
+- **Lean highlighting with Shiki** (MIT, `shiki` 4.6.0, 2026-11-28): it ships the official Lean 4 TextMate grammar (the VS Code extension's), which highlight.js and Prism don't have. It runs on the server (`server/highlight.ts`), with the JavaScript regex engine rather than the WebAssembly one so it works on Workers, and with fine-grained imports (one language, one theme) to keep the bundle small. The browser gets coloured tokens, no highlighter.
+- **Scroll shading:** `ui/ScrollArea` overlays a shade at each edge with more content, measured with a `ResizeObserver` and the scroll position. Boxes whose markup we don't write (code and maths in Markdown, code blocks, dialogs) use the CSS utilities `scroll-shade-x`/`-y` instead: background covers that scroll with the content, over shadows fixed to the box.
+- **Verifiers declare their versions at registration** (#79, replacing the hardcoded Lean version of #77): `POST /verifiers` takes `versions`, e.g. `{"lean": "v4.34.0-rc2"}` (at most 5; names `a-z0-9-`, plain version strings, `lib/verifier-versions.ts`), stored in `verifiers.versions` and never changed, like the commit. They come from the registration request rather than from a GitHub release, because the repository is private until launch and the platform has no GitHub credentials; for the Lean verifier the publishing workflow prints them from `toolchain.lock` at the commit it built. A verifier's page shows them, a third party's marked "declared by its author"; the card shows them for an official verifier only, as #78 showed the Lean version (#95's review). Reserved words (`latest`, `main`, ...) and values starting with `-` are refused, and the platform's slugs (`lean`, `lean-v<n>*`, `qed*`, `proofexchange*`, `official`, `admin`) are an admin's to give. All read through `cleanVersions`. Mathlib is not shown: the verifier doesn't fix it.
+
+## Our own copy of repositories, browsable (issue #148, 2026-11-29)
+
+- **A tar next to the bundle.** When a snapshot is taken, the fetch node (`executor/src/inspect.pl`, in its sandbox without network) and the local snapshotter (`server/snapshots/git.ts`) also make a browsable copy: a POSIX tar of the commit's text files (the rule of #78's line count: regular files of at most 1 MiB without a NUL in their first 8000 bytes), at most 20 MB of members. It is stored as `snapshots/<sha256>.files.tar` and its sha256 and size go in the fetch report (`sources`, optional: an older node sends none). Its first member, `qedmarket-index.json`, lists every file with why it isn't kept (link, name not UTF-8 or over 1024 bytes, large, binary, capped) and each kept file's offset, so a page reads one file with one range request. Every header field is fixed, so the copy's bytes depend only on the tree, and `tests/unit/source-archive.test.ts` checks that the Perl and the TypeScript make the same bytes. Tar rather than JSON: it holds exact bytes, and a person can download and unpack it.
+- **Read through the verification Worker.** Only that Worker has the bucket's credentials, so the web Worker reads a range of a copy over its service binding (`Machines.readSources`, `verify-worker/sources.ts`, nothing but `snapshots/<sha256>.files.tar`, at most 2.1 MB at once). Elsewhere it reads the `SNAPSHOT_STORE` directly (`server/sources.ts`).
+- **Shown as plain text only.** Names and contents are untrusted: the index is checked against its schema, a file is read only within its own range, React escapes it, and bidirectional controls (and in names, every control character) are shown as code points. A file's download is `text/plain`, `nosniff`, `Content-Security-Policy: sandbox`, `attachment`.
+- **Under `snapshots/`,** as `<sha256>.files.tar`: the bucket lock keeps `snapshots/` (and `evidence/`) forever in production, so nobody can delete a copy; `work/` is deleted after 7 days. Older challenges and submissions get theirs from their stored bundle (`npm run sources:backfill`).
+- **A plain file explorer,** like a web server's "Index of /": `/problems/<number>/source/<path>` and `/submissions/<id>/source/<path>`, built from the copy's index only, so a path names a stored file or a directory of them or nothing (404). Where only the module file was kept (`challenges.source`, cut at 512 KiB), it lists that one file.
+- **Who sees a submission's files:** everyone once it passed; before, its submitter and admins (`lib/source-view.ts` `canSeeSubmissionSource`). Challenges' are public.
+
+## The admin board reads `verify` as `app` (issue #81, 2026-11-29)
+
+`/admin` and `GET /api/v1/admin/backend…` read the verification schema directly, as the web app's role `app`, with
+read-only grants in `db/grants.ts`: `select` on `verify.archives`, and on `verify.nodes` every column but
+`token_sha256` (a column grant, so even an injected query as `app` can't read a token's hash, and `select *` fails).
+`app` already read jobs, runs, fetches, images, the outbox and cloud spend. It gets no new write.
+
+- **Not a view:** a view would need a migration, and grants are applied after every migration anyway; a column grant
+  is smaller and says the same.
+- **Not a route on the verification Worker:** that Worker is the one with write access to `verify`. Asking it through
+  `VERIFY` would add an RPC method, a second deploy to coordinate and a way into the more privileged role, to read
+  data the web app may already read.
+- **Recent alarms** are the outbox events that raise them, read back; alarms themselves are mailed and logged, not
+  stored. Storing them would need a table.
+
+## Pausing and voiding markets (issue #16, 2026-11-28; reviewed on #132, 2026-11-29)
+
+An admin's remedies for a broken market, on any market (decided on #16; pen-test PF-04). Admins only
+(`requireAuth(req, 'admin')`): `POST /markets/{id}/pause`, `/resume` and `/void`, each with a public `reason`,
+`GET /markets/{id}/void/preview`, and `PUT /challenges/{id}/block` beside `PUT /verifiers/{id}/block`.
+
+- **State:** `markets.paused_at`/`paused_by`/`pause_reason`/`paused_for` (`admin`, `verifier` or `challenge`) while
+  paused; status `voided` (a new value of `market_status`) with `voided_at`/`voided_by`/`void_reason`;
+  `challenges.blocked_reason` (migration `0019_market_pause_void.sql`). Every pause, resume, void and refused void is
+  a row of `market_admin_events` (admin, action, reason), because `events` carries no payload; the same choice as
+  #96's `account_ban_events`. `events` gets `market.paused`, `market.resumed`, `market.voided` and
+  `market.void_refused`.
+- **Pause:** `requireTradable` refuses quotes and orders with `409 market_paused`; `engine.resolve` returns `false`
+  for a paused market, under its lock, and `settleDue` and a verdict's `resolvePassed` skip paused markets. Resuming
+  moves the due date out by the pause's length if the pause began before it (M1ngXU's review), then calls
+  `settleMarket`, which decides it as the verdicts so far would have. The web Worker's cron alarms
+  (`market_paused_long`) once a day about a market paused for more than a day (`market-admin.ts`, `alarmLongPauses`).
+- **Blocks** (real-yfprojects on #132): blocking a verifier or a challenge pauses each of its open markets that
+  isn't paused already, with `paused_for` set to what was blocked; unblocking resumes only those, and a market whose
+  other half is still blocked stays paused under that block (`market-admin.ts`, `setBlock`). A blocked challenge takes
+  no new markets (`challenge_blocked`, in `engine.createMarket`, so pending markets too). A blocked verifier still
+  refuses submissions (#82), so its markets hold none; the due date moved out on resume gives provers the time back.
+- **Held submissions:** submissions are per (challenge, verifier) pair, not per market, so "held" is decided per
+  submission (`submissions.ts`, `fateOf`): its run waits while every open market it counts for (on its pair, due at
+  or after it was made) is paused; it runs if one of them isn't. A held submission is `queued` with `held_at` set and
+  no run in the compute queue at all; `releaseHeld` starts its run when that changes (on resume, and every minute
+  from `finishSnapshots` for those that waited for room). If every market it counts for was voided, it ends as
+  `couldnt_finish` with reason `market_voided`, without a run. A submission whose run had already started ends the
+  same way (`endVoidedRuns`); the web app's role can't stop a queued or running job (`db/grants.ts`), so that run goes
+  on and is paid for, and the outbox ignores its verdict, as it records verdicts only on submissions still waiting
+  for one. A held submission takes one of its account's ten places for open runs. A pause or resume and the start of
+  a submission's run take the same advisory lock of the pair (`engine.lockPair`), so neither can miss the other.
+- **Void** (`engine.voidMarket`, M1ngXU's review and real-yfprojects's decision on #132): every order is reversed.
+  Each account's stake is the sum of its orders' costs (buys minus sells), plus the collateral for the creator. A
+  positive stake is paid back in full; a negative one, a realised gain, is taken back as far as the account's balance
+  goes. The maker holds the collateral plus every net, so what it can't pay is exactly what couldn't be taken back:
+  the treasury (`house:treasury`, a house account made when first needed) pays that shortfall. So two accounts
+  wash-trading gain nothing, and everyone ends as if the market had never been, except gainers who spent their
+  gain. The admin sees the shortfall first (`void/preview`) and must accept it (`maxShortfallMicro`), else
+  `409 void_shortfall`. An admin who traded in the market or opened it is refused (`admin_has_stake`) and the attempt
+  is recorded as `void_refused`. Lock order: market, positions in account order, then every account it moves money
+  for, the maker and the treasury, in id order.
+- **The treasury's balance:** grants still mint (`accounts.ts`), so the treasury starts at 0 and a covered shortfall
+  takes it below 0. The sum of all balances stays what was granted; the treasury's negative balance is what the
+  gainers kept. Once a genesis mint funds the treasury, this is an ordinary debit.
+- **UI:** a banner with the reason on the problem page for each paused or voided market, the trade box says so, and
+  admins get Pause/Resume and Void under the trade box (`MarketAdmin.tsx`); the void's `ConfirmDialog` shows what it
+  moves and, in red, a shortfall the treasury would pay, and is disabled for an admin with a stake.
+- **API compatibility:** `pause`, `voided` and `held` are optional in the schemas, and the OpenAPI description lists
+  the changes of 2026-11-29 (the `voided` status, the fields, the error codes and endpoints).

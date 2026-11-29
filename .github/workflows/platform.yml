@@ -42,6 +42,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm run db:check
       - run: npm run db:migrate
       - run: npm run test:all
       - run: npm run build:workers

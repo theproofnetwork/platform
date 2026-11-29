@@ -22,9 +22,9 @@ describe('the trades table', () => {
   it('I48: shows what each fill cost, and fits a 390 px phone', () => {
     const html = renderToStaticMarkup(createElement(TapeTable, { fills: [fill], n: 1, absolute: true }));
     expect(html).toContain('<th class="');
-    expect(html).toContain('>\\$</th>');
+    expect(html).toContain('>𝕚</th>');
     // A sell pays: shown as what it paid.
-    expect(html).toContain('>1.25\u00a0\\$<');
+    expect(html).toContain('>1.25\u202f𝕚<');
     // On phones the outcome joins the side, the price before is hidden, the date sits over the time.
     expect(html).toMatch(/<th[^>]*max-sm:hidden[^>]*>Outcome/);
     expect(html).toContain('<span class="sm:hidden text-');
@@ -56,6 +56,6 @@ describe('the positions table', () => {
       createElement(PositionsTable, { positions: [position('open', '3900000'), position('closed', null)] }),
     );
     expect(html).toContain('sticky right-0');
-    expect(html).toContain('Not for sale: the market has stopped trading. It pays out when it resolves.');
+    expect(html).toContain('Its market has stopped trading; it pays out when it resolves.');
   });
 });

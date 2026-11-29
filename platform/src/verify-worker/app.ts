@@ -4,8 +4,10 @@ import { z } from 'zod';
 import { jobs, nodes, outbox, runs, type Job, type Run, type StoredReport } from '@/db/verify-schema';
 import {
   FetchReport,
+  heldOf,
   ImageReport,
   MAX_IMAGE_BYTES,
+  MAX_SOURCES_BYTES,
   Report,
   Sha256,
   storable,
@@ -22,7 +24,7 @@ import { archiveKey, archiveObject, archiveOf, kept } from '@/server/compute/arc
 import { evidenceKey } from '@/server/compute/evidence';
 import { copiesOf, endImage, holdsImage, IMAGE_LEASE_MS, imageKey, leaseImage } from '@/server/compute/images';
 import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch, storedBundle } from '@/server/compute/fetches';
-import { snapshotKey } from '@/server/snapshots/key';
+import { snapshotKey, sourcesKey } from '@/server/snapshots/key';
 import {
   failed,
   affordableMs,
@@ -45,7 +47,7 @@ import { presign, type StoreCredentials } from './presign';
  * and with a token made for that one lease after that. It reports what
  * happened; the verdict is decided here (`lib/contract/verdict.ts`).
  *
- *   POST /v1/lease                 204, or a Lease
+ *   POST /v1/lease                 204, or a Lease; with what the node has unpacked (LeaseRequest)
  *   POST /v1/jobs/{id}/heartbeat   { paidForMs, affordableMs }, or 409: stop now
  *   POST /v1/jobs/{id}/uploads     where to put logs, and outputs other groups need
  *   POST /v1/jobs/{id}/uploaded    the parts of a large one are there
@@ -78,6 +80,11 @@ export interface Deps {
 }
 
 const MAX_BODY_BYTES = 4_000_000;
+/**
+ * What a node says it has, at its most (`MAX_HELD_IMAGES` and `MAX_HELD_TREES` hashes), is about
+ * 21 KB. More isn't read.
+ */
+export const MAX_LEASE_BODY_BYTES = 64_000;
 /** Long enough for any input, short enough to be useless later. */
 const URL_SECONDS = 900;
 
@@ -117,9 +124,12 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
 async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const now = deps.now?.() ?? new Date();
+  if (Number(req.headers.get('content-length') ?? 0) > MAX_LEASE_BODY_BYTES) throw new HttpError(413, 'too_large');
   const { id: nodeId, bundle } = await nodeOf(req, deps.db, 'compute', now);
   if (outdated(bundle, deps)) return new Response(null, { status: 204 });
-  const leased = await lease(deps.db, nodeId, { ...deps.queue, now });
+  // Only to choose its job, so a body that can't be read is a node that says nothing.
+  const asked = req.body ? await readJson(req, MAX_LEASE_BODY_BYTES).catch(unlessTooLarge) : null;
+  const leased = await lease(deps.db, nodeId, { ...deps.queue, now, held: heldOf(asked) });
   if (!leased) return new Response(null, { status: 204 });
   const { job, run, reports } = leased;
   const entry = planOf(run, reports);
@@ -162,6 +172,11 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
     keep: kept(entry, job.group),
   };
   return json(body);
+}
+
+function unlessTooLarge(err: unknown): null {
+  if (err instanceof HttpError && err.status === 413) throw err;
+  return null;
 }
 
 /** The archive as it was when the job was leased; a later one isn't taken. */
@@ -282,12 +297,14 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
   if (!leaseNo.success) throw new HttpError(400, 'invalid_body');
   if (!same(token, leaseToken(deps.secret, `fetch:${id}`, leaseNo.data))) throw new HttpError(401, 'unauthorized');
   if (action === 'upload') {
-    const file = z
-      .strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(100_000_000) })
-      .safeParse(body?.file);
+    // The bundle, or (`of: "sources"`) the browsable copy of its text files (#148).
+    const sources = (body as { of?: unknown } | null)?.of === 'sources';
+    const max = sources ? MAX_SOURCES_BYTES : 100_000_000;
+    const file = z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(max) }).safeParse(body?.file);
     if (!file.success) throw new HttpError(400, 'invalid_body');
     if (!(await holdsFetch(deps.db, id, leaseNo.data, now))) throw new HttpError(409, 'lease_lost');
-    return json(single(deps, snapshotKey(file.data.sha256), file.data, now));
+    const key = sources ? sourcesKey(file.data.sha256) : snapshotKey(file.data.sha256);
+    return json(single(deps, key, file.data, now));
   }
   let result: FetchReport | null = null;
   if (action === 'report') {
@@ -297,6 +314,11 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
     // The repository's doing: there is no such file that could be read.
     if (result.kind === 'fetched' && !storable(result.keptFile)) result = { ...result, keptFile: null };
     if (result.kind === 'fetched') await requireStored(deps, snapshotKey(result.bundleSha256), result.bytes, now);
+    // Not there is no copy to show, never a failed fetch: the bundle is what runs.
+    if (result.kind === 'fetched' && result.sources) {
+      const { sha256, bytes } = result.sources;
+      if (!(await isStored(deps, sourcesKey(sha256), bytes, now))) result = { ...result, sources: undefined };
+    }
   }
   if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
   await settleFetches(deps.db, now);
@@ -355,9 +377,13 @@ async function onImage(req: Request, deps: Deps, digest: string, action: string)
 
 /** What a node says it stored, and others rely on for good, must be there. */
 async function requireStored(deps: Deps, key: string, bytes: number, now: Date): Promise<void> {
+  if (!(await isStored(deps, key, bytes, now))) throw new HttpError(400, 'not_uploaded');
+}
+
+async function isStored(deps: Deps, key: string, bytes: number, now: Date): Promise<boolean> {
   const send = deps.send ?? fetch;
   const res = await send(presign(deps.store, 'HEAD', key, 300, {}, now), { method: 'HEAD' });
-  if (!res.ok || Number(res.headers.get('content-length')) !== bytes) throw new HttpError(400, 'not_uploaded');
+  return res.ok && Number(res.headers.get('content-length')) === bytes;
 }
 
 /** Where to put a file: in one request, or in parts. */
@@ -548,7 +574,7 @@ function sha256(text: string): string {
 }
 
 /** Reads the body up to a limit, whatever its Content-Length says. */
-async function readJson(req: Request): Promise<unknown> {
+async function readJson(req: Request, max = MAX_BODY_BYTES): Promise<unknown> {
   if (!req.body) throw new HttpError(400, 'invalid_body');
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -557,7 +583,7 @@ async function readJson(req: Request): Promise<unknown> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > max) {
       await reader.cancel().catch(() => {});
       throw new HttpError(413, 'too_large');
     }

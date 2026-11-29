@@ -92,3 +92,6 @@ export function queryString(query: Record<string, string | string[] | undefined>
   const s = q.toString();
   return s ? `?${s}` : '';
 }
+
+/** A verifier's page (issue #77): what it checks and everything it is pinned to. */
+export const verifierPath = (slug: string) => `/verifiers/${encodeURIComponent(slug)}`;

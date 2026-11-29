@@ -148,6 +148,63 @@ fn cannot_write_where_it_may_not() {
     assert!(!b.rootfs.join("x").exists());
 }
 
+/// Issue #19: gVisor caches the inputs (`cache=fscache`), and nothing of `/out`, whose size
+/// the node looks at while the step runs (`cache=remote_revalidating`).
+#[test]
+fn caches_the_inputs_but_not_out() {
+    let b = sandbox!();
+    let (end, log, _) = b.run("cat /proc/self/mountinfo");
+    assert_eq!(end, ok(), "{log}");
+    let options = |at: &str| {
+        log.lines()
+            .find(|l| l.split(' ').nth(4) == Some(at))
+            .unwrap_or_else(|| panic!("no {at}: {log}"))
+            .to_owned()
+    };
+    assert!(options("/in/job.x").contains("cache=fscache"), "{log}");
+    assert!(options("/out").contains("cache=remote_revalidating"), "{log}");
+}
+
+/// Cached or not, an input directory can't be changed, and nothing is added to it on the node.
+#[test]
+fn an_input_directory_stays_as_it_was() {
+    let b = sandbox!();
+    let input = b.dir.path().join("tree");
+    fs::create_dir_all(input.join("sub")).unwrap();
+    fs::write(input.join("sub/f"), "old").unwrap();
+    let out = b.dir.path().join("o");
+    fs::create_dir(&out).unwrap();
+    let script = "cd /in/tree; cat sub/f; cat sub/f; for f in sub/f sub/new new; do (echo y > $f) 2>/dev/null && echo WROTE $f; done; \
+        mkdir sub/d 2>/dev/null && echo MADE; rm sub/f 2>/dev/null && echo REMOVED; mv sub/f sub/g 2>/dev/null && echo MOVED; \
+        chmod 777 sub/f 2>/dev/null && echo CHANGED; touch -d 2000-01-01 sub/f 2>/dev/null && echo TOUCHED; cat sub/f";
+    let run = Run {
+        name: "t".into(),
+        rootfs: b.rootfs.clone(),
+        command: ["/bin/sh", "-c", script].map(String::from).into(),
+        inputs: vec![("tree".into(), input.clone())],
+        out: out.clone(),
+        log: b.dir.path().join("log"),
+        max_log_bytes: 10_000,
+        limits: LIMITS,
+        resources: RESOURCES,
+        network: Default::default(),
+        hosts: None,
+    };
+    let modified = fs::metadata(input.join("sub/f")).unwrap().modified().unwrap();
+    assert_eq!(b.sandbox.run(&run, &|| false), Some(ok()));
+    let log = fs::read_to_string(&run.log).unwrap();
+    assert_eq!(log.trim(), "oldoldold", "{log}");
+    let names = |dir: &Path| {
+        let mut n: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(&input), ["sub"]);
+    assert_eq!(names(&input.join("sub")), ["f"]);
+    assert_eq!(fs::read_to_string(input.join("sub/f")).unwrap(), "old");
+    assert_eq!(fs::metadata(input.join("sub/f")).unwrap().modified().unwrap(), modified);
+}
+
 #[test]
 fn has_no_capabilities() {
     let b = sandbox!();

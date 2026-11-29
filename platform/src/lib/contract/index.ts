@@ -350,6 +350,35 @@ export const Lease = z.strictObject({
 });
 export type Lease = z.infer<typeof Lease>;
 
+/** At most so many of each, the most recently used first. */
+export const MAX_HELD_IMAGES = 64;
+export const MAX_HELD_TREES = 256;
+
+/**
+ * What a node asks for work with: what it has unpacked, so that it gets a job that needs it. Both
+ * are optional; a node that sends neither is served as one that has nothing. It may lie, and then
+ * only chooses worse for itself: every input is still checked by its hash.
+ */
+export const LeaseRequest = z.object({
+  /** Images by digest. */
+  images: z.array(Sha256).max(MAX_HELD_IMAGES).optional(),
+  /** Directories a step reads (`tree` inputs, such as archives), by the hash of what was downloaded. */
+  trees: z.array(Sha256).max(MAX_HELD_TREES).optional(),
+});
+
+/**
+ * What a node has, as far as it can be used: only the first so many entries are looked at, so a long
+ * list costs nothing more, and of those what isn't a hash is dropped.
+ */
+export function heldOf(body: unknown): { images: string[]; trees: string[] } {
+  const field = (name: 'images' | 'trees', max: number): string[] => {
+    const list = (body as Record<string, unknown> | null)?.[name];
+    if (!Array.isArray(list)) return [];
+    return [...new Set(list.slice(0, max).filter((h): h is string => Sha256.safeParse(h).success))];
+  };
+  return { images: field('images', MAX_HELD_IMAGES), trees: field('trees', MAX_HELD_TREES) };
+}
+
 /** What a check says. `decline`: it can't judge this. `fault`: it broke. */
 export const CheckVerdict = z.strictObject({
   status: z.enum(['accept', 'reject', 'decline', 'fault']),
@@ -429,6 +458,9 @@ export const FetchLease = z.strictObject({
 });
 export type FetchLease = z.infer<typeof FetchLease>;
 
+/** The most a browsable copy may be: 20 MB of files, the index, and their headers. */
+export const MAX_SOURCES_BYTES = 30_000_000;
+
 /** What a fetch node reports. A bundle must be uploaded before. */
 export const FetchReport = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -438,6 +470,17 @@ export const FetchReport = z.discriminatedUnion('kind', [
     bundleSha256: Sha256,
     bytes: z.number().int().min(1).max(100_000_000),
     keptFile: z.string().max(600_000).nullable(),
+    /**
+     * How many lines the commit's text files have (#78): each regular file of at most 1 MiB without a NUL in its
+     * first 8000 bytes, a line ended by `\n` or by the end of the file (`executor/src/inspect.pl`). Optional: a
+     * node from before it sends none, and the platform counts the kept file instead.
+     */
+    lineCount: z.number().int().min(0).max(2_147_483_647).optional(),
+    /**
+     * The browsable copy of the commit's text files (#148, `server/snapshots/source-archive.ts`), uploaded before
+     * as `of: "sources"`. Optional: a node from before it sends none, and pages then say no browsable copy was kept.
+     */
+    sources: z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(MAX_SOURCES_BYTES) }).optional(),
   }),
   z.strictObject({
     kind: z.literal('refused'),

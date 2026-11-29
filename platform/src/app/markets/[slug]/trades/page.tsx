@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { FillJson } from '@/components/market-types';
-import { Button, SectionHeading } from '@/components/ui';
+import { Button, SectionHeading, ScrollArea } from '@/components/ui';
 import { problemPath } from '@/lib/links';
 import { toWire } from '@/server/api/http';
 import { findMarket, marketOrders } from '@/server/views';
@@ -52,7 +52,7 @@ export default async function TradesPage({ params, searchParams }: Props) {
         <SectionHeading className="mb-3">
           Trades <span className="font-normal">({total.toLocaleString('en')})</span>
         </SectionHeading>
-        <div className="overflow-x-auto">
+        <ScrollArea>
           <TapeTable
             fills={fills}
             n={1}
@@ -66,7 +66,7 @@ export default async function TradesPage({ params, searchParams }: Props) {
               </>
             }
           />
-        </div>
+        </ScrollArea>
         {(cursor || page.nextCursor) && (
           <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
             {cursor && (
