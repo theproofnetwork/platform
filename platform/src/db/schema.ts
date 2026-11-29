@@ -58,6 +58,11 @@ export const accounts = pgTable(
     isBot: boolean('is_bot').notNull().default(false),
     isHouse: boolean('is_house').notNull().default(false),
     /**
+     * The platform's own account, `qedmarket` (#78): shown with the official tick wherever its handle is. At most
+     * one account has it (`accounts_one_platform_key`), set only by `setPlatformAccount`, never by the admin scope.
+     */
+    isPlatform: boolean('is_platform').notNull().default(false),
+    /**
      * The institution of the confirmed address this account signed up with
      * (`server/institution-domains.ts`), as the allowlist named it then; `null` for bots.
      */
@@ -74,6 +79,9 @@ export const accounts = pgTable(
     uniqueIndex('accounts_user_id_key')
       .on(t.userId)
       .where(sql`user_id is not null`),
+    uniqueIndex('accounts_one_platform_key')
+      .on(t.isPlatform)
+      .where(sql`is_platform`),
   ],
 );
 
@@ -186,6 +194,12 @@ export const challenges = pgTable(
      * the theorem. Display and search only, like `source`.
      */
     statement: text('statement'),
+    /**
+     * How many lines the repository has at the commit (#78): every text file's, as its snapshot counted them
+     * (`lineCount` in a fetch node's report). Null from a node from before it, or before this column: the
+     * market page then counts `source`'s lines, as it did. Display only.
+     */
+    sourceLines: integer('source_lines'),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /**

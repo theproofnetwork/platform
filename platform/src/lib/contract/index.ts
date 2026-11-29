@@ -430,6 +430,12 @@ export const FetchReport = z.discriminatedUnion('kind', [
     bundleSha256: Sha256,
     bytes: z.number().int().min(1).max(100_000_000),
     keptFile: z.string().max(600_000).nullable(),
+    /**
+     * How many lines the commit's text files have (#78): each regular file of at most 1 MiB without a NUL in its
+     * first 8000 bytes, a line ended by `\n` or by the end of the file (`executor/src/inspect.pl`). Optional: a
+     * node from before it sends none, and the platform counts the kept file instead.
+     */
+    lineCount: z.number().int().min(0).max(2_147_483_647).optional(),
   }),
   z.strictObject({
     kind: z.literal('refused'),

@@ -11,6 +11,7 @@
 export { Badge } from './Badge';
 export { Button, type ButtonProps } from './Button';
 export { Checkbox } from './Checkbox';
+export { ChoiceCards } from './ChoiceCards';
 export { Collapsible } from './Collapsible';
 export { cn } from './cn';
 export { CodeBlock } from './CodeBlock';

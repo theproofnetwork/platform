@@ -17,14 +17,19 @@ export { SnapshotError } from './git';
  * Without it nothing can be snapshotted, so challenges and submissions are refused
  * with `snapshots_unavailable`.
  */
+/**
+ * What a snapshot gives besides itself, for display: `keepFile`'s content, and how many lines the commit's text
+ * files have (#78; null from a fetch node from before it).
+ */
+export interface Taken {
+  snapshot: Snapshot;
+  keptFile: string | null;
+  lineCount: number | null;
+}
+
 export interface Snapshotter {
   /** Snapshots the repository at the commit; `keepFile` is returned for display. */
-  take(
-    ref: GitRef,
-    keepFile?: string,
-    accountId?: string,
-    waitMs?: number,
-  ): Promise<{ snapshot: Snapshot; keptFile: string | null }>;
+  take(ref: GitRef, keepFile?: string, accountId?: string, waitMs?: number): Promise<Taken>;
 }
 
 /** At most this many snapshots at once; at most this many more wait. */
@@ -62,7 +67,7 @@ export function gitSnapshotter(store: SnapshotStore, options: Omit<TakeOptions, 
         } finally {
           await taken.cleanup();
         }
-        return { snapshot: taken.snapshot, keptFile: taken.keptFile };
+        return { snapshot: taken.snapshot, keptFile: taken.keptFile, lineCount: taken.lineCount };
       } finally {
         release();
       }
@@ -72,9 +77,10 @@ export function gitSnapshotter(store: SnapshotStore, options: Omit<TakeOptions, 
 
 /**
  * Made-up snapshots without fetching anything: hashes derived from the URL and the
- * commit. For tests and the seed only; a runner can't run them.
+ * commit. For tests and the seed only; a runner can't run them. `lines`: each repository's line count, by URL
+ * (none: as from a fetch node from before #78).
  */
-export function fakeSnapshotter(files: Record<string, string> = {}): Snapshotter {
+export function fakeSnapshotter(files: Record<string, string> = {}, lines: Record<string, number> = {}): Snapshotter {
   const hash = (s: string) => createHash('sha256').update(s).digest('hex');
   return {
     async take(ref, keepFile) {
@@ -82,6 +88,7 @@ export function fakeSnapshotter(files: Record<string, string> = {}): Snapshotter
       return {
         snapshot: { commit: ref.commit, sha256: hash(`tree:${key}`), bundleSha256: hash(`bundle:${key}`) },
         keptFile: keepFile ? (files[keepFile] ?? null) : null,
+        lineCount: lines[ref.repoUrl] ?? null,
       };
     },
   };
@@ -102,7 +109,7 @@ export async function snapshot(
   accountId?: string,
   /** How long to wait for it, at most. */
   waitMs?: number,
-): Promise<{ snapshot: Snapshot; keptFile: string | null }> {
+): Promise<Taken> {
   try {
     return await getSnapshotter().take(ref, keepFile, accountId, waitMs);
   } catch (err) {

@@ -5,9 +5,11 @@ import { useRouter } from 'next/navigation';
 import { useState, useSyncExternalStore } from 'react';
 import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { SignInLink } from '@/components/SignInLink';
+import { VerifierCardBody } from '@/components/cards/VerifierMark';
 import { VerifierInput } from '@/components/VerifierInput';
 import {
   Button,
+  ChoiceCards,
   Field,
   Fine,
   Input,
@@ -35,7 +37,7 @@ import {
   type PendingMarketJson,
 } from '@/lib/create-market';
 import { clock, day, money } from '@/lib/format';
-import { pendingMarketPath } from '@/lib/paths';
+import { pendingMarketPath, verifierPath } from '@/lib/paths';
 import type { FieldInput } from '@/lib/submissions';
 import { track } from '@/lib/track';
 
@@ -300,31 +302,15 @@ function NewForm({ verifiers, disabled: short }: { verifiers: CreateVerifier[]; 
         <Note ok={false}>No verifier takes new markets right now.</Note>
       ) : (
         <>
-          {verifiers.length > 1 ? (
-            <Field label="Verifier">
-              <div>
-                <NativeSelect
-                  value={index}
-                  onChange={(e) => {
-                    setIndex(Number(e.target.value));
-                    setInputs({});
-                  }}
-                  disabled={busy}
-                >
-                  {verifiers.map((v, i) => (
-                    <option key={v.id} value={i}>
-                      {v.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </div>
-            </Field>
-          ) : (
-            <p className="mt-2.5 text-[13px] text-muted">
-              Verifier: <span className="text-ink">{verifier!.name}</span>
-            </p>
-          )}
-          {verifier?.description && <Fine>{verifier.description}</Fine>}
+          <VerifierChoice
+            verifiers={verifiers}
+            index={index}
+            onChange={(i) => {
+              setIndex(i);
+              setInputs({});
+            }}
+            disabled={busy}
+          />
           {verifier?.state === 'preparing' && (
             <Note ok={false}>This verifier is being prepared and takes markets in a few minutes.</Note>
           )}
@@ -383,6 +369,61 @@ function NewForm({ verifiers, disabled: short }: { verifiers: CreateVerifier[]; 
         The statement can’t be changed afterwards.
       </Fine>
     </form>
+  );
+}
+
+/**
+ * The verifier, picked from cards (#78: "Select verifier: use verifier cards"): each says what the verifier checks
+ * with, whether it is official, and the start of its description, with a link to its page.
+ */
+export function VerifierChoice({
+  verifiers,
+  index,
+  onChange,
+  disabled,
+}: {
+  verifiers: CreateVerifier[];
+  index: number;
+  onChange: (index: number) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="mt-2.5">
+      <span className="block font-sans text-[13px] text-muted">Verifier</span>
+      <ChoiceCards
+        aria-label="Verifier"
+        className="mt-1"
+        value={String(index)}
+        onValueChange={(v) => onChange(Number(v))}
+        disabled={disabled}
+        options={verifiers.map((v, i) => ({
+          value: String(i),
+          label: (
+            <>
+              <VerifierCardBody verifier={v.card} />
+              {v.description && (
+                <span className="mt-1.5 line-clamp-3 block font-sans text-xs leading-snug text-subtle">
+                  {v.description}
+                </span>
+              )}
+              {v.state === 'preparing' && (
+                <span className="mt-1.5 block font-sans text-xs text-muted">Being prepared: takes markets soon.</span>
+              )}
+            </>
+          ),
+          aside: (
+            <Link
+              href={verifierPath(v.slug)}
+              target="_blank"
+              className="font-sans text-xs text-accent hover:underline"
+              aria-label={`${v.name}: details (opens in a new tab)`}
+            >
+              details ›
+            </Link>
+          ),
+        }))}
+      />
+    </div>
   );
 }
 

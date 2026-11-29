@@ -154,6 +154,7 @@ impl Fetcher<'_> {
         ensure!(crate::contract::is_sha256(&digest), "not a digest");
         let kept = files::read_small(&out.path.join("kept"), MAX_KEPT_BYTES)
             .map(|b| String::from_utf8_lossy(&b).replace('\0', ""));
+        let line_count = files::read_small(&out.path.join("lines"), 20).and_then(|b| line_count(&b));
         ensure!(!stop(), "out of time");
         self.api.upload_bundle(
             lease,
@@ -169,6 +170,7 @@ impl Fetcher<'_> {
             bundle_sha256: sha256,
             bytes,
             kept_file: kept,
+            line_count,
         })
     }
 
@@ -235,10 +237,47 @@ impl Fetcher<'_> {
     }
 }
 
+/// The most lines the contract takes (`lineCount`): a Postgres `integer`.
+pub const MAX_LINE_COUNT: u64 = 2_147_483_647;
+
+/// `/out/lines` as `inspect.pl` writes it: digits and a newline. Anything else, or more than the contract
+/// takes, is no count: the report then has none, as from a node from before it.
+pub fn line_count(written: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(written).ok()?.strip_suffix('\n')?;
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|n| *n <= MAX_LINE_COUNT)
+}
+
 struct Step<'a> {
     name: &'a str,
     script: &'a str,
     network: bool,
     hosts: Option<PathBuf>,
     bundle: Option<PathBuf>,
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_line_count_and_nothing_else() {
+        assert_eq!(line_count(b"0\n"), Some(0));
+        assert_eq!(line_count(b"12345\n"), Some(12345));
+        assert_eq!(line_count(b"2147483647\n"), Some(MAX_LINE_COUNT));
+        for bad in [
+            &b""[..],
+            b"\n",
+            b"12",
+            b"-1\n",
+            b"+1\n",
+            b"1 2\n",
+            b"1e3\n",
+            b"2147483648\n",
+            b"\xff\n",
+        ] {
+            assert_eq!(line_count(bad), None, "{bad:?}");
+        }
+    }
 }

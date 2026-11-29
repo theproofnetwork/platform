@@ -35,8 +35,8 @@ export function queueSnapshotter(
         }
         if (asked.state === 'ended') {
           if ('error' in asked.result) throw new SnapshotError(asked.result.error, MESSAGES[asked.result.error]);
-          const { sha256, bundleSha256, keptFile } = asked.result;
-          return { snapshot: { commit: ref.commit, sha256, bundleSha256 }, keptFile };
+          const { sha256, bundleSha256, keptFile, lineCount } = asked.result;
+          return { snapshot: { commit: ref.commit, sha256, bundleSha256 }, keptFile, lineCount: lineCount ?? null };
         }
         if (waited === 0) wakeMachines();
         if (waited >= waitMs) {

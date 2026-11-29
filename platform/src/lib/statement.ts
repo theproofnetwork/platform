@@ -56,7 +56,7 @@ export interface Statement extends Excerpt {
   url: string;
   module: string;
   commit: string;
-  /** How many lines the whole module file has (issue #77: "view full source (5k lines)"). */
+  /** How many lines the repository has at the commit, or, from an old fetch node, the module file (#77, #78). */
   totalLines: number;
   /** The excerpt's lines as coloured tokens (`server/highlight.ts`); absent: shown plain. */
   tokens?: StatementToken[][] | null;

@@ -128,3 +128,9 @@ export function cleanDisplayName(name: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
+
+/**
+ * The handle of the platform's own account (#78), shown with the official tick. The tick comes from the account's
+ * `is_platform` flag, never from the handle; the handle is only kept from everyone else (`handleFrom`).
+ */
+export const PLATFORM_HANDLE = 'qedmarket';
