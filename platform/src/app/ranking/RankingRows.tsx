@@ -3,7 +3,7 @@
 import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
-import { Badge, Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
+import { Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
 import { money, pct, signedMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 
@@ -129,7 +129,6 @@ export function RankingTable({
                       @{r.handle}
                     </Link>
                     <AccountTick official={r.official} className="ml-1" />
-                    {r.isBot && <Badge className="ml-2 align-middle">agent</Badge>}
                     {you && (
                       <span className="ml-2 font-sans text-xs font-normal text-muted">
                         {r.listed ? (

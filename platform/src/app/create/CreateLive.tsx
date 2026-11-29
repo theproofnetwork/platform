@@ -245,26 +245,6 @@ function DueField({ value, onChange, disabled }: { value: string; onChange: (v: 
   );
 }
 
-function SlugField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled: boolean }) {
-  return (
-    <details className="mt-3 text-[13px] text-muted">
-      <summary className="cursor-pointer select-none hover:text-ink">Custom URL (optional)</summary>
-      <Field label="URL slug (optional)">
-        <Input
-          name="slug"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="Generated from the statement and due date"
-          autoComplete="off"
-          spellCheck={false}
-          className="font-mono text-[13px]"
-          disabled={disabled}
-        />
-      </Field>
-    </details>
-  );
-}
-
 const noSubscribe = () => () => {};
 
 /** The due date typed, or by default a year from now in the browser's time zone (none on the server). */
@@ -299,7 +279,8 @@ export function NewForm({
   const [editedCommit, setCommit] = useState<string | null>(kept?.commit || null);
   const [inputs, setInputs] = useState<Record<string, FieldInput>>(kept?.inputs ?? {});
   const [due, setDue] = useDefaultDue(kept?.due || null);
-  const [slug, setSlug] = useState(kept?.slug ?? '');
+  // No custom URL any more (#171): the slug is always made from the statement and the due date.
+  const slug = '';
   const { busy, note, send } = useCreate();
   const disabled = !verifier || busy || short;
   const source = marketSource(repo);
@@ -443,7 +424,6 @@ export function NewForm({
 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
-      <SlugField value={slug} onChange={setSlug} disabled={disabled} />
       <OpenButton signedOut={signedOut} keep={keep} disabled={disabled || unready} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>
@@ -532,7 +512,8 @@ export function AnotherForm({
   });
   const target = targets[index] as AnotherTarget | undefined;
   const [due, setDue] = useDefaultDue(kept?.due || null);
-  const [slug, setSlug] = useState(kept?.slug ?? '');
+  // No custom URL any more (#171): the slug is always made from the statement and the due date.
+  const slug = '';
   const { busy, note, send } = useCreate();
   const disabled = !target?.ready || busy || short;
   const keep = () => target && saveDraft(anotherKey(problem.id), { challengeId: target.challengeId, due, slug });
@@ -572,7 +553,6 @@ export function AnotherForm({
 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
-      <SlugField value={slug} onChange={setSlug} disabled={disabled} />
       <OpenButton signedOut={signedOut} keep={keep} disabled={disabled} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>It is listed under P{problem.number}, beside the statement’s other markets.</Fine>

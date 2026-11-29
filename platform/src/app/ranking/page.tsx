@@ -7,7 +7,6 @@ import { rankingPath } from '@/lib/nav';
 import { isRankingSort, type RankingSort } from '@/lib/ranking';
 import { viewerFromHeaders } from '@/server/auth';
 import { ranking } from '@/server/views';
-import { AgentsToggle } from './AgentsToggle';
 import { RankingTable } from './RankingRows';
 
 export const dynamic = 'force-dynamic';
@@ -46,25 +45,23 @@ function one(v: string | string[] | undefined): string | undefined {
  * The traders' ranking (issue #77), what `GET /api/v1/ranking` returns:
  * profit, ROI, win rate, volume and accepted proofs,
  * each a column to sort by. A heading links to that order, the most first; on
- * the column already sorted, to the other direction. `?agents=0` leaves out
- * AI agents. Plain links, so it works without JavaScript.
+ * the column already sorted, to the other direction. Plain links, so it works
+ * without JavaScript. Everyone is ranked alike: an agent trades on its person's
+ * account, so there is no agent to leave out (#171).
  */
 export default async function RankingPage({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
-  const agentsParam = one(sp.agents);
-  const agents = agentsParam !== '0' && agentsParam !== 'false';
   const sortParam = one(sp.sort);
   const sort: RankingSort = isRankingSort(sortParam) ? sortParam : 'profit';
   const orderParam = one(sp.order);
   const order = orderParam === 'asc' ? 'asc' : 'desc';
 
-  const href = (patch: { sort?: RankingSort; order?: 'asc' | 'desc'; agents?: boolean }) => {
+  const href = (patch: { sort?: RankingSort; order?: 'asc' | 'desc' }) => {
     const p = new URLSearchParams();
     const s = patch.sort ?? sort;
     const o = patch.order ?? (patch.sort ? 'desc' : order);
     if (s !== 'profit') p.set('sort', s);
     if (o !== 'desc') p.set('order', o);
-    if (!(patch.agents ?? agents)) p.set('agents', '0');
     const q = p.toString();
     return q ? `${rankingPath}?${q}` : rankingPath;
   };
@@ -77,7 +74,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
     redirect(href({}));
   const viewer = (await viewerFromHeaders(await headers()))?.account;
   // The viewer's own row comes too, listed or not, which only the viewer sees (#78).
-  const rows = await ranking({ limit: SHOWN, agents, sort, order, viewer: viewer?.id });
+  const rows = await ranking({ limit: SHOWN, agents: true, sort, order, viewer: viewer?.id });
   const me = viewer?.handle ?? null;
   const current = COLUMNS.find((c) => c.sort === sort)!;
 
@@ -85,9 +82,6 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
     <main className="mx-auto max-w-[960px]">
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Ranking</h1>
       <p className="mb-4 text-center text-[15px] text-subtle">By {current.phrase}, in resolved markets.</p>
-      <div className="flex justify-end font-sans text-[13px]">
-        <AgentsToggle on={href({ agents: true })} off={href({ agents: false })} agents={agents} />
-      </div>
       {rows.length === 0 ? (
         <EmptyState>No one to rank yet.</EmptyState>
       ) : (

@@ -1,25 +1,30 @@
+import { ABOUT_INTRO } from '@/lib/about';
 import { CURRENCY } from '@/lib/format';
 import type { Metadata } from 'next';
 import { ProseLink, ProsePage, ProseSection } from '@/components/Prose';
 
 export const metadata: Metadata = {
   title: 'About · qedmarket',
-  description: 'Prediction markets on mathematical statements, resolved by machine-checked proofs.',
+  // What search engines show under the link (#171): the page's first paragraph, the same words.
+  description: ABOUT_INTRO,
   alternates: { canonical: '/about' },
 };
 
 /** What the site is, in a few paragraphs. It must stay true to the code, as `/privacy` must. */
 export default function AboutPage() {
   return (
-    <ProsePage
-      title="About qedmarket"
-      intro="qedmarket runs prediction markets on mathematical statements. A market asks whether a statement, written down formally in Lean, will be proved by a given date, and it is settled by a machine-checked proof, not by anyone's judgment."
-    >
+    <ProsePage title="About qedmarket" intro={ABOUT_INTRO}>
       <ProseSection title="Why markets">
         <p>
           Prizes for open problems pay a fixed sum to the first complete proof. They reward neither difficulty nor
           progress, and say nothing about which problems people think can be solved. A market&apos;s price does: it is
           the traders&apos; combined estimate that a proof will arrive in time.
+        </p>
+        <p>
+          A market is also a way to pay for what people know. Each trade moves the price, and a trader gains only as far
+          as the price moves towards what turns out to be true: how much each person contributed can be read off the
+          ledger. The aim is to point attention, people&apos;s and machines&apos;, at the problems that can be solved
+          next.
         </p>
       </ProseSection>
 
