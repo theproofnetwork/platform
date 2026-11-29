@@ -222,6 +222,17 @@ pub struct FetchLease {
     pub repo_url: String,
     pub commit: String,
     pub keep_file: Option<String>,
+    /// The repository at this commit is stored already: only what is kept is read from it.
+    #[serde(default)]
+    pub bundle: Option<StoredBundle>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredBundle {
+    pub url: String,
+    pub sha256: String,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -309,6 +320,9 @@ impl FetchLease {
             keep.len() <= 500 && !keep.contains('\0') && !keep.starts_with('-'),
             "not a file"
         );
+        if let Some(bundle) = &self.bundle {
+            anyhow::ensure!(is_sha256(&bundle.sha256), "not a bundle");
+        }
         Ok(())
     }
 }
@@ -503,6 +517,7 @@ mod tests {
             repo_url: url.into(),
             commit: "a".repeat(40),
             keep_file: None,
+            bundle: None,
         };
         assert_eq!(lease("https://github.com/a/b").host().unwrap(), "github.com");
         assert_eq!(lease("https://github.com:443/a/b").host().unwrap(), "github.com");
