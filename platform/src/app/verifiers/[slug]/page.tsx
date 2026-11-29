@@ -131,7 +131,7 @@ export default async function VerifierPage({ params }: Props) {
             <span className="font-mono break-all text-right">{v.locator.image}</span>
           </KeyValue>
           <Fine className="leading-relaxed">
-            What runs is the image, pinned by its digest; the repository is its source.
+            What runs is the image, pinned by its digest. The repository is its source.
           </Fine>
         </div>
       </Panel>

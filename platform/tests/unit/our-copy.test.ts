@@ -28,7 +28,7 @@ describe('#148: which copy verification uses', () => {
   it('I148: says the copy is being taken, or that none was kept', () => {
     const copying = note({ snapshot: null, copying: true });
     expect(copying).toContain('qedmarket is taking its own copy of this repository at commit');
-    expect(copying).toContain('verification will use that copy');
+    expect(copying).toContain('Verification will use that copy');
     const none = note({ snapshot: null, of: 'challenge' });
     expect(none).toContain('qedmarket kept no copy of this repository');
     expect(none).toContain('the challenge is from before copies were kept');

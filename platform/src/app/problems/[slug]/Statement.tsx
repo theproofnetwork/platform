@@ -70,15 +70,18 @@ export function Statement({
         )}
       </div>
       <figcaption className="mt-1.5 font-sans text-xs text-muted">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <span>
-            {statement.found ? 'The statement checked' : 'The challenge’s module'}:{' '}
-            <span className="font-mono">{statement.module}</span> at{' '}
-            <span className="font-mono">{statement.commit.slice(0, 7)}</span>, from{' '}
-            <Link href={at} className="underline decoration-dotted underline-offset-2 hover:text-ink">
-              qedmarket’s copy of {day(statement.copiedAt)}
-            </Link>
-          </span>
+        <div className="flex flex-wrap items-baseline justify-end gap-x-4 gap-y-1">
+          {/* Only when the theorem wasn't found and the box shows the whole module (#158); an extracted statement
+              speaks for itself. */}
+          {!statement.found && (
+            <span className="mr-auto">
+              The challenge’s module: <span className="font-mono">{statement.module}</span> at{' '}
+              <span className="font-mono">{statement.commit.slice(0, 7)}</span>, from{' '}
+              <Link href={at} className="underline decoration-dotted underline-offset-2 hover:text-ink">
+                qedmarket’s copy of {day(statement.copiedAt)}
+              </Link>
+            </span>
+          )}
           <span className="flex flex-wrap items-baseline gap-x-3">
             <Link href={at} className="text-ink hover:underline">
               → view full source{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}

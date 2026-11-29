@@ -77,7 +77,11 @@ describe('#148: "view full source"', () => {
 
   it('I148: "qedmarket’s copy" and "view full source" open the explorer at the theorem; GitHub second', () => {
     const html = renderToStaticMarkup(createElement(Statement, { statement, explorer }));
-    expect(html).toContain(`href="${explorer}#L3">qedmarket’s copy of 1 Oct 2026</a>`);
+    // The module's caption, shown when the theorem wasn't found, links the copy too.
+    const whole = renderToStaticMarkup(
+      createElement(Statement, { statement: { ...statement, found: false }, explorer }),
+    );
+    expect(whole).toContain(`href="${explorer}#L3">qedmarket’s copy of 1 Oct 2026</a>`);
     expect(html).toContain(
       `<a class="text-ink hover:underline" href="${explorer}#L3">→ view full source (12 lines)</a>`,
     );

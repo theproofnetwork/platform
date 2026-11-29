@@ -95,7 +95,7 @@ describe('#148: a verifier’s page', () => {
     const html = renderToStaticMarkup(await VerifierPage({ params: Promise.resolve({ slug: v!.slug }) }));
     expect(html).toContain('original source ↗');
     expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
-    expect(html).toContain('What runs is the image, pinned by its digest; the repository is its source.');
+    expect(html).toContain('What runs is the image, pinned by its digest. The repository is its source.');
     expect(html).not.toContain(MEANS);
     expect(html).toContain(v!.image);
   });
