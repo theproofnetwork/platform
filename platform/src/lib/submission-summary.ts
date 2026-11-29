@@ -6,6 +6,8 @@
  * submission is public only once it passes, so an empty list doesn't mean that
  * none was made: only the viewer's own and, for admins, every one are listed.
  */
+import { clock, day } from './format';
+
 export type SubmissionStatus =
   'snapshotting' | 'queued' | 'verifying' | 'passed' | 'rejected' | 'couldnt_finish' | 'stalled';
 
@@ -23,4 +25,12 @@ export function submissionSummary(statuses: readonly SubmissionStatus[]): string
   const failed = statuses.length - pending;
   if (pending === 0) return UNSEEN;
   return `Verifying ${count(pending, 'submission')}${failed ? `; ${failed} did not pass` : ''}.`;
+}
+
+/**
+ * A closed market held by a submission that couldn't finish (issue #85): the market doesn't resolve NO
+ * until `until` (`Market.resubmitUntil`), and the code may be submitted again until then.
+ */
+export function resubmitNote(until: string | Date): string {
+  return `Waiting: a submission couldn’t be checked; it can be submitted again until ${day(until)}, ${clock(until)} UTC.`;
 }

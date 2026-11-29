@@ -1,3 +1,4 @@
+import { SEARCH_MODES } from '@/lib/search-ranking';
 import { z } from 'zod';
 import { Manifest, Sha256 as Sha256Hex } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
@@ -12,6 +13,8 @@ import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
+import { RECIPIENT_QUERY_MAX } from '@/lib/transfer-limits';
+import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
 import { BAN_REASON_MAX } from '../bans';
 import { TOKEN_SCOPES } from '../tokens';
@@ -297,9 +300,20 @@ export const BlockVerifierRequest = z
       .max(1000)
       .regex(/^[^\u0000]*$/)
       .nullable()
-      .meta({ description: 'null allows it again.' }),
+      .meta({
+        description:
+          'Why, or null to allow it again. A block pauses every open market of it (the reason is shown on them); allowing it again resumes the markets the block paused.',
+      }),
   })
   .meta({ id: 'BlockVerifierRequest' });
+
+export const ChallengeBlock = z
+  .object({
+    challengeId: Id,
+    blockedReason: z.string().nullable(),
+    changedMarkets: z.array(Id).meta({ description: 'The markets it paused (block) or resumed (unblock).' }),
+  })
+  .meta({ id: 'ChallengeBlock' });
 
 export const CreateVerifierRequest = z
   .object({
@@ -332,10 +346,55 @@ export const CreateVerifierRequest = z
 // markets
 // ---------------------------------------------------------------------------
 
-export const MarketStatus = z.enum(['open', 'closed', 'resolved']).meta({
+export const MarketStatus = z.enum(['open', 'closed', 'resolved', 'voided']).meta({
   description:
-    '`open` for trading until the due date; `closed` after it, while the submissions made by then are verified; `resolved` YES or NO.',
+    '`open` for trading until the due date; `closed` after it, while the submissions made by then are verified; `resolved` YES or NO; `voided`: ended by an admin without an outcome, its traders refunded (`voided`). A paused market stays `open` or `closed`, with `pause` set.',
 });
+
+/** Why an admin paused, resumed or voided a market: shown on the market. */
+const AdminReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1000)
+  .regex(/^[^\u0000]*$/);
+
+export const MarketActionRequest = z
+  .object({ reason: AdminReason.meta({ description: 'Why, in a sentence. Public: the market shows it.' }) })
+  .meta({ id: 'MarketActionRequest' });
+
+export const VoidRequest = MarketActionRequest.extend({
+  maxShortfallMicro: MicroInput.optional().meta({
+    description:
+      'The most the treasury may pay, as `GET /markets/{id}/void/preview` showed it (`shortfallMicro`). Default 0: a void that needs the treasury is refused with `void_shortfall`, with the amount in `details`.',
+  }),
+}).meta({ id: 'VoidRequest' });
+
+const VoidPlanFields = {
+  refunds: z
+    .array(z.object({ accountId: Id, handle: z.string(), refundMicro: Micro }))
+    .meta({ description: 'Each account that paid in net (buys minus sells), and gets it back.' }),
+  clawbacks: z.array(z.object({ accountId: Id, handle: z.string(), owedMicro: Micro, collectedMicro: Micro })).meta({
+    description:
+      'Each account that took out more than it paid in: it pays that back, as far as its balance goes (`collectedMicro`).',
+  }),
+  creatorMicro: Micro.meta({
+    description: 'What the creator gets back: its collateral, plus or minus its own trades.',
+  }),
+  shortfallMicro: Micro.meta({
+    description: 'What the clawbacks can’t collect, which the treasury pays so that every refund is whole.',
+  }),
+  makerMicro: Micro.meta({ description: 'What the market maker holds before the void.' }),
+};
+
+export const VoidPreview = z
+  .object({
+    ...VoidPlanFields,
+    stake: z.boolean().meta({
+      description: 'You traded in this market or opened it: another admin must void it (`admin_has_stake`).',
+    }),
+  })
+  .meta({ id: 'VoidPreview', description: 'What a void would move now. Writes nothing.' });
 
 export const MarketKind = z.enum(MARKET_KINDS).meta({
   description:
@@ -385,14 +444,38 @@ export const Market = z
       .object({ submissionId: Id, handle: z.string() })
       .nullable()
       .meta({ description: 'On YES: the passing submission and who submitted it.' }),
+    resubmitUntil: TimestampOrNull.meta({
+      description:
+        'Past its due date: a submission made in time couldn’t finish, so the market doesn’t resolve NO before this time, and its submitter may submit it again until then. Null otherwise.',
+    }),
+    pause: z.object({ since: Timestamp, reason: z.string() }).nullable().optional().meta({
+      description:
+        'Added 2026-11-29. Paused by an admin, or because its verifier or challenge is blocked, and why: no quotes or orders (`market_paused`), submissions are taken but held until it is resumed, and it doesn’t resolve meanwhile. On resume, a pause that began before the due date moves the due date out by its length. `null` or absent when not paused.',
+    }),
+    voided: z.object({ at: Timestamp, reason: z.string() }).nullable().optional().meta({
+      description:
+        'Added 2026-11-29. Voided by an admin, and why (status `voided`): it ended without an outcome, and every order was reversed. `null` or absent otherwise.',
+    }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Market' });
+
+export const VoidResult = z
+  .object({ ...VoidPlanFields, market: Market })
+  .meta({ id: 'VoidResult', description: 'The voided market, and what the void moved.' });
 
 export const MarketList = z
   .object({
     items: z.array(Market),
     nextCursor: Cursor,
+    semantic: z.boolean(),
+    searchMode: z.enum(SEARCH_MODES),
+    fallbackReason: z.string().optional(),
+    candidateCount: z
+      .number()
+      .int()
+      .optional()
+      .meta({ description: 'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.' }),
     ignored: z.array(z.string()).meta({
       description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
     }),
@@ -406,6 +489,13 @@ const QueryFlag = z
   .optional();
 
 export const MarketListQuery = PageQuery.extend({
+  search: z
+    .enum(SEARCH_MODES)
+    .optional()
+    .meta({
+      description:
+        'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
+    }),
   status: z
     .enum([...MarketStatus.options, 'all'])
     .optional()
@@ -795,8 +885,16 @@ export const Submission = z
     evidenceUrl: z.string().nullable().meta({
       description: 'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): the run’s logs and hashes.',
     }),
-    createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
+    createdAt: Timestamp.meta({ description: 'When it was submitted.' }),
+    countsAt: Timestamp.meta({
+      description:
+        'What counts against a market’s due date: `createdAt`, except for the same locator submitted again by its submitter within 2 days of a `couldnt_finish`, also past the due date, which keeps the earlier one’s.',
+    }),
     decidedAt: TimestampOrNull,
+    held: z.boolean().optional().meta({
+      description:
+        'Stored but not yet run, because every open market it counts for is paused. It runs once one is resumed. Ends as `couldnt_finish` (`market_voided`) if they are all voided instead.',
+    }),
   })
   .meta({ id: 'Submission' });
 
@@ -994,6 +1092,23 @@ export const Profile = z
       'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, had a proof pass) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
   });
 
+/** How long a search for a trader may be, and how many it answers (issue #70). */
+export const ACCOUNT_SEARCH_MAX_LENGTH = RECIPIENT_QUERY_MAX;
+export const ACCOUNT_SEARCH_MAX_RESULTS = 10;
+
+export const AccountSearchQuery = z.object({
+  q: z.string().trim().min(1).max(ACCOUNT_SEARCH_MAX_LENGTH).meta({
+    description: 'The start of a handle, or of a word of a display name, case-insensitive.',
+  }),
+  limit: z.coerce.number().int().min(1).max(ACCOUNT_SEARCH_MAX_RESULTS).default(8),
+});
+
+export const AccountSearch = z.object({ items: z.array(EntryAuthor) }).meta({
+  id: 'AccountSearch',
+  description:
+    'Traders whose handle or name starts with `q`: handle matches first. Never a house account or a market maker.',
+});
+
 const ProfileMarket = {
   marketId: Id,
   marketSlug: z.string(),
@@ -1144,6 +1259,10 @@ export const Me = z
     displayName: z.string(),
     isBot: z.boolean(),
     balanceMicro: Micro,
+    sendableMicro: Micro.meta({
+      description:
+        'What you can send to another trader (`POST /me/transfers`): your balance less the grants you were given, never below 0. Only earned money moves.',
+    }),
     institution: z
       .string()
       .nullable()
@@ -1151,6 +1270,10 @@ export const Me = z
     mentionMailOptIn: z
       .boolean()
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),
+    marketMailOptIn: z.boolean().meta({
+      description:
+        'Whether you are emailed when a market you hold shares in, or one of a problem you follow, resolves.',
+    }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
     banned: z.boolean().meta({
@@ -1198,6 +1321,7 @@ export const AccountBan = z
 export const UpdateMeRequest = z
   .object({
     mentionMailOptIn: z.boolean().optional(),
+    marketMailOptIn: z.boolean().optional(),
     displayName: z
       .string()
       .trim()
@@ -1212,6 +1336,16 @@ export const UpdateMeRequest = z
   })
   .strict()
   .meta({ id: 'UpdateMeRequest' });
+
+export const UnsubscribeQuery = z
+  .object({
+    token: z.string().min(1).max(200).meta({ description: 'The token from the link in the mail.' }),
+  })
+  .meta({ id: 'UnsubscribeQuery' });
+
+export const Unsubscribed = z
+  .object({ marketMailOptIn: z.literal(false) })
+  .meta({ id: 'Unsubscribed', description: 'The mail when markets you hold or follow resolve is off.' });
 
 export const Positions = z
   .object({
@@ -1262,6 +1396,52 @@ export const Orders = z
     nextCursor: Cursor,
   })
   .meta({ id: 'Orders' });
+
+// Transfers (issue #70): play money sent to another trader.
+
+export const TransferRequest = z
+  .object({
+    to: Handle.meta({
+      description: 'The recipient’s handle: any trader, person or agent (`GET /accounts?q=` finds one).',
+    }),
+    amountMicro: MicroInput.meta({
+      description: `${MICRO_DESCRIPTION} At least 10,000 (\`0.01 𝕚\`) and at most your \`sendableMicro\` (\`GET /me\`). A JSON integer is also accepted.`,
+    }),
+    note: z
+      .string()
+      .max(TRANSFER_NOTE_MAX)
+      .nullable()
+      .optional()
+      .meta({
+        description: `Optional, at most ${TRANSFER_NOTE_MAX} characters, for the recipient: plain text on one line (line breaks and control characters become spaces).`,
+      }),
+    idempotencyKey: IdempotencyKey.optional().meta({
+      description:
+        'Retrying with the same key returns the original transfer instead of sending again. The header `Idempotency-Key` works too.',
+    }),
+  })
+  .strict()
+  .meta({ id: 'TransferRequest' });
+
+export const Transfer = z
+  .object({
+    id: Id,
+    direction: z.enum(['sent', 'received']).meta({ description: 'Whether you sent it or received it.' }),
+    counterparty: z
+      .object({ handle: z.string(), displayName: z.string(), isBot: z.boolean() })
+      .meta({ description: 'The other side: the recipient of one you sent, the sender of one you received.' }),
+    amountMicro: Micro.meta({ description: 'Always positive; `direction` says which way it went.' }),
+    note: z.string().nullable(),
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'Transfer' });
+
+export const SentTransfer = Transfer.extend({
+  balanceAfterMicro: Micro.meta({ description: 'Your balance after it (on a replay, your balance now).' }),
+  replayed: z.boolean(),
+}).meta({ id: 'SentTransfer' });
+
+export const TransferList = z.object({ items: z.array(Transfer), nextCursor: Cursor }).meta({ id: 'TransferList' });
 
 export const Settlements = z
   .object({

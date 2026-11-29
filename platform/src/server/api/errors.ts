@@ -13,6 +13,11 @@ export const API_ERROR_CODES = [
   'market_not_open',
   'market_already_resolved',
   'market_closed',
+  'market_paused',
+  'market_not_paused',
+  'void_shortfall',
+  'admin_has_stake',
+  'challenge_blocked',
   'market_exists',
   'idempotency_conflict',
   'invalid_due_date',
@@ -60,6 +65,10 @@ export const API_ERROR_CODES = [
   'source_private',
   // the terms of use (lib/terms.ts)
   'terms_outdated',
+  // transfers (issue #70)
+  'invalid_recipient',
+  'amount_too_small',
+  'exceeds_sendable',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
@@ -96,6 +105,11 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   market_not_open: 409,
   market_already_resolved: 409,
   market_closed: 409,
+  market_paused: 409,
+  market_not_paused: 409,
+  void_shortfall: 409,
+  admin_has_stake: 409,
+  challenge_blocked: 422,
   market_exists: 409,
   idempotency_conflict: 422,
   invalid_due_date: 400,

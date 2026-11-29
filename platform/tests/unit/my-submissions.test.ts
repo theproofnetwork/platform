@@ -18,6 +18,7 @@ const base: MySubmission = {
   message: null,
   evidenceUrl: null,
   createdAt: '2026-11-28T09:00:00.000Z',
+  countsAt: '2026-11-28T09:00:00.000Z',
   decidedAt: null,
 };
 

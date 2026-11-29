@@ -29,7 +29,7 @@ describe('how the OpenAPI document and the pages describe verification (issue #1
     const submit = openApiDocument().paths?.['/markets/{id}/submissions']?.post?.description;
     expect(submit).toContain('The same locators again return your own existing submission, or anyone’s `passed` one');
     expect(submit).toContain(
-      'After `couldnt_finish` or `stalled` a new one is queued, but only while the market is open and before its due date',
+      'After `couldnt_finish` or `stalled` a new one is queued while the market is open: before its due date, or, for its submitter, within 2 days of a `couldnt_finish` also past the due date',
     );
     expect(submit).toContain(
       'A `stalled` submission keeps the markets it counts for from resolving NO, even after a new one of the same locators is rejected, until an admin retries it or gives it up.',

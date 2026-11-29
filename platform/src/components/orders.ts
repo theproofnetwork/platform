@@ -12,6 +12,7 @@ export const MESSAGES: Record<string, string> = {
   insufficient_balance: 'Not enough money for this order.',
   insufficient_shares: 'You can only sell shares you hold.',
   market_not_open: 'This market is not open.',
+  market_paused: 'An admin has paused this market: no trading until it is resumed.',
   unauthorized: 'You are signed out: your session has ended.',
   rate_limited: 'Too many requests. Wait a moment.',
 };

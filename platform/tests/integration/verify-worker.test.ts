@@ -746,10 +746,12 @@ describe('quota', () => {
     await db.update(markets).set({ dueAt: new Date(Date.now() - 1) });
     expect(await settleDue(null, db)).toEqual([]);
     expect(await finishSnapshots(db, new Date(Date.now() + 25 * 3_600_000))).toBe(1);
-    expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0]).toMatchObject({
-      status: 'couldnt_finish',
-      reason: 'too_many_runs',
-    });
+    const [ended] = await db.select().from(submissions).where(eq(submissions.id, mine.id));
+    expect(ended).toMatchObject({ status: 'couldnt_finish', reason: 'too_many_runs' });
+    // That is ours, not a verdict: it may be submitted again for 2 days, and then the market resolves (issue #85).
+    expect((await db.select().from(markets))[0].status).toBe('open');
+    const over = new Date(ended.decidedAt!.getTime() + 2 * 86_400_000 + 1_000);
+    expect(await settleDue(null, db, over)).toHaveLength(1);
     expect((await db.select().from(markets))[0].status).toBe('resolved');
   });
 

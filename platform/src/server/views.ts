@@ -1,3 +1,8 @@
+import { semanticParts } from '@/lib/semantic-search';
+import type { SearchMode } from '@/lib/search-ranking';
+import { SEARCH_VERSION, defaultSearchMode } from '@/lib/search-ranking';
+import { queryEmbedding, searchAIAvailable } from './embeddings';
+import { retrieveChallenges, lexicalCandidateIds } from './search-retrieval';
 import {
   and,
   asc,
@@ -31,6 +36,7 @@ import {
   positions,
   problems,
   submissions,
+  transfers,
   verificationEvidence,
   verifiers,
   type Challenge,
@@ -38,6 +44,7 @@ import {
   type Outcome,
   type Problem,
   type Submission,
+  type Transfer,
   type Verifier,
 } from '@/db/schema';
 import { sourceUrl, type Verdict } from '@/lib/locators';
@@ -60,7 +67,7 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
-import type { Db } from './ledger';
+import type { Db, Executor } from './ledger';
 import type { RankingSort } from '@/lib/ranking';
 import { coarseStakeMicro } from '@/lib/stake';
 import { cleanVersions } from '@/lib/verifier-versions';
@@ -68,6 +75,7 @@ import { recentParticipantsJoin } from './participants';
 import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
+import { resubmitWindows } from './verification/outcome';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -286,9 +294,13 @@ export async function listVerifiers(database: Db = getDb()) {
 // markets
 // ---------------------------------------------------------------------------
 
-/** `closed`: past its due date, waiting for verdicts on the submissions made by then. Derived, not stored. */
-export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'resolved' {
+/**
+ * `closed`: past its due date, waiting for verdicts on the submissions made by then. Derived, not stored.
+ * `voided`: ended by an admin without an outcome (issue #16). A paused market keeps its phase; `pause` says so.
+ */
+export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'resolved' | 'voided' {
   if (m.status === 'resolved') return 'resolved';
+  if (m.status === 'voided') return 'voided';
   return now.getTime() >= m.dueAt.getTime() ? 'closed' : 'open';
 }
 
@@ -301,6 +313,7 @@ function presentMarket(
   solution: { submissionId: string; handle: string } | null,
   texts: ChallengeTexts,
   banned: ReadonlySet<string> = new Set(),
+  resubmitUntil: Date | null = null,
 ) {
   const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
   const ps = prices(
@@ -335,6 +348,9 @@ function presentMarket(
     resolvedOutcome: (resolved?.label ?? null) as 'yes' | 'no' | null,
     resolvedAt: m.resolvedAt,
     solution,
+    resubmitUntil,
+    pause: m.pausedAt && m.pauseReason ? { since: m.pausedAt, reason: m.pauseReason } : null,
+    voided: m.voidedAt && m.voidReason ? { at: m.voidedAt, reason: m.voidReason } : null,
     createdAt: m.createdAt,
   };
 }
@@ -370,6 +386,9 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
         ).map((a) => a.id)
       : [],
   );
+  const now = new Date();
+  const due = rows.filter((r) => marketPhase(r.market, now) === 'closed').map((r) => r.market.id);
+  const windows = await resubmitWindows(due, database, now);
   return rows.map((r) => {
     const sid = r.market.resolvedSubmissionId;
     return presentMarket(
@@ -381,6 +400,7 @@ async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): 
       sid ? { submissionId: sid, handle: solverBy.get(sid) ?? '' } : null,
       texts,
       banned,
+      windows.get(r.market.id)?.until ?? null,
     );
   });
 }
@@ -437,6 +457,8 @@ function phaseWhere(status: MarketStatusFilter | undefined): SQL | undefined {
   switch (status) {
     case 'resolved':
       return eq(markets.status, 'resolved');
+    case 'voided':
+      return eq(markets.status, 'voided');
     case 'open':
       return and(eq(markets.status, 'open'), gt(markets.dueAt, sql`now()`));
     case 'closed':
@@ -564,6 +586,8 @@ export interface MarketListFilter {
   linkedFrom?: string;
   /** Without one: `relevance` when `q` has words, else `new`. */
   sort?: MarketSort;
+  search?: SearchMode;
+  semanticAllowed?: boolean;
   /** A query in the search syntax (`lib/query.ts`), already normalized (`normalizeSearch`). */
   q?: string;
   /** Only markets on a problem with this tag (normalized, `lib/tags.ts`). */
@@ -738,6 +762,11 @@ export function decodeOffset(cursor: string | undefined): number {
 }
 
 export interface MarketPage extends Page<MarketView> {
+  semantic: boolean;
+  searchMode: SearchMode;
+  fallbackReason?: string;
+  /** Size of the ranked result set, including queued keyword matches. */
+  candidateCount?: number;
   /** The parts of `q` that couldn't be read and were left out, one line each. */
   ignored: string[];
 }
@@ -746,10 +775,12 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
   const parsed = q.q ? parseSearch(q.q) : null;
   const ignored = parsed?.errors ?? [];
   const terms = rankTerms(parsed?.node ?? null);
+  const ranked = await rankedSearchPage(q, parsed?.node ?? null, database);
+  if (ranked) return { ...ranked, ignored };
   const sort = q.sort ?? (terms.length > 0 ? 'relevance' : 'new');
   // Trending's window is decided first, alone: the day's trades, and the week's only when the day had too few.
   const keys = sortKeys(sort, terms, sort === 'trending' ? await trendingHours(database) : undefined);
-  if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored };
+  if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored, semantic: false, searchMode: 'keyword' };
   const texts = q.summary ? 'none' : 'description';
 
   if (!keys) {
@@ -760,7 +791,13 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
     const more = rows.length > q.limit;
     const items = await hydrate(rows.slice(0, q.limit), database, texts);
     const last = rows[q.limit - 1];
-    return { items, nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null, ignored };
+    return {
+      items,
+      nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null,
+      ignored,
+      semantic: false,
+      searchMode: 'keyword',
+    };
   }
 
   const offset = decodeOffset(q.cursor);
@@ -778,7 +815,129 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
     limit ${q.limit + 1} offset ${offset}`);
   const ids = result.rows.map((r) => r.id);
   const items = await marketsInOrder(ids.slice(0, q.limit), texts, database);
-  return { items, nextCursor: ids.length > q.limit ? encodeOffset(offset + q.limit) : null, ignored };
+  return {
+    items,
+    nextCursor: ids.length > q.limit ? encodeOffset(offset + q.limit) : null,
+    ignored,
+    semantic: false,
+    searchMode: 'keyword',
+  };
+}
+
+/** Join only relations the structured predicate actually reads. */
+function rankedSearchFrom(node: SearchNode | null): SQL {
+  const needed = new Set<string>();
+  const visit = (n: SearchNode): void => {
+    if (n.kind === 'and' || n.kind === 'or') n.items.forEach(visit);
+    else if (n.kind === 'not') visit(n.item);
+    else if (n.kind === 'text') needed.add('challenge');
+    else if (n.kind === 'match') {
+      if (n.field === 'title') needed.add('problem');
+      else if (n.field === 'verifier') needed.add('verifier');
+      else if (n.field !== 'creator') needed.add('challenge');
+    }
+  };
+  if (node) visit(node);
+  return sql`${markets}
+    ${needed.has('challenge') ? sql`join ${challenges} on ${challenges.id} = ${markets.challengeId}` : sql``}
+    ${needed.has('problem') ? sql`join ${problems} on ${problems.id} = ${markets.problemId}` : sql``}
+    ${needed.has('verifier') ? sql`join ${verifiers} on ${verifiers.id} = ${markets.verifierId}` : sql``}`;
+}
+
+async function rankedSearchPage(
+  q: MarketListFilter,
+  node: SearchNode | null,
+  database: Db,
+): Promise<Omit<MarketPage, 'ignored'> | null> {
+  const mode = q.search ?? defaultSearchMode();
+  const parts = semanticParts(node);
+  // Explicit phrases, boolean expressions and non-relevance sorts preserve keyword behavior.
+  if (mode === 'keyword' || !parts || /\bp\d+\b/i.test(parts.text) || (q.sort && q.sort !== 'relevance')) return null;
+  const lexicalOnly = mode === 'bm25' || q.semanticAllowed === false || !searchAIAvailable();
+  const where =
+    and(
+      marketWhere({ ...q, q: undefined }),
+      parts.filters ? searchPredicate(parts.filters) : undefined,
+      lexicalOnly && !(q.grouped && q.exceptHeldBy)
+        ? sql`${markets.challengeId} in (${lexicalCandidateIds(parts.text)})`
+        : undefined,
+    ) ?? sql`true`;
+  // The same market must satisfy every predicate. Exclude held problems before ranking too.
+  const eligibleMarkets = sql`select ${markets.id} as id, ${markets.challengeId} as challenge_id,
+    ${markets.problemId} as problem_id, ${markets.dueAt} as due_at,
+    case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end as tier,
+    ${q.grouped && q.exceptHeldBy ? sql`bool_or(${heldBy(q.exceptHeldBy)}) over (partition by ${markets.problemId})` : sql`false`} as held
+    from ${rankedSearchFrom(parts.filters)} where ${where}`;
+  const eligible = sql`select distinct challenge_id as id from (${eligibleMarkets}) e where not held`;
+  let vector: number[] | null = null;
+  let fallbackReason: string | undefined;
+  if (mode !== 'bm25') {
+    const available = await database.execute(sql`select 1 from search_documents d
+      where d.version = ${SEARCH_VERSION} and d.embedding is not null and d.challenge_id in (${eligible}) limit 1`);
+    if (q.semanticAllowed === false) fallbackReason = 'semantic_budget_unavailable';
+    else if (!available.rows.length) fallbackReason = 'index_pending';
+    else {
+      vector = await queryEmbedding(parts.text);
+      if (!vector) fallbackReason = 'embedding_service_unavailable';
+    }
+  }
+  let ranked;
+  try {
+    ranked = await retrieveChallenges({ text: parts.text, mode, vector, eligible }, database);
+  } catch (error) {
+    if (!vector) throw error;
+    vector = null;
+    fallbackReason = 'vector_retrieval_unavailable';
+    ranked = await retrieveChallenges({ text: parts.text, mode: 'bm25', eligible }, database);
+  }
+  // New/unindexed challenges and prefix searches still have the original keyword path.
+  if (!ranked.length) return null;
+  const rankIds = ranked.map((r) => r.id);
+  const position = sql`array_position(array[${sql.join(
+    rankIds.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  )}], e.challenge_id)`;
+  const offset = decodeOffset(q.cursor);
+  const keywordKeys = sortKeys('relevance', rankTerms(node));
+  const keywordScore = keywordKeys?.[0]?.value(sql`${markets}`) ?? sql`0`;
+  // The trigger adds new or edited declarations to the queue in the same transaction.
+  // Keep their keyword matches visible alongside ranked results until the index catches up.
+  const unindexed = sql`select ${markets.id} as id, ${markets.problemId} as problem_id,
+      ${markets.dueAt} as due_at,
+      case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end as tier,
+      null::integer as rank, ${keywordScore}::float8 as keyword_score
+    from ${marketsFrom(q, keywordKeys)}
+    join search_dirty dirty on dirty.challenge_id = ${markets.challengeId}
+    where ${marketWhere(q) ?? sql`true`}
+      and not exists (select 1 from search_documents d
+        where d.challenge_id = dirty.challenge_id and d.version = ${SEARCH_VERSION})
+      ${q.grouped && q.exceptHeldBy ? sql`and not exists (select 1 from eligible h where h.problem_id = ${markets.problemId} and h.held)` : sql``}`;
+  const result = await database.execute<{ id: string; total: number }>(sql`
+    with eligible as (${eligibleMarkets}), candidates as (
+      select e.id, e.problem_id, e.due_at, e.tier, ${position} as rank, 0::float8 as keyword_score
+      from eligible e where not held and e.challenge_id in (${sql.join(
+        rankIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})
+      union all ${unindexed}
+    ), ranked as (
+      select *, row_number() over (partition by ${q.grouped ? sql`problem_id` : sql`id`}
+        order by rank nulls last, keyword_score desc, tier, due_at, id) as representative
+      from candidates
+    ) select id, count(*) over ()::int as total from ranked where representative = 1
+      order by rank nulls last, keyword_score desc, tier, due_at, id limit ${q.limit + 1} offset ${offset}`);
+  return {
+    items: await marketsInOrder(
+      result.rows.slice(0, q.limit).map((r) => r.id),
+      q.summary ? 'none' : 'description',
+      database,
+    ),
+    nextCursor: result.rows.length > q.limit ? encodeOffset(offset + q.limit) : null,
+    semantic: vector !== null,
+    searchMode: vector ? mode : 'bm25',
+    ...(fallbackReason ? { fallbackReason } : {}),
+    candidateCount: result.rows[0]?.total ?? 0,
+  };
 }
 
 /** The markets with these ids, in this order. */
@@ -807,7 +966,7 @@ async function groupedPage(
   database: Db,
 ): Promise<{ items: MarketView[]; nextCursor: string | null }> {
   // Open first, then past due and still being verified, then resolved; the earliest due date within each.
-  const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
+  const tier = sql`case when ${markets.status} <> 'open' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
   // One window for the numbering and the aggregates, so it takes one pass: the frame covers the
   // whole problem for the aggregates, and row_number ignores it.
   const question = sql`(partition by ${markets.problemId}
@@ -1124,6 +1283,39 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
 
 export type ProfileView = NonNullable<Awaited<ReturnType<typeof findProfile>>>;
 
+/** `%` and `_` match themselves in a LIKE pattern built from what someone typed. */
+function likePrefix(text: string): string {
+  return `${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/**
+ * Traders whose handle, or a word of whose name, starts with `q`, for picking
+ * whom to send money to (issue #70). Any account but the house's (decided on
+ * #97: anyone can receive), and only its handle, name, whether an agent and whether banned:
+ * never an email, an institution or whether an address signed up. Handles that
+ * start with it first, then names; at most `limit`.
+ */
+export async function searchTraders(q: string, limit: number, database: Executor = getDb()) {
+  const prefix = likePrefix(q.toLowerCase());
+  const handleMatch = sql`${accounts.handle} like ${prefix}`;
+  const nameMatch = sql`lower(${accounts.displayName}) like ${prefix} or lower(${accounts.displayName}) like ${`% ${prefix}`}`;
+  const rows = await database
+    .select({
+      handle: accounts.handle,
+      displayName: accounts.displayName,
+      isBot: accounts.isBot,
+      // The platform's own account, with the official tick (#78).
+      official: accounts.isPlatform,
+      // Banned accounts can still receive (issue #80), so they are listed, marked.
+      banned: sql<boolean>`${accounts.bannedAt} is not null`,
+    })
+    .from(accounts)
+    .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false)))
+    .orderBy(sql`(${accounts.handle} = ${q.toLowerCase()}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))
+    .limit(limit);
+  return rows;
+}
+
 export function presentAccount(a: typeof accounts.$inferSelect) {
   return { id: a.id, handle: a.handle, displayName: a.displayName, isBot: a.isBot, balanceMicro: a.balanceMicro };
 }
@@ -1361,7 +1553,7 @@ export async function heldShares(
 ): Promise<Map<string, HeldShares[]>> {
   const out = new Map<string, HeldShares[]>();
   if (problemIds.length === 0) return out;
-  const tier = sql`case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
+  const tier = sql`case when ${markets.status} <> 'open' then 2 when ${markets.dueAt} > now() then 0 else 1 end`;
   const rows = await database
     .select({
       problemId: markets.problemId,
@@ -1532,6 +1724,58 @@ export async function accountSettlements(
 }
 
 // ---------------------------------------------------------------------------
+// transfers (issue #70)
+// ---------------------------------------------------------------------------
+
+/**
+ * A transfer as one of its two sides sees it: whether they sent or received
+ * it, and the other side. The amount is always positive; `direction` says
+ * which way it went.
+ */
+export function presentTransfer(
+  t: Transfer,
+  viewerId: string,
+  counterparty: { handle: string; displayName: string; isBot: boolean },
+) {
+  return {
+    id: t.id,
+    direction: t.fromAccountId === viewerId ? ('sent' as const) : ('received' as const),
+    counterparty: { handle: counterparty.handle, displayName: counterparty.displayName, isBot: counterparty.isBot },
+    amountMicro: t.amountMicro,
+    note: t.note,
+    createdAt: t.createdAt,
+  };
+}
+
+export type TransferView = ReturnType<typeof presentTransfer>;
+
+/** The transfers an account sent and received, newest first: only its own, never anyone else's. */
+export async function accountTransfers(
+  accountId: string,
+  q: { cursor?: string; limit: number },
+  database: Db = getDb(),
+): Promise<Page<TransferView>> {
+  const other = sql`case when ${transfers.fromAccountId} = ${accountId} then ${transfers.toAccountId} else ${transfers.fromAccountId} end`;
+  const rows = await database
+    .select({ transfer: transfers, handle: accounts.handle, displayName: accounts.displayName, isBot: accounts.isBot })
+    .from(transfers)
+    .innerJoin(accounts, eq(accounts.id, other))
+    .where(
+      and(
+        or(eq(transfers.fromAccountId, accountId), eq(transfers.toAccountId, accountId)),
+        before(transfers, q.cursor),
+      ),
+    )
+    .orderBy(desc(transfers.createdAt), desc(transfers.id))
+    .limit(q.limit + 1);
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.transfer.createdAt, id: r.transfer.id })),
+    q.limit,
+    (r) => presentTransfer(r.transfer, accountId, r),
+  );
+}
+
+// ---------------------------------------------------------------------------
 // submissions
 // ---------------------------------------------------------------------------
 
@@ -1584,7 +1828,9 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     message: s.message,
     evidenceUrl: s.evidenceUrl,
     createdAt: s.createdAt,
+    countsAt: s.countsAt,
     decidedAt: s.decidedAt,
+    held: s.heldAt !== null,
   };
 }
 

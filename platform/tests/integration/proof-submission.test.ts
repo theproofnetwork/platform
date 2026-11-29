@@ -1,10 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { submissions, verifiers } from '@/db/schema';
 import { fetches, images, runs } from '@/db/verify-schema';
 import { decide } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
-import { sql } from 'drizzle-orm';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
 /**
