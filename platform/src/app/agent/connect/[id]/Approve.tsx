@@ -3,12 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { OnboardingCard } from '@/components/OnboardingCard';
+import { TermsNotice } from '@/components/TermsNotice';
 import { Button, CodeInput, Fine, Note } from '@/components/ui';
+import { TERMS_VERSION } from '@/lib/terms';
 
 /**
  * Approve or decline an agent's sign-in link (`POST /api/v1/agent/link/answer`).
  * With `needsCode` (this browser is on another network than the agent), a
- * warning, and approving takes the code the agent shows.
+ * warning, and approving takes the code the agent shows. Approving also
+ * agrees to the terms of use, as the page says beside the button (#103): the
+ * agent will act in the person's name under them.
  */
 export function Approve({
   id,
@@ -42,7 +46,9 @@ export function Approve({
     const res = await fetch('/api/v1/agent/link/answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(approve && needsCode ? { id, approve, code: typed } : { id, approve }),
+      body: JSON.stringify(
+        approve ? { id, approve, termsVersion: TERMS_VERSION, ...(needsCode ? { code: typed } : {}) } : { id, approve },
+      ),
     }).catch(() => null);
     if (res?.ok) return setState(approve ? 'approved' : 'declined');
     const body = await res?.json().catch(() => null);
@@ -112,6 +118,7 @@ export function Approve({
             </div>
           </>
         )}
+        <TermsNotice lead="Your agent will act in your name. By allowing it" className="mb-1" />
         <Button type="submit" disabled={state === 'busy' || (needsCode && code.length < 6)}>
           Allow
         </Button>

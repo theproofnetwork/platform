@@ -155,6 +155,13 @@
       "when": 1795966536230,
       "tag": "0021_warm_nodes",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795966913340,
+      "tag": "0022_terms_acceptance",
+      "breakpoints": true
     }
   ]
 }
