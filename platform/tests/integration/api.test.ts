@@ -81,12 +81,14 @@ describe('the API, as an agent uses it', () => {
     expect(sub.body.snapshot).toMatchObject({ commit: hex('b', 40) });
     expect(sub.body.status).toBe('queued');
     expect(sub.body.submitter).toBe('bob');
-    expect((await api('GET', `/submissions/${sub.body.id}`)).body.locator).toEqual(locator);
+    expect((await api('GET', `/submissions/${sub.body.id}`, { token: bob.token })).body.locator).toEqual(locator);
     expect((await api('GET', '/me/submissions', { token: bob.token })).body.items).toHaveLength(1);
-    // I48: a market lists its submissions, also to anyone not signed in (it was a 405).
-    const listed = await api('GET', `/markets/${id}/submissions`);
+    // I48: a market lists its submissions, also to anyone not signed in (it was a 405); but one
+    // not passed only to its submitter (issue #144).
+    const listed = await api('GET', `/markets/${id}/submissions`, { token: bob.token });
     expect(listed.status).toBe(200);
     expect(listed.body.items.map((s: { id: string }) => s.id)).toEqual([sub.body.id]);
+    expect((await api('GET', `/markets/${id}/submissions`)).body.items).toEqual([]);
     expect((await api('GET', `/markets/${id}/submissions?status=passed`)).body.items).toEqual([]);
     expect((await api('GET', '/markets/nope/submissions')).status).toBe(404);
     expect((await api('GET', `/submissions/${sub.body.id}/evidence`)).status).toBe(404);

@@ -5,7 +5,7 @@ import { isUniqueViolation } from '@/db/errors';
 import { user as authUser } from '@/db/auth-schema';
 import { accounts, termsAcceptanceHow, termsAcceptances, type Account } from '@/db/schema';
 import { unitsToMicro } from '@/lib/money';
-import { cleanDisplayName } from '@/lib/names';
+import { CHECK_MARK_PROBLEM, cleanDisplayName, displayNameProblem, hasCheckMark, PLATFORM_HANDLE } from '@/lib/names';
 import { TERMS_VERSION } from '@/lib/terms';
 import { ApiError } from './api/errors';
 import * as events from './events';
@@ -80,7 +80,36 @@ export function handleFrom(name: string | null | undefined): string {
     .slice(0, 30)
     .replace(/-+$/, '');
   const base = fromName.length >= 3 ? fromName : 'trader';
-  return base === 'house' ? 'house-trader' : base;
+  // Neither the house's nor the platform's (#78): those are kept for the accounts they name.
+  return base === 'house' || base === PLATFORM_HANDLE ? `${base}-trader` : base;
+}
+
+/**
+ * Makes `account` the platform's own account (#78): handle `qedmarket`, shown with the official tick
+ * (`accounts.is_platform`). One account only: whichever had it before loses it. The seed makes its admin the
+ * platform account; in production an operator runs `npm run account:platform`. Whoever else holds the handle (the
+ * previous platform account, or someone who signed up with it before it was kept) is renamed in the same
+ * transaction (#78's review), to `former-qedmarket-<4 hex>`, so the move never fails on the handle.
+ */
+export async function setPlatformAccount(account: Account, database: Db = getDb()): Promise<Account> {
+  const updated = await database.transaction(async (tx) => {
+    await tx.update(accounts).set({ isPlatform: false }).where(eq(accounts.isPlatform, true));
+    const [holder] = await tx.select().from(accounts).where(eq(accounts.handle, PLATFORM_HANDLE));
+    if (holder && holder.id !== account.id) {
+      const handle = `former-${PLATFORM_HANDLE}-${randomSuffix()}`;
+      await tx.update(accounts).set({ handle, displayName: handle }).where(eq(accounts.id, holder.id));
+      events.log('account.platform_handle_freed', { accountId: holder.id });
+    }
+    const [row] = await tx
+      .update(accounts)
+      .set({ isPlatform: true, handle: PLATFORM_HANDLE, displayName: PLATFORM_HANDLE })
+      .where(eq(accounts.id, account.id))
+      .returning();
+    if (account.userId) await tx.update(authUser).set({ name: PLATFORM_HANDLE }).where(eq(authUser.id, account.userId));
+    return row;
+  });
+  events.log('account.platform', { accountId: account.id });
+  return updated;
 }
 
 function randomSuffix(): string {
@@ -118,7 +147,14 @@ export async function ensureAccountForUser(
     const handle = attempt === 0 && base !== 'trader' ? base : `${base.slice(0, 25)}-${randomSuffix()}`;
     try {
       return await createAccount(
-        { handle, displayName: cleanDisplayName(user.name) || handle, userId: user.id, institution, terms },
+        {
+          handle,
+          // A name passing for the platform's account (#78's review) gives way to the handle.
+          displayName: (!displayNameProblem(user.name ?? '') && cleanDisplayName(user.name)) || handle,
+          userId: user.id,
+          institution,
+          terms,
+        },
         database,
       );
     } catch (err) {
@@ -138,6 +174,10 @@ export async function ensureAccountForUser(
  * `trader-xxxx` handle is then made from it, once.
  */
 export async function setDisplayName(account: Account, displayName: string, database: Db = getDb()): Promise<Account> {
+  if (hasCheckMark(displayName)) throw new ApiError(400, 'validation_error', CHECK_MARK_PROBLEM);
+  // Only the platform's own account may carry its name (#78's review).
+  const problem = account.isPlatform ? null : displayNameProblem(displayName);
+  if (problem) throw new ApiError(400, 'validation_error', problem);
   const name = cleanDisplayName(displayName);
   if (!name) throw new ApiError(400, 'validation_error', 'a name needs at least one visible character');
   const [before] = account.userId

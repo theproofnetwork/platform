@@ -1,11 +1,14 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { MarketJson } from '@/components/market-types';
+import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { ShareDialog } from '@/components/ShareDialog';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day } from '@/lib/format';
 import { submitPath, userPath } from '@/lib/paths';
+import { submissionSourcePath } from '@/lib/source-view';
 import {
   countsFor,
   isPending,
@@ -17,8 +20,10 @@ import {
   type SubmissionJson,
 } from '@/lib/submissions';
 import { toWire } from '@/server/api/http';
-import { findSubmission, marketsOnPair } from '@/server/views';
+import { viewerFromHeaders } from '@/server/auth';
+import { findSubmission, marketsOnPair, readerOf } from '@/server/views';
 import { MarketContract } from '@/app/problems/[slug]/MarketContract';
+import { OperatorActions } from './OperatorActions';
 import { RefreshWhile } from './RefreshWhile';
 
 export const dynamic = 'force-dynamic';
@@ -28,8 +33,10 @@ type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
+/** The submission, or null when there is none or the viewer may not see it (issue #144): both are a 404. */
 async function find(params: Props['params']) {
-  const view = await findSubmission((await params).id.toLowerCase());
+  const viewer = await viewerFromHeaders(await headers());
+  const view = await findSubmission((await params).id.toLowerCase(), readerOf(viewer));
   return view && (toWire(view) as SubmissionJson);
 }
 
@@ -46,7 +53,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * A submission's own page, its permalink (issue #68): what was submitted, by
  * whom and when, its status or verdict, and the markets it counts for.
  * `GET /api/v1/submissions/{id}` is the same, and its evidence is linked.
- * Reloads itself while the submission waits for a verdict.
+ * Reloads itself while the submission waits for a verdict. Until it passes,
+ * only its submitter and admins see it; to anyone else it is not found.
  */
 export default async function SubmissionPage({ params, searchParams }: Props) {
   const s = await find(params);
@@ -58,10 +66,12 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
   const git = s.locator.git;
   const pending = isPending(s.status);
   const params_ = Object.entries(s.locator.params);
+  // Admins can move a stalled submission on (issue #109).
+  const operator = s.status === 'stalled' && (await viewerFromHeaders(await headers()))?.isAdmin === true;
 
   return (
     <main className="mx-auto max-w-[560px]">
-      {pending && <RefreshWhile ms={10_000} />}
+      {pending && !operator && <RefreshWhile ms={10_000} />}
       <p className="mt-2 text-center font-sans text-[13px] text-muted">A proof submitted for</p>
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">
         {problem ? (
@@ -83,6 +93,9 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
         </KeyValue>
         <p className="mt-1 mb-2 text-[13px] text-muted">
           {STATUS_TEXT[s.status]}
+          {s.status !== 'passed' && (
+            <span className="block">Private: only its submitter and the admins see it, unless it passes.</span>
+          )}
           {s.message && !pending && <span className="block text-ink">{s.message}</span>}
         </p>
         {s.reason && (
@@ -108,31 +121,72 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           </KeyValue>
         )}
         <KeyValue label="Repository">
-          <Ext href={git.repoUrl}>{repoName(git.repoUrl)}</Ext>
+          <span className="text-right">
+            {repoName(git.repoUrl)} <OriginalLink href={git.repoUrl} className="text-xs" />
+          </span>
         </KeyValue>
         <KeyValue label="Commit">
-          <Ext href={`${git.repoUrl}/commit/${git.commit}`} mono>
-            {git.commit.slice(0, 12)}
-          </Ext>
+          <span className="text-right">
+            <span className="font-mono text-[13px]">{git.commit.slice(0, 12)}</span>{' '}
+            <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} className="text-xs" />
+          </span>
         </KeyValue>
         {params_.map(([k, v]) => (
           <KeyValue key={k} label={k}>
             <span className="font-mono text-[13px] break-all">{typeof v === 'string' ? v : JSON.stringify(v)}</span>
           </KeyValue>
         ))}
-        {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
-          <KeyValue label="Proof">
-            <Ext href={s.sourceUrl}>the file at this commit</Ext>
+        {s.sources && (
+          <KeyValue label="Files">
+            <Link href={submissionSourcePath(s.id)} className="underline">
+              saved copy
+            </Link>
           </KeyValue>
         )}
-        {s.snapshot && (
-          <KeyValue label="Snapshot sha256">
-            <span className="font-mono text-[12px] break-all" title={s.snapshot.sha256}>
-              {s.snapshot.sha256.slice(0, 16)}…
+        {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
+          <KeyValue label="Proof file">
+            <span className="text-right">
+              {s.sources && proofPath(s.sourceUrl, git.commit) && (
+                <>
+                  <Link href={submissionSourcePath(s.id, proofPath(s.sourceUrl, git.commit)!)} className="underline">
+                    saved copy
+                  </Link>
+                  {' · '}
+                </>
+              )}
+              <OriginalLink href={s.sourceUrl} />
             </span>
           </KeyValue>
         )}
+        <KeyValue label="Our copy">
+          <span className="text-right">
+            {s.snapshot ? `taken ${day(s.createdAt)}` : s.status === 'snapshotting' ? 'being taken' : 'none kept'}
+          </span>
+        </KeyValue>
+        {s.snapshot && (
+          <>
+            <KeyValue label="Tree sha256">
+              <span className="font-mono text-[12px] break-all" title={s.snapshot.sha256}>
+                {s.snapshot.sha256.slice(0, 16)}…
+              </span>
+            </KeyValue>
+            <KeyValue label="Bundle sha256">
+              <span className="font-mono text-[12px] break-all" title={s.snapshot.bundleSha256}>
+                {s.snapshot.bundleSha256.slice(0, 16)}…
+              </span>
+            </KeyValue>
+          </>
+        )}
+        <CopyNote
+          of="submission"
+          commit={git.commit}
+          snapshot={s.snapshot}
+          takenAt={s.createdAt}
+          copying={s.status === 'snapshotting'}
+          className="mt-2"
+        />
       </Panel>
+      {operator && <OperatorActions id={s.id} />}
 
       <div className="mt-6 font-sans text-sm">
         <h2 className="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">Counts for</h2>
@@ -187,14 +241,13 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
   );
 }
 
-/** A link off the site; hrefs come from the submission's checked locator (https GitHub URLs). */
-function Ext({ href, mono = false, children }: { href: string; mono?: boolean; children: React.ReactNode }) {
-  const body = <span className={mono ? 'font-mono text-[13px]' : 'break-all'}>{children}</span>;
-  return isPlainHttps(href) ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-      {body}
-    </a>
-  ) : (
-    body
-  );
+/** The file a GitHub blob link at the commit points at, or null (`views.ts` `linkOf` makes them). */
+function proofPath(url: string, commit: string): string | null {
+  const at = url.indexOf(`/blob/${commit}/`);
+  if (at < 0) return null;
+  try {
+    return decodeURIComponent(url.slice(at + `/blob/${commit}/`.length));
+  } catch {
+    return null;
+  }
 }

@@ -4,6 +4,7 @@ import { submissions, verifiers } from '@/db/schema';
 import { fetches, images, runs } from '@/db/verify-schema';
 import { decide } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
+import { sql } from 'drizzle-orm';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
 /**
@@ -62,23 +63,65 @@ describe('proof submissions (issue #68)', () => {
     });
     expect([first.status, second.status, unrelated.status]).toEqual([201, 201, 201]);
 
-    // Public: no token. By id or by number.
+    // By id or by number. Without a token too, but then only the passed ones (issue #144): none yet.
     for (const ref of [sooner.problem.id, String(sooner.problem.number)]) {
-      const listed = await api('GET', `/problems/${ref}/submissions`);
+      const listed = await api('GET', `/problems/${ref}/submissions`, { token: bob.token });
       expect(listed.status).toBe(200);
       expect(listed.body.items.map((s: { id: string }) => s.id)).toEqual([second.body.id, first.body.id]);
+      expect((await api('GET', `/problems/${ref}/submissions`)).body.items).toEqual([]);
     }
-    const paged = await api('GET', `/problems/${sooner.problem.id}/submissions?limit=1`);
+    const paged = await api('GET', `/problems/${sooner.problem.id}/submissions?limit=1`, { token: bob.token });
     expect(paged.body.items).toHaveLength(1);
     const rest = await api(
       'GET',
       `/problems/${sooner.problem.id}/submissions?limit=1&cursor=${encodeURIComponent(paged.body.nextCursor)}`,
+      { token: bob.token },
     );
     expect(rest.body.items.map((s: { id: string }) => s.id)).toEqual([first.body.id]);
     expect((await api('GET', `/problems/${sooner.problem.id}/submissions?status=passed`)).body.items).toEqual([]);
-    expect((await api('GET', `/problems/${elsewhere.problem.id}/submissions`)).body.items).toHaveLength(1);
+    expect(
+      (await api('GET', `/problems/${elsewhere.problem.id}/submissions`, { token: bob.token })).body.items,
+    ).toHaveLength(1);
     expect((await api('GET', '/problems/nope/submissions')).status).toBe(404);
     expect((await api('POST', `/problems/${sooner.problem.id}/submissions`, { token: bob.token })).status).toBe(405);
+  });
+
+  it('pages submissions made in the same millisecond without skipping one', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    await makeVerifier('lean');
+    const twin = await makeChallenge('twin');
+    const on = await market(alice.token, twin.slug, 30);
+    const made: string[] = [];
+    for (const char of ['b', 'c', 'e']) {
+      const res = await api('POST', `/markets/${on.id}/submissions`, {
+        token: bob.token,
+        body: { locator: locator(char) },
+      });
+      expect(res.status).toBe(201);
+      made.push(res.body.id);
+    }
+    // One millisecond, apart only in microseconds, newest first as listed.
+    const newestFirst = made.toReversed();
+    for (const [i, id] of newestFirst.entries()) {
+      await db.execute(
+        sql`update submissions set created_at = ${`2026-11-25T12:00:00.123${900 - i * 100}Z`}::timestamptz where id = ${id}`,
+      );
+    }
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let pages = 0; pages < 10; pages++) {
+      const page = await api(
+        'GET',
+        `/problems/${on.problem.id}/submissions?limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        // Queued ones are listed only to their submitter (#144).
+        { token: bob.token },
+      );
+      seen.push(...page.body.items.map((s: { id: string }) => s.id));
+      cursor = page.body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toEqual(newestFirst);
   });
 
   it('I68-AC3: every submission carries its permalink, and the same commit again returns it', async () => {
@@ -93,8 +136,9 @@ describe('proof submissions (issue #68)', () => {
     });
     expect(sub.status).toBe(201);
     expect(sub.body.url).toBe(`http://test.local/submissions/${sub.body.id}`);
-    expect((await api('GET', `/submissions/${sub.body.id}`)).body.url).toBe(sub.body.url);
-    expect((await api('GET', `/problems/${m.problem.id}/submissions`)).body.items[0].url).toBe(sub.body.url);
+    const asBob = { token: bob.token };
+    expect((await api('GET', `/submissions/${sub.body.id}`, asBob)).body.url).toBe(sub.body.url);
+    expect((await api('GET', `/problems/${m.problem.id}/submissions`, asBob)).body.items[0].url).toBe(sub.body.url);
     const again = await api('POST', `/markets/${m.id}/submissions`, {
       token: bob.token,
       body: { locator: locator('e') },
@@ -172,10 +216,11 @@ describe('issue #82: submissions only while the verifier can run', () => {
       expect((await api('GET', '/verifiers/lean')).body.state).toBe('failed');
       const before = { fetches: await db.select().from(fetches), runs: await db.select().from(runs) };
 
-      // A verdict is everybody's: another account gets it too, and nothing runs again.
+      // A pass is everybody's: another account gets it too, and nothing runs again. A rejection is
+      // only its submitter's (issue #144): another account's would be a new run, refused here.
       const carol = await personWithToken('carol');
       const again = await api('POST', `/markets/${m.id}/submissions`, {
-        token: carol.token,
+        token: (verdict === 'passed' ? carol : bob).token,
         body: { locator: locator('a') },
       });
       expect(again.status).toBe(200);

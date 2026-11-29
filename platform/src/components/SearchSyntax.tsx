@@ -5,11 +5,7 @@ import { Table, Td, Th } from '@/components/ui';
 export function SearchSyntax() {
   return (
     <>
-      <p>
-        Words search challenge titles, Lean names, descriptions and Lean statements, best match first; the last one may
-        be half-typed. <code>&quot;a phrase&quot;</code> matches in order, <code>-word</code> excludes. Terms are ANDed;
-        use <code>OR</code> and <code>( )</code> to group, and <code>-</code> before a filter or group to negate it.
-      </p>
+      <p className="mb-1.5">Words search titles, Lean names and statements. Narrow it with filters:</p>
       <Table className="text-xs">
         <thead>
           <tr>
@@ -29,9 +25,7 @@ export function SearchSyntax() {
         </tbody>
       </Table>
       <p className="mt-1.5">
-        Numbers and dates take <code>: = != &gt; &lt; &gt;= &lt;=</code>; text filters take <code>:</code> and{' '}
-        <code>!=</code>. Quote a value with spaces. For example:{' '}
-        <code>(verifier:lean OR repo:mathlib) prime yes&gt;=60 due&lt;2028 -status:resolved</code>
+        <code>&quot;a phrase&quot;</code>, <code>-word</code> to exclude, <code>OR</code> to combine.
       </p>
     </>
   );
