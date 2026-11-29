@@ -12,13 +12,17 @@ import px  # noqa: E402
 
 OF_CHALLENGE = sys.argv[2:] == ["of_challenge"]
 EXPORT = "/in/build.export"
+# Lean's own axioms and the kernel's built-in constants with all they stand on, from Init (Dockerfile).
+INIT_EXPORT = "/opt/px/init.export"
 MISMATCH = (
     "Const not found in solution", "Constant not found in solution", "Const does not match between challenge and target",
     "Challenge and solution constant kind don't match", "Challenge and solution theorem statement do not match",
     "Solution constant is not a theorem", "Solution constant is not a definition",
 )
 # The kernel's own words, at the start of a line. What a prover named comes on the line before.
-LIMIT = re.compile(r"(while replaying declaration '[^\n]*':\n)?\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted)")
+# "the kernel refused" is LEAN_NAT_MAX_SIZE: a numeral, or a `Nat` operation's result, too large (#124).
+LIMIT = re.compile(r"(while replaying declaration '[^\n]*':\n)?\(kernel\) (deep recursion|deterministic timeout|excessive memory|interrupted"
+                   r"|the kernel refused )")
 CHALLENGE = ("Const not found in challenge", "Challenge constant is not a definition")
 
 
@@ -68,8 +72,32 @@ def own_private_names(export, module):
     return False
 
 
+def lean_own(config):
+    """Whether the allowed axioms of the challenge's export are Lean's own (#111). comparator holds a
+    submission's axioms to the challenge's, and the challenge's build is untrusted: with `prelude` it
+    can declare `axiom propext : False`. So they are compared with Lean's, exported from Init when
+    the image was built, by comparator itself: each axiom's name, universe parameters and type, and
+    everything they and the kernel's built-in constants stand on (`Eq`, `Iff`, `Nat`, ...)."""
+    with open("/tmp/lean.json", "w") as f:
+        json.dump({**config, "theorem_names": [], "challenge_export": INIT_EXPORT}, f)
+    code, _, err = run("/opt/px/comparator", "--compare", "/tmp/lean.json")
+    message = error_of(err)
+    if code == 0:
+        return "accept", "ok", ""
+    name = re.search(r"'(.*)'$", message)
+    name = name.group(1)[:200] if name else "?"
+    if message.startswith(("Challenge and solution theorem statement do not match", "Challenge and solution constant kind don't match")):
+        return "decline", "challenge_invalid", f"The challenge redefines Lean's axiom {name}: {message}"
+    if message.startswith(("Const does not match between challenge and target", "Const not found in solution")):
+        return ("decline", "challenge_invalid", f"The challenge's {name} isn't Lean's own, and Lean's axioms or the "
+                f"kernel's built-in constants stand on it: {message}")
+    # Missing from Lean's own export: ours.
+    return "fault", "verifier_error", f"comparator failed comparing with Lean's own axioms ({code}): {message}"
+
+
 def challenge():
-    """Compared with itself: it has the theorem and all it stands on, on the allowed axioms and the `sorry` of its proof."""
+    """Compared with itself: it has the theorem and all it stands on, on the allowed axioms and the `sorry` of its proof.
+    Then its allowed axioms are compared with Lean's own."""
     config = json.loads(open("/in/ask.config").read())
     config["challenge_export"] = config["solution_export"]
     for sorry in ([], ["sorryAx"]):
@@ -82,7 +110,7 @@ def challenge():
         return ("decline", "challenge_invalid", "The statement depends on a private declaration of its own module, "
                 "which no submission can have.")
     if code == 0:
-        return "accept", "ok", ""
+        return lean_own(config)
     message = error_of(err)
     if message.startswith(MISMATCH + CHALLENGE + ("Illegal axiom detected: ",)):
         return "decline", "challenge_invalid", f"The challenge can't be judged: {message}"
@@ -114,7 +142,9 @@ def nanoda():
 
 
 def eink0rn():
-    code, _, _ = run("/opt/px/eink0rn", "--enforce-mutual-univ", "-j", EXPORT)
+    # One thread: `-j` starts one per core it sees, each with a 1 GB nursery, and the CPU quota leaves every core
+    # in sight. That ran out of the check group's 4096 MB on Mathlib proofs; -j1 needs 1.1-1.6 GB there (#123, measured in #117).
+    code, _, _ = run("/opt/px/eink0rn", "--enforce-mutual-univ", "-j1", EXPORT)
     return {
         0: ("accept", "ok", ""),
         1: ("reject", "kernel_rejected", "eink0rn rejected the proof."),
