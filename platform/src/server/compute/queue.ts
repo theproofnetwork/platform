@@ -38,7 +38,8 @@ import { charge, lockWallet, priceOf, refilled, refund } from './wallet';
  * What ran is final (run once). Only failures on our side are repeated, and
  * only the job they happened in.
  *
- * Locks are taken in one order, so nothing deadlocks: run, its open jobs, wallet, results and archives.
+ * Locks are taken in one order, so nothing deadlocks: run, its open jobs, wallet, results and archives;
+ * nodes after the wallet, and several of them sorted by id (`countFailures`).
  */
 
 /** A lease is paid this far ahead. Nodes renew every minute, so one missed heartbeat is harmless. */
@@ -235,15 +236,9 @@ function endsWell(endedWell: SQL): SQL {
   return sql`(cardinality(${endedWell}) > 0 and (select count(*) from unnest(${endedWell}) e where e) * 100 >= cardinality(${endedWell}) * ${WELL_PERCENT})`;
 }
 
-/** Keeps how a node's lease ended, with at most `ENDS_KEPT` before it. */
-async function endedLease(tx: Tx, nodeId: string | null, well: boolean): Promise<void> {
-  if (!nodeId) return;
-  await tx
-    .update(nodes)
-    .set({
-      endedWell: sql`(array_append(${nodes.endedWell}, ${well}))[greatest(1, cardinality(${nodes.endedWell}) + 2 - ${ENDS_KEPT}::int):]`,
-    })
-    .where(eq(nodes.id, nodeId));
+/** A node's `endedWell` with how one more lease ended, and at most `ENDS_KEPT` before it. Written in `countFailures`. */
+function withEnd(well: boolean): SQL {
+  return sql`(array_append(${nodes.endedWell}, ${well}))[greatest(1, cardinality(${nodes.endedWell}) + 2 - ${ENDS_KEPT}::int):]`;
 }
 
 /**
@@ -569,8 +564,7 @@ export async function report(
       await ourFailure(tx, run, job, now, 'node');
       return 'again';
     }
-    // It wasn't lost after all; a lease that ran out ended badly already.
-    if (!job.expired) await endedLease(tx, job.nodeId, true);
+    // It wasn't lost after all.
     const ended = { endedAt: now, paidUntil: null, retryAt: null, expired: false, failedOn: [] };
     if (job.expired) {
       // Then it isn't free either, as far as there is money.
@@ -747,8 +741,9 @@ export async function failed(
     // Only of an image it was given.
     const own = planOf(run, []).steps.filter((s) => baseGroup(s.group) === baseGroup(job.group));
     if (badCopy && own.some((s) => digestOf(s.image) === badCopy.digest)) {
-      await copyAgain(tx, badCopy.digest, badCopy.sha256, now);
-      await ourFailure(tx, run, job, now, 'at_once');
+      // Not about the copy in use: out of date, or not true. Not its doing either, but another node goes first.
+      const current = await copyAgain(tx, badCopy.digest, badCopy.sha256, now);
+      await ourFailure(tx, run, job, now, current ? 'at_once' : 'other_copy');
       return true;
     }
     await ourFailure(tx, run, job, now, options.cause === 'no_room' ? 'no_room' : 'node');
@@ -915,8 +910,11 @@ async function giveBackAbove(tx: Tx, run: Run, job: Job, amount: bigint, now: Da
   if (most > 0n) await giveBack(tx, job, amount < most ? amount : most, now);
 }
 
-/** The node failed the job, or a copy it was given was bad, or it had no room for it, or its lease ran out. */
-type Failure = 'node' | 'at_once' | 'no_room' | 'expired';
+/**
+ * The node failed the job, or a copy it was given was bad, or it said so of a copy that isn't the one in
+ * use (`other_copy`), or it had no room for it, or its lease ran out.
+ */
+type Failure = 'node' | 'at_once' | 'other_copy' | 'no_room' | 'expired';
 
 /**
  * A submission can make its own sandbox, or even its node, fail. So only the
@@ -935,22 +933,26 @@ async function ourFailure(tx: Tx, run: Run, job: Job, now: Date, how: Failure): 
   const all = chargedSum(job);
   const owed = how === 'no_room' ? all : free ? (all < most ? all : most) : unusedWorth(job, now);
   const back = await giveBack(tx, job, owed, now);
-  // A bad copy it was given isn't its doing.
-  if (how !== 'at_once') await endedLease(tx, job.nodeId, false);
   // Of a lost node nothing was left unused: what came back was for what ran.
   await retry(tx, run, job, now, how, how === 'expired' ? back : 0n);
 }
 
 /**
- * This node did the job. If it ended well, it could do what those before couldn't. Only that counts:
- * what fails everywhere may be the job's doing, and nobody must be able to take nodes away.
+ * This node did the job, so its lease ended well. If the job ended well, it could do what those before
+ * couldn't: their leases of it ended badly. Only that counts, for being benched and for what they say they
+ * have: what fails everywhere may be the job's doing, and nobody must be able to take nodes away, nor turn
+ * off what they have.
  */
 async function countFailures(tx: Tx, job: Job, well: boolean, now: Date): Promise<void> {
   const failedHere = well ? job.failedOn : [];
-  // In one order, as two reports may be about the same nodes.
+  // In one order, after the wallet, as two reports may be about the same nodes.
   for (const id of [...new Set([...failedHere, ...(job.nodeId ? [job.nodeId] : [])])].sort()) {
-    if (id === job.nodeId) await tx.update(nodes).set({ failures: 0, failedAt: null }).where(eq(nodes.id, id));
-    else await countFailure(tx, id, now);
+    if (id === job.nodeId) {
+      await tx
+        .update(nodes)
+        .set({ failures: 0, failedAt: null, endedWell: withEnd(true) })
+        .where(eq(nodes.id, id));
+    } else await countFailure(tx, id, now);
   }
 }
 
@@ -961,6 +963,7 @@ async function countFailure(tx: Tx, nodeId: string, now: Date): Promise<void> {
     .set({
       failures: sql`case when ${nodes.failedAt} > ${old}::timestamptz then ${nodes.failures} + 1 else 1 end`,
       failedAt: now,
+      endedWell: withEnd(false),
     })
     .where(eq(nodes.id, nodeId))
     .returning();
@@ -970,9 +973,12 @@ async function countFailure(tx: Tx, nodeId: string, now: Date): Promise<void> {
 async function retry(tx: Tx, run: Run, job: Job, now: Date, how: Failure, refundedMicro: bigint): Promise<void> {
   const failures = job.failures + 1;
   const stalled = failures > MAX_RETRIES;
-  const failedOn = how !== 'at_once' && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
-  // A copy that was bad isn't used again: any node can go on at once.
-  const retryAt = how === 'at_once' ? null : new Date(now.getTime() + RETRY_MS * 2 ** (failures - 1));
+  const copy = how === 'at_once' || how === 'other_copy';
+  const failedOn = !copy && job.nodeId ? [...new Set([...job.failedOn, job.nodeId])] : job.failedOn;
+  // A copy that was bad isn't used again: any node can go on at once. After `other_copy`, any other node:
+  // as after a failure, this one waits (`OTHER_NODE_MS`) and isn't waited for as warm.
+  const retryAt =
+    how === 'at_once' ? null : how === 'other_copy' ? now : new Date(now.getTime() + RETRY_MS * 2 ** (failures - 1));
   await tx
     .update(jobs)
     .set({
