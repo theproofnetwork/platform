@@ -47,6 +47,7 @@ import { createChallenge, createVerifier } from '@/server/challenges';
 import { postComment, react } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
+import { THIRD_PARTY_VERIFIER } from './seed-third-party';
 import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
@@ -760,7 +761,7 @@ end Challenges.ABC
 
 ## What counts
 
-A proof of the statement below, checked by the community verifier. Computer-assisted proofs are welcome, but every
+A proof of the statement below, checked by the Community Checker. Computer-assisted proofs are welcome, but every
 certificate must be checked in Lean: \`native_decide\` and \`decide := true\` with external oracles are **not** allowed.
 
 1. The lower bound is a single colouring and should be quick.
@@ -800,18 +801,17 @@ const BUSY_TAGS = [
 async function seedVariety(verifier: Verifier, admin: Account, people: Account[], traders: Account[]) {
   const community = await createVerifier(
     {
-      name: 'Lean 4 (community rules)',
-      slug: 'lean-community',
-      description:
-        'A community fork of leanvfy with its own rules for computer-assisted proofs. Not maintained by the platform.',
+      name: THIRD_PARTY_VERIFIER.name,
+      slug: THIRD_PARTY_VERIFIER.slug,
+      description: THIRD_PARTY_VERIFIER.description,
       locator: {
         git: {
-          repoUrl: 'https://github.com/lean-community-verifiers/leanvfy',
-          commit: sha1('verifier:lean-community'),
-          sha256: sha256('verifier:lean-community'),
+          repoUrl: THIRD_PARTY_VERIFIER.repoUrl,
+          commit: sha1(`verifier:${THIRD_PARTY_VERIFIER.slug}`),
+          sha256: sha256(`verifier:${THIRD_PARTY_VERIFIER.slug}`),
         },
         folder: 'verifier',
-        image: `ghcr.io/lean-community-verifiers/leanvfy@sha256:${sha256('image:lean-community')}`,
+        image: `${THIRD_PARTY_VERIFIER.image}@sha256:${sha256(`image:${THIRD_PARTY_VERIFIER.slug}`)}`,
       },
       manifest: standIn,
       createdBy: admin.id,
@@ -905,7 +905,7 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
     {
       problemId: wordy.problemId,
       accountId: pick(people).id,
-      body: 'Is the community verifier’s `decide` rule stricter than leanvfy’s?',
+      body: 'Is the Community Checker’s `decide` rule stricter than leanvfy’s?',
     },
     db,
   );
