@@ -1,3 +1,4 @@
+import { indexSearchDocuments } from '@/server/search-index';
 /**
  * Fills the database with semi-realistic fake data, for development and demos:
  *
@@ -1468,6 +1469,9 @@ async function main() {
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);
   const tagged = await seedTags(all);
+  while (await indexSearchDocuments(db)) {
+    /* Index authored descriptions; no paid AI calls in seed. */
+  }
   // Last of the random steps, so the ones before draw the same numbers as before it was added.
   const long = await seedLongDiscussion(open, traders);
   const variety = await seedVariety(verifier, dev.admin, people, traders);

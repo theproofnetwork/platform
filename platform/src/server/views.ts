@@ -1,3 +1,8 @@
+import { semanticParts } from '@/lib/semantic-search';
+import type { SearchMode } from '@/lib/search-ranking';
+import { SEARCH_VERSION, defaultSearchMode } from '@/lib/search-ranking';
+import { queryEmbedding, searchAIAvailable } from './embeddings';
+import { retrieveChallenges, lexicalCandidateIds } from './search-retrieval';
 import {
   and,
   asc,
@@ -581,6 +586,8 @@ export interface MarketListFilter {
   linkedFrom?: string;
   /** Without one: `relevance` when `q` has words, else `new`. */
   sort?: MarketSort;
+  search?: SearchMode;
+  semanticAllowed?: boolean;
   /** A query in the search syntax (`lib/query.ts`), already normalized (`normalizeSearch`). */
   q?: string;
   /** Only markets on a problem with this tag (normalized, `lib/tags.ts`). */
@@ -755,6 +762,11 @@ export function decodeOffset(cursor: string | undefined): number {
 }
 
 export interface MarketPage extends Page<MarketView> {
+  semantic: boolean;
+  searchMode: SearchMode;
+  fallbackReason?: string;
+  /** Size of the ranked result set, including queued keyword matches. */
+  candidateCount?: number;
   /** The parts of `q` that couldn't be read and were left out, one line each. */
   ignored: string[];
 }
@@ -763,10 +775,12 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
   const parsed = q.q ? parseSearch(q.q) : null;
   const ignored = parsed?.errors ?? [];
   const terms = rankTerms(parsed?.node ?? null);
+  const ranked = await rankedSearchPage(q, parsed?.node ?? null, database);
+  if (ranked) return { ...ranked, ignored };
   const sort = q.sort ?? (terms.length > 0 ? 'relevance' : 'new');
   // Trending's window is decided first, alone: the day's trades, and the week's only when the day had too few.
   const keys = sortKeys(sort, terms, sort === 'trending' ? await trendingHours(database) : undefined);
-  if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored };
+  if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored, semantic: false, searchMode: 'keyword' };
   const texts = q.summary ? 'none' : 'description';
 
   if (!keys) {
@@ -777,7 +791,13 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
     const more = rows.length > q.limit;
     const items = await hydrate(rows.slice(0, q.limit), database, texts);
     const last = rows[q.limit - 1];
-    return { items, nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null, ignored };
+    return {
+      items,
+      nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null,
+      ignored,
+      semantic: false,
+      searchMode: 'keyword',
+    };
   }
 
   const offset = decodeOffset(q.cursor);
@@ -795,7 +815,129 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
     limit ${q.limit + 1} offset ${offset}`);
   const ids = result.rows.map((r) => r.id);
   const items = await marketsInOrder(ids.slice(0, q.limit), texts, database);
-  return { items, nextCursor: ids.length > q.limit ? encodeOffset(offset + q.limit) : null, ignored };
+  return {
+    items,
+    nextCursor: ids.length > q.limit ? encodeOffset(offset + q.limit) : null,
+    ignored,
+    semantic: false,
+    searchMode: 'keyword',
+  };
+}
+
+/** Join only relations the structured predicate actually reads. */
+function rankedSearchFrom(node: SearchNode | null): SQL {
+  const needed = new Set<string>();
+  const visit = (n: SearchNode): void => {
+    if (n.kind === 'and' || n.kind === 'or') n.items.forEach(visit);
+    else if (n.kind === 'not') visit(n.item);
+    else if (n.kind === 'text') needed.add('challenge');
+    else if (n.kind === 'match') {
+      if (n.field === 'title') needed.add('problem');
+      else if (n.field === 'verifier') needed.add('verifier');
+      else if (n.field !== 'creator') needed.add('challenge');
+    }
+  };
+  if (node) visit(node);
+  return sql`${markets}
+    ${needed.has('challenge') ? sql`join ${challenges} on ${challenges.id} = ${markets.challengeId}` : sql``}
+    ${needed.has('problem') ? sql`join ${problems} on ${problems.id} = ${markets.problemId}` : sql``}
+    ${needed.has('verifier') ? sql`join ${verifiers} on ${verifiers.id} = ${markets.verifierId}` : sql``}`;
+}
+
+async function rankedSearchPage(
+  q: MarketListFilter,
+  node: SearchNode | null,
+  database: Db,
+): Promise<Omit<MarketPage, 'ignored'> | null> {
+  const mode = q.search ?? defaultSearchMode();
+  const parts = semanticParts(node);
+  // Explicit phrases, boolean expressions and non-relevance sorts preserve keyword behavior.
+  if (mode === 'keyword' || !parts || /\bp\d+\b/i.test(parts.text) || (q.sort && q.sort !== 'relevance')) return null;
+  const lexicalOnly = mode === 'bm25' || q.semanticAllowed === false || !searchAIAvailable();
+  const where =
+    and(
+      marketWhere({ ...q, q: undefined }),
+      parts.filters ? searchPredicate(parts.filters) : undefined,
+      lexicalOnly && !(q.grouped && q.exceptHeldBy)
+        ? sql`${markets.challengeId} in (${lexicalCandidateIds(parts.text)})`
+        : undefined,
+    ) ?? sql`true`;
+  // The same market must satisfy every predicate. Exclude held problems before ranking too.
+  const eligibleMarkets = sql`select ${markets.id} as id, ${markets.challengeId} as challenge_id,
+    ${markets.problemId} as problem_id, ${markets.dueAt} as due_at,
+    case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end as tier,
+    ${q.grouped && q.exceptHeldBy ? sql`bool_or(${heldBy(q.exceptHeldBy)}) over (partition by ${markets.problemId})` : sql`false`} as held
+    from ${rankedSearchFrom(parts.filters)} where ${where}`;
+  const eligible = sql`select distinct challenge_id as id from (${eligibleMarkets}) e where not held`;
+  let vector: number[] | null = null;
+  let fallbackReason: string | undefined;
+  if (mode !== 'bm25') {
+    const available = await database.execute(sql`select 1 from search_documents d
+      where d.version = ${SEARCH_VERSION} and d.embedding is not null and d.challenge_id in (${eligible}) limit 1`);
+    if (q.semanticAllowed === false) fallbackReason = 'semantic_budget_unavailable';
+    else if (!available.rows.length) fallbackReason = 'index_pending';
+    else {
+      vector = await queryEmbedding(parts.text);
+      if (!vector) fallbackReason = 'embedding_service_unavailable';
+    }
+  }
+  let ranked;
+  try {
+    ranked = await retrieveChallenges({ text: parts.text, mode, vector, eligible }, database);
+  } catch (error) {
+    if (!vector) throw error;
+    vector = null;
+    fallbackReason = 'vector_retrieval_unavailable';
+    ranked = await retrieveChallenges({ text: parts.text, mode: 'bm25', eligible }, database);
+  }
+  // New/unindexed challenges and prefix searches still have the original keyword path.
+  if (!ranked.length) return null;
+  const rankIds = ranked.map((r) => r.id);
+  const position = sql`array_position(array[${sql.join(
+    rankIds.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  )}], e.challenge_id)`;
+  const offset = decodeOffset(q.cursor);
+  const keywordKeys = sortKeys('relevance', rankTerms(node));
+  const keywordScore = keywordKeys?.[0]?.value(sql`${markets}`) ?? sql`0`;
+  // The trigger adds new or edited declarations to the queue in the same transaction.
+  // Keep their keyword matches visible alongside ranked results until the index catches up.
+  const unindexed = sql`select ${markets.id} as id, ${markets.problemId} as problem_id,
+      ${markets.dueAt} as due_at,
+      case when ${markets.status} = 'resolved' then 2 when ${markets.dueAt} > now() then 0 else 1 end as tier,
+      null::integer as rank, ${keywordScore}::float8 as keyword_score
+    from ${marketsFrom(q, keywordKeys)}
+    join search_dirty dirty on dirty.challenge_id = ${markets.challengeId}
+    where ${marketWhere(q) ?? sql`true`}
+      and not exists (select 1 from search_documents d
+        where d.challenge_id = dirty.challenge_id and d.version = ${SEARCH_VERSION})
+      ${q.grouped && q.exceptHeldBy ? sql`and not exists (select 1 from eligible h where h.problem_id = ${markets.problemId} and h.held)` : sql``}`;
+  const result = await database.execute<{ id: string; total: number }>(sql`
+    with eligible as (${eligibleMarkets}), candidates as (
+      select e.id, e.problem_id, e.due_at, e.tier, ${position} as rank, 0::float8 as keyword_score
+      from eligible e where not held and e.challenge_id in (${sql.join(
+        rankIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})
+      union all ${unindexed}
+    ), ranked as (
+      select *, row_number() over (partition by ${q.grouped ? sql`problem_id` : sql`id`}
+        order by rank nulls last, keyword_score desc, tier, due_at, id) as representative
+      from candidates
+    ) select id, count(*) over ()::int as total from ranked where representative = 1
+      order by rank nulls last, keyword_score desc, tier, due_at, id limit ${q.limit + 1} offset ${offset}`);
+  return {
+    items: await marketsInOrder(
+      result.rows.slice(0, q.limit).map((r) => r.id),
+      q.summary ? 'none' : 'description',
+      database,
+    ),
+    nextCursor: result.rows.length > q.limit ? encodeOffset(offset + q.limit) : null,
+    semantic: vector !== null,
+    searchMode: vector ? mode : 'bm25',
+    ...(fallbackReason ? { fallbackReason } : {}),
+    candidateCount: result.rows[0]?.total ?? 0,
+  };
 }
 
 /** The markets with these ids, in this order. */
