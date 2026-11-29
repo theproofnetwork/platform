@@ -265,7 +265,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
 
 /**
  * Where each part goes in each size, as in the mockups. `wide` falls back to
- * `narrow`'s arrangement in a narrow container, so one list works on a phone.
+ * `narrow`'s arrangement in a narrow container, so one list works on a phone, keeping its chart.
  */
 function Layout({
   size,
@@ -299,25 +299,28 @@ function Layout({
         </div>
       </div>
     );
-  const narrow = (
+  /** With `chart`, the plot sits between the volume and the value (a wide card on a phone, #171). */
+  const stacked = (chart: ReactNode) => (
     <div className="space-y-1.5">
       {title}
       <div className={meta}>
         {a}
         {b}
       </div>
-      <div className="flex items-baseline justify-between gap-3">
+      <div className={cn('flex justify-between gap-3', chart ? 'items-center' : 'items-baseline')}>
         {volume}
+        {chart && <div className="min-w-0 flex-1">{chart}</div>}
         {value}
       </div>
     </div>
   );
+  const narrow = stacked(null);
   if (size === 'narrow') return narrow;
   if (size === 'wide')
     return (
       <div className="@container">
         {/* Side by side from 28rem, so it keeps its chart in a half-width column (the home page's grid, issue #77). */}
-        <div className="@md:hidden">{narrow}</div>
+        <div className="@md:hidden">{stacked(plot)}</div>
         <div className="hidden items-center gap-4 @md:flex">
           {/* The title takes what the chart and the numbers leave; without a plot (no trades yet), that too (#171). */}
           <div className="min-w-0 flex-1 space-y-1.5">
