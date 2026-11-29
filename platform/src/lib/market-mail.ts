@@ -42,11 +42,12 @@ function notes(m: MarketMailFooter): string[] {
  */
 export function renderResolutionMail(input: ResolutionMail): RenderedMail {
   const m = { ...input, title: untrustedText(input.title, BODY_TITLE_CHARS) };
-  const short = (t: string) => untrustedText(t, SUBJECT_TITLE_CHARS);
+  // From the title as written: broken text broken again would read `[[.]]`.
+  const short = untrustedText(input.title, SUBJECT_TITLE_CHARS);
   const one = m.markets.length === 1 ? m.markets[0] : null;
   const subject = one
-    ? `“${short(m.title)}” ${one.label} resolved ${one.outcome.toUpperCase()}`
-    : `${m.markets.length} markets on “${short(m.title)}” resolved`;
+    ? `“${short}” ${one.label} resolved ${one.outcome.toUpperCase()}`
+    : `${m.markets.length} markets on “${short}” resolved`;
   const lead = one
     ? `The market ${m.problemId} “${m.title}” ${one.label} resolved ${one.outcome.toUpperCase()}.`
     : `${m.markets.length} markets of ${m.problemId}, “${m.title}”, resolved.`;
@@ -56,7 +57,7 @@ export function renderResolutionMail(input: ResolutionMail): RenderedMail {
     title: one ? 'A market resolved' : 'Markets resolved',
     byline: m.title,
     blocks: [
-      { kind: 'p', text: lead },
+      { kind: 'p', text: lead, untrusted: true },
       {
         kind: 'table',
         caption: 'How they resolved.',

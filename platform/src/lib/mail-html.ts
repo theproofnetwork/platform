@@ -15,7 +15,8 @@
  * Mail clients ignore stylesheets and web fonts, so everything is inline
  * styles over tables, in the system fonts the site's tokens name. `INK` and
  * the rest copy the tokens in `app/globals.css`; keep them in step.
- * Everything supplied is escaped, and only http(s) URLs become links.
+ * Everything supplied is escaped, and only http(s) URLs become links, never
+ * in a paragraph marked `untrusted`.
  */
 
 const INK = '#1d1d1d';
@@ -46,7 +47,8 @@ export interface TableCell {
  * the block out of it.
  */
 export type MailBlock = { plain?: string } & (
-  | { kind: 'p'; text: string }
+  /** `untrusted`: it holds text someone else wrote (`untrustedText`), so nothing in it is made a link. */
+  | { kind: 'p'; text: string; untrusted?: boolean }
   /** A one-time code, set large between rules; `label` is its small-caps heading. Plain: just `plain`, so say the code there. */
   | { kind: 'code'; label: string; code: string; plain: string }
   /** A button. Plain: the URL on its own line. */
@@ -111,7 +113,7 @@ function htmlOf(doc: MailDoc): string {
     .map((b) => {
       switch (b.kind) {
         case 'p':
-          return `<p style="margin:0 0 16px">${inline(b.text)}</p>`;
+          return `<p style="margin:0 0 16px">${b.untrusted ? plainHtml(b.text) : inline(b.text)}</p>`;
         case 'code':
           return (
             `<div style="margin:8px 0 22px;text-align:center">` +
@@ -202,23 +204,54 @@ function tableHtml(b: Extract<MailBlock, { kind: 'table' }>, n: number): string 
 
 const URL_PATTERN = /https?:\/\/[^\s<>"]+/g;
 
-/** A scheme, and a host name with a top-level domain: what a mail client would turn into a link. */
-const SCHEME = /\b([a-z][a-z0-9+.-]*):\/\//gi;
-const HOST = /\b([a-z0-9-]+)\.([a-z]{2,})\b/gi;
+/** Control characters and line separators: they become spaces. */
+const CONTROL = /[\p{Cc}\u2028\u2029]/gu;
+/** Never seen, yet they change what is read: bidi controls, zero-width spaces and joiners, soft hyphens, tags. */
+const INVISIBLE = /[\p{Cf}\p{Cs}]/gu;
+/** Every `://`, wherever it is (`_https://` too). */
+const SCHEME_SEPARATOR = /:\/\//g;
+/**
+ * Every full stop between two characters that aren't spaces: `.`, and `。` and `｡`, which browsers also read as
+ * the dot of a host name. Lookarounds, so that `a.b.c` and `a..b` break at every dot.
+ */
+const DOT = /(?<=\S)[.\u3002\uff61](?=\S)/gu;
 
 /**
- * Text someone else wrote (a problem's title, a name), made fit for a mail (issue #94): on one line,
- * cut to `max` characters, and with anything that looks like a URL broken (`evil[.]com`,
- * `https[:]//`), so neither this renderer nor a mail client makes it a link. Our mail must
- * never carry a link a stranger chose.
+ * At most `max` code points of `text`, with `…` when it was cut. It never splits a character a reader sees as
+ * one (an emoji with its modifiers, a flag), nor a surrogate pair.
+ */
+function cutTo(text: string, max: number): string {
+  if (Array.from(text).length <= max) return text;
+  const graphemes =
+    typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text), (s) => s.segment)
+      : Array.from(text);
+  let out = '';
+  let points = 0;
+  for (const g of graphemes) {
+    const n = Array.from(g).length;
+    if (points + n > max - 1) break;
+    out += g;
+    points += n;
+  }
+  return `${out.trimEnd()}…`;
+}
+
+/**
+ * Text someone else wrote (a problem's title), made fit for a mail (issue #94): normalized (NFKC, so
+ * look-alike dots, colons and slashes are plain ones), without invisible characters, on one line, cut to
+ * `max` code points, and with every `://` and every dot inside a word broken (`https[:]//evil[.]com`, also
+ * `3[.]1`), so neither this renderer nor a mail client can make a link of it. Our mail must never carry a
+ * link a stranger chose. In the HTML, put it only in blocks marked `untrusted`, which are never linked.
  */
 export function untrustedText(text: string, max: number): string {
   const line = text
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .normalize('NFKC')
+    .replace(CONTROL, ' ')
+    .replace(INVISIBLE, '')
     .replace(/\s+/g, ' ')
     .trim();
-  const cut = line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
-  return cut.replace(SCHEME, '$1[:]//').replace(HOST, '$1[.]$2');
+  return cutTo(line, max).replace(SCHEME_SEPARATOR, '[:]//').replace(DOT, '[.]');
 }
 
 /** Text as written: escaped, line breaks kept, http(s) URLs as links. */
@@ -234,6 +267,11 @@ function inline(text: string): string {
   }
   out += escapeHtml(text.slice(last));
   return out.replace(/\n/g, '<br>');
+}
+
+/** Text as written: escaped, line breaks kept, and no links. */
+function plainHtml(text: string): string {
+  return escapeHtml(text).replace(/\n/g, '<br>');
 }
 
 function escapeHtml(s: string): string {
