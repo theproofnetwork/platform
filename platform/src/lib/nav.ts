@@ -14,7 +14,7 @@ export const accountPath = '/account';
  * sign in when signed out (issue #72).
  */
 export const NAV_LINKS = [
-  { href: '/markets', label: 'Markets', title: 'Every market' },
+  { href: '/', label: 'Markets', title: 'Every market' },
   { href: portfolioPath, label: 'Portfolio', title: 'Your positions', signedIn: true },
   { href: rankingPath, label: 'Ranking', title: 'Traders by realised profit' },
   { href: createPath, label: 'Open', title: 'Open a market' },

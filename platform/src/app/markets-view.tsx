@@ -1,4 +1,4 @@
-import { Funnel, Plus } from 'lucide-react';
+import { Funnel } from 'lucide-react';
 import { defaultSearchMode } from '@/lib/search-ranking';
 import { rankedSearchBudget, searchBudget } from '@/server/search-budget';
 import Link from 'next/link';
@@ -67,8 +67,6 @@ const SORT_LABELS: Record<MarketSort, string> = {
 /** Markets per page in the main list, and in each section pinned above it. */
 const PAGE = 50;
 const SECTION_PAGE = 10;
-/** How many trending problems the home page shows in place of the full list (issue #76). */
-const TRENDING_SHOWN = 10;
 /** The most used tags shown above the list, and how many "more" opens; `GET /api/v1/tags` has them all. */
 const TAGS_SHOWN = 3;
 const TAGS_MORE = 50;
@@ -95,10 +93,8 @@ async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, curso
  * The home page, after acceptodds': a search, a status filter, the most used
  * tags, and, for a signed-in viewer who is not searching, the markets they
  * hold shares in and then the problems they follow, pinned above the rest.
- * Below them, until the viewer searches, filters, sorts or asks for all
- * markets (`?list=all`), the top {@link TRENDING_SHOWN} trending problems
- * (`sort=trending`, issue #76) stand in for the full list, with a link to it;
- * when nothing trends, the full list shows as before.
+ * Below them every other market, a page at a time, the recently active first (#171: one page for all
+ * markets, the viewer's own first, in place of a trending few and a separate markets page).
  * A problem is listed in one section only: held beats followed beats the rest.
  * Every section has one row per problem; "My positions" names each market held on it.
  */
@@ -114,8 +110,9 @@ export async function MarketsView({
   mode: 'dashboard' | 'markets';
 }) {
   const sp = await searchParams;
+  // One page for every market and the viewer's own (#171): `/markets` redirects here.
   const dashboard = mode === 'dashboard';
-  const base = dashboard ? '/' : '/markets';
+  const base = '/';
   const status: Status = (STATUSES as readonly string[]).includes(one(sp.status) ?? '')
     ? (one(sp.status) as Status)
     : 'open';
@@ -127,7 +124,8 @@ export async function MarketsView({
   // Without a `sort`, a search with words ranks by relevance, and anything else is newest first.
   // The menu offers the default as "" (no `sort`), so a new search goes back to best match.
   const words = rankTerms(parsed?.node ?? null).length > 0;
-  const defaultSort: MarketSort = words ? 'relevance' : 'new';
+  // Browsing, the markets with something going on first (#171).
+  const defaultSort: MarketSort = words ? 'relevance' : 'active';
   // Trending is a section of its own, not an order of the full list.
   const sorts = MARKET_SORTS.filter((s) => (s !== 'relevance' || words) && s !== defaultSort && s !== 'trending');
   const sort = sorts.find((s) => s === one(sp.sort));
@@ -144,14 +142,9 @@ export async function MarketsView({
       ? await searchBudget(new Request('https://search.local', { headers: await headers() }), me)
       : false;
   const pins = dashboard && me !== undefined && !q;
-  // `?list=all` asks for the full list, which trending otherwise stands in for.
-  const listAll = !dashboard;
-  // Not searching, filtering or sorting: where trending stands in for the full list.
-  const browsingAll = !q && status === 'open' && sort === undefined;
-  const browsing = browsingAll && one(sp.cursor) === undefined && !listAll;
   const except = { exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined };
 
-  const [held, followed, all, trending, tags] = await Promise.all([
+  const [held, followed, all, tags] = await Promise.all([
     // One row per problem, like the other lists; the row lists every market held on it.
     pins ? section({ status, heldBy: me, grouped: true }, one(sp.hcursor), SECTION_PAGE) : null,
     // Grouped, `exceptHeldBy` leaves out every problem with a market in "My positions".
@@ -165,31 +158,17 @@ export async function MarketsView({
         semanticAllowed,
         ...except,
         grouped: true,
-        sort,
+        sort: sort ?? defaultSort,
       },
       one(sp.cursor),
-      // On the dashboard, the newest few: they stand in for trending when nothing trends.
-      dashboard ? TRENDING_SHOWN : PAGE,
+      PAGE,
     ),
-    // The same list as `GET /api/v1/markets?sort=trending&status=open&grouped=true&limit=10`.
-    browsing
-      ? listMarkets({
-          status: 'open',
-          ...except,
-          grouped: true,
-          sort: 'trending',
-          summary: true,
-          limit: TRENDING_SHOWN,
-        })
-      : null,
     listTags({ limit: TAGS_MORE }),
   ]);
-  const showTrending = trending !== null && trending.items.length > 0;
-  const newest = all.items;
   const cardList = await cardsFor([
     ...(held?.items ?? []),
     ...(followed?.items ?? []),
-    ...(showTrending ? trending.items : all.items),
+    ...all.items,
   ]);
   const cards = new Map(cardList.map((c) => [c.focus, c]));
   const holdings =
@@ -221,7 +200,7 @@ export async function MarketsView({
   // a section's "more" link keeps the others' pages.
   const href = (patch: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries({ status, q, sort, list: listAll ? 'all' : undefined, ...patch }))
+    for (const [k, v] of Object.entries({ status, q, sort, ...patch }))
       if (v) params.set(k, v);
     if (params.get('status') === 'open') params.delete('status');
     if (params.get('sort') === defaultSort) params.delete('sort');
@@ -236,8 +215,7 @@ export async function MarketsView({
   const search = (
     // A plain GET form, so search works without JavaScript. It filters as it is typed (#78): on the dashboard, by
     // moving to the markets page, whose box takes over the typing.
-    <form id="search" action="/markets" method="get" role="search" className="flex gap-2">
-      {dashboard && status !== 'open' && <input type="hidden" name="status" value={status} />}
+    <form id="search" action="/" method="get" role="search" className="flex gap-2">
       <SearchInput
         live="navigate"
         name="q"
@@ -251,7 +229,7 @@ export async function MarketsView({
       </Button>
       <SearchHelp />
       {/* On a phone the sort and status fold into this one menu, with the search syntax. */}
-      {!dashboard && (
+      {
         <Filters
           sorts={[undefined, ...sorts].map((s) => ({
             label: SORT_LABELS[s ?? defaultSort],
@@ -261,7 +239,7 @@ export async function MarketsView({
           statuses={STATUSES.map((s) => ({ label: s, href: href({ status: s }), current: s === status }))}
           active={status !== 'open' || sort !== undefined}
         />
-      )}
+      }
     </form>
   );
 
@@ -300,102 +278,69 @@ export async function MarketsView({
             </div>
             {tutorial && <OnboardingStrip example={example} signedIn={me !== undefined} />}
           </Collapsible>
-          {search}
         </>
-      ) : (
-        <>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="font-serif text-[30px] leading-tight font-normal max-sm:text-2xl">Markets</h1>
-            <Button asChild variant="outline" size="md" className="font-serif text-[15px]">
-              <Link href={createPath}>
-                <Plus aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-4 -translate-y-px" />
-                Open a market
-              </Link>
-            </Button>
-          </div>
-          {search}
+      ) : null}
+      <>
+        {search}
 
-          {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
+        {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
 
-          <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
-            {q && (
-              <span>
-                {all.semantic ? 'Top matches: ' : all.candidateCount !== undefined ? 'Top keyword matches: ' : ''}
-                {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
-                {statusFilter !== 'all' && `, ${statusFilter}`}.
-              </span>
-            )}
-            {/* The most used tags on the left; Sort and Filter on the right. */}
-            {tags.length > 0 && (
-              <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
-                <span className="mr-0.5">Tags:</span>
-                {tags.slice(0, TAGS_SHOWN).map((t) => (
-                  <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
-                ))}
-                {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
-              </nav>
-            )}
-            <span className="flex-1" />
-            {/* Sort and Filter side by side, the same menu each (#158). Part of the search form: changing either
+        <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
+          {q && (
+            <span>
+              {all.semantic ? 'Top matches: ' : all.candidateCount !== undefined ? 'Top keyword matches: ' : ''}
+              {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
+              {statusFilter !== 'all' && `, ${statusFilter}`}.
+            </span>
+          )}
+          {/* The most used tags on the left; Sort and Filter on the right. */}
+          {tags.length > 0 && (
+            <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
+              <span className="mr-0.5">Tags:</span>
+              {tags.slice(0, TAGS_SHOWN).map((t) => (
+                <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
+              ))}
+              {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
+            </nav>
+          )}
+          <span className="flex-1" />
+          {/* Sort and Filter side by side, the same menu each (#158). Part of the search form: changing either
                 searches again, keeping the words. Keyed by their value: Next keeps a page's client state when only
                 the query changes. */}
-            <div className="flex items-center gap-4 narrow:hidden">
-              <SortSelect
-                key={`sort-${sort ?? ''}`}
-                name="sort"
-                form="search"
-                defaultValue={sort ?? ''}
-                autoComplete="off"
-                submitOnChange
-              >
-                <option value="">{SORT_LABELS[defaultSort]}</option>
-                {sorts.map((s) => (
-                  <option key={s} value={s}>
-                    {SORT_LABELS[s]}
-                  </option>
-                ))}
-              </SortSelect>
-              <SortSelect
-                label="Filter"
-                key={`status-${status}`}
-                name="status"
-                form="search"
-                defaultValue={status === 'open' ? '' : status}
-                autoComplete="off"
-                submitOnChange
-              >
-                {STATUSES.map((s) => (
-                  <option key={s} value={s === 'open' ? '' : s}>
-                    {STATUS_LABELS[s]}
-                  </option>
-                ))}
-              </SortSelect>
-            </div>
+          <div className="flex items-center gap-4 narrow:hidden">
+            <SortSelect
+              key={`sort-${sort ?? ''}`}
+              name="sort"
+              form="search"
+              defaultValue={sort ?? ''}
+              autoComplete="off"
+              submitOnChange
+            >
+              <option value="">{SORT_LABELS[defaultSort]}</option>
+              {sorts.map((s) => (
+                <option key={s} value={s}>
+                  {SORT_LABELS[s]}
+                </option>
+              ))}
+            </SortSelect>
+            <SortSelect
+              label="Filter"
+              key={`status-${status}`}
+              name="status"
+              form="search"
+              defaultValue={status === 'open' ? '' : status}
+              autoComplete="off"
+              submitOnChange
+            >
+              {STATUSES.map((s) => (
+                <option key={s} value={s === 'open' ? '' : s}>
+                  {STATUS_LABELS[s]}
+                </option>
+              ))}
+            </SortSelect>
           </div>
-
-          {all.total === 0 && (
-            <EmptyState>
-              {q ? (
-                <>
-                  No {status === 'all' ? '' : `${status} `}markets match “{q}”.
-                </>
-              ) : status === 'open' ? (
-                <>
-                  No open markets yet. <Link href={createPath}>Open one</Link>.
-                </>
-              ) : (
-                <>No {status === 'all' ? '' : `${status} `}markets.</>
-              )}
-            </EmptyState>
-          )}
-          {all.total > 0 && (
-            <section id="all">
-              <MarketList items={all.items} cards={cards} />
-              <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', '')} />
-            </section>
-          )}
-        </>
-      )}
+        </div>
+      </>
 
       {held && held.total > 0 && (
         <Collapsible
@@ -429,23 +374,30 @@ export async function MarketsView({
         </Collapsible>
       )}
 
-      {dashboard && (
-        <section id="trending">
-          <div className="mt-7 mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
-            <SectionHeading as="h2">{showTrending ? 'Trending' : 'Newest'}</SectionHeading>
-            <Button asChild variant="quiet" className="font-serif text-sm">
-              <Link href="/markets">All markets ({all.total.toLocaleString('en')}) →</Link>
-            </Button>
-          </div>
-          {showTrending ? (
-            <MarketList items={trending.items} cards={cards} />
-          ) : all.total === 0 ? (
-            <EmptyState>
+      {(held?.total ?? 0) + (followed?.total ?? 0) > 0 && (
+        <SectionHeading as="h2" className="mt-7 mb-2">
+          {q ? 'Other matches' : 'All markets'}
+        </SectionHeading>
+      )}
+      {all.total === 0 && (
+        <EmptyState>
+          {q ? (
+            <>
+              No {status === 'all' ? '' : `${status} `}markets match “{q}”.
+            </>
+          ) : status === 'open' ? (
+            <>
               No open markets yet. <Link href={createPath}>Open one</Link>.
-            </EmptyState>
+            </>
           ) : (
-            <MarketList items={newest} cards={cards} />
+            <>No {status === 'all' ? '' : `${status} `}markets.</>
           )}
+        </EmptyState>
+      )}
+      {all.total > 0 && (
+        <section id="all">
+          <MarketList items={all.items} cards={cards} />
+          <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', '')} />
         </section>
       )}
     </main>
