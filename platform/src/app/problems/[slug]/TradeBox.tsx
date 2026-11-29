@@ -6,7 +6,8 @@ import type { MarketJson, OutcomeLabel, PositionJson } from '@/components/market
 import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
 import { SignInLink } from '@/components/SignInLink';
-import { cn } from '@/components/ui';
+import { OUTCOME } from '@/components/outcome';
+import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { CURRENCY_PREFIX, CURRENCY_SUFFIX, money, pct, shares as sharesText } from '@/lib/format';
 import { parseUnits } from '@/lib/money';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
@@ -130,160 +131,158 @@ export function TradeBox({
         )}
       </div>
 
-      <div role="tablist" aria-label="Buy or sell" className="mt-3 flex gap-5 border-b border-rule-soft px-5">
-        {(['buy', 'sell'] as const).map((m) => (
-          <button
-            key={m}
-            role="tab"
-            type="button"
-            aria-selected={mode === m}
-            onClick={() => {
-              setMode(m);
-              setAmount('');
-            }}
-            className={cn(
-              '-mb-px cursor-pointer border-b-2 pb-2 text-[15px]',
-              mode === m ? 'border-ink font-medium text-ink' : 'border-transparent text-muted hover:text-ink',
-            )}
-          >
-            {m === 'buy' ? 'Buy' : 'Sell'}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        value={mode}
+        onValueChange={(m) => {
+          setMode(m as 'buy' | 'sell');
+          setAmount('');
+        }}
+      >
+        <TabsList aria-label="Buy or sell" className="mt-3 gap-5 border-b border-rule-soft px-5">
+          {(['buy', 'sell'] as const).map((m) => (
+            <TabsTrigger
+              key={m}
+              value={m}
+              className="border-0 border-b-2 px-0 pt-0 pb-2 data-[state=active]:border-ink data-[state=active]:bg-transparent data-[state=active]:font-medium"
+            >
+              {m === 'buy' ? 'Buy' : 'Sell'}
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-      <div className="px-5 pt-4 pb-5">
-        <div role="radiogroup" aria-label="Yes or No" className="grid grid-cols-2 gap-2">
-          {SIDES.map((s) => {
-            const on = side === s;
-            return (
-              <button
-                key={s}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => setSide(s)}
-                className={cn(
-                  'cursor-pointer border py-2.5 text-[15px] transition-colors',
-                  on
-                    ? s === 'yes'
-                      ? 'border-up bg-up text-white'
-                      : 'border-down bg-down text-white'
-                    : 'border-rule bg-highlight text-subtle hover:border-rule-strong',
-                )}
-              >
-                {s === 'yes' ? 'Yes' : 'No'} <span className="font-mono font-medium">{pct(priceOf(market, s))}</span>
-              </button>
-            );
-          })}
-        </div>
+        {/* One panel for both: what it asks for changes with the tab. */}
+        <TabsContent value={mode} className="px-5 pt-4 pb-5">
+          <SegmentedControl
+            aria-label="Yes or No"
+            size="lg"
+            className="gap-2"
+            value={side}
+            onValueChange={setSide}
+            options={SIDES.map((s) => ({
+              value: s,
+              label: (
+                <>
+                  {s === 'yes' ? 'Yes' : 'No'} <span className="font-mono font-medium">{pct(priceOf(market, s))}</span>
+                </>
+              ),
+              selectedClassName: `${OUTCOME[s].selected} data-[state=off]:bg-highlight data-[state=off]:text-subtle data-[state=off]:hover:border-rule-strong`,
+            }))}
+          />
 
-        <label className="mt-5 flex items-center justify-between gap-3">
-          <span className="text-[15px]">{mode === 'buy' ? 'Amount' : 'Shares'}</span>
-          <span className="flex min-w-0 items-baseline font-mono text-[34px] leading-none">
-            {mode === 'buy' && <span className={cn(value ? 'text-ink' : 'text-faint')}>{CURRENCY_PREFIX}</span>}
-            <input
-              inputMode="decimal"
-              placeholder="0"
-              value={amount}
-              disabled={!open || busy}
-              aria-label={mode === 'buy' ? 'Amount to stake' : 'Shares to sell'}
-              onChange={(e) => setAmount(e.target.value)}
-              style={{ width: `${Math.max(1, amount.length || 1)}ch` }}
-              className="min-w-0 bg-transparent text-right placeholder:text-faint focus:outline-none"
-            />
-            {mode === 'buy' && <span className="text-[22px] text-faint">{CURRENCY_SUFFIX}</span>}
-          </span>
-        </label>
+          <label className="mt-5 flex items-center justify-between gap-3">
+            <span className="text-[15px]">{mode === 'buy' ? 'Amount' : 'Shares'}</span>
+            <span className="flex min-w-0 items-baseline font-mono text-[34px] leading-none">
+              {mode === 'buy' && <span className={cn(value ? 'text-ink' : 'text-faint')}>{CURRENCY_PREFIX}</span>}
+              <input
+                inputMode="decimal"
+                placeholder="0"
+                value={amount}
+                disabled={!open || busy}
+                aria-label={mode === 'buy' ? 'Amount to stake' : 'Shares to sell'}
+                onChange={(e) => setAmount(e.target.value)}
+                style={{ width: `${Math.max(1, amount.length || 1)}ch` }}
+                className="min-w-0 bg-transparent text-right placeholder:text-faint focus:outline-none"
+              />
+              {mode === 'buy' && <span className="text-[22px] text-faint">{CURRENCY_SUFFIX}</span>}
+            </span>
+          </label>
 
-        <div className="mt-3 flex justify-end gap-1.5">
-          {mode === 'buy'
-            ? QUICK_ADD.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  disabled={!open || busy}
-                  onClick={() => add(n)}
-                  className="cursor-pointer border border-rule bg-highlight px-2.5 py-1 font-mono text-[13px] text-subtle hover:border-ink hover:text-ink disabled:opacity-50"
-                >
-                  +{CURRENCY_PREFIX}
-                  {n}
-                </button>
-              ))
-            : (
-                [
-                  ['25%', 4n],
-                  ['50%', 2n],
-                  ['Max', 1n],
-                ] as const
-              ).map(([label, d]) => (
-                <button
-                  key={label}
-                  type="button"
-                  disabled={!open || busy || held === 0n}
-                  onClick={() => setAmount(sharesText(held / d, 2))}
-                  className="cursor-pointer border border-rule bg-highlight px-2.5 py-1 font-mono text-[13px] text-subtle hover:border-ink hover:text-ink disabled:opacity-50"
-                >
-                  {label}
-                </button>
-              ))}
-        </div>
+          <div className="mt-3 flex justify-end gap-1.5">
+            {mode === 'buy'
+              ? QUICK_ADD.map((n) => (
+                  <Button
+                    key={n}
+                    type="button"
+                    variant="subtle"
+                    size="sm"
+                    disabled={!open || busy}
+                    onClick={() => add(n)}
+                    className="font-mono text-[13px]"
+                  >
+                    +{CURRENCY_PREFIX}
+                    {n}
+                  </Button>
+                ))
+              : (
+                  [
+                    ['25%', 4n],
+                    ['50%', 2n],
+                    ['Max', 1n],
+                  ] as const
+                ).map(([label, d]) => (
+                  <Button
+                    key={label}
+                    type="button"
+                    variant="subtle"
+                    size="sm"
+                    disabled={!open || busy || held === 0n}
+                    onClick={() => setAmount(sharesText(held / d, 2))}
+                    className="font-mono text-[13px]"
+                  >
+                    {label}
+                  </Button>
+                ))}
+          </div>
 
-        <div className="mt-4 min-h-5 text-[13px] text-subtle">
-          {!open ? (
-            <p>This market isn&apos;t trading{market.pause ? ': an admin has paused it.' : '.'}</p>
-          ) : tooSmall ? (
-            <p className="text-down">The smallest stake is {money(BigInt(MIN_STAKE_MICRO))}.</p>
-          ) : tooMany ? (
-            <p className="text-down">
-              You hold {sharesText(held, 2)} {side.toUpperCase()}.
-            </p>
-          ) : quote && cost !== null && order !== null ? (
-            mode === 'buy' ? (
-              <p className="flex justify-between">
-                <span>
-                  To win if {side === 'yes' ? 'proved' : 'not proved'} · avg {pct(Number(cost) / Number(order))}
-                </span>
-                <b className="font-mono text-[15px] text-up">{money(order)}</b>
+          <div className="mt-4 min-h-5 text-[13px] text-subtle">
+            {!open ? (
+              <p>This market isn&apos;t trading{market.pause ? ': an admin has paused it.' : '.'}</p>
+            ) : tooSmall ? (
+              <p className="text-down">The smallest stake is {money(BigInt(MIN_STAKE_MICRO))}.</p>
+            ) : tooMany ? (
+              <p className="text-down">
+                You hold {sharesText(held, 2)} {side.toUpperCase()}.
               </p>
-            ) : (
-              <p className="flex justify-between">
-                <span>You receive</span>
-                <b className="font-mono text-[15px] text-ink">{money(-cost)}</b>
+            ) : quote && cost !== null && order !== null ? (
+              mode === 'buy' ? (
+                <p className="flex justify-between">
+                  <span>
+                    To win if {side === 'yes' ? 'proved' : 'not proved'} · avg {pct(Number(cost) / Number(order))}
+                  </span>
+                  <b className="font-mono text-[15px] text-up">{money(order)}</b>
+                </p>
+              ) : (
+                <p className="flex justify-between">
+                  <span>You receive</span>
+                  <b className="font-mono text-[15px] text-ink">{money(-cost)}</b>
+                </p>
+              )
+            ) : mode === 'sell' ? (
+              <p>
+                You hold {sharesText(held, 2)} {side.toUpperCase()}.
               </p>
-            )
-          ) : mode === 'sell' ? (
-            <p>
-              You hold {sharesText(held, 2)} {side.toUpperCase()}.
-            </p>
-          ) : null}
-          {note && <p className={cn('mt-1', note.ok ? 'text-up' : 'text-down')}>{note.text}</p>}
-        </div>
+            ) : null}
+            {note && <p className={cn('mt-1', note.ok ? 'text-up' : 'text-down')}>{note.text}</p>}
+          </div>
 
-        {signedIn ? (
-          <button
-            type="button"
-            disabled={!quote || order === null || busy}
-            onClick={trade}
-            className="mt-2 w-full cursor-pointer bg-ink py-3 text-[15px] font-semibold text-white disabled:cursor-default disabled:opacity-40"
-          >
-            {busy ? 'Trading…' : 'Trade'}
-          </button>
-        ) : (
-          <SignInLink className="mt-2 block w-full bg-ink py-3 text-center text-[15px] font-semibold text-white hover:no-underline">
-            Sign in
-          </SignInLink>
-        )}
+          {signedIn ? (
+            <Button
+              type="button"
+              size="lg"
+              disabled={!quote || order === null || busy}
+              onClick={trade}
+              className="mt-2"
+            >
+              {busy ? 'Trading…' : 'Trade'}
+            </Button>
+          ) : (
+            <Button asChild size="lg" className="mt-2">
+              <SignInLink>Sign in</SignInLink>
+            </Button>
+          )}
 
-        {onTimeline && (
-          <button
-            type="button"
-            onClick={onTimeline}
-            className="mt-3 w-full cursor-pointer text-center text-[13px] text-muted underline decoration-dotted underline-offset-2 hover:text-ink"
-          >
-            Estimate the timeline across due dates
-          </button>
-        )}
-      </div>
+          {onTimeline && (
+            <Button
+              type="button"
+              variant="quiet"
+              onClick={onTimeline}
+              className="mt-3 block w-full font-sans text-[13px]"
+            >
+              Estimate the timeline across due dates
+            </Button>
+          )}
+        </TabsContent>
+      </Tabs>
       <FirstTradeDialog trade={first} onClose={() => setFirst(null)} />
       <p className="border-t border-rule-soft px-5 py-2.5 text-center text-[12px] text-faint">
         Play money. By trading, you agree to the{' '}

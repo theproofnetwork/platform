@@ -25,6 +25,8 @@ const button = cva('cursor-pointer text-center hover:no-underline disabled:curso
     size: {
       /** Full width, under the field above it: a form's action. */
       block: 'mt-2 block w-full p-2 font-sans text-sm leading-[normal]',
+      /** Full width and tall: the one action of a panel built around it (the trade box's Trade). */
+      lg: 'block w-full px-3 py-3 font-sans text-[15px] leading-[normal]',
       md: 'px-3 py-1.5 font-sans text-sm leading-[normal]',
       sm: 'px-2 py-1 font-sans text-sm leading-[normal]',
       /** No box of its own: takes the surrounding text's font, for `link` and `quiet`. */
