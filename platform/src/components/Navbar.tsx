@@ -5,6 +5,7 @@ import { qed, CURRENCY_GAP, CURRENCY } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
 import { accountPath, navLinks, portfolioPath } from '@/lib/nav';
 import { Logo } from './Logo';
+import { SignInLink } from './SignInLink';
 import { NavTabs } from './NavTabs';
 import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui';
 
@@ -49,7 +50,7 @@ export async function Navbar() {
             </>
           ) : (
             <Button asChild variant="outline" size="sm" className="shrink-0 px-2.5 font-serif text-[15px]">
-              <Link href="/sign-in">Sign in</Link>
+              <SignInLink>Sign in</SignInLink>
             </Button>
           )}
           <Popover>

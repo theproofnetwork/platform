@@ -6,7 +6,7 @@ import { positionChange, type PositionJson } from './market-types';
 import { useOrder, type OrderResult } from './orders';
 import { OUTCOME } from './outcome';
 import { SellDialog } from './SellDialog';
-import { Badge, cn, Hint, Note, Table, TableBody, TableCaption, Td, Th, ScrollArea } from './ui';
+import { Badge, cn, Hint, Note, Table, TableBody, TableCaption, Td, Th, ScrollArea, Tip } from './ui';
 import { CURRENCY, money, pct, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath } from '@/lib/paths';
 
@@ -167,21 +167,18 @@ function Row({
         {money(p.sharesMicro)}
         {payoutMultiple(p) && <span className="ml-1 font-sans text-[11px] text-muted">{payoutMultiple(p)}</span>}
       </Td>
-      <Td
-        numeric
-        className={`pl-6 ${pnlClass(change)}`}
-        title={p.saleValueMicro === null ? NO_SALE_VALUE : `Selling it all now pays ${money(p.saleValueMicro)}`}
-      >
-        {change === null ? (
+      <Td numeric className={`pl-6 ${pnlClass(change)}`}>
+        {/* Without a sale value, footnote c says why. */}
+        {change === null || p.saleValueMicro === null ? (
           <>
             <Hint hint={NO_SALE_VALUE} align="center">
-              —
+              —<span className="sr-only"> {NO_SALE_VALUE}</span>
             </Hint>
           </>
-        ) : absolute ? (
-          signedMoney(change)
         ) : (
-          signedPctOf(change, basis)
+          <Tip content={`Selling it all now pays ${money(p.saleValueMicro)}`}>
+            <span tabIndex={0}>{absolute ? signedMoney(change) : signedPctOf(change, basis)}</span>
+          </Tip>
         )}
       </Td>
       {/* Pinned to the right edge: on a phone the table scrolls, and "Sell" was out of sight (issue #48). */}

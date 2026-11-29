@@ -20,7 +20,9 @@ export function Tip({
   className?: string;
 }) {
   return (
-    <T.Provider delayDuration={0} skipDelayDuration={0}>
+    // Not hoverable (#78): it says one thing and closes as the pointer leaves its trigger. Hover cards with links
+    // (`HoverPopover`) are the ones to move into.
+    <T.Provider delayDuration={0} skipDelayDuration={0} disableHoverableContent>
       <T.Root>
         <T.Trigger asChild>{children}</T.Trigger>
         <T.Portal>
@@ -29,7 +31,7 @@ export function Tip({
             sideOffset={6}
             collisionPadding={16}
             className={cn(
-              'z-50 max-w-72 rounded-[3px] bg-ink px-2 py-1 font-sans text-[13px] leading-snug text-card shadow-sm',
+              'pointer-events-none z-50 max-w-72 rounded-[3px] bg-ink px-2 py-1 font-sans text-[13px] leading-snug text-card shadow-sm',
               className,
             )}
           >
