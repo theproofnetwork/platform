@@ -90,7 +90,7 @@ export const accounts = pgTable(
  * How a person agreed to a version of the terms of use (issue #103):
  *
  * - `confirm`: confirming a sign-up by the mailed code or link, on a page that says so;
- * - `sign_in_link`: a mailed sign-in link that made the account, on a page that says so;
+ * - `signin`: a mailed sign-in link that made the account; the sign-in page and the link's page say so;
  * - `banner`: "I agree" on the site (`POST /me/terms` with a session);
  * - `api_key`: `POST /me/terms` with an API key, an agent at its person's word;
  * - `agent_link`: approving an agent's link (`/agent/connect/<id>`);
@@ -98,7 +98,7 @@ export const accounts = pgTable(
  */
 export const termsAcceptanceHow = pgEnum('terms_acceptance_how', [
   'confirm',
-  'sign_in_link',
+  'signin',
   'banner',
   'api_key',
   'agent_link',

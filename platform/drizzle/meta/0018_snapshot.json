@@ -1,5 +1,5 @@
 {
-  "id": "7da6cf6d-2fab-48ad-9968-b3245001812c",
+  "id": "90f717e8-9af3-468f-82c1-99494dd34d84",
   "prevId": "e20492a8-16a2-4cd5-9976-62ff9670dc67",
   "version": "7",
   "dialect": "postgresql",
@@ -5111,7 +5111,7 @@
       "schema": "public",
       "values": [
         "confirm",
-        "sign_in_link",
+        "signin",
         "banner",
         "api_key",
         "agent_link",

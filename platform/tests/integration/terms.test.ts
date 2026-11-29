@@ -105,7 +105,7 @@ describe('agreeing where an account is made', () => {
     expect((await agreements((await accountOf('ada@ethz.ch'))!.id)).map((a) => a.how)).toEqual(['confirm']);
   });
 
-  it('I103: a sign-in link that makes an account records it as `sign_in_link`', async () => {
+  it('I103: a sign-in link that makes an account records it as `signin`', async () => {
     await authCall('POST', '/sign-in/magic-link', {
       body: { email: 'ada@example.org', callbackURL: '/verify-email', newUserCallbackURL: '/verify-email' },
     });
@@ -113,7 +113,7 @@ describe('agreeing where an account is made', () => {
     const me = await api('GET', '/me', { cookie });
     expect(me.body.terms.acceptedVersion).toBe(TERMS_VERSION);
     expect(me.body.balanceMicro).toBe(STARTING_MICRO.toString());
-    expect((await agreements(me.body.id)).map((a) => a.how)).toEqual(['sign_in_link']);
+    expect((await agreements(me.body.id)).map((a) => a.how)).toEqual(['signin']);
   });
 
   it('I103: a sign-in link for an existing account records nothing new', async () => {
