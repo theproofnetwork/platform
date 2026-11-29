@@ -1,10 +1,26 @@
-import { and, asc, count, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { fetches, runs } from '@/db/verify-schema';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
 import { canonical, SubmissionLocator } from '@/lib/locators';
+import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { ApiError } from './api/errors';
 import { requireReady } from './challenges';
 import { OPEN_RUNS, requireQuota, requireRoom } from './compute/quota';
@@ -30,7 +46,8 @@ import { afterVerdict } from './verification/outcome';
  * account's: a rejection is private, issue #144) is reused without a new run, a
  * queued or running one is not run twice. After `couldnt_finish` it queues a
  * new one (F-005-AC2), and after `stalled`, which was our fault. Only submissions made by a market's due date count
- * for it.
+ * for it, and the same code submitted again by its author within 2 days of a `couldnt_finish`, also past the due
+ * date: it counts as made when the first one was (issue #85).
  *
  * A market paused by an admin (issue #16) still takes submissions, but holds them: they are stored and their
  * repositories copied, and their runs start once the market is resumed (`releaseHeld`).
@@ -95,7 +112,27 @@ export async function createSubmission(
   if (existing && existing.status !== 'snapshotting') return { submission: existing, created: false };
   if (existing) return { submission: await finishSnapshot(existing, database), created: false };
   if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
-  if (now.getTime() >= market.dueAt.getTime()) {
+  // The same code again after it couldn't finish: it keeps the time of the first (issue #85).
+  const [again] = await database
+    .select({ createdAt: submissions.createdAt })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, market.challengeId),
+        eq(submissions.verifierId, market.verifierId),
+        eq(submissions.accountId, input.accountId),
+        eq(submissions.repoUrl, git.repoUrl),
+        eq(submissions.commit, git.commit),
+        eq(submissions.params, params),
+        eq(submissions.status, 'couldnt_finish'),
+        gt(submissions.decidedAt, new Date(now.getTime() - RESUBMIT_WINDOW_MS)),
+        notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
+      ),
+    )
+    .orderBy(asc(submissions.createdAt))
+    .limit(1);
+  const countsAt = again?.createdAt ?? now;
+  if (again ? countsAt.getTime() > market.dueAt.getTime() : now.getTime() >= market.dueAt.getTime()) {
     throw new EngineError('market_closed', `market ${market.id} is past its due date`);
   }
   if (pair.challenge.repoUrl && !pair.challenge.bundleSha256) {
@@ -142,6 +179,7 @@ export async function createSubmission(
           params,
           status: 'snapshotting',
           createdAt: now,
+          countsAt,
         })
         .returning();
       return row;
@@ -293,13 +331,13 @@ export async function releaseHeld(
       }
       if (outcome === 'cancel') {
         const message = 'Every market it counted for was voided, so it was not run.';
-        if (await endUnstarted(submission, 'market_voided', now, database, stillHeld, message)) done++;
+        if (await endUnstarted(submission, 'market_voided', now, database, undefined, stillHeld, message)) done++;
       }
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       // It stays held, and starts when others of its account are over.
       if (err.code === 'too_many_runs') continue;
-      if (await endUnstarted(submission, err.code, now, database, stillHeld)) done++;
+      if (await endUnstarted(submission, err.code, now, database, undefined, stillHeld)) done++;
     }
   }
   if (started) wakeMachines();
@@ -395,7 +433,7 @@ export async function finishSnapshots(
       if (!(err instanceof ApiError)) throw err;
       // It was made in time. It starts when others of its account are over.
       if (err.code === 'too_many_runs') continue;
-      if (await endUnstarted(submission, err.code, now, database)) done++;
+      if (await endUnstarted(submission, err.code, now, database, alarms)) done++;
     }
   }
   done += await releaseHeld(null, database, now);
@@ -408,7 +446,7 @@ export async function finishSnapshots(
   for (const { submission, copied: there } of overdue) {
     // Its account has had no room for it all day.
     if (there) {
-      if (await endUnstarted(submission, 'too_many_runs', now, database)) done++;
+      if (await endUnstarted(submission, 'too_many_runs', now, database, alarms)) done++;
       continue;
     }
     const [row] = await database
@@ -429,6 +467,7 @@ async function endUnstarted(
   reason: string,
   now: Date,
   database: Db,
+  alarms: Alarms | undefined,
   waiting: SQL | undefined = and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')),
   message = 'The submission could not be started.',
 ): Promise<boolean> {
@@ -437,6 +476,6 @@ async function endUnstarted(
     .set({ status: 'couldnt_finish', reason, message, decidedAt: now, heldAt: null })
     .where(waiting)
     .returning();
-  if (row) await afterVerdict(row, database);
+  if (row) await afterVerdict(row, database, alarms);
   return row !== undefined;
 }

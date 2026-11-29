@@ -58,6 +58,7 @@ import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
 import { CONTRACTS_EMAIL } from './MarketContract';
+import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
 import { TradingWidget } from './TradingWidget';
 
@@ -819,8 +820,14 @@ function SolvedBy({
                           {m.resolvedOutcome.toUpperCase()} ✓
                         </span>
                       ) : m.status === 'closed' ? (
-                        <Tip content="Past its due date: waiting for a verdict">
-                          <span className="text-xs text-muted">verifying</span>
+                        <Tip
+                          content={
+                            m.resubmitUntil
+                              ? `Past its due date. ${resubmitNote(m.resubmitUntil)}`
+                              : 'Past its due date: waiting for a verdict'
+                          }
+                        >
+                          <span className="text-xs text-muted">{m.resubmitUntil ? 'waiting' : 'verifying'}</span>
                         </Tip>
                       ) : (
                         <>

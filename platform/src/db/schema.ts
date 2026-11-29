@@ -710,8 +710,16 @@ export const submissions = pgTable(
     message: text('message'),
     /** The verdict's permanent evidence (F-005-AC6): `GET /api/v1/submissions/{id}/evidence`. */
     evidenceUrl: text('evidence_url'),
-    /** The submission time that counts against a market's due date. */
+    /** When it was made. */
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    /**
+     * The submission time that counts against a market's due date: its `createdAt`, except for the
+     * same code submitted again after a `couldnt_finish`, within 7 days of that result, which keeps
+     * the earlier one's (issue #85, `server/verification/outcome.ts`).
+     */
+    countsAt: timestamp('counts_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
     /** Why it stalled: `retries_exhausted`. */
@@ -739,6 +747,23 @@ export const submissions = pgTable(
       .where(sql`status not in ('couldnt_finish', 'stalled')`),
   ],
 );
+
+/**
+ * A market that waited past its due date for a `couldnt_finish` to be submitted again (issue #85), from
+ * the moment it started to: admins are told once per market and can look it over. Written by
+ * `verification/outcome.ts` (`settleDue`), never changed. Whether it still waits is
+ * `Market.resubmitUntil`, worked out from the submissions.
+ */
+export const marketHolds = pgTable('market_holds', {
+  marketId: uuid('market_id')
+    .primaryKey()
+    .references(() => markets.id),
+  /** The submission that couldn't finish and made the market wait. */
+  submissionId: uuid('submission_id')
+    .notNull()
+    .references(() => submissions.id),
+  createdAt: createdAt(),
+});
 
 /**
  * The global log, never a source of truth. No payload and no foreign keys, as

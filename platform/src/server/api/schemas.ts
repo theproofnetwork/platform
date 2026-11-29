@@ -441,6 +441,10 @@ export const Market = z
       .object({ submissionId: Id, handle: z.string() })
       .nullable()
       .meta({ description: 'On YES: the passing submission and who submitted it.' }),
+    resubmitUntil: TimestampOrNull.meta({
+      description:
+        'Past its due date: a submission made in time couldn’t finish, so the market doesn’t resolve NO before this time, and its submitter may submit it again until then. Null otherwise.',
+    }),
     pause: z.object({ since: Timestamp, reason: z.string() }).nullable().optional().meta({
       description:
         'Added 2026-11-29. Paused by an admin, or because its verifier or challenge is blocked, and why: no quotes or orders (`market_paused`), submissions are taken but held until it is resumed, and it doesn’t resolve meanwhile. On resume, a pause that began before the due date moves the due date out by its length. `null` or absent when not paused.',
@@ -863,7 +867,11 @@ export const Submission = z
     evidenceUrl: z.string().nullable().meta({
       description: 'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): the run’s logs and hashes.',
     }),
-    createdAt: Timestamp.meta({ description: 'What counts against a market’s due date.' }),
+    createdAt: Timestamp.meta({ description: 'When it was submitted.' }),
+    countsAt: Timestamp.meta({
+      description:
+        'What counts against a market’s due date: `createdAt`, except for the same locator submitted again by its submitter within 2 days of a `couldnt_finish`, also past the due date, which keeps the earlier one’s.',
+    }),
     decidedAt: TimestampOrNull,
     held: z.boolean().optional().meta({
       description:
