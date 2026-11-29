@@ -998,7 +998,7 @@ function likePrefix(text: string): string {
 /**
  * Traders whose handle, or a word of whose name, starts with `q`, for picking
  * whom to send money to (issue #70). Any account but the house's (decided on
- * #97: anyone can receive), and only its handle, name and whether an agent:
+ * #97: anyone can receive), and only its handle, name, whether an agent and whether banned:
  * never an email, an institution or whether an address signed up. Handles that
  * start with it first, then names; at most `limit`.
  */
@@ -1007,7 +1007,13 @@ export async function searchTraders(q: string, limit: number, database: Executor
   const handleMatch = sql`${accounts.handle} like ${prefix}`;
   const nameMatch = sql`lower(${accounts.displayName}) like ${prefix} or lower(${accounts.displayName}) like ${`% ${prefix}`}`;
   const rows = await database
-    .select({ handle: accounts.handle, displayName: accounts.displayName, isBot: accounts.isBot })
+    .select({
+      handle: accounts.handle,
+      displayName: accounts.displayName,
+      isBot: accounts.isBot,
+      // Banned accounts can still receive (issue #80), so they are listed, marked.
+      banned: sql<boolean>`${accounts.bannedAt} is not null`,
+    })
     .from(accounts)
     .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false)))
     .orderBy(sql`(${accounts.handle} = ${q.toLowerCase()}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))

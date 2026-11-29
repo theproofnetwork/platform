@@ -15,6 +15,8 @@ export interface Recipient {
   handle: string;
   displayName: string;
   isBot: boolean;
+  /** Banned by an admin (issue #80): it can still receive. */
+  banned?: boolean;
 }
 
 /** What the transfer endpoint's refusals mean, to a person. */
@@ -231,6 +233,7 @@ function RecipientPicker({
             >
               <bdi className="text-ink">{r.displayName}</bdi> <span className="text-muted">@{r.handle}</span>
               {r.isBot && <span className="text-muted"> (agent)</span>}
+              {r.banned && <span className="text-muted"> (banned)</span>}
             </Button>
           </li>
         ))}
