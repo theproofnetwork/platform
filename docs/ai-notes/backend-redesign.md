@@ -13,7 +13,7 @@ Maintained by the AI. What is built, why, and how to run it, as of 2026-11-25. N
 | Postgres 19 | one VPS, dev and prod apart | schemas `public` (app) and `verify` | |
 | R2 | Cloudflare | `snapshots/`, `evidence/` (for good), `cache/` (archives), `images/`, `work/` (7 days), `nodes/` | |
 
-The roles are the point of the split: `verify` writes only its own schema, so whatever happens there can't touch markets or play money (`db/grants.ts`). The web app reads what ended from the outbox.
+The roles are the point of the split: `verify` writes only its own schema, so whatever happens there can't touch markets or play money (`db/grants.ts`). The web app reads what ended from the outbox. For the admin board (`/admin`, issue #81) `app` also reads `verify.archives` and `verify.nodes` without its `token_sha256` column, and writes neither.
 
 ## From a submission to a verdict
 1. The web app stores the submission (`snapshotting`) and asks for a copy of its repository. From then on it counts as submitted and holds its market. A machine is woken.
