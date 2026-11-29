@@ -165,7 +165,8 @@ export default async function PortfolioPage({
                       <FootnoteRef k="a" />
                     </Th>
                     <Th numeric className="pl-6">
-                      Amount
+                      {/* Δ: the change to your cash (#158); footnote b says so. */}
+                      <span aria-label="Change">Δ</span>
                       <FootnoteRef k="b" />
                     </Th>
                   </tr>
