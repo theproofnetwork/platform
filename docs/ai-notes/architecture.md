@@ -540,20 +540,29 @@ challenge (`check_challenge`) and hasn't passed it, `POST /markets` answers `202
 ## Mail to holders and followers (issue #94, 2026-11-28)
 
 - **What:** a mail when markets of a problem resolve, to the accounts that held shares in one of them or follow the
-  problem. Never to a bot, the house, an unconfirmed address, or an account with `accounts.market_mail_opt_in` off
-  (default on). One mail per account per problem for the markets that resolved together, however many of them it held.
-  Per-recipient budget `market-mail:<account>` (20, refilled over a day), like the mention mails.
+  problem. Recipients are filtered as for mentions: `accounts.market_mail_opt_in` on (default on), not banned, not a bot
+  or the house, a confirmed address; asked when the mail is grouped and again just before it is sent. One mail per
+  account per problem for the markets that resolved together, however many of them it held.
 - **No mail when a proof is submitted** (decided on PR #116): it would let junk submissions mail every holder, and it
   tips traders off before the verdict. A proof that passes resolves its markets, and that mail carries the news.
-- **After the commit, through a queue table:** `market_mails` (migration `0017`) gets a row in the transaction that
-  resolves the market (`engine.resolve`), so a rollback leaves nothing to send. `server/market-mails.ts`
-  `sendMarketMails` takes rows by deleting them (`for update skip locked`, so the cron and a verdict never send one
-  twice) and sends after. At most once: a failed send is logged, not retried. Chosen over the mention mails' "send in
-  `background` after the call": resolution runs in the cron and in the `Verdicts` entry point, where nothing may outlive
-  the call, and a resolution zeroes positions, so who held the market is only known inside its transaction (the row
-  keeps those `holders`; followers are read when it is sent). The engine only records holders; it never reads follows.
-- **When it is sent:** at the end of each cron tick and of `Verdicts.arrived`, so markets resolved in one tick or by
-  one verdict go in one mail per problem.
+- **Queued in the transaction:** `engine.resolve` writes a `market_mails` row (migration `0019`), at most one per market,
+  with who held it (resolving zeroes positions, so that is only known there). A rollback leaves nothing to send. The
+  engine never reads follows.
+- **Grouped, then delivered** by `server/market-mails.ts` `sendMarketMails`, at the end of every cron tick and of
+  `Verdicts.arrived`:
+  - the waiting rows of each problem get one `mail_id`, and one `market_mail_deliveries` row per recipient, in one
+    SQL statement (holders and followers, filtered), however many holders;
+  - that row is unique per (mail, account) and written before anything is sent, so two senders can never mail anyone
+    twice; a sender claims it (counting a try) before sending;
+  - each run sends at most 50, the next pending ones, so a large mail goes out over several runs;
+  - a failure is per recipient: the others go on, and its delivery is tried again on a later run, three times in
+    all, then `failed`; a claim older than ten minutes counts as a crash and is tried again;
+  - finished mails are deleted after a week.
+- **Budget:** per recipient and kind of mail, `market-mail:resolution:<account>` (20, refilled over a day); over it the
+  delivery is skipped.
+- **Untrusted text:** `sendMail` takes control characters out of every header value of every mail. A problem's title
+  goes through `untrustedText` (`lib/mail-html.ts`): one line, cut to a fixed length, and URL-like text broken
+  (`evil[.]com`), so neither our renderer nor a mail client links it.
 - **Unsubscribe without signing in:** each mail links `/unsubscribe?token=…`; the token is the account id and an
   HMAC-SHA256 of it under `BETTER_AUTH_SECRET` (`server/unsubscribe.ts`, Web Crypto). Opening the page changes
   nothing (mail scanners open links); its button posts to `POST /api/v1/mail/unsubscribe?token=…`. The mail also
