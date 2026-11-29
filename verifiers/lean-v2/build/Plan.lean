@@ -17,14 +17,13 @@ def own (ws : Workspace) (mod : Lake.Module) (imports : Array Lake.Module) : Fet
   unless ws.root.extraDepTargets.isEmpty && ws.root.externLibs.isEmpty do
     lake := lake.push "the package has extra targets or external libraries"
   for m in imports.push mod do
-    let input ← (← m.input.fetch).await
     if m.shouldPrecompile then
       lake := lake.push s!"{m.name} is precompiled"
-    -- Lake would have to tell them apart.
-    for imp in input.header.imports do
-      if (ws.findModules imp.module).size > 1 && lake.size < 20 then
-        lake := lake.push s!"more than one package has {imp.module}"
+    -- Lake would have to tell them apart. Every import a package has is one of these modules.
+    if (ws.findModules m.name).size > 1 && lake.size < 20 then
+      lake := lake.push s!"more than one package has {m.name}"
     unless isOwn m do continue
+    let input ← (← m.input.fetch).await
     if input.header.isModule then
       lake := lake.push s!"{m.name} uses the module system"
     let lib := m.lib
