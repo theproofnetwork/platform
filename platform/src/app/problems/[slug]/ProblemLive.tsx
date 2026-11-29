@@ -339,6 +339,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       <div className="mt-8">
         <TradingWidget
           markets={markets}
+          balanceMicro={viewer.balanceMicro}
           colorOf={colorOf}
           pickedId={picked?.id ?? null}
           focusId={focusId}
