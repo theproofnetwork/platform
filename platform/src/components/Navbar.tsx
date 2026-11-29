@@ -25,6 +25,11 @@ export async function Navbar() {
               Portfolio
             </Link>
           )}
+          {viewer?.isAdmin && (
+            <Link href="/admin" className="text-ink/65 hover:text-ink">
+              Admin
+            </Link>
+          )}
           {viewer ? (
             <Link href="/account" className="text-ink hover:underline" title="Your account">
               <span className="hidden sm:inline">@{viewer.account.handle} · </span>
