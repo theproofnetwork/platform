@@ -26,15 +26,14 @@ export function VerifierMark({ verifier, className }: { verifier: CardVerifier; 
         trigger={
           <>
             {verifierShortName(verifier.name)}
+            {/* What the tick or "third-party" means shows at once on hover (#78), not after a title's delay. */}
             {verifier.official ? (
-              <span title={OFFICIAL_TITLE} className="inline-flex">
-                <CircleCheck aria-label="official verifier" strokeWidth={1.75} className="size-4 text-accent" />
-              </span>
+              <OfficialVerifierTick focusable={false} />
             ) : (
               // Said in the mark itself, not only on hover: a name can't pass for official beside one that is.
-              <span className="text-[11px] text-muted" title="Not maintained by qedmarket: read its source">
-                third-party
-              </span>
+              <Tip content="Not maintained by qedmarket: read its source">
+                <span className="text-[11px] text-muted">third-party</span>
+              </Tip>
             )}
           </>
         }
@@ -94,11 +93,15 @@ export function VerifierCardBody({ verifier, action }: { verifier: CardVerifier;
       </div>
       <div className="mt-1.5 flex items-center justify-between gap-4 text-xs text-muted">
         {verifier.official ? (
-          <span className="inline-flex items-center gap-1" title="Checked and maintained by qedmarket">
-            by qedmarket <BadgeCheck aria-hidden="true" strokeWidth={1.5} className="size-3.5 text-accent" />
-          </span>
+          <Tip content="Checked and maintained by qedmarket">
+            <span className="inline-flex items-center gap-1">
+              by qedmarket <BadgeCheck aria-hidden="true" strokeWidth={1.5} className="size-3.5 text-accent" />
+            </span>
+          </Tip>
         ) : (
-          <span title="Not maintained by qedmarket: read its source">third-party</span>
+          <Tip content="Not maintained by qedmarket: read its source">
+            <span>third-party</span>
+          </Tip>
         )}
         {action}
       </div>

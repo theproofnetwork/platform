@@ -188,7 +188,7 @@ export const VerifierDetail = Verifier.extend({
 
 export const VerifierPage = VerifierDetail.extend({
   creator: z
-    .object({ handle: z.string(), url: PageUrl })
+    .object({ handle: z.string(), official: OfficialAccount, url: PageUrl })
     .nullable()
     .meta({ description: 'Who registered it; null for one the platform registered.' }),
   marketCount: z.number().int().meta({ description: 'Markets on it, in any status.' }),

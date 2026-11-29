@@ -28,7 +28,7 @@ describe('a verifier’s page data (#78)', () => {
 
     const res = await api('GET', '/verifiers/lean');
     expect(res.status).toBe(200);
-    expect(res.body.creator).toEqual({ handle: 'author', url: expect.stringMatching(/\/u\/author$/) });
+    expect(res.body.creator).toEqual({ handle: 'author', official: false, url: expect.stringMatching(/\/u\/author$/) });
     expect(res.body.marketCount).toBe(2);
     expect(res.body.volumeMicro).toBe('19500000');
     expect(res.body.otherVersions).toEqual([]);

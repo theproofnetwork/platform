@@ -183,7 +183,7 @@ export async function presentVerifierPage(v: Verifier, database: Db = getDb()) {
   const [[creator], [totals], others] = await Promise.all([
     v.createdBy
       ? database
-          .select({ handle: accounts.handle })
+          .select({ handle: accounts.handle, official: accounts.isPlatform })
           .from(accounts)
           .where(and(eq(accounts.id, v.createdBy), eq(accounts.isHouse, false)))
       : Promise.resolve([]),
@@ -203,7 +203,9 @@ export async function presentVerifierPage(v: Verifier, database: Db = getDb()) {
   ]);
   return {
     ...(await presentVerifierDetail(v, database)),
-    creator: creator ? { handle: creator.handle, url: pageUrl(userPath(creator.handle)) } : null,
+    creator: creator
+      ? { handle: creator.handle, official: creator.official, url: pageUrl(userPath(creator.handle)) }
+      : null,
     marketCount: totals?.count ?? 0,
     volumeMicro: BigInt(totals?.volume ?? '0'),
     otherVersions: await Promise.all(others.map((o) => presentVerifierDetail(o, database))),
