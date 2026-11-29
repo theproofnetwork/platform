@@ -36,6 +36,8 @@ export type FetchResult =
       bytes: number;
       keptFile: string | null;
       lineCount?: number;
+      /** The path of the commit's first submodule (#176); absent when it has none, or from a node from before it. */
+      submodule?: string;
       /** The browsable copy (#148); absent from a node from before it. */
       sources?: { sha256: string; bytes: number };
     }

@@ -205,7 +205,8 @@ export const CREATE_MESSAGES: Record<string, string> = {
   verifier_not_ready: 'The verifier is being prepared. Try again in a few minutes.',
   repository_unreachable: 'The repository could not be reached. It must be public on github.com.',
   commit_not_found: 'That commit is not in the repository.',
-  submodules_not_supported: 'The repository has submodules, which are not supported.',
+  submodules_not_supported:
+    'The repository has a submodule, and its files aren’t copied. Add them to the repository, or require that repository as a dependency.',
   repository_too_large: 'The repository is too large: at most 100 MB as a git bundle.',
   snapshots_busy: 'Many repositories are being copied right now. Try again in a minute.',
   too_many_snapshots: 'You have too many repositories being copied. Wait for one to finish.',
