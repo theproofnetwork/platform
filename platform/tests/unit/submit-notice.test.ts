@@ -1,9 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SubmitLive, type SubmitInitial } from '@/app/problems/[slug]/submit/SubmitLive';
 import type { MarketJson } from '@/components/market-types';
 import type { VerifierStatus } from '@/lib/submissions';
+
+// The form keeps what is typed through sign-in (#140), which reads the router.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push() {}, refresh() {} }), usePathname: () => '/' }));
 
 /** The submit page while its statement's verifier can't run (issue #82): a notice, never the form. */
 
