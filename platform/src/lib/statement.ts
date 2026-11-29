@@ -1,13 +1,13 @@
 /**
  * The statement a market is checked against, as Lean source: the challenge's
  * module file at its pinned commit, cut down to the theorem's declaration.
- * Pure functions; `server/challenge-source.ts` fetches and stores the file.
+ * Pure functions; `server/challenge-source.ts` reads the file the snapshot kept.
  *
  * The excerpt is for people to read. It never decides anything: the verifier
  * compares the real statement (F-004).
  */
 
-/** At most this many lines of the declaration are shown; the rest is on GitHub. */
+/** At most this many lines of the declaration are shown. */
 export const STATEMENT_MAX_LINES = 14;
 
 /** `owner/repo` of a GitHub repository URL, or null for anything else. */
@@ -19,12 +19,6 @@ function githubRepo(repoUrl: string): string | null {
 /** The file of a Lean module in its package, e.g. `Challenges/Collatz.lean`. */
 export function modulePath(module: string): string {
   return `${module.split('.').join('/')}.lean`;
-}
-
-/** The module's raw file on GitHub at the commit, or null when the repository isn't on GitHub. */
-export function rawSourceUrl(git: { repoUrl: string; commit: string }, module: string): string | null {
-  const repo = githubRepo(git.repoUrl);
-  return repo ? `https://raw.githubusercontent.com/${repo}/${git.commit}/${modulePath(module)}` : null;
 }
 
 /** The module's page on GitHub at the commit, optionally at a range of lines. */
@@ -52,12 +46,18 @@ export interface Excerpt {
 
 /** What the market page shows: the excerpt and where it comes from. */
 export interface Statement extends Excerpt {
-  /** The excerpt's lines on GitHub at the pinned commit. */
-  url: string;
+  /** The excerpt's lines in the original on GitHub at the pinned commit, which may have changed or been deleted since. */
+  url: string | null;
   module: string;
   commit: string;
   /** How many lines the repository has at the commit, or, from an old fetch node, the module file (#77, #78). */
   totalLines: number;
+  /** When qedmarket's copy the file comes from was taken (ISO; the challenge's creation, #148). */
+  copiedAt: string;
+  /** The copy's bundle sha256; null for a challenge from before snapshots. */
+  bundleSha256: string | null;
+  /** The module's path in the repository, where the file explorer of the saved copy opens it (#148). */
+  filePath: string;
   /** The excerpt's lines as coloured tokens (`server/highlight.ts`); absent: shown plain. */
   tokens?: StatementToken[][] | null;
 }

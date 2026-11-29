@@ -268,8 +268,8 @@ export function placeable<S extends Pick<Stage, 'marketId' | 'amountMicro'>>(
 }
 
 /**
- * Why Bet is disabled, when nothing can be placed (#98's review); null when something can. Signed-in
- * viewers only: signed out, Bet is a sign-in link.
+ * Why Bet is disabled, when nothing can be placed (#98's review); null when something can, or when nothing is
+ * staged yet. Signed-in viewers only: signed out, Bet is a sign-in link.
  */
 export function betBlocked(
   stages: Pick<Stage, 'marketId' | 'amountMicro'>[],
@@ -279,7 +279,8 @@ export function betBlocked(
   if (placeable(stages, openIds, unresolvedIds).length > 0) return null;
   if (stages.some((s) => s.amountMicro !== 0)) return 'Its market has closed: nothing left to place.';
   if (stages.length > 0) return 'Type an amount to bet.';
-  return 'Nothing staged yet: drag a market’s dot, or pick one and type an amount.';
+  // Nothing staged: Bet is off, and the widget above already says how to stage (#158).
+  return null;
 }
 
 /**

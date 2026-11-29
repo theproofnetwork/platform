@@ -11,6 +11,7 @@ const base: MySubmission = {
   submitter: 'dev',
   locator: { git: { repoUrl: 'https://github.com/dev/proofs', commit: 'a'.repeat(40) }, params: {} },
   snapshot: null,
+  sources: null,
   sourceUrl: null,
   status: 'queued',
   reason: null,

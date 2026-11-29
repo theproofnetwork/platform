@@ -41,6 +41,7 @@ import {
   type Verifier,
 } from '@/db/schema';
 import { sourceUrl, type Verdict } from '@/lib/locators';
+import { challengeSourcePath, sourceApiPath, submissionSourcePath, type SourceOf } from '@/lib/source-view';
 import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { costBasis } from '@/lib/cost-basis';
@@ -130,6 +131,17 @@ export type ChallengeTexts = 'all' | 'description' | 'none';
 /** A challenge as markets load it: never its Lean source (up to 512 kB) or search vector. */
 type ChallengeFields = Omit<Challenge, 'source' | 'searchVector'>;
 
+/** Where the browsable copy of its repository is (#148): its page and the API's listing; null when none was kept. */
+function sourcesOf(of: SourceOf, r: { id: string; sourcesSha256: string | null }) {
+  return r.sourcesSha256
+    ? {
+        sha256: r.sourcesSha256,
+        page: pageUrl(of === 'challenge' ? challengeSourcePath(r.id) : submissionSourcePath(r.id)),
+        url: pageUrl(sourceApiPath(of, r.id)),
+      }
+    : null;
+}
+
 /** A link to the file it names, if the verifier's fields say which. */
 function linkOf(git: { repoUrl: string; commit: string } | null, fields: Fields, params: Values): string | null {
   const moduleName = valueOf(fields, 'lean_module', params);
@@ -152,6 +164,7 @@ export function presentChallenge(
     verifierId: c.verifierId,
     locator: { git, params: c.params },
     snapshot: snapshotOf(c),
+    sources: sourcesOf('challenge', c),
     sourceUrl: linkOf(git, parametersOf(v).challenge.fields, c.params),
     ...(texts === 'all' && { statement: c.statement }),
     createdAt: c.createdAt,
@@ -1389,6 +1402,7 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     submitter: handle,
     locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params },
     snapshot: snapshotOf(s),
+    sources: sourcesOf('submission', s),
     sourceUrl: linkOf(s, parametersOf(v).submission.fields, s.params),
     status: s.status,
     reason: s.reason,

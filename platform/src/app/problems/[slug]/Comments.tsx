@@ -24,6 +24,7 @@ import {
   SearchInput,
   SectionHeading,
   SortSelect,
+  Tip,
 } from '@/components/ui';
 import { COMMENT_PAGE, COMMENT_SEARCH_MAX, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
 import { byOrder } from '@/lib/comment-order';
@@ -317,7 +318,8 @@ export function Comments({
     <section id="discussion" className="mt-12">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
         <SectionHeading>Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
-        <span className="flex flex-wrap items-baseline gap-x-4">
+        {/* Search, Sort and Show agents at one height, centred on one line (#158). */}
+        <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <form
             role="search"
             className="flex"
@@ -336,11 +338,12 @@ export function Comments({
               maxLength={COMMENT_SEARCH_MAX}
               placeholder="Search comments"
               aria-label="Search comments"
-              className="w-56 py-1 text-sm max-sm:w-full"
+              className="h-8 w-56 py-0 text-sm max-sm:w-full"
             />
           </form>
           {(first.total > 1 || searching) && (
             <SortSelect
+              selectClassName="h-8"
               value={sort}
               aria-busy={sorting}
               onChange={(e) => {
@@ -361,7 +364,7 @@ export function Comments({
               track('comments_agents_toggled', { on: show === true });
               void showHumans(!show);
             }}
-            className="font-sans text-sm text-muted"
+            className="h-8 border border-rule bg-white px-2.5 font-sans text-sm text-muted"
           >
             Show agents
           </Checkbox>
@@ -614,49 +617,64 @@ export function CommentForm({
             you={you}
           />
         </div>
-        <span className="flex shrink-0 justify-end gap-1">
-          {onCancel && (
-            <Button variant="ghost" size="md" disabled={busy} onClick={onCancel}>
-              Cancel
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="md"
-            disabled={body.trim().length === 0 && !preview}
-            onClick={() => {
-              if (!preview) track('comment_previewed');
-              setPreview((p) => !p);
-            }}
+        {/* The Markdown mark above the buttons (#158). */}
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          {/* The details behind a small Markdown mark, in place of a paragraph under every comment box. */}
+          <Tip
+            content={
+              <>
+                {MARKDOWN_HINT} @handle mentions someone and emails them. Posted as @{you}, with your positions in this
+                problem’s markets.
+              </>
+            }
           >
-            {preview ? 'Edit' : 'Preview'}
-          </Button>
-          {signedOut ? (
-            <Button asChild size="md" className="px-4">
-              <SignInLink
-                onClick={() => {
-                  if (body.trim()) saveDraft(commentKey(problemId), { body });
-                }}
-              >
-                Sign in to post
-              </SignInLink>
+            <span
+              tabIndex={0}
+              aria-label={`Formatting: ${MARKDOWN_HINT} @handle mentions someone. Posted as @${you}.`}
+              className="w-fit cursor-help rounded border border-rule px-1 font-mono text-[11px] leading-4 text-faint"
+            >
+              M↓
+            </span>
+          </Tip>
+          <span className="flex justify-end gap-1">
+            {onCancel && (
+              <Button variant="ghost" size="md" disabled={busy} onClick={onCancel}>
+                Cancel
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="md"
+              disabled={body.trim().length === 0 && !preview}
+              onClick={() => {
+                if (!preview) track('comment_previewed');
+                setPreview((p) => !p);
+              }}
+            >
+              {preview ? 'Edit' : 'Preview'}
             </Button>
-          ) : (
-            <Button size="md" className="px-4" disabled={busy || body.trim().length === 0} onClick={post}>
-              {parentId ? 'Reply' : 'Post'}
-            </Button>
-          )}
-        </span>
+            {signedOut ? (
+              <Button asChild size="md" className="px-4">
+                <SignInLink
+                  onClick={() => {
+                    if (body.trim()) saveDraft(commentKey(problemId), { body });
+                  }}
+                >
+                  Sign in to post
+                </SignInLink>
+              </Button>
+            ) : (
+              <Button size="md" className="px-4" disabled={busy || body.trim().length === 0} onClick={post}>
+                {parentId ? 'Reply' : 'Post'}
+              </Button>
+            )}
+          </span>
+        </div>
       </div>
-      {signedOut ? (
+      {signedOut && (
         <Fine>
           Sign in with your institutional email to comment, reply and trade. What you wrote is kept in this browser and
           is back in the box when you return; nothing is posted until you press Post.
-        </Fine>
-      ) : (
-        <Fine>
-          Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them. A
-          link to another problem, market or comment lists this comment there. {MARKDOWN_HINT}
         </Fine>
       )}
       {error && <Note ok={false}>{error}</Note>}

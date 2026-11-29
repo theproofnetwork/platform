@@ -167,6 +167,7 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
     throw err;
   }
   const { sha256, bundleSha256 } = taken.snapshot;
+  const sourcesSha256 = taken.sources?.sha256 ?? null;
   const started = await database.transaction(async (tx) => {
     const [pair] = await tx
       .select({ challenge: challenges, verifier: verifiers })
@@ -176,7 +177,7 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
     const { challenge, verifier } = pair;
     const [row] = await tx
       .update(submissions)
-      .set({ sha256, bundleSha256, status: 'queued' })
+      .set({ sha256, bundleSha256, sourcesSha256, status: 'queued' })
       .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
       .returning();
     // Someone else was faster.

@@ -5,29 +5,25 @@ import {
   fullStatement,
   lineCount,
   linesLabel,
-  rawSourceUrl,
   STATEMENT_MAX_CHARS,
 } from '@/lib/statement';
 
 const git = { repoUrl: 'https://github.com/leanprover-community/mathlib4', commit: 'a'.repeat(40) };
 
 describe('statement URLs', () => {
-  it('builds the raw file and blob URLs for a GitHub module at its commit', () => {
-    expect(rawSourceUrl(git, 'Mathlib.NumberTheory.Real.Irrational')).toBe(
-      `https://raw.githubusercontent.com/leanprover-community/mathlib4/${'a'.repeat(40)}/Mathlib/NumberTheory/Real/Irrational.lean`,
-    );
+  it('builds the blob URL of a GitHub module at its commit', () => {
     expect(blobUrl(git, 'Challenge', { start: 3, end: 9 })).toBe(
       `https://github.com/leanprover-community/mathlib4/blob/${'a'.repeat(40)}/Challenge.lean#L3-L9`,
     );
   });
 
   it('accepts :443 and .git, and refuses anything not on GitHub', () => {
-    expect(rawSourceUrl({ ...git, repoUrl: 'https://github.com:443/o/r.git' }, 'M')).toBe(
-      `https://raw.githubusercontent.com/o/r/${'a'.repeat(40)}/M.lean`,
+    expect(blobUrl({ ...git, repoUrl: 'https://github.com:443/o/r.git' }, 'M')).toBe(
+      `https://github.com/o/r/blob/${'a'.repeat(40)}/M.lean`,
     );
-    expect(rawSourceUrl({ ...git, repoUrl: 'https://gitlab.com/o/r' }, 'M')).toBeNull();
-    expect(rawSourceUrl({ ...git, repoUrl: 'https://github.com.evil.io/o/r' }, 'M')).toBeNull();
-    expect(rawSourceUrl({ ...git, repoUrl: 'https://github.com/o/r/extra' }, 'M')).toBeNull();
+    expect(blobUrl({ ...git, repoUrl: 'https://gitlab.com/o/r' }, 'M')).toBeNull();
+    expect(blobUrl({ ...git, repoUrl: 'https://github.com.evil.io/o/r' }, 'M')).toBeNull();
+    expect(blobUrl({ ...git, repoUrl: 'https://github.com/o/r/extra' }, 'M')).toBeNull();
   });
 });
 

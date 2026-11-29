@@ -50,6 +50,7 @@ import {
 /** The status filter, default first. `closed`: past its due date, waiting for verdicts. */
 const STATUSES = ['open', 'closed', 'resolved', 'all'] as const;
 type Status = (typeof STATUSES)[number];
+const STATUS_LABELS: Record<Status, string> = { open: 'Open', closed: 'Closed', resolved: 'Resolved', all: 'All' };
 
 /** The list's orders (`lib/query.ts` `MARKET_SORTS`), as the sort menu names them. */
 const SORT_LABELS: Record<MarketSort, string> = {
@@ -225,7 +226,7 @@ export async function MarketsView({
     // A plain GET form, so search works without JavaScript. It filters as it is typed (#78): on the dashboard, by
     // moving to the markets page, whose box takes over the typing.
     <form id="search" action="/markets" method="get" role="search" className="flex gap-2">
-      {status !== 'open' && <input type="hidden" name="status" value={status} />}
+      {dashboard && status !== 'open' && <input type="hidden" name="status" value={status} />}
       <SearchInput
         live="navigate"
         name="q"
@@ -274,7 +275,7 @@ export async function MarketsView({
                 Bet on what gets proved.
               </h1>
               <p className="mt-1.5 text-[16px] text-subtle">
-                Prediction markets on math, settled by the Lean proof checker — no judges, no oracles.
+                Prediction markets on math, settled by the Lean proof checker.
               </p>
               <p className="mt-1 font-sans text-[13px] text-muted">
                 <a href={REPOSITORY_URL} className="hover:underline">
@@ -312,7 +313,7 @@ export async function MarketsView({
                 {statusFilter !== 'all' && `, ${statusFilter}`}.
               </span>
             )}
-            {/* The most used tags on the left; the status, then the sort, on the right. */}
+            {/* The most used tags on the left; Sort and Filter on the right. */}
             {tags.length > 0 && (
               <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
                 <span className="mr-0.5">Tags:</span>
@@ -323,36 +324,41 @@ export async function MarketsView({
               </nav>
             )}
             <span className="flex-1" />
-            <nav aria-label="Status" className="flex flex-wrap gap-x-3 gap-y-1 narrow:hidden">
-              {STATUSES.map((s) => (
-                <Link
-                  key={s}
-                  href={href({ status: s })}
-                  aria-current={s === status ? 'true' : undefined}
-                  className={s === status ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
-                >
-                  {s}
-                </Link>
-              ))}
-            </nav>
-            {/* Part of the search form: changing it searches again, keeping the words and the status. */}
-            {/* Keyed by the sort: Next keeps a page's client state when only the query changes. */}
-            <SortSelect
-              className="narrow:hidden"
-              key={sort ?? ''}
-              name="sort"
-              form="search"
-              defaultValue={sort ?? ''}
-              autoComplete="off"
-              submitOnChange
-            >
-              <option value="">{SORT_LABELS[defaultSort]}</option>
-              {sorts.map((s) => (
-                <option key={s} value={s}>
-                  {SORT_LABELS[s]}
-                </option>
-              ))}
-            </SortSelect>
+            {/* Sort and Filter side by side, the same menu each (#158). Part of the search form: changing either
+                searches again, keeping the words. Keyed by their value: Next keeps a page's client state when only
+                the query changes. */}
+            <div className="flex items-center gap-4 narrow:hidden">
+              <SortSelect
+                key={`sort-${sort ?? ''}`}
+                name="sort"
+                form="search"
+                defaultValue={sort ?? ''}
+                autoComplete="off"
+                submitOnChange
+              >
+                <option value="">{SORT_LABELS[defaultSort]}</option>
+                {sorts.map((s) => (
+                  <option key={s} value={s}>
+                    {SORT_LABELS[s]}
+                  </option>
+                ))}
+              </SortSelect>
+              <SortSelect
+                label="Filter"
+                key={`status-${status}`}
+                name="status"
+                form="search"
+                defaultValue={status === 'open' ? '' : status}
+                autoComplete="off"
+                submitOnChange
+              >
+                {STATUSES.map((s) => (
+                  <option key={s} value={s === 'open' ? '' : s}>
+                    {STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </SortSelect>
+            </div>
           </div>
 
           {all.total === 0 && (

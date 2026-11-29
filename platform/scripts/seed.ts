@@ -55,7 +55,8 @@ import { THIRD_PARTY_VERIFIER } from './seed-third-party';
 import { createMarket, trade } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
-import { fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
+import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
+import { storeFromSpec } from '@/server/snapshots/store';
 import { subjectOf } from '@/server/compute/submission';
 import { createSubmission } from '@/server/submissions';
 import { mintToken } from '@/server/tokens';
@@ -1327,11 +1328,21 @@ async function main() {
   const files = [...CHALLENGES, ...Object.values(LINKED), ...Object.values(VARIETY)].filter(
     (c) => c.lean !== undefined,
   );
-  // The challenges' repository as a fetch node would count it (#78): "view full source" says its lines, not the module's.
+  // The challenges' repository as a fetch node would count it (#78): "view full source" says its lines, not the
+  // module's. Counted from the files the fake repository holds, as a node counts (a line ends at "\n" or at the
+  // end of the file), so the number matches what the source page lists. With a store at hand
+  // (`SNAPSHOT_STORE=dir:…`), a browsable copy of those files too, for the file explorer (#148), with its README.
+  const spec = process.env.SNAPSHOT_STORE;
+  const copies = !!spec && spec !== 'queue';
+  const repoFiles = Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!]));
+  const readme = copies ? [fakeReadme({ repoUrl: 'https://github.com/theproofnetwork/challenges', commit: '' })] : [];
+  const repoLines = [...Object.values(repoFiles), ...readme].reduce((n, text) => n + countedLines(text), 0);
   setSnapshotter(
-    fakeSnapshotter(Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!])), {
-      'https://github.com/theproofnetwork/challenges': 4812,
-    }),
+    fakeSnapshotter(
+      repoFiles,
+      { 'https://github.com/theproofnetwork/challenges': repoLines },
+      copies ? storeFromSpec(spec) : undefined,
+    ),
   );
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();

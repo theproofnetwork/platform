@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 const MAX_BUNDLE_BYTES: u64 = 100_000_000;
 const MAX_KEPT_BYTES: u64 = 512 * 1024;
+/// The browsable copy (`inspect.pl`): 20 MB of files, the index and their headers; the contract's `MAX_SOURCES_BYTES`.
+pub const MAX_SOURCES_BYTES: u64 = 30_000_000;
 /// The repository while fetching: packs and temporary files.
 const DISK_MB: u64 = 400;
 const FETCH_SECONDS: u64 = 120;
@@ -159,13 +161,35 @@ impl Fetcher<'_> {
                 stop,
             )?;
         }
+        let sources = self.sources(lease, dir, &out.path.join("sources"), stop);
         Ok(FetchReport::Fetched {
             sha256: digest,
             bundle_sha256: sha256,
             bytes,
             kept_file: kept,
             line_count,
+            sources,
         })
+    }
+
+    /// Uploads the browsable copy, if the inspection made one that fits. Without it the fetch still counts: the
+    /// bundle is what runs, the copy only what pages show (#148).
+    fn sources(&self, lease: &FetchLease, dir: &Path, made: &Path, stop: &dyn Fn() -> bool) -> Option<Digest> {
+        let path = dir.join("sources");
+        let digest = match files::take(made, &path, MAX_SOURCES_BYTES, stop) {
+            Ok(Taken::Ok { sha256, bytes }) if bytes > 0 => Digest { sha256, bytes },
+            other => {
+                eprintln!("fetch {}: no browsable copy: {other:?}", lease.fetch_id);
+                return None;
+            }
+        };
+        match self.api.upload_sources(lease, &digest, &path, stop) {
+            Ok(()) => Some(digest),
+            Err(e) => {
+                eprintln!("fetch {}: the browsable copy wasn't stored: {e:#}", lease.fetch_id);
+                None
+            }
+        }
     }
 
     /// The repository at the commit, as a bundle: its hash and size, or why it was refused.

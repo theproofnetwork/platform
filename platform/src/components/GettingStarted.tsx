@@ -64,7 +64,7 @@ function steps(example: Example, signedIn: boolean): Step[] {
       key: 'proof',
       title: 'A proof closes the market',
       art: <ProofSketch example={example} />,
-      body: <>Anyone can submit a proof. If Lean accepts it, the market resolves YES. No judges.</>,
+      body: <>Anyone can submit a proof. If Lean accepts it, the market resolves YES.</>,
     },
     {
       key: 'create',
