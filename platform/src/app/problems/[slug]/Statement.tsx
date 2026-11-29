@@ -27,6 +27,9 @@ export function Statement({
 }) {
   const lines = statement.code.split('\n');
   const at = `${explorer}#L${statement.startLine}`;
+  // "View full source" opens the copy's root, which is what its line count counts (the whole repository, #78);
+  // the module file is one click away there (#158).
+  const root = explorer.replace(/\/source\/[^?#]*/, '/source');
   return (
     <figure className="mt-6 max-w-[760px]">
       <div className="border border-frame bg-card">
@@ -83,7 +86,7 @@ export function Statement({
             </span>
           )}
           <span className="flex flex-wrap items-baseline gap-x-3">
-            <Link href={at} className="text-ink hover:underline">
+            <Link href={root} className="text-ink hover:underline">
               → view full source{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}
             </Link>
             {statement.url && <OriginalLink href={statement.url} />}
