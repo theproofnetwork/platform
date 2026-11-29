@@ -13,6 +13,7 @@
     "test:all": "vitest run --passWithNoTests",
     "test:workers": "scripts/test-workers.sh",
     "db:generate": "drizzle-kit generate",
+    "db:check": "tsx scripts/check-migrations.ts",
     "db:migrate": "tsx src/db/migrate.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -29,7 +30,8 @@
     "build:workers": "vite build",
     "preview:workers": "vite preview",
     "deploy:workers": "vinext-cloudflare deploy",
-    "contract:build": "tsx scripts/build-contract.ts"
+    "contract:build": "tsx scripts/build-contract.ts",
+    "search:index": "tsx scripts/index-search.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",

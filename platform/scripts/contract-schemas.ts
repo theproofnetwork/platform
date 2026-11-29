@@ -6,6 +6,7 @@ import {
   ImageLease,
   ImageReport,
   Lease,
+  LeaseRequest,
   Manifest,
   Report,
 } from '../src/lib/contract';
@@ -15,6 +16,7 @@ export function contractSchemas(): Record<string, string> {
   const parts = {
     manifest: Manifest,
     lease: Lease,
+    'lease-request': LeaseRequest,
     report: Report,
     verdict: CheckVerdict,
     'fetch-lease': FetchLease,

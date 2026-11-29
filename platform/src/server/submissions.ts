@@ -1,18 +1,35 @@
-import { and, asc, count, eq, lt, notInArray, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { fetches, runs } from '@/db/verify-schema';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
 import { canonical, SubmissionLocator } from '@/lib/locators';
+import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { ApiError } from './api/errors';
 import { requireReady } from './challenges';
 import { OPEN_RUNS, requireQuota, requireRoom } from './compute/quota';
 import { runSubmission } from './compute/submission';
 import { wakeMachines } from './compute/wake';
+import { lockPair } from './engine';
 import { EngineError } from './errors';
 import * as events from './events';
-import type { Db } from './ledger';
+import type { Db, Executor } from './ledger';
 import { snapshot } from './snapshots';
 import type { Alarms } from './verification/alarms';
 import { afterVerdict } from './verification/outcome';
@@ -29,7 +46,11 @@ import { afterVerdict } from './verification/outcome';
  * account's: a rejection is private, issue #144) is reused without a new run, a
  * queued or running one is not run twice. After `couldnt_finish` it queues a
  * new one (F-005-AC2), and after `stalled`, which was our fault. Only submissions made by a market's due date count
- * for it.
+ * for it, and the same code submitted again by its author within 2 days of a `couldnt_finish`, also past the due
+ * date: it counts as made when the first one was (issue #85).
+ *
+ * A market paused by an admin (issue #16) still takes submissions, but holds them: they are stored and their
+ * repositories copied, and their runs start once the market is resumed (`releaseHeld`).
  */
 export async function createSubmission(
   input: { marketId: string; accountId: string; locator: SubmissionLocator; now?: Date },
@@ -91,7 +112,27 @@ export async function createSubmission(
   if (existing && existing.status !== 'snapshotting') return { submission: existing, created: false };
   if (existing) return { submission: await finishSnapshot(existing, database), created: false };
   if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
-  if (now.getTime() >= market.dueAt.getTime()) {
+  // The same code again after it couldn't finish: it keeps the time of the first (issue #85).
+  const [again] = await database
+    .select({ createdAt: submissions.createdAt })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, market.challengeId),
+        eq(submissions.verifierId, market.verifierId),
+        eq(submissions.accountId, input.accountId),
+        eq(submissions.repoUrl, git.repoUrl),
+        eq(submissions.commit, git.commit),
+        eq(submissions.params, params),
+        eq(submissions.status, 'couldnt_finish'),
+        gt(submissions.decidedAt, new Date(now.getTime() - RESUBMIT_WINDOW_MS)),
+        notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
+      ),
+    )
+    .orderBy(asc(submissions.createdAt))
+    .limit(1);
+  const countsAt = again?.createdAt ?? now;
+  if (again ? countsAt.getTime() > market.dueAt.getTime() : now.getTime() >= market.dueAt.getTime()) {
     throw new EngineError('market_closed', `market ${market.id} is past its due date`);
   }
   if (pair.challenge.repoUrl && !pair.challenge.bundleSha256) {
@@ -112,6 +153,11 @@ export async function createSubmission(
         .select({ n: count() })
         .from(submissions)
         .where(and(eq(submissions.accountId, accountId), eq(submissions.status, 'snapshotting')));
+      // Held ones start a run when their market is resumed, so they take a place too.
+      const [held] = await tx
+        .select({ n: count() })
+        .from(submissions)
+        .where(and(eq(submissions.accountId, accountId), isNotNull(submissions.heldAt)));
       if (open.n >= SNAPSHOTTING) {
         throw new ApiError(
           429,
@@ -120,7 +166,7 @@ export async function createSubmission(
         );
       }
       // Its run needs a place once the copy is there, so it takes one now.
-      await requireRoom(accountId, tx, open.n);
+      await requireRoom(accountId, tx, open.n + held.n);
       const [row] = await tx
         .insert(submissions)
         .values({
@@ -133,6 +179,7 @@ export async function createSubmission(
           params,
           status: 'snapshotting',
           createdAt: now,
+          countsAt,
         })
         .returning();
       return row;
@@ -156,7 +203,8 @@ export async function createSubmission(
 }
 
 /**
- * Copies a submission's repository and starts its run. While the copy isn't
+ * Copies a submission's repository and starts its run, or holds it while
+ * every open market it counts for is paused (`fateOf`). While the copy isn't
  * done, the submission is returned as it is, and `finishSnapshots` goes on.
  */
 async function finishSnapshot(submission: Submission, database: Db, waitMs?: number): Promise<Submission> {
@@ -171,24 +219,176 @@ async function finishSnapshot(submission: Submission, database: Db, waitMs?: num
   const { sha256, bundleSha256 } = taken.snapshot;
   const sourcesSha256 = taken.sources?.sha256 ?? null;
   const started = await database.transaction(async (tx) => {
+    // Before it looks at its markets: a pause that commits meanwhile waits, or is seen.
+    await lockPair(tx, submission);
     const [pair] = await tx
       .select({ challenge: challenges, verifier: verifiers })
       .from(challenges)
       .innerJoin(verifiers, eq(verifiers.id, submission.verifierId))
       .where(eq(challenges.id, submission.challengeId));
     const { challenge, verifier } = pair;
+    const fate = await fateOf(tx, submission);
     const [row] = await tx
       .update(submissions)
-      .set({ sha256, bundleSha256, sourcesSha256, status: 'queued' })
+      .set({ sha256, bundleSha256, sourcesSha256, status: 'queued', heldAt: fate === 'run' ? null : new Date() })
       .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
       .returning();
     // Someone else was faster.
     if (!row) return (await tx.select().from(submissions).where(eq(submissions.id, submission.id)))[0];
-    await runSubmission(tx, row, challenge, verifier.manifest);
+    if (fate === 'run') await runSubmission(tx, row, challenge, verifier.manifest);
     return row;
   });
-  wakeMachines();
-  return started;
+  // One that can only count for voided markets ends now, without a run.
+  if (started.heldAt) await releaseHeld({ challengeId: started.challengeId, verifierId: started.verifierId }, database);
+  else wakeMachines();
+  return (await database.select().from(submissions).where(eq(submissions.id, started.id)))[0];
+}
+
+/**
+ * What a submission's run waits for, under its pair's lock (`lockPair`). The
+ * markets it counts for are those on its pair due at or after it was made:
+ *
+ *  - `run` when one of them is open and not paused, or none is open and not
+ *    all were voided (a verdict is everybody's: it is kept for later);
+ *  - `hold` when every open one is paused (issue #16);
+ *  - `cancel` when all of them were voided: no market can use its verdict.
+ */
+async function fateOf(tx: Executor, s: Pick<Submission, 'challengeId' | 'verifierId' | 'createdAt'>) {
+  const counted = await tx
+    .select({ status: markets.status, pausedAt: markets.pausedAt })
+    .from(markets)
+    .where(
+      and(
+        eq(markets.challengeId, s.challengeId),
+        eq(markets.verifierId, s.verifierId),
+        gte(markets.dueAt, s.createdAt),
+      ),
+    );
+  const open = counted.filter((m) => m.status === 'open');
+  if (open.length > 0) return open.every((m) => m.pausedAt) ? ('hold' as const) : ('run' as const);
+  if (counted.length > 0 && counted.every((m) => m.status === 'voided')) return 'cancel' as const;
+  return 'run' as const;
+}
+
+/**
+ * Starts the runs of held submissions whose markets were resumed, and ends
+ * those whose markets were all voided, as `couldnt_finish` with the reason
+ * `market_voided` and no run. On a pair, after a resume or a void, and on
+ * every pair each minute (`finishSnapshots`), for those that had to wait for
+ * room. Returns how many it started or ended.
+ */
+export async function releaseHeld(
+  pair: { challengeId: string; verifierId: string } | null = null,
+  database: Db = getDb(),
+  now: Date = new Date(),
+): Promise<number> {
+  // Only those that can go on: a market they count for is open and not paused, or none is open. The others,
+  // held for as long as their markets are paused, mustn't keep these waiting.
+  const counted = (also: SQL) =>
+    sql`exists (select 1 from ${markets} m where m.challenge_id = ${submissions.challengeId} and m.verifier_id = ${submissions.verifierId} and m.due_at >= ${submissions.createdAt} and ${also})`;
+  const movable = sql`(${counted(sql`m.status = 'open' and m.paused_at is null`)} or not ${counted(sql`m.status = 'open'`)})`;
+  const held = await database
+    .select()
+    .from(submissions)
+    .where(
+      and(
+        isNotNull(submissions.heldAt),
+        movable,
+        pair ? eq(submissions.challengeId, pair.challengeId) : undefined,
+        pair ? eq(submissions.verifierId, pair.verifierId) : undefined,
+      ),
+    )
+    .orderBy(asc(submissions.createdAt))
+    .limit(50);
+  let done = 0;
+  let started = false;
+  for (const submission of held) {
+    const stillHeld = and(eq(submissions.id, submission.id), isNotNull(submissions.heldAt));
+    try {
+      const outcome = await database.transaction(async (tx) => {
+        await lockPair(tx, submission);
+        const [row] = await tx.select().from(submissions).where(stillHeld).for('update');
+        if (!row) return null;
+        const fate = await fateOf(tx, row);
+        if (fate === 'hold') return null;
+        if (fate === 'cancel') return 'cancel' as const;
+        const [pairRow] = await tx
+          .select({ challenge: challenges, verifier: verifiers })
+          .from(challenges)
+          .innerJoin(verifiers, eq(verifiers.id, row.verifierId))
+          .where(eq(challenges.id, row.challengeId));
+        const [released] = await tx
+          .update(submissions)
+          .set({ heldAt: null })
+          .where(eq(submissions.id, row.id))
+          .returning();
+        await runSubmission(tx, released, pairRow.challenge, pairRow.verifier.manifest);
+        return 'started' as const;
+      });
+      if (outcome === 'started') {
+        started = true;
+        done++;
+      }
+      if (outcome === 'cancel') {
+        const message = 'Every market it counted for was voided, so it was not run.';
+        if (await endUnstarted(submission, 'market_voided', now, database, undefined, stillHeld, message)) done++;
+      }
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      // It stays held, and starts when others of its account are over.
+      if (err.code === 'too_many_runs') continue;
+      if (await endUnstarted(submission, err.code, now, database, undefined, stillHeld)) done++;
+    }
+  }
+  if (started) wakeMachines();
+  return done;
+}
+
+/**
+ * After a void: ends the submissions on the pair whose run had already
+ * started (or stalled) but that only voided markets count, as
+ * `couldnt_finish` with reason `market_voided`. The web app can't stop a run
+ * in the compute queue (its role can't change a job once queued,
+ * `db/grants.ts`), so the run goes on and is paid for, but its verdict is
+ * ignored: the outbox records a verdict only on a submission still waiting
+ * for one. Returns how many it ended.
+ */
+export async function endVoidedRuns(
+  pair: { challengeId: string; verifierId: string },
+  database: Db = getDb(),
+  now: Date = new Date(),
+): Promise<number> {
+  const waiting = inArray(submissions.status, ['queued', 'verifying', 'stalled']);
+  const live = await database
+    .select()
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, pair.challengeId),
+        eq(submissions.verifierId, pair.verifierId),
+        waiting,
+        isNull(submissions.heldAt),
+      ),
+    );
+  let ended = 0;
+  for (const submission of live) {
+    const row = await database.transaction(async (tx) => {
+      await lockPair(tx, submission);
+      if ((await fateOf(tx, submission)) !== 'cancel') return undefined;
+      const message = 'Every market it counted for was voided: its run was not stopped, but its verdict is ignored.';
+      const [done] = await tx
+        .update(submissions)
+        .set({ status: 'couldnt_finish', reason: 'market_voided', message, decidedAt: now })
+        .where(and(eq(submissions.id, submission.id), waiting, isNull(submissions.heldAt)))
+        .returning();
+      return done;
+    });
+    if (row) {
+      await afterVerdict(row, database);
+      ended++;
+    }
+  }
+  return ended;
 }
 
 /** Submissions of an account whose repositories are being copied. */
@@ -233,9 +433,10 @@ export async function finishSnapshots(
       if (!(err instanceof ApiError)) throw err;
       // It was made in time. It starts when others of its account are over.
       if (err.code === 'too_many_runs') continue;
-      if (await endUnstarted(submission, err.code, now, database)) done++;
+      if (await endUnstarted(submission, err.code, now, database, alarms)) done++;
     }
   }
+  done += await releaseHeld(null, database, now);
   const overdue = await database
     .select({ submission: submissions, copied: sql<boolean>`${copied}` })
     .from(submissions)
@@ -245,7 +446,7 @@ export async function finishSnapshots(
   for (const { submission, copied: there } of overdue) {
     // Its account has had no room for it all day.
     if (there) {
-      if (await endUnstarted(submission, 'too_many_runs', now, database)) done++;
+      if (await endUnstarted(submission, 'too_many_runs', now, database, alarms)) done++;
       continue;
     }
     const [row] = await database
@@ -261,12 +462,20 @@ export async function finishSnapshots(
   return done;
 }
 
-async function endUnstarted(submission: Submission, reason: string, now: Date, database: Db): Promise<boolean> {
+async function endUnstarted(
+  submission: Submission,
+  reason: string,
+  now: Date,
+  database: Db,
+  alarms: Alarms | undefined,
+  waiting: SQL | undefined = and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')),
+  message = 'The submission could not be started.',
+): Promise<boolean> {
   const [row] = await database
     .update(submissions)
-    .set({ status: 'couldnt_finish', reason, message: 'The submission could not be started.', decidedAt: now })
-    .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')))
+    .set({ status: 'couldnt_finish', reason, message, decidedAt: now, heldAt: null })
+    .where(waiting)
     .returning();
-  if (row) await afterVerdict(row, database);
+  if (row) await afterVerdict(row, database, alarms);
   return row !== undefined;
 }

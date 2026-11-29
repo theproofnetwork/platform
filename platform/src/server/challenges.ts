@@ -132,7 +132,7 @@ export async function createChallenge(
             bundleSha256: taken?.snapshot.bundleSha256 ?? null,
             sourcesSha256: taken?.sources?.sha256 ?? null,
             source: taken?.keptFile ?? null,
-            statement: taken?.keptFile && theorem ? fullStatement(taken.keptFile, theorem) : null,
+            statement: taken?.keptFile && theorem ? (fullStatement(taken.keptFile, theorem) ?? '') : null,
             // The repository's lines, from the snapshot (#78); null from a fetch node from before it.
             sourceLines: taken?.lineCount ?? null,
             createdBy: input.createdBy,

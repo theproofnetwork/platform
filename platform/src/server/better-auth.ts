@@ -18,6 +18,7 @@ import { consume, type RateLimitConfig } from './ratelimit';
 import { confirmationMail, existingAccountMail, magicLinkMail, passwordMail } from '@/lib/auth-mails';
 import { mailLinkUrl } from '@/lib/links';
 import { VERIFY_EMAIL } from '@/lib/return-to';
+import { TERMS_VERSION } from '@/lib/terms';
 import { sendMail } from './mail';
 
 /**
@@ -322,8 +323,16 @@ export function createAuth(database: Database) {
       beforeEmailVerification: async (user) => {
         if (!user.emailVerified) await revokeUnprovenAccess(user.id, database);
       },
+      // The pages that confirm, the code form (`/verify-email`) and the
+      // link's landing page (`/sign-in/link`), say that confirming is
+      // agreeing to the terms of use and the privacy notice. Whoever confirms
+      // may not be whoever filled in the sign-up form (anyone can start a
+      // sign-up for any address), so the agreement is the confirmation's.
+      // Nothing changes for an account that already exists.
       afterEmailVerification: async (user) => {
-        await ensureAccountForUser({ id: user.id, name: user.name, email: user.email }, database);
+        await ensureAccountForUser({ id: user.id, name: user.name, email: user.email }, database, {
+          terms: { version: TERMS_VERSION, how: 'confirm' },
+        });
       },
     },
 
@@ -348,6 +357,18 @@ export function createAuth(database: Database) {
                 message: 'sign-up is open to approved institutional email domains only, without a +tag',
               });
             }
+          },
+          // A sign-in link for an address with no user makes one, confirmed
+          // (the link proves the inbox). Its landing page (`/sign-in/link`)
+          // and the sign-in form say that making an account this way is
+          // agreeing to the terms, so the account is made now, with them.
+          // Runs after Better Auth's transaction; a failure leaves the account
+          // to be made lazily, without, and the person is asked on the site.
+          after: async (user, ctx) => {
+            if (!user.emailVerified || ctx?.path !== '/magic-link/verify') return;
+            await ensureAccountForUser({ id: user.id, name: user.name, email: user.email }, database, {
+              terms: { version: TERMS_VERSION, how: 'signin' },
+            });
           },
         },
       },

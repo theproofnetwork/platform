@@ -139,15 +139,21 @@ async function authenticateSession(req: Request): Promise<Principal | null> {
 /**
  * A principal holding `scope`, or a 401/403. Anything beyond `read` writes,
  * so a banned account is refused it (`account_banned`, issue #80), whatever
- * its credential's scopes.
+ * its credential's scopes, except where `allowBanned` says the write is one a
+ * banned person must still be able to make: agreeing to the terms of use
+ * (`POST /me/terms`, #103), which publishes and trades nothing.
  */
-export async function requireAuth(req: Request, scope: TokenScope): Promise<Principal> {
+export async function requireAuth(
+  req: Request,
+  scope: TokenScope,
+  { allowBanned = false }: { allowBanned?: boolean } = {},
+): Promise<Principal> {
   const principal = await authenticate(req);
   if (!principal) {
     throw new ApiError(401, 'unauthorized', 'authentication required', undefined, { 'WWW-Authenticate': 'Bearer' });
   }
   requireScope(principal, scope);
-  if (scope !== 'read') requireNotBanned(principal.account);
+  if (scope !== 'read' && !allowBanned) requireNotBanned(principal.account);
   return principal;
 }
 
