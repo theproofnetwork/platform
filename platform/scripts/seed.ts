@@ -597,6 +597,19 @@ async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[
   return count;
 }
 
+/**
+ * The dev trader holds 15 YES in a market a passing proof resolves YES, and
+ * 5 NO in another, so the portfolio's "Settlements" shows a payout and a loss
+ * (issue #121). No random draws: the steps after it draw as before.
+ */
+async function seedSettlements(open: SeededMarket[], dev: Account) {
+  const bySlug = (slug: string) => open.find((m) => m.challengeSlug === slug)!;
+  const won = bySlug('sqrt-two-irrational');
+  const lost = bySlug('sum-of-odds');
+  await trade(dev.id, won.id, won.yesId, unitsToMicro(15), unitsToMicro(1000), null, db, 'web');
+  await trade(dev.id, lost.id, lost.noId, unitsToMicro(5), unitsToMicro(1000), null, db, 'web');
+}
+
 /** Submissions with every kind of verdict, all made up. */
 async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Account[], dev: Account) {
   const bySlug = (slug: string) => open.find((m) => m.challengeSlug === slug)!;
@@ -1353,6 +1366,7 @@ async function main() {
   const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);
   const expired = all.filter((m) => m.expired);
   const trades = await seedTrades(open, traders);
+  await seedSettlements(open, dev.dev);
   const crowdTrades = await seedRankingCrowd(open, dev.dev);
   const submissions = await seedSubmissions(open, people, bots, dev.dev);
   const followCount = await seedFollows(open, dev.dev, traders);
