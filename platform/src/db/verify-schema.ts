@@ -304,8 +304,8 @@ export const nodes = verify.table(
     heldAt: at('held_at'),
     /**
      * How its last leases ended, the oldest first: true when it reported what it ran, false when
-     * it failed the job, had no room for it, or its lease ran out. Only what it has unpacked counts
-     * on this (`lease`); at most `ENDS_KEPT`.
+     * it failed a job (or had no room for it, or its lease ran out) that then ended well on another
+     * node, as for `failures`. Only what it has unpacked counts on this (`lease`); at most `ENDS_KEPT`.
      */
     endedWell: boolean('ended_well').array().notNull().default([]),
     /** Machines the autoscaler started. Others, such as a developer's, have none of these. */
