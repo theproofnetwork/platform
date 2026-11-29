@@ -72,6 +72,8 @@ export async function readArchived(
   const entry = archive.index.files.find((f) => f.path === path && 'at' in f);
   const read = getReader();
   if (!entry || !('at' in entry) || !read) return null;
+  // Nothing to read: a range of no bytes is refused by the Worker and ignored by S3 (which then sends everything).
+  if (entry.bytes === 0) return { entry, bytes: new Uint8Array(0) };
   const start = archive.dataStart + entry.at;
   const bytes = await read(archive.sha256, start, start + entry.bytes);
   if (!bytes || bytes.length !== entry.bytes) return null;
@@ -134,7 +136,7 @@ export type Stored = 'archive' | 'module' | 'none' | 'unreadable';
 /** The kept module file is cut here (`LIMITS.maxKeptFileBytes` in `snapshots/git.ts`, `inspect.pl`). */
 export const MAX_KEPT_BYTES = 512 * 1024;
 
-interface Saved {
+export interface Saved {
   stored: Stored;
   files: { path: string; mode: string; bytes: number; shown: boolean; why: Why | null }[];
   unlisted: number;
@@ -143,7 +145,8 @@ interface Saved {
   module: { path: string; text: string } | null;
 }
 
-async function saved(owner: SourceOwner, database: Db): Promise<Saved> {
+/** What is stored of a repository, its archive's index opened once: pass it on to read a file from it. */
+export async function loadSaved(owner: SourceOwner, database: Db = getDb()): Promise<Saved> {
   const { row } = owner;
   if (row.sourcesSha256) {
     const archive = await openArchive(row.sourcesSha256);
@@ -172,9 +175,9 @@ async function saved(owner: SourceOwner, database: Db): Promise<Saved> {
 }
 
 /** What `GET …/source` answers and the file explorer shows. */
-export async function sourceListing(owner: SourceOwner, database: Db = getDb()) {
+export async function sourceListing(owner: SourceOwner, database: Db = getDb(), loaded?: Saved) {
   const { of, row } = owner;
-  const found = await saved(owner, database);
+  const found = loaded ?? (await loadSaved(owner, database));
   const snapshot =
     row.bundleSha256 && row.commit && row.sha256
       ? { commit: row.commit, sha256: row.sha256, bundleSha256: row.bundleSha256 }
@@ -197,7 +200,11 @@ export async function sourceListing(owner: SourceOwner, database: Db = getDb()) 
 
 /** A stored file's bytes, from the archive or the kept module file; null when it isn't one shown. */
 export async function readSaved(owner: SourceOwner, path: string, database: Db = getDb()): Promise<Uint8Array | null> {
-  const found = await saved(owner, database);
+  return readFrom(await loadSaved(owner, database), path);
+}
+
+/** A stored file's bytes from what `loadSaved` found; null when it isn't one shown. */
+export async function readFrom(found: Saved, path: string): Promise<Uint8Array | null> {
   if (found.archive) return (await readArchived(found.archive, path))?.bytes ?? null;
   if (found.module && found.module.path === path) return new TextEncoder().encode(found.module.text);
   return null;
