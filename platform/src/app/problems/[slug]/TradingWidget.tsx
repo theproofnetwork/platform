@@ -113,17 +113,26 @@ export function TradingWidget({
   const heldOf = (m: MarketJson, side: 'yes' | 'no') =>
     Number(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
   const belief = (m: MarketJson) => beliefOf(yesOf(m), m.b, stageOf(m.id) ?? null);
-  const setStage = (marketId: string, s: Omit<Stage, 'marketId'> | null) => {
+  const setStage = (marketId: string, staged: Omit<Stage, 'marketId'> | null) => {
+    let s = staged;
     // Locked while Bet is sending, and a "?" stage afterwards: it can only be retried (#78's review), so
     // neither an edit nor a clear can turn an order that may have filled into a second one.
     if (busy || unresolved.has(marketId)) return;
     // A stage removed, or changed, is a new order next time: its old keys go with it.
     keys.current.delete(`${marketId}:before`);
     keys.current.delete(`${marketId}:main`);
+    // A typed sale fixes its shares now, at the price shown, never more than held (#78's review): Bet sells
+    // those, and the amount is what they must fetch at least.
+    const m = markets.find((x) => x.id === marketId);
+    if (s && m && s.amountMicro < 0 && s.sharesMicro === undefined && !s.before) {
+      const n = orderShares(yesOf(m), m.b, s);
+      if (n !== null) s = { ...s, sharesMicro: Math.max(Number(n), -heldOf(m, s.side)) };
+    }
+    const next = s;
     setStages((all) => {
       const rest = all.filter((x) => x.marketId !== marketId);
       // Newest first in the list, as the mockup's: the market being worked on on top.
-      return s ? [{ marketId, ...s }, ...rest] : rest;
+      return next ? [{ marketId, ...next }, ...rest] : rest;
     });
   };
 
@@ -166,7 +175,7 @@ export function TradingWidget({
       // a retry after a network error is the same order (same shares, same key), so it can't fill twice,
       // even when a poll in between has moved the price, by our own fill or anyone's.
       const slot = `${leg.marketId}:${leg.role}`;
-      const stage = `${leg.side}:${leg.amountMicro}`;
+      const stage = `${leg.side}:${leg.amountMicro}:${leg.sharesMicro ?? ''}`;
       const kept = keys.current.get(slot);
       let n: bigint;
       let key: string;
@@ -186,6 +195,20 @@ export function TradingWidget({
         n = sized;
         key = crypto.randomUUID();
         keys.current.set(slot, { stage, shares: n, key });
+        // A sale sized now fixes the buy after it too, from the same price (#78's review): if the sale's answer
+        // is lost and Bet replays it, a poll in between already shows its effect, and sizing the buy then would
+        // apply the sale twice and buy too little.
+        if (leg.role === 'before') {
+          const mainFrom = legStart(yesOf(m), m.b, s);
+          const main = { side: s.side, amountMicro: s.amountMicro, sharesMicro: s.sharesMicro };
+          const mainShares = mainFrom === null ? null : orderShares(mainFrom, m.b, main);
+          if (mainShares !== null)
+            keys.current.set(`${leg.marketId}:main`, {
+              stage: `${main.side}:${main.amountMicro}:${main.sharesMicro ?? ''}`,
+              shares: mainShares,
+              key: crypto.randomUUID(),
+            });
+        }
       }
       try {
         const res = await fetch(`/api/v1/markets/${m.id}/orders`, {
@@ -200,8 +223,8 @@ export function TradingWidget({
           }),
         });
         const body = await res.json();
-        resolved.push(leg.marketId);
         if (res.ok) {
+          resolved.push(leg.marketId);
           filled.push(leg);
           keys.current.delete(slot);
           track('order_placed', { side: n > 0n ? 'buy' : 'sell', outcome: leg.side });
@@ -228,7 +251,17 @@ export function TradingWidget({
             continue;
           }
           hold();
-          // A refused order is final: the next try is a new order. Only a rate limit keeps the key.
+          // Signed out, forbidden or rate limited: the handler never looked at the order, so this says nothing
+          // about an earlier try whose answer was lost (#78's review). Such a stage stays "?", its key kept, so
+          // the next Bet replays it instead of placing a second order.
+          if (res.status === 401 || res.status === 403 || res.status === 429) {
+            if (unresolved.has(leg.marketId)) lost.push(leg.marketId);
+            else resolved.push(leg.marketId);
+            out.push({ ok: false, text: `${label}: ${refused.result.text}` });
+            continue;
+          }
+          resolved.push(leg.marketId);
+          // A refused order is final: the next try is a new order.
           if (!refused.keepKey) keys.current.delete(slot);
           // A replay is answered before the market's state is checked, so a closed market here means the
           // earlier try never filled.
