@@ -111,8 +111,6 @@ async function buy(token: string, marketId: string, outcome: 'yes' | 'no' = 'yes
 /** The verifier the markets are on, for `challengeStatement`. */
 const lean = async () => (await db.select().from(verifiers).where(eq(verifiers.slug, 'lean')))[0];
 
-/** GitHub answering 404: tests never fetch anything. */
-const notFound = (async () => new Response('', { status: 404 })) as unknown as typeof fetch;
 const titlesOf = (page: { items: { challenge: { title: string } }[] }) => page.items.map((m) => m.challenge.title);
 
 const TWIN = [
@@ -139,25 +137,23 @@ describe('statements in search', () => {
     expect(titlesOf(await get('/markets?q=unbounded%20-twin'))).toEqual([]);
   });
 
-  it('I18-AC1: a statement fetched later, or kept from before statements existed, is searchable too', async () => {
+  it('I18-AC1: a statement kept from before statements existed is searchable too; nothing is fetched for one not kept', async () => {
     const alice = await personWithToken('alice');
-    // No file kept by the snapshot: the market page fetches it from GitHub later.
+    // No file kept by the snapshot: nothing is fetched from GitHub to make up for it (#148).
     const market = await open(alice.token, {
-      title: 'Fetched',
+      title: 'Kept later',
       module: 'Challenges.Twin',
       theorem: 'Challenges.Twin.main',
     });
     const row = async () => (await db.select().from(challenges).where(eq(challenges.id, market.challenge.id)))[0];
+    expect(await challengeStatement(await row(), await lean(), { db })).toBeNull();
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual([]);
-    const github = (async () => new Response(TWIN)) as unknown as typeof fetch;
-    await challengeStatement(await row(), await lean(), { db, fetch: github });
-    expect(titlesOf(await get('/markets?q=unbounded'))).toEqual(['Fetched']);
 
-    // The file kept from before migration 0013, which added statements: the next view fills it, with no fetch.
-    await db.update(challenges).set({ statement: null }).where(eq(challenges.id, market.challenge.id));
+    // The file kept from before migration 0013, which added statements: the next view fills it.
+    await db.update(challenges).set({ source: TWIN, statement: null }).where(eq(challenges.id, market.challenge.id));
     expect(titlesOf(await get('/markets?q=unbounded'))).toEqual([]);
-    await challengeStatement(await row(), await lean(), { db, fetch: notFound });
-    expect(titlesOf(await get('/markets?q=unbounded'))).toEqual(['Fetched']);
+    await challengeStatement(await row(), await lean(), { db });
+    expect(titlesOf(await get('/markets?q=unbounded'))).toEqual(['Kept later']);
   });
 
   it('I18-AC2: a market’s challenge carries its statement, or null when the file does not declare it', async () => {
@@ -684,7 +680,7 @@ describe('the backfill after migration 0013 (npm run search:backfill)', () => {
     });
     await db.delete(problemParticipants);
 
-    expect(await fillStatements({ db, fetch: notFound })).toBe(1);
+    expect(await fillStatements({ db })).toBe(1);
     expect(await recordExistingLinks(db)).toBe(2);
     expect(await recordParticipants(db)).toBe(2);
 
@@ -709,7 +705,7 @@ describe('the backfill after migration 0013 (npm run search:backfill)', () => {
     await open(alice.token, { title: 'No file kept' });
     await db.update(challenges).set({ statement: null });
 
-    expect(await fillStatements({ db, fetch: notFound, batch: 1 })).toBe(3);
+    expect(await fillStatements({ db, batch: 1 })).toBe(3);
     expect((await db.select().from(challenges)).filter((c) => c.statement === null).map((c) => c.title)).toEqual([
       'No file kept',
     ]);
@@ -805,6 +801,7 @@ describe('permalinks and profiles', () => {
       'handle',
       'id',
       'isBot',
+      'official',
       'submissionCount',
     ]);
     expect(profile).toMatchObject({ handle: 'alice', displayName: 'alice', isBot: false });
@@ -828,6 +825,15 @@ describe('permalinks and profiles', () => {
     const empty = await api('PATCH', '/me', { token: alice.token, body: { displayName: '\u202E\u202C' } });
     expect(empty.status).toBe(400);
     expect((await get(`/markets/${market.id}`)).id).toBe(market.id);
+  });
+
+  it('I77-AC9: refuses a name with a check mark, which could pass for the official tick', async () => {
+    const alice = await personWithToken('alice');
+    await open(alice.token, { title: 'Ticked' });
+    const ticked = await api('PATCH', '/me', { token: alice.token, body: { displayName: 'Alice ✔' } });
+    expect(ticked.status).toBe(400);
+    expect(JSON.stringify(ticked.body)).toMatch(/check marks/);
+    expect((await get('/accounts/alice')).displayName).not.toContain('✔');
   });
 
   it('I18-AC8: an account has a profile only once it has done something in public', async () => {
