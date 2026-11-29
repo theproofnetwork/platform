@@ -17,7 +17,7 @@ import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger } from '.
  */
 export async function Navbar() {
   const viewer = await viewerFromHeaders(await headers());
-  const links = navLinks(viewer !== null);
+  const links = navLinks(viewer !== null, viewer?.isAdmin === true);
   return (
     <header className="border-b border-rule-soft">
       <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6 sm:py-5">

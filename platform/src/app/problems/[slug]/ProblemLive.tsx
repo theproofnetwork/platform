@@ -259,6 +259,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               </span>
             </Tip>
             {several && ` · ${markets.length} markets`}
+            {/* Whoever opened one of its markets or made its challenge is banned (issue #80). */}
+            {markets.some((m) => m.creatorBanned || m.challenge.creatorBanned) && (
+              <Badge tone="down" className="ml-2">
+                creator banned
+              </Badge>
+            )}
           </div>
           <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{problem.title}</h1>
         </div>

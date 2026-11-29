@@ -1,6 +1,6 @@
 'use client';
 
-import { ChartLine, CirclePlus, FileCheck2, Trophy, WalletMinimal, type LucideIcon } from 'lucide-react';
+import { ChartLine, CirclePlus, FileCheck2, Shield, Trophy, WalletMinimal, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from './ui';
@@ -12,6 +12,7 @@ const ICONS: Record<string, LucideIcon> = {
   '/ranking': Trophy,
   '/create': CirclePlus,
   '/submit': FileCheck2,
+  '/admin': Shield,
 };
 
 /** Whether `pathname` is in a tab: the tab's page or one under it. */

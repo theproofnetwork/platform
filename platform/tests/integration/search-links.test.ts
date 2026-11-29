@@ -798,6 +798,7 @@ describe('permalinks and profiles', () => {
 
     const profile = await get('/accounts/alice');
     expect(Object.keys(profile).sort()).toEqual([
+      'banned',
       'commentCount',
       'createdAt',
       'displayName',

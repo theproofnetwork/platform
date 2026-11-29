@@ -118,9 +118,13 @@ struct Multipart {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Upload {
     url: String,
     headers: BTreeMap<String, String>,
+    /// To ask whether the object is there. A Worker before #126 gives none.
+    #[serde(default)]
+    head_url: Option<String>,
 }
 
 /// No input is larger.
@@ -193,13 +197,10 @@ impl Api {
         ended(res.status().as_u16())
     }
 
-    /// `bad_copy`: why, if it was a copy of an image.
-    pub fn failed(&self, lease: &Lease, bad_copy: Option<&BadCopy>) -> Result<bool> {
-        let body = match bad_copy {
-            Some(b) => serde_json::json!({ "badCopy": { "digest": b.digest, "sha256": b.sha256 } }),
-            None => serde_json::json!({}),
-        };
-        self.end(lease, "failed", body)
+    /// Says why, as far as the platform needs to know: a bad copy of an image, no room on this
+    /// node, or anything else (which stays in the node's log).
+    pub fn failed(&self, lease: &Lease, why: &anyhow::Error) -> Result<bool> {
+        self.end(lease, "failed", failed_body(why))
     }
 
     fn end(&self, lease: &Lease, action: &str, body: serde_json::Value) -> Result<bool> {
@@ -402,9 +403,10 @@ impl Api {
         }
         // With its length in a header, ureq streams the file as it is.
         let file = File::open(path)?;
+        let bytes = file.metadata()?.len();
         // Never in chunks, which the store refuses.
         if !upload.headers.keys().any(|k| k.eq_ignore_ascii_case("content-length")) {
-            req = req.header("content-length", file.metadata()?.len());
+            req = req.header("content-length", bytes);
         }
         let req = req.config().timeout_global(Some(Duration::from_secs(3600))).build();
         let sent = until(stop, move |cancel| {
@@ -412,10 +414,26 @@ impl Api {
                 .map(|res| res.status().as_u16())
                 .map_err(|e| anyhow!("{}", kind_of(&e)))
         });
-        let code = sent.with_context(|| format!("uploading {what} failed"))?;
+        let code = match sent {
+            Ok(code) => code,
+            // The store may answer 412 (it is there) before it has read the body, and close the
+            // connection: ureq then reports only a broken connection. Whether it is there tells.
+            Err(_) if !stop() && upload.head_url.as_deref().is_some_and(|url| self.stored(url, bytes)) => 200,
+            Err(e) => return Err(e.context(format!("uploading {what} failed"))),
+        };
         // 409: there, and locked. 412: an earlier try already stored these bytes.
         ensure!(matches!(code, 200 | 409 | 412), "uploading {what} answered {code}");
         Ok(())
+    }
+
+    /// Whether the store has an object of this size. An upload is tied to its bytes and never
+    /// replaces what is there, so that is what was to be uploaded. Any doubt is a no.
+    fn stored(&self, head_url: &str, bytes: u64) -> bool {
+        let Ok(res) = self.agent.head(head_url).call() else {
+            return false;
+        };
+        let length = res.headers().get("content-length").and_then(|v| v.to_str().ok());
+        res.status() == 200 && length.and_then(|v| v.parse::<u64>().ok()) == Some(bytes)
     }
 
     /// Downloads an input and checks its hash. Tries again while the store doesn't answer.
@@ -559,5 +577,128 @@ fn ended(code: u16) -> Result<bool> {
         200 => Ok(true),
         401 | 409 => Ok(false),
         code => bail!("the Worker answered {code}"),
+    }
+}
+
+/// The body of `/failed`.
+fn failed_body(why: &anyhow::Error) -> serde_json::Value {
+    if let Some(b) = why.downcast_ref::<BadCopy>() {
+        serde_json::json!({ "cause": "bad_copy", "badCopy": { "digest": b.digest, "sha256": b.sha256 } })
+    } else if why.is::<crate::cache::NoRoom>() {
+        serde_json::json!({ "cause": "no_room" })
+    } else {
+        serde_json::json!({ "cause": "error" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    /// A store that has the object (#126): it answers a PUT with 412 at once, before it has read
+    /// the body, and closes the connection. A HEAD gets `head`, as status and content-length.
+    fn early_412(head: (u16, u64)) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = BufReader::new(stream.unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                }
+                let method = first.split(' ').next().unwrap_or_default().to_string();
+                let answer = if method == "HEAD" {
+                    format!(
+                        "HTTP/1.1 {} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        head.0, head.1
+                    )
+                } else {
+                    "HTTP/1.1 412 Precondition Failed\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
+                };
+                seen.lock().unwrap().push(method);
+                let _ = reader.get_mut().write_all(answer.as_bytes());
+                // Closed with the body unread: the client's next write fails.
+            }
+        });
+        (url, asked)
+    }
+
+    /// Larger than what the connection buffers, so the PUT can't be through before it is closed.
+    const LARGE: u64 = 32_000_000;
+
+    fn upload_to(url: &str, head: bool) -> Upload {
+        Upload {
+            url: format!("{url}/put"),
+            headers: BTreeMap::new(),
+            head_url: head.then(|| format!("{url}/head")),
+        }
+    }
+
+    fn large_file() -> tempfile::NamedTempFile {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(LARGE).unwrap();
+        file
+    }
+
+    #[test]
+    fn an_upload_cut_short_by_412_is_there_when_the_store_has_it() {
+        let (url, asked) = early_412((200, LARGE));
+        let api = Api::new(&url, "t", true).unwrap();
+        let file = large_file();
+        api.put(&upload_to(&url, true), "the bundle", file.path(), &|| false)
+            .unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["PUT", "HEAD"]);
+    }
+
+    #[test]
+    fn an_upload_cut_short_is_not_there_unless_the_store_has_it_whole() {
+        let file = large_file();
+        for head in [(404, 0), (200, LARGE - 1), (500, LARGE)] {
+            let (url, asked) = early_412(head);
+            let api = Api::new(&url, "t", true).unwrap();
+            let failed = api.put(&upload_to(&url, true), "the bundle", file.path(), &|| false);
+            assert!(failed.is_err(), "{head:?}");
+            assert_eq!(*asked.lock().unwrap(), ["PUT", "HEAD"], "{head:?}");
+        }
+        // A Worker that gives no way to ask: an error is never taken for success.
+        let (url, asked) = early_412((200, LARGE));
+        let api = Api::new(&url, "t", true).unwrap();
+        assert!(
+            api.put(&upload_to(&url, false), "the bundle", file.path(), &|| false)
+                .is_err()
+        );
+        assert_eq!(*asked.lock().unwrap(), ["PUT"]);
+    }
+
+    #[test]
+    fn an_upload_that_reads_its_412_needs_no_question() {
+        let (url, asked) = early_412((404, 0));
+        let api = Api::new(&url, "t", true).unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"small").unwrap();
+        api.put(&upload_to(&url, true), "a log", file.path(), &|| false)
+            .unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["PUT"]);
+    }
+
+    #[test]
+    fn says_why_a_job_failed() {
+        let no_room = anyhow::Error::new(crate::cache::NoRoom("1 byte free of 2".into())).context("making room");
+        assert_eq!(failed_body(&no_room), serde_json::json!({ "cause": "no_room" }));
+        assert_eq!(
+            failed_body(&anyhow!("/var/lib/x: gone")),
+            serde_json::json!({ "cause": "error" })
+        );
     }
 }
