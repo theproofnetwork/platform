@@ -1,14 +1,14 @@
 'use client';
 
 import { TriangleAlert, X } from 'lucide-react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { shortDate, useWidth } from '@/components/cards/useWidth';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { refusal } from '@/components/orders';
 import { SignInLink } from '@/components/SignInLink';
 import { Button, cn, Input, Note, SegmentedControl, Tip } from '@/components/ui';
+import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
 import {
@@ -57,6 +57,10 @@ function amountText(micro: number): string {
  * (`lib/staging.ts`). A click picks a market, and its amount can be typed
  * (+ buys, − sells) with Yes or No. "Bet" places every staged trade, the
  * sales first, each bounded by its amount staged.
+ *
+ * Signed out, "Sign in to bet" and "Sign up" return to the page with what is
+ * staged in its address (`lib/carry-stake.ts`, issue #92), and the box opens
+ * with it again: filled in, never placed.
  */
 export function TradingWidget({
   markets,
@@ -69,6 +73,7 @@ export function TradingWidget({
   positions,
   onFilled,
   range,
+  carried = null,
 }: {
   markets: MarketJson[];
   colorOf: (id: string) => string;
@@ -81,10 +86,19 @@ export function TradingWidget({
   onFilled: () => void;
   /** The part of the timeline shown, as zoomed on the Prediction tab (#77); all of it when left out. */
   range?: [number, number] | null;
+  /** `?stake=` as the address had it, untrusted: the stages kept through sign-in (#92). */
+  carried?: string | null;
 }) {
   const router = useRouter();
   const open = markets.filter((m) => m.status === 'open');
-  const [stages, setStages] = useState<Stage[]>([]);
+  const [stages, setStages] = useState<Stage[]>(() => carriedStakes(carried, markets, positions));
+  // Read once: off the address again, so a reload or a shared link after betting doesn't stage it twice.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has(STAKE_PARAM)) return;
+    url.searchParams.delete(STAKE_PARAM);
+    window.history.replaceState(null, '', url);
+  }, []);
   // Each leg's order in flight (by `<market>:<before|main>`) and its idempotency key, kept across retries (`place`).
   const keys = useRef(new Map<string, { stage: string; shares: bigint; key: string }>());
   // Markets whose last try may or may not have filled (no answer came back): their stage is locked until
@@ -123,6 +137,8 @@ export function TradingWidget({
   const staged = placeable(stages, openIds, [...unresolved]);
   if (open.length === 0 && staged.length === 0) return null;
   const blocked = signedIn && !busy ? betBlocked(stages, openIds, [...unresolved]) : null;
+  // What sign-in and sign-up add to this page's address on the way back: the market, what is staged (#92).
+  const carry = signedIn ? undefined : stakeParams(markets, pickedId, staged);
   const { buysMicro, salesMicro } = stageTotals(staged);
   const beliefs = open.map(belief);
   const starts = open.map(start);
@@ -474,7 +490,7 @@ export function TradingWidget({
                 </Button>
               ) : (
                 <Button asChild size="md" className="bg-accent px-4">
-                  <SignInLink>Sign in to bet</SignInLink>
+                  <SignInLink params={carry}>Sign in to bet</SignInLink>
                 </Button>
               )}
             </div>
@@ -494,9 +510,9 @@ export function TradingWidget({
             {!signedIn && (
               <p className="mt-2 text-right text-xs text-muted">
                 New here?{' '}
-                <Link href="/sign-up" className="underline">
+                <SignInLink page="/sign-up" params={carry} className="underline">
                   Sign up
-                </Link>{' '}
+                </SignInLink>{' '}
                 for play money.
               </p>
             )}

@@ -35,3 +35,37 @@ export function authHref(
   const qs = params.toString();
   return qs ? `${page}?${qs}` : page;
 }
+
+/**
+ * Where a sign-in or sign-up link sends a person back to (#140's review):
+ * the page it was clicked on, `pathAndQuery` (a location's `pathname +
+ * search`), with `params` set in its query (or removed, for `null`). On an
+ * auth page itself it is the `next` that page carries, so "Sign in" on the
+ * sign-up page doesn't lose it. Always through `safeReturnTo`; a query
+ * that would make it too long is dropped, keeping the path and `params`.
+ */
+export function returnHere(pathAndQuery: string, params: Record<string, string | null> = {}): string {
+  const base = 'http://here.invalid';
+  let url: URL;
+  try {
+    url = new URL(pathAndQuery, base);
+  } catch {
+    return '/';
+  }
+  if (url.origin !== base) return '/';
+  const pathname = url.pathname;
+  if (AUTH_PAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+    return safeReturnTo(url.searchParams.get('next'));
+  }
+  const withParams = (query: URLSearchParams) => {
+    for (const [k, v] of Object.entries(params)) {
+      if (v === null) query.delete(k);
+      else query.set(k, v);
+    }
+    const qs = query.toString();
+    return qs ? `${pathname}?${qs}` : pathname;
+  };
+  const full = withParams(new URLSearchParams(url.search));
+  if (safeReturnTo(full) === full) return full;
+  return safeReturnTo(withParams(new URLSearchParams()));
+}

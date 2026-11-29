@@ -9,6 +9,8 @@ import { profilePath } from '@/lib/links';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
+import { useDraft } from '@/components/useDraft';
+import { commentDraft, commentKey, saveDraft } from '@/lib/drafts';
 import { OUTCOME } from '@/components/outcome';
 import {
   Badge,
@@ -124,6 +126,8 @@ export function Comments({
   /** Bumped by the page after a fill: the viewer's stake changed. */
   version: number;
 }) {
+  // A comment written before signing in, for the box (#140's review).
+  const keptComment = useDraft(viewer.signedIn ? commentKey(problemId) : null, commentDraft);
   // People's comments only: bots' comments and their threads left out, by the API.
   const [humans, setHumans] = useState(false);
   // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
@@ -382,19 +386,15 @@ export function Comments({
 
       {linked && !inPlace && <LinkedThread linked={linked} tree={{ ...tree, anchored: true }} />}
 
-      {viewer.signedIn ? (
-        <CommentForm problemId={problemId} you={you} handles={handles} onPosted={afterPosting} />
-      ) : (
-        <div className="mt-3 mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border border-rule px-4 py-3">
-          <div>
-            <div className="font-semibold">Join the discussion</div>
-            <div className="text-sm text-muted">Sign in with your institutional email to comment, reply and trade.</div>
-          </div>
-          <Button asChild variant="outline" size="md">
-            <SignInLink>Sign in to comment</SignInLink>
-          </Button>
-        </div>
-      )}
+      <CommentForm
+        key={keptComment === null ? 'new' : 'kept'}
+        kept={keptComment}
+        problemId={problemId}
+        you={you}
+        handles={handles}
+        onPosted={afterPosting}
+        signedOut={!viewer.signedIn}
+      />
 
       {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}
 
@@ -545,7 +545,7 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
 }
 
 /** The editor for a new comment, or with `parentId` a reply. */
-function CommentForm({
+export function CommentForm({
   problemId,
   parentId,
   placeholder = 'What do you think? Is the price right?',
@@ -554,6 +554,8 @@ function CommentForm({
   autoFocus,
   onPosted,
   onCancel,
+  signedOut = false,
+  kept = null,
 }: {
   problemId: string;
   parentId?: string;
@@ -563,8 +565,12 @@ function CommentForm({
   autoFocus?: boolean;
   onPosted: (c: CommentJson) => void;
   onCancel?: () => void;
+  /** Signed out: it can be written, and "Sign in to post" keeps it in this browser until they are back (#140). */
+  signedOut?: boolean;
+  /** A comment written before signing in (`useDraft`), back in the box to be posted or not; never posted by itself. */
+  kept?: string | null;
 }) {
-  const [body, setBody] = useState('');
+  const [body, setBody] = useState(kept ?? '');
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -623,15 +629,34 @@ function CommentForm({
           >
             {preview ? 'Edit' : 'Preview'}
           </Button>
-          <Button size="md" className="px-4" disabled={busy || body.trim().length === 0} onClick={post}>
-            {parentId ? 'Reply' : 'Post'}
-          </Button>
+          {signedOut ? (
+            <Button asChild size="md" className="px-4">
+              <SignInLink
+                onClick={() => {
+                  if (body.trim()) saveDraft(commentKey(problemId), { body });
+                }}
+              >
+                Sign in to post
+              </SignInLink>
+            </Button>
+          ) : (
+            <Button size="md" className="px-4" disabled={busy || body.trim().length === 0} onClick={post}>
+              {parentId ? 'Reply' : 'Post'}
+            </Button>
+          )}
         </span>
       </div>
-      <Fine>
-        Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them. A link
-        to another problem, market or comment lists this comment there. {MARKDOWN_HINT}
-      </Fine>
+      {signedOut ? (
+        <Fine>
+          Sign in with your institutional email to comment, reply and trade. What you wrote is kept in this browser and
+          is back in the box when you return; nothing is posted until you press Post.
+        </Fine>
+      ) : (
+        <Fine>
+          Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them. A
+          link to another problem, market or comment lists this comment there. {MARKDOWN_HINT}
+        </Fine>
+      )}
       {error && <Note ok={false}>{error}</Note>}
     </div>
   );

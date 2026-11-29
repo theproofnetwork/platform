@@ -39,6 +39,8 @@ import {
 import { clock, day, money } from '@/lib/format';
 import { pendingMarketPath, verifierPath } from '@/lib/paths';
 import type { FieldInput } from '@/lib/submissions';
+import { useDraft } from '@/components/useDraft';
+import { anotherDraft, anotherKey, createDraft, createKey, saveDraft, type CreateDraft } from '@/lib/drafts';
 import { track } from '@/lib/track';
 
 /** One statement a problem's markets are on: another market on it needs only a due date. */
@@ -73,6 +75,11 @@ export interface CreateInitial {
 export function CreateLive({ initial }: { initial: CreateInitial }) {
   const { another, viewer } = initial;
   const short = viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < BigInt(initial.collateralMicro);
+  // What was typed before signing in, for the form (#140's review): back in it, to open or not.
+  const keptNew = useDraft(viewer.signedIn && !another ? createKey : null, (d) => createDraft(d, initial.verifiers));
+  const keptAnother = useDraft(viewer.signedIn && another ? anotherKey(another.problem.id) : null, (d) =>
+    anotherDraft(d, another?.targets.map((t) => t.challengeId) ?? []),
+  );
   return (
     <>
       {another && (
@@ -91,26 +98,28 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
           : 'A market asks whether a formal statement gets a proof that passes its verifier by the due date. Anyone can then trade on it, and anyone can submit a proof.'}
       </p>
 
-      {viewer.signedIn ? (
-        <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
-          {another ? (
-            <AnotherForm problem={another.problem} targets={another.targets} disabled={short} />
-          ) : (
-            <NewForm verifiers={initial.verifiers} disabled={short} />
-          )}
-          <Cost collateralMicro={initial.collateralMicro} balanceMicro={viewer.balanceMicro} short={short} />
-        </div>
-      ) : (
-        <div className="mt-8 flex flex-col items-center gap-4 text-center">
-          <p className="max-w-[440px] font-sans text-sm leading-relaxed text-subtle">
-            Sign in to open a market. You give a statement (for Lean: a theorem stated with <code>sorry</code> in a
-            public GitHub repository) and a due date, and pay the collateral of {money(initial.collateralMicro)}.
-          </p>
-          <Button asChild variant="outline" size="md">
-            <SignInLink>Sign in</SignInLink>
-          </Button>
-        </div>
-      )}
+      {/* Signed out too: what is typed is kept through sign-in (#140's review). */}
+      <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
+        {another ? (
+          <AnotherForm
+            key={keptAnother ? 'kept' : 'new'}
+            kept={keptAnother}
+            problem={another.problem}
+            targets={another.targets}
+            disabled={short}
+            signedOut={!viewer.signedIn}
+          />
+        ) : (
+          <NewForm
+            key={keptNew ? 'kept' : 'new'}
+            kept={keptNew}
+            verifiers={initial.verifiers}
+            disabled={short}
+            signedOut={!viewer.signedIn}
+          />
+        )}
+        <Cost collateralMicro={initial.collateralMicro} balanceMicro={viewer.balanceMicro} short={short} />
+      </div>
 
       {initial.pending.length > 0 && <PendingTable items={initial.pending} />}
     </>
@@ -237,28 +246,46 @@ function SlugField({ value, onChange, disabled }: { value: string; onChange: (v:
 const noSubscribe = () => () => {};
 
 /** The due date typed, or by default a year from now in the browser's time zone (none on the server). */
-function useDefaultDue(): [string, (v: string) => void] {
+function useDefaultDue(initial: string | null = null): [string, (v: string) => void] {
   const fallback = useSyncExternalStore(noSubscribe, defaultDue, () => '');
-  const [typed, setTyped] = useState<string | null>(null);
+  const [typed, setTyped] = useState<string | null>(initial);
   return [typed ?? fallback, setTyped];
 }
 
 /** A market on a new statement. */
-function NewForm({ verifiers, disabled: short }: { verifiers: CreateVerifier[]; disabled: boolean }) {
-  const [index, setIndex] = useState(0);
+export function NewForm({
+  verifiers,
+  disabled: short,
+  signedOut,
+  kept = null,
+}: {
+  verifiers: CreateVerifier[];
+  disabled: boolean;
+  signedOut: boolean;
+  /** What was typed before signing in (`useDraft`), checked by `createDraft`. */
+  kept?: CreateDraft | null;
+}) {
+  const [index, setIndex] = useState(() =>
+    Math.max(
+      0,
+      verifiers.findIndex((v) => v.slug === kept?.verifier),
+    ),
+  );
   const verifier = verifiers[index] as CreateVerifier | undefined;
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
+  const [title, setTitle] = useState(kept?.title ?? '');
+  const [description, setDescription] = useState(kept?.description ?? '');
   const [preview, setPreview] = useState(false);
-  const [repo, setRepo] = useState('');
-  const [commit, setCommit] = useState('');
-  const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
-  const [due, setDue] = useDefaultDue();
-  const [slug, setSlug] = useState('');
+  const [repo, setRepo] = useState(kept?.repo ?? '');
+  const [commit, setCommit] = useState(kept?.commit ?? '');
+  const [inputs, setInputs] = useState<Record<string, FieldInput>>(kept?.inputs ?? {});
+  const [due, setDue] = useDefaultDue(kept?.due || null);
+  const [slug, setSlug] = useState(kept?.slug ?? '');
   const { busy, note, send } = useCreate();
   const disabled = !verifier || busy || short;
   // Its fields can be filled in while it is prepared; it opens nothing until ready.
   const unready = verifier?.state !== 'ready';
+  const keep = () =>
+    verifier && saveDraft(createKey, { verifier: verifier.slug, title, description, repo, commit, inputs, due, slug });
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -358,9 +385,7 @@ function NewForm({ verifiers, disabled: short }: { verifiers: CreateVerifier[]; 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
       <SlugField value={slug} onChange={setSlug} disabled={disabled} />
-      <Button type="submit" disabled={disabled || unready} className="mt-4">
-        {busy ? 'Opening…' : 'Open market'}
-      </Button>
+      <OpenButton signedOut={signedOut} keep={keep} disabled={disabled || unready} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>
         {verifier?.checks
@@ -428,26 +453,30 @@ export function VerifierChoice({
 }
 
 /** Another market on one of a problem's statements: only a due date. */
-function AnotherForm({
+export function AnotherForm({
   problem,
   targets,
   disabled: short,
+  signedOut,
+  kept = null,
 }: {
   problem: { id: string; number: number };
   targets: AnotherTarget[];
   disabled: boolean;
+  signedOut: boolean;
+  /** What was typed before signing in (`useDraft`), checked by `anotherDraft`. */
+  kept?: { challengeId: string; due: string; slug: string } | null;
 }) {
-  const [index, setIndex] = useState(() =>
-    Math.max(
-      0,
-      targets.findIndex((t) => t.ready),
-    ),
-  );
+  const [index, setIndex] = useState(() => {
+    const was = targets.findIndex((t) => t.challengeId === kept?.challengeId);
+    return Math.max(0, was >= 0 ? was : targets.findIndex((t) => t.ready));
+  });
   const target = targets[index] as AnotherTarget | undefined;
-  const [due, setDue] = useDefaultDue();
-  const [slug, setSlug] = useState('');
+  const [due, setDue] = useDefaultDue(kept?.due || null);
+  const [slug, setSlug] = useState(kept?.slug ?? '');
   const { busy, note, send } = useCreate();
   const disabled = !target?.ready || busy || short;
+  const keep = () => target && saveDraft(anotherKey(problem.id), { challengeId: target.challengeId, due, slug });
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -485,12 +514,44 @@ function AnotherForm({
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
       <SlugField value={slug} onChange={setSlug} disabled={disabled} />
-      <Button type="submit" disabled={disabled} className="mt-4">
-        {busy ? 'Opening…' : 'Open market'}
-      </Button>
+      <OpenButton signedOut={signedOut} keep={keep} disabled={disabled} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>It is listed under P{problem.number}, beside the statement’s other markets.</Fine>
     </form>
+  );
+}
+
+/**
+ * "Open market", or signed out "Sign in to open", which keeps the form in this browser (`keep`, `lib/drafts.ts`)
+ * for after sign-in.
+ */
+function OpenButton({
+  signedOut,
+  keep,
+  disabled,
+  busy,
+}: {
+  signedOut: boolean;
+  keep: () => void;
+  disabled: boolean;
+  busy: boolean;
+}) {
+  if (signedOut) {
+    return (
+      <>
+        <Button asChild className="mt-4">
+          <SignInLink onClick={keep}>Sign in to open</SignInLink>
+        </Button>
+        <Fine>
+          Opening needs an account. What you typed is kept in this browser and is back here after you sign in.
+        </Fine>
+      </>
+    );
+  }
+  return (
+    <Button type="submit" disabled={disabled} className="mt-4">
+      {busy ? 'Opening…' : 'Open market'}
+    </Button>
   );
 }
 

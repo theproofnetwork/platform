@@ -3,13 +3,15 @@
 import { Star } from 'lucide-react';
 import { useState } from 'react';
 import { SignInLink } from '@/components/SignInLink';
-import { Button } from '@/components/ui';
+import { Button, cn } from '@/components/ui';
+import { useTakenParam } from '@/components/useDraft';
 import { track } from '@/lib/track';
 
 /**
  * A star (filled while following): follow a problem, so the home page lists it under "Following".
  * Through the public API (`PUT`/`DELETE /api/v1/problems/{id}/follow`). Signed out, the same
- * button links to sign-in, which returns to the problem.
+ * button links to sign-in, which returns to the problem with `?follow=<id>`; back, the button is
+ * offered, highlighted, for the person to press (#140's review): it never follows by itself.
  */
 export function FollowButton({
   problemId,
@@ -28,8 +30,14 @@ export function FollowButton({
   // Our own follow moves the count at once, until a poll brings a count that has it (#78's review).
   const [own, setOwn] = useState<OwnFollow | null>(null);
   const shown = count === undefined ? undefined : followCountShown(count, own);
+  // Asked for before signing in (`?follow=` naming this problem): highlighted until pressed.
+  const asked = useTakenParam(FOLLOW_PARAM, signedIn);
+  const [pressed, setPressed] = useState(false);
+  const offer = followOffered(asked, problemId, following, pressed) ? OFFERED_CLASS : undefined;
+  const carry = { [FOLLOW_PARAM]: problemId };
 
   async function toggle() {
+    setPressed(true);
     setBusy(true);
     try {
       const res = await fetch(`/api/v1/problems/${problemId}/follow`, { method: following ? 'DELETE' : 'PUT' });
@@ -66,13 +74,15 @@ export function FollowButton({
         aria-pressed={following}
         title={label}
         aria-label={`${label}; ${shown} following`}
-        className="inline-flex items-center"
+        className={cn('inline-flex items-center', offer)}
       >
         {inner}
       </Button>
     ) : (
       <Button asChild variant="subtle" size="sm" className="inline-flex items-center">
-        <SignInLink title={label}>{inner}</SignInLink>
+        <SignInLink title={label} params={carry}>
+          {inner}
+        </SignInLink>
       </Button>
     );
   }
@@ -80,7 +90,7 @@ export function FollowButton({
   if (!signedIn) {
     return (
       <Button asChild variant="quiet">
-        <SignInLink title="Sign in to follow this problem">
+        <SignInLink title="Sign in to follow this problem" params={carry}>
           <StarIcon filled={false} />
           follow
         </SignInLink>
@@ -95,6 +105,7 @@ export function FollowButton({
       onClick={toggle}
       disabled={busy}
       aria-pressed={following}
+      className={offer}
       title={
         following ? 'Stop listing it under Following on the home page' : 'List it under Following on the home page'
       }
@@ -104,6 +115,17 @@ export function FollowButton({
     </Button>
   );
 }
+
+/** The query parameter a signed-out "follow" returns with: the problem's id. */
+export const FOLLOW_PARAM = 'follow';
+
+/** Whether to offer following after sign-in: asked for this problem, not followed yet, the button not pressed since. */
+export function followOffered(asked: string | null, problemId: string, following: boolean, pressed: boolean): boolean {
+  return asked === problemId && !following && !pressed;
+}
+
+/** How the button is offered after sign-in. */
+const OFFERED_CLASS = 'ring-2 ring-accent ring-offset-1';
 
 function StarIcon({ filled }: { filled: boolean }) {
   return (
