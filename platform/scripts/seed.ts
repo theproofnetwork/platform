@@ -511,6 +511,55 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
   return count;
 }
 
+/** Traders who only trade in markets that resolve, so the ranking is long enough to fold (#78). */
+const CROWD = 36;
+
+/**
+ * A crowd for the ranking (#78): {@link CROWD} more traders, each with a position in the markets that resolve (both
+ * sum-of-odds markets YES, the expired twin-primes one NO), on either side and of every size, and one comment so
+ * they are listed. The dev trader holds a small winning position and nothing public, so it lands mid-table and sees
+ * its own unlisted row. Its own sequence of numbers, so the steps after it draw what they did before.
+ */
+async function seedRankingCrowd(open: SeededMarket[], dev: Account) {
+  const resolving = [
+    ...open.filter((m) => m.challengeSlug === 'sum-of-odds').map((m) => ({ market: m, wins: 'yes' as const })),
+    ...open.filter((m) => m.expired).map((m) => ({ market: m, wins: 'no' as const })),
+  ];
+  let count = 0;
+  const place = async (who: Account, market: SeededMarket, side: 'yes' | 'no', units: number) => {
+    try {
+      await trade(
+        who.id,
+        market.id,
+        side === 'yes' ? market.yesId : market.noId,
+        unitsToMicro(units),
+        unitsToMicro(1000),
+        null,
+        db,
+        'web',
+      );
+      count++;
+    } catch {
+      // Out of credits: skip it.
+    }
+  };
+  for (let i = 0; i < CROWD; i++) {
+    const n = String(i + 1).padStart(2, '0');
+    const trader = await createAccount({ handle: `trader-${n}`, displayName: `Trader ${i + 1}` }, db);
+    for (const [k, { market, wins }] of resolving.entries()) {
+      // Two in three on the winning side, by trader and market; sizes spread from 3 to 45 shares.
+      const right = (i + k) % 3 !== 0;
+      const side = right === (wins === 'yes') ? 'yes' : 'no';
+      await place(trader, market, side, 3 + ((i * 7 + k * 11) % 43));
+    }
+    // Spread over the problems, so no one discussion fills with them.
+    const body = i % 2 ? 'In for a few shares.' : 'Small position, mostly to follow along.';
+    await postComment({ problemId: open[i % open.length].problemId, accountId: trader.id, body }, db);
+  }
+  await place(dev, resolving[0].market, resolving[0].wins, 6);
+  return count;
+}
+
 /**
  * The dev trader holds shares in two open markets and a closed one, and
  * follows the problems of two open markets and a closed one, so the home page
@@ -1152,6 +1201,7 @@ async function main() {
   const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);
   const expired = all.filter((m) => m.expired);
   const trades = await seedTrades(open, traders);
+  const crowdTrades = await seedRankingCrowd(open, dev.dev);
   const submissions = await seedSubmissions(open, people, bots);
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
@@ -1179,7 +1229,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades} trades (+${recent} in the last day), ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
