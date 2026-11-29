@@ -135,7 +135,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('aria-label="Submit a proof"');
   });
 
-  it('I148: the submissions table says each commit was copied, and links GitHub as the original', () => {
+  it('I148: the submissions table links GitHub as the original, without a caption', () => {
     const submission = {
       id: '99999999-2222-3333-4444-555555555555',
       url: 'http://test.local/submissions/9',
@@ -159,8 +159,9 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
       }),
     );
     expect(html).toContain('alice/proof@fffffff');
-    expect(html).toContain('Each commit was copied by qedmarket when it was');
-    expect(html).toContain('“original source” links go to GitHub, where it may have changed');
+    // No caption explaining copies (#158): the "original source" link says it.
+    expect(html).not.toContain('Each commit was copied by qedmarket');
+    expect(html).toContain('aria-label="Submissions, newest first"');
     expect(html).toMatch(/<a href="https:\/\/github.com\/alice\/proof\/commit\/f{40}"[^>]*>original source ↗<\/a>/);
   });
 });
