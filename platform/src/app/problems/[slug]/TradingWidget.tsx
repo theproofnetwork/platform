@@ -532,7 +532,7 @@ function BeliefPlot({
 }) {
   const [ref, width] = useWidth<HTMLDivElement>(520);
   const height = 260;
-  const pad = { l: 28, r: 14, t: 34, b: 24 };
+  const pad = { l: 38, r: 14, t: 34, b: 24 };
   const [now] = useState(() => Date.now());
   const dues = markets.map((m) => Date.parse(m.dueAt));
   const t1 = Math.max(...dues);
