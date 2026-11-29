@@ -10,6 +10,7 @@ import { isolated } from '@/server/compute/isolated';
 import { expire, settleFetches } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
+import { exportStored, placeExport, type PlacedExport, type StoredExport } from './exports';
 import { ec2 } from './aws';
 import { diskGbFor, MACHINE } from './machine';
 import { presign, type StoreCredentials } from './presign';
@@ -133,6 +134,18 @@ export class Machines extends WorkerEntrypoint<Env> {
    */
   async readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null> {
     return readSources(storeOf(this.env), sha256, start, end);
+  }
+
+  /** Where a submitter puts an export (issue #33). The web app checks who may, and how much. */
+  placeExport(sha256: string, bytes: number): PlacedExport {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('not a sha256');
+    return placeExport(storeOf(this.env), sha256, bytes, new Date());
+  }
+
+  /** The uploaded export as the store has it, or null. */
+  exportStored(sha256: string): Promise<StoredExport | null> {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('not a sha256');
+    return exportStored(storeOf(this.env), sha256, new Date());
   }
 }
 

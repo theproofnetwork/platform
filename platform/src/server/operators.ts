@@ -34,7 +34,8 @@ async function stalledOr409(id: string, database: Db): Promise<Submission> {
  */
 export async function retrySubmission(id: string, database: Db = getDb()): Promise<Submission> {
   const stalled = await stalledOr409(id, database);
-  if (!stalled.bundleSha256) {
+  // An uploaded export (issue #33) has nothing to copy: its file is in the store, if it is still kept.
+  if (!stalled.bundleSha256 && stalled.exportBytes === null) {
     throw new ApiError(409, 'not_copied', 'its repository was never copied, so there is nothing to run; give up on it');
   }
   const [counted] = await database

@@ -21,6 +21,7 @@ import {
   Note,
   Panel,
   SectionHeading,
+  SegmentedControl,
   Table,
   TableBody,
   Td,
@@ -37,6 +38,8 @@ import {
   repoName,
   shortCommit,
   HELD_TEXT,
+  isExport,
+  locatorName,
   STATUS_LABEL,
   statusClass,
   SUBMIT_MESSAGES,
@@ -54,6 +57,7 @@ import type { Statement as StatementJson } from '@/lib/statement';
 import { useDraft } from '@/components/useDraft';
 import { saveDraft, submitDraft, submitKey } from '@/lib/drafts';
 import { track } from '@/lib/track';
+import { ExportForm } from './ExportForm';
 
 export interface SubmitInitial {
   problem: { id: string; number: number; title: string; url: string; markets: MarketJson[] };
@@ -269,6 +273,8 @@ export function SubmitForm({
   const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  // A repository, or an export built and uploaded by its submitter (issue #33).
+  const [kind, setKind] = useState<'repository' | 'export'>('repository');
   const disabled = !market || busy;
   // What the Lean module field asks for, said with this challenge's names (#158): the verifier's manifest only
   // labels it "Module".
@@ -326,9 +332,42 @@ export function SubmitForm({
     setBusy(false);
   }
 
+  const kindSwitch = (
+    <SegmentedControl
+      aria-label="What you submit"
+      value={kind}
+      onValueChange={(k) => {
+        setKind(k);
+        setNote(null);
+      }}
+      options={[
+        { value: 'repository', label: 'A repository' },
+        { value: 'export', label: 'An export you built' },
+      ]}
+      disabled={busy}
+      className="mb-3"
+    />
+  );
+  if (kind === 'export') {
+    return (
+      <div className="font-sans text-sm">
+        <SectionHeading className="mb-1">Your proof</SectionHeading>
+        {kindSwitch}
+        <ExportForm marketId={market?.id ?? null} onNote={setNote} />
+        {!market && (
+          <Note ok={false}>
+            Every market on this statement is past its due date or resolved: it takes no new submissions.
+          </Note>
+        )}
+        {note && <Note ok={note.ok}>{note.text}</Note>}
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={submit} aria-label="Submit a proof" className="font-sans text-sm">
       <SectionHeading className="mb-1">Your proof</SectionHeading>
+      {kindSwitch}
       <Field label="Repository">
         <Input
           name="repository"
@@ -443,14 +482,14 @@ function SubmissionsTable({
           <tr>
             <Th>Submitted</Th>
             <Th>By</Th>
-            <Th>Commit</Th>
+            <Th>Commit or export</Th>
             <Th>Status</Th>
             {several && <Th>Counts for</Th>}
           </tr>
         </thead>
         <TableBody>
           {items.map((s) => {
-            const git = s.locator.git;
+            const git = isExport(s.locator) ? null : s.locator.git;
             return (
               <tr key={s.id}>
                 <Td>
@@ -464,11 +503,17 @@ function SubmissionsTable({
                   </Link>
                 </Td>
                 <Td>
-                  {repoName(git.repoUrl)}@{shortCommit(git.commit)}{' '}
-                  <OriginalLink
-                    href={`${git.repoUrl}/commit/${git.commit}`}
-                    className="text-faint no-underline hover:text-ink"
-                  />
+                  {git ? (
+                    <>
+                      {repoName(git.repoUrl)}@{shortCommit(git.commit)}{' '}
+                      <OriginalLink
+                        href={`${git.repoUrl}/commit/${git.commit}`}
+                        className="text-faint no-underline hover:text-ink"
+                      />
+                    </>
+                  ) : (
+                    <span className="font-mono">{locatorName(s.locator)}</span>
+                  )}
                 </Td>
                 <Td className={statusClass(s.status)} title={s.message ?? undefined}>
                   {STATUS_LABEL[s.status]}

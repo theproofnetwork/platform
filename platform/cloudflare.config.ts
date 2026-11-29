@@ -69,6 +69,8 @@ export default defineConfig({
             UMAMI_WEBSITE_ID: bindings.text(env.umamiWebsiteId),
           }
         : {}),
+      // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
+      EXPORT_UPLOAD_URL: bindings.text('https://a5919e89cd62948d92e662cacb7f7efa.r2.cloudflarestorage.com'),
       // The shared login in front of the site (server/site-gate.ts). No password: public.
       SITE_USER: bindings.text('qed'),
       SITE_PASSWORD: bindings.secret(),

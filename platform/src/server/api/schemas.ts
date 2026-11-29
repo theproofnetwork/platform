@@ -7,6 +7,9 @@ import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/nam
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
+import { ExportLocator, UploadRequest } from '@/lib/exports';
+
+export const ExportUploadRequest = UploadRequest;
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
@@ -895,12 +898,41 @@ export const SubmissionStatus = z
 
 export const SubmitRequest = z
   .object({
-    locator: SubmissionLocator.meta({
+    locator: z.union([SubmissionLocator, ExportLocator]).meta({
       description:
-        'A repository at a full commit, and the values of the verifier’s fields. For Lean: a package whose module declares the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
+        'Either a repository at a full commit and the values of the verifier’s fields, or an export you uploaded (`POST /exports`). For Lean: a package whose module declares the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle. An export is lean4export’s NDJSON of that module, compressed with zstd, made with the verifier’s pinned versions (`make_export.py` in its build image); `source` is shown as unverified.',
     }),
   })
   .meta({ id: 'SubmitRequest' });
+
+/** A submitted export, as it is judged (issue #33). */
+export const ExportSubmissionLocator = z
+  .object({
+    export: z.object({
+      sha256: z.string().meta({ description: 'sha256 of the file as uploaded: what is judged.' }),
+      bytes: z.number().int(),
+    }),
+    source: z.string().nullable().meta({ description: 'Where the submitter says its source is. Never checked.' }),
+  })
+  .meta({ id: 'ExportSubmissionLocator' });
+
+export const ExportUpload = z
+  .object({
+    sha256: z.string(),
+    bytes: z.number().int(),
+    upload: z
+      .object({
+        url: z.string(),
+        method: z.literal('PUT'),
+        headers: z.record(z.string(), z.string()),
+        expiresAt: z.string(),
+      })
+      .meta({
+        description:
+          'Send the file’s bytes to `url` with `method` and exactly these `headers`. The store checks the size and the sha256 and refuses other bytes. Then submit `{ "locator": { "export": { "sha256": … } } }`.',
+      }),
+  })
+  .meta({ id: 'ExportUpload' });
 
 export const Submission = z
   .object({
@@ -909,7 +941,7 @@ export const Submission = z
     challengeId: Id,
     verifierId: Id,
     submitter: z.string().meta({ description: 'The submitter’s handle.' }),
-    locator: SubmissionLocator,
+    locator: z.union([SubmissionLocator, ExportSubmissionLocator]),
     snapshot: SnapshotOrNull,
     sources: SourcesRef,
     sourceUrl: z.string().nullable(),
