@@ -165,11 +165,7 @@ export async function MarketsView({
     ),
     listTags({ limit: TAGS_MORE }),
   ]);
-  const cardList = await cardsFor([
-    ...(held?.items ?? []),
-    ...(followed?.items ?? []),
-    ...all.items,
-  ]);
+  const cardList = await cardsFor([...(held?.items ?? []), ...(followed?.items ?? []), ...all.items]);
   const cards = new Map(cardList.map((c) => [c.focus, c]));
   const holdings =
     held && me
@@ -200,8 +196,7 @@ export async function MarketsView({
   // a section's "more" link keeps the others' pages.
   const href = (patch: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries({ status, q, sort, ...patch }))
-      if (v) params.set(k, v);
+    for (const [k, v] of Object.entries({ status, q, sort, ...patch })) if (v) params.set(k, v);
     if (params.get('status') === 'open') params.delete('status');
     if (params.get('sort') === defaultSort) params.delete('sort');
     params.delete('list');
@@ -271,9 +266,9 @@ export async function MarketsView({
                   Source on GitHub
                 </a>{' '}
                 ·{' '}
-                <a href={WHITEPAPER_URL} className="hover:underline">
-                  Whitepaper
-                </a>
+                <Link href="/about" className="hover:underline">
+                  About
+                </Link>
               </p>
             </div>
             {tutorial && <OnboardingStrip example={example} signedIn={me !== undefined} />}
@@ -626,5 +621,3 @@ function Pnl({ of }: { of?: { change: bigint; basis: bigint } }) {
 
 /** The platform's source; private until launch, so the link 404s for visitors until then. */
 const REPOSITORY_URL = 'https://github.com/theproofnetwork/proofexchange.org';
-/** Where the whitepaper lives: the PDF in the org's repo. */
-const WHITEPAPER_URL = 'https://github.com/theproofnetwork/proofmarket-whitepaper/blob/main/main.pdf';
