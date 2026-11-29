@@ -5,6 +5,7 @@ import type { MarketJson } from '@/components/market-types';
 import { CopyNote, ORIGINAL_HINT, ORIGINAL_MEANS, OriginalLink } from '@/components/OurCopy';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
+import { sourcePagePath } from '@/lib/source-view';
 
 /**
  * A market's contract (issue #62): its terms and everything it is pinned to,
@@ -91,6 +92,13 @@ export function ContractBody({ market }: { market: MarketJson }) {
                 <Mono>{challenge.snapshot.bundleSha256}</Mono>
               </Row>
             </>
+          )}
+          {challenge.sources && (
+            <Row label="Files">
+              <a href={sourcePagePath('challenge', challenge.id)} className="underline">
+                our copy
+              </a>
+            </Row>
           )}
           {challenge.sourceUrl && (
             <Row label="Source">

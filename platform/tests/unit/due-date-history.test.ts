@@ -21,6 +21,7 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
       sourceUrl: null,
       locator: { git: null, params: {} },
       snapshot: null,
+      sources: null,
       createdAt: '2026-10-01T09:00:00.000Z',
     },
     verifier: {

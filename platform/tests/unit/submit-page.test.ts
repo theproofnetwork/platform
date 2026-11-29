@@ -26,6 +26,7 @@ const market: MarketJson = {
     sourceUrl: null,
     locator: { git: { repoUrl: 'https://github.com/o/challenges', commit: COMMIT }, params: {} },
     snapshot: null,
+    sources: null,
     createdAt: '2026-10-01T09:00:00.000Z',
   },
   verifier: {
@@ -64,6 +65,7 @@ const statement: Statement = {
   totalLines: 40,
   copiedAt: '2026-10-01T09:00:00.000Z',
   bundleSha256: 'd'.repeat(64),
+  sourcePage: null,
 } as Statement;
 
 const initial = (statements: SubmitInitial['statements']): SubmitInitial => ({
@@ -141,6 +143,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
       submitter: 'alice',
       locator: { git: { repoUrl: 'https://github.com/alice/proof', commit: 'f'.repeat(40) }, params: {} },
       snapshot: { commit: 'f'.repeat(40), sha256: '1'.repeat(64), bundleSha256: '2'.repeat(64) },
+      sources: null,
       sourceUrl: null,
       status: 'rejected' as const,
       reason: null,

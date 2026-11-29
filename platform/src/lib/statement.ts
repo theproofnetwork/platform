@@ -56,6 +56,8 @@ export interface Statement extends Excerpt {
   copiedAt: string;
   /** The copy's bundle sha256; null for a challenge from before snapshots. */
   bundleSha256: string | null;
+  /** The module in qedmarket's browsable copy (#148), at the excerpt; null when none was kept. */
+  sourcePage: string | null;
   /** The excerpt's lines as coloured tokens (`server/highlight.ts`); absent: shown plain. */
   tokens?: StatementToken[][] | null;
 }
