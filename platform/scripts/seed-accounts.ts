@@ -17,7 +17,8 @@ import type { Db } from '@/server/ledger';
  */
 export const SEED_ACCOUNTS = {
   dev: { email: 'dev@proofexchange.test', name: 'Dev' },
-  admin: { email: 'admin@proofexchange.test', name: 'Admin' },
+  // The seed also makes it the platform account, @qedmarket (`setPlatformAccount`, #78).
+  admin: { email: 'admin@proofexchange.test', name: 'qedmarket' },
 } as const;
 
 export type SeedAccountKind = keyof typeof SEED_ACCOUNTS;

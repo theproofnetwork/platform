@@ -1,0 +1,177 @@
+'use client';
+
+import { AccountTick } from '@/components/AccountHandle';
+import Link from 'next/link';
+import { useState } from 'react';
+import { Badge, Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
+import { money, pct, signedMoney } from '@/lib/format';
+import { userPath } from '@/lib/paths';
+
+/** A ranking row as the page hands it over: amounts as strings of micro-units. */
+export interface RankRow {
+  rank: number;
+  /** False for the viewer's own row when it isn't on the public list: only the viewer sees it, ranked where it would be. */
+  listed: boolean;
+  handle: string;
+  isBot: boolean;
+  /** The platform's own account: the official tick (#78). */
+  official: boolean;
+  profitMicro: string;
+  roi: number | null;
+  winRate: number | null;
+  volumeMicro: string;
+  proofs: number;
+}
+
+/** Always shown: the top ones, and this many either side of the viewer. */
+const TOP = 10;
+const AROUND = 5;
+
+/**
+ * Which rows are shown (#78): the top {@link TOP}, the viewer's and {@link AROUND} either side, and every row of a
+ * gap opened by its "show" button; the other runs fold into one such button each. `null` marks a folded run.
+ */
+export function shownRows(
+  n: number,
+  me: number,
+  opened: ReadonlySet<number>,
+): ({ i: number } | { from: number; to: number })[] {
+  const out: ({ i: number } | { from: number; to: number })[] = [];
+  const visible = (i: number) => i < TOP || (me >= 0 && Math.abs(i - me) <= AROUND);
+  for (let i = 0; i < n;) {
+    if (visible(i)) {
+      out.push({ i });
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < n && !visible(j)) j++;
+    if (opened.has(i)) for (let k = i; k < j; k++) out.push({ i: k });
+    else out.push({ from: i, to: j });
+    i = j;
+  }
+  return out;
+}
+
+/** Green for a gain, red for a loss. */
+function tone(v: number): string {
+  return v > 0 ? 'text-up' : v < 0 ? 'text-down' : '';
+}
+
+/**
+ * The ranking's table (#78): every trader, those after the top ten folded except around the viewer, whose row is
+ * marked; above it, a search for a trader by handle, which shows every match. `head` is the server's header row,
+ * whose headings sort the page by plain links.
+ */
+export function RankingTable({
+  rows,
+  me,
+  columns,
+  head,
+}: {
+  rows: RankRow[];
+  me: string | null;
+  columns: number;
+  head: React.ReactNode;
+}) {
+  const [opened, setOpened] = useState<Set<number>>(new Set());
+  const [query, setQuery] = useState('');
+  const q = query.trim().replace(/^@/, '').toLowerCase();
+  const list = q ? rows.filter((r) => r.handle.toLowerCase().includes(q)) : rows;
+  const mine = q ? -1 : list.findIndex((r) => r.handle === me);
+  const parts = q ? list.map((_, i) => ({ i })) : shownRows(list.length, mine, opened);
+
+  return (
+    <>
+      <form role="search" onSubmit={(e) => e.preventDefault()} className="mt-2 max-w-xs">
+        <SearchInput
+          live="submit"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Find a trader"
+          aria-label="Find a trader"
+          className="text-sm"
+        />
+      </form>
+      <ScrollArea>
+        <Table>
+          {head}
+          <TableBody>
+            {parts.map((p) => {
+              if ('from' in p)
+                return (
+                  <tr key={`gap${p.from}`}>
+                    <td colSpan={columns} className="py-1 text-center">
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="font-sans text-xs"
+                        onClick={() => setOpened((s) => new Set(s).add(p.from))}
+                      >
+                        show {p.to - p.from} more (#{list[p.from].rank}–{list[p.to - 1].rank})
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              const r = list[p.i];
+              const you = r.handle === me;
+              return (
+                <tr
+                  key={r.handle}
+                  className={cn(you && 'bg-highlight font-semibold')}
+                  aria-current={you ? 'true' : undefined}
+                >
+                  <Td numeric className={cn(!r.listed && 'text-muted')}>
+                    {r.rank}
+                  </Td>
+                  <Td className="pl-4 font-serif text-[15px]">
+                    <Link href={userPath(r.handle)} className="hover:underline">
+                      @{r.handle}
+                    </Link>
+                    <AccountTick official={r.official} className="ml-1" />
+                    {r.isBot && <Badge className="ml-2 align-middle">agent</Badge>}
+                    {you && (
+                      <span className="ml-2 font-sans text-xs font-normal text-muted">
+                        {r.listed ? (
+                          'you'
+                        ) : (
+                          <Tip content="You're listed once you comment, open a market or submit a proof. Until then only you see this row.">
+                            <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
+                              you, not listed
+                            </span>
+                          </Tip>
+                        )}
+                      </span>
+                    )}
+                  </Td>
+                  <Td numeric className={`pl-5 ${tone(Number(r.profitMicro))}`}>
+                    {signedMoney(BigInt(r.profitMicro), 0)}
+                  </Td>
+                  <Td numeric className={`pl-5 ${r.roi === null ? 'text-faint' : tone(r.roi)}`}>
+                    {r.roi === null ? '—' : `${r.roi > 0 ? '+' : ''}${pct(r.roi, true)}`}
+                  </Td>
+                  <Td numeric className={`pl-5 ${r.winRate === null ? 'text-faint' : ''}`}>
+                    {r.winRate === null ? '—' : pct(r.winRate)}
+                  </Td>
+                  <Td numeric className="pl-5">
+                    {money(BigInt(r.volumeMicro), 0)}
+                  </Td>
+                  <Td numeric className="pl-5">
+                    {r.proofs}
+                  </Td>
+                </tr>
+              );
+            })}
+            {q && list.length === 0 && (
+              <tr>
+                <td colSpan={columns} className="py-4 text-center font-sans text-sm text-muted">
+                  No trader matches “{query.trim()}”.
+                </td>
+              </tr>
+            )}
+          </TableBody>
+        </Table>
+      </ScrollArea>
+    </>
+  );
+}

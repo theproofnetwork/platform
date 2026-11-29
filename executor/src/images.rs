@@ -119,6 +119,11 @@ impl Images<'_> {
             .collect()
     }
 
+    /// The images unpacked here, by digest, the most recently used first, at most `max`.
+    pub fn held(&self, max: usize) -> Vec<String> {
+        held_in(&self.dir, max)
+    }
+
     fn make(
         &self,
         image: &str,
@@ -487,8 +492,48 @@ enum Exported {
     TooLarge,
 }
 
+/// Of `Images::held`: finished images only, which are directories named by their digest.
+fn held_in(dir: &Path, max: usize) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let meta = fs::symlink_metadata(e.path()).ok()?;
+            (crate::contract::is_sha256(&name) && meta.is_dir()).then_some((meta.modified().ok()?, name))
+        })
+        .collect();
+    crate::cache::newest_first(&mut found, max)
+}
+
 /// Removes a tree whose directories may be read-only.
 fn remove_tree(dir: &Path) -> Result<()> {
     Command::new("chmod").args(["-R", "u+rwX"]).arg(dir).status()?;
     Ok(fs::remove_dir_all(dir)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn says_which_images_it_has_unpacked_the_most_recently_used_first() {
+        let d = tempfile::tempdir().unwrap();
+        for (c, age) in [("a", 30), ("b", 10), ("c", 20)] {
+            let image = d.path().join(c.repeat(64));
+            fs::create_dir(&image).unwrap();
+            let used = SystemTime::now() - Duration::from_secs(age);
+            File::open(&image).unwrap().set_modified(used).unwrap();
+        }
+        // Being unpacked, or not an image.
+        fs::create_dir(d.path().join(format!("{}.tmp", "d".repeat(64)))).unwrap();
+        fs::write(d.path().join("e".repeat(64)), "").unwrap();
+        std::os::unix::fs::symlink(d.path().join("a".repeat(64)), d.path().join("f".repeat(64))).unwrap();
+        assert_eq!(held_in(d.path(), 10), ["b", "c", "a"].map(|c| c.repeat(64)));
+        assert_eq!(held_in(d.path(), 1), ["b".repeat(64)]);
+        assert!(held_in(&d.path().join("none"), 10).is_empty());
+    }
 }

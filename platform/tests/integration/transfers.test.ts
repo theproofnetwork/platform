@@ -367,8 +367,15 @@ describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
     expect(byHandle.status).toBe(200);
     expect(handles(byHandle)).toEqual(['bob', 'boris']);
     expect(byHandle.body.items[1]).toMatchObject({ displayName: 'Boris Bot', isBot: true });
-    // A handle, a name, agent or banned or not, and the profile link: never an email or an institution.
-    expect(Object.keys(byHandle.body.items[0]).sort()).toEqual(['banned', 'displayName', 'handle', 'isBot', 'url']);
+    // A handle, a name, agent, official or banned or not, and the profile link: never an email or an institution.
+    expect(Object.keys(byHandle.body.items[0]).sort()).toEqual([
+      'banned',
+      'displayName',
+      'handle',
+      'isBot',
+      'official',
+      'url',
+    ]);
     expect(handles(await find(alice.token, 'q=BOB'))).toEqual(['bob']);
     // A word of the name, not the middle of one.
     expect(handles(await find(alice.token, 'q=love'))).toEqual(['ada-l']);

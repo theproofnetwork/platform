@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gt, inArray, lte, ne, sql } from 'drizzle-orm';
 import { fetches, fetchUsage, runFetches, runs, type FetchResult } from '@/db/verify-schema';
 import type { FetchReport } from '@/lib/contract';
 import type { GitRef } from '@/lib/locators';
@@ -185,6 +185,27 @@ export async function leaseFetch(database: Db, now: Date = new Date()) {
   });
 }
 
+/** The bundle of a repository at a commit that another fetch stored, which kept another file. */
+export async function storedBundle(
+  database: Executor,
+  fetch: { id: string; repoUrl: string; commit: string },
+): Promise<{ sha256: string; bytes: number } | null> {
+  const rows = await database
+    .select({ result: fetches.result })
+    .from(fetches)
+    .where(
+      and(
+        eq(fetches.repoUrl, fetch.repoUrl),
+        eq(fetches.commit, fetch.commit),
+        eq(fetches.status, 'done'),
+        ne(fetches.id, fetch.id),
+      ),
+    )
+    .limit(1);
+  const result = rows[0]?.result;
+  return result && 'bundleSha256' in result ? { sha256: result.bundleSha256, bytes: result.bytes } : null;
+}
+
 const heldBy = (id: string, leaseNo: number, now: Date) =>
   and(eq(fetches.id, id), eq(fetches.status, 'leased'), eq(fetches.leaseNo, leaseNo), gt(fetches.leasedUntil, now));
 
@@ -217,8 +238,16 @@ export async function endFetch(
     const leasedAt = (row.leasedUntil?.getTime() ?? now.getTime()) - FETCH_LEASE_MS;
     await wasBusy(tx, row, Math.max(0, now.getTime() - leasedAt), now);
     if (report?.kind === 'fetched') {
-      const { sha256, bundleSha256, bytes, keptFile } = report;
-      const result = { sha256, bundleSha256, bytes, keptFile };
+      const { sha256, bundleSha256, bytes, keptFile, lineCount, sources } = report;
+      // A node from before #78 sends no line count, and none is stored; from before #148, no browsable copy.
+      const result = {
+        sha256,
+        bundleSha256,
+        bytes,
+        keptFile,
+        ...(lineCount === undefined ? {} : { lineCount }),
+        ...(sources === undefined ? {} : { sources }),
+      };
       await tx.update(fetches).set({ status: 'done', result, endedAt: now }).where(eq(fetches.id, id));
     } else if (report) {
       await tx
