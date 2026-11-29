@@ -5,21 +5,22 @@ import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson 
 import { COMMENT_PAGE } from '@/lib/comment-limits';
 import { plainPreview } from '@/lib/markdown-tree';
 import { COMMENT_IMAGE, commentImagePath, problemPath, queryString, UUID } from '@/lib/paths';
-import type { Statement as StatementJson } from '@/lib/statement';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { challengeStatement } from '@/server/challenge-source';
 import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@/server/comments';
+import { cardsFor } from '@/server/cards';
 import { pageUrl } from '@/server/site';
+import { highlightedStatements } from '@/server/statements';
+import type { SubmissionJson } from '@/lib/submissions';
 import {
   accountPositions,
-  findChallenge,
   findProblem,
-  findVerifier,
   isFollowing,
   listMarkets,
+  listSubmissions,
   marketOrders,
   presentProblem,
+  readerOf,
 } from '@/server/views';
 import type { CommentListJson, CommentThreadJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
@@ -100,36 +101,52 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const ids = new Set(problem.markets.map((m) => m.id));
   const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
   const following = account ? await isFollowing(account.id, problem.id) : false;
-  const comments = await listComments(problem.id, { limit: COMMENT_PAGE, viewerAccountId: account?.id ?? null });
+  const comments = await listComments(problem.id, {
+    limit: COMMENT_PAGE,
+    sort: 'relevant',
+    viewerAccountId: account?.id ?? null,
+  });
   // A linked comment, if it is on this problem: anything else is ignored.
   const linkedId = typeof query.comment === 'string' ? query.comment.toLowerCase() : null;
   const thread = linkedId && UUID.test(linkedId) ? await commentThread(linkedId, account?.id ?? null) : null;
   const linked = thread && thread.problemId === problem.id ? thread : null;
 
   // The Lean statement of each challenge the markets are on: usually one.
-  const statements: Record<string, StatementJson> = {};
-  for (const challengeId of new Set(problem.markets.map((m) => m.challenge.id))) {
-    const challenge = await findChallenge(challengeId);
-    const verifier = challenge && (await findVerifier(challenge.verifierId));
-    const statement = challenge && verifier ? await challengeStatement(challenge, verifier) : null;
-    if (statement) statements[challengeId] = statement;
-  }
+  const statements = await highlightedStatements(problem.markets.map((m) => m.challenge.id));
 
   // How the problem links to others (`server/links.ts`): one market per problem.
-  const related = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
+  const linkFilter = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
   const [outgoing, incoming, mentionedIn] = await Promise.all([
-    listMarkets({ ...related, linkedFrom: problem.id }),
-    listMarkets({ ...related, linksTo: problem.id }),
+    listMarkets({ ...linkFilter, linkedFrom: problem.id }),
+    listMarkets({ ...linkFilter, linksTo: problem.id }),
     listCommentFeed({ linksTo: problem.id, limit: LINKS_SHOWN }),
   ]);
+
+  // Related problems as cards: what it links to, then what links to it, each once.
+  const seen = new Set<string>([problem.id]);
+  const relatedRows = [...outgoing.items, ...incoming.items].filter(
+    (m) => !seen.has(m.problem.id) && (seen.add(m.problem.id), true),
+  );
+  const related = await cardsFor(relatedRows);
+
+  // Solved (#78): the first proof that passed on one of its markets' challenge and verifier. Newest first, so the last.
+  const passed = await listSubmissions({ problemId: problem.id, status: 'passed', limit: 100 }, readerOf(viewer));
+  const proof = passed.items.at(-1) ?? null;
+  // The viewer's own submissions on it (#78), for the list under their positions.
+  const mine = account
+    ? await listSubmissions({ problemId: problem.id, accountId: account.id, limit: 50 }, readerOf(viewer))
+    : null;
 
   const initial: Initial = {
     problem: toWire(problem) as ProblemJson,
     fills,
     statements,
     selected: typeof wanted === 'string' ? wanted : null,
+    stake: typeof query.stake === 'string' ? query.stake : null,
     comments: toWire(comments) as CommentListJson,
     linked: linked && (toWire(linked) as CommentThreadJson),
+    related,
+    solution: proof && (toWire(proof) as SubmissionJson),
     links: {
       outgoing: toWire(outgoing.items) as MarketJson[],
       incoming: toWire(incoming.items) as MarketJson[],
@@ -142,6 +159,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
       following,
       positions: toWire(positions) as PositionJson[],
       canTag: viewer !== null && (viewer.isAdmin || found.createdBy === viewer.account.id),
+      submissions: mine ? (toWire(mine.items) as SubmissionJson[]) : [],
     },
   };
 

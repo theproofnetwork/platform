@@ -6,7 +6,10 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { SignInLink } from '@/components/SignInLink';
 import { VerifierInput } from '@/components/VerifierInput';
+import { OriginalLink } from '@/components/OurCopy';
 import { MarketContract } from '../MarketContract';
+import { challengeExplorerPath } from '@/lib/source-view';
+import { SourceNotStored, Statement } from '../Statement';
 import {
   Button,
   EmptyState,
@@ -20,9 +23,9 @@ import {
   SectionHeading,
   Table,
   TableBody,
-  TableCaption,
   Td,
   Th,
+  ScrollArea,
 } from '@/components/ui';
 import type { Fields } from '@/lib/contract/parameters';
 import { clock, day, money, pct } from '@/lib/format';
@@ -45,12 +48,18 @@ import {
   type VerifierStatus,
   verifierNotice,
 } from '@/lib/submissions';
+import { shortId } from '@/lib/problem-numbers';
+import type { Statement as StatementJson } from '@/lib/statement';
+import { useDraft } from '@/components/useDraft';
+import { saveDraft, submitDraft, submitKey } from '@/lib/drafts';
 import { track } from '@/lib/track';
 
 export interface SubmitInitial {
-  problem: { id: string; number: number; question: string; url: string; markets: MarketJson[] };
+  problem: { id: string; number: number; title: string; url: string; markets: MarketJson[] };
   /** The fields each verifier wants of a submission, by verifier id. */
   fields: Record<string, Fields>;
+  /** The Lean statement of each challenge, highlighted, by challenge id: what a proof must prove. */
+  statements: Record<string, StatementJson>;
   /** Whether each verifier takes submissions now, by verifier id (issue #82). */
   verifiers: Record<string, VerifierStatus>;
   submissions: { items: SubmissionJson[]; nextCursor: string | null };
@@ -65,6 +74,8 @@ export interface SubmitInitial {
  */
 export function SubmitLive({ initial }: { initial: SubmitInitial }) {
   const { problem } = initial;
+  // The repository and commit typed before signing in, for the form (#140's review).
+  const kept = useDraft(initial.viewer.signedIn ? submitKey(problem.id) : null, submitDraft);
   const [all] = useState(() => targets(problem.markets));
   const [index, setIndex] = useState(() =>
     Math.max(
@@ -73,6 +84,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
     ),
   );
   const target = all[index];
+  const statement = initial.statements[target.challengeId] ?? null;
   // The contract a submission now would be judged by: the soonest open market's, else the last market's.
   const contracted = target.open[0] ?? target.markets[target.markets.length - 1];
   const [list, setList] = useState(initial.submissions);
@@ -120,20 +132,18 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
 
   return (
     <>
-      <div className="mt-2 text-left font-mono text-[13px] text-muted">
-        <Link href={problem.url} className="hover:underline">
-          ← P{problem.number}
-        </Link>
+      {/* The problem page's title and statement box (#78): what a proof is for, and what it must prove. */}
+      <div className="mt-1 font-mono text-[13px] text-muted">
+        <Link href={problem.url} className="hover:underline" title="Back to the problem">
+          ← {shortId(problem.number)}
+        </Link>{' '}
+        · Submit a proof
       </div>
-      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Submit a proof</h1>
-      <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
-        {problem.question} A proof that passes the verifier resolves every open market it counts for YES.
-      </p>
-
+      <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{problem.title}</h1>
       {passed.length > 0 && <Solved submission={passed[passed.length - 1]} />}
 
       {all.length > 1 && (
-        <div className="mt-6 text-center font-sans text-sm">
+        <div className="mt-4 font-sans text-sm">
           <label>
             <span className="mr-2 text-muted">Statement</span>
             <NativeSelect value={index} onChange={(e) => setIndex(Number(e.target.value))}>
@@ -147,35 +157,41 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
         </div>
       )}
 
+      {statement ? (
+        <Statement
+          statement={statement}
+          explorer={challengeExplorerPath(problem, problem.markets, contracted.challenge.id, statement.filePath)}
+        />
+      ) : (
+        contracted.challenge.locator.git && (
+          <SourceNotStored params={contracted.challenge.locator.params} sourceUrl={contracted.challenge.sourceUrl} />
+        )
+      )}
+
       {notice ? (
+        // The verifier takes no submissions now (issue #82): say so instead of the form.
         <Panel role="status" title="No submissions for now" className="mx-auto mt-8 max-w-[640px]">
           <p className="text-subtle">{notice}</p>
           <div className="mt-2 text-xs text-faint">
             <MarketContract market={contracted} />
           </div>
         </Panel>
-      ) : initial.viewer.signedIn ? (
+      ) : (
+        // Signed out too: the repository and commit typed are kept through sign-in (#140's review).
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
-          <SubmitForm key={index} target={target} fields={initial.fields[target.verifierId] ?? {}} />
+          <SubmitForm
+            key={`${index}:${kept ? 'kept' : 'new'}`}
+            kept={kept}
+            problemId={problem.id}
+            target={target}
+            fields={initial.fields[target.verifierId] ?? {}}
+            signedOut={!initial.viewer.signedIn}
+          />
           <div>
-            <Payout target={target} positions={initial.viewer.positions} signedIn />
+            <Payout target={target} positions={initial.viewer.positions} signedIn={initial.viewer.signedIn} />
             <div className="mt-1.5 text-right text-xs text-faint">
               <MarketContract market={contracted} />
             </div>
-          </div>
-        </div>
-      ) : (
-        // Signed out: no fields, only the way to sign in.
-        <div className="mt-8 flex flex-col items-center gap-4 text-center">
-          <p className="max-w-[440px] font-sans text-sm leading-relaxed text-subtle">
-            Sign in to submit a proof. You give a public GitHub repository at a commit; if it passes the verifier, the
-            markets it counts for resolve YES.
-          </p>
-          <Button asChild variant="outline" size="md">
-            <SignInLink>Sign in</SignInLink>
-          </Button>
-          <div className="text-xs text-faint">
-            <MarketContract market={contracted} />
           </div>
         </div>
       )}
@@ -225,16 +241,57 @@ function Solved({ submission }: { submission: SubmissionJson }) {
   );
 }
 
-/** The form: a repository at a commit, then the verifier's own fields. */
-function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
+/**
+ * The form: a repository at a commit, then the verifier's own fields. Signed
+ * out, "Sign in to submit" keeps the repository and commit in this browser
+ * (`lib/drafts.ts`), and they are back in the form after sign-in, to submit
+ * or not: nothing is submitted by itself.
+ */
+export function SubmitForm({
+  problemId,
+  target,
+  fields,
+  signedOut,
+  kept = null,
+}: {
+  problemId: string;
+  target: Target;
+  fields: Fields;
+  signedOut: boolean;
+  /** The repository and commit typed before signing in (`useDraft`). */
+  kept?: { repo: string; commit: string } | null;
+}) {
   const router = useRouter();
   const market = target.open[0] ?? null;
-  const [repo, setRepo] = useState('');
-  const [commit, setCommit] = useState('');
+  const [repo, setRepo] = useState(kept?.repo ?? '');
+  const [commit, setCommit] = useState(kept?.commit ?? '');
   const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const disabled = !market || busy;
+  // What the Lean module field asks for, said with this challenge's names (#158): the verifier's manifest only
+  // labels it "Module".
+  const challenge = (target.open[0] ?? target.markets[target.markets.length - 1])?.challenge;
+  const named = (...keys: string[]) => {
+    for (const key of keys) {
+      const v = challenge?.locator.params[key];
+      if (typeof v === 'string') return v;
+    }
+    return undefined;
+  };
+  // lean-v2 names them module and theorem; older Lean verifiers lean_module and lean_name.
+  const challengeModule = named('module', 'lean_module');
+  const theorem = named('theorem', 'lean_name');
+  const describe = (field: Fields[string]): Fields[string] =>
+    field.type === 'string' && field.format === 'lean_module' && theorem
+      ? {
+          ...field,
+          description:
+            `The module in your repository that proves ${theorem}, under that exact name, e.g. Proofs.Main for the ` +
+            `file Proofs/Main.lean.` +
+            (challengeModule ? ` It can't be ${challengeModule} or a module under it.` : ''),
+        }
+      : field;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -298,15 +355,21 @@ function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
       {Object.entries(fields).map(([name, field]) => (
         <VerifierInput
           key={name}
-          field={field}
+          field={describe(field)}
           value={inputs[name]}
           onChange={(v) => setInputs((x) => ({ ...x, [name]: v }))}
           disabled={disabled}
         />
       ))}
-      <Button type="submit" disabled={disabled} className="mt-4">
-        {busy ? 'Submitting…' : 'Submit proof'}
-      </Button>
+      {signedOut ? (
+        <Button asChild className="mt-4">
+          <SignInLink onClick={() => saveDraft(submitKey(problemId), { repo, commit })}>Sign in to submit</SignInLink>
+        </Button>
+      ) : (
+        <Button type="submit" disabled={disabled} className="mt-4">
+          {busy ? 'Submitting…' : 'Submit proof'}
+        </Button>
+      )}
       {!market && (
         <Note ok={false}>
           Every market on this statement is past its due date or resolved: it takes no new submissions.
@@ -314,6 +377,8 @@ function SubmitForm({ target, fields }: { target: Target; fields: Fields }) {
       )}
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>
+        {signedOut &&
+          'Submitting needs an account: the repository and commit you typed are kept in this browser and are back here after you sign in. '}
         Free up to your verification quota. Submitting the same commit again returns the earlier submission. A
         submission is public at once.
       </Fine>
@@ -353,8 +418,8 @@ function Payout({ target, positions, signedIn }: { target: Target; positions: Po
         </>
       )}
       <Fine>
-        There is no prize for the proof itself: each YES share pays {money(1_000_000n)}, and each market’s collateral (
-        {money(target.markets[0].collateralMicro)}) goes back to the market’s creator.
+        There is no prize for the proof itself: each YES share pays {money(1_000_000n)}, and what the market maker has
+        left goes back to the market’s creator.
       </Fine>
     </Panel>
   );
@@ -371,11 +436,8 @@ function SubmissionsTable({
   several: boolean;
 }) {
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableCaption>
-          <b>Table 1.</b> Submissions, newest first. Times in UTC.
-        </TableCaption>
+    <ScrollArea>
+      <Table aria-label="Submissions, newest first">
         <thead>
           <tr>
             <Th>Submitted</Th>
@@ -401,14 +463,11 @@ function SubmissionsTable({
                   </Link>
                 </Td>
                 <Td>
-                  <a
+                  {repoName(git.repoUrl)}@{shortCommit(git.commit)}{' '}
+                  <OriginalLink
                     href={`${git.repoUrl}/commit/${git.commit}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:underline"
-                  >
-                    {repoName(git.repoUrl)}@{shortCommit(git.commit)}
-                  </a>
+                    className="text-faint no-underline hover:text-ink"
+                  />
                 </Td>
                 <Td className={statusClass(s.status)} title={s.message ?? undefined}>
                   {STATUS_LABEL[s.status]}
@@ -426,6 +485,6 @@ function SubmissionsTable({
           })}
         </TableBody>
       </Table>
-    </div>
+    </ScrollArea>
   );
 }
