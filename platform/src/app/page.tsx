@@ -118,7 +118,9 @@ export default async function Home({
   const tagFilter = parsed?.node?.kind === 'tag' && parsed.node.op === '=' ? parsed.node.value : undefined;
   const account = (await viewerFromHeaders(await headers()))?.account;
   const me = account?.id;
-  const mode = defaultSearchMode();
+  const requestedSearch = one(sp.search);
+  const searchChoice = requestedSearch === 'keyword' || requestedSearch === 'bm25' ? requestedSearch : undefined;
+  const mode = searchChoice ?? defaultSearchMode();
   const rankedAllowed =
     !words || mode === 'keyword' || (sort !== undefined && sort !== 'relevance') || (await rankedSearchBudget());
   const semanticAllowed =
@@ -179,7 +181,7 @@ export default async function Home({
   // a section's "more" link keeps the others' pages.
   const href = (patch: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries({ status, q, sort, ...patch })) if (v) params.set(k, v);
+    for (const [k, v] of Object.entries({ status, q, sort, search: searchChoice, ...patch })) if (v) params.set(k, v);
     if (params.get('status') === 'open') params.delete('status');
     if (params.get('sort') === defaultSort) params.delete('sort');
     const s = params.toString();
@@ -201,6 +203,7 @@ export default async function Home({
       {/* A plain GET form, so search works without JavaScript. */}
       <form id="search" action="/" method="get" role="search" className="flex gap-2">
         {status !== 'open' && <input type="hidden" name="status" value={status} />}
+        {searchChoice && <input type="hidden" name="search" value={searchChoice} />}
         <SearchInput
           name="q"
           defaultValue={q ?? ''}
@@ -212,11 +215,6 @@ export default async function Home({
           Search
         </Button>
         <SearchHelp />
-        {q && (
-          <Fine>
-            {all.semantic ? 'Top matches' : all.candidateCount !== undefined ? 'Top keyword matches' : 'Keyword search'}
-          </Fine>
-        )}
         {/* On a phone the sort and status fold into this one menu, with the search syntax. */}
         <Filters
           sorts={[undefined, ...sorts].map((s) => ({
@@ -228,6 +226,27 @@ export default async function Home({
           active={status !== 'open' || sort !== undefined}
         />
       </form>
+
+      {q && (
+        <nav aria-label="Search method" className="mt-2 flex flex-wrap items-center gap-1">
+          {(['keyword', 'bm25'] as const).map((method) => (
+            <Button key={method} asChild size="sm" variant={mode === method ? 'secondary' : 'ghost'}>
+              <Link
+                href={href({ search: method })}
+                aria-current={mode === method ? 'true' : undefined}
+                prefetch={false}
+              >
+                {method === 'keyword' ? 'Keyword' : 'BM25'}
+              </Link>
+            </Button>
+          ))}
+          {mode === 'bm25' && all.searchMode === 'keyword' && (
+            <Fine>
+              {rankedAllowed ? 'Showing keyword results for this query.' : 'BM25 is busy. Showing keyword results.'}
+            </Fine>
+          )}
+        </nav>
+      )}
 
       {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
 
