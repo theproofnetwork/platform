@@ -44,14 +44,13 @@ describe('the terms of use page (issue #103)', () => {
     expect(TERMS_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it('I103: is under Swiss law, and leaves the operator, its address, the courts and our notice period marked', () => {
+  it('I103, F-171-AC16: is under Swiss law, and has no gap left to fill in', () => {
     const text = visible(render(createElement(TermsPage)));
     expect(text).toContain('These terms are governed by Swiss law.');
-    expect(text).toContain('[operator: legal name, to be filled in]');
-    expect(text).toContain('[address: to be filled in]');
-    expect(text).toContain('[place of jurisdiction: to be filled in]');
-    expect(text).toContain('[notice period: to be decided]');
-    expect(text).not.toContain('governing law: to be filled in');
+    expect(text).toContain('a private, non-commercial project');
+    expect(text).toContain("30 days' notice");
+    expect(text).toContain('Otherwise the courts of Switzerland decide.');
+    expect(text).not.toMatch(/to be (filled in|decided)/);
   });
 
   it('I103: says that using qedmarket after the notice of a change is agreeing to it, and keeps the banner', () => {
