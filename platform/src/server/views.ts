@@ -631,8 +631,8 @@ const ordered = (value: SQL, direction: 'asc' | 'desc') => sql`${value} ${sql.ra
 
 // A ranked list's order changes as trades and comments arrive, so a keyset
 // cursor over it would skip or repeat rows just as an offset does: it pages by offset.
-const encodeOffset = (n: number) => Buffer.from(`+${n}`).toString('base64url');
-function decodeOffset(cursor: string | undefined): number {
+export const encodeOffset = (n: number) => Buffer.from(`+${n}`).toString('base64url');
+export function decodeOffset(cursor: string | undefined): number {
   const m = cursor ? /^\+(\d{1,9})$/.exec(Buffer.from(cursor, 'base64url').toString()) : null;
   return m ? Number(m[1]) : 0;
 }

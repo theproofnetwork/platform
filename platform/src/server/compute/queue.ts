@@ -362,6 +362,15 @@ export async function lease(
       for (const { id, runId } of waiting) {
         // Skips runs another node is leasing from right now.
         const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update', { skipLocked: true });
+        // A run that ended without them (#127): nothing is left to do, and nothing was paid for a queued job.
+        // Cancelled, not only passed over, or machines would be started for them.
+        if (run && run.status !== 'running' && (await tryLockOpenJobs(tx, run.id))) {
+          await tx
+            .update(jobs)
+            .set({ status: 'cancelled', endedAt: now })
+            .where(and(eq(jobs.runId, run.id), eq(jobs.status, 'queued')));
+          return 'next' as const;
+        }
         // A node that is busy with one of them mustn't make this one wait.
         const [job] =
           run && (await tryLockOpenJobs(tx, run.id))

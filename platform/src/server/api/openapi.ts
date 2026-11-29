@@ -1,5 +1,6 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
+import * as A from './admin-schemas';
 import * as S from './schemas';
 
 /**
@@ -31,7 +32,7 @@ function op(
     alsoOk?: { status: 200 | 201 | 202; schema: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
+    errors?: Partial<Record<400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
   },
 ): RouteConfig {
   const { ok, alsoOk, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -154,6 +155,20 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'admin',
       request: { params: idParam, ...body(S.BlockVerifierRequest) },
       ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/verifiers/{id}/images/retry',
+      tags: ['verifiers'],
+      summary: 'Copy a verifier’s images again',
+      description:
+        'Admins only. Queues every image copy of the verifier that failed (its `state` is `failed`), without registering it again. The verifier is `preparing` until the copies are done; nothing changes for images already copied.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, as it is now.' },
       errors: { 404: 'not_found' },
     }),
   );
@@ -409,6 +424,41 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, query: S.SubmissionListQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
       errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/submissions/{id}/retry',
+      tags: ['submissions'],
+      summary: 'Retry a stalled submission',
+      description:
+        'Admins only. A `stalled` submission failed on our side too often and holds every market it counts for open. This runs it again: it goes back to `queued` with a new run, paid by its author like the first. Only while an unresolved market still counts for it (it was made by that market’s due date), and only while its verifier can run.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Submission, description: 'The submission, queued again.' },
+      errors: {
+        402: 'quota_exhausted: its author’s verification quota is used up.',
+        404: 'not_found',
+        409: 'not_stalled; not_copied (its repository was never copied: give up instead); market_not_open (no unresolved market counts for it); or locator_conflict (its author submitted the same again).',
+        422: 'verifier_unusable: the verifier is blocked or its images could not be copied.',
+        429: 'rate_limited, or too_many_runs for its author.',
+        503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/submissions/{id}/give-up',
+      tags: ['submissions'],
+      summary: 'Give up on a stalled submission',
+      description:
+        'Admins only. Ends a `stalled` submission as `couldnt_finish` with reason `abandoned`. The markets it held settle without it: one past its due date resolves NO if nothing else made in time passed or is still waiting.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Submission, description: 'The submission, ended.' },
+      errors: { 404: 'not_found', 409: 'not_stalled' },
     }),
   );
   r.registerPath(
@@ -893,6 +943,56 @@ export function buildRegistry(): OpenAPIRegistry {
     }),
   );
 
+  // -- admin: the backend (issue #81) ------------------------------------------
+  const admin = (path: string, summary: string, description: string, schema: z.ZodType, query?: z.ZodObject) =>
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/admin/backend${path}`,
+        tags: ['admin'],
+        summary,
+        description: `Admins only; read only. ${description}`,
+        scope: 'admin',
+        ...(query && { request: { query } }),
+        ok: { status: 200, schema, description: 'What the verification backend is doing now.' },
+      }),
+    );
+  admin(
+    '',
+    'The backend at a glance',
+    'Counts of nodes, jobs, runs, archives, snapshots and image copies; the outbox, recent alarms and this month’s platform budget. Money here is real money, in micro-dollars.',
+    A.AdminOverview,
+  );
+  admin(
+    '/nodes',
+    'Nodes',
+    'Machines that may lease jobs (`state=active`, the default) or all known ones: pool, state, current job, last contact. Never their tokens.',
+    A.AdminNodeList,
+    A.AdminNodeQuery,
+  );
+  admin(
+    '/jobs',
+    'Jobs',
+    'What nodes lease, with their run: queued and leased in the queue’s order (`state=open`), or what ended in the last 7 days with its outcome (`state=ended`).',
+    A.AdminJobList,
+    A.AdminJobQuery,
+  );
+  admin(
+    '/archives',
+    'Archives',
+    'Outputs kept between runs, most recently used first; their total against the limit is in `GET /admin/backend`.',
+    A.AdminArchiveList,
+    A.AdminPageQuery,
+  );
+  admin(
+    '/snapshots',
+    'Snapshots',
+    'The copies of challenges’ and submissions’ repositories (`kind`), newest first.',
+    A.AdminSnapshotList,
+    A.AdminSnapshotQuery,
+  );
+  admin('/images', 'Image copies', 'Copies of verifiers’ images, newest first.', A.AdminImageList, A.AdminPageQuery);
+
   return r;
 }
 
@@ -921,6 +1021,7 @@ export function openApiDocument() {
       { name: 'me', description: 'The authenticated account.' },
       { name: 'sign-up', description: 'Making an account, for a person or by their agent.' },
       { name: 'meta', description: 'About the server itself.' },
+      { name: 'admin', description: 'For admins: what the verification backend is doing.' },
     ],
   });
   return cached;
