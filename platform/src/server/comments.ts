@@ -11,7 +11,7 @@ import {
   positions,
   problems,
 } from '@/db/schema';
-import { MAX_COMMENT_LENGTH, type CommentSort } from '@/lib/comment-limits';
+import { MAX_COMMENT_LENGTH, RELEVANCE_GRAVITY, type CommentSort } from '@/lib/comment-limits';
 import { isCursorTime } from '@/lib/cursor-time';
 import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
 import { linkedPages } from '@/lib/market-links';
@@ -88,6 +88,10 @@ export interface CommentView {
     handle: string;
     displayName: string;
     isBot: boolean;
+    /** The platform's own account, @qedmarket: shown with the official tick (#78). */
+    official: boolean;
+    /** Banned by an admin (issue #80). Their comments stay, marked so. */
+    banned: boolean;
     /** Their page, absolute. */
     url: string;
     /** True when the viewer wrote it. */
@@ -239,6 +243,8 @@ const commentColumns = {
   ts: sql<string>`to_char(${comments.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
   accountId: comments.accountId,
   isBot: accounts.isBot,
+  official: accounts.isPlatform,
+  banned: sql<boolean>`${accounts.bannedAt} is not null`,
   handle: accounts.handle,
   displayName: accounts.displayName,
   parentId: comments.parentId,
@@ -254,6 +260,8 @@ type CommentRow = {
   ts: string;
   accountId: string;
   isBot: boolean;
+  official: boolean;
+  banned: boolean;
   handle: string;
   displayName: string;
   parentId: string | null;
@@ -270,12 +278,25 @@ type CommentRow = {
  */
 export async function listComments(
   problemId: string,
-  q: { cursor?: string; limit: number; sort?: CommentSort; viewerAccountId?: string | null } & CommentFilter,
+  q: {
+    cursor?: string;
+    limit: number;
+    sort?: CommentSort;
+    viewerAccountId?: string | null;
+    /** Words to find: then every comment that contains them, at any depth, without replies under it (issue #77). */
+    q?: string;
+  } & CommentFilter,
   database: Database = getDb(),
 ): Promise<{ comments: CommentView[]; replies: CommentView[]; nextCursor: string | null; total: number }> {
   const sort = q.sort ?? 'new';
-  const offset = sort === 'replies' ? decodeOffset(q.cursor) : 0;
-  const key = sort === 'replies' ? null : decodeCursor(q.cursor);
+  const ranked = sort === 'replies' || sort === 'relevant';
+  const offset = ranked ? decodeOffset(q.cursor) : 0;
+  const key = ranked ? null : decodeCursor(q.cursor);
+  const search = q.q?.trim() ? `%${q.q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+  const matches = search ? sql`${comments.body} ilike ${search}` : undefined;
+  // "Relevant": reactions and replies, decaying with age (`RELEVANCE_GRAVITY`).
+  const relevance = sql`(1 + (select count(*) from comment_reactions cr where cr.comment_id = ${comments.id}) + 2 * ${replyCount(q)})
+    / power(extract(epoch from (now() - ${comments.createdAt})) / 3600 + 2, ${RELEVANCE_GRAVITY})`;
   const position = sql`(${comments.createdAt}, ${comments.id})`;
   const after = key ? sql`(${key.t}::timestamptz, ${key.id}::uuid)` : null;
   const [rows, [{ total }]] = await Promise.all([
@@ -286,7 +307,7 @@ export async function listComments(
       .where(
         and(
           eq(comments.problemId, problemId),
-          isNull(comments.parentId),
+          search ? matches : isNull(comments.parentId),
           authorWhere(q),
           after ? (sort === 'old' ? sql`${position} > ${after}` : sql`${position} < ${after}`) : undefined,
         ),
@@ -296,15 +317,23 @@ export async function listComments(
           ? [asc(comments.createdAt), asc(comments.id)]
           : sort === 'replies'
             ? [desc(replyCount(q)), desc(comments.createdAt), desc(comments.id)]
-            : [desc(comments.createdAt), desc(comments.id)]),
+            : sort === 'relevant'
+              ? [desc(relevance), desc(comments.createdAt), desc(comments.id)]
+              : [desc(comments.createdAt), desc(comments.id)]),
       )
       .limit(q.limit + 1)
       .offset(offset),
-    q.humans
-      ? // Every comment whose thread, up to its top-level comment, has no bot in it.
-        database
-          .execute<{ total: number }>(
-            sql`
+    search
+      ? database
+          .select({ total: sql<number>`count(*)::int` })
+          .from(comments)
+          .innerJoin(accounts, eq(accounts.id, comments.accountId))
+          .where(and(eq(comments.problemId, problemId), matches, authorWhere(q)))
+      : q.humans
+        ? // Every comment whose thread, up to its top-level comment, has no bot in it.
+          database
+            .execute<{ total: number }>(
+              sql`
           with recursive shown (id) as (
             select c.id from comments c join accounts a on a.id = c.account_id
             where c.problem_id = ${problemId} and c.parent_id is null and not a.is_bot
@@ -314,28 +343,27 @@ export async function listComments(
             where not a.is_bot
           )
           select count(*)::int as total from shown`,
-          )
-          .then((r) => r.rows)
-      : database
-          .select({ total: sql<number>`count(*)::int` })
-          .from(comments)
-          .where(eq(comments.problemId, problemId)),
+            )
+            .then((r) => r.rows)
+        : database
+            .select({ total: sql<number>`count(*)::int` })
+            .from(comments)
+            .where(eq(comments.problemId, problemId)),
   ]);
 
   const page = rows.slice(0, q.limit);
   const last = page[page.length - 1];
   const more = rows.length > q.limit && last;
-  const nextCursor = !more
-    ? null
-    : sort === 'replies'
-      ? encodeOffset(offset + q.limit)
-      : encodeCursor({ t: last.ts, id: last.id });
-  const replies = await previewTree(
-    page.map((r) => r.id),
-    LIST_DEPTH,
-    q,
-    database,
-  );
+  const nextCursor = !more ? null : ranked ? encodeOffset(offset + q.limit) : encodeCursor({ t: last.ts, id: last.id });
+  // Found comments stand alone: their replies are on the thread, not in the results.
+  const replies = search
+    ? []
+    : await previewTree(
+        page.map((r) => r.id),
+        LIST_DEPTH,
+        q,
+        database,
+      );
   const views = await decorate(problemId, [...page, ...replies], q.viewerAccountId ?? null, database);
   return { comments: views.slice(0, page.length), replies: views.slice(page.length), nextCursor, total };
 }
@@ -545,6 +573,8 @@ async function decorate(
       displayName: r.displayName,
       url: pageUrl(userPath(r.handle)),
       isBot: r.isBot,
+      official: r.official,
+      banned: r.banned,
       isYou: viewerAccountId === r.accountId,
       stake: stakes
         .filter((s) => s.accountId === r.accountId)
@@ -637,7 +667,7 @@ export interface CommentEntry {
   body: string;
   createdAt: Date;
   problem: { id: string; number: number; slug: string; title: string; url: string };
-  author: { handle: string; displayName: string; isBot: boolean; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; official: boolean; banned: boolean; url: string };
 }
 
 /** A comment that mentions the caller, for their inbox (`GET /me/mentions`). */
@@ -666,7 +696,14 @@ function toEntry(r: EntryRow): CommentEntry {
       title: r.title,
       url: pageUrl(problemPath({ number: r.problemNumber, slug: r.problemSlug })),
     },
-    author: { handle: r.handle, displayName: r.displayName, isBot: r.isBot, url: pageUrl(userPath(r.handle)) },
+    author: {
+      handle: r.handle,
+      displayName: r.displayName,
+      isBot: r.isBot,
+      official: r.official,
+      banned: r.banned,
+      url: pageUrl(userPath(r.handle)),
+    },
   };
 }
 

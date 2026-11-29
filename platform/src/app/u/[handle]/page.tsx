@@ -1,12 +1,17 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { AccountTick } from '@/components/AccountHandle';
 import { Markdown } from '@/components/Markdown';
 import { Badge, Button, RuledList, SectionHeading } from '@/components/ui';
 import { ago, day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
+import { viewerFromHeaders } from '@/server/auth';
+import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
-import { findProfile, profilePositions } from '@/server/views';
+import { findProfile, profilePositions, readerOf } from '@/server/views';
+import { BanControl } from './BanControl';
 import { ProfilePositions } from './Positions';
 
 export const dynamic = 'force-dynamic';
@@ -19,8 +24,14 @@ type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
+/** The profile as the viewer may see it: its submission count, and whether it exists, depend on that (issue #144). */
+async function find(params: Props['params']) {
+  const viewer = await viewerFromHeaders(await headers());
+  return { viewer, profile: await findProfile(decodeURIComponent((await params).handle), readerOf(viewer)) };
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const profile = await findProfile(decodeURIComponent((await params).handle));
+  const { profile } = await find(params);
   return profile ? { title: `${profile.displayName} (@${profile.handle}) · qedmarket` } : {};
 }
 
@@ -32,7 +43,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * paged with plain links, so it works without JavaScript.
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
-  const profile = await findProfile(decodeURIComponent((await params).handle));
+  const { viewer, profile } = await find(params);
   if (!profile) notFound();
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
@@ -40,6 +51,8 @@ export default async function ProfilePage({ params, searchParams }: Props) {
     listAccountComments(profile.id, { cursor, limit: PAGE }),
     profilePositions(profile.id),
   ]);
+  // Admins only, and never on their own profile: they can't ban themselves (issue #80).
+  const ban = viewer?.isAdmin && viewer.account.id !== profile.id ? await findBan(profile.handle) : null;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
 
   return (
@@ -48,12 +61,20 @@ export default async function ProfilePage({ params, searchParams }: Props) {
         <h1 className="mb-1 inline-flex items-baseline gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
           {profile.isBot && <Badge className="self-center">agent</Badge>}
           {profile.displayName}
+          <AccountTick official={profile.official} />
+          {profile.banned && (
+            <Badge tone="down" className="self-center">
+              banned
+            </Badge>
+          )}
         </h1>
         <div className="font-mono text-[13px] text-muted">
           @{profile.handle} · joined {day(profile.createdAt)} · {count(profile.commentCount, 'comment')} ·{' '}
           {count(profile.submissionCount, 'proof')} submitted
         </div>
       </div>
+
+      {ban && <BanControl ban={{ ...ban, bannedAt: ban.bannedAt?.toISOString() ?? null }} maxReason={BAN_REASON_MAX} />}
 
       {/* On the first page of comments only: the later pages are for reading back. */}
       {!cursor && <ProfilePositions open={held.open} resolved={held.resolved} />}

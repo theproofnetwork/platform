@@ -4,7 +4,8 @@ import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
 import { setDisplayName } from '../accounts';
-import { authenticate, requireAuth, requireSession } from '../auth';
+import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
+import { banAccount, findBan, liftBan } from '../bans';
 import {
   getComment,
   getCommentEntry,
@@ -21,19 +22,30 @@ import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
-import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
+import {
+  blockVerifier,
+  createChallenge,
+  createVerifier,
+  requireAuthor,
+  requireReady,
+  setVerifierOfficial,
+} from '../challenges';
 import { createSubmission } from '../submissions';
+import { abandonSubmission, retryImages, retrySubmission } from '../operators';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
 import { tradePath } from '@/lib/paths';
 import { runningVersion } from '../version';
+import { problemForecast } from '../cards';
 import * as views from '../views';
 import { ApiError } from './errors';
 import { parseBody, parseParam, parseQuery, respond, route, toIso } from './http';
 import { openApiDocument } from './openapi';
 import * as S from './schemas';
 import { normalizeSearch } from '@/lib/search';
+import { isReservedVerifierSlug } from '@/lib/names';
+import { slugify } from '@/lib/slug';
 import { follow, unfollow } from '../follows';
 import { setProblemTags } from '../problems';
 import { normalizeTag, normalizeTags } from '@/lib/tags';
@@ -107,7 +119,7 @@ export const getVerifier = route(async (req, params) => {
   const principal = await authenticate(req);
   const verifier = await views.findVerifier(ref(params));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
-  return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { principal });
+  return respond(S.VerifierPage, await views.presentVerifierPage(verifier), { principal });
 });
 
 export const postVerifier = route(async (req) => {
@@ -115,8 +127,25 @@ export const postVerifier = route(async (req) => {
   const isAdmin = principal.scopes.includes('admin');
   await requireAuthor(principal.account.id, isAdmin);
   const body = await parseBody(req, S.CreateVerifierRequest);
+  // Official means checked and maintained by the platform: only an admin can say so (#78's review).
+  if (body.official && !isAdmin) throw new ApiError(403, 'forbidden', 'only admins mark a verifier official');
+  // The platform's own slugs, `lean` among them, are an admin's to give (#95's review), also when made from the name.
+  const slug = body.slug ?? slugify(body.name, 'verifier');
+  if (!isAdmin && isReservedVerifierSlug(slug)) {
+    throw new ApiError(403, 'forbidden', `the slug "${slug}" is reserved for the platform's verifiers: choose another`);
+  }
   const verifier = await createVerifier({ ...body, createdBy: principal.account.id });
   return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { status: 201, principal });
+});
+
+/** Marks a verifier official (checked and maintained by the platform), or not; admins only (issue #77). */
+export const putVerifierOfficial = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.OfficialVerifierRequest);
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  const updated = await setVerifierOfficial(verifier.id, body.official, principal.account.id);
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(updated), { principal });
 });
 
 /** Blocks a verifier for new markets, or allows it again. */
@@ -127,6 +156,15 @@ export const putVerifierBlock = route(async (req, params) => {
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
   const blocked = await blockVerifier(verifier.id, body.reason);
   return respond(S.VerifierDetail, await views.presentVerifierDetail(blocked), { principal });
+});
+
+/** Queues a verifier's failed image copies again (issue #109). */
+export const postVerifierImagesRetry = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  await retryImages(verifier);
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { principal });
 });
 
 // -- markets ------------------------------------------------------------------
@@ -147,7 +185,7 @@ export const listMarkets = route(async (req) => {
     exceptFollowedBy: following === false ? me : undefined,
     heldBy: held === true ? me : undefined,
     exceptHeldBy: held === false ? me : undefined,
-    createdBy: creator === undefined ? undefined : (await profileOr404(creator)).id,
+    createdBy: creator === undefined ? undefined : (await profileOr404(creator, principal)).id,
     linksTo: linksTo === undefined ? undefined : await problemOfRef(linksTo),
     linkedFrom: linkedFrom === undefined ? undefined : await problemOfRef(linkedFrom),
     tag: tag === undefined ? undefined : tagOr400(tag),
@@ -299,6 +337,22 @@ export const getProblem = route(async (req, params) => {
   return respond(S.Problem, await views.presentProblem(problem), { principal });
 });
 
+/** When a problem gets solved, by its open markets together (issue #77). */
+export const getProblemForecast = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const problem = await problemOr404(ref(params));
+  return respond(S.ProblemForecast, await problemForecast(problem.id), { principal });
+});
+
+/** A market's YES price over time, sampled (issue #77). */
+export const getMarketHistory = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.HistoryQuery);
+  const history = (await views.priceHistories([market.id], q.points)).get(market.id) ?? [];
+  return respond(S.PriceHistory, { items: history }, { principal });
+});
+
 export const getFollow = route(async (req, params) => {
   const principal = await requireAuth(req, 'read');
   const problem = await problemOr404(ref(params));
@@ -341,6 +395,20 @@ export const listTags = route(async (req) => {
   return respond(S.TagList, { items: await views.listTags({ open: q.open === true, limit: q.limit }) }, { principal });
 });
 
+/** Traders by realised profit (issue #77). */
+export const getRanking = route(async (req) => {
+  const principal = await authenticate(req);
+  const q = parseQuery(req, S.RankingQuery);
+  const rows = await views.ranking({ limit: q.limit, agents: q.agents !== false, sort: q.sort, order: q.order });
+  // Without a viewer every row is listed: the field is the page's.
+  const items = rows.map((row) => {
+    const { listed, ...rest } = row;
+    void listed;
+    return rest;
+  });
+  return respond(S.Ranking, { sort: q.sort, order: q.order, items }, { principal });
+});
+
 // -- submissions --------------------------------------------------------------
 
 /** 201 for a new submission, 200 with the live one when the same locator was already submitted. */
@@ -353,37 +421,64 @@ export const postSubmission = route(async (req, params) => {
     accountId: principal.account.id,
     locator: body.locator,
   });
-  const view = await views.findSubmission(submission.id);
+  const view = await views.findSubmission(submission.id, views.readerOf(principal));
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
 });
 
 /**
  * Everything submitted against a market's challenge and verifier, newest first: what decides the market,
- * also after it closes (issue #48, LD-03).
+ * also after it closes (issue #48, LD-03). Only the passed ones, except to their submitter and admins (issue #144).
  */
 export const listMarketSubmissions = route(async (req, params) => {
   const principal = await authenticate(req);
   const market = await marketOr404(ref(params));
   const q = parseQuery(req, S.SubmissionListQuery);
-  const page = await views.listSubmissions({ ...q, challengeId: market.challenge.id, verifierId: market.verifier.id });
+  const page = await views.listSubmissions(
+    { ...q, challengeId: market.challenge.id, verifierId: market.verifier.id },
+    views.readerOf(principal),
+  );
   return respond(S.SubmissionList, page, { principal });
 });
 
 /**
  * Everything submitted against any of a problem's (challenge, verifier) pairs, newest first (issue #68):
  * what decides its markets. Each counts for the markets on its pair due at or after it was made.
+ * Only the passed ones, except to their submitter and admins (issue #144).
  */
 export const listProblemSubmissions = route(async (req, params) => {
   const principal = await authenticate(req);
   const problem = await problemOr404(ref(params));
   const q = parseQuery(req, S.SubmissionListQuery);
-  const page = await views.listSubmissions({ ...q, problemId: problem.id });
+  const page = await views.listSubmissions({ ...q, problemId: problem.id }, views.readerOf(principal));
   return respond(S.SubmissionList, page, { principal });
 });
 
+/** Runs a stalled submission again (issue #109). */
+export const postSubmissionRetry = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const { id } = await retrySubmission(submissionRef(params));
+  return respond(S.Submission, await views.findSubmission(id, views.readerOf(principal)), { principal });
+});
+
+/** Gives up on a stalled submission (issue #109). */
+export const postSubmissionGiveUp = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const { id } = await abandonSubmission(submissionRef(params));
+  return respond(S.Submission, await views.findSubmission(id, views.readerOf(principal)), { principal });
+});
+
+function submissionRef(params: Record<string, string | string[]>): string {
+  const id = ref(params).toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+    throw new ApiError(404, 'not_found', 'no such submission');
+  }
+  return id;
+}
+
 export const getSubmission = route(async (req, params) => {
   const principal = await authenticate(req);
-  const submission = await views.findSubmission(ref(params));
+  // One the reader may not see is a 404 like one that doesn't exist, not a 403 (issue #144).
+  const submission = await views.findSubmission(ref(params), views.readerOf(principal));
   if (!submission) throw new ApiError(404, 'not_found', 'no such submission');
   return respond(S.Submission, submission, { principal });
 });
@@ -391,7 +486,7 @@ export const getSubmission = route(async (req, params) => {
 /** A verdict's permanent evidence: the runner's result of every run (F-005-AC6). */
 export const getEvidence = route(async (req, params) => {
   const principal = await authenticate(req);
-  const evidence = await views.findEvidence(parseParam(params.id, S.Id, 'id'));
+  const evidence = await views.findEvidence(parseParam(params.id, S.Id, 'id'), views.readerOf(principal));
   if (!evidence) throw new ApiError(404, 'not_found', 'no evidence for this submission (yet)');
   return respond(S.Evidence, evidence, { principal });
 });
@@ -443,7 +538,7 @@ export const getCommentFeed = route(async (req) => {
   const { author, linksTo, ...page } = parseQuery(req, S.CommentFeedQuery);
   const feed = await listCommentFeed({
     ...page,
-    authorId: author === undefined ? undefined : (await profileOr404(author)).id,
+    authorId: author === undefined ? undefined : (await profileOr404(author, principal)).id,
     linksTo: linksTo === undefined ? undefined : await problemOfRef(linksTo),
   });
   return respond(S.CommentFeed, feed, { principal });
@@ -484,8 +579,8 @@ export const deleteReaction = route(async (req, params) => {
 
 // -- accounts -------------------------------------------------------------------
 
-async function profileOr404(handle: string) {
-  const profile = await views.findProfile(handle);
+async function profileOr404(handle: string, principal: Principal | null) {
+  const profile = await views.findProfile(handle, views.readerOf(principal));
   if (!profile) throw new ApiError(404, 'not_found', `no account @${handle}`);
   return profile;
 }
@@ -493,13 +588,13 @@ async function profileOr404(handle: string) {
 /** Someone's public profile, by handle. */
 export const getProfile = route(async (req, params) => {
   const principal = await authenticate(req);
-  return respond(S.Profile, await profileOr404(parseParam(params.handle, S.Ref, 'handle')), { principal });
+  return respond(S.Profile, await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal), { principal });
 });
 
 /** The comments someone wrote, newest first. */
 export const getProfileComments = route(async (req, params) => {
   const principal = await authenticate(req);
-  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'));
+  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal);
   const q = parseQuery(req, S.PageQuery);
   return respond(S.AccountCommentList, await listAccountComments(profile.id, q), { principal });
 });
@@ -507,8 +602,29 @@ export const getProfileComments = route(async (req, params) => {
 /** Someone's exact positions, grouped by problem, open and resolved (issue #47). */
 export const getProfilePositions = route(async (req, params) => {
   const principal = await authenticate(req);
-  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'));
+  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal);
   return respond(S.ProfilePositions, await views.profilePositions(profile.id), { principal });
+});
+
+/** An account's ban: who banned it, when and why. Admins only. */
+export const getBan = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  return respond(S.AccountBan, await findBan(parseParam(params.handle, S.Ref, 'handle')), { principal });
+});
+
+/** Ban an account (issue #80): from then on it can read, but not write. Admins only. */
+export const postBan = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const handle = parseParam(params.handle, S.Ref, 'handle');
+  const body = await parseBody(req, S.BanRequest);
+  return respond(S.AccountBan, await banAccount({ handle, reason: body.reason, by: principal.account }), { principal });
+});
+
+/** Lift an account's ban. Admins only; idempotent. */
+export const deleteBan = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const ban = await liftBan({ handle: parseParam(params.handle, S.Ref, 'handle'), by: principal.account });
+  return respond(S.AccountBan, ban, { principal });
 });
 
 // -- me -----------------------------------------------------------------------
@@ -519,6 +635,7 @@ function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<strin
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
     scopes: [...scopes],
+    banned: account.bannedAt !== null,
   };
 }
 
@@ -562,10 +679,16 @@ export const getMyOrders = route(async (req) => {
   return respond(S.Orders, await views.accountOrders(principal.account.id, q), { principal });
 });
 
+export const getMySettlements = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.Settlements, await views.accountSettlements(principal.account.id, q), { principal });
+});
+
 export const getMySubmissions = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const q = parseQuery(req, S.SubmissionListQuery);
-  const page = await views.listSubmissions({ ...q, accountId: principal.account.id });
+  const page = await views.listSubmissions({ ...q, accountId: principal.account.id }, views.readerOf(principal));
   return respond(S.SubmissionList, page, { principal });
 });
 

@@ -21,6 +21,8 @@ export interface SubmissionJson {
   submitter: string;
   locator: { git: { repoUrl: string; commit: string }; params: Record<string, unknown> };
   snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
+  /** The browsable copy of its repository's text files (#148); null when none was kept. */
+  sources: { sha256: string; page: string; url: string } | null;
   sourceUrl: string | null;
   status: SubmissionStatus;
   reason: string | null;
@@ -92,7 +94,7 @@ export function isPending(status: SubmissionStatus): boolean {
 /** A status in words, for a table cell. */
 export const STATUS_LABEL: Record<SubmissionStatus, string> = {
   snapshotting: 'copying repository',
-  queued: 'verifying',
+  queued: 'queued',
   verifying: 'verifying',
   passed: 'passed',
   rejected: 'rejected',
@@ -110,7 +112,8 @@ export function statusClass(status: SubmissionStatus): string {
 /** What a status means, in a sentence, for a submission's page. */
 export const STATUS_TEXT: Record<SubmissionStatus, string> = {
   snapshotting: 'Its repository is being copied. It already counts as submitted at the time below.',
-  queued: 'Waiting to be verified, or being verified.',
+  queued:
+    'Its run waits for a machine, or is being verified. One run of the verifier decides it; this page reloads until it has.',
   verifying: 'Being verified.',
   passed: 'The verifier accepted the proof. Every open market it counts for resolves YES.',
   rejected: 'The verifier rejected the proof.',
@@ -205,4 +208,25 @@ export const SUBMIT_MESSAGES: Record<string, string> = {
   too_many_snapshots: 'You have too many repositories being copied. Wait for one to finish.',
   unauthorized: 'You are signed out: your session has ended.',
   rate_limited: 'Too many requests. Wait a moment.',
+  verifier_not_ready: 'The verifier is being prepared. Try again in a few minutes.',
+  verifier_unusable: 'The verifier can’t run right now, so it takes no submissions.',
 };
+
+/** What `GET /verifiers/{id}` says of a verifier: whether it can take markets and submissions. */
+export interface VerifierStatus {
+  state: 'ready' | 'preparing' | 'failed' | 'blocked';
+  reason: string | null;
+}
+
+/** Why a statement's verifier takes no submissions now, to a person; null when it takes them (issue #82). */
+export function verifierNotice(status: VerifierStatus | undefined): string | null {
+  if (!status || status.state === 'ready') return null;
+  if (status.state === 'preparing') {
+    return 'The verifier for this statement is being prepared. Submissions open in a few minutes.';
+  }
+  const why = status.reason ? ` (${status.reason})` : '';
+  if (status.state === 'blocked') {
+    return `The verifier for this statement was blocked by the operators${why}. It takes no submissions for now.`;
+  }
+  return `The verifier for this statement can’t run right now${why}. It takes no submissions until the operators fix it.`;
+}

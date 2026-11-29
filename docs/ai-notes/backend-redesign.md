@@ -13,7 +13,7 @@ Maintained by the AI. What is built, why, and how to run it, as of 2026-11-25. N
 | Postgres 19 | one VPS, dev and prod apart | schemas `public` (app) and `verify` | |
 | R2 | Cloudflare | `snapshots/`, `evidence/` (for good), `cache/` (archives), `images/`, `work/` (7 days), `nodes/` | |
 
-The roles are the point of the split: `verify` writes only its own schema, so whatever happens there can't touch markets or play money (`db/grants.ts`). The web app reads what ended from the outbox.
+The roles are the point of the split: `verify` writes only its own schema, so whatever happens there can't touch markets or play money (`db/grants.ts`). The web app reads what ended from the outbox. For the admin board (`/admin`, issue #81) `app` also reads `verify.archives` and `verify.nodes` without its `token_sha256` column, and writes neither.
 
 ## From a submission to a verdict
 1. The web app stores the submission (`snapshotting`) and asks for a copy of its repository. From then on it counts as submitted and holds its market. A machine is woken.
@@ -42,13 +42,14 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 ## Isolation
 - A sandbox per step: no network, read-only image and inputs, limits for CPU, memory, processes, disk and time, as `nobody`. `/out` is a file system of its own. Only plain files are taken from it, never through a link.
+- gVisor caches what a step reads of the image and of its inputs (`--file-access-mounts=exclusive`, issue #19): nothing changes them while a step runs, and the cache is the sandbox's own. `/out` isn't cached (a mount hint, `share: shared`), because the node looks at its size while the step runs.
 - Images are hostile until unpacked in a sandbox. Our copy of one is its registry's manifests and blobs, which each node checks against the image's digest.
 - A fetch reaches the public addresses of one host on port 443, enforced outside the sandbox.
 - A node checks its own sandbox before it leases anything (`selftest.rs`).
 - **Accepted:** machines are shared, and a verifier runs once. Who escapes gVisor controls that machine until it ends, and can forge reports of jobs it leases. Nodes hold no credential but their tokens, lease nothing after 6 hours and are removed after 12.
 
 ## Decisions
-- **Yannick:** quota instead of a time limit; scale to zero on AWS; a challenge belongs to one verifier, with that verifier's fields, and the repository is optional; submissions are repositories for now; axioms are fixed; submission exports aren't kept (only their hash), challenge exports are kept for good; no trial run when a verifier is registered; pausing and voiding markets is #16; a new deployment starts fresh. Merging doesn't wait for a full Mathlib build, nor for the frontend.
+- **Yannick:** quota instead of a time limit; scale to zero on AWS; a challenge belongs to one verifier, with that verifier's fields, and the repository is optional; submissions are repositories for now; axioms are fixed, except that a challenge may be constructive (no `Classical.choice`, #45); submission exports aren't kept (only their hash), challenge exports are kept for good; no trial run when a verifier is registered; pausing and voiding markets is #16; a new deployment starts fresh. Merging doesn't wait for a full Mathlib build, nor for the frontend.
 - **vinext** instead of issue #8's OpenNext, as Cloudflare recommends. Only `server/runtime.ts` and `src/worker.ts` know it. Deploy with `vinext-cloudflare deploy` (gradual), as a plain deploy answers 503 for a moment (vinext #3623).
 - **Two Workers per environment.** Previews (#15) would share the dev pair.
 - **qedmarket.com is the dev web Worker, behind a shared password (Benedict, 2026-11-26).** The old site on ben-docker-1 is gone from the apex. Cloudflare Access no longer guards the web Worker; `SITE_PASSWORD` (HTTP Basic, any user name, then a cookie) does, in `server/site-gate.ts`. API keys pass to `/api/v1/*` without it; `/healthz` is open. The verification Worker stays behind Access.
@@ -60,7 +61,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 ## Running it
 
-**Deploy dev** (`deploy-dev.yml` does the same from GitHub; token in the secret `CLOUDFLARE_DEV_TOKEN`), in `platform/`:
+**Deploy dev**, in `platform/`. `deploy-dev.yml` does **only the Worker deploys** from GitHub (token in the secret `CLOUDFLARE_DEV_TOKEN`): after a change in `executor/`, the node bundle has to be built, published and named in `wrangler.verify.jsonc` by hand, or the machines keep running the old executor. Migrations are by hand too.
 ```sh
 scripts/dev-db.sh npm run db:migrate              # through pg-dev.qedmarket.com, behind Access
 ../executor/bundle.sh node.tgz                    # what nodes run. Wait for CI first: only it tests as root
@@ -68,6 +69,8 @@ npx tsx --env-file=.env scripts/publish-node-bundle.ts node.tgz   # its name goe
 npx vinext-cloudflare deploy                      # with .env moved away
 rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
 ```
+**Don't set anything on the web Worker in the dashboard** (#105): put it into `platform/cloudflare.config.ts`, or make it a secret. After a dashboard edit the deploy compares the live Worker with the config and aborts if it would remove or change something, which includes `environment: "production"` on `VERIFY`, added by Cloudflare and not expressible in the config. Run "Deploy dev" with `overwrite_dashboard` once, after moving what should stay into the config. It is off by default, so that a setting nobody wrote down stops the deploy instead of being deleted.
+
 `0005` and `0006` were edited while only tests had run them: a database must be at the old `0020` (dev is), or new. One that ran them at `dd58585` lacks `outbox.tries` and a `CHECK`: make it anew.
 
 Each Worker names the other, so a new pair is deployed twice. Nodes already running keep their version until they end.

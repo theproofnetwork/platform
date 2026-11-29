@@ -5,12 +5,13 @@ use executor::runsc::Runsc;
 use executor::sandbox::{Run, Sandbox};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+// The sandbox first: fields drop in order, and it unmounts what would keep `dir` from being removed.
 struct Box_ {
-    dir: tempfile::TempDir,
     sandbox: Runsc,
+    dir: tempfile::TempDir,
     rootfs: PathBuf,
 }
 
@@ -145,6 +146,63 @@ fn cannot_write_where_it_may_not() {
     }
     assert_eq!(fs::read_to_string(b.dir.path().join("input")).unwrap(), "data");
     assert!(!b.rootfs.join("x").exists());
+}
+
+/// Issue #19: gVisor caches the inputs (`cache=fscache`), and nothing of `/out`, whose size
+/// the node looks at while the step runs (`cache=remote_revalidating`).
+#[test]
+fn caches_the_inputs_but_not_out() {
+    let b = sandbox!();
+    let (end, log, _) = b.run("cat /proc/self/mountinfo");
+    assert_eq!(end, ok(), "{log}");
+    let options = |at: &str| {
+        log.lines()
+            .find(|l| l.split(' ').nth(4) == Some(at))
+            .unwrap_or_else(|| panic!("no {at}: {log}"))
+            .to_owned()
+    };
+    assert!(options("/in/job.x").contains("cache=fscache"), "{log}");
+    assert!(options("/out").contains("cache=remote_revalidating"), "{log}");
+}
+
+/// Cached or not, an input directory can't be changed, and nothing is added to it on the node.
+#[test]
+fn an_input_directory_stays_as_it_was() {
+    let b = sandbox!();
+    let input = b.dir.path().join("tree");
+    fs::create_dir_all(input.join("sub")).unwrap();
+    fs::write(input.join("sub/f"), "old").unwrap();
+    let out = b.dir.path().join("o");
+    fs::create_dir(&out).unwrap();
+    let script = "cd /in/tree; cat sub/f; cat sub/f; for f in sub/f sub/new new; do (echo y > $f) 2>/dev/null && echo WROTE $f; done; \
+        mkdir sub/d 2>/dev/null && echo MADE; rm sub/f 2>/dev/null && echo REMOVED; mv sub/f sub/g 2>/dev/null && echo MOVED; \
+        chmod 777 sub/f 2>/dev/null && echo CHANGED; touch -d 2000-01-01 sub/f 2>/dev/null && echo TOUCHED; cat sub/f";
+    let run = Run {
+        name: "t".into(),
+        rootfs: b.rootfs.clone(),
+        command: ["/bin/sh", "-c", script].map(String::from).into(),
+        inputs: vec![("tree".into(), input.clone())],
+        out: out.clone(),
+        log: b.dir.path().join("log"),
+        max_log_bytes: 10_000,
+        limits: LIMITS,
+        resources: RESOURCES,
+        network: Default::default(),
+        hosts: None,
+    };
+    let modified = fs::metadata(input.join("sub/f")).unwrap().modified().unwrap();
+    assert_eq!(b.sandbox.run(&run, &|| false), Some(ok()));
+    let log = fs::read_to_string(&run.log).unwrap();
+    assert_eq!(log.trim(), "oldoldold", "{log}");
+    let names = |dir: &Path| {
+        let mut n: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(&input), ["sub"]);
+    assert_eq!(names(&input.join("sub")), ["f"]);
+    assert_eq!(fs::read_to_string(input.join("sub/f")).unwrap(), "old");
+    assert_eq!(fs::metadata(input.join("sub/f")).unwrap().modified().unwrap(), modified);
 }
 
 #[test]
@@ -427,4 +485,73 @@ fn tells_a_step_once_to_save_what_it_has() {
     let (end, log, out) = b.run_saving(script, LIMITS, &stop, &save);
     assert_eq!(end, Some(End::Exited { code: 75 }), "{log}");
     assert_eq!(fs::read_to_string(out.join("o")).unwrap(), "told\n");
+}
+
+/// Namespace files (`nsfs`) mounted at or below `dir`, from `/proc/self/mountinfo`.
+/// Only below `dir`: other tests run sandboxes at the same time.
+fn namespaces_mounted_under(dir: &Path) -> usize {
+    let info = fs::read_to_string("/proc/self/mountinfo").unwrap();
+    info.lines()
+        .filter(|l| {
+            let Some((mount, fs)) = l.split_once(" - ") else {
+                return false;
+            };
+            let at = mount.split(' ').nth(4).unwrap_or_default();
+            fs.starts_with("nsfs ") && Path::new(at).starts_with(dir)
+        })
+        .count()
+}
+
+fn root() -> bool {
+    // SAFETY: geteuid has no preconditions and can't fail.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// #90: as root, runsc leaves an empty network namespace mounted under its state
+/// directory (`null-netns`). Once the sandbox is dropped, nothing of it is left.
+#[test]
+fn a_sandbox_leaves_no_namespace_mounted() {
+    let b = sandbox!();
+    let dir = b.dir.path().to_path_buf();
+    assert_eq!(namespaces_mounted_under(&dir), 0);
+    assert_eq!(b.run("true").0, ok());
+    // Without root, runsc mounts it in a mount namespace of its own, gone with runsc.
+    if root() {
+        assert!(
+            namespaces_mounted_under(&dir) > 0,
+            "runsc mounted no namespace, so this test checks nothing"
+        );
+    }
+    drop(b);
+    assert_eq!(namespaces_mounted_under(&dir), 0);
+    assert!(!dir.exists(), "the test's directory could not be removed");
+}
+
+/// #90: sandboxes started at once can stack mounts of the namespace; all of them go.
+/// Needs root, not runsc.
+#[test]
+fn stacked_namespace_mounts_all_go() {
+    if !root() {
+        return eprintln!("skipped: not root");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let sandbox = Runsc {
+        binary: "runsc".into(),
+        work: dir.path().join("runsc"),
+    };
+    let at = sandbox.work.join("state").join("null-netns");
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    fs::write(&at, "").unwrap();
+    for _ in 0..3 {
+        let bind = std::process::Command::new("mount")
+            .args(["--bind", "/proc/self/ns/net"])
+            .arg(&at)
+            .status()
+            .unwrap();
+        assert!(bind.success());
+    }
+    assert_eq!(namespaces_mounted_under(dir.path()), 3);
+    drop(sandbox);
+    assert_eq!(namespaces_mounted_under(dir.path()), 0);
+    assert!(!at.exists());
 }

@@ -1,9 +1,10 @@
 import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { markets, submissions, type Submission } from '@/db/schema';
+import { markets, submissions, type Market, type Submission } from '@/db/schema';
 import { resolve } from '../engine';
 import * as events from '../events';
 import type { Db } from '../ledger';
+import type { Alarms } from './alarms';
 
 /**
  * Turns verdicts into market outcomes (F-005, "Outcome"; specs/platform.md):
@@ -37,15 +38,21 @@ async function resolvePassed(submission: Submission, database: Db): Promise<void
   for (const m of open) await resolve(m.id, 'yes', submission.id, database);
 }
 
+/** A market that keeps failing to settle is reported once an hour, not with every minute's try (issue #87). */
+const REMIND_MS = 3_600_000;
+
 /**
  * Resolve every open market whose due date has passed and whose outcome is
  * now certain. Idempotent; the web Worker calls it every minute, and every verdict calls it for its own pair.
+ * Each market is settled on its own: one that fails is logged (and, with `alarms`, reported) and tried
+ * again next time, and the others go on (issue #87).
  * Returns the ids of the markets it resolved.
  */
 export async function settleDue(
   pair: { challengeId: string; verifierId: string } | null = null,
   database: Db = getDb(),
   now: Date = new Date(),
+  alarms?: Alarms,
 ): Promise<string[]> {
   const due = await database
     .select()
@@ -62,29 +69,42 @@ export async function settleDue(
 
   const resolved: string[] = [];
   for (const market of due) {
-    const counted = and(
-      eq(submissions.challengeId, market.challengeId),
-      eq(submissions.verifierId, market.verifierId),
-      lte(submissions.createdAt, market.dueAt),
-    );
-    const [passed] = await database
-      .select()
-      .from(submissions)
-      .where(and(counted, eq(submissions.status, 'passed')))
-      .orderBy(asc(submissions.createdAt))
-      .limit(1);
-    if (passed) {
-      if (await resolve(market.id, 'yes', passed.id, database)) resolved.push(market.id);
-      continue;
+    try {
+      if (await settleOne(market, database)) resolved.push(market.id);
+    } catch (err) {
+      console.error(
+        JSON.stringify({ level: 'error', msg: 'market not settled', marketId: market.id, error: String(err) }),
+      );
+      // The first minute after its due date, and each hour after that.
+      if (alarms && (now.getTime() - market.dueAt.getTime()) % REMIND_MS < 60_000) {
+        const message = `Market ${market.id} is past its due date and could not be settled: ${String(err)}`;
+        await alarms.raise({ kind: 'settle_failed', marketId: market.id, message }).catch(() => {});
+      }
     }
-    const [pending] = await database
-      .select({ n: sql<number>`count(*)::int` })
-      .from(submissions)
-      .where(and(counted, inArray(submissions.status, ['snapshotting', 'queued', 'verifying', 'stalled'])));
-    if (pending.n > 0) continue;
-    if (await resolve(market.id, 'no', null, database)) resolved.push(market.id);
   }
   return resolved;
+}
+
+/** Resolves one due market if its outcome is certain. Returns whether it did. */
+async function settleOne(market: Market, database: Db): Promise<boolean> {
+  const counted = and(
+    eq(submissions.challengeId, market.challengeId),
+    eq(submissions.verifierId, market.verifierId),
+    lte(submissions.createdAt, market.dueAt),
+  );
+  const [passed] = await database
+    .select()
+    .from(submissions)
+    .where(and(counted, eq(submissions.status, 'passed')))
+    .orderBy(asc(submissions.createdAt))
+    .limit(1);
+  if (passed) return resolve(market.id, 'yes', passed.id, database);
+  const [pending] = await database
+    .select({ n: sql<number>`count(*)::int` })
+    .from(submissions)
+    .where(and(counted, inArray(submissions.status, ['snapshotting', 'queued', 'verifying', 'stalled'])));
+  if (pending.n > 0) return false;
+  return resolve(market.id, 'no', null, database);
 }
 
 /** The permanent URL of a verdict's evidence (F-005-AC6). */

@@ -418,8 +418,19 @@ export const FetchLease = z.strictObject({
   repoUrl: z.string().max(500).regex(PUBLIC_REPO),
   commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   keepFile: z.string().max(500).optional(),
+  /** The repository at this commit is stored already (#126): only what is kept is read from it, and nothing is uploaded. */
+  bundle: z
+    .strictObject({
+      url: z.url({ protocol: /^https$/ }),
+      sha256: Sha256,
+      bytes: z.number().int().min(1).max(100_000_000),
+    })
+    .optional(),
 });
 export type FetchLease = z.infer<typeof FetchLease>;
+
+/** The most a browsable copy may be: 20 MB of files, the index, and their headers. */
+export const MAX_SOURCES_BYTES = 30_000_000;
 
 /** What a fetch node reports. A bundle must be uploaded before. */
 export const FetchReport = z.discriminatedUnion('kind', [
@@ -430,6 +441,17 @@ export const FetchReport = z.discriminatedUnion('kind', [
     bundleSha256: Sha256,
     bytes: z.number().int().min(1).max(100_000_000),
     keptFile: z.string().max(600_000).nullable(),
+    /**
+     * How many lines the commit's text files have (#78): each regular file of at most 1 MiB without a NUL in its
+     * first 8000 bytes, a line ended by `\n` or by the end of the file (`executor/src/inspect.pl`). Optional: a
+     * node from before it sends none, and the platform counts the kept file instead.
+     */
+    lineCount: z.number().int().min(0).max(2_147_483_647).optional(),
+    /**
+     * The browsable copy of the commit's text files (#148, `server/snapshots/source-archive.ts`), uploaded before
+     * as `of: "sources"`. Optional: a node from before it sends none, and pages then say no browsable copy was kept.
+     */
+    sources: z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(MAX_SOURCES_BYTES) }).optional(),
   }),
   z.strictObject({
     kind: z.literal('refused'),

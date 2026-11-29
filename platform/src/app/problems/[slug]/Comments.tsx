@@ -1,12 +1,16 @@
 'use client';
 
+import { ExactTime } from '@/components/ExactTime';
 import { Check, Share } from 'lucide-react';
 import Link from 'next/link';
+import { AccountTick } from '@/components/AccountHandle';
 import { SignInLink } from '@/components/SignInLink';
 import { profilePath } from '@/lib/links';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Markdown } from '@/components/Markdown';
 import { MARKDOWN_HINT, MarkdownEditor } from '@/components/MarkdownEditor';
+import { useDraft } from '@/components/useDraft';
+import { commentDraft, commentKey, saveDraft } from '@/lib/drafts';
 import { OUTCOME } from '@/components/outcome';
 import {
   Badge,
@@ -17,10 +21,13 @@ import {
   Fine,
   HoverPopover,
   Note,
+  SearchInput,
   SectionHeading,
   SortSelect,
+  Tip,
 } from '@/components/ui';
-import { COMMENT_PAGE, COMMENT_SORTS, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
+import { COMMENT_PAGE, COMMENT_SEARCH_MAX, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
+import { byOrder } from '@/lib/comment-order';
 import { Reactions, type ReactionsJson } from './Reactions';
 import { ago, shares } from '@/lib/format';
 import { commentAnchor, commentPath } from '@/lib/paths';
@@ -42,6 +49,10 @@ export interface CommentJson {
     displayName: string;
     url: string;
     isBot: boolean;
+    /** The platform's own account, @qedmarket: the official tick (#78). */
+    official: boolean;
+    /** Banned by an admin (issue #80): the comment stays, marked so. */
+    banned: boolean;
     isYou: boolean;
     /** Per market of the problem, named by its label: "NO @ by 31 Jan 2027". */
     stake: { marketId: string; market: string; outcome: 'yes' | 'no'; sharesMicro: string }[];
@@ -70,7 +81,15 @@ const POLL_MS = 30_000;
 const HUMANS_KEY = 'comments.humans';
 
 /** The discussion's orders (`COMMENT_SORTS`), as its menu names them. */
-const SORT_LABELS: Record<CommentSort, string> = { new: 'Newest', old: 'Oldest', replies: 'Most replies' };
+const SORT_LABELS: Record<CommentSort, string> = {
+  relevant: 'Relevant',
+  new: 'Newest',
+  old: 'Oldest',
+  replies: 'Most replies',
+};
+
+/** The menu's order: the default first (issue #77). */
+const SORT_MENU: CommentSort[] = ['relevant', 'new', 'old', 'replies'];
 
 async function errorText(res: Response, fallback: string): Promise<string> {
   const e = await res.json().catch(() => null);
@@ -110,13 +129,19 @@ export function Comments({
   /** Bumped by the page after a fill: the viewer's stake changed. */
   version: number;
 }) {
+  // A comment written before signing in, for the box (#140's review).
+  const keptComment = useDraft(viewer.signedIn ? commentKey(problemId) : null, commentDraft);
   // People's comments only: bots' comments and their threads left out, by the API.
   const [humans, setHumans] = useState(false);
   // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
   // a response checks against when it lands: one fetched for another order (a poll, "load
   // more", an earlier choice) is dropped.
-  const [sort, setSort] = useState<CommentSort>('new');
-  const shown = useRef<CommentSort>('new');
+  const [sort, setSort] = useState<CommentSort>('relevant');
+  const shown = useRef<CommentSort>('relevant');
+  // The words searched for (issue #77), read by every request; empty: the whole discussion.
+  const searched = useRef('');
+  const [searchText, setSearchText] = useState('');
+  const [searching, setSearching] = useState('');
   const choice = useRef(0);
   const [sorting, setSorting] = useState(false);
   const [sortError, setSortError] = useState<string | null>(null);
@@ -145,8 +170,8 @@ export function Comments({
   const listUrl = useCallback(
     (order: CommentSort, people: boolean, cursor?: string) =>
       `/api/v1/problems/${problemId}/comments?limit=${COMMENT_PAGE}&sort=${order}${people ? '&humans=true' : ''}${
-        cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
-      }`,
+        searched.current ? `&q=${encodeURIComponent(searched.current)}` : ''
+      }${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
     [problemId],
   );
   const pageUrl = useCallback(
@@ -259,7 +284,8 @@ export function Comments({
   for (const c of known.values()) {
     if (c.parentId) children.set(c.parentId, [...(children.get(c.parentId) ?? []), c]);
   }
-  for (const list of children.values()) list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  // Replies in the order the discussion is sorted by, at every level (#78), as the server orders the top level.
+  for (const list of children.values()) list.sort(byOrder(sort));
   const add = (cs: CommentJson[]) =>
     setExtra((m) => {
       const next = new Map(m);
@@ -292,9 +318,32 @@ export function Comments({
     <section id="discussion" className="mt-12">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
         <SectionHeading>Discussion{first.total > 0 ? ` (${first.total})` : ''}</SectionHeading>
-        <span className="flex flex-wrap items-baseline gap-x-4">
-          {first.total > 1 && (
+        {/* Search, Sort and Show agents at one height, centred on one line (#158). */}
+        <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <form
+            role="search"
+            className="flex"
+            onSubmit={(e) => {
+              e.preventDefault();
+              searched.current = searchText.trim();
+              setSearching(searched.current);
+              track('comments_searched');
+              void sortBy(shown.current);
+            }}
+          >
+            <SearchInput
+              live="submit"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              maxLength={COMMENT_SEARCH_MAX}
+              placeholder="Search comments"
+              aria-label="Search comments"
+              className="h-8 w-56 py-0 text-sm max-sm:w-full"
+            />
+          </form>
+          {(first.total > 1 || searching) && (
             <SortSelect
+              selectClassName="h-8"
               value={sort}
               aria-busy={sorting}
               // Shows a change at once; sorts once it is a choice (`ui/NativeSelect`), not on each arrow key.
@@ -304,7 +353,7 @@ export function Comments({
                 void sortBy(value as CommentSort);
               }}
             >
-              {COMMENT_SORTS.map((s) => (
+              {SORT_MENU.map((s) => (
                 <option key={s} value={s}>
                   {SORT_LABELS[s]}
                 </option>
@@ -317,29 +366,42 @@ export function Comments({
               track('comments_agents_toggled', { on: show === true });
               void showHumans(!show);
             }}
-            className="font-sans text-sm text-muted"
+            className="h-8 border border-rule bg-white px-2.5 font-sans text-sm text-muted"
           >
             Show agents
           </Checkbox>
         </span>
       </div>
       {sortError && <Note ok={false}>{sortError}</Note>}
+      {searching && (
+        <p className="mb-2 font-sans text-[13px] text-muted">
+          {first.total} {first.total === 1 ? 'comment contains' : 'comments contain'} “{searching}”.{' '}
+          <Button
+            type="button"
+            variant="link"
+            onClick={() => {
+              searched.current = '';
+              setSearchText('');
+              setSearching('');
+              void sortBy(shown.current);
+            }}
+          >
+            clear
+          </Button>
+        </p>
+      )}
 
       {linked && !inPlace && <LinkedThread linked={linked} tree={{ ...tree, anchored: true }} />}
 
-      {viewer.signedIn ? (
-        <CommentForm problemId={problemId} you={you} handles={handles} onPosted={afterPosting} />
-      ) : (
-        <div className="mt-3 mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border border-rule px-4 py-3">
-          <div>
-            <div className="font-semibold">Join the discussion</div>
-            <div className="text-sm text-muted">Sign in with your institutional email to comment, reply and trade.</div>
-          </div>
-          <Button asChild variant="outline" size="md">
-            <SignInLink>Sign in to comment</SignInLink>
-          </Button>
-        </div>
-      )}
+      <CommentForm
+        key={keptComment === null ? 'new' : 'kept'}
+        kept={keptComment}
+        problemId={problemId}
+        you={you}
+        handles={handles}
+        onPosted={afterPosting}
+        signedOut={!viewer.signedIn}
+      />
 
       {threads.length === 0 && <div className="py-6 text-muted italic">No comments yet.</div>}
 
@@ -391,6 +453,8 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
   const [busy, setBusy] = useState(false);
   const [replying, setReplying] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  // Folded by its thread line, as on Reddit (issue #77): the replies under it hide.
+  const [folded, setFolded] = useState(false);
 
   const replies = tree.children(c.id);
   const remaining = Math.max(0, c.replyCount - replies.length);
@@ -429,8 +493,32 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
             : undefined
         }
       />
-      {(replies.length > 0 || replying || remaining > 0 || note) && (
-        <div className="mb-2 ml-1.5 border-l-2 border-rule-strong pl-5 max-sm:pl-3">
+      {folded && (
+        <Button
+          variant="quiet"
+          className="mb-2 ml-1.5 py-1 font-sans text-xs"
+          aria-expanded={false}
+          onClick={() => setFolded(false)}
+        >
+          [+] {c.replyCount === 1 ? '1 reply' : `${c.replyCount} replies`} hidden
+        </Button>
+      )}
+      {!folded && (replies.length > 0 || replying || remaining > 0 || note) && (
+        <div className="relative mb-2 ml-1.5 pl-5 max-sm:pl-3">
+          {/* The thread line: a click folds the replies under this comment. */}
+          <button
+            type="button"
+            aria-expanded={true}
+            aria-label={`Hide the replies to @${c.author.handle}`}
+            title="Hide these replies"
+            onClick={() => {
+              setFolded(true);
+              track('thread_folded');
+            }}
+            className="group absolute inset-y-0 -left-1.5 w-3.5 cursor-pointer focus-visible:outline-1 focus-visible:outline-ink"
+          >
+            <span className="absolute inset-y-0 left-1.5 w-0.5 bg-rule-strong group-hover:bg-ink" />
+          </button>
           {replies.map((r) => (
             <Thread key={r.id} c={r} tree={tree} />
           ))}
@@ -464,7 +552,7 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
 }
 
 /** The editor for a new comment, or with `parentId` a reply. */
-function CommentForm({
+export function CommentForm({
   problemId,
   parentId,
   placeholder = 'What do you think? Is the price right?',
@@ -473,6 +561,8 @@ function CommentForm({
   autoFocus,
   onPosted,
   onCancel,
+  signedOut = false,
+  kept = null,
 }: {
   problemId: string;
   parentId?: string;
@@ -482,8 +572,12 @@ function CommentForm({
   autoFocus?: boolean;
   onPosted: (c: CommentJson) => void;
   onCancel?: () => void;
+  /** Signed out: it can be written, and "Sign in to post" keeps it in this browser until they are back (#140). */
+  signedOut?: boolean;
+  /** A comment written before signing in (`useDraft`), back in the box to be posted or not; never posted by itself. */
+  kept?: string | null;
 }) {
-  const [body, setBody] = useState('');
+  const [body, setBody] = useState(kept ?? '');
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -525,32 +619,66 @@ function CommentForm({
             you={you}
           />
         </div>
-        <span className="flex shrink-0 justify-end gap-1">
-          {onCancel && (
-            <Button variant="ghost" size="md" disabled={busy} onClick={onCancel}>
-              Cancel
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="md"
-            disabled={body.trim().length === 0 && !preview}
-            onClick={() => {
-              if (!preview) track('comment_previewed');
-              setPreview((p) => !p);
-            }}
+        {/* The Markdown mark above the buttons (#158). */}
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          {/* The details behind a small Markdown mark, in place of a paragraph under every comment box. */}
+          <Tip
+            content={
+              <>
+                {MARKDOWN_HINT} @handle mentions someone and emails them. Posted as @{you}, with your positions in this
+                problem’s markets.
+              </>
+            }
           >
-            {preview ? 'Edit' : 'Preview'}
-          </Button>
-          <Button size="md" className="px-4" disabled={busy || body.trim().length === 0} onClick={post}>
-            {parentId ? 'Reply' : 'Post'}
-          </Button>
-        </span>
+            <span
+              tabIndex={0}
+              aria-label={`Formatting: ${MARKDOWN_HINT} @handle mentions someone. Posted as @${you}.`}
+              className="w-fit cursor-help rounded border border-rule px-1 font-mono text-[11px] leading-4 text-faint"
+            >
+              M↓
+            </span>
+          </Tip>
+          <span className="flex justify-end gap-1">
+            {onCancel && (
+              <Button variant="ghost" size="md" disabled={busy} onClick={onCancel}>
+                Cancel
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="md"
+              disabled={body.trim().length === 0 && !preview}
+              onClick={() => {
+                if (!preview) track('comment_previewed');
+                setPreview((p) => !p);
+              }}
+            >
+              {preview ? 'Edit' : 'Preview'}
+            </Button>
+            {signedOut ? (
+              <Button asChild size="md" className="px-4">
+                <SignInLink
+                  onClick={() => {
+                    if (body.trim()) saveDraft(commentKey(problemId), { body });
+                  }}
+                >
+                  Sign in to post
+                </SignInLink>
+              </Button>
+            ) : (
+              <Button size="md" className="px-4" disabled={busy || body.trim().length === 0} onClick={post}>
+                {parentId ? 'Reply' : 'Post'}
+              </Button>
+            )}
+          </span>
+        </div>
       </div>
-      <Fine>
-        Shown as @{you}, with your positions in this problem’s markets. @handle mentions someone and emails them. A link
-        to another problem, market or comment lists this comment there. {MARKDOWN_HINT}
-      </Fine>
+      {signedOut && (
+        <Fine>
+          Sign in with your institutional email to comment, reply and trade. What you wrote is kept in this browser and
+          is back in the box when you return; nothing is posted until you press Post.
+        </Fine>
+      )}
       {error && <Note ok={false}>{error}</Note>}
     </div>
   );
@@ -609,8 +737,10 @@ function CommentItem({
           {c.author.isBot && <Badge>agent</Badge>}
           <Link href={profilePath(c.author.handle)} className="group inline-flex items-baseline gap-x-2">
             <bdi className="font-semibold text-ink group-hover:underline">{c.author.displayName}</bdi>
+            <AccountTick official={c.author.official} className="-ml-1" />
             <span className="font-mono text-xs group-hover:text-ink">@{c.author.handle}</span>
           </Link>
+          {c.author.banned && <Badge tone="down">banned</Badge>}
           {c.author.isYou && <span>(you)</span>}
           <Stake stake={c.author.stake} />
         </div>
@@ -641,12 +771,11 @@ function CommentItem({
       </div>
       <Link
         href={commentPath(c.id)}
-        title="A link to this comment"
         className="shrink-0 font-sans text-xs whitespace-nowrap text-muted hover:underline"
       >
-        <time dateTime={c.createdAt} title={c.createdAt} suppressHydrationWarning>
+        <ExactTime at={c.createdAt} focusable={false}>
           {ago(c.createdAt)} ago
-        </time>
+        </ExactTime>
       </Link>
     </div>
   );

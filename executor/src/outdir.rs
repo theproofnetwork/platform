@@ -36,7 +36,12 @@ impl OutDir {
         if full != 0 {
             drop(file);
             fs::remove_file(&image)?;
-            anyhow::bail!("no room for /out: {}", std::io::Error::from_raw_os_error(full));
+            let why = format!("no room for /out: {}", std::io::Error::from_raw_os_error(full));
+            // Before anything of the step ran, and sized by the job's resources: the node's lack.
+            if full == libc::ENOSPC {
+                return Err(crate::cache::NoRoom(why).into());
+            }
+            anyhow::bail!(why);
         }
         fs::create_dir(&mount)?;
         // From here on, dropping it cleans up.
