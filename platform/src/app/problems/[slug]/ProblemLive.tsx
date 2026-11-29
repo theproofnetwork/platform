@@ -1,5 +1,7 @@
 'use client';
 
+import { SolvedMark } from './SolvedMark';
+import type { SubmissionJson } from '@/lib/submissions';
 import { Plus, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { HoverCard } from 'radix-ui';
@@ -73,6 +75,8 @@ export interface Initial {
   links: LinksJson;
   /** The problems it links to or is linked from, as challenge cards (issue #77). */
   related: CardJson[];
+  /** The first proof that passed, when it is solved (#78). */
+  solution: SubmissionJson | null;
   viewer: {
     signedIn: boolean;
     handle: string | null;
@@ -275,9 +279,18 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           </Tip>
         </div>
         <div className="pt-6 max-sm:pt-0">
-          <Button asChild variant="outline" size="md" className="font-serif text-[15px] whitespace-nowrap">
-            <Link href={submitPath(problem)}>{anyOpen ? 'Submit proof' : 'Proof submissions'}</Link>
-          </Button>
+          {/* Solved, the proof takes the main action's place (#78): nothing is left to prove. */}
+          {initial.solution ? (
+            <SolvedMark
+              proof={initial.solution}
+              verifier={markets.find((m) => m.verifier.id === initial.solution!.verifierId)?.verifier ?? null}
+              submissions={submitPath(problem)}
+            />
+          ) : (
+            <Button asChild variant="outline" size="md" className="font-serif text-[15px] whitespace-nowrap">
+              <Link href={submitPath(problem)}>{anyOpen ? 'Submit proof' : 'Proof submissions'}</Link>
+            </Button>
+          )}
         </div>
       </div>
 

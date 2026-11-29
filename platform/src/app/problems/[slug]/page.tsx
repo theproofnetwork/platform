@@ -11,7 +11,16 @@ import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@
 import { cardsFor } from '@/server/cards';
 import { pageUrl } from '@/server/site';
 import { highlightedStatements } from '@/server/statements';
-import { accountPositions, findProblem, isFollowing, listMarkets, marketOrders, presentProblem } from '@/server/views';
+import type { SubmissionJson } from '@/lib/submissions';
+import {
+  accountPositions,
+  findProblem,
+  isFollowing,
+  listMarkets,
+  listSubmissions,
+  marketOrders,
+  presentProblem,
+} from '@/server/views';
 import type { CommentListJson, CommentThreadJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
 
@@ -119,6 +128,10 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   );
   const related = await cardsFor(relatedRows);
 
+  // Solved (#78): the first proof that passed on one of its markets' challenge and verifier. Newest first, so the last.
+  const passed = await listSubmissions({ problemId: problem.id, status: 'passed', limit: 100 });
+  const proof = passed.items.at(-1) ?? null;
+
   const initial: Initial = {
     problem: toWire(problem) as ProblemJson,
     fills,
@@ -128,6 +141,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
     comments: toWire(comments) as CommentListJson,
     linked: linked && (toWire(linked) as CommentThreadJson),
     related,
+    solution: proof && (toWire(proof) as SubmissionJson),
     links: {
       outgoing: toWire(outgoing.items) as MarketJson[],
       incoming: toWire(incoming.items) as MarketJson[],
