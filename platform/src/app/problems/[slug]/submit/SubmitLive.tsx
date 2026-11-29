@@ -249,6 +249,29 @@ export function SubmitForm({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const disabled = !market || busy;
+  // What the Lean module field asks for, said with this challenge's names (#158): the verifier's manifest only
+  // labels it "Module".
+  const challenge = (target.open[0] ?? target.markets[target.markets.length - 1])?.challenge;
+  const named = (...keys: string[]) => {
+    for (const key of keys) {
+      const v = challenge?.locator.params[key];
+      if (typeof v === 'string') return v;
+    }
+    return undefined;
+  };
+  // lean-v2 names them module and theorem; older Lean verifiers lean_module and lean_name.
+  const challengeModule = named('module', 'lean_module');
+  const theorem = named('theorem', 'lean_name');
+  const describe = (field: Fields[string]): Fields[string] =>
+    field.type === 'string' && field.format === 'lean_module' && theorem
+      ? {
+          ...field,
+          description:
+            `The module in your repository that proves ${theorem}, under that exact name, e.g. Proofs.Main for the ` +
+            `file Proofs/Main.lean.` +
+            (challengeModule ? ` It can't be ${challengeModule} or a module under it.` : ''),
+        }
+      : field;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -312,7 +335,7 @@ export function SubmitForm({
       {Object.entries(fields).map(([name, field]) => (
         <VerifierInput
           key={name}
-          field={field}
+          field={describe(field)}
           value={inputs[name]}
           onChange={(v) => setInputs((x) => ({ ...x, [name]: v }))}
           disabled={disabled}
