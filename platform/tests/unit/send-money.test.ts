@@ -45,7 +45,7 @@ describe('the send form (issue #70)', () => {
 
   it('I70: on a profile, sends to that trader; on the portfolio, asks whom to send to first', () => {
     const onProfile = renderToStaticMarkup(createElement(SendMoney, { to: 'bob', sendableMicro: '25000000' }));
-    expect(onProfile).toContain('Send \\$ to @bob');
+    expect(onProfile).toContain('Send 𝕚 to @bob');
     expect(onProfile).toContain('You can send up to');
     expect(onProfile).toContain('25.00');
     expect(onProfile).not.toContain('a handle or a name');

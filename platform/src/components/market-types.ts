@@ -21,8 +21,8 @@ export interface MarketJson {
   label: string;
   /** The market as a question on its own. */
   question: string;
-  /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
-  status: 'open' | 'closed' | 'resolved';
+  /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. `voided`: ended by an admin. */
+  status: 'open' | 'closed' | 'resolved' | 'voided';
   /** Whoever opened it is banned (issue #80). */
   creatorBanned: boolean;
   /** `description` is left out of summaries (`view=summary`). */
@@ -38,6 +38,10 @@ export interface MarketJson {
     locator: { git: { repoUrl: string; commit: string } | null; params: Record<string, unknown> };
     /** The copy the platform took and every run uses; null for challenges from before snapshots. */
     snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
+    /** The browsable copy of its repository's text files (#148); null when none was kept. */
+    sources: { sha256: string; page: string; url: string } | null;
+    /** When it was created, which is when its snapshot was taken. */
+    createdAt: string;
   };
   verifier: {
     id: string;
@@ -45,6 +49,10 @@ export interface MarketJson {
     name: string;
     /** Pinned: the repository at a commit with its content hash, its folder, and the image by digest. */
     locator: { git: { repoUrl: string; commit: string; sha256: string }; folder: string; image: string };
+    /** Checked and maintained by the platform. */
+    official: boolean;
+    /** What it checks with at its commit, by tool (issue #79). */
+    versions: Record<string, string>;
   };
   dueAt: string;
   b: number;
@@ -56,6 +64,12 @@ export interface MarketJson {
   resolvedOutcome: OutcomeLabel | null;
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
+  /** Past its due date, held by a submission that couldn't finish: it may be submitted again until then (issue #85). */
+  resubmitUntil: string | null;
+  /** Paused by an admin, and why (issue #16): no trading, submissions held, no verdict until resumed. */
+  pause?: { since: string; reason: string } | null;
+  /** Voided by an admin, and why: ended without an outcome, traders refunded. */
+  voided?: { at: string; reason: string } | null;
   createdAt: string;
 }
 
@@ -76,7 +90,7 @@ export interface CommentEntryJson {
   body: string;
   createdAt: string;
   problem: { id: string; number: number; slug: string; title: string; url: string };
-  author: { handle: string; displayName: string; isBot: boolean; url: string };
+  author: { handle: string; displayName: string; isBot: boolean; official: boolean; url: string };
 }
 
 /** The wire form of `S.Problem`: a problem and every market on it, the soonest due first. */
@@ -96,6 +110,10 @@ export interface ProblemJson {
   /** What its markets ask together: "Twin primes solved by …?". */
   question: string;
   markets: MarketJson[];
+  followerCount: number;
+  traderCount: number;
+  /** Who opened it; null for the platform. */
+  creator: { handle: string; official: boolean; url: string } | null;
   createdAt: string;
 }
 
@@ -164,9 +182,11 @@ export function dueDateHistory(series: { market: MarketJson; fills: FillJson[] }
     const end =
       market.status === 'resolved' && market.resolvedAt
         ? Date.parse(market.resolvedAt)
-        : market.status === 'closed'
-          ? Date.parse(market.dueAt)
-          : null;
+        : market.status === 'voided' && market.voided
+          ? Date.parse(market.voided.at)
+          : market.status === 'closed'
+            ? Date.parse(market.dueAt)
+            : null;
     if (end !== null)
       events.push([end, market.status === 'resolved' ? (market.resolvedOutcome === 'yes' ? 1 : 0) : last]);
     return { events, start: events[0][0], end };

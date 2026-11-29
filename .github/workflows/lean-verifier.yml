@@ -59,3 +59,5 @@ jobs:
             names+=("$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$GITHUB_SHA")")
           done
           python3 verifiers/lean-v2/make_manifest.py "${names[@]}" | tee manifest.json
+          # What it checks with at this commit: the request's `versions` (issue #79).
+          python3 -c 'import json; print(json.dumps({"lean": json.load(open("verifiers/lean/toolchain.lock"))["lean"]["version"]}))' | tee versions.json

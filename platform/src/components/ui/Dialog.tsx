@@ -155,7 +155,7 @@ export function DialogContent({
       }}
       // Rendered in place, not in a portal: `text-left` so it does not inherit a parent's alignment.
       className={cn(
-        'fixed top-1/2 left-1/2 m-0 max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))] max-w-none -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-frame bg-card p-6 text-left font-sans text-sm text-ink shadow-lg outline-none backdrop:bg-ink/30',
+        'fixed top-1/2 left-1/2 m-0 max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))] max-w-none -translate-x-1/2 -translate-y-1/2 scroll-shade-y overflow-y-auto border border-frame [--shade-bg:var(--color-card)] p-6 text-left font-sans text-sm text-ink shadow-lg outline-none backdrop:bg-ink/30',
         sheet &&
           'narrow:top-auto narrow:bottom-0 narrow:left-0 narrow:max-h-[92dvh] narrow:w-full narrow:translate-x-0 narrow:translate-y-0 narrow:animate-sheet-up narrow:rounded-t-2xl narrow:border-x-0 narrow:border-b-0 narrow:px-5 narrow:pb-[max(1.25rem,env(safe-area-inset-bottom))] motion-reduce:animate-none',
         className,

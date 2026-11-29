@@ -1,9 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SubmitLive, type SubmitInitial } from '@/app/problems/[slug]/submit/SubmitLive';
 import type { MarketJson } from '@/components/market-types';
 import type { VerifierStatus } from '@/lib/submissions';
+
+// The form keeps what is typed through sign-in (#140), which reads the router.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push() {}, refresh() {} }), usePathname: () => '/' }));
 
 /** The submit page while its statement's verifier can't run (issue #82): a notice, never the form. */
 
@@ -28,6 +31,8 @@ const market: MarketJson = {
       params: { module: 'Challenges.Collatz', theorem: 'collatz' },
     },
     snapshot: { commit: 'a'.repeat(40), sha256: 'c'.repeat(64), bundleSha256: 'd'.repeat(64) },
+    sources: null,
+    createdAt: '2026-11-28T09:00:00.000Z',
   },
   verifier: {
     id: 'v',
@@ -38,6 +43,8 @@ const market: MarketJson = {
       folder: 'verifiers/lean',
       image: `ghcr.io/theproofnetwork/lean@sha256:${'f'.repeat(64)}`,
     },
+    official: true,
+    versions: {},
   },
   dueAt: '2099-01-31T23:59:59.000Z',
   b: 144269504,
@@ -49,12 +56,16 @@ const market: MarketJson = {
   resolvedOutcome: null,
   resolvedAt: null,
   solution: null,
+  resubmitUntil: null,
+  pause: null,
+  voided: null,
   createdAt: '2026-11-01T10:00:00.000Z',
 };
 
 const render = (status: VerifierStatus, signedIn: boolean) => {
   const initial: SubmitInitial = {
-    problem: { id: 'p', number: 100, question: 'Is Collatz true?', url: '/problems/100', markets: [market] },
+    problem: { id: 'p', number: 100, title: 'Collatz', url: '/problems/100', markets: [market] },
+    statements: {},
     fields: { v: {} },
     verifiers: { v: status },
     submissions: { items: [], nextCursor: null },

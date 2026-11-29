@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { clock, COUNTDOWN_DAYS, day, dueIn, dueInRefreshMs } from '@/lib/format';
+import { clock, COUNTDOWN_DAYS, dueIn, dueInRefreshMs } from '@/lib/format';
+import { ExactTime, exactTime as exact } from './ExactTime';
 
 /**
  * The current time, kept fresh as often as `dueIn(at)` can change: every
@@ -27,22 +28,17 @@ function useNow(at: string): number {
   return now;
 }
 
-/** "13 Sep 2026, 09:05 UTC". */
-function exact(at: string): string {
-  return `${day(at)}, ${clock(at)} UTC`;
-}
-
 /**
  * "due in 12:05", "due in 5h 12m", "due in 3 days" or "due 13 Sep 2026", kept
- * current while the page is open. The exact time is in the tooltip.
+ * current while the page is open. The exact time shows on hover.
  */
 export function DueIn({ at, prefix = 'due ' }: { at: string; prefix?: string }) {
   const now = useNow(at);
   return (
-    <time dateTime={at} title={exact(at)} suppressHydrationWarning>
+    <ExactTime at={at}>
       {prefix}
       {dueIn(at, now)}
-    </time>
+    </ExactTime>
   );
 }
 
@@ -78,9 +74,5 @@ export function Countdown({ at }: { at: string }) {
   const now = useNow(at);
   const left = new Date(at).getTime() - now;
   if (left >= COUNTDOWN_DAYS * 24 * 60 * 60 * 1000) return null;
-  return (
-    <time dateTime={at} title={exact(at)} suppressHydrationWarning>
-      {dueIn(at, now)}
-    </time>
-  );
+  return <ExactTime at={at}>{dueIn(at, now)}</ExactTime>;
 }

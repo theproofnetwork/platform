@@ -1,5 +1,5 @@
 {
-  "id": "c2bd7976-d6dc-4874-b83e-7c055af47122",
+  "id": "671dde61-39bf-4eb9-98b0-f2e87db937b3",
   "prevId": "3dce6659-e77c-46a1-af9d-78f1c5455ed8",
   "version": "7",
   "dialect": "postgresql",
@@ -161,6 +161,13 @@
           "notNull": true,
           "default": false
         },
+        "is_platform": {
+          "name": "is_platform",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "institution": {
           "name": "institution",
           "type": "text",
@@ -235,6 +242,22 @@
           ],
           "isUnique": true,
           "where": "user_id is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "accounts_one_platform_key": {
+          "name": "accounts_one_platform_key",
+          "columns": [
+            {
+              "expression": "is_platform",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "is_platform",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -596,6 +619,12 @@
         "statement": {
           "name": "statement",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_lines": {
+          "name": "source_lines",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
@@ -1357,12 +1386,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "transfer_id": {
-          "name": "transfer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1377,21 +1400,6 @@
           "columns": [
             {
               "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "ledger_entries_transfer_id_idx": {
-          "name": "ledger_entries_transfer_id_idx",
-          "columns": [
-            {
-              "expression": "transfer_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1471,19 +1479,6 @@
             "id"
           ],
           "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "ledger_entries_transfer_id_transfers_id_fk": {
-          "name": "ledger_entries_transfer_id_transfers_id_fk",
-          "tableFrom": "ledger_entries",
-          "tableTo": "transfers",
-          "columnsFrom": [
-            "transfer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
@@ -1908,6 +1903,21 @@
               "asc": true,
               "nulls": "last"
             },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "orders_created_idx": {
+          "name": "orders_created_idx",
+          "columns": [
             {
               "expression": "created_at",
               "isExpression": false,
@@ -2953,168 +2963,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.transfers": {
-      "name": "transfers",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "from_account_id": {
-          "name": "from_account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "to_account_id": {
-          "name": "to_account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount_micro": {
-          "name": "amount_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "note": {
-          "name": "note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "idempotency_key": {
-          "name": "idempotency_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "clock_timestamp()"
-        }
-      },
-      "indexes": {
-        "transfers_from_created_idx": {
-          "name": "transfers_from_created_idx",
-          "columns": [
-            {
-              "expression": "from_account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "transfers_to_created_idx": {
-          "name": "transfers_to_created_idx",
-          "columns": [
-            {
-              "expression": "to_account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "transfers_from_idempotency_key": {
-          "name": "transfers_from_idempotency_key",
-          "columns": [
-            {
-              "expression": "from_account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "idempotency_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "idempotency_key is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "transfers_from_account_id_accounts_id_fk": {
-          "name": "transfers_from_account_id_accounts_id_fk",
-          "tableFrom": "transfers",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "from_account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "transfers_to_account_id_accounts_id_fk": {
-          "name": "transfers_to_account_id_accounts_id_fk",
-          "tableFrom": "transfers",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "to_account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "transfers_amount_positive": {
-          "name": "transfers_amount_positive",
-          "value": "\"transfers\".\"amount_micro\" > 0"
-        },
-        "transfers_not_to_self": {
-          "name": "transfers_not_to_self",
-          "value": "\"transfers\".\"from_account_id\" <> \"transfers\".\"to_account_id\""
-        },
-        "transfers_note_length": {
-          "name": "transfers_note_length",
-          "value": "char_length(\"transfers\".\"note\") <= 200"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.verification_evidence": {
       "name": "verification_evidence",
       "schema": "",
@@ -3261,6 +3109,20 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "official": {
+          "name": "official",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "versions": {
+          "name": "versions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         }
       },
       "indexes": {
@@ -3329,6 +3191,10 @@
         "verifiers_manifest_object": {
           "name": "verifiers_manifest_object",
           "value": "jsonb_typeof(\"verifiers\".\"manifest\") = 'object'"
+        },
+        "verifiers_versions_object": {
+          "name": "verifiers_versions_object",
+          "value": "jsonb_typeof(\"verifiers\".\"versions\") = 'object'"
         }
       },
       "isRLSEnabled": false
@@ -5320,8 +5186,7 @@
         "trade",
         "collateral",
         "settlement",
-        "adjustment",
-        "transfer"
+        "adjustment"
       ]
     },
     "public.market_status": {

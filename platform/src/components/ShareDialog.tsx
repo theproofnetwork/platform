@@ -57,14 +57,31 @@ export function shareHref(service: ShareService, text: string, url: string): str
  * is loaded, and nothing is posted until the person does it there. Counted
  * as `share_opened`, `share_sent` and `share_copied`, never with the link.
  */
-export function ShareDialog({ url, text, title = 'Share' }: { url: string; text: string; title?: string }) {
+export function ShareDialog({
+  url,
+  text,
+  title = 'Share',
+  boxed = false,
+}: {
+  url: string;
+  text: string;
+  title?: string;
+  /** A framed icon button (a problem's header, issue #77) instead of the quiet "share" link. */
+  boxed?: boolean;
+}) {
   return (
     <Dialog onOpenChange={(open) => open && track('share_opened')}>
       <DialogTrigger asChild>
-        <Button variant="quiet">
-          <Share aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-3.5 -translate-y-px" />
-          share
-        </Button>
+        {boxed ? (
+          <Button variant="subtle" size="sm" aria-label={title} title={title} className="px-1.5">
+            <Share aria-hidden="true" strokeWidth={1.75} className="size-4" />
+          </Button>
+        ) : (
+          <Button variant="quiet">
+            <Share aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-3.5 -translate-y-px" />
+            share
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent>
         <DialogTitle className="mb-1 font-serif text-lg font-normal">{title}</DialogTitle>

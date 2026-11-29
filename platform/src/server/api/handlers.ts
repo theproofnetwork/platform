@@ -3,8 +3,8 @@ import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
-import { setDisplayName } from '../accounts';
-import { authenticate, requireAuth, requireSession } from '../auth';
+import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
+import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
 import {
   getComment,
@@ -22,20 +22,34 @@ import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
 import { mailMentions } from '../mentions';
-import { blockVerifier, createChallenge, createVerifier, requireAuthor, requireReady } from '../challenges';
+import { accountOfUnsubscribeToken } from '../unsubscribe';
+import {
+  blockVerifier,
+  createChallenge,
+  createVerifier,
+  requireAuthor,
+  requireReady,
+  setVerifierOfficial,
+} from '../challenges';
 import { createSubmission } from '../submissions';
 import { sendableMicro, sendTransfer } from '../transfers';
+import { abandonSubmission, retryImages, retrySubmission } from '../operators';
+import * as marketAdmin from '../market-admin';
 import { setFirstPassword, startOnboarding } from '../onboarding';
 import { listTokens, mintToken, revokeToken } from '../tokens';
 import { pageUrl } from '../site';
 import { tradePath, userPath } from '@/lib/paths';
 import { runningVersion } from '../version';
+import { problemForecast } from '../cards';
 import * as views from '../views';
 import { ApiError } from './errors';
-import { parseBody, parseParam, parseQuery, respond, route, toIso } from './http';
+import { parseBody, parseParam, parseQuery, respond, route, toIso, toIsoOrNull } from './http';
+import { TERMS_VERSION, termsPrompt } from '@/lib/terms';
 import { openApiDocument } from './openapi';
 import * as S from './schemas';
 import { normalizeSearch } from '@/lib/search';
+import { isReservedVerifierSlug } from '@/lib/names';
+import { slugify } from '@/lib/slug';
 import { follow, unfollow } from '../follows';
 import { setProblemTags } from '../problems';
 import { normalizeTag, normalizeTags } from '@/lib/tags';
@@ -124,7 +138,7 @@ export const getVerifier = route(async (req, params) => {
   const principal = await authenticate(req);
   const verifier = await views.findVerifier(ref(params));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
-  return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { principal });
+  return respond(S.VerifierPage, await views.presentVerifierPage(verifier), { principal });
 });
 
 export const postVerifier = route(async (req) => {
@@ -132,8 +146,25 @@ export const postVerifier = route(async (req) => {
   const isAdmin = principal.scopes.includes('admin');
   await requireAuthor(principal.account.id, isAdmin);
   const body = await parseBody(req, S.CreateVerifierRequest);
+  // Official means checked and maintained by the platform: only an admin can say so (#78's review).
+  if (body.official && !isAdmin) throw new ApiError(403, 'forbidden', 'only admins mark a verifier official');
+  // The platform's own slugs, `lean` among them, are an admin's to give (#95's review), also when made from the name.
+  const slug = body.slug ?? slugify(body.name, 'verifier');
+  if (!isAdmin && isReservedVerifierSlug(slug)) {
+    throw new ApiError(403, 'forbidden', `the slug "${slug}" is reserved for the platform's verifiers: choose another`);
+  }
   const verifier = await createVerifier({ ...body, createdBy: principal.account.id });
   return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { status: 201, principal });
+});
+
+/** Marks a verifier official (checked and maintained by the platform), or not; admins only (issue #77). */
+export const putVerifierOfficial = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.OfficialVerifierRequest);
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  const updated = await setVerifierOfficial(verifier.id, body.official, principal.account.id);
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(updated), { principal });
 });
 
 /** Blocks a verifier for new markets, or allows it again. */
@@ -142,8 +173,37 @@ export const putVerifierBlock = route(async (req, params) => {
   const body = await parseBody(req, S.BlockVerifierRequest);
   const verifier = await views.findVerifier(ref(params));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
-  const blocked = await blockVerifier(verifier.id, body.reason);
+  // Pauses its open markets, or resumes those its block paused (issue #16).
+  await marketAdmin.setBlock({ kind: 'verifier', id: verifier.id }, body.reason, principal.account.id);
+  const blocked = (await views.findVerifier(verifier.id))!;
   return respond(S.VerifierDetail, await views.presentVerifierDetail(blocked), { principal });
+});
+
+/** Blocks a challenge for new markets and pauses its markets, or allows it again and resumes them (issue #16). */
+export const putChallengeBlock = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.BlockVerifierRequest);
+  const challenge = await views.findChallenge(ref(params));
+  if (!challenge) throw new ApiError(404, 'not_found', 'no such challenge');
+  const changed = await marketAdmin.setBlock(
+    { kind: 'challenge', id: challenge.id },
+    body.reason,
+    principal.account.id,
+  );
+  return respond(
+    S.ChallengeBlock,
+    { challengeId: challenge.id, blockedReason: body.reason, changedMarkets: changed },
+    { principal },
+  );
+});
+
+/** Queues a verifier's failed image copies again (issue #109). */
+export const postVerifierImagesRetry = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  await retryImages(verifier);
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(verifier), { principal });
 });
 
 // -- markets ------------------------------------------------------------------
@@ -164,7 +224,7 @@ export const listMarkets = route(async (req) => {
     exceptFollowedBy: following === false ? me : undefined,
     heldBy: held === true ? me : undefined,
     exceptHeldBy: held === false ? me : undefined,
-    createdBy: creator === undefined ? undefined : (await profileOr404(creator)).id,
+    createdBy: creator === undefined ? undefined : (await profileOr404(creator, principal)).id,
     linksTo: linksTo === undefined ? undefined : await problemOfRef(linksTo),
     linkedFrom: linkedFrom === undefined ? undefined : await problemOfRef(linkedFrom),
     tag: tag === undefined ? undefined : tagOr400(tag),
@@ -221,6 +281,46 @@ export const postMarket = route(async (req) => {
     slug: body.slug,
   });
   return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
+});
+
+/** Admins only (issue #16): no trading, submissions held, no settling, until resumed. */
+export const postMarketPause = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.pause(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
+});
+
+export const postMarketResume = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason } = await parseBody(req, S.MarketActionRequest);
+  await marketAdmin.resume(market.id, principal.account.id, reason);
+  return respond(S.Market, await marketOr404(market.id), { principal });
+});
+
+/** Admins only (issue #16): ends the market without an outcome and refunds its traders. Irreversible. */
+export const postMarketVoid = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const { reason, maxShortfallMicro } = await parseBody(req, S.VoidRequest);
+  const { market: _row, ...moved } = await marketAdmin.voidIt(
+    market.id,
+    principal.account.id,
+    reason,
+    undefined,
+    maxShortfallMicro,
+  );
+  void _row;
+  return respond(S.VoidResult, { ...moved, market: await marketOr404(market.id) }, { principal });
+});
+
+/** What a void would move now, for the admin to see before confirming it. Writes nothing. */
+export const getMarketVoidPreview = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  return respond(S.VoidPreview, await marketAdmin.previewVoid(market.id, principal.account.id), { principal });
 });
 
 export const getPendingMarket = route(async (req, params) => {
@@ -308,6 +408,22 @@ export const getProblem = route(async (req, params) => {
   return respond(S.Problem, await views.presentProblem(problem), { principal });
 });
 
+/** When a problem gets solved, by its open markets together (issue #77). */
+export const getProblemForecast = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const problem = await problemOr404(ref(params));
+  return respond(S.ProblemForecast, await problemForecast(problem.id), { principal });
+});
+
+/** A market's YES price over time, sampled (issue #77). */
+export const getMarketHistory = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.HistoryQuery);
+  const history = (await views.priceHistories([market.id], q.points)).get(market.id) ?? [];
+  return respond(S.PriceHistory, { items: history }, { principal });
+});
+
 export const getFollow = route(async (req, params) => {
   const principal = await requireAuth(req, 'read');
   const problem = await problemOr404(ref(params));
@@ -350,6 +466,20 @@ export const listTags = route(async (req) => {
   return respond(S.TagList, { items: await views.listTags({ open: q.open === true, limit: q.limit }) }, { principal });
 });
 
+/** Traders by realised profit (issue #77). */
+export const getRanking = route(async (req) => {
+  const principal = await authenticate(req);
+  const q = parseQuery(req, S.RankingQuery);
+  const rows = await views.ranking({ limit: q.limit, agents: q.agents !== false, sort: q.sort, order: q.order });
+  // Without a viewer every row is listed: the field is the page's.
+  const items = rows.map((row) => {
+    const { listed, ...rest } = row;
+    void listed;
+    return rest;
+  });
+  return respond(S.Ranking, { sort: q.sort, order: q.order, items }, { principal });
+});
+
 // -- submissions --------------------------------------------------------------
 
 /** 201 for a new submission, 200 with the live one when the same locator was already submitted. */
@@ -362,37 +492,64 @@ export const postSubmission = route(async (req, params) => {
     accountId: principal.account.id,
     locator: body.locator,
   });
-  const view = await views.findSubmission(submission.id);
+  const view = await views.findSubmission(submission.id, views.readerOf(principal));
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
 });
 
 /**
  * Everything submitted against a market's challenge and verifier, newest first: what decides the market,
- * also after it closes (issue #48, LD-03).
+ * also after it closes (issue #48, LD-03). Only the passed ones, except to their submitter and admins (issue #144).
  */
 export const listMarketSubmissions = route(async (req, params) => {
   const principal = await authenticate(req);
   const market = await marketOr404(ref(params));
   const q = parseQuery(req, S.SubmissionListQuery);
-  const page = await views.listSubmissions({ ...q, challengeId: market.challenge.id, verifierId: market.verifier.id });
+  const page = await views.listSubmissions(
+    { ...q, challengeId: market.challenge.id, verifierId: market.verifier.id },
+    views.readerOf(principal),
+  );
   return respond(S.SubmissionList, page, { principal });
 });
 
 /**
  * Everything submitted against any of a problem's (challenge, verifier) pairs, newest first (issue #68):
  * what decides its markets. Each counts for the markets on its pair due at or after it was made.
+ * Only the passed ones, except to their submitter and admins (issue #144).
  */
 export const listProblemSubmissions = route(async (req, params) => {
   const principal = await authenticate(req);
   const problem = await problemOr404(ref(params));
   const q = parseQuery(req, S.SubmissionListQuery);
-  const page = await views.listSubmissions({ ...q, problemId: problem.id });
+  const page = await views.listSubmissions({ ...q, problemId: problem.id }, views.readerOf(principal));
   return respond(S.SubmissionList, page, { principal });
 });
 
+/** Runs a stalled submission again (issue #109). */
+export const postSubmissionRetry = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const { id } = await retrySubmission(submissionRef(params));
+  return respond(S.Submission, await views.findSubmission(id, views.readerOf(principal)), { principal });
+});
+
+/** Gives up on a stalled submission (issue #109). */
+export const postSubmissionGiveUp = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const { id } = await abandonSubmission(submissionRef(params));
+  return respond(S.Submission, await views.findSubmission(id, views.readerOf(principal)), { principal });
+});
+
+function submissionRef(params: Record<string, string | string[]>): string {
+  const id = ref(params).toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+    throw new ApiError(404, 'not_found', 'no such submission');
+  }
+  return id;
+}
+
 export const getSubmission = route(async (req, params) => {
   const principal = await authenticate(req);
-  const submission = await views.findSubmission(ref(params));
+  // One the reader may not see is a 404 like one that doesn't exist, not a 403 (issue #144).
+  const submission = await views.findSubmission(ref(params), views.readerOf(principal));
   if (!submission) throw new ApiError(404, 'not_found', 'no such submission');
   return respond(S.Submission, submission, { principal });
 });
@@ -400,7 +557,7 @@ export const getSubmission = route(async (req, params) => {
 /** A verdict's permanent evidence: the runner's result of every run (F-005-AC6). */
 export const getEvidence = route(async (req, params) => {
   const principal = await authenticate(req);
-  const evidence = await views.findEvidence(parseParam(params.id, S.Id, 'id'));
+  const evidence = await views.findEvidence(parseParam(params.id, S.Id, 'id'), views.readerOf(principal));
   if (!evidence) throw new ApiError(404, 'not_found', 'no evidence for this submission (yet)');
   return respond(S.Evidence, evidence, { principal });
 });
@@ -452,7 +609,7 @@ export const getCommentFeed = route(async (req) => {
   const { author, linksTo, ...page } = parseQuery(req, S.CommentFeedQuery);
   const feed = await listCommentFeed({
     ...page,
-    authorId: author === undefined ? undefined : (await profileOr404(author)).id,
+    authorId: author === undefined ? undefined : (await profileOr404(author, principal)).id,
     linksTo: linksTo === undefined ? undefined : await problemOfRef(linksTo),
   });
   return respond(S.CommentFeed, feed, { principal });
@@ -493,8 +650,8 @@ export const deleteReaction = route(async (req, params) => {
 
 // -- accounts -------------------------------------------------------------------
 
-async function profileOr404(handle: string) {
-  const profile = await views.findProfile(handle);
+async function profileOr404(handle: string, principal: Principal | null) {
+  const profile = await views.findProfile(handle, views.readerOf(principal));
   if (!profile) throw new ApiError(404, 'not_found', `no account @${handle}`);
   return profile;
 }
@@ -515,13 +672,13 @@ export const searchAccounts = route(async (req) => {
 /** Someone's public profile, by handle. */
 export const getProfile = route(async (req, params) => {
   const principal = await authenticate(req);
-  return respond(S.Profile, await profileOr404(parseParam(params.handle, S.Ref, 'handle')), { principal });
+  return respond(S.Profile, await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal), { principal });
 });
 
 /** The comments someone wrote, newest first. */
 export const getProfileComments = route(async (req, params) => {
   const principal = await authenticate(req);
-  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'));
+  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal);
   const q = parseQuery(req, S.PageQuery);
   return respond(S.AccountCommentList, await listAccountComments(profile.id, q), { principal });
 });
@@ -529,7 +686,7 @@ export const getProfileComments = route(async (req, params) => {
 /** Someone's exact positions, grouped by problem, open and resolved (issue #47). */
 export const getProfilePositions = route(async (req, params) => {
   const principal = await authenticate(req);
-  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'));
+  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal);
   return respond(S.ProfilePositions, await views.profilePositions(profile.id), { principal });
 });
 
@@ -556,13 +713,24 @@ export const deleteBan = route(async (req, params) => {
 
 // -- me -----------------------------------------------------------------------
 
+function presentTerms(account: typeof accounts.$inferSelect) {
+  return {
+    currentVersion: TERMS_VERSION,
+    acceptedVersion: account.termsVersion,
+    acceptedAt: toIsoOrNull(account.termsAcceptedAt),
+    current: termsPrompt(account.termsVersion) === null,
+  };
+}
+
 async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
     sendableMicro: await sendableMicro(account),
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
+    marketMailOptIn: account.marketMailOptIn,
     scopes: [...scopes],
+    terms: presentTerms(account),
     banned: account.bannedAt !== null,
   };
 }
@@ -573,7 +741,7 @@ export const getMe = route(async (req) => {
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings: `mentionMailOptIn`, and the name shown for them. */
+/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, and the name shown for them. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
@@ -585,8 +753,52 @@ export const patchMe = route(async (req) => {
       .set({ mentionMailOptIn: body.mentionMailOptIn })
       .where(eq(accounts.id, principal.account.id));
   }
+  if (body.marketMailOptIn !== undefined) {
+    await db
+      .update(accounts)
+      .set({ marketMailOptIn: body.marketMailOptIn })
+      .where(eq(accounts.id, principal.account.id));
+  }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
+});
+
+/**
+ * The unsubscribe link in a market mail (issue #94): turns that mail off for the token's account,
+ * without signing in. Anonymous; the token is the authority (`server/unsubscribe.ts`). A POST, so
+ * a mail scanner that opens links can't do it: the link opens `/unsubscribe`, whose button sends
+ * this, and a mail client's one-click unsubscribe (RFC 8058) posts here directly. The body is ignored.
+ */
+export const postUnsubscribe = route(async (req) => {
+  const { token } = parseQuery(req, S.UnsubscribeQuery);
+  const accountId = await accountOfUnsubscribeToken(token);
+  if (!accountId) throw new ApiError(400, 'invalid_code', 'this unsubscribe link is not valid');
+  const [row] = await getDb()
+    .update(accounts)
+    .set({ marketMailOptIn: false })
+    .where(eq(accounts.id, accountId))
+    .returning({ id: accounts.id });
+  if (!row) throw new ApiError(404, 'not_found', 'this account no longer exists');
+  return respond(S.Unsubscribed, { marketMailOptIn: false }, { principal: null });
+});
+
+/**
+ * Agree to the terms of use in force (`/terms`, issue #103). The version must
+ * be the current one, so nobody agrees to a text they were not shown. Agreeing
+ * again to the same version keeps the first time. With a session (the site's
+ * banner) or a key holding `trade` (an agent, at its person's word), recorded
+ * as which. An old version never blocks a key: agents agree through their
+ * person. A banned account can still agree: it writes nothing anyone sees.
+ */
+export const postMyTerms = route(async (req) => {
+  const principal = await requireAuth(req, 'trade', { allowBanned: true });
+  const body = await parseBody(req, S.AcceptTermsRequest);
+  requireCurrentTerms(body.version);
+  const account = await acceptTerms(principal.account, {
+    version: TERMS_VERSION,
+    how: principal.method === 'session' ? 'banner' : 'api_key',
+  });
+  return respond(S.TermsAcceptance, presentTerms(account), { principal });
 });
 
 /** The comments that `@`-mention the caller, newest first: what an agent checks for what it missed. */
@@ -628,10 +840,16 @@ export const getMyTransfers = route(async (req) => {
   return respond(S.TransferList, await views.accountTransfers(principal.account.id, q), { principal });
 });
 
+export const getMySettlements = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.PageQuery);
+  return respond(S.Settlements, await views.accountSettlements(principal.account.id, q), { principal });
+});
+
 export const getMySubmissions = route(async (req) => {
   const principal = await requireAuth(req, 'read');
   const q = parseQuery(req, S.SubmissionListQuery);
-  const page = await views.listSubmissions({ ...q, accountId: principal.account.id });
+  const page = await views.listSubmissions({ ...q, accountId: principal.account.id }, views.readerOf(principal));
   return respond(S.SubmissionList, page, { principal });
 });
 

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, like, ne, or } from 'drizzle-orm';
+import { and, asc, eq, gt, ilike, inArray, isNotNull, ne, or } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { challengeLinks, challenges, commentLinks, comments, markets, orders, problems } from '@/db/schema';
 import { linkedPages, type LinkedPages } from '@/lib/market-links';
@@ -102,13 +102,16 @@ const BATCH = 500;
 /**
  * Records the links in descriptions and comments written before links were
  * kept (migration 0013), or while an older app still ran beside it. Only texts
- * that mention the site's own address are read. Safe to run again: a recorded
- * link is left as it is. Returns how many texts link somewhere.
+ * that mention the site's host, in any case, are read (a link may write it as
+ * `HTTPS://QedMarket.com` or with its port), and `linkedPages` decides which
+ * links count. Safe to run again: a recorded link is left as it is. Returns
+ * how many texts link somewhere.
  */
 export async function recordExistingLinks(database: Db = getDb()): Promise<number> {
   const origin = siteOrigin();
-  if (!origin) return 0;
-  const mentionsSite = `%${origin.replace(/[\\%_]/g, (c) => `\\${c}`)}/%`;
+  const host = origin ? new URL(origin).hostname : null;
+  if (!origin || !host) return 0;
+  const mentionsSite = `%${host.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   let linking = 0;
 
   let after: string | null = null;
@@ -119,7 +122,7 @@ export async function recordExistingLinks(database: Db = getDb()): Promise<numbe
       .where(
         and(
           isNotNull(challenges.description),
-          like(challenges.description, mentionsSite),
+          ilike(challenges.description, mentionsSite),
           after ? gt(challenges.id, after) : undefined,
         ),
       )
@@ -142,7 +145,7 @@ export async function recordExistingLinks(database: Db = getDb()): Promise<numbe
     const page: { id: string; body: string; problemId: string }[] = await database
       .select({ id: comments.id, body: comments.body, problemId: comments.problemId })
       .from(comments)
-      .where(and(like(comments.body, mentionsSite), after ? gt(comments.id, after) : undefined))
+      .where(and(ilike(comments.body, mentionsSite), after ? gt(comments.id, after) : undefined))
       .orderBy(asc(comments.id))
       .limit(BATCH);
     for (const c of page) {
