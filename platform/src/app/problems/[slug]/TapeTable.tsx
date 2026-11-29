@@ -30,7 +30,8 @@ export function TapeTable({
 }: {
   fills: TapeFill[];
   n: number;
-  caption?: React.ReactNode;
+  /** The caption's text after "Table n."; `null` shows no caption (the problem page's Trades tab, #158). */
+  caption?: React.ReactNode | null;
   absolute?: boolean;
   /** With `absolute`, the time as "18.11 14:02" (issue #77's Trades tab), which fits a phone. */
   short?: boolean;
@@ -50,16 +51,18 @@ export function TapeTable({
   if (fills.length === 0) return <EmptyState>No trades yet.</EmptyState>;
   const mixed = fills.some((f) => f.market !== undefined);
   return (
-    <Table>
-      <TableCaption>
-        <b>Table {n}.</b>{' '}
-        {caption ?? (
-          <>
-            The last {fills.length} {fills.length === 1 ? 'fill' : 'fills'}, newest first.
-          </>
-        )}{' '}
-        {CURRENCY} is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
-      </TableCaption>
+    <Table aria-label={caption === null ? 'Trades, newest first' : undefined}>
+      {caption !== null && (
+        <TableCaption>
+          <b>Table {n}.</b>{' '}
+          {caption ?? (
+            <>
+              The last {fills.length} {fills.length === 1 ? 'fill' : 'fills'}, newest first.
+            </>
+          )}{' '}
+          {CURRENCY} is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
+        </TableCaption>
+      )}
       <thead>
         <tr>
           <Th>{absolute ? 'Time (UTC)' : 'Ago'}</Th>
