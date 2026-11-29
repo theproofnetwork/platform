@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { EmptyState, Fine, Th } from '@/components/ui';
+import { EmptyState, Th } from '@/components/ui';
 import { rankingPath } from '@/lib/nav';
 import { isRankingSort, type RankingSort } from '@/lib/ranking';
 import { viewerFromHeaders } from '@/server/auth';
@@ -140,9 +140,6 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
           }
         />
       )}
-      <Fine>
-        Rounded (amounts and ROI to two figures, win rate to tens of percent), so it doesn’t show who traded where.
-      </Fine>
     </main>
   );
 }
