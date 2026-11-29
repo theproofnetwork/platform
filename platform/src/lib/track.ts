@@ -93,7 +93,7 @@ export interface EventData {
   /** A problem page's data tab (issue #77). */
   tab?: 'history' | 'prediction' | 'trades';
   /**
-   * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'whatsapp' | 'link'; how much a sell was:
+   * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'link'; how much a sell was:
    * '10' | '50' | '100' | 'custom'; a sort: 'top' | 'new' | …; a reaction's emoji; a finish step:
    * 'name' | 'password'; how the tutorial ended: 'explore' | 'agent'; a tutorial step's name
    * ('markets' | 'proof' | 'create' | 'agent' | 'prompt'); where an agent prompt was copied; where a comment went: 'comment' | 'reply'.
