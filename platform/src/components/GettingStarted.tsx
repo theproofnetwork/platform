@@ -208,6 +208,8 @@ export function GettingStarted({
             signedIn,
           });
         if (done.current) setAgentOnly(true);
+        // A copy still waiting for the sign-in code stops: it would land after the box is gone (#78's review).
+        prepared?.cancel();
       }}
     >
       <DialogTrigger asChild onClick={() => setPrepared(agentOnly ? prepareAgentPrompt(signedIn) : undefined)}>

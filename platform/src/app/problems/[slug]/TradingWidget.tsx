@@ -23,7 +23,6 @@ import {
   parseAmount,
   placeable,
   placementOrder,
-  positionPrice,
   stageForTarget,
   stagedPrice,
   stagedShares,
@@ -49,12 +48,11 @@ function amountText(micro: number): string {
  * The trading widget (issue #77): bet on several of a problem's markets at
  * once. The plot shows each open market's due date and YES price (the
  * dashed "market" line) and the viewer's belief (the solid line), which
- * starts at their position: at the market without one, and where buying
- * what they hold would put the price with one (#78). Dragging anywhere moves
- * the closest market's dot, which stages the trade from that position to the
- * belief, the bar showing the change (green up, red down): moving against
- * shares held sells those first, then buys the other side with the rest
- * (`lib/staging.ts`). A click picks a market, and its amount can be typed
+ * starts at the market price, whatever they hold (#78). Dragging anywhere
+ * moves the closest market's dot, which stages the trade from the market
+ * price to the belief, the bar showing it (green up, red down): moving
+ * against shares held sells those first, then buys the other side with the
+ * rest (`lib/staging.ts`). A click picks a market, and its amount can be typed
  * (+ buys, − sells) with Yes or No. "Bet" places every staged trade, the
  * sales first, each bounded by its amount staged.
  *
@@ -114,20 +112,27 @@ export function TradingWidget({
   // Shares held, in micro-shares, as numbers: for sizing and drawing only.
   const heldOf = (m: MarketJson, side: 'yes' | 'no') =>
     Number(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
-  // Where the belief starts: the viewer's position (#78).
-  const start = (m: MarketJson) => positionPrice(yesOf(m), m.b, heldOf(m, 'yes'), heldOf(m, 'no'));
-  const belief = (m: MarketJson) => beliefOf(yesOf(m), m.b, heldOf(m, 'yes'), heldOf(m, 'no'), stageOf(m.id) ?? null);
-  const setStage = (marketId: string, s: Omit<Stage, 'marketId'> | null) => {
+  const belief = (m: MarketJson) => beliefOf(yesOf(m), m.b, stageOf(m.id) ?? null);
+  const setStage = (marketId: string, staged: Omit<Stage, 'marketId'> | null) => {
+    let s = staged;
     // Locked while Bet is sending, and a "?" stage afterwards: it can only be retried (#78's review), so
     // neither an edit nor a clear can turn an order that may have filled into a second one.
     if (busy || unresolved.has(marketId)) return;
     // A stage removed, or changed, is a new order next time: its old keys go with it.
     keys.current.delete(`${marketId}:before`);
     keys.current.delete(`${marketId}:main`);
+    // A typed sale fixes its shares now, at the price shown, never more than held (#78's review): Bet sells
+    // those, and the amount is what they must fetch at least.
+    const m = markets.find((x) => x.id === marketId);
+    if (s && m && s.amountMicro < 0 && s.sharesMicro === undefined && !s.before) {
+      const n = orderShares(yesOf(m), m.b, s);
+      if (n !== null) s = { ...s, sharesMicro: Math.max(Number(n), -heldOf(m, s.side)) };
+    }
+    const next = s;
     setStages((all) => {
       const rest = all.filter((x) => x.marketId !== marketId);
       // Newest first in the list, as the mockup's: the market being worked on on top.
-      return s ? [{ marketId, ...s }, ...rest] : rest;
+      return next ? [{ marketId, ...next }, ...rest] : rest;
     });
   };
 
@@ -141,7 +146,8 @@ export function TradingWidget({
   const carry = signedIn ? undefined : stakeParams(markets, pickedId, staged);
   const { buysMicro, salesMicro } = stageTotals(staged);
   const beliefs = open.map(belief);
-  const starts = open.map(start);
+  // Where each belief starts: the market price (#78).
+  const starts = open.map(yesOf);
   const held = (m: MarketJson, side: 'yes' | 'no') =>
     BigInt(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
 
@@ -169,7 +175,7 @@ export function TradingWidget({
       // a retry after a network error is the same order (same shares, same key), so it can't fill twice,
       // even when a poll in between has moved the price, by our own fill or anyone's.
       const slot = `${leg.marketId}:${leg.role}`;
-      const stage = `${leg.side}:${leg.amountMicro}`;
+      const stage = `${leg.side}:${leg.amountMicro}:${leg.sharesMicro ?? ''}`;
       const kept = keys.current.get(slot);
       let n: bigint;
       let key: string;
@@ -189,6 +195,20 @@ export function TradingWidget({
         n = sized;
         key = crypto.randomUUID();
         keys.current.set(slot, { stage, shares: n, key });
+        // A sale sized now fixes the buy after it too, from the same price (#78's review): if the sale's answer
+        // is lost and Bet replays it, a poll in between already shows its effect, and sizing the buy then would
+        // apply the sale twice and buy too little.
+        if (leg.role === 'before') {
+          const mainFrom = legStart(yesOf(m), m.b, s);
+          const main = { side: s.side, amountMicro: s.amountMicro, sharesMicro: s.sharesMicro };
+          const mainShares = mainFrom === null ? null : orderShares(mainFrom, m.b, main);
+          if (mainShares !== null)
+            keys.current.set(`${leg.marketId}:main`, {
+              stage: `${main.side}:${main.amountMicro}:${main.sharesMicro ?? ''}`,
+              shares: mainShares,
+              key: crypto.randomUUID(),
+            });
+        }
       }
       try {
         const res = await fetch(`/api/v1/markets/${m.id}/orders`, {
@@ -203,8 +223,8 @@ export function TradingWidget({
           }),
         });
         const body = await res.json();
-        resolved.push(leg.marketId);
         if (res.ok) {
+          resolved.push(leg.marketId);
           filled.push(leg);
           keys.current.delete(slot);
           track('order_placed', { side: n > 0n ? 'buy' : 'sell', outcome: leg.side });
@@ -231,7 +251,17 @@ export function TradingWidget({
             continue;
           }
           hold();
-          // A refused order is final: the next try is a new order. Only a rate limit keeps the key.
+          // Signed out, forbidden or rate limited: the handler never looked at the order, so this says nothing
+          // about an earlier try whose answer was lost (#78's review). Such a stage stays "?", its key kept, so
+          // the next Bet replays it instead of placing a second order.
+          if (res.status === 401 || res.status === 403 || res.status === 429) {
+            if (unresolved.has(leg.marketId)) lost.push(leg.marketId);
+            else resolved.push(leg.marketId);
+            out.push({ ok: false, text: `${label}: ${refused.result.text}` });
+            continue;
+          }
+          resolved.push(leg.marketId);
+          // A refused order is final: the next try is a new order.
           if (!refused.keepKey) keys.current.delete(slot);
           // A replay is answered before the market's state is checked, so a closed market here means the
           // earlier try never filled.
@@ -297,7 +327,7 @@ export function TradingWidget({
                 if (m.id !== pickedId) onPick(m.id);
                 if (busy || unresolved.has(m.id)) return;
                 setDraft(null);
-                // From the viewer's position: against shares held, those are sold first (#78).
+                // From the market price; against shares held, those are sold first (#78).
                 setStage(m.id, stageForTarget(yesOf(m), m.b, heldOf(m, 'yes'), heldOf(m, 'no'), q));
               }}
             />
@@ -527,8 +557,8 @@ export function TradingWidget({
  * The widget's plot: x from today to the last due date, y the probability.
  * Each market has a dashed vertical line at its due date, labelled at the
  * top; the dashed line joins the market prices, the solid one the beliefs,
- * and a bar from where each belief starts (the viewer's position) to where it
- * is shows each staged move (green up, red down).
+ * and a bar from where each belief starts (the market price) to where it is
+ * shows each staged move (green up, red down).
  */
 function BeliefPlot({
   markets,
@@ -544,7 +574,7 @@ function BeliefPlot({
 }: {
   markets: MarketJson[];
   beliefs: number[];
-  /** Where each belief starts: the viewer's position (#78). */
+  /** Where each belief starts: the market price (#78). */
   starts: number[];
   colorOf: (id: string) => string;
   pickedId: string | null;
@@ -698,7 +728,7 @@ function BeliefPlot({
           })}
           <path d={marketLine} fill="none" strokeDasharray="5 4" strokeWidth={1.25} className="stroke-faint" />
           {markets.map((m, i) => {
-            // From where the belief starts, the viewer's position, to where it is dragged (#78).
+            // From the market price to where the belief is dragged (#78).
             const p = starts[i];
             const q = beliefs[i];
             if (Math.abs(q - p) < 0.002) return null;

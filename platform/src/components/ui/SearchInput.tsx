@@ -69,7 +69,8 @@ export function SearchInput({
     const s = params.toString();
     const url = s ? `${action}?${s}` : action;
     if (action === pathname) return router.replace(url, { scroll: false });
-    if (!props.name || !ref.current) return;
+    // Another page's search: only for something to search, so clearing an empty box stays here.
+    if (!props.name || !ref.current || ref.current.value.trim() === '') return;
     handingOff.current = true;
     writeHandoff({ name: props.name, value: ref.current.value });
     router.push(url);
