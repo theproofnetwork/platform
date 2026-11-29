@@ -10,7 +10,9 @@ export type AlarmKind =
   | 'queue_stuck'
   | 'outbox_stuck'
   | 'settle_failed'
-  | 'market_held';
+  | 'market_held'
+  /** A market paused by an admin for over a day (issue #16). */
+  | 'market_paused_long';
 
 export interface Alarm {
   kind: AlarmKind;

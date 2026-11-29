@@ -169,7 +169,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/verifiers/{id}/block',
       tags: ['verifiers'],
       summary: 'Block a verifier',
-      description: 'Admins only. A blocked verifier takes no new markets; markets it has go on.',
+      description:
+        'Admins only. A blocked verifier takes no new markets or submissions, and every open market it has is paused, with the reason (`pause` on the market). Allowing it again (`reason: null`) resumes the markets its block paused, unless their challenge is blocked too.',
       scope: 'admin',
       request: { params: idParam, ...body(S.BlockVerifierRequest) },
       ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
@@ -187,6 +188,25 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'admin',
       request: { params: idParam },
       ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier, as it is now.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/challenges/{id}/block',
+      tags: ['markets'],
+      summary: 'Block a challenge',
+      description:
+        'Admins only. A blocked challenge takes no new markets (`challenge_blocked`), and every open market on it is paused, with the reason. Allowing it again (`reason: null`) resumes the markets its block paused, unless their verifier is blocked too.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.BlockVerifierRequest) },
+      ok: {
+        status: 200,
+        schema: S.ChallengeBlock,
+        description: 'The challenge’s block, and the markets it paused or resumed.',
+      },
       errors: { 404: 'not_found' },
     }),
   );
@@ -265,6 +285,71 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, query: S.MarketQuery },
       ok: { status: 200, schema: S.Market, description: 'The market, with its problem and prices.' },
       errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/pause',
+      tags: ['markets'],
+      summary: 'Pause a market',
+      description:
+        'Admins only. Until it is resumed, the market takes no quotes or orders (`409 market_paused`), its new submissions are taken and stored but not run, and it doesn’t resolve, neither on a passing submission nor at its due date. On resume, a pause that began before the due date moves the due date out by the pause’s length. The reason is public (`pause` on the market). Admins are alarmed about a market paused for more than a day.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.MarketActionRequest) },
+      ok: { status: 200, schema: S.Market, description: 'The market, paused.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_paused: already paused; market_already_resolved or market_not_open: it has ended.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/resume',
+      tags: ['markets'],
+      summary: 'Resume a paused market',
+      description:
+        'Admins only. Trading goes on until the due date (moved out by the pause’s length if the pause began before it), held submissions start their runs, and the market resolves if its verdicts so far decide it (YES on a pass made by the due date; NO past the due date with every submission made by then decided).',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.MarketActionRequest) },
+      ok: { status: 200, schema: S.Market, description: 'The market, resumed.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_not_paused; market_already_resolved or market_not_open: it has ended.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/markets/{id}/void',
+      tags: ['markets'],
+      summary: 'Void a market',
+      description:
+        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and the creator gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in the market or opened it is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.VoidRequest) },
+      ok: { status: 200, schema: S.VoidResult, description: 'The market, voided, and what the void moved.' },
+      errors: {
+        404: 'not_found',
+        409: 'market_already_resolved; market_not_open: already voided; void_shortfall: the treasury would pay more than `maxShortfallMicro`; admin_has_stake: you traded in it or opened it.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/markets/{id}/void/preview',
+      tags: ['markets'],
+      summary: 'What voiding a market would move',
+      description:
+        'Admins only. Writes nothing. Who would get what back, who would pay what back, and the `shortfallMicro` the treasury would pay, as of now; `stake` says whether you must leave the void to another admin.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.VoidPreview, description: 'What a void would move now.' },
+      errors: { 404: 'not_found', 409: 'market_already_resolved or market_not_open: it has ended.' },
     }),
   );
   // -- problems ---------------------------------------------------------------
@@ -414,7 +499,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
-        409: 'market_not_open, market_closed or insufficient_shares.',
+        409: 'market_not_open, market_closed, market_paused (an admin paused it) or insufficient_shares.',
       },
     }),
   );
@@ -431,7 +516,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
-        409: 'market_not_open, slippage_exceeded, insufficient_balance or insufficient_shares.',
+        409: 'market_not_open, market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
     }),
   );
@@ -1149,7 +1234,8 @@ export function openApiDocument() {
         'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
         'Amounts are in `𝕚`, the play currency, as integer micro-units (`1 𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
-        'Everything the web UI does goes through this API.',
+        'Everything the web UI does goes through this API. ' +
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

@@ -12,7 +12,7 @@ export interface CardMarket {
   /** "by 31 Jan 2027". */
   label: string;
   dueAt: string;
-  status: 'open' | 'closed' | 'resolved';
+  status: 'open' | 'closed' | 'resolved' | 'voided';
   resolvedOutcome: 'yes' | 'no' | null;
   /** YES now. */
   yes: number;

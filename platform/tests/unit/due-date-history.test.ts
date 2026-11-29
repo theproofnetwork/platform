@@ -48,6 +48,8 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
     resolvedOutcome: null,
     resolvedAt: null,
     solution: null,
+    pause: null,
+    voided: null,
     createdAt: t(0),
     ...over,
   };
@@ -92,5 +94,17 @@ describe('dueDateHistory', () => {
     ]);
     expect(points.map((p) => p.prices[0])).toEqual([0.5, 0.7, 0.7, null]);
     expect(points.map((p) => p.at)).toEqual([t(0), t(1), t(4), t(6)]);
+  });
+
+  it('#16 ends a voided market when it was voided, at the last price', () => {
+    const points = dueDateHistory([
+      {
+        market: market('a', { status: 'voided', voided: { at: t(3), reason: 'broken verifier' } }),
+        fills: [fill(1, 'yes', 0.5, 0.7)],
+      },
+      { market: market('b'), fills: [fill(6, 'yes', 0.5, 0.55)] },
+    ]);
+    expect(points.map((p) => p.prices[0])).toEqual([0.5, 0.7, 0.7, null]);
+    expect(points.map((p) => p.at)).toEqual([t(0), t(1), t(3), t(6)]);
   });
 });

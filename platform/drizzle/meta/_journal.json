@@ -162,6 +162,13 @@
       "when": 1795966913340,
       "tag": "0022_terms_acceptance",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795967337302,
+      "tag": "0023_market_pause_void",
+      "breakpoints": true
     }
   ]
 }

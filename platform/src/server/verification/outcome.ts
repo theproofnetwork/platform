@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { markets, submissions, type Market, type Submission } from '@/db/schema';
 import { resolve } from '../engine';
@@ -13,6 +13,9 @@ import type { Alarms } from './alarms';
  *   - NO once the due date has passed and every submission made by then has a
  *     verdict, none of them `passed`. A `stalled` submission has no verdict
  *     yet, so it holds the market open until operators act.
+ *
+ * Neither while an admin has paused the market (issue #16): the verdict is
+ * stored, and `settleMarket` applies it when the market is resumed.
  */
 
 /** After a verdict: resolve what it decides. Idempotent. */
@@ -32,6 +35,7 @@ async function resolvePassed(submission: Submission, database: Db): Promise<void
         eq(markets.challengeId, submission.challengeId),
         eq(markets.verifierId, submission.verifierId),
         eq(markets.status, 'open'),
+        isNull(markets.pausedAt),
         gte(markets.dueAt, submission.createdAt),
       ),
     );
@@ -60,6 +64,7 @@ export async function settleDue(
     .where(
       and(
         eq(markets.status, 'open'),
+        isNull(markets.pausedAt),
         lte(markets.dueAt, now),
         pair ? eq(markets.challengeId, pair.challengeId) : undefined,
         pair ? eq(markets.verifierId, pair.verifierId) : undefined,
@@ -70,7 +75,7 @@ export async function settleDue(
   const resolved: string[] = [];
   for (const market of due) {
     try {
-      if (await settleOne(market, database)) resolved.push(market.id);
+      if (await settleOne(market, database, now)) resolved.push(market.id);
     } catch (err) {
       console.error(
         JSON.stringify({ level: 'error', msg: 'market not settled', marketId: market.id, error: String(err) }),
@@ -85,8 +90,19 @@ export async function settleDue(
   return resolved;
 }
 
-/** Resolves one due market if its outcome is certain. Returns whether it did. */
-async function settleOne(market: Market, database: Db): Promise<boolean> {
+/**
+ * Resolves one market if its outcome is certain now, as the verdicts so far would have: YES on a passing
+ * submission made by its due date, NO once that date has passed with none left to decide. For a market
+ * that was resumed (issue #16), which waited for both. Returns whether it resolved.
+ */
+export async function settleMarket(marketId: string, database: Db = getDb(), now: Date = new Date()): Promise<boolean> {
+  const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
+  if (!market || market.status !== 'open' || market.pausedAt) return false;
+  return settleOne(market, database, now);
+}
+
+/** Resolves one market if its outcome is certain. Returns whether it did. */
+async function settleOne(market: Market, database: Db, now: Date): Promise<boolean> {
   const counted = and(
     eq(submissions.challengeId, market.challengeId),
     eq(submissions.verifierId, market.verifierId),
@@ -99,6 +115,7 @@ async function settleOne(market: Market, database: Db): Promise<boolean> {
     .orderBy(asc(submissions.createdAt))
     .limit(1);
   if (passed) return resolve(market.id, 'yes', passed.id, database);
+  if (now.getTime() < market.dueAt.getTime()) return false;
   const [pending] = await database
     .select({ n: sql<number>`count(*)::int` })
     .from(submissions)
