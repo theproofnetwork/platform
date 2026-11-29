@@ -90,13 +90,14 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
         </div>
       )}
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {another ? 'Another due date' : 'Open a market'}
+        {another ? 'Add Due Date' : 'Open a market'}
       </h1>
-      <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
-        {another
-          ? `${another.problem.title}: a new market on the same statement asks whether it is proved by another date.`
-          : 'A market asks whether a formal statement gets a proof that passes its verifier by the due date. Anyone can then trade on it, and anyone can submit a proof.'}
-      </p>
+      {!another && (
+        <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
+          A market asks whether a formal statement gets a proof that passes its verifier by the due date. Anyone can
+          then trade on it, and anyone can submit a proof.
+        </p>
+      )}
 
       {/* Signed out too: what is typed is kept through sign-in (#140's review). */}
       <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">

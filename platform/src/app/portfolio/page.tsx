@@ -5,19 +5,7 @@ import { redirect } from 'next/navigation';
 import { OUTCOME } from '@/components/outcome';
 import { positionChange, type OutcomeLabel, type PositionJson } from '@/components/market-types';
 import { PositionsTable } from '@/components/PositionsTable';
-import {
-  Button,
-  EmptyState,
-  FootnoteList,
-  FootnoteRef,
-  Footnotes,
-  SectionHeading,
-  Table,
-  TableBody,
-  Td,
-  Th,
-  ScrollArea,
-} from '@/components/ui';
+import { Button, EmptyState, Hint, SectionHeading, Table, TableBody, Td, Th, ScrollArea } from '@/components/ui';
 import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
@@ -75,6 +63,11 @@ export default async function PortfolioPage({
   const openBasis = open.reduce((s, p) => s + BigInt(p.costBasisMicro), 0n);
   const unrealized = open.reduce((s, p) => s + positionChange(p)!, 0n);
   const waiting = positions.filter((p) => p.saleValueMicro === null);
+  const positionsHint = `Sale value of your positions in open markets, after price impact.${
+    waiting.length > 0
+      ? ` Leaves out ${waiting.length === 1 ? 'one position' : `${waiting.length} positions`} awaiting a verdict.`
+      : ''
+  }`;
 
   return (
     <main className="mx-auto max-w-[900px]">
@@ -87,22 +80,20 @@ export default async function PortfolioPage({
 
       <section className="mt-10">
         <SectionHeading className="mb-1">Summary</SectionHeading>
-        <Footnotes>
+        <>
           <ScrollArea>
             <Table>
               <thead>
                 <tr>
                   <Th numeric>Cash</Th>
                   <Th numeric className="pl-6">
-                    Positions
-                    <FootnoteRef k="a" />
+                    <Hint hint={positionsHint}>Positions</Hint>
                   </Th>
                   <Th numeric className="pl-6">
                     Net worth
                   </Th>
                   <Th numeric className="pl-6">
-                    Unrealized P&amp;L
-                    <FootnoteRef k="b" />
+                    <Hint hint="Sale value minus cost.">Unrealized P&amp;L</Hint>
                   </Th>
                 </tr>
               </thead>
@@ -125,20 +116,7 @@ export default async function PortfolioPage({
               </TableBody>
             </Table>
           </ScrollArea>
-          <FootnoteList
-            notes={[
-              {
-                k: 'a',
-                text: `Sale value of your positions in open markets, after price impact.${
-                  waiting.length > 0
-                    ? ` Leaves out ${waiting.length === 1 ? 'one position' : `${waiting.length} positions`} awaiting a verdict.`
-                    : ''
-                }`,
-              },
-              { k: 'b', text: 'Sale value minus cost.' },
-            ]}
-          />
-        </Footnotes>
+        </>
       </section>
 
       <section className="mt-10">
@@ -169,7 +147,7 @@ export default async function PortfolioPage({
         {trades.items.length === 0 ? (
           <EmptyState>No trades yet.</EmptyState>
         ) : (
-          <Footnotes>
+          <>
             <ScrollArea>
               <Table>
                 <thead>
@@ -180,12 +158,10 @@ export default async function PortfolioPage({
                       Shares
                     </Th>
                     <Th numeric className="pl-6">
-                      Price
-                      <FootnoteRef k="a" />
+                      <Hint hint="Average price per share.">Price</Hint>
                     </Th>
                     <Th numeric className="pl-6">
                       Amount
-                      <FootnoteRef k="b" />
                     </Th>
                   </tr>
                 </thead>
@@ -230,12 +206,6 @@ export default async function PortfolioPage({
                 </TableBody>
               </Table>
             </ScrollArea>
-            <FootnoteList
-              notes={[
-                { k: 'a', text: 'Average price per share.' },
-                { k: 'b', text: 'Change to your cash: a buy spends, a sale pays.' },
-              ]}
-            />
             {(cursor || trades.nextCursor) && (
               <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
                 {cursor && (
@@ -252,7 +222,7 @@ export default async function PortfolioPage({
                 )}
               </nav>
             )}
-          </Footnotes>
+          </>
         )}
       </section>
     </main>

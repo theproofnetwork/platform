@@ -54,7 +54,8 @@ import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
 import type { LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
-import { Statement } from './Statement';
+import { challengeExplorerPath } from '@/lib/source-view';
+import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { TradingWidget } from './TradingWidget';
@@ -347,19 +348,13 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             </section>
           )}
           {statement ? (
-            <Statement statement={statement} />
+            <Statement
+              statement={statement}
+              explorer={challengeExplorerPath(problem, markets, market.challenge.id, statement.filePath)}
+            />
           ) : (
-            market.challenge.sourceUrl && (
-              <p className="mt-5 font-sans text-[13px]">
-                <a
-                  href={market.challenge.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-accent underline"
-                >
-                  → view the Lean source
-                </a>
-              </p>
+            market.challenge.locator.git && (
+              <SourceNotStored params={market.challenge.locator.params} sourceUrl={market.challenge.sourceUrl} />
             )
           )}
         </div>
@@ -677,7 +672,7 @@ function DataSection({
               }}
               highlight={(label) => !!label && !!focusId && byLabel.get(label) === focusId}
               onHover={(label) => onHover(label ? (byLabel.get(label) ?? null) : null)}
-              caption={<>Every market’s trades, newest first.</>}
+              caption={null}
             />
             {tape.length > shown && <LoadMore onVisible={() => setShown((n) => n + 30)} />}
           </ScrollArea>
@@ -875,11 +870,12 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
   return (
     <>
       {cards.length > 0 && (
-        <section aria-labelledby="related" className="mt-12 flex items-center gap-5">
-          <h2 id="related" className="shrink-0 text-[20px] font-normal">
+        // The same section as Discussion (#158): its heading above, in the kit's small caps.
+        <section aria-labelledby="related" className="mt-12">
+          <SectionHeading as="h2" id="related" className="mb-2">
             Related
-          </h2>
-          <ScrollArea className="flex-1" scrollClassName="pb-1">
+          </SectionHeading>
+          <ScrollArea scrollClassName="pb-1">
             <ul className="flex w-max gap-3">
               {cards.map((c) => (
                 <li key={c.problem.id} className="shrink-0">

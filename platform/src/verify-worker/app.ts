@@ -6,6 +6,7 @@ import {
   FetchReport,
   ImageReport,
   MAX_IMAGE_BYTES,
+  MAX_SOURCES_BYTES,
   Report,
   Sha256,
   storable,
@@ -22,7 +23,7 @@ import { archiveKey, archiveObject, archiveOf, kept } from '@/server/compute/arc
 import { evidenceKey } from '@/server/compute/evidence';
 import { copiesOf, endImage, holdsImage, IMAGE_LEASE_MS, imageKey, leaseImage } from '@/server/compute/images';
 import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch, storedBundle } from '@/server/compute/fetches';
-import { snapshotKey } from '@/server/snapshots/key';
+import { snapshotKey, sourcesKey } from '@/server/snapshots/key';
 import {
   failed,
   affordableMs,
@@ -282,12 +283,14 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
   if (!leaseNo.success) throw new HttpError(400, 'invalid_body');
   if (!same(token, leaseToken(deps.secret, `fetch:${id}`, leaseNo.data))) throw new HttpError(401, 'unauthorized');
   if (action === 'upload') {
-    const file = z
-      .strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(100_000_000) })
-      .safeParse(body?.file);
+    // The bundle, or (`of: "sources"`) the browsable copy of its text files (#148).
+    const sources = (body as { of?: unknown } | null)?.of === 'sources';
+    const max = sources ? MAX_SOURCES_BYTES : 100_000_000;
+    const file = z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(max) }).safeParse(body?.file);
     if (!file.success) throw new HttpError(400, 'invalid_body');
     if (!(await holdsFetch(deps.db, id, leaseNo.data, now))) throw new HttpError(409, 'lease_lost');
-    return json(single(deps, snapshotKey(file.data.sha256), file.data, now));
+    const key = sources ? sourcesKey(file.data.sha256) : snapshotKey(file.data.sha256);
+    return json(single(deps, key, file.data, now));
   }
   let result: FetchReport | null = null;
   if (action === 'report') {
@@ -297,6 +300,11 @@ async function onFetch(req: Request, deps: Deps, id: string, action: string): Pr
     // The repository's doing: there is no such file that could be read.
     if (result.kind === 'fetched' && !storable(result.keptFile)) result = { ...result, keptFile: null };
     if (result.kind === 'fetched') await requireStored(deps, snapshotKey(result.bundleSha256), result.bytes, now);
+    // Not there is no copy to show, never a failed fetch: the bundle is what runs.
+    if (result.kind === 'fetched' && result.sources) {
+      const { sha256, bytes } = result.sources;
+      if (!(await isStored(deps, sourcesKey(sha256), bytes, now))) result = { ...result, sources: undefined };
+    }
   }
   if (!(await endFetch(deps.db, id, leaseNo.data, result, now))) throw new HttpError(409, 'lease_lost');
   await settleFetches(deps.db, now);
@@ -355,9 +363,13 @@ async function onImage(req: Request, deps: Deps, digest: string, action: string)
 
 /** What a node says it stored, and others rely on for good, must be there. */
 async function requireStored(deps: Deps, key: string, bytes: number, now: Date): Promise<void> {
+  if (!(await isStored(deps, key, bytes, now))) throw new HttpError(400, 'not_uploaded');
+}
+
+async function isStored(deps: Deps, key: string, bytes: number, now: Date): Promise<boolean> {
   const send = deps.send ?? fetch;
   const res = await send(presign(deps.store, 'HEAD', key, 300, {}, now), { method: 'HEAD' });
-  if (!res.ok || Number(res.headers.get('content-length')) !== bytes) throw new HttpError(400, 'not_uploaded');
+  return res.ok && Number(res.headers.get('content-length')) === bytes;
 }
 
 /** Where to put a file: in one request, or in parts. */

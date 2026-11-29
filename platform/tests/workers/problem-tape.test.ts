@@ -51,13 +51,13 @@ describe.skipIf(!base || !chromePath)('a problem’s tape', () => {
       const s = await page.evaluate<{ heading: string; rows: string[]; fits: boolean; width: number }>(`(() => {
         const table = document.querySelector('[role=tabpanel] table');
         return {
-          heading: table?.querySelector('caption')?.textContent ?? '',
+          heading: table?.getAttribute('aria-label') ?? '',
           rows: [...(table?.querySelectorAll('tbody tr') ?? [])].map((tr) => tr.innerText),
           fits: !!table && table.scrollWidth <= table.parentElement.clientWidth,
           width: document.documentElement.scrollWidth,
         };
       })()`);
-      expect(s.heading).toContain('Every market’s trades');
+      expect(s.heading).toBe('Trades, newest first');
       expect(s.rows.length).toBeGreaterThan(0);
       for (const row of s.rows) expect(p.labels.some((l) => row.includes(l))).toBe(true);
       expect(s.fits).toBe(true);

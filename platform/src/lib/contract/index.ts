@@ -429,6 +429,9 @@ export const FetchLease = z.strictObject({
 });
 export type FetchLease = z.infer<typeof FetchLease>;
 
+/** The most a browsable copy may be: 20 MB of files, the index, and their headers. */
+export const MAX_SOURCES_BYTES = 30_000_000;
+
 /** What a fetch node reports. A bundle must be uploaded before. */
 export const FetchReport = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -444,6 +447,11 @@ export const FetchReport = z.discriminatedUnion('kind', [
      * node from before it sends none, and the platform counts the kept file instead.
      */
     lineCount: z.number().int().min(0).max(2_147_483_647).optional(),
+    /**
+     * The browsable copy of the commit's text files (#148, `server/snapshots/source-archive.ts`), uploaded before
+     * as `of: "sources"`. Optional: a node from before it sends none, and pages then say no browsable copy was kept.
+     */
+    sources: z.strictObject({ sha256: Sha256, bytes: z.number().int().min(1).max(MAX_SOURCES_BYTES) }).optional(),
   }),
   z.strictObject({
     kind: z.literal('refused'),

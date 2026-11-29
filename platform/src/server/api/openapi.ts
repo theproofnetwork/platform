@@ -542,6 +542,56 @@ export function buildRegistry(): OpenAPIRegistry {
     }),
   );
 
+  // -- browsable copies (#148) ----------------------------------------------------
+  for (const [of, plural, tag] of [
+    ['challenge', 'challenges', 'markets'],
+    ['submission', 'submissions', 'submissions'],
+  ] as const) {
+    const hidden =
+      of === 'submission'
+        ? { 403: 'source_private: it hasn’t passed, and the viewer is neither its submitter nor an admin.' }
+        : {};
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source`,
+        tags: [tag],
+        summary: `A ${of}’s files, from our copy`,
+        description:
+          'The files of qedmarket’s own copy of the repository at the pinned commit, taken with the snapshot every run uses; never GitHub. A submission’s are shown to everyone once it passes, before only to its submitter and admins.',
+        request: { params: idParam },
+        ok: { status: 200, schema: S.SourceListing, description: 'The file list.' },
+        errors: { 404: `not_found: no such ${of}.`, ...hidden },
+      }),
+    );
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source/file`,
+        tags: [tag],
+        summary: 'One file of the copy',
+        description:
+          'Its bytes, as `text/plain; charset=utf-8`, to save (`Content-Disposition: attachment`). Only files the listing shows.',
+        request: { params: idParam, query: S.SourceFileQuery },
+        ok: { status: 200, description: 'The file, as plain text.' },
+        errors: { 404: 'not_found: no copy, or no such file shown in it.', ...hidden },
+      }),
+    );
+    r.registerPath(
+      op({
+        method: 'get',
+        path: `/${plural}/{id}/source/archive`,
+        tags: [tag],
+        summary: 'The whole copy, as a tar',
+        description:
+          'The archive as stored (`application/x-tar`): `qedmarket-index.json`, the list of every file, then the text files.',
+        request: { params: idParam },
+        ok: { status: 200, description: 'The tar.' },
+        errors: { 404: 'not_found: no copy was kept.', ...hidden },
+      }),
+    );
+  }
+
   // -- comments ---------------------------------------------------------------
   r.registerPath(
     op({

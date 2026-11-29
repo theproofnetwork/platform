@@ -127,7 +127,7 @@ describe('I78: a "?" stage stays until Bet resolves it, and Bet says why it is d
   });
 
   it('says why nothing can be placed, and nothing when something can', () => {
-    expect(betBlocked([], ['a'])).toMatch(/nothing staged/i);
+    expect(betBlocked([], ['a'])).toBeNull(); // the widget already says how to stage (#158)
     expect(betBlocked([stage('a', 0)], ['a'])).toMatch(/type an amount/i);
     expect(betBlocked([stage('closed', 5_000_000)], ['a'])).toMatch(/market has closed/i);
     expect(betBlocked([stage('closed', 5_000_000)], [], ['closed'])).toBeNull();

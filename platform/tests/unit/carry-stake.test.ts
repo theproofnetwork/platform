@@ -38,6 +38,8 @@ function market(id: string, slug: string, status: MarketJson['status'] = 'open')
       sourceUrl: null,
       locator: { git: null, params: {} },
       snapshot: null,
+      sources: null,
+      createdAt: '2026-10-01T09:00:00Z',
     },
     verifier: {
       id: 'v',

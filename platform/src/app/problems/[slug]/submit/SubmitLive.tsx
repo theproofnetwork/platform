@@ -6,8 +6,10 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { SignInLink } from '@/components/SignInLink';
 import { VerifierInput } from '@/components/VerifierInput';
+import { OriginalLink } from '@/components/OurCopy';
 import { MarketContract } from '../MarketContract';
-import { Statement } from '../Statement';
+import { challengeExplorerPath } from '@/lib/source-view';
+import { SourceNotStored, Statement } from '../Statement';
 import {
   Button,
   EmptyState,
@@ -21,7 +23,6 @@ import {
   SectionHeading,
   Table,
   TableBody,
-  TableCaption,
   Td,
   Th,
   ScrollArea,
@@ -155,7 +156,16 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
         </div>
       )}
 
-      {statement && <Statement statement={statement} />}
+      {statement ? (
+        <Statement
+          statement={statement}
+          explorer={challengeExplorerPath(problem, problem.markets, contracted.challenge.id, statement.filePath)}
+        />
+      ) : (
+        contracted.challenge.locator.git && (
+          <SourceNotStored params={contracted.challenge.locator.params} sourceUrl={contracted.challenge.sourceUrl} />
+        )
+      )}
 
       {notice ? (
         // The verifier takes no submissions now (issue #82): say so instead of the form.
@@ -255,6 +265,29 @@ export function SubmitForm({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const disabled = !market || busy;
+  // What the Lean module field asks for, said with this challenge's names (#158): the verifier's manifest only
+  // labels it "Module".
+  const challenge = (target.open[0] ?? target.markets[target.markets.length - 1])?.challenge;
+  const named = (...keys: string[]) => {
+    for (const key of keys) {
+      const v = challenge?.locator.params[key];
+      if (typeof v === 'string') return v;
+    }
+    return undefined;
+  };
+  // lean-v2 names them module and theorem; older Lean verifiers lean_module and lean_name.
+  const challengeModule = named('module', 'lean_module');
+  const theorem = named('theorem', 'lean_name');
+  const describe = (field: Fields[string]): Fields[string] =>
+    field.type === 'string' && field.format === 'lean_module' && theorem
+      ? {
+          ...field,
+          description:
+            `The module in your repository that proves ${theorem}, under that exact name, e.g. Proofs.Main for the ` +
+            `file Proofs/Main.lean.` +
+            (challengeModule ? ` It can't be ${challengeModule} or a module under it.` : ''),
+        }
+      : field;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -318,7 +351,7 @@ export function SubmitForm({
       {Object.entries(fields).map(([name, field]) => (
         <VerifierInput
           key={name}
-          field={field}
+          field={describe(field)}
           value={inputs[name]}
           onChange={(v) => setInputs((x) => ({ ...x, [name]: v }))}
           disabled={disabled}
@@ -381,8 +414,8 @@ function Payout({ target, positions, signedIn }: { target: Target; positions: Po
         </>
       )}
       <Fine>
-        There is no prize for the proof itself: each YES share pays {money(1_000_000n)}, and each market’s collateral (
-        {money(target.markets[0].collateralMicro)}) goes back to the market’s creator.
+        There is no prize for the proof itself: each YES share pays {money(1_000_000n)}, and what the market maker has
+        left goes back to the market’s creator.
       </Fine>
     </Panel>
   );
@@ -400,10 +433,7 @@ function SubmissionsTable({
 }) {
   return (
     <ScrollArea>
-      <Table>
-        <TableCaption>
-          <b>Table 1.</b> Submissions, newest first. Times in UTC.
-        </TableCaption>
+      <Table aria-label="Submissions, newest first">
         <thead>
           <tr>
             <Th>Submitted</Th>
@@ -429,14 +459,11 @@ function SubmissionsTable({
                   </Link>
                 </Td>
                 <Td>
-                  <a
+                  {repoName(git.repoUrl)}@{shortCommit(git.commit)}{' '}
+                  <OriginalLink
                     href={`${git.repoUrl}/commit/${git.commit}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:underline"
-                  >
-                    {repoName(git.repoUrl)}@{shortCommit(git.commit)}
-                  </a>
+                    className="text-faint no-underline hover:text-ink"
+                  />
                 </Td>
                 <Td className={statusClass(s.status)} title={s.message ?? undefined}>
                   {STATUS_LABEL[s.status]}

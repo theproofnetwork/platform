@@ -4,7 +4,8 @@ import { notFound } from 'next/navigation';
 import { AccountHandle } from '@/components/AccountHandle';
 import { ProblemCard } from '@/components/cards/Cards';
 import { OfficialVerifierTick } from '@/components/cards/VerifierMark';
-import { Button, EmptyState, KeyValue, Panel, SectionHeading } from '@/components/ui';
+import { OriginalLink } from '@/components/OurCopy';
+import { Button, EmptyState, Fine, KeyValue, Panel, SectionHeading } from '@/components/ui';
 import { verifierShortName } from '@/lib/cards';
 import type { Fields } from '@/lib/contract/parameters';
 import { day, money } from '@/lib/format';
@@ -116,14 +117,9 @@ export default async function VerifierPage({ params }: Props) {
         <FieldList title="A submission gives" repository fields={v.parameters.submission.fields} />
         <div className="border-t border-rule-soft pt-3">
           <KeyValue label="Repository" className="py-0.5">
-            <a
-              href={tree}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="break-all text-right text-accent underline"
-            >
-              {v.locator.git.repoUrl}
-            </a>
+            <span className="text-right">
+              <span className="break-all">{v.locator.git.repoUrl}</span> <OriginalLink href={tree} />
+            </span>
           </KeyValue>
           <KeyValue label="Folder" className="py-0.5">
             <span className="font-mono">{v.locator.folder}</span>
@@ -131,6 +127,12 @@ export default async function VerifierPage({ params }: Props) {
           <KeyValue label="Commit" className="py-0.5">
             <span className="font-mono break-all text-right">{v.locator.git.commit}</span>
           </KeyValue>
+          <KeyValue label="Image" className="py-0.5">
+            <span className="font-mono break-all text-right">{v.locator.image}</span>
+          </KeyValue>
+          <Fine className="leading-relaxed">
+            What runs is the image, pinned by its digest. The repository is its source.
+          </Fine>
         </div>
       </Panel>
       <p className="mt-2 text-right font-sans text-[13px]">

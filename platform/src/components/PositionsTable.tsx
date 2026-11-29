@@ -6,21 +6,7 @@ import { positionChange, type PositionJson } from './market-types';
 import { useOrder, type OrderResult } from './orders';
 import { OUTCOME } from './outcome';
 import { SellDialog } from './SellDialog';
-import {
-  Badge,
-  cn,
-  FootnoteList,
-  FootnoteRef,
-  Footnotes,
-  Note,
-  Table,
-  TableBody,
-  TableCaption,
-  Td,
-  Th,
-  ScrollArea,
-  Tip,
-} from './ui';
+import { Badge, cn, Hint, Note, Table, TableBody, TableCaption, Td, Th, ScrollArea, Tip } from './ui';
 import { CURRENCY, money, pct, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath } from '@/lib/paths';
 
@@ -64,26 +50,25 @@ export function PositionsTable({
   const [absolute, setAbsolute] = useState(false);
   const [note, setNote] = useState<OrderResult | null>(null);
   return (
-    <Footnotes>
+    <>
       <ScrollArea>
         <Table>
           {caption && <TableCaption>{caption}</TableCaption>}
           <thead>
             <tr>
               <Th>Position</Th>
-              <Th numeric className="pl-6">
+              <Th numeric className="pl-6 whitespace-nowrap">
                 Staked
               </Th>
-              <Th numeric className="pl-6">
-                Bought @
-                <FootnoteRef k="a" />
+              <Th numeric className="pl-6 whitespace-nowrap">
+                <Hint hint="Average price per share.">Bought @</Hint>
               </Th>
-              <Th numeric className="pl-6">
+              <Th numeric className="pl-6 whitespace-nowrap">
                 Payout
               </Th>
-              <Th numeric className="pl-6">
-                Value
-                <FootnoteRef k="b" /> {/* Which way the value is shown: the current one underlined (#78). */}
+              <Th numeric className="pl-6 whitespace-nowrap">
+                <Hint hint="Sale value now minus cost.">Value</Hint>{' '}
+                {/* Which way the value is shown: the current one underlined (#78). */}
                 <span className="font-normal text-muted">
                   (
                   {([false, true] as const).map((abs, i) => (
@@ -122,15 +107,8 @@ export function PositionsTable({
           </TableBody>
         </Table>
       </ScrollArea>
-      <FootnoteList
-        notes={[
-          { k: 'a', text: 'Average price per share.' },
-          { k: 'b', text: 'Sale value now minus cost.' },
-          ...(positions.some((p) => p.saleValueMicro === null) ? [{ k: 'c', text: NO_SALE_VALUE }] : []),
-        ]}
-      />
       {note && <Note ok={note.ok}>{note.text}</Note>}
-    </Footnotes>
+    </>
   );
 }
 
@@ -193,7 +171,9 @@ function Row({
         {/* Without a sale value, footnote c says why. */}
         {change === null || p.saleValueMicro === null ? (
           <>
-            —<FootnoteRef k="c" />
+            <Hint hint={NO_SALE_VALUE} align="center">
+              —<span className="sr-only"> {NO_SALE_VALUE}</span>
+            </Hint>
           </>
         ) : (
           <Tip content={`Selling it all now pays ${money(p.saleValueMicro)}`}>

@@ -31,6 +31,8 @@ const market: MarketJson = {
       params: { module: 'Challenges.Collatz', theorem: 'collatz' },
     },
     snapshot: { commit: 'a'.repeat(40), sha256: 'c'.repeat(64), bundleSha256: 'd'.repeat(64) },
+    sources: null,
+    createdAt: '2026-11-28T09:00:00.000Z',
   },
   verifier: {
     id: 'v',

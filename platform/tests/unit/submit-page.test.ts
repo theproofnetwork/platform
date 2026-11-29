@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 // Rendered outside Next: the form only needs a router to go to the submission with.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push() {}, refresh() {} }), usePathname: () => '/' }));
-import { SubmitLive, type SubmitInitial } from '@/app/problems/[slug]/submit/SubmitLive';
+import { SubmitForm, SubmitLive, type SubmitInitial } from '@/app/problems/[slug]/submit/SubmitLive';
 import type { MarketJson } from '@/components/market-types';
 import type { Statement } from '@/lib/statement';
 
@@ -28,6 +28,8 @@ const market: MarketJson = {
     sourceUrl: null,
     locator: { git: { repoUrl: 'https://github.com/o/challenges', commit: COMMIT }, params: {} },
     snapshot: null,
+    sources: null,
+    createdAt: '2026-10-01T09:00:00.000Z',
   },
   verifier: {
     id: 'v',
@@ -63,6 +65,9 @@ const statement: Statement = {
   commit: COMMIT,
   url: `https://github.com/o/challenges/blob/${COMMIT}/Challenges/Collatz.lean#L12-L13`,
   totalLines: 40,
+  copiedAt: '2026-10-01T09:00:00.000Z',
+  bundleSha256: 'd'.repeat(64),
+  filePath: 'Challenges/Collatz.lean',
 } as Statement;
 
 const initial = (statements: SubmitInitial['statements']): SubmitInitial => ({
@@ -98,14 +103,98 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
     expect(html).toContain('>12<');
     expect(html).toContain('>13<');
     expect(html).toContain(`href="${statement.url}"`);
-    expect(html).toContain('view full source (40 lines)');
+    expect(html).toContain(
+      '<a class="text-ink hover:underline" href="/problems/100/source/Challenges/Collatz.lean#L12">→ view full source (40 lines)</a>',
+    );
+    expect(html).toContain('original source ↗');
     // Above the form.
     expect(html.indexOf('<figure')).toBeLessThan(html.indexOf('aria-label="Submit a proof"'));
   });
 
-  it('I78: without a statement to show (its file couldn’t be read), the page has no box and still the form', () => {
-    const html = render({});
+  it('I148: an extracted statement has no caption line (#158), and its link says GitHub has the original', () => {
+    const html = render({ c: statement });
+    expect(html).not.toContain('The statement checked');
+    expect(html).toContain('title="The original on GitHub. It may have changed or been deleted since."');
+    expect(html).not.toContain('a commit id can’t change');
+  });
+
+  it('I148: without a kept file, the page says the source isn’t stored, shows the names, and still the form', () => {
+    const named = {
+      ...market,
+      challenge: {
+        ...market.challenge,
+        sourceUrl: `https://github.com/o/challenges/blob/${COMMIT}/Challenges/Collatz.lean`,
+        locator: { ...market.challenge.locator, params: { lean_module: 'Challenges.Collatz', lean_name: 'collatz' } },
+      },
+    };
+    const html = renderToStaticMarkup(
+      createElement(SubmitLive, { initial: { ...initial({}), problem: { ...initial({}).problem, markets: [named] } } }),
+    );
     expect(html).not.toContain('<figure');
+    expect(html).toContain('The source of this challenge isn’t stored on qedmarket, so it can’t be shown here.');
+    expect(html).toContain('>Challenges.Collatz<');
+    expect(html).toContain('>collatz<');
+    expect(html).toContain('original source ↗</a> on GitHub may have changed or been deleted since.');
     expect(html).toContain('aria-label="Submit a proof"');
+  });
+
+  it('I148: the submissions table links GitHub as the original, without a caption', () => {
+    const submission = {
+      id: '99999999-2222-3333-4444-555555555555',
+      url: 'http://test.local/submissions/9',
+      challengeId: 'c',
+      verifierId: 'v',
+      submitter: 'alice',
+      locator: { git: { repoUrl: 'https://github.com/alice/proof', commit: 'f'.repeat(40) }, params: {} },
+      snapshot: { commit: 'f'.repeat(40), sha256: '1'.repeat(64), bundleSha256: '2'.repeat(64) },
+      sources: null,
+      sourceUrl: null,
+      status: 'rejected' as const,
+      reason: null,
+      message: null,
+      evidenceUrl: null,
+      createdAt: '2026-11-02T10:00:00.000Z',
+      decidedAt: '2026-11-02T10:05:00.000Z',
+    };
+    const html = renderToStaticMarkup(
+      createElement(SubmitLive, {
+        initial: { ...initial({ c: statement }), submissions: { items: [submission], nextCursor: null } },
+      }),
+    );
+    expect(html).toContain('alice/proof@fffffff');
+    // No caption explaining copies (#158): the "original source" link says it.
+    expect(html).not.toContain('Each commit was copied by qedmarket');
+    expect(html).toContain('aria-label="Submissions, newest first"');
+    expect(html).toMatch(/<a href="https:\/\/github.com\/alice\/proof\/commit\/f{40}"[^>]*>original source ↗<\/a>/);
+  });
+
+  it('I158: the module field says which theorem the module must prove, and that it can’t be the challenge’s', () => {
+    const market = initial({}).problem.markets[0];
+    const target = {
+      challengeId: 'c',
+      open: [
+        {
+          ...market,
+          challenge: {
+            ...market.challenge,
+            locator: {
+              ...market.challenge.locator,
+              params: { module: 'Challenges.Collatz', theorem: 'Challenges.Collatz.collatz' },
+            },
+          },
+        },
+      ],
+      markets: [],
+    };
+    const html = renderToStaticMarkup(
+      createElement(SubmitForm, {
+        problemId: 'p',
+        target: target as never,
+        fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } } as never,
+        signedOut: false,
+      }),
+    );
+    expect(html).toContain('The module in your repository that proves Challenges.Collatz.collatz');
+    expect(html).toContain('It can&#x27;t be Challenges.Collatz or a module under it.');
   });
 });
