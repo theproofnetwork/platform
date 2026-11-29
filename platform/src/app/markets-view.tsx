@@ -38,6 +38,8 @@ import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
 import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
+import { HeadlineArmCookie } from '@/components/HeadlineArm';
+import { HEADLINE_COOKIE, HEADLINES, headlineArm } from '@/lib/headline';
 import {
   accountPositions,
   countMarkets,
@@ -191,6 +193,8 @@ export async function MarketsView({
   const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';
   const followingOpen = cookieJar.get(FOLLOWING_COOKIE)?.value !== '0';
   const onboardingOpen = cookieJar.get(ONBOARDING_COOKIE)?.value !== '0';
+  // The headline's A/B arm (#171), kept in a cookie once shown.
+  const headline = headlineArm(cookieJar.get(HEADLINE_COOKIE)?.value);
 
   // Filter links keep the search and go back to the first page of every list;
   // a section's "more" link keeps the others' pages.
@@ -256,11 +260,10 @@ export async function MarketsView({
           >
             <div className={tutorial ? 'mb-6 px-11 text-center' : 'px-11 text-center'}>
               <h1 className="font-serif text-[clamp(1.75rem,5vw,2.5rem)] leading-tight font-normal">
-                Bet on what gets proved.
+                {HEADLINES[headline].title}
               </h1>
-              <p className="mt-1.5 text-[16px] text-subtle">
-                Prediction markets on math, settled by the Lean proof checker.
-              </p>
+              <p className="mt-1.5 text-[16px] text-subtle">{HEADLINES[headline].subtitle}</p>
+              <HeadlineArmCookie arm={headline} />
               <p className="mt-1 font-sans text-[13px] text-muted">
                 <a href={REPOSITORY_URL} className="hover:underline">
                   Source on GitHub
