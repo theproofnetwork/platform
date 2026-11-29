@@ -243,6 +243,8 @@ fn copies_a_repository_with_the_reference_digest() {
     assert_eq!(report["kind"], "fetched");
     assert_eq!(report["sha256"], digest(&repo));
     assert_eq!(report["keptFile"], "theorem x : True := sorry\n");
+    // A.lean, .gitattributes and `large` (no newline: one line); not the binary file, the empty one or the link.
+    assert_eq!(report["lineCount"], 3);
     assert_eq!(report["bundleSha256"], sha256_hex(&bundle));
     let saw = half.saw.lock().unwrap();
     assert!(matches!(&saw[0], (n, Allow::Https(ips)) if n == "fetch" && !ips.is_empty()));

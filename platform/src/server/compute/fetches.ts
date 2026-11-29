@@ -217,8 +217,9 @@ export async function endFetch(
     const leasedAt = (row.leasedUntil?.getTime() ?? now.getTime()) - FETCH_LEASE_MS;
     await wasBusy(tx, row, Math.max(0, now.getTime() - leasedAt), now);
     if (report?.kind === 'fetched') {
-      const { sha256, bundleSha256, bytes, keptFile } = report;
-      const result = { sha256, bundleSha256, bytes, keptFile };
+      const { sha256, bundleSha256, bytes, keptFile, lineCount } = report;
+      // A node from before #78 sends no line count, and none is stored.
+      const result = { sha256, bundleSha256, bytes, keptFile, ...(lineCount === undefined ? {} : { lineCount }) };
       await tx.update(fetches).set({ status: 'done', result, endedAt: now }).where(eq(fetches.id, id));
     } else if (report) {
       await tx

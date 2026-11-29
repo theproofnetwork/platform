@@ -61,6 +61,31 @@ describe('I77-AC9: a verifier’s name can’t pass for official', () => {
     expect(verifierNameProblem('Lean 4 + Mathlib (leanvfy)')).toBeNull();
   });
 
+  it('PR78-names: reads i, l, I, 1, |, ӏ and ǀ as one letter, so one-stroke look-alikes are refused', () => {
+    for (const name of [
+      'Lean officiaI', // capital I
+      'Lean officia1',
+      'Lean officia|',
+      'Lean officia\u04CF', // Cyrillic ӏ
+      'Lean officia\u01C0', // ǀ
+      'Lean off\u04C0cial', // Cyrillic capital Ӏ
+      'Lean offIciaI',
+      'Lean off|c|al',
+      'Lean 0FF1C1A|',
+      'Lean ofﬁcial', // the ligature ﬁ
+    ])
+      expect(verifierNameProblem(name), name).not.toBeNull();
+    // The legitimate names keep passing: l and i are folded only for matching.
+    for (const name of [
+      'Lean 4 + Mathlib (leanvfy)',
+      'Lean 4 (community rules)',
+      'Isabelle/HOL',
+      'Coq | Rocq',
+      'Lean 4',
+    ])
+      expect(verifierNameProblem(name), name).toBeNull();
+  });
+
   it('matches whole words only, so ordinary names pass', () => {
     for (const name of [
       'Administration Lean',

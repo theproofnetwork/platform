@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { track } from '@/lib/track';
 import { Button, Caption } from '@/components/ui';
-import { stepIndexAt } from '@/lib/chart';
+import { markLabels, stepIndexAt } from '@/lib/chart';
 import { clock, day, dayMonth, pct } from '@/lib/format';
 
 export interface ChartPoint {
@@ -159,9 +159,7 @@ export function PriceChart({
   const endsToday = day(new Date(t1)) === today;
   // Regular markers between the two ends, kept clear of their labels: by time, whole days at a
   // step that gives about five; by trade, every so many fills.
-  const marks = dateMarks(width, pad, linear, times, t0, t1, xk, short).filter(
-    (m) => m.x - pad.l > 48 && width - pad.r - m.x > 48,
-  );
+  const marks = dateMarks(width, pad, linear, times, t0, t1, xk, 48);
 
   // Even: the pointer snaps to the nearest fill. Linear: it reads the price in force.
   const [hoverPx, setHoverPx] = useState<number | null>(null);
@@ -181,7 +179,7 @@ export function PriceChart({
   const hoverMs = hoverK === null || frac === null ? null : linear ? t0 + frac * (t1 - t0) : times[hoverK];
   const at = hoverK === null ? null : points[hoverK];
   // Best first in the readout, the way the outcomes are listed.
-  const readout = lines.toReversed();
+  const readout = [...lines].reverse();
   const faded = (i: number) => lead !== null && lead !== i;
   const dim = focus !== null ? 0.15 : 0.25;
 
@@ -381,17 +379,12 @@ function dayDot(ms: number): string {
 
 const HOUR = 3_600_000;
 
-/** "14:00", UTC. */
-function hourDot(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-}
-
 /**
  * The chart's date markers: about five, at round times when spaced by time (1,
  * 2, 3, 6 or 12 hours, or 1, 2, 7, 14 or 30 days apart), or at evenly spaced
- * fills when spaced by trade, each labelled with its day, or its time of day
- * over a span shorter than a day (`short`).
+ * fills when spaced by trade. Those within `edge` of either end are left out.
+ * Labelled by `markLabels` (#78): days while a day or more apart; closer, the
+ * hour, with the date only on a day's first marker.
  */
 export function dateMarks(
   width: number,
@@ -401,28 +394,24 @@ export function dateMarks(
   t0: number,
   t1: number,
   xk: (k: number) => number,
-  short = false,
+  edge = 0,
 ): { x: number; label: string }[] {
   const want = Math.max(2, Math.floor((width - pad.l - pad.r) / 120));
-  const label = (t: number) => (short ? hourDot(t) : dayDot(t));
+  const marks: { x: number; at: number }[] = [];
   if (linear) {
     const span = t1 - t0;
     const steps = [...[1, 2, 3, 6, 12].map((h) => h * HOUR), ...[1, 2, 7, 14, 30, 61, 91].map((d) => d * DAY)];
     const step = steps.find((s) => span / s <= want) ?? 182 * DAY;
-    const out: { x: number; label: string }[] = [];
-    for (let t = Math.ceil(t0 / step) * step; t < t1; t += step) {
-      out.push({
-        x: pad.l + ((t - t0) / Math.max(span, 1)) * (width - pad.l - pad.r),
-        label: step < DAY ? hourDot(t) : dayDot(t),
-      });
+    for (let t = Math.ceil(t0 / step) * step; t < t1; t += step)
+      marks.push({ x: pad.l + ((t - t0) / Math.max(span, 1)) * (width - pad.l - pad.r), at: t });
+  } else if (times.length >= 3) {
+    for (let i = 1; i < want; i++) {
+      const k = Math.round((i * (times.length - 1)) / want);
+      marks.push({ x: xk(k), at: times[k] });
     }
-    return out;
   }
-  if (times.length < 3) return [];
-  const out: { x: number; label: string }[] = [];
-  for (let i = 1; i < want; i++) {
-    const k = Math.round((i * (times.length - 1)) / want);
-    out.push({ x: xk(k), label: label(times[k]) });
-  }
-  return out;
+  // Left out before labelling, so the first marker shown carries its date.
+  const shown = marks.filter((m) => m.x - pad.l > edge && width - pad.r - m.x > edge);
+  const labels = markLabels(shown.map((m) => m.at));
+  return shown.map((m, i) => ({ x: m.x, label: labels[i] }));
 }
