@@ -12,6 +12,7 @@ import { SearchSyntax } from '@/components/SearchSyntax';
 import {
   BoxHeading,
   Button,
+  Badge,
   Collapsible,
   EmptyState,
   Note,
@@ -531,6 +532,12 @@ function MarketRow({
           >
             {m.problem.title}
           </Link>
+          {(m.creatorBanned || m.challenge.creatorBanned) && (
+            // Whoever opened the market or made its challenge is banned (issue #80).
+            <Badge tone="down" className="mt-0.5 inline-block">
+              creator banned
+            </Badge>
+          )}
           {/* On a phone, the due date moves under the title. */}
           <div className="font-sans text-xs whitespace-nowrap text-muted sm:hidden">
             <Due m={m} siblings={siblings} />
