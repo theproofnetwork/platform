@@ -42,8 +42,7 @@ export async function Navbar() {
                 title="Your settings"
                 className="font-sans text-[15px] text-ink/80 hover:text-ink"
               >
-                <span className="max-sm:hidden">@{viewer.account.handle}</span>
-                <span className="sm:hidden">@</span>
+                <span className="inline-block max-w-[7rem] truncate align-bottom">@{viewer.account.handle}</span>
               </Link>
             </>
           ) : (
