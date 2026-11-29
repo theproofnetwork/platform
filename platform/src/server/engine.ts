@@ -28,8 +28,10 @@ import { problemForChallenge } from './problems';
  *   - every trade moves its cost between the trader and the maker;
  *   - at resolution the maker pays 1 credit per winning share, which is at
  *     most `C(q)`, and what is left goes back to the creator;
- *   - when an admin voids a market (`voidMarket`), the maker refunds what each
- *     account put in net and gives the rest back to the creator.
+ *   - when an admin voids a market (`voidMarket`), every order is reversed:
+ *     the maker refunds what each account put in net and the creator's
+ *     collateral, takes back realised gains, and the treasury covers what
+ *     can't be taken back.
  *
  * `b` is fixed at creation and never changes. Every movement is a balanced
  * pair of ledger rows, so the sum of all balances is exactly what was granted
@@ -169,6 +171,9 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
 
   const [challenge] = await database.select().from(challenges).where(eq(challenges.id, input.challengeId));
   if (!challenge) throw new EngineError('not_found', `no challenge ${input.challengeId}`);
+  if (challenge.blockedReason !== null) {
+    throw new EngineError('challenge_blocked', `this challenge is blocked: ${challenge.blockedReason}`);
+  }
   if (input.verifierId && input.verifierId !== challenge.verifierId) {
     throw new EngineError('invalid_market', 'the challenge is for another verifier');
   }
@@ -607,6 +612,8 @@ export async function makerValueMicro(marketId: string, database: Db = getDb()):
 // ---------------------------------------------------------------------------
 
 export type MarketAction = (typeof marketAdminEvents.action.enumValues)[number];
+/** Why a market is paused: by hand, or because its verifier or its challenge was blocked. */
+export type PauseCause = NonNullable<schema.Market['pausedFor']>;
 
 /**
  * The lock of a (challenge, verifier) pair, for the transaction. A pause or
@@ -641,15 +648,16 @@ async function record(
  * Pause a market (an admin's action, issue #16): from now on it takes no
  * quotes or orders (`market_paused`), its new submissions are stored but
  * their runs are held, and it doesn't resolve, by a verdict or by its due
- * date, until it is resumed. The due date doesn't move. Works before and
- * after the due date. Under the market's lock, so a trade either filled
- * before it or is refused.
+ * date, until it is resumed. Works before and after the due date. Under the
+ * market's lock, so a trade either filled before it or is refused. `cause`:
+ * by hand, or because its verifier or challenge was blocked (`market-admin.ts`).
  */
 export async function pauseMarket(
   marketId: string,
   actorId: string,
   reason: string,
   database: Db = getDb(),
+  cause: PauseCause = 'admin',
 ): Promise<schema.Market> {
   const paused = await database.transaction(async (tx) => {
     const market = await lockMarket(tx, marketId);
@@ -658,7 +666,7 @@ export async function pauseMarket(
     await lockPair(tx, market);
     const [row] = await tx
       .update(markets)
-      .set({ pausedAt: new Date(), pausedBy: actorId, pauseReason: reason })
+      .set({ pausedAt: new Date(), pausedBy: actorId, pauseReason: reason, pausedFor: cause })
       .where(eq(markets.id, marketId))
       .returning();
     await record(tx, marketId, 'paused', actorId, reason);
@@ -669,139 +677,256 @@ export async function pauseMarket(
 }
 
 /**
- * Resume a paused market: trading goes on (until the due date), and its held
+ * Resume a paused market: trading goes on until the due date, and its held
  * submissions and its settling can go on, which the caller starts
- * (`market-admin.ts`).
+ * (`market-admin.ts`). A pause that began before the due date moves it out
+ * by the pause's length (M1ngXU's review of #132), so traders get back the
+ * time they couldn't trade and provers the time their runs were held. With
+ * `onlyIf`, a market paused for another cause is left as it is (`null`).
  */
 export async function resumeMarket(
   marketId: string,
   actorId: string,
   reason: string,
   database: Db = getDb(),
-): Promise<schema.Market> {
+  onlyIf?: PauseCause,
+): Promise<schema.Market | null> {
   const resumed = await database.transaction(async (tx) => {
     const market = await lockMarket(tx, marketId);
     requireNotEnded(market);
     if (!market.pausedAt) throw new EngineError('market_not_paused', `market ${marketId} is not paused`);
+    if (onlyIf && market.pausedFor !== onlyIf) return null;
     await lockPair(tx, market);
+    const now = new Date();
+    const lost = now.getTime() - market.pausedAt.getTime();
+    const dueAt = market.pausedAt < market.dueAt ? new Date(market.dueAt.getTime() + lost) : market.dueAt;
     const [row] = await tx
       .update(markets)
-      .set({ pausedAt: null, pausedBy: null, pauseReason: null })
+      .set({ pausedAt: null, pausedBy: null, pauseReason: null, pausedFor: null, dueAt })
       .where(eq(markets.id, marketId))
       .returning();
     await record(tx, marketId, 'resumed', actorId, reason);
     return row;
   });
-  events.log('market.resumed', { accountId: actorId, marketId });
+  if (resumed) events.log('market.resumed', { accountId: actorId, marketId });
   return resumed;
 }
 
-/** What a void paid: each refunded account's refund, and what went back to the creator. */
-export interface Voided {
-  market: schema.Market;
-  refunds: { accountId: string; refundMicro: bigint }[];
+/**
+ * Keeps a market paused under another cause: when its verifier is unblocked
+ * while its challenge still is (or the other way round), it stays paused,
+ * now for the block that remains. Returns whether it changed anything.
+ */
+export async function repause(
+  marketId: string,
+  from: PauseCause,
+  to: PauseCause,
+  reason: string,
+  database: Db = getDb(),
+): Promise<boolean> {
+  const [row] = await database
+    .update(markets)
+    .set({ pausedFor: to, pauseReason: reason })
+    .where(and(eq(markets.id, marketId), eq(markets.status, 'open'), eq(markets.pausedFor, from)))
+    .returning({ id: markets.id });
+  return row !== undefined;
+}
+
+/** The house's account that covers what a void can't take back (issue #16). Its handle can't be a person's. */
+export const TREASURY_HANDLE = 'house:treasury';
+
+/** The treasury's account, made the first time it is needed. */
+export async function treasuryAccount(database: Executor = getDb()): Promise<schema.Account> {
+  const find = () => database.select().from(accounts).where(eq(accounts.handle, TREASURY_HANDLE));
+  const [known] = await find();
+  if (known) return known;
+  await database
+    .insert(accounts)
+    .values({ handle: TREASURY_HANDLE, displayName: 'Treasury', isHouse: true })
+    .onConflictDoNothing();
+  return (await find())[0];
+}
+
+/**
+ * What a void moves, account by account. A void reverses every order of the
+ * market (M1ngXU's review of #132): each account's stake is what it paid in
+ * net, the cost of its buys minus the proceeds of its sells, and for the
+ * creator also the collateral.
+ *
+ *  - a positive stake is paid back in full (`refunds`; the creator's is in
+ *    `creatorMicro`);
+ *  - a negative stake, a realised gain, is taken back, as far as the
+ *    account's balance goes (`clawbacks`);
+ *  - what can't be taken back is the `shortfallMicro`, which the treasury
+ *    pays (real-yfprojects's decision on #132), so that every refund is whole.
+ *
+ * The maker holds the collateral plus every account's net, so it pays the
+ * rest exactly and ends at 0. Supply is conserved: the treasury's balance
+ * falls by what the gainers keep.
+ */
+export interface VoidPlan {
+  refunds: { accountId: string; handle: string; refundMicro: bigint }[];
+  clawbacks: { accountId: string; handle: string; owedMicro: bigint; collectedMicro: bigint }[];
   creatorMicro: bigint;
-  /** True when the maker couldn't pay every refund in full and each was cut in proportion. */
-  prorated: boolean;
+  shortfallMicro: bigint;
+  makerMicro: bigint;
+}
+
+async function planVoid(ex: Executor, market: schema.Market, lock: boolean): Promise<VoidPlan> {
+  const net = sql<string>`sum(${orders.costMicro})`;
+  const nets = await ex
+    .select({ accountId: orders.accountId, netMicro: net })
+    .from(orders)
+    .where(eq(orders.marketId, market.id))
+    .groupBy(orders.accountId)
+    .orderBy(asc(orders.accountId));
+  const stakes = new Map(nets.map((n) => [n.accountId, BigInt(n.netMicro)]));
+  stakes.set(market.createdBy, (stakes.get(market.createdBy) ?? 0n) + market.collateralMicro);
+
+  const ids = [...new Set([market.makerAccountId, ...stakes.keys()])];
+  if (lock) ids.push((await treasuryAccount(ex)).id);
+  const query = ex.select().from(accounts).where(inArray(accounts.id, ids)).orderBy(asc(accounts.id));
+  const rows = lock ? await query.for('update') : await query;
+  const byId = new Map(rows.map((a) => [a.id, a]));
+  const maker = byId.get(market.makerAccountId);
+  if (!maker) throw new EngineError('invalid_market', `market ${market.id} has no maker`);
+
+  const refunds: VoidPlan['refunds'] = [];
+  const clawbacks: VoidPlan['clawbacks'] = [];
+  let creatorMicro = 0n;
+  for (const [accountId, stake] of [...stakes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const account = byId.get(accountId)!;
+    if (stake > 0n) {
+      if (accountId === market.createdBy) creatorMicro = stake;
+      else refunds.push({ accountId, handle: account.handle, refundMicro: stake });
+    } else if (stake < 0n) {
+      const owedMicro = -stake;
+      const collectedMicro = account.balanceMicro < owedMicro ? max0(account.balanceMicro) : owedMicro;
+      clawbacks.push({ accountId, handle: account.handle, owedMicro, collectedMicro });
+    }
+  }
+  const paidOut = refunds.reduce((sum, r) => sum + r.refundMicro, creatorMicro);
+  const collected = clawbacks.reduce((sum, c) => sum + c.collectedMicro, 0n);
+  const shortfallMicro = max0(paidOut - maker.balanceMicro - collected);
+  return { refunds, clawbacks, creatorMicro, shortfallMicro, makerMicro: maker.balanceMicro };
+}
+
+function max0(x: bigint): bigint {
+  return x > 0n ? x : 0n;
+}
+
+/** An admin who traded in a market, or opened it, must leave voiding it to another admin. */
+async function hasStake(ex: Executor, market: schema.Market, actorId: string): Promise<boolean> {
+  if (market.createdBy === actorId) return true;
+  const [traded] = await ex
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.marketId, market.id), eq(orders.accountId, actorId)))
+    .limit(1);
+  return traded !== undefined;
+}
+
+/** What voiding a market would move now, for the admin to see before confirming (`GET /markets/{id}/void/preview`). */
+export async function previewVoid(
+  marketId: string,
+  actorId: string,
+  database: Db = getDb(),
+): Promise<VoidPlan & { stake: boolean }> {
+  const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
+  if (!market) throw new EngineError('not_found', `no market ${marketId}`);
+  requireNotEnded(market);
+  return { ...(await planVoid(database, market, false)), stake: await hasStake(database, market, actorId) };
+}
+
+export interface Voided extends VoidPlan {
+  market: schema.Market;
 }
 
 /**
  * Void a market (an admin's action, issue #16): end it for good without an
- * outcome. Irreversible. Paused or not, before or after its due date; not
- * once resolved.
+ * outcome, reversing every order (`VoidPlan`). Irreversible. Paused or not,
+ * before or after its due date; not once resolved.
  *
- * The money, all from the market's maker, nothing from the treasury:
- *
- *  1. Each account gets back what it put in net, the cost of its buys minus
- *     the proceeds of its sells, if that is more than 0. Its shares are gone.
- *  2. What the maker has left goes to the creator: the collateral, less what
- *     traders who sold above cost took out.
- *
- * The maker holds the collateral plus every account's net, so (1) is paid in
- * full unless the net sellers took out more than the collateral. That can
- * happen: one trader's profit can come from another trader's loss, not only
- * from the collateral. Then the maker's whole balance is shared out in
- * proportion to what each account is owed, rounded down, the creator gets
- * the few micro-units left, and `prorated` is true. Supply is conserved
- * either way.
+ * Refused with `admin_has_stake` when the admin traded in it or opened it:
+ * another admin must void it, and the attempt is recorded (`void_refused`).
+ * Refused with `void_shortfall` when the treasury would have to pay more than
+ * `maxShortfallMicro`, the shortfall the admin was shown and accepted.
  *
  * Locks: the market, its positions (in account order, as `resolve`), then
- * every account it pays and the maker, in id order.
+ * every account it moves money for, the maker and the treasury, in id order.
  */
 export async function voidMarket(
   marketId: string,
   actorId: string,
   reason: string,
   database: Db = getDb(),
+  maxShortfallMicro = 0n,
 ): Promise<Voided> {
-  const voided = await database.transaction(async (tx) => {
-    const market = await lockMarket(tx, marketId);
-    requireNotEnded(market);
-    const board = await readBoard(tx, market);
-    const outcomeIds = board.rows.map((r) => r.id);
-    await tx
-      .select({ accountId: positions.accountId })
-      .from(positions)
-      .where(inArray(positions.outcomeId, outcomeIds))
-      .orderBy(asc(positions.accountId), asc(positions.outcomeId))
-      .for('update');
+  // Made before the lock, so that it is locked in id order with the others.
+  const treasury = await treasuryAccount(database);
+  let voided: Voided;
+  try {
+    voided = await database.transaction(async (tx) => {
+      const market = await lockMarket(tx, marketId);
+      requireNotEnded(market);
+      if (await hasStake(tx, market, actorId)) {
+        throw new EngineError('admin_has_stake', 'you traded in this market or opened it: another admin must void it');
+      }
+      const board = await readBoard(tx, market);
+      const outcomeIds = board.rows.map((r) => r.id);
+      await tx
+        .select({ accountId: positions.accountId })
+        .from(positions)
+        .where(inArray(positions.outcomeId, outcomeIds))
+        .orderBy(asc(positions.accountId), asc(positions.outcomeId))
+        .for('update');
 
-    const net = sql<string>`sum(${orders.costMicro})`;
-    const nets = await tx
-      .select({ accountId: orders.accountId, netMicro: net })
-      .from(orders)
-      .where(eq(orders.marketId, marketId))
-      .groupBy(orders.accountId)
-      .orderBy(asc(orders.accountId));
-    const owed = nets
-      .map((n) => ({ accountId: n.accountId, owedMicro: BigInt(n.netMicro) }))
-      .filter((n) => n.owedMicro > 0n);
+      const plan = await planVoid(tx, market, true);
+      if (plan.shortfallMicro > maxShortfallMicro) {
+        throw new EngineError(
+          'void_shortfall',
+          `voiding needs ${plan.shortfallMicro} micro-units from the treasury, more than the ${maxShortfallMicro} accepted`,
+          { shortfallMicro: plan.shortfallMicro.toString(), maxShortfallMicro: maxShortfallMicro.toString() },
+        );
+      }
+      const maker = market.makerAccountId;
+      const move = async (from: string, to: string, amount: bigint) => {
+        if (amount === 0n) return;
+        await credit(tx, from, -amount, 'refund', { marketId });
+        await credit(tx, to, amount, 'refund', { marketId });
+      };
+      // Into the maker first, so it never goes below 0.
+      for (const c of plan.clawbacks) await move(c.accountId, maker, c.collectedMicro);
+      await move(treasury.id, maker, plan.shortfallMicro);
+      for (const r of plan.refunds) await move(maker, r.accountId, r.refundMicro);
+      await move(maker, market.createdBy, plan.creatorMicro);
+      await tx.update(positions).set({ sharesMicro: 0n }).where(inArray(positions.outcomeId, outcomeIds));
 
-    const ids = [...new Set([market.makerAccountId, market.createdBy, ...owed.map((o) => o.accountId)])];
-    const locked = await tx
-      .select()
-      .from(accounts)
-      .where(inArray(accounts.id, ids))
-      .orderBy(asc(accounts.id))
-      .for('update');
-    const maker = locked.find((a) => a.id === market.makerAccountId);
-    if (!maker) throw new EngineError('invalid_market', `market ${marketId} has no maker`);
-    const heldMicro = maker.balanceMicro;
-
-    const totalOwed = owed.reduce((sum, o) => sum + o.owedMicro, 0n);
-    const prorated = totalOwed > heldMicro;
-    const refunds = owed.map((o) => ({
-      accountId: o.accountId,
-      refundMicro: prorated ? (o.owedMicro * heldMicro) / totalOwed : o.owedMicro,
-    }));
-    for (const r of refunds) {
-      if (r.refundMicro === 0n) continue;
-      await credit(tx, market.makerAccountId, -r.refundMicro, 'refund', { marketId });
-      await credit(tx, r.accountId, r.refundMicro, 'refund', { marketId });
+      const [row] = await tx
+        .update(markets)
+        .set({
+          status: 'voided',
+          voidedAt: new Date(),
+          voidedBy: actorId,
+          voidReason: reason,
+          pausedAt: null,
+          pausedBy: null,
+          pauseReason: null,
+          pausedFor: null,
+        })
+        .where(eq(markets.id, marketId))
+        .returning();
+      await record(tx, marketId, 'voided', actorId, reason);
+      return { ...plan, market: row };
+    });
+  } catch (err) {
+    if (err instanceof EngineError && err.code === 'admin_has_stake') {
+      // Flagged for the other admins: kept although the void was refused.
+      await record(database, marketId, 'void_refused', actorId, reason);
+      events.log('market.void_refused', { accountId: actorId, marketId });
     }
-    const creatorMicro = heldMicro - refunds.reduce((sum, r) => sum + r.refundMicro, 0n);
-    if (creatorMicro > 0n) {
-      await credit(tx, market.makerAccountId, -creatorMicro, 'refund', { marketId });
-      await credit(tx, market.createdBy, creatorMicro, 'refund', { marketId });
-    }
-    await tx.update(positions).set({ sharesMicro: 0n }).where(inArray(positions.outcomeId, outcomeIds));
-
-    const [row] = await tx
-      .update(markets)
-      .set({
-        status: 'voided',
-        voidedAt: new Date(),
-        voidedBy: actorId,
-        voidReason: reason,
-        pausedAt: null,
-        pausedBy: null,
-        pauseReason: null,
-      })
-      .where(eq(markets.id, marketId))
-      .returning();
-    await record(tx, marketId, 'voided', actorId, reason);
-    return { market: row, refunds, creatorMicro, prorated };
-  });
+    throw err;
+  }
   events.log('market.voided', { accountId: actorId, marketId });
   return voided;
 }

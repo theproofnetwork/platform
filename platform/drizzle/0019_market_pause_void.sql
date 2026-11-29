@@ -7,12 +7,14 @@ CREATE TABLE "market_admin_events" (
 	"actor_id" uuid,
 	"reason" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "market_admin_events_action" CHECK ("market_admin_events"."action" in ('paused', 'resumed', 'voided'))
+	CONSTRAINT "market_admin_events_action" CHECK ("market_admin_events"."action" in ('paused', 'resumed', 'voided', 'void_refused'))
 );
 --> statement-breakpoint
+ALTER TABLE "challenges" ADD COLUMN "blocked_reason" text;--> statement-breakpoint
 ALTER TABLE "markets" ADD COLUMN "paused_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "markets" ADD COLUMN "paused_by" uuid;--> statement-breakpoint
 ALTER TABLE "markets" ADD COLUMN "pause_reason" text;--> statement-breakpoint
+ALTER TABLE "markets" ADD COLUMN "paused_for" text;--> statement-breakpoint
 ALTER TABLE "markets" ADD COLUMN "voided_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "markets" ADD COLUMN "voided_by" uuid;--> statement-breakpoint
 ALTER TABLE "markets" ADD COLUMN "void_reason" text;--> statement-breakpoint
@@ -24,4 +26,6 @@ ALTER TABLE "markets" ADD CONSTRAINT "markets_paused_by_accounts_id_fk" FOREIGN 
 ALTER TABLE "markets" ADD CONSTRAINT "markets_voided_by_accounts_id_fk" FOREIGN KEY ("voided_by") REFERENCES "public"."accounts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "submissions_held_idx" ON "submissions" USING btree ("challenge_id","verifier_id") WHERE held_at is not null;--> statement-breakpoint
 ALTER TABLE "markets" ADD CONSTRAINT "markets_pause_has_reason" CHECK (("markets"."paused_at" is null) = ("markets"."pause_reason" is null));--> statement-breakpoint
+ALTER TABLE "markets" ADD CONSTRAINT "markets_pause_has_cause" CHECK (("markets"."paused_at" is null) = ("markets"."paused_for" is null));--> statement-breakpoint
+ALTER TABLE "markets" ADD CONSTRAINT "markets_paused_for" CHECK ("markets"."paused_for" in ('admin', 'verifier', 'challenge'));--> statement-breakpoint
 ALTER TABLE "markets" ADD CONSTRAINT "markets_void_has_reason" CHECK (("markets"."voided_at" is null) = ("markets"."void_reason" is null));

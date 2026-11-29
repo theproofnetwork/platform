@@ -200,6 +200,11 @@ export const challenges = pgTable(
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /**
+     * Blocked by an admin, and why (issue #16): it takes no new markets, and its markets are paused until it is
+     * unblocked (`market-admin.ts`), as a blocked verifier's are.
+     */
+    blockedReason: text('blocked_reason'),
+    /**
      * What the home page's search matches: the title (A), then the slug and the
      * values (B), then the description and the statement (C). Values and the
      * statement are split on `.`, `_` and `-`, so `Nat.twin_prime` is found by
@@ -362,6 +367,11 @@ export const markets = pgTable(
     /** The admin's account. */
     pausedBy: uuid('paused_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
     pauseReason: text('pause_reason'),
+    /**
+     * Why it is paused: `admin`, by hand; `verifier` or `challenge`, because that was blocked. Unblocking resumes
+     * only the markets its block paused.
+     */
+    pausedFor: text('paused_for', { enum: ['admin', 'verifier', 'challenge'] }),
     /** Voided by an admin (issue #16, `engine.voidMarket`), with status `voided`. The reason is public. */
     voidedAt: timestamp('voided_at', { withTimezone: true, mode: 'date' }),
     voidedBy: uuid('voided_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
@@ -386,6 +396,8 @@ export const markets = pgTable(
     // A user's page lists the markets they created.
     index('markets_created_by_idx').on(t.createdBy),
     check('markets_pause_has_reason', sql`(${t.pausedAt} is null) = (${t.pauseReason} is null)`),
+    check('markets_pause_has_cause', sql`(${t.pausedAt} is null) = (${t.pausedFor} is null)`),
+    check('markets_paused_for', sql`${t.pausedFor} in ('admin', 'verifier', 'challenge')`),
     check('markets_void_has_reason', sql`(${t.voidedAt} is null) = (${t.voidReason} is null)`),
   ],
 );
@@ -671,7 +683,8 @@ export const marketAdminEvents = pgTable(
     marketId: uuid('market_id')
       .notNull()
       .references(() => markets.id),
-    action: text('action', { enum: ['paused', 'resumed', 'voided'] }).notNull(),
+    /** `void_refused`: an admin with a stake in the market tried to void it, flagged for the other admins. */
+    action: text('action', { enum: ['paused', 'resumed', 'voided', 'void_refused'] }).notNull(),
     /** The admin's account. */
     actorId: uuid('actor_id').references(() => accounts.id, { onDelete: 'set null' }),
     reason: text('reason').notNull(),
@@ -679,7 +692,7 @@ export const marketAdminEvents = pgTable(
   },
   (t) => [
     index('market_admin_events_market_idx').on(t.marketId, t.createdAt),
-    check('market_admin_events_action', sql`${t.action} in ('paused', 'resumed', 'voided')`),
+    check('market_admin_events_action', sql`${t.action} in ('paused', 'resumed', 'voided', 'void_refused')`),
   ],
 );
 
