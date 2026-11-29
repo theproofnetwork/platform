@@ -442,6 +442,8 @@ interface SeededMarket {
   expired?: boolean;
   /** With `closedDaysAgo`: its submission couldn't finish, so it waits 2 days to be submitted again (issue #85). */
   held?: boolean;
+  /** With `closedDaysAgo`: its submission stalled, for an admin to retry or give up on (issue #109). */
+  stalled?: boolean;
 }
 
 async function seedMarkets(
@@ -452,8 +454,10 @@ async function seedMarkets(
   const now = Date.now();
   // Closed ones are created due in 30 days, so they can be traded, and closed after.
   // `closedDaysAgo`: traded while open, then moved past its due date. By default it is left closed, waiting for a
-  // verdict; with 'no', every proof made in time was rejected, so it resolves NO.
-  const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number, ending?: 'no' | 'held']> = [
+  // verdict; with 'no', every proof made in time was rejected, so it resolves NO; with 'held', its proof couldn't
+  // finish; with 'stalled', its proof stalled. Each waiting one is on a challenge of its own, so their submissions
+  // don't count for each other.
+  const specs: Array<[slug: string, dueInDays: number, closedDaysAgo?: number, ending?: 'no' | 'held' | 'stalled']> = [
     // Several due dates on one challenge: markets of one problem, picked in its page's trade box.
     ['collatz', 365],
     ['collatz', 5 * 365],
@@ -465,9 +469,12 @@ async function seedMarkets(
     ['lonely-runner-8', 200],
     ['goldbach-small', 60],
     ['flt-three-counterexample', -3],
-    // Past its due date, its proof couldn't finish: it may be submitted again for 2 days, and the market waits (admins are told).
-    ['twin-primes', 30, 4, 'held'],
+    // Past its due date, its proof stalled: it holds the market until an admin retries it or gives up (issue #109).
+    ['twin-primes', 30, 4, 'stalled'],
     ['erdos-straus', 30, 12],
+    // Past its due date, its proof couldn't finish a day ago: it may be submitted again for 2 days from then, and the
+    // market waits (admins are told, and the admin board lists it; issue #85).
+    ['lonely-runner-8', 30, 3, 'held'],
     // Ran out of time: traded, a proof rejected, nobody proved it by the due date.
     ['twin-primes', 31, 20, 'no'],
     // Due soon, so the countdown shows: a clock ticking down, and a market in its last day.
@@ -514,6 +521,7 @@ async function seedMarkets(
       closedDaysAgo,
       expired: ending === 'no',
       held: ending === 'held',
+      stalled: ending === 'stalled',
     });
   }
   return out;
@@ -1327,17 +1335,15 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
       update submissions s set created_at = m.due_at - interval '20 hours', counts_at = m.due_at - interval '20 hours'
         from markets m where s.id = ${submission.id} and m.id = ${market.id}
     `);
-    if (!market.held) continue;
-    // Three days after the due date (a day ago) it couldn't finish: the market waits 2 days from then.
-    await decide(db, submission.id, { verdict: 'couldnt_finish', reason: 'timeout' });
-    await db.execute(sql`
-      update submissions s set decided_at = m.due_at + interval '3 days'
-        from markets m where s.id = ${submission.id} and m.id = ${market.id}
-    `);
-    // The first failed on our side too often, as the queue leaves it: for an admin to retry or give up (issue #109).
-    if (i === 0) await stall(submission.id);
+    // It failed on our side too often, as the queue leaves it: for an admin to retry or give up (issue #109).
+    if (market.stalled) await stall(submission.id);
+    if (market.held) {
+      // A day ago it couldn't finish: the market waits 2 days from then.
+      await decide(db, submission.id, { verdict: 'couldnt_finish', reason: 'timeout' });
+      await db.execute(sql`update submissions set decided_at = now() - interval '1 day' where id = ${submission.id}`);
+    }
   }
-  // Nothing may settle them: each still waits for its submission's verdict.
+  // Nothing may settle them: each still waits for its submission's verdict, or for it to be submitted again.
   const settled = await settleDue(null, db);
   if (settled.some((id) => closed.some((m) => m.id === id))) throw new Error('a closed market resolved');
   return closed.length;
