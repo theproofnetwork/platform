@@ -15,7 +15,8 @@ export function CodeBlock({
     <pre
       className={cn(
         'bg-highlight px-2 py-1 text-left font-mono text-xs',
-        wrap ? 'break-words whitespace-pre-wrap' : 'overflow-x-auto',
+        // Shaded where it scrolls on (`globals.css`), on its own background.
+        wrap ? 'break-words whitespace-pre-wrap' : 'scroll-shade-x overflow-x-auto [--shade-bg:var(--color-highlight)]',
         selectAll && 'select-all',
         className,
       )}
