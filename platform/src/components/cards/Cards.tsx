@@ -327,17 +327,18 @@ function Layout({
       <div className="@container">
         {/* Side by side from 28rem, so it keeps its chart in a half-width column (the home page's grid, issue #77). */}
         <div className="@md:hidden">{narrow}</div>
-        <div className="hidden items-center gap-5 @md:flex">
-          {/* Without a plot (no trades yet), the left block takes its room. */}
-          <div className={cn('min-w-0 space-y-1.5', plot ? 'w-[38%]' : 'flex-1')}>
+        <div className="hidden items-center gap-4 @md:flex">
+          {/* The title takes what the chart and the numbers leave; without a plot (no trades yet), that too (#171). */}
+          <div className="min-w-0 flex-1 space-y-1.5">
             {title}
             <div className={meta}>
               {a}
               {b}
             </div>
           </div>
-          {plot && <div className="min-w-0 flex-1">{plot}</div>}
-          <div className="flex w-20 shrink-0 flex-col items-end gap-1.5">
+          {plot && <div className="w-[30%] shrink-0">{plot}</div>}
+          {/* As wide as its numbers, so no gap opens between them and the chart (#171). */}
+          <div className="flex min-w-12 shrink-0 flex-col items-end gap-1.5">
             {volume}
             {value}
           </div>
