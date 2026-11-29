@@ -23,21 +23,21 @@ const visible = (html: string) =>
     .replaceAll('&amp;', '&');
 
 describe('the currency (issue #55)', () => {
-  it('I55: is a backslash and a dollar, after the amount and a no-break space', () => {
-    expect([...CURRENCY]).toEqual(['\\', '$']);
-    expect(money(12_500_000n)).toBe('12.50\u202f\\$');
-    expect(money('1184200000')).toBe('1,184.20\u202f\\$');
-    expect(money(-3_000_000n)).toBe('−3.00\u202f\\$');
-    expect(money(100_000_000n, 0)).toBe('100\u202f\\$');
-    expect(signedMoney(12_300_000n)).toBe('+12.30\u202f\\$');
-    expect(signedMoney(-3_000_000n)).toBe('−3.00\u202f\\$');
-    expect(signedMoney(0n)).toBe('0.00\u202f\\$');
-    expect(balance(797_540_000n)).toBe('797.54\u202f\\$');
-    expect(stakeProblem('0.001')).toBe('The smallest stake is 0.01\u202f\\$.');
+  it('is 𝕚, a double-struck i, after the amount and a no-break space (it was \\$, issue #55)', () => {
+    expect(CURRENCY).toBe('\u{1D55A}');
+    expect(money(12_500_000n)).toBe('12.50\u202f𝕚');
+    expect(money('1184200000')).toBe('1,184.20\u202f𝕚');
+    expect(money(-3_000_000n)).toBe('−3.00\u202f𝕚');
+    expect(money(100_000_000n, 0)).toBe('100\u202f𝕚');
+    expect(signedMoney(12_300_000n)).toBe('+12.30\u202f𝕚');
+    expect(signedMoney(-3_000_000n)).toBe('−3.00\u202f𝕚');
+    expect(signedMoney(0n)).toBe('0.00\u202f𝕚');
+    expect(balance(797_540_000n)).toBe('797.54\u202f𝕚');
+    expect(stakeProblem('0.001')).toBe('The smallest stake is 0.01\u202f𝕚.');
     expect(payoutReturn(2_000_000n, 1_000_000n)).toBe('×2.00');
   });
 
-  it('I55: the backslash is visible on a rendered page', () => {
+  it('shows on a rendered page', () => {
     const position: PositionJson = {
       marketId: 'm',
       marketSlug: 'm',
@@ -55,28 +55,23 @@ describe('the currency (issue #55)', () => {
       saleValueMicro: '3900000',
     };
     const text = visible(renderToStaticMarkup(createElement(PositionsTable, { positions: [position] })));
-    expect(text).toContain('4.00\u202f\\$'); // staked
-    expect(text).toContain('10.00\u202f\\$'); // payout
+    expect(text).toContain('4.00\u202f𝕚'); // staked
+    expect(text).toContain('10.00\u202f𝕚'); // payout
     // The Value switch, `\$` shown as typed (#78).
-    expect(text).toContain('(%/\\$)');
+    expect(text).toContain('(%/𝕚)');
   });
 
-  it('I55: never goes through Markdown, where \\$ would lose its backslash; a code span keeps it', () => {
-    // Why the symbol is kept out of the renderer: there it is an escape.
-    const plain = visible(renderToStaticMarkup(createElement(Markdown, null, 'costs \\$5')));
-    expect(plain).toContain('costs $5');
-    expect(plain).not.toContain('\\$');
-    // In a code span the backslash is literal, which is how Markdown text for people writes it.
-    expect(visible(renderToStaticMarkup(createElement(Markdown, null, 'costs `\\$5`')))).toContain('costs \\$5');
+  it('passes through Markdown as it is: no escape to lose, unlike \\$', () => {
+    expect(visible(renderToStaticMarkup(createElement(Markdown, null, 'costs 5 𝕚')))).toContain('costs 5 𝕚');
   });
 
-  it('I55: the agent guide and the API docs write it in code spans, so it survives rendering', () => {
+  it('the agent guide and the API docs name it, and the old \\$ is gone from them', () => {
     const guide = agentGuide('https://example.org');
-    expect(guide).toContain('written `\\$` (after the amount, as in `12.50 \\$`');
+    expect(guide).toContain('written `𝕚` (after the amount, as in `12.50 𝕚`');
+    expect(guide).not.toContain('\\$');
     const docs = JSON.stringify(openApiDocument());
-    expect(docs).toContain('Amounts are in `\\\\$`, the play currency');
-    // Outside code spans no bare `\$` that a Markdown renderer would eat.
-    expect(docs.replace(/`[^`]*`/g, '')).not.toContain('\\\\$');
+    expect(docs).toContain('Amounts are in `𝕚`, the play currency');
+    expect(docs).not.toContain('\\\\$');
   });
 
   it('I55: no page, component or text for agents says "credits" any more', () => {

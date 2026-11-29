@@ -83,7 +83,7 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
   },
   { field: 'due', aliases: ['deadline'], example: 'due<2027-06', means: 'the due date: a year, month or day, UTC' },
   { field: 'yes', aliases: ['p', 'chance'], example: 'yes>=70', means: 'the YES price, in %' },
-  { field: 'volume', aliases: ['vol'], example: 'volume>100', means: '\\$ traded' },
+  { field: 'volume', aliases: ['vol'], example: 'volume>100', means: '𝕚 traded' },
   { field: 'trades', aliases: ['fills'], example: 'trades>=5', means: 'number of fills' },
 ];
 
@@ -503,5 +503,5 @@ export function rankTerms(node: SearchNode | null): string[] {
 
 /** `%value%` for ILIKE, with `\`, `%` and `_` escaped (backslash is ILIKE's default escape). */
 export function containsPattern(value: string): string {
-  return `%${value.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  return `%${value.replace(/[\\%_]/g, (c) => `𝕚{c}`)}%`;
 }

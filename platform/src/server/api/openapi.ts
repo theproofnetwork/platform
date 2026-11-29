@@ -412,7 +412,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.TradeRequest) },
       ok: { status: 200, schema: S.Quote, description: 'The quote.' },
       errors: {
-        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
         409: 'market_not_open, market_closed or insufficient_shares.',
       },
@@ -429,7 +429,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
-        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 \\$`.',
+        400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 𝕚`.',
         404: 'not_found',
         409: 'market_not_open, slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
@@ -1062,7 +1062,7 @@ export function openApiDocument() {
       version: '1.0.0',
       description:
         'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
-        'Amounts are in `\\$`, the play currency, as integer micro-units (`1 \\$` = 1,000,000) sent as decimal strings. ' +
+        'Amounts are in `𝕚`, the play currency, as integer micro-units (`1 𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API.',
     },
