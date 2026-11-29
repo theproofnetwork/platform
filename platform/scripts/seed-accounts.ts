@@ -8,7 +8,8 @@ import { getAuth } from '@/server/better-auth';
 import type { Db } from '@/server/ledger';
 
 /**
- * The seed's two people for testing: a plain trader and an admin. They are
+ * The seed's people for testing: a plain trader, an admin, and a trader with
+ * the problem page's pro layout on (#211). They are
  * ordinary accounts with a password, signed in at `/sign-in` like anyone
  * else; the admin is an admin because `.env.example` lists its address in
  * `ADMIN_EMAILS`. Their addresses are not on the institution allowlist, so
@@ -19,6 +20,8 @@ export const SEED_ACCOUNTS = {
   dev: { email: 'dev@proofexchange.test', name: 'Dev' },
   // The seed also makes it the platform account, @qedmarket (`setPlatformAccount`, #78).
   admin: { email: 'admin@proofexchange.test', name: 'qedmarket' },
+  // A trader with the pro layout on (`accounts.proLayout`, #211).
+  pro: { email: 'pro@example.com', name: 'Pro' },
 } as const;
 
 export type SeedAccountKind = keyof typeof SEED_ACCOUNTS;

@@ -35,7 +35,7 @@ export type EventName =
   | 'finish_left'
   // trading
   | 'market_picked'
-  // a problem page's tab: history or prediction (issue #77), discussion or activity (#171)
+  // a problem page's tab: history, prediction or (pro layout, #211) trades (issue #77), discussion or activity (#171)
   | 'problem_tab'
   // a discussion searched (issue #77)
   | 'comments_searched'
@@ -90,8 +90,8 @@ export interface EventData {
   signedIn?: boolean;
   /** A toggle's new state. */
   on?: boolean;
-  /** A problem page's chart tab (issue #77), or the tab beside its chart: discussion or activity (#171). */
-  tab?: 'history' | 'prediction' | 'discussion' | 'activity';
+  /** A problem page's chart tab (issue #77; trades in the pro layout, #211), or discussion or activity (#171). */
+  tab?: 'history' | 'prediction' | 'trades' | 'discussion' | 'activity';
   /**
    * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'link'; how much a sell was:
    * '10' | '50' | '100' | 'custom'; a sort: 'top' | 'new' | …; a reaction's emoji; a finish step:

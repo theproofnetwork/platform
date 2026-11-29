@@ -197,6 +197,13 @@
       "when": 1795969832516,
       "tag": "0027_search_retrieval",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795993679708,
+      "tag": "0028_pro_layout",
+      "breakpoints": true
     }
   ]
 }

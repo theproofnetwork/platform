@@ -9,14 +9,14 @@ vi.mock('next/navigation', () => ({
 }));
 const { Comments } = await import('@/app/problems/[slug]/Comments');
 
-const render = () =>
+const render = (activity: boolean = true) =>
   renderToStaticMarkup(
     createElement(Comments, {
       problemId: 'p',
       initial: { comments: [], replies: [], nextCursor: null, total: 3 },
       viewer: { signedIn: false, handle: null },
       version: 0,
-      activity: createElement('table', { id: 'the-tape' }),
+      activity: activity ? createElement('table', { id: 'the-tape' }) : undefined,
     }),
   );
 
@@ -38,5 +38,13 @@ describe('Activity beside Discussion (#171)', () => {
     const panel = html.slice(html.lastIndexOf('<div', html.lastIndexOf('role="tabpanel"')));
     expect(panel).toContain('data-state="inactive"');
     expect(panel).toContain('id="the-tape"');
+  });
+});
+
+describe('the pro layout (#211)', () => {
+  it('without the trades passed in, the discussion has no Activity tab: they are a tab beside the charts', () => {
+    const html = render(false);
+    expect(html).toContain('Discussion (3)');
+    expect(html).not.toContain('Activity');
   });
 });

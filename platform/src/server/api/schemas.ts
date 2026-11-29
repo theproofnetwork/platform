@@ -1274,6 +1274,10 @@ export const Me = z
       description:
         'Whether you are emailed when a market you hold shares in, or one of a problem you follow, resolves.',
     }),
+    proLayout: z.boolean().meta({
+      description:
+        'Whether the website shows a problem’s page in the pro layout: the trading widget under the charts, every trade in a tab beside them. A display setting; the API ignores it.',
+    }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
     banned: z.boolean().meta({
@@ -1322,6 +1326,7 @@ export const UpdateMeRequest = z
   .object({
     mentionMailOptIn: z.boolean().optional(),
     marketMailOptIn: z.boolean().optional(),
+    proLayout: z.boolean().optional(),
     displayName: z
       .string()
       .trim()
