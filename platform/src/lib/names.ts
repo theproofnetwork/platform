@@ -164,6 +164,6 @@ export function cleanDisplayName(name: string): string {
 
 /**
  * The handle of the platform's own account (#78), shown with the official tick. The tick comes from the account's
- * `is_platform` flag, never from the handle; the handle is only kept from everyone else (`handleFrom`).
+ * `is_platform` flag (or an admin's `is_admin`), never from the handle; the handle is only kept from everyone else (`handleFrom`).
  */
 export const PLATFORM_HANDLE = 'qedmarket';

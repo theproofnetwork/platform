@@ -8,8 +8,8 @@ import { indexSearchDocuments } from '@/server/search-index';
  * Also creates two accounts to test with (`seed-accounts.ts`), a trader and
  * an admin, which sign in at `/sign-in` with their email and password, and
  * prints an API token for each. The password, the same for both, is
- * `SEED_DEV_PASSWORD`, or `1234`. The admin is one only while
- * its address is in `ADMIN_EMAILS`. It is also the platform's own account,
+ * `SEED_DEV_PASSWORD`, or `1234`. The admin is one through its account's
+ * `is_admin`. It is also the platform's own account,
  * @qedmarket, shown with the official tick (#78).
  *
  * Everything goes through the same server functions the API uses (accounts,
@@ -1509,7 +1509,7 @@ async function main() {
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
   console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
-accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
+accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}
   pro:    ${SEED_ACCOUNTS.pro.email}   (a trader with the pro layout on)`);

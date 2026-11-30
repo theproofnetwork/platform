@@ -79,7 +79,10 @@ export const Handle = z.string().min(1).max(100).meta({ description: 'An account
 /** Whether an account is the platform's own (#78): one account, `qedmarket`, shown with the official tick. */
 export const OfficialAccount = z
   .boolean()
-  .meta({ description: '`true` for the platform’s own account, @qedmarket, shown with the official tick.' });
+  .meta({
+    description:
+      '`true` for the platform’s own account, @qedmarket, and for the admins’ accounts (#244): shown with the official tick.',
+  });
 /** An absolute link to an object's page on the site (issue #18). */
 export const PageUrl = z.string().meta({ description: 'Its page on the site, absolute.' });
 /** A problem's short id (issue #38). */

@@ -64,6 +64,12 @@ export const accounts = pgTable(
      */
     isPlatform: boolean('is_platform').notNull().default(false),
     /**
+     * An admin: a signed-in session of this account gets the `admin` scope, and the account shows the official tick
+     * as the platform account does. Set by operators against the database (`npm run account:admin`), never through
+     * the API, so making someone an admin needs no deploy.
+     */
+    isAdmin: boolean('is_admin').notNull().default(false),
+    /**
      * The institution of the confirmed address this account signed up with
      * (`server/institution-domains.ts`), as the allowlist named it then; `null` for bots.
      */

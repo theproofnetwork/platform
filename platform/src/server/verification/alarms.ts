@@ -36,11 +36,12 @@ export class MemoryAlarms implements Alarms {
 
 /**
  * One JSON line on stderr (the host ships container logs to Loki), and a mail
- * to every address in `ADMIN_EMAILS`. A failing mail never stops verification.
+ * to every admin (`server/admins.ts` `adminAddresses`, read for each alarm so a
+ * new admin gets them without a deploy). A failing mail never stops verification.
  */
 export class OperatorAlarms implements Alarms {
   constructor(
-    private readonly recipients: string[],
+    private readonly recipients: string[] | (() => Promise<string[]>),
     private readonly siteUrl: string,
   ) {}
 
@@ -56,7 +57,14 @@ export class OperatorAlarms implements Alarms {
         ...(alarm.marketId ? [{ kind: 'p' as const, text: `Market ${alarm.marketId}` }] : []),
       ],
     });
-    for (const to of this.recipients) {
+    const recipients =
+      typeof this.recipients === 'function'
+        ? await this.recipients().catch((error: unknown) => {
+            console.error(JSON.stringify({ level: 'error', msg: 'alarm recipients unreadable', error: String(error) }));
+            return [];
+          })
+        : this.recipients;
+    for (const to of recipients) {
       await sendMail({ to, ...mail }).catch((error: unknown) => {
         console.error(JSON.stringify({ level: 'error', msg: 'alarm mail failed', to, error: String(error) }));
       });

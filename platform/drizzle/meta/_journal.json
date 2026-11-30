@@ -211,6 +211,13 @@
       "when": 1796034032416,
       "tag": "0029_show_institution",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796050985228,
+      "tag": "0030_admins",
+      "breakpoints": true
     }
   ]
 }

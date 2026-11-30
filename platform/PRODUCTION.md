@@ -15,7 +15,7 @@ behind the shared login. Steps 8 to 11 and going public (12.2) are still to do, 
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Workers Paid plan?                                       | The Free plan's CPU limit caused 10–20 % errors (1102) on staging (#48).                                                                                         |
 | A separate AWS stack for production, or share staging's? | Separate keeps the budgets and scaler users apart (step 4).                                                                                                      |
-| Who are the admins?                                      | Their emails go into `ADMIN_EMAILS`; they register the verifier and can pause or void markets.                                                                   |
+| Who are the admins?                                      | Their accounts are made admins after they sign up (step 8); they register the verifier, get the alarms and can pause or void markets.                            |
 | Which account opens the first markets, with what money?  | It pays each market's collateral (play money) and each challenge check (real money from its wallet, step 11). The platform's own account only after deciding so. |
 | Public at once, or behind the shared login first?        | Set `SITE_PASSWORD` for a soft launch; leave it unset to be public.                                                                                              |
 | Which open problems, with which due date?                | `create_markets.py` selects by theorem, module or tag.                                                                                                           |
@@ -66,7 +66,6 @@ alike. Without it, the config describes staging. What production sets:
 | `name`             | e.g. `proofexchange-web-prod`                                         |
 | `domains`          | `qedmarket.com` and `www.qedmarket.com` (which redirects to the apex) |
 | `BETTER_AUTH_URL`  | `https://qedmarket.com`                                               |
-| `ADMIN_EMAILS`     | the admins' real addresses, not the test account                      |
 | `UMAMI_WEBSITE_ID` | a website of its own in Umami, or none                                |
 | `VERIFY`           | the prod verification Worker                                          |
 | `DB`               | the Hyperdrive id of `app` from step 2                                |
@@ -109,12 +108,15 @@ after each executor change; nodes already running keep their version until they 
 
 ## 8. Accounts
 
-1. Each admin signs up at the site with the address listed in `ADMIN_EMAILS`, and gets the admin scope from it.
+1. Each admin signs up at the site and confirms their address. Then, against the prod database:
+   `npm run account:admin -- --handle <their handle>` (`--revoke` takes it back). A signed-in session of an admin gets
+   the admin scope, the account shows the official tick, and its confirmed address gets the operator alarms. No deploy
+   is needed. Until the first admin is made, nobody can register the verifier or pause and void markets.
 2. **The platform's account** (handle `qedmarket`, shown with the official tick): sign up a fresh account (the tick
    shows on everything it ever wrote), then, against the prod database:
    `npm run account:platform -- --handle <its handle>`.
 3. The account that opens markets makes an API key (account page) with the `trade` scope, for step 11. API keys
-   never carry the admin scope: that comes only with a signed-in session of an address in `ADMIN_EMAILS`.
+   never carry the admin scope: that comes only with a signed-in session of an admin account.
 
 ## 9. The official verifier
 
