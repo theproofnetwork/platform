@@ -2,7 +2,8 @@
 # domain, shared by staging and production, so its own root with its own state. See ../README.md.
 #
 # Not here: Cloudflare Email Routing's own records (the root MX records and the cf2024-1 DKIM key,
-# read-only in the API) and its rules (every address forwards to one inbox; set in the dashboard).
+# read-only in the API) and its rules, set in the dashboard: benedict@ and yannick@ forward to their
+# owners, and the catch-all runs the Email Worker qedmarket-mail-catchall, which forwards to both.
 
 terraform {
   required_version = "~> 1.13"
