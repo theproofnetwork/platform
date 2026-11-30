@@ -69,12 +69,15 @@ function tone(v: number): string {
 export function RankingTable({
   rows,
   me,
+  meHidden = false,
   withInstitution = false,
   columns,
   head,
 }: {
   rows: RankRow[];
   me: string | null;
+  /** The viewer turned "Show me on the ranking" off (#260): why its own row isn't listed. */
+  meHidden?: boolean;
   /** An institution column, each name linking to its board (#239). */
   withInstitution?: boolean;
   columns: number;
@@ -140,7 +143,13 @@ export function RankingTable({
                         {r.listed ? (
                           'you'
                         ) : (
-                          <Tip content="You're listed once you comment, open a market or submit a proof. Until then only you see this row.">
+                          <Tip
+                            content={
+                              meHidden
+                                ? 'You turned off Show me on the ranking, on your account page. Only you see this row.'
+                                : "You're listed once you comment, open a market or submit a proof. Until then only you see this row."
+                            }
+                          >
                             <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
                               you, not listed
                             </span>

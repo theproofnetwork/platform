@@ -46,6 +46,9 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 - **The ranking lists a trader from the first trade,** in any market (#257), not once a market it traded in resolves:
   otherwise it stays empty until the first market resolves. Who may be listed doesn't change (a public profile), and
   the figures still count resolved markets only, so a new trader shows a profit of 0 and no ROI or win rate.
+- **Anyone can leave the ranking** (`showOnRanking`, on by default, #260): off, the account is on no ranking or
+  institution's board and counts for none, while its profile, comments and proofs stay as they are. On by default so
+  the ranking fills from the first trade; one checkbox for whoever would rather not be on it.
 
 ## Overview
 

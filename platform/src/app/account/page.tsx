@@ -48,17 +48,23 @@ export default async function AccountPage() {
         />
       </section>
 
-      {account.institution && (
-        <section>
-          <h2 className="text-xl">Ranking</h2>
+      <section>
+        <h2 className="text-xl">Ranking</h2>
+        <AccountSetting
+          field="showOnRanking"
+          initial={account.showOnRanking}
+          label="Show me on the ranking"
+          hint="Your handle, rounded profit and results in resolved markets, once you have traded. Off, you are left out of the ranking and your institution's board; only you see your own row."
+        />
+        {account.institution && (
           <AccountSetting
             field="showInstitution"
             initial={account.showInstitution}
             label={`Show ${account.institution} on the ranking`}
             hint="Next to your handle on the ranking, and you listed on your institution's own board. Off, your institution is used only to check that you may take part."
           />
-        </section>
-      )}
+        )}
+      </section>
 
       <section>
         <h2 className="text-xl">API tokens</h2>

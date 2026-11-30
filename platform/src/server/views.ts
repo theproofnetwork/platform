@@ -2032,7 +2032,7 @@ export async function ranking(
   // Who may be listed: anyone (not the house) who did something public, without agents when they are left out;
   // on an institution's board, only its accounts that show it.
   const board = q.institution ?? null;
-  const listed = sql`(${hasPublicProfile(q.agents)}
+  const listed = sql`(${mayBeListed(q.agents)}
         and ${board === null ? sql`true` : sql`(a.institution = ${board} and a.show_institution)`})`;
   const viewer = q.viewer ?? null;
   // The viewer's own row, on an institution's board only when the viewer is from it.
@@ -2132,10 +2132,11 @@ export async function ranking(
 
 /**
  * Whether account `a` may be listed on the ranking: anyone but the house who did something public (commented,
- * opened a market or a challenge, or submitted), without agents when they are left out.
+ * opened a market or a challenge, or submitted) and hasn't left the ranking (`show_on_ranking`, #260), without
+ * agents when they are left out.
  */
-function hasPublicProfile(agents: boolean) {
-  return sql`(${agents ? sql`true` : sql`not a.is_bot`}
+function mayBeListed(agents: boolean) {
+  return sql`(${agents ? sql`true` : sql`not a.is_bot`} and a.show_on_ranking
         and (exists (select 1 from ${comments} c where c.account_id = a.id)
           or exists (select 1 from ${markets} m where m.created_by = a.id)
           or exists (select 1 from ${challenges} ch where ch.created_by = a.id)
@@ -2150,7 +2151,7 @@ function hasPublicProfile(agents: boolean) {
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
-    where not a.is_house and a.show_institution and a.institution is not null and ${hasPublicProfile(true)}
+    where not a.is_house and a.show_institution and a.institution is not null and ${mayBeListed(true)}
       and (exists (select 1 from ${orders} o where o.account_id = a.id)
         or exists (select 1 from ${submissions} s where s.account_id = a.id and s.status = 'passed'))
     group by a.institution

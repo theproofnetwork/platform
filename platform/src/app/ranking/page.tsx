@@ -104,7 +104,16 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
         sort={sort === 'profit' ? null : sort}
         order={order === 'desc' ? null : order}
       />
-      {viewer && yours && !viewer.showInstitution && (
+      {viewer && !viewer.showOnRanking && (
+        <p className="mt-1 font-sans text-xs text-muted">
+          You&apos;re not shown on the ranking.{' '}
+          <Link href="/account" className="underline">
+            Turn it on
+          </Link>{' '}
+          to be listed.
+        </p>
+      )}
+      {viewer && viewer.showOnRanking && yours && !viewer.showInstitution && (
         <p className="mt-1 font-sans text-xs text-muted">
           You don&apos;t show {yours} on the ranking.{' '}
           <Link href="/account" className="underline">
@@ -120,6 +129,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
       ) : (
         <RankingTable
           me={me}
+          meHidden={viewer ? !viewer.showOnRanking : false}
           withInstitution={withInstitution}
           columns={COLUMNS.length + (withInstitution ? 3 : 2)}
           rows={rows.map((r) => ({

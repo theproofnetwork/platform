@@ -754,6 +754,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     marketMailOptIn: account.marketMailOptIn,
     proLayout: account.proLayout,
     showInstitution: account.showInstitution,
+    showOnRanking: account.showOnRanking,
     scopes: [...scopes],
     terms: presentTerms(account),
     banned: account.bannedAt !== null,
@@ -766,7 +767,7 @@ export const getMe = route(async (req) => {
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, `proLayout`, `showInstitution`, and the name shown for them. */
+/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, `proLayout`, `showInstitution`, `showOnRanking`, and the name shown for them. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
@@ -792,6 +793,9 @@ export const patchMe = route(async (req) => {
       .update(accounts)
       .set({ showInstitution: body.showInstitution })
       .where(eq(accounts.id, principal.account.id));
+  }
+  if (body.showOnRanking !== undefined) {
+    await db.update(accounts).set({ showOnRanking: body.showOnRanking }).where(eq(accounts.id, principal.account.id));
   }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });

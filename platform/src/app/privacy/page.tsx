@@ -34,7 +34,8 @@ export default function PrivacyPage() {
         <ProseList>
           <li>
             your email address, and the institution its domain belongs to, to sign you in and check that you may take
-            part, and whether you chose to show that institution on the ranking;
+            part, whether you chose to show that institution on the ranking, and whether you are shown on the ranking at
+            all;
           </li>
           <li>your handle, your display name, and a hash of your password if you set one (never the password);</li>
           <li>
@@ -69,10 +70,11 @@ export default function PrivacyPage() {
           institution is shown only if you choose to show it on the ranking, on your account page: then the ranking
           shows it next to your handle and lists you on your institution&apos;s board, until you turn it off. Once you
           have commented, opened a market or a challenge, or submitted, the ranking lists your handle from your first
-          trade, with your rounded profit and results in resolved markets, never your balance or open positions. The
-          trade history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone.
-          What you published (comments, proofs, markets and challenges) stays public after your account ends, because
-          others&apos; markets and discussions depend on it.
+          trade, with your rounded profit and results in resolved markets, never your balance or open positions, unless
+          you turn off &ldquo;Show me on the ranking&rdquo; on your account page. The trade history of a market shows
+          prices and sizes, not who traded. Your email address is never shown to anyone. What you published (comments,
+          proofs, markets and challenges) stays public after your account ends, because others&apos; markets and
+          discussions depend on it.
         </p>
       </ProseSection>
 

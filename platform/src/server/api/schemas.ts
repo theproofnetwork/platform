@@ -1312,6 +1312,10 @@ export const Me = z
       description:
         'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). Off by default.',
     }),
+    showOnRanking: z.boolean().meta({
+      description:
+        'Whether you are listed on the ranking and on your institution’s board (#260). On by default; off, you are left out of both, and only you see your own row.',
+    }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
     banned: z.boolean().meta({
@@ -1362,6 +1366,7 @@ export const UpdateMeRequest = z
     marketMailOptIn: z.boolean().optional(),
     proLayout: z.boolean().optional(),
     showInstitution: z.boolean().optional(),
+    showOnRanking: z.boolean().optional(),
     displayName: z
       .string()
       .trim()

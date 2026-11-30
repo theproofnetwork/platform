@@ -92,6 +92,8 @@ export const accounts = pgTable(
      * sign-up (`/privacy`).
      */
     showInstitution: boolean('show_institution').notNull().default(false),
+    /** Whether the account may be listed on the ranking and its institution's board (#260). On by default. */
+    showOnRanking: boolean('show_on_ranking').notNull().default(true),
     /**
      * How many of its runs may wait or run at once (`server/compute/quota.ts`, #249). `null`: no limit, as for
      * `qedmarket`, which seeds many markets. Set by an operator in the database.

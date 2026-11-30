@@ -1,0 +1,1 @@
+ALTER TABLE "accounts" ADD COLUMN "show_on_ranking" boolean DEFAULT true NOT NULL;
