@@ -52,7 +52,8 @@ Production has its own stack in the same account: `proofexchange-nodes-prod`, fr
 `proofexchange-node-scaler-prod`, whose access key the verification Worker gets. Then `runner-budget.yaml` in
 `us-east-1` with `Suffix=-prod` (alert email, monthly budget; staging uses $80). **Not done yet:** the organization's
 policy allows CloudFormation only in `eu-north-1` now, and budgets exist only in `us-east-1`. Until there is a budget,
-the verification Worker keeps to its default of 2 compute and 1 fetch machines.
+the verification Worker keeps to its default of 2 compute and 1 fetch machines. Change those in the database, without a
+deploy: `npm run pool:max -- --pool compute --max 4` (no arguments shows them, `--clear` goes back to the Worker's).
 
 ## 5. The Workers
 

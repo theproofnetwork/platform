@@ -6,7 +6,8 @@
   // nodes", until 2027-11-30), HEARTBEAT_URL (optional: the Uptime Kuma push URL of the monitor "proofexchange
   // verification heartbeat (prod)" on ben-docker-1; a secret because whoever has it can report the Worker alive).
   // Machines: at most 2 compute and 1 fetch (the defaults, src/verify-worker/index.ts) until there is a budget for
-  // production (infra/aws/runner-budget.yaml); raise them with MAX_COMPUTE_NODES and MAX_FETCH_NODES here.
+  // production (infra/aws/runner-budget.yaml); raise them in the database with `npm run pool:max` (#255), or with
+  // MAX_COMPUTE_NODES and MAX_FETCH_NODES here.
   "name": "proofexchange-verify-prod",
   "account_id": "a5919e89cd62948d92e662cacb7f7efa",
   "main": "src/verify-worker/index.ts",

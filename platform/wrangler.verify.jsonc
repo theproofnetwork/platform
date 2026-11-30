@@ -27,7 +27,8 @@
     "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",
     // Ubuntu 24.04.
     "AWS_IMAGE_ID": "ami-08e03b36885006906",
-    // The most machines the scaler runs at once, per pool (the code's default: 2 compute, 1 fetch).
+    // The most machines the scaler runs at once, per pool (the code's default: 2 compute, 1 fetch), unless the
+    // database's verify.pools says otherwise: change it there with `npm run pool:max`, no deploy needed (#255).
     "MAX_COMPUTE_NODES": "20",
     "MAX_FETCH_NODES": "20"
   }

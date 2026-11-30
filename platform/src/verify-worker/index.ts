@@ -14,7 +14,7 @@ import { ec2 } from './aws';
 import { diskGbFor, MACHINE } from './machine';
 import { presign, type StoreCredentials } from './presign';
 import { readSources } from './sources';
-import { bootScript, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
+import { bootScript, MAX_MACHINES, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
 interface Env {
@@ -46,17 +46,13 @@ interface Env {
    * Postgres raises an alarm (it can't raise one itself). Off when unset.
    */
   HEARTBEAT_URL?: string;
-  /** Machines at once. */
+  /** Machines at once, unless `verify.pools` says otherwise (`npm run pool:max`, #255). */
   MAX_COMPUTE_NODES?: string;
   MAX_FETCH_NODES?: string;
 }
 
 /** A machine without work ends after this long. */
 const IDLE_SECONDS = { fetch: 180, compute: 300 };
-
-/** Never many, whatever is configured. */
-/** At most this many machines per pool, whatever a setting says: a typo can't start a fleet. */
-const MAX_MACHINES = 20;
 
 function machines(value: string | undefined, standard: number): number {
   const n = Number(value ?? standard);
