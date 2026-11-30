@@ -29,3 +29,8 @@ export function navLinks(signedIn: boolean, admin = false) {
     (l) => (signedIn || !('signedIn' in l && l.signedIn)) && (admin || !('admin' in l && l.admin)),
   );
 }
+
+/** One institution's board on the ranking (#239). */
+export function institutionBoardPath(name: string): string {
+  return `${rankingPath}?${new URLSearchParams({ institution: name })}`;
+}

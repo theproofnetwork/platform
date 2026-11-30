@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
 import { money, pct, signedMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
+import { institutionBoardPath } from '@/lib/nav';
 
 /** A ranking row as the page hands it over: amounts as strings of micro-units. */
 export interface RankRow {
@@ -16,6 +17,8 @@ export interface RankRow {
   isBot: boolean;
   /** The platform's own account: the official tick (#78). */
   official: boolean;
+  /** Only when the account shows it (#239). */
+  institution: string | null;
   profitMicro: string;
   roi: number | null;
   winRate: number | null;
@@ -66,11 +69,14 @@ function tone(v: number): string {
 export function RankingTable({
   rows,
   me,
+  withInstitution = false,
   columns,
   head,
 }: {
   rows: RankRow[];
   me: string | null;
+  /** An institution column, each name linking to its board (#239). */
+  withInstitution?: boolean;
   columns: number;
   head: React.ReactNode;
 }) {
@@ -143,6 +149,15 @@ export function RankingTable({
                       </span>
                     )}
                   </Td>
+                  {withInstitution && (
+                    <Td className="pl-4 font-sans text-[13px] text-muted">
+                      {r.institution && (
+                        <Link href={institutionBoardPath(r.institution)} className="hover:underline">
+                          {r.institution}
+                        </Link>
+                      )}
+                    </Td>
+                  )}
                   <Td numeric className={`pl-5 ${tone(Number(r.profitMicro))}`}>
                     {signedMoney(BigInt(r.profitMicro), 0)}
                   </Td>

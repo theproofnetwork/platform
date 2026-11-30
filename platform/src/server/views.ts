@@ -1995,11 +1995,18 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
  * Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
  * handle; a trader without the sorted figure (no resolved market for `roi`
  * and `winRate`) comes last.
+ *
+ * An account's institution is shown only when it turned `showInstitution` on
+ * (#239), and `null` otherwise. `institution` ranks only that institution's
+ * accounts that show it, among themselves; the viewer's own row comes too
+ * when the viewer is from it, unlisted until it shows its institution.
  */
 export async function ranking(
   q: {
     limit: number;
     agents: boolean;
+    /** Only this institution's board (#239). */
+    institution?: string;
     sort?: RankingSort;
     order?: 'asc' | 'desc';
     /**
@@ -2020,18 +2027,20 @@ export async function ranking(
     volume: sql`volume`,
     proofs: sql`proofs`,
   }[sort];
-  // Who may be listed: anyone (not the house) who did something public, without agents when they are left out.
-  const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
-        and (exists (select 1 from ${comments} c where c.account_id = a.id)
-          or exists (select 1 from ${markets} m where m.created_by = a.id)
-          or exists (select 1 from ${challenges} ch where ch.created_by = a.id)
-          or exists (select 1 from ${submissions} s where s.account_id = a.id)))`;
+  // Who may be listed: anyone (not the house) who did something public, without agents when they are left out;
+  // on an institution's board, only its accounts that show it.
+  const board = q.institution ?? null;
+  const listed = sql`(${hasPublicProfile(q.agents)}
+        and ${board === null ? sql`true` : sql`(a.institution = ${board} and a.show_institution)`})`;
   const viewer = q.viewer ?? null;
+  // The viewer's own row, on an institution's board only when the viewer is from it.
+  const isViewer = sql`(a.id = ${viewer} ${board === null ? sql`` : sql`and a.institution = ${board}`})`;
   const result = await database.execute<{
     handle: string;
     display_name: string;
     is_bot: boolean;
     is_platform: boolean;
+    institution: string | null;
     profit: string;
     invested: string;
     roi: number | null;
@@ -2044,8 +2053,10 @@ export async function ranking(
     listed_pos: string;
   }>(sql`
     with public_accounts as (
-      select a.id, a.handle, a.display_name, a.is_bot, a.is_platform, ${listed} as listed from ${accounts} a
-      where not a.is_house and (${listed} or a.id = ${viewer})
+      select a.id, a.handle, a.display_name, a.is_bot, a.is_platform,
+        case when a.show_institution then a.institution end as institution, ${listed} as listed
+      from ${accounts} a
+      where not a.is_house and (${listed} or ${isViewer})
     ),
     per_market as (
       select o.account_id, o.market_id,
@@ -2071,7 +2082,7 @@ export async function ranking(
       where status = 'passed' and account_id in (select id from public_accounts) group by account_id
     ),
     rows as (
-      select p.id, p.handle, p.display_name, p.is_bot, p.is_platform,
+      select p.id, p.handle, p.display_name, p.is_bot, p.is_platform, p.institution,
         p.listed and (act.trades is not null or pr.proofs is not null) as listed,
         coalesce(r.profit, 0) as profit,
         coalesce(r.invested, 0) as invested,
@@ -2101,6 +2112,7 @@ export async function ranking(
     displayName: r.display_name,
     isBot: r.is_bot,
     official: r.is_platform,
+    institution: r.institution,
     url: pageUrl(userPath(r.handle)),
     profitMicro: coarseSigned(BigInt(r.profit)),
     investedMicro: coarseStakeMicro(BigInt(r.invested)),
@@ -2110,6 +2122,35 @@ export async function ranking(
     volumeMicro: coarseStakeMicro(BigInt(r.volume)),
     proofs: Number(r.proofs),
   }));
+}
+
+/**
+ * Whether account `a` may be listed on the ranking: anyone but the house who did something public (commented,
+ * opened a market or a challenge, or submitted), without agents when they are left out.
+ */
+function hasPublicProfile(agents: boolean) {
+  return sql`(${agents ? sql`true` : sql`not a.is_bot`}
+        and (exists (select 1 from ${comments} c where c.account_id = a.id)
+          or exists (select 1 from ${markets} m where m.created_by = a.id)
+          or exists (select 1 from ${challenges} ch where ch.created_by = a.id)
+          or exists (select 1 from ${submissions} s where s.account_id = a.id)))`;
+}
+
+/**
+ * The institutions with a board on the ranking (#239): those with an account that shows its institution and is
+ * on the ranking (a public profile, and a trade in a resolved market or a proof that passed), with how many such
+ * accounts, the most first, then by name. Never an institution only hidden accounts are from.
+ */
+export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
+  const result = await database.execute<{ name: string; traders: number }>(sql`
+    select a.institution as name, count(*)::int as traders from ${accounts} a
+    where not a.is_house and a.show_institution and a.institution is not null and ${hasPublicProfile(true)}
+      and (exists (select 1 from ${orders} o join ${markets} m on m.id = o.market_id
+                   where o.account_id = a.id and m.status = 'resolved')
+        or exists (select 1 from ${submissions} s where s.account_id = a.id and s.status = 'passed'))
+    group by a.institution
+    order by traders desc, name asc`);
+  return result.rows.map((r) => ({ name: r.name, traders: Number(r.traders) }));
 }
 
 /** A point of a market's YES price history. */

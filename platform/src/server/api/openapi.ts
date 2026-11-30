@@ -476,6 +476,17 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/ranking/institutions',
+      tags: ['accounts'],
+      summary: 'Institutions with a board on the ranking',
+      description:
+        'Each institution some account on the ranking shows (`showInstitution` on `/me`), with how many. `GET /ranking?institution=` ranks one among itself.',
+      ok: { status: 200, schema: S.RankedInstitutions, description: 'The institutions.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/markets/{id}/orders',
       tags: ['markets'],
       summary: 'The price tape',

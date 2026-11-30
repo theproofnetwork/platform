@@ -481,14 +481,26 @@ export const listTags = route(async (req) => {
 export const getRanking = route(async (req) => {
   const principal = await authenticate(req);
   const q = parseQuery(req, S.RankingQuery);
-  const rows = await views.ranking({ limit: q.limit, agents: q.agents !== false, sort: q.sort, order: q.order });
+  const rows = await views.ranking({
+    limit: q.limit,
+    agents: q.agents !== false,
+    sort: q.sort,
+    order: q.order,
+    institution: q.institution,
+  });
   // Without a viewer every row is listed: the field is the page's.
   const items = rows.map((row) => {
     const { listed, ...rest } = row;
     void listed;
     return rest;
   });
-  return respond(S.Ranking, { sort: q.sort, order: q.order, items }, { principal });
+  return respond(S.Ranking, { sort: q.sort, order: q.order, institution: q.institution ?? null, items }, { principal });
+});
+
+/** The institutions with a board on the ranking: those some account shows (#239). */
+export const getRankedInstitutions = route(async (req) => {
+  const principal = await authenticate(req);
+  return respond(S.RankedInstitutions, { items: await views.rankedInstitutions() }, { principal });
 });
 
 // -- submissions --------------------------------------------------------------
@@ -741,6 +753,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
     proLayout: account.proLayout,
+    showInstitution: account.showInstitution,
     scopes: [...scopes],
     terms: presentTerms(account),
     banned: account.bannedAt !== null,
@@ -753,7 +766,7 @@ export const getMe = route(async (req) => {
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, `proLayout`, and the name shown for them. */
+/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, `proLayout`, `showInstitution`, and the name shown for them. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
@@ -773,6 +786,12 @@ export const patchMe = route(async (req) => {
   }
   if (body.proLayout !== undefined) {
     await db.update(accounts).set({ proLayout: body.proLayout }).where(eq(accounts.id, principal.account.id));
+  }
+  if (body.showInstitution !== undefined) {
+    await db
+      .update(accounts)
+      .set({ showInstitution: body.showInstitution })
+      .where(eq(accounts.id, principal.account.id));
   }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
