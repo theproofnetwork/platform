@@ -9,7 +9,7 @@ import { SignInLink } from '@/components/SignInLink';
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
-import { parseUnits } from '@/lib/money';
+import { parseAmount } from '@/lib/money';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
 
@@ -27,6 +27,22 @@ function typed(micro: bigint): string {
   const whole = micro / 1_000_000n;
   const cents = (micro % 1_000_000n) / 10_000n;
   return cents === 0n ? whole.toString() : `${whole}.${cents.toString().padStart(2, '0').replace(/0$/, '')}`;
+}
+
+/**
+ * What the amount field holds (#214): its micro-units, or what is wrong with the text, in words. Nothing typed
+ * is neither. A minus sign gets pointed at the Sell tab when buying; there is no negative amount.
+ */
+export function readAmount(text: string, mode: 'buy' | 'sell'): { value: bigint | null; problem: string | null } {
+  const t = text.replace(/[$,\s]/g, '');
+  if (t === '') return { value: null, problem: null };
+  const parsed = parseAmount(t);
+  if ('micro' in parsed) return { value: parsed.micro, problem: null };
+  const negative = /^[-−–]/.test(t);
+  return {
+    value: null,
+    problem: negative && mode === 'buy' ? `${parsed.problem} To sell, use the Sell tab.` : parsed.problem,
+  };
 }
 
 /**
@@ -74,7 +90,7 @@ export function TradeBox({
 
   const open = market.status === 'open' && !market.pause;
   const held = BigInt(positions.find((p) => p.marketId === market.id && p.outcome === side)?.sharesMicro ?? '0');
-  const value = parseUnits(amount.replace(/[$,\s]/g, ''));
+  const { value, problem: typedProblem } = readAmount(amount, mode);
   const idx = market.outcomes.findIndex((o) => o.label === side);
 
   // Buying: the amount is money staked; selling: it is shares, never more than held.
@@ -225,6 +241,8 @@ export function TradeBox({
           <div className="mt-4 min-h-5 text-[13px] text-subtle">
             {!open ? (
               <p>This market isn&apos;t trading{market.pause ? ': an admin has paused it.' : '.'}</p>
+            ) : typedProblem ? (
+              <p className="text-down">{typedProblem}</p>
             ) : tooSmall ? (
               <p className="text-down">The smallest stake is {money(BigInt(MIN_STAKE_MICRO))}.</p>
             ) : tooMany ? (

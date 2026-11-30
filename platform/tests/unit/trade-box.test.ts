@@ -7,7 +7,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh() {}, push() {} }),
   usePathname: () => '/problems/100',
 }));
-const { TradeBox, QUICK_ADD } = await import('@/app/problems/[slug]/TradeBox');
+const { TradeBox, QUICK_ADD, readAmount } = await import('@/app/problems/[slug]/TradeBox');
 
 function market(over: Partial<MarketJson> = {}): MarketJson {
   return {
@@ -141,5 +141,21 @@ describe('the first-trade screen (#171)', () => {
     expect(html).toContain('href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fq.test%2Fp"');
     expect(html).not.toContain('bluesky');
     expect(html.match(/class="cursor-pointer text-center/g)).toHaveLength(2);
+  });
+
+  it('#214: says what is wrong with an amount it cannot read, and nothing for an empty field or a good amount', () => {
+    expect(readAmount('', 'buy')).toEqual({ value: null, problem: null });
+    expect(readAmount('  ', 'sell')).toEqual({ value: null, problem: null });
+    expect(readAmount('25', 'buy')).toEqual({ value: 25_000_000n, problem: null });
+    expect(readAmount('$1,000.5', 'buy')).toEqual({ value: 1_000_500_000n, problem: null });
+    // A minus: no negative amount; when buying, the Sell tab is the way to sell.
+    expect(readAmount('-5', 'buy')).toEqual({
+      value: null,
+      problem: "An amount can't be negative. To sell, use the Sell tab.",
+    });
+    expect(readAmount('−5', 'buy').problem).toMatch(/negative/);
+    expect(readAmount('-5', 'sell')).toEqual({ value: null, problem: "An amount can't be negative." });
+    // Text that isn't a number gets the parser's own words.
+    expect(readAmount('abc', 'buy')).toEqual({ value: null, problem: 'Enter a number, e.g. 25 or 2.5.' });
   });
 });
