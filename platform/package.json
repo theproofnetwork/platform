@@ -15,6 +15,7 @@
     "db:generate": "drizzle-kit generate",
     "db:check": "tsx scripts/check-migrations.ts",
     "db:migrate": "tsx src/db/migrate.ts",
+    "db:check-deployed": "tsx scripts/check-deployed-migrations.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "token:mint": "tsx scripts/mint-token.ts",

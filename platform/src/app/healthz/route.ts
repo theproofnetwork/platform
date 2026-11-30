@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { checkDatabase } from '@/db';
+import { appliedMigration, checkDatabase } from '@/db';
 import { runningVersion } from '@/server/version';
 
 export const dynamic = 'force-dynamic';
@@ -8,7 +8,9 @@ export const dynamic = 'force-dynamic';
  * Liveness AND readiness, for the uptime monitor. It touches the database on
  * purpose: a Worker that is up with Postgres unreachable is the failure you
  * actually get, and a 200 that never reached Postgres would hide it. Also says
- * what is running, so a check (or a person) can tell which deploy answered.
+ * what is running, so a check (or a person) can tell which deploy answered,
+ * and the newest migration the database has (`migration`, a journal `when`, or
+ * null), which the deploy workflows check before they deploy (issue #241).
  */
 export async function GET() {
   const { version, commit, startedAt } = runningVersion();
@@ -19,5 +21,6 @@ export async function GET() {
   } catch {
     return NextResponse.json({ status: 'error', database: 'unreachable', ...running }, { status: 503, headers });
   }
-  return NextResponse.json({ status: 'ok', database: 'ok', ...running }, { headers });
+  const migration = await appliedMigration();
+  return NextResponse.json({ status: 'ok', database: 'ok', migration, ...running }, { headers });
 }

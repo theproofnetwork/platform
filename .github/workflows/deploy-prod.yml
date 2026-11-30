@@ -6,6 +6,8 @@
 #                          "Account Settings Read", and "Workers Routes Edit" and "DNS Edit" on qedmarket.com
 #                          (custom domains)
 # Migrations are not run here (PRODUCTION.md, step 6). The node bundle is named in wrangler.verify.prod.jsonc.
+# But the deploy stops before uploading anything when the database hasn't run every migration in this
+# checkout: the running Worker's /healthz says which it has (scripts/check-deployed-migrations.ts, #241).
 #
 # The web Worker's configuration is cloudflare.config.ts with DEPLOY_ENV=prod, for the build and the deploy.
 # After an edit of the web Worker in the Cloudflare dashboard, its deploy aborts and lists what it would remove
@@ -48,6 +50,7 @@ jobs:
           node-version-file: platform/.node-version
       - run: npm ci
       - run: npm run typecheck && npm test
+      - run: npm run db:check-deployed -- https://qedmarket.com
       # The token only where it is needed, so a dependency's install script never sees it.
       - run: npx vinext-cloudflare deploy
         if: ${{ !inputs.overwrite_dashboard }}
