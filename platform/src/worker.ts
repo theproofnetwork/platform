@@ -17,6 +17,7 @@ import { OperatorAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
 import { contentSecurityPolicy, newNonce, withPolicyOnRequest, withSecurityHeaders } from '@/server/security-headers';
 import { siteGate, withCookie } from '@/server/site-gate';
+import { wwwRedirect } from '@/server/www-redirect';
 
 /** The web app Worker: the pages and API, and what runs on a schedule. */
 const DAILY = '17 3 * * *';
@@ -58,6 +59,8 @@ type Fetch = (req: Request, env: unknown, ctx: unknown) => Promise<Response>;
 const worker = {
   ...handler,
   async fetch(req: Request, bindings: unknown, ctx: unknown): Promise<Response> {
+    const www = wwwRedirect(req);
+    if (www) return www;
     const { SITE_PASSWORD, SITE_USER } = bindings as { SITE_PASSWORD?: string; SITE_USER?: string };
     const gate = await siteGate(req, SITE_PASSWORD, SITE_USER);
     if ('refuse' in gate) return gate.refuse;

@@ -5,7 +5,9 @@ first markets from [theproofnetwork/open-problems](https://github.com/theproofne
 before launch is tracked in #84. How the parts fit together: [BACKEND.md](BACKEND.md). Staging (`staging.qedmarket.com`)
 is set up the same way and is the reference for every value below.
 
-**Not written yet:** production has no Worker configs and no deploy workflow. Steps 5 and 6 say what they need.
+**Where it stands (2026-11-30, #84):** steps 1 to 7 and step 12.1 are done. Production is at `qedmarket.com`,
+behind the shared login. Steps 8 to 11 and going public (12.2) are still to do, and so is the production budget
+(step 4).
 
 ## 0. Decide first
 
@@ -45,39 +47,45 @@ as `r2-prod.env`.
 
 ## 4. AWS
 
-If production gets its own stack: `infra/aws/runner-nodes.yaml` in `eu-north-1`, then `runner-budget.yaml` in
-`us-east-1` (alert email, monthly budget; staging uses $80). The outputs are the subnet, security group and the
-scaler user, whose access key the verification Worker gets.
+Production has its own stack in the same account: `proofexchange-nodes-prod`, from `infra/aws/runner-nodes.yaml` in
+`eu-north-1` with `Suffix=-prod` and `Pools=prod`. Its outputs are the subnet, the security group and the scaler user
+`proofexchange-node-scaler-prod`, whose access key the verification Worker gets. Then `runner-budget.yaml` in
+`us-east-1` with `Suffix=-prod` (alert email, monthly budget; staging uses $80). **Not done yet:** the organization's
+policy allows CloudFormation only in `eu-north-1` now, and budgets exist only in `us-east-1`. Until there is a budget,
+the verification Worker keeps to its default of 2 compute and 1 fetch machines.
 
 ## 5. The Workers
 
 Two Workers, each naming the other (so the first deploy of the pair is done twice).
 
-**Web Worker:** a production version of [cloudflare.config.ts](cloudflare.config.ts), which today describes staging
-only. What changes:
+**Web Worker:** [cloudflare.config.ts](cloudflare.config.ts) with `DEPLOY_ENV=prod`, for the build and the deploy
+alike. Without it, the config describes staging. What production sets:
 
-| Setting            | Production                                                        |
-| ------------------ | ----------------------------------------------------------------- |
-| `name`             | e.g. `proofexchange-web-prod`                                     |
-| `domains`          | `qedmarket.com` (at the cutover, step 12; until then a test host) |
-| `BETTER_AUTH_URL`  | `https://qedmarket.com`                                           |
-| `ADMIN_EMAILS`     | the admins' real addresses, not the test account                  |
-| `UMAMI_WEBSITE_ID` | a website of its own in Umami, or none                            |
-| `VERIFY`           | the prod verification Worker                                      |
-| `DB`               | the Hyperdrive id of `app` from step 2                            |
+| Setting            | Production                                                            |
+| ------------------ | --------------------------------------------------------------------- |
+| `name`             | e.g. `proofexchange-web-prod`                                         |
+| `domains`          | `qedmarket.com` and `www.qedmarket.com` (which redirects to the apex) |
+| `BETTER_AUTH_URL`  | `https://qedmarket.com`                                               |
+| `ADMIN_EMAILS`     | the admins' real addresses, not the test account                      |
+| `UMAMI_WEBSITE_ID` | a website of its own in Umami, or none                                |
+| `VERIFY`           | the prod verification Worker                                          |
+| `DB`               | the Hyperdrive id of `app` from step 2                                |
 
 Secrets (`wrangler secret put`): `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `RESEND_API_KEY`, and
 `SITE_PASSWORD` only for a soft launch. Don't set anything in the dashboard (BACKEND.md, #105).
 
-**Verification Worker:** a production copy of [wrangler.verify.jsonc](wrangler.verify.jsonc): its name, the
+**Verification Worker:** [wrangler.verify.prod.jsonc](wrangler.verify.prod.jsonc), a production copy of staging's: its name, the
 Hyperdrive id of `verify`, `WEB` pointing at the prod web Worker, `R2_BUCKET` (step 2), `WORKER_URL`,
 `ENVIRONMENT: "prod"`, the AWS ids (step 4), and `NODE_BUNDLE` (step 7). Its secrets are listed at the top of that
 file: `LEASE_SECRET` (random), the R2 key (step 3), the scaler's AWS key (step 4), the nodes' Access token
 (`ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, step 2), and optionally `HEARTBEAT_URL` (a new Uptime Kuma monitor).
 
-**Deploying:** staging's commands are in BACKEND.md ("Running it"); production needs the same with its own configs,
-and a token that may edit Workers routes and DNS of `qedmarket.com`. A `deploy-prod.yml` like `deploy-dev.yml` would
-make this repeatable.
+**Deploying:** Actions → Deploy prod (`.github/workflows/deploy-prod.yml`, repository secret `CLOUDFLARE_PROD_TOKEN`),
+from `main`. By hand, in `platform/`: `DEPLOY_ENV=prod npx vinext-cloudflare deploy`, then
+`rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.prod.jsonc`. The very first deploy can't go in
+either order, because each Worker binds the other. Deploy the verification Worker once without its `WEB` binding, then
+the web Worker (`npx cf deploy --prebuilt --mode production --secrets-file <file>`: a new Worker needs its secrets in
+the same step), then the verification Worker in full.
 
 ## 6. Migrations
 
@@ -181,8 +189,8 @@ QEDMARKET_TOKEN=px_live_… python3 -I scripts/create_markets.py \
 
 ## 12. Cutover
 
-1. Move `qedmarket.com` from the placeholder Worker (`wrangler.placeholder.jsonc`) to the prod web Worker
-   (`domains`), and retire the placeholder.
+1. Done on 2026-11-30: `qedmarket.com` moved from the placeholder Worker to the prod web Worker (`domains`), and
+   the placeholder was deleted. A custom domain can only belong to one Worker: delete the old one's first.
 2. To go public, delete `SITE_PASSWORD` (`wrangler secret delete`).
 3. Check: sign-up mail arrives; `/healthz`; the verifier page shows the tick and `ready`; one market's page; a
    submission of a known proof passes (as `npm run e2e:staging` does on staging, by hand on a test market that is

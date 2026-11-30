@@ -140,7 +140,8 @@ resource "cloudflare_r2_bucket_lock" "files" {
   count       = var.keep_forever ? 1 : 0
   account_id  = var.account_id
   bucket_name = cloudflare_r2_bucket.files.name
-  rules = [for prefix in ["snapshots/", "evidence/"] : {
+  # In the order Cloudflare returns them, or every plan would swap them.
+  rules = [for prefix in ["evidence/", "snapshots/"] : {
     id        = trimsuffix(prefix, "/")
     enabled   = true
     prefix    = prefix
