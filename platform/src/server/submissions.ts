@@ -16,14 +16,14 @@ import {
 } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
-import { challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
+import { accounts, challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { fetches, runs } from '@/db/verify-schema';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
 import { canonical, SubmissionLocator } from '@/lib/locators';
 import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { ApiError } from './api/errors';
 import { requireReady } from './challenges';
-import { OPEN_RUNS, requireQuota, requireRoom } from './compute/quota';
+import { requireQuota, requireRoom } from './compute/quota';
 import { runSubmission } from './compute/submission';
 import { wakeMachines } from './compute/wake';
 import { lockPair } from './engine';
@@ -409,7 +409,9 @@ export async function finishSnapshots(
   const waiting = eq(submissions.status, 'snapshotting');
   // A fetch that ended, whatever it is: nothing is left to wait for.
   const copied = sql`exists (select 1 from ${fetches} f where f.repo_url = ${submissions.repoUrl} and f.commit = ${submissions.commit} and f.keep_file = '' and f.status in ('done', 'failed'))`;
-  const room = sql`(select count(*) from ${runs} r where r.account_id = ${submissions.accountId} and r.status = 'running') < ${OPEN_RUNS}`;
+  const running = sql`(select count(*) from ${runs} r where r.account_id = ${submissions.accountId} and r.status = 'running')`;
+  // Below the account's limit; `null` is none (#249).
+  const room = sql`coalesce((select ${running} < a.max_open_runs from ${accounts} a where a.id = ${submissions.accountId}), true)`;
   // Each account's oldest first, so nobody's many hold up others.
   const turn = sql`row_number() over (partition by ${submissions.accountId} order by ${submissions.createdAt})`;
   const ready = await database

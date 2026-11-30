@@ -1,4 +1,5 @@
 import { and, count, eq } from 'drizzle-orm';
+import { accounts } from '@/db/schema';
 import { jobs, runs, type RunPayload } from '@/db/verify-schema';
 import { VERIFY, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
@@ -6,17 +7,25 @@ import type { Db, Executor, Tx } from '../ledger';
 import { budgetEnds, firstSlice, SLICE_MS } from './queue';
 import { available, lockWallet, priceOf } from './wallet';
 
-/** Runs an account may have waiting or running. */
+/** Runs an account may have waiting or running, unless its `accounts.max_open_runs` says otherwise (#249). */
 export const OPEN_RUNS = 10;
 
-/** Refuses a run beyond the limit. `soon`: those that are about to start. */
+/** An account's limit: `null` for none. One that isn't there (in tests) has the default. */
+export async function openRunsLimit(accountId: string, database: Executor): Promise<number | null> {
+  const [row] = await database.select({ max: accounts.maxOpenRuns }).from(accounts).where(eq(accounts.id, accountId));
+  return row ? row.max : OPEN_RUNS;
+}
+
+/** Refuses a run beyond the account's limit. `soon`: those that are about to start. */
 export async function requireRoom(accountId: string, database: Executor, soon = 0): Promise<void> {
+  const max = await openRunsLimit(accountId, database);
+  if (max === null) return;
   const [open] = await database
     .select({ n: count() })
     .from(runs)
     .where(and(eq(runs.accountId, accountId), eq(runs.status, 'running')));
-  if (open.n + soon >= OPEN_RUNS) {
-    throw new ApiError(429, 'too_many_runs', `at most ${OPEN_RUNS} of your submissions can wait or run at once`);
+  if (open.n + soon >= max) {
+    throw new ApiError(429, 'too_many_runs', `at most ${max} of your submissions can wait or run at once`);
   }
 }
 

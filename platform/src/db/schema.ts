@@ -92,6 +92,11 @@ export const accounts = pgTable(
      * sign-up (`/privacy`).
      */
     showInstitution: boolean('show_institution').notNull().default(false),
+    /**
+     * How many of its runs may wait or run at once (`server/compute/quota.ts`, #249). `null`: no limit, as for
+     * `qedmarket`, which seeds many markets. Set by an operator in the database.
+     */
+    maxOpenRuns: integer('max_open_runs').default(10),
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),
@@ -125,6 +130,7 @@ export const accounts = pgTable(
       .on(t.isPlatform)
       .where(sql`is_platform`),
     check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
+    check('accounts_max_open_runs_not_negative', sql`${t.maxOpenRuns} >= 0`),
   ],
 );
 
