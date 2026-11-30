@@ -123,6 +123,7 @@ export async function takeOver(database: Executor, id: string, accountId: string
 
 /** Whether an account's runs have asked for too much today. */
 export async function runsFetchTooMuch(tx: Executor, accountId: string, now: Date): Promise<boolean> {
+  if (await isPlatform(tx, accountId)) return false;
   const [today] = await tx
     .select({ n: count() })
     .from(runFetches)

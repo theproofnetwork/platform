@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accounts } from '@/db/schema';
 import { fetches, fetchUsage, nodes } from '@/db/verify-schema';
 import { FetchLease } from '@/lib/contract';
-import { askForFetch, expireFetches, FETCH_LEASE_MS, leaseFetch } from '@/server/compute/fetches';
+import { askForFetch, expireFetches, FETCH_LEASE_MS, leaseFetch, runsFetchTooMuch } from '@/server/compute/fetches';
 import { queueSnapshotter } from '@/server/snapshots/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
 import { closePool, db, makeTrader, resetDatabase } from './helpers';
@@ -138,6 +138,8 @@ describe('the platform account', () => {
     // Nodes lease its fetches however long they have been busy with it today.
     await db.insert(fetchUsage).values({ accountId: id, forRun: false, ms: 10 ** 9, at: now });
     expect(await leaseFetch(db, now)).not.toBeNull();
+    // Nor on the repositories its runs ask for (a run's fetch step): 500 a day for others.
+    expect(await runsFetchTooMuch(db, id, now)).toBe(false);
   });
 });
 
