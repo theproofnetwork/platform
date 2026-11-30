@@ -21,6 +21,7 @@
     "token:mint": "tsx scripts/mint-token.ts",
     "account:platform": "tsx scripts/set-platform-account.ts",
     "account:admin": "tsx scripts/set-admin.ts",
+    "pool:max": "tsx scripts/set-pool-max.ts",
     "verifier:register": "tsx scripts/register-verifier.ts",
     "db:seed": "tsx scripts/seed.ts",
     "e2e:staging": "tsx scripts/e2e-staging.ts",

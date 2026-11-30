@@ -415,6 +415,25 @@ export const cloudSpend = verify.table('cloud_spend', {
   alarmedAt: at('alarmed_at'),
 });
 
+/**
+ * The most machines a pool runs at once (#255), set by operators against the database (`npm run pool:max`), so a
+ * change needs no deploy and takes effect on the scaler's next tick. A pool without a row keeps the verification
+ * Worker's setting (`MAX_COMPUTE_NODES`, `MAX_FETCH_NODES`). The scaler never goes above `MAX_MACHINES` whatever
+ * this says. Lowering it only stops new starts: running machines end as they idle out or reach their maximum age.
+ */
+export const pools = verify.table(
+  'pools',
+  {
+    pool: text('pool').$type<'compute' | 'fetch'>().primaryKey(),
+    maxNodes: integer('max_nodes').notNull(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('pools_pool_known', sql`${t.pool} in ('compute', 'fetch')`),
+    check('pools_max_nodes_not_negative', sql`${t.maxNodes} >= 0`),
+  ],
+);
+
 export type Job = typeof jobs.$inferSelect;
 export type Wallet = typeof wallets.$inferSelect;
 export type Run = typeof runs.$inferSelect;

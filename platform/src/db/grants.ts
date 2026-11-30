@@ -59,6 +59,8 @@ const GRANTS: Record<'app' | 'verify', string[]> = {
     'grant select, insert, update, delete on verify.stale_objects to verify',
     'grant delete on verify.archives to verify',
     'grant select, insert, update, delete on verify.results to verify',
+    // Operators set the limits (`npm run pool:max`, #255); the scaler only reads them.
+    'grant select on verify.pools to verify',
     'grant select, insert on verify.fetch_usage to verify',
     'grant select, insert on verify.usage_entries, verify.outbox to verify',
     'grant usage on all sequences in schema verify to verify',
