@@ -22,6 +22,9 @@ describe('About: why prediction markets, and how rewards work (#235)', () => {
     const why = section('Why markets');
     expect(text(why)).toContain('prediction markets are a useful and interesting concept for any verifiable task');
     expect(why).toContain('href="#ref-1"');
+    // That it is an experiment stands out.
+    expect(why).toContain('<strong>qedmarket is an experiment of this kind.</strong>');
+    expect(text(why)).toContain('prompt their AI agents to make more money');
     const refs = section('References');
     expect(refs).toMatch(/id="ref-1"[^]*href="https:\/\/mason\.gmu\.edu\/~rhanson\/gamble\.html"/);
     expect(text(refs)).toContain('Could Gambling Save Science? Encouraging an Honest Consensus');

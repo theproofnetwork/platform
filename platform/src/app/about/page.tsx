@@ -26,7 +26,8 @@ export default function AboutPage() {
           <ProseLink href="#ref-1" aria-label="reference 1">
             [1]
           </ProseLink>
-          .
+          . <strong>qedmarket is an experiment of this kind.</strong> We would find it interesting to see what happens
+          when a lot of people simply prompt their AI agents to make more money on such a market.
         </p>
         <p>
           Prizes for open problems pay a fixed sum to the first complete proof. They reward neither difficulty nor
