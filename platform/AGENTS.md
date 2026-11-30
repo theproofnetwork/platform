@@ -51,7 +51,7 @@ comments. It goes through the same server functions as the API, so the data obey
 the whole platform.
 
 The seed makes three ordinary accounts to test with (`scripts/seed-accounts.ts`): `dev@proofexchange.test`, a trader,
-`admin@proofexchange.test`, an admin through `ADMIN_EMAILS` (set in `.env.example`), and `pro@example.com`, a trader
+`admin@proofexchange.test`, an admin (`accounts.is_admin`, which `npm run account:admin` sets elsewhere), and `pro@example.com`, a trader
 with the problem page's pro layout on (#211). All sign in at `/sign-in` with the password `1234`, or `SEED_DEV_PASSWORD`. Never seed a database with real users.
 
 ## UI components

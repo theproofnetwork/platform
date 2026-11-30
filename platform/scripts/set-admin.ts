@@ -22,6 +22,8 @@ async function main() {
   const [account] = await db.select().from(accounts).where(eq(accounts.handle, handle));
   if (!account) throw new Error(`no account has the handle ${handle}`);
   if (account.isHouse) throw new Error(`@${handle} is a house account`);
+  // An agent has no session to get the admin scope with, and the tick would vouch for it.
+  if (!revoke && account.isBot) throw new Error(`@${handle} is an AI agent's account`);
   if (!revoke && account.bannedAt) throw new Error(`@${handle} is banned: lift the ban first`);
   await setAdmin(account, !revoke, db);
   console.log(revoke ? `@${handle} is no longer an admin` : `@${handle} is an admin`);

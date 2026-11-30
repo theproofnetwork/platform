@@ -30,7 +30,12 @@ export async function adminAddresses(database: Executor = getDb()): Promise<stri
     .from(accounts)
     .innerJoin(authUser, eq(authUser.id, accounts.userId))
     .where(
-      and(eq(accounts.isAdmin, true), isNull(accounts.bannedAt), eq(authUser.emailVerified, true), isNotNull(authUser.email)),
+      and(
+        eq(accounts.isAdmin, true),
+        isNull(accounts.bannedAt),
+        eq(authUser.emailVerified, true),
+        isNotNull(authUser.email),
+      ),
     );
   return [...new Set(rows.map((r) => r.email.trim()).filter(Boolean))].sort();
 }

@@ -10,8 +10,6 @@ const env = prod
       name: 'proofexchange-web-prod',
       domains: ['qedmarket.com', 'www.qedmarket.com'],
       url: 'https://qedmarket.com',
-      // Who gets the admin scope (server/auth.ts). Real people: they register the verifier and get the alarms.
-      admins: 'benedict.armstrong@inf.ethz.ch',
       // No Umami website of its own yet: analytics stay off.
       umamiWebsiteId: null,
       verify: 'proofexchange-verify-prod',
@@ -22,8 +20,6 @@ const env = prod
       name: 'proofexchange-web-dev',
       domains: ['staging.qedmarket.com'],
       url: 'https://staging.qedmarket.com',
-      // Test accounts only.
-      admins: 'admin@proofexchange.test',
       // Website "qedmarket" in the Umami team "proofexchange" (ben-docker-1, `~/ops`).
       umamiWebsiteId: 'f9334686-7b80-4881-ad60-a74ec7474d53',
       verify: 'proofexchange-verify-dev',
@@ -76,8 +72,6 @@ export default defineConfig({
       // The shared login in front of the site (server/site-gate.ts). No password: public.
       SITE_USER: bindings.text('qed'),
       SITE_PASSWORD: bindings.secret(),
-      // Declared here, not in the dashboard: a value set only there makes the deploy abort, as it would be overwritten.
-      ADMIN_EMAILS: bindings.text(env.admins),
       // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.
       VERIFY: bindings.worker({ worker: env.verify, exportName: 'Machines' }),
       DB: bindings.hyperdrive({ id: env.hyperdrive }),

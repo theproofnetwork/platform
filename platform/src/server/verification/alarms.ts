@@ -57,12 +57,13 @@ export class OperatorAlarms implements Alarms {
         ...(alarm.marketId ? [{ kind: 'p' as const, text: `Market ${alarm.marketId}` }] : []),
       ],
     });
-    const recipients = typeof this.recipients === 'function'
-      ? await this.recipients().catch((error: unknown) => {
-          console.error(JSON.stringify({ level: 'error', msg: 'alarm recipients unreadable', error: String(error) }));
-          return [];
-        })
-      : this.recipients;
+    const recipients =
+      typeof this.recipients === 'function'
+        ? await this.recipients().catch((error: unknown) => {
+            console.error(JSON.stringify({ level: 'error', msg: 'alarm recipients unreadable', error: String(error) }));
+            return [];
+          })
+        : this.recipients;
     for (const to of recipients) {
       await sendMail({ to, ...mail }).catch((error: unknown) => {
         console.error(JSON.stringify({ level: 'error', msg: 'alarm mail failed', to, error: String(error) }));

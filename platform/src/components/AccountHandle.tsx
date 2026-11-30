@@ -3,12 +3,12 @@
 import { BadgeCheck } from 'lucide-react';
 import { cn, Tip } from '@/components/ui';
 
-/** What the tick beside the platform's own account means, shown at once on hover or focus (#78). */
-export const OFFICIAL_ACCOUNT_TITLE = 'Official: the platform’s own account, run by the qedmarket team';
+/** What the official tick means, shown at once on hover or focus (#78, #244). */
+export const OFFICIAL_ACCOUNT_TITLE = 'Official: the platform’s own account or an admin, on the qedmarket team';
 
 /**
- * The official tick beside an account: only for the platform's own account, @qedmarket (`official`, from its
- * `is_platform` flag, never from its handle or name; #78). Nothing for anyone else.
+ * The official tick beside an account: only for the platform's own account, @qedmarket, and the admins (`official`,
+ * from `is_platform or is_admin`, never from a handle or name; #78, #244). Nothing for anyone else.
  */
 export function AccountTick({ official, className }: { official: boolean; className?: string }) {
   if (!official) return null;
