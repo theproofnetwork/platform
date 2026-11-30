@@ -68,6 +68,12 @@ module "environment" {
     name         = "qedmarket.com"
     members_only = false
   }
+  # Only the nodes reach the verification Worker. Its token was made by hand on 2026-11-30 and expires on
+  # 2027-11-30 ("proofexchange prod nodes"; secret in ~/.config/proofexchange/proofmarket/prod-nodes-token.env).
+  verify_route = {
+    host           = "proofexchange-verify-prod.proofmarket.workers.dev"
+    nodes_token_id = "5b9195a6-4d73-4b19-8805-3e33585bf922"
+  }
 }
 
 output "worker_bindings" { value = module.environment.worker_bindings }

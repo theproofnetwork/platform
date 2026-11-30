@@ -152,7 +152,7 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
 | ----------- | ---------------------------------------------------------------------------------------------------- |
 | dev machine | `npm run dev` and Postgres in `docker-compose.dev.yml`; `npm run dev:workers` in the Workers runtime |
 | dev         | its own pair of Workers, database, bucket and machines, behind Cloudflare Access                     |
-| prod        | planned, the same from `../infra`; not deployed yet                                                  |
+| prod        | the same from `../infra`; on its workers.dev host until the cutover ([PRODUCTION.md](PRODUCTION.md)) |
 
 How to deploy dev is in [BACKEND.md](BACKEND.md#running-it).
 
