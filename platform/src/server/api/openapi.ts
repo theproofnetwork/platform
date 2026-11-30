@@ -468,7 +468,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'The traders’ ranking',
       description:
-        'Traders by profit realised in resolved markets (winning shares paid minus what every order in them cost), the most first. Only accounts with a public profile are listed.',
+        'Traders by profit realised in resolved markets (winning shares paid minus what every order in them cost), the most first. Accounts with a public profile are listed from their first trade, in any market, or their first proof that passes; the figures count resolved markets only, so a new trader has a profit of 0 and no ROI or win rate until one resolves.',
       request: { query: S.RankingQuery },
       ok: { status: 200, schema: S.Ranking, description: 'The ranking.' },
     }),

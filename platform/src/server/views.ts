@@ -1978,7 +1978,8 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
 /**
  * The traders' ranking (issue #77). For each account with a public profile
  * (`findProfile`'s rule, so the ranking never tells whether a named person has
- * signed up) that has traded or had a proof accepted:
+ * signed up) that has traded, in any market, or had a proof accepted (#257: from
+ * the first trade, not once a market it traded in resolved):
  *
  * - `profit`: realised in resolved markets, what the winning shares paid minus
  *   what every order in those markets cost (sales count as negative cost);
@@ -2048,7 +2049,6 @@ export async function ranking(
     win_rate: number | null;
     markets: number;
     volume: string;
-    trades: number;
     proofs: number;
     listed: boolean;
     listed_pos: string;
@@ -2073,7 +2073,7 @@ export async function ranking(
       from per_market group by account_id
     ),
     activity as (
-      select o.account_id, sum(abs(o.cost_micro)) as volume, count(*)::int as trades
+      select o.account_id, sum(abs(o.cost_micro)) as volume
       from ${orders} o join ${markets} m on m.id = o.market_id
       where m.status = 'resolved' and o.account_id in (select id from public_accounts)
       group by o.account_id
@@ -2082,22 +2082,27 @@ export async function ranking(
       select account_id, count(*)::int as proofs from ${submissions}
       where status = 'passed' and account_id in (select id from public_accounts) group by account_id
     ),
+    -- Who has traded at all, in any market (#257): on the ranking from the first trade, its figures still from
+    -- resolved markets only.
+    traded as (
+      select distinct account_id from ${orders} where account_id in (select id from public_accounts)
+    ),
     rows as (
       select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution,
-        p.listed and (act.trades is not null or pr.proofs is not null) as listed,
+        p.listed and (t.account_id is not null or pr.proofs is not null) as listed,
         coalesce(r.profit, 0) as profit,
         coalesce(r.invested, 0) as invested,
         case when coalesce(r.invested, 0) > 0 then r.profit::float8 / r.invested::float8 end as roi,
         case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
         coalesce(r.markets, 0) as markets,
         coalesce(act.volume, 0) as volume,
-        coalesce(act.trades, 0) as trades,
         coalesce(pr.proofs, 0) as proofs
       from public_accounts p
       left join resolved r on r.account_id = p.id
       left join activity act on act.account_id = p.id
       left join proofs pr on pr.account_id = p.id
-      where act.trades is not null or pr.proofs is not null or p.id = ${viewer}
+      left join traded t on t.account_id = p.id
+      where t.account_id is not null or pr.proofs is not null or p.id = ${viewer}
     ),
     ranked as (
       select *, row_number() over w as pos, count(*) filter (where listed) over w as listed_pos
@@ -2139,15 +2144,14 @@ function hasPublicProfile(agents: boolean) {
 
 /**
  * The institutions with a board on the ranking (#239): those with an account that shows its institution and is
- * on the ranking (a public profile, and a trade in a resolved market or a proof that passed), with how many such
+ * on the ranking (a public profile, and a trade in any market or a proof that passed), with how many such
  * accounts, the most first, then by name. Never an institution only hidden accounts are from.
  */
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
     where not a.is_house and a.show_institution and a.institution is not null and ${hasPublicProfile(true)}
-      and (exists (select 1 from ${orders} o join ${markets} m on m.id = o.market_id
-                   where o.account_id = a.id and m.status = 'resolved')
+      and (exists (select 1 from ${orders} o where o.account_id = a.id)
         or exists (select 1 from ${submissions} s where s.account_id = a.id and s.status = 'passed'))
     group by a.institution
     order by traders desc, name asc`);

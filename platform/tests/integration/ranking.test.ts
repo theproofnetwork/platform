@@ -41,7 +41,7 @@ describe('the ranking', () => {
 
     await buy(bob.token, won.marketId, 'no', '7000000');
     await buy(carol.token, won.marketId, 'yes', '3000000');
-    // Never in the ranking: an open market, and a trader without a public profile.
+    // Never counted: an open market; never listed: a trader without a public profile.
     await buy(bob.token, open.marketId, 'yes', '5000000');
     await buy(quiet.token, won.marketId, 'no', '1000000');
     await comment(bob.token, won.marketId);

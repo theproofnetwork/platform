@@ -67,9 +67,11 @@ export default function PrivacyPage() {
           your profile, comments and markets say so, never why. A proof that passes shows your handle, its repository
           and commit, and the result of checking it; until then, and if it fails, only you and the admins see it. Your
           institution is shown only if you choose to show it on the ranking, on your account page: then the ranking
-          shows it next to your handle and lists you on your institution&apos;s board, until you turn it off. The trade
-          history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone. What
-          you published (comments, proofs, markets and challenges) stays public after your account ends, because
+          shows it next to your handle and lists you on your institution&apos;s board, until you turn it off. Once you
+          have commented, opened a market or a challenge, or submitted, the ranking lists your handle from your first
+          trade, with your rounded profit and results in resolved markets, never your balance or open positions. The
+          trade history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone.
+          What you published (comments, proofs, markets and challenges) stays public after your account ends, because
           others&apos; markets and discussions depend on it.
         </p>
       </ProseSection>

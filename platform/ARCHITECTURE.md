@@ -43,6 +43,9 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   collected only to check sign-up, so the ranking shows it, and lists the account on its institution's board
   (`?institution=`, as on acceptodds), only once the person turns it on. An institution no account on the ranking shows
   has no board, and looks the same as one that doesn't exist.
+- **The ranking lists a trader from the first trade,** in any market (#257), not once a market it traded in resolves:
+  otherwise it stays empty until the first market resolves. Who may be listed doesn't change (a public profile), and
+  the figures still count resolved markets only, so a new trader shows a profit of 0 and no ROI or win rate.
 
 ## Overview
 
