@@ -79,7 +79,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
   const current = COLUMNS.find((c) => c.sort === sort)!;
 
   return (
-    <main className="mx-auto max-w-[960px]">
+    <main>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Ranking</h1>
       <p className="mb-4 text-center text-[15px] text-subtle">By {current.phrase}, in resolved markets.</p>
       {rows.length === 0 ? (

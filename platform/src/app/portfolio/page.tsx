@@ -104,7 +104,7 @@ export default async function PortfolioPage({
   }`;
 
   return (
-    <main className="mx-auto max-w-[900px]">
+    <main>
       <div className="mt-2 text-center">
         <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">Portfolio</h1>
         <div className="font-mono text-[13px] text-muted">

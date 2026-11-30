@@ -71,7 +71,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
   const operator = s.status === 'stalled' && (await viewerFromHeaders(await headers()))?.isAdmin === true;
 
   return (
-    <main className="mx-auto max-w-[560px]">
+    <main>
       {pending && !operator && <RefreshWhile ms={10_000} />}
       <p className="mt-2 text-center font-sans text-[13px] text-muted">A proof submitted for</p>
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">

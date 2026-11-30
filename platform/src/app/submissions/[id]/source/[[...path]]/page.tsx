@@ -38,7 +38,7 @@ export default async function SubmissionSourcePage({ params }: Props) {
   );
   if (row === 'hidden') {
     return (
-      <main className="mx-auto max-w-[560px]">
+      <main>
         <div className="mt-1 font-mono text-[13px] text-muted">{back}</div>
         <Panel className="mt-6">
           A proof’s files are shown to everyone once it passes. Until then only its submitter and admins can read them.
