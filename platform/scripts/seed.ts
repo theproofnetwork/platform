@@ -328,6 +328,8 @@ async function seedDevAccounts() {
     ),
     db,
   );
+  // As the migration does for the real one: no limit on its open runs (#249).
+  await db.update(accounts).set({ maxOpenRuns: null }).where(eq(accounts.id, admin.id));
   // A trader who sees the problem page in the pro layout (#211).
   const pro = await acceptTerms(
     await upsertSeedAccount('pro', password, db),

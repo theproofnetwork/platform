@@ -5,6 +5,7 @@ import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPool } from '@/db';
 import { applyGrants } from '@/db/grants';
+import { accounts } from '@/db/schema';
 import { cloudSpend, images, jobs, nodes, outbox, runs, steps, usageEntries, wallets } from '@/db/verify-schema';
 import { Manifest, type Resources, type StepReport } from '@/lib/contract';
 import {
@@ -36,7 +37,7 @@ import {
 } from '@/server/compute/queue';
 import { OPEN_RUNS, requireQuota } from '@/server/compute/quota';
 import { charge, FREE_CAP_MICRO, FREE_PERIOD_MS, priceOf, refilled, topUp } from '@/server/compute/wallet';
-import { closePool, db, resetDatabase } from './helpers';
+import { closePool, db, makeTrader, resetDatabase } from './helpers';
 
 const T0 = new Date(Date.UTC(2026, 10, 23, 12));
 const at = (ms: number) => new Date(T0.getTime() + ms);
@@ -804,6 +805,16 @@ describe('groups', () => {
     await add(account);
     await expect(requireQuota(account, ONE, db)).rejects.toMatchObject({ status: 429, code: 'too_many_runs' });
     await expect(requireQuota(randomUUID(), ONE, db)).resolves.toBeUndefined();
+  });
+
+  it('takes an account’s own limit on open runs from the database; none for null (#249)', async () => {
+    const { id } = await makeTrader('seeder');
+    for (let i = 0; i < 2; i++) await add(id);
+    await db.update(accounts).set({ maxOpenRuns: 2 }).where(eq(accounts.id, id));
+    await expect(requireQuota(id, ONE, db)).rejects.toMatchObject({ status: 429, code: 'too_many_runs' });
+    await db.update(accounts).set({ maxOpenRuns: null }).where(eq(accounts.id, id));
+    for (let i = 0; i < OPEN_RUNS; i++) await add(id);
+    await expect(requireQuota(id, ONE, db)).resolves.toBeUndefined();
   });
 
   it('refunds a lost node like any failure of ours: the first time, and for a few jobs a day', async () => {
