@@ -64,6 +64,7 @@ describe('the ranking', () => {
     expect(Object.keys(items[0]).sort()).toEqual([
       'displayName',
       'handle',
+      'institution',
       'investedMicro',
       'isBot',
       'official',

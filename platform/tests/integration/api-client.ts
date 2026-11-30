@@ -83,6 +83,7 @@ const ROUTES = [
   'agent/link/token',
   'agent/link/answer',
   'ranking',
+  'ranking/institutions',
   'problems/[id]/forecast',
   'markets/[id]/history',
   'admin/backend',

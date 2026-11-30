@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Checkbox, Note } from '@/components/ui';
 
-type SettingField = 'mentionMailOptIn' | 'marketMailOptIn' | 'proLayout';
+type SettingField = 'mentionMailOptIn' | 'marketMailOptIn' | 'proLayout' | 'showInstitution';
 
 /** One of the account's settings, as a checkbox. Saved through `PATCH /api/v1/me`. */
 export function AccountSetting({

@@ -80,6 +80,12 @@ export const accounts = pgTable(
      * as before #171. Off by default; a display setting only, set on `/account`.
      */
     proLayout: boolean('pro_layout').notNull().default(false),
+    /**
+     * Whether `institution` is public (#239): shown next to the handle on the ranking, and the account listed on its
+     * institution's board. Off by default: until the person turns it on, the institution is used only to check
+     * sign-up (`/privacy`).
+     */
+    showInstitution: boolean('show_institution').notNull().default(false),
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),

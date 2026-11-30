@@ -39,6 +39,10 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 - **An account's settings are columns on `accounts`,** read and set through `GET`/`PATCH /me`, display ones too
   (the problem page's pro layout, `proLayout`, #211): they follow the person to every device, and the API stays complete.
   Cookies hold only what belongs to a browser, not a person (the headline's A/B arm).
+- **An institution is public only by the person's choice** (`showInstitution`, off by default, #239). It was
+  collected only to check sign-up, so the ranking shows it, and lists the account on its institution's board
+  (`?institution=`, as on acceptodds), only once the person turns it on. An institution no account on the ranking shows
+  has no board, and looks the same as one that doesn't exist.
 
 ## Overview
 

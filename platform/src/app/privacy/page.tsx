@@ -34,7 +34,7 @@ export default function PrivacyPage() {
         <ProseList>
           <li>
             your email address, and the institution its domain belongs to, to sign you in and check that you may take
-            part;
+            part, and whether you chose to show that institution on the ranking;
           </li>
           <li>your handle, your display name, and a hash of your password if you set one (never the password);</li>
           <li>
@@ -65,9 +65,11 @@ export default function PrivacyPage() {
         <p>
           Comments show your display name, your handle and your current stake in that market. If your account is banned,
           your profile, comments and markets say so, never why. A proof that passes shows your handle, its repository
-          and commit, and the result of checking it; until then, and if it fails, only you and the admins see it. The
-          trade history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone.
-          What you published (comments, proofs, markets and challenges) stays public after your account ends, because
+          and commit, and the result of checking it; until then, and if it fails, only you and the admins see it. Your
+          institution is shown only if you choose to show it on the ranking, on your account page: then the ranking
+          shows it next to your handle and lists you on your institution&apos;s board, until you turn it off. The trade
+          history of a market shows prices and sizes, not who traded. Your email address is never shown to anyone. What
+          you published (comments, proofs, markets and challenges) stays public after your account ends, because
           others&apos; markets and discussions depend on it.
         </p>
       </ProseSection>

@@ -475,7 +475,10 @@ export const MarketList = z
       .number()
       .int()
       .optional()
-      .meta({ description: 'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.' }),
+      .meta({
+        description:
+          'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.',
+      }),
     ignored: z.array(z.string()).meta({
       description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
     }),
@@ -489,13 +492,10 @@ const QueryFlag = z
   .optional();
 
 export const MarketListQuery = PageQuery.extend({
-  search: z
-    .enum(SEARCH_MODES)
-    .optional()
-    .meta({
-      description:
-        'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
-    }),
+  search: z.enum(SEARCH_MODES).optional().meta({
+    description:
+      'Retrieval: keyword, bm25, embedding or hybrid; default keyword (operator configurable). Only for free-text relevance search; explicit phrases/boolean searches retain keyword semantics. AI failure falls back to BM25/keywords.',
+  }),
   status: z
     .enum([...MarketStatus.options, 'all'])
     .optional()
@@ -621,6 +621,10 @@ export const RankingQuery = z.object({
       'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `volume` (orders in resolved markets, by size), `proofs` (submissions that passed). Nothing counts markets still trading, and there is no count of trades or markets: one that grows by one when a market resolves would show who traded in it.',
   }),
   order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
+  institution: z.string().trim().min(1).max(200).optional().meta({
+    description:
+      'Only this institution’s board: its accounts that show their institution, ranked among themselves. Names as `GET /ranking/institutions` gives them.',
+  }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
 
@@ -628,6 +632,10 @@ export const Ranking = z
   .object({
     sort: z.enum(RANKING_SORTS),
     order: z.enum(['desc', 'asc']),
+    institution: z
+      .string()
+      .nullable()
+      .meta({ description: 'The institution whose board this is; `null` for everyone.' }),
     items: z.array(
       z.object({
         rank: z.number().int().meta({ description: 'Its place under `sort` and `order`, from 1.' }),
@@ -635,6 +643,10 @@ export const Ranking = z
         displayName: z.string(),
         isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
         official: OfficialAccount,
+        institution: z.string().nullable().meta({
+          description:
+            'Its institution, only when the account chose to show it (`showInstitution` on `/me`); else `null`.',
+        }),
         url: PageUrl,
         profitMicro: Micro.meta({
           description:
@@ -661,6 +673,21 @@ export const Ranking = z
     id: 'Ranking',
     description:
       'Traders with a public profile who have traded or had a proof accepted, ranked by `sort`. Never a balance or an open position.',
+  });
+
+export const RankedInstitutions = z
+  .object({
+    items: z.array(
+      z.object({
+        name: z.string(),
+        traders: z.number().int().meta({ description: 'Its accounts on the ranking that show their institution.' }),
+      }),
+    ),
+  })
+  .meta({
+    id: 'RankedInstitutions',
+    description:
+      'The institutions with a board on the ranking: those an account on it chose to show, the most traders first. Never one only hidden accounts are from.',
   });
 
 export const HistoryQuery = z.object({
@@ -1278,6 +1305,10 @@ export const Me = z
       description:
         'Whether the website shows a problem’s page in the pro layout: the trading widget under the charts, every trade in a tab beside them. A display setting; the API ignores it.',
     }),
+    showInstitution: z.boolean().meta({
+      description:
+        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). Off by default.',
+    }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
     banned: z.boolean().meta({
@@ -1327,6 +1358,7 @@ export const UpdateMeRequest = z
     mentionMailOptIn: z.boolean().optional(),
     marketMailOptIn: z.boolean().optional(),
     proLayout: z.boolean().optional(),
+    showInstitution: z.boolean().optional(),
     displayName: z
       .string()
       .trim()
