@@ -91,6 +91,7 @@ the same step), then the verification Worker in full.
 
 `npm run db:migrate` as `migrator` against prod. `scripts/dev-db.sh` is dev only, on purpose. For prod, use the SSH
 route of [infra/postgres](../infra/postgres/README.md) (`5434`, `pg-prod.internal`) and set `DATABASE_URL` to it.
+Migrate before deploying: Deploy prod stops when the database is missing a migration of the commit it deploys (#241).
 **Never run `npm run db:seed` on production:** it writes made-up accounts and markets (it refuses
 `NODE_ENV=production` without `--allow-production`).
 

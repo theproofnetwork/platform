@@ -29,7 +29,8 @@ const NODE_COLUMNS_APP_READS = [
  * `app` queues jobs, tops up and opens wallets and reads the outbox, but can't
  * change a job once it's queued or rewrite the usage ledger. For the admin
  * board (issue #81) it also reads archives and nodes, but never a node's token
- * hash (`NODE_COLUMNS_APP_READS`), and it writes neither.
+ * hash (`NODE_COLUMNS_APP_READS`), and it writes neither. It reads which
+ * migrations ran, for `/healthz` and the deploy's check (issue #241).
  */
 const GRANTS: Record<'app' | 'verify', string[]> = {
   app: [
@@ -45,6 +46,8 @@ const GRANTS: Record<'app' | 'verify', string[]> = {
     'grant update on verify.wallets to app',
     'grant update (processed_at, tries) on verify.outbox to app',
     'grant update (status, result, failures, retries, created_at, account_id, for_run, wanted) on verify.fetches to app',
+    'grant usage on schema drizzle to app',
+    'grant select (created_at) on drizzle.__drizzle_migrations to app',
   ],
   verify: [
     'grant usage on schema verify to verify',
@@ -67,7 +70,7 @@ export async function applyGrants(pool: Pool): Promise<void> {
     try {
       await client.query('begin');
       // From a clean slate, so a right removed above is really gone.
-      for (const schema of ['public', 'verify']) {
+      for (const schema of ['public', 'verify', 'drizzle']) {
         await client.query(`revoke all on all tables in schema ${schema} from ${rolname}`);
         await client.query(`revoke all on all sequences in schema ${schema} from ${rolname}`);
       }

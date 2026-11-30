@@ -63,7 +63,7 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 
 ## Running it
 
-**Deploy dev**, in `platform/`. `deploy-dev.yml` does **only the Worker deploys** from GitHub (token in the secret `CLOUDFLARE_DEV_TOKEN`): after a change in `executor/`, the node bundle has to be built, published and named in `wrangler.verify.jsonc` by hand, or the machines keep running the old executor. Migrations are by hand too.
+**Deploy dev**, in `platform/`. `deploy-dev.yml` does **only the Worker deploys** from GitHub (token in the secret `CLOUDFLARE_DEV_TOKEN`): after a change in `executor/`, the node bundle has to be built, published and named in `wrangler.verify.jsonc` by hand, or the machines keep running the old executor. Migrations are by hand too, but both deploy workflows refuse to deploy when the database is behind: they first read the running Worker's `/healthz`, whose `migration` is the newest migration the database ran, and fail if the checkout's journal has a newer one (`scripts/check-deployed-migrations.ts`, #241). Checking instead of migrating keeps invariant 8 and keeps database credentials out of GitHub; the runner can't reach the database anyway. Staging was down for signed-in users on 2026-11-30 because `0028_pro_layout` was deployed but never run.
 ```sh
 scripts/dev-db.sh npm run db:migrate              # through pg-dev.qedmarket.com, behind Access
 ../executor/bundle.sh node.tgz                    # what nodes run. Wait for CI first: only it tests as root
