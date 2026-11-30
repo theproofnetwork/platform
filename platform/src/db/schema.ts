@@ -75,6 +75,11 @@ export const accounts = pgTable(
      * (`server/market-mails.ts`, issue #94). On by default; every such mail has a link that turns it off.
      */
     marketMailOptIn: boolean('market_mail_opt_in').notNull().default(true),
+    /**
+     * The problem page's pro layout (#211): the trading widget under the charts, every trade in a tab beside them,
+     * as before #171. Off by default; a display setting only, set on `/account`.
+     */
+    proLayout: boolean('pro_layout').notNull().default(false),
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),

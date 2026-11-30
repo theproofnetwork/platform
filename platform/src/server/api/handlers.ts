@@ -740,6 +740,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
+    proLayout: account.proLayout,
     scopes: [...scopes],
     terms: presentTerms(account),
     banned: account.bannedAt !== null,
@@ -752,7 +753,7 @@ export const getMe = route(async (req) => {
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, and the name shown for them. */
+/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, `proLayout`, and the name shown for them. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
@@ -769,6 +770,9 @@ export const patchMe = route(async (req) => {
       .update(accounts)
       .set({ marketMailOptIn: body.marketMailOptIn })
       .where(eq(accounts.id, principal.account.id));
+  }
+  if (body.proLayout !== undefined) {
+    await db.update(accounts).set({ proLayout: body.proLayout }).where(eq(accounts.id, principal.account.id));
   }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });

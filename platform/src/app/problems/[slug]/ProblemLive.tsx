@@ -4,7 +4,7 @@ import { exactTime } from '@/components/ExactTime';
 import { SolvedMark } from './SolvedMark';
 import { isPending, type SubmissionJson } from '@/lib/submissions';
 import { MySubmissions } from '@/components/MySubmissions';
-import { UserRound } from 'lucide-react';
+import { Plus, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { HoverCard, ToggleGroup } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -97,10 +97,12 @@ export interface Initial {
     submissions: SubmissionJson[];
     /** Sees the admin's controls: pause, resume and void a market (issue #16). The API checks again. */
     isAdmin: boolean;
+    /** Wants the pro layout (#211): the trading widget under the charts and the trades in their tabs, as before #171. */
+    proLayout: boolean;
   };
 }
 
-/** Fills shown in Activity, and how many more each "Show older trades" adds. */
+/** Fills shown in Activity (or the pro layout's Trades tab), and how many more each "Show older trades" adds. */
 const TAPE_SHOWN = 30;
 
 /** The anchor of the viewer's own submissions on the page (#78). */
@@ -267,6 +269,37 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const tradeMarket = (picked && openMarkets.find((m) => m.id === picked.id)) ?? openMarkets[0] ?? null;
   // A proof of theirs still waiting for a verdict: the header's button goes to it (#78).
   const pending = viewer.submissions.some((s) => isPending(s.status));
+  // The pro layout (#211): the page as it was before #171, the trading widget inline.
+  const pro = viewer.proLayout;
+  // Every trade: in Activity beside the discussion, or in the pro layout's Trades tab.
+  const activity = (
+    <Activity
+      markets={markets}
+      fills={fills}
+      colorOf={colorOf}
+      focusId={focusId}
+      pickedId={picked?.id ?? null}
+      onHover={setHoveredId}
+      onPick={(id) => select(id === picked?.id && several ? null : id)}
+      scrollClassName={pro ? 'max-h-[22rem]' : undefined}
+    />
+  );
+  const tradingWidget = (
+    <TradingWidget
+      markets={markets}
+      colorOf={colorOf}
+      pickedId={picked?.id ?? null}
+      focusId={focusId}
+      onPick={(id) => select(id)}
+      onHover={setHoveredId}
+      signedIn={viewer.signedIn}
+      positions={viewer.positions}
+      onFilled={onFilled}
+      range={ahead}
+      carried={initial.stake}
+    />
+  );
+  const createHref = `${createPath}?problem=${problem.number}`;
 
   return (
     <>
@@ -340,7 +373,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         </div>
       </div>
 
-      <div className="mt-2 grid gap-x-10 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div
+        className={cn(
+          'mt-2 grid gap-x-10',
+          pro ? 'lg:grid-cols-[minmax(0,1fr)_260px]' : 'lg:grid-cols-[minmax(0,1fr)_340px]',
+        )}
+      >
         <div className="min-w-0">
           <ProblemTags
             problemId={problemId}
@@ -371,95 +409,142 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               <SourceNotStored params={market.challenge.locator.params} sourceUrl={market.challenge.sourceUrl} />
             )
           )}
-          <DataSection
-            markets={markets}
-            fills={fills}
-            colorOf={colorOf}
-            focusId={focusId}
-            onHover={setHoveredId}
-            onPick={(id) => select(id === picked?.id ? null : id)}
-            ahead={ahead}
-            onAhead={setAhead}
-          />
-          {/* Under the charts, not under the trade box: that one stays in view and would ride over them (#171). */}
-          <div className="mt-8 flex flex-wrap items-start gap-x-10 gap-y-4">
-            <div className="min-w-60 flex-1">
-              <Meta problem={problem} />
-            </div>
-            <div className="min-w-60 flex-1 border border-rule bg-card px-3.5 py-3">
-              <VerifierCard verifier={cardVerifier(market.verifier)} />
-            </div>
-          </div>
-        </div>
-        <aside className="max-lg:mt-8">
-          {/* The trade box stays in view beside the description, charts and statement (#171). */}
-          <div className="flex flex-col gap-5 lg:sticky lg:top-4">
-            {several && (
-              <SolvedBy
+          {!pro && (
+            <>
+              <DataSection
                 markets={markets}
                 fills={fills}
-                now={now}
                 colorOf={colorOf}
                 focusId={focusId}
-                pickedId={picked?.id ?? null}
                 onHover={setHoveredId}
                 onPick={(id) => select(id === picked?.id ? null : id)}
+                ahead={ahead}
+                onAhead={setAhead}
               />
-            )}
-            {tradeMarket && (
-              <TradeBox
-                market={tradeMarket}
-                markets={openMarkets}
-                onPick={(id) => select(id)}
-                signedIn={viewer.signedIn}
-                positions={viewer.positions}
-                onFilled={onFilled}
-                onTimeline={() => setTimeline(true)}
-                problemTitle={problem.title}
-                shareUrl={problem.shareUrl}
-              />
-            )}
-            {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
-            <div className="flex justify-end">
-              <Button asChild variant="quiet" size="text" className="font-sans text-[13px]">
-                <Link
-                  href={`${createPath}?problem=${problem.number}`}
-                  title="Open a new market on this problem, with a new due date"
-                >
-                  + Open a market with another due date
-                </Link>
-              </Button>
+              {/* Under the charts, not under the trade box: that one stays in view and would ride over them (#171). */}
+              <div className="mt-8 flex flex-wrap items-start gap-x-10 gap-y-4">
+                <div className="min-w-60 flex-1">
+                  <Meta problem={problem} />
+                </div>
+                <div className="min-w-60 flex-1 border border-rule bg-card px-3.5 py-3">
+                  <VerifierCard verifier={cardVerifier(market.verifier)} />
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+        {pro ? (
+          // The pro layout's side column: the details only; the charts and the widget span the page below.
+          <aside className="flex flex-col gap-4 max-lg:mt-6 max-lg:flex-row max-lg:flex-wrap lg:pt-1">
+            <div className="max-lg:min-w-60 max-lg:flex-1">
+              <Meta problem={problem} />
             </div>
-          </div>
-        </aside>
+            <div className="border border-rule bg-card px-3.5 py-3 max-lg:min-w-60 max-lg:flex-1">
+              <VerifierCard verifier={cardVerifier(market.verifier)} />
+            </div>
+          </aside>
+        ) : (
+          <aside className="max-lg:mt-8">
+            {/* The trade box stays in view beside the description, charts and statement (#171). */}
+            <div className="flex flex-col gap-5 lg:sticky lg:top-4">
+              {several && (
+                <SolvedBy
+                  markets={markets}
+                  fills={fills}
+                  now={now}
+                  colorOf={colorOf}
+                  focusId={focusId}
+                  pickedId={picked?.id ?? null}
+                  onHover={setHoveredId}
+                  onPick={(id) => select(id === picked?.id ? null : id)}
+                />
+              )}
+              {tradeMarket && (
+                <TradeBox
+                  market={tradeMarket}
+                  markets={openMarkets}
+                  onPick={(id) => select(id)}
+                  signedIn={viewer.signedIn}
+                  positions={viewer.positions}
+                  onFilled={onFilled}
+                  onTimeline={() => setTimeline(true)}
+                  problemTitle={problem.title}
+                  shareUrl={problem.shareUrl}
+                />
+              )}
+              {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
+              <div className="flex justify-end">
+                <Button asChild variant="quiet" size="text" className="font-sans text-[13px]">
+                  <Link href={createHref} title="Open a new market on this problem, with a new due date">
+                    + Open a market with another due date
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          </aside>
+        )}
       </div>
 
       {markets.map((m) => (
         <AdminNotice key={m.id} market={m} several={several} />
       ))}
 
-      <Dialog open={timeline} onOpenChange={setTimeline}>
-        <DialogContent className="w-[min(1000px,calc(100vw-32px))]">
-          <DialogTitle className="mb-1 font-serif text-xl font-normal">Estimate the timeline</DialogTitle>
-          <p className="mb-4 font-sans text-sm text-muted">
-            Drag each due date&apos;s dot to how likely you think a proof is by then; the trades to get there are staged
-            on the right.
-          </p>
-          <TradingWidget
+      {pro ? (
+        <>
+          <DataSection
             markets={markets}
+            fills={fills}
             colorOf={colorOf}
-            pickedId={picked?.id ?? null}
             focusId={focusId}
-            onPick={(id) => select(id)}
             onHover={setHoveredId}
-            signedIn={viewer.signedIn}
-            positions={viewer.positions}
-            onFilled={onFilled}
-            range={ahead}
-            carried={initial.stake}
+            onPick={(id) => select(id === picked?.id && several ? null : id)}
+            ahead={ahead}
+            onAhead={setAhead}
+            trades={activity}
+            aside={
+              <>
+                <SolvedBy
+                  markets={markets}
+                  fills={fills}
+                  now={now}
+                  colorOf={colorOf}
+                  focusId={focusId}
+                  pickedId={picked?.id ?? null}
+                  onHover={setHoveredId}
+                  onPick={(id) => select(id === picked?.id && several ? null : id)}
+                />
+                <div className="mt-5 flex justify-end">
+                  <Button asChild variant="subtle" size="md">
+                    <Link href={createHref} title="Open a new market on this problem, with a new due date">
+                      <Plus
+                        aria-hidden="true"
+                        strokeWidth={1.75}
+                        className="mr-1 inline-block size-3.5 -translate-y-px"
+                      />
+                      Open
+                    </Link>
+                  </Button>
+                </div>
+              </>
+            }
           />
-        </DialogContent>
-      </Dialog>
+          <div className="mt-8">
+            {tradingWidget}
+            {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
+          </div>
+        </>
+      ) : (
+        <Dialog open={timeline} onOpenChange={setTimeline}>
+          <DialogContent className="w-[min(1000px,calc(100vw-32px))]">
+            <DialogTitle className="mb-1 font-serif text-xl font-normal">Estimate the timeline</DialogTitle>
+            <p className="mb-4 font-sans text-sm text-muted">
+              Drag each due date&apos;s dot to how likely you think a proof is by then; the trades to get there are
+              staged on the right.
+            </p>
+            {tradingWidget}
+          </DialogContent>
+        </Dialog>
+      )}
 
       {held.length > 0 && (
         <section aria-label="Your positions" className="mt-8">
@@ -491,17 +576,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         linked={initial.linked}
         viewer={{ signedIn: viewer.signedIn, handle: viewer.handle }}
         version={version}
-        activity={
-          <Activity
-            markets={markets}
-            fills={fills}
-            colorOf={colorOf}
-            focusId={focusId}
-            pickedId={picked?.id ?? null}
-            onHover={setHoveredId}
-            onPick={(id) => select(id === picked?.id && several ? null : id)}
-          />
-        }
+        // In the pro layout the trades are a tab beside the charts instead (#211).
+        activity={pro ? undefined : activity}
       />
     </>
   );
@@ -560,12 +636,14 @@ function Meta({ problem }: { problem: ProblemJson }) {
   );
 }
 
-type Tab = 'history' | 'prediction';
+type Tab = 'history' | 'prediction' | 'trades';
 
 /**
  * The markets' data in two tabs (issue #77): the price history (by trade or by
  * time, with a zoom) and the prediction plot. Every trade is in Activity, beside
  * the discussion (#171). Hovering a market here or there brings it forward in both.
+ *
+ * In the pro layout (#211) it is as before #171: a third tab with every trade, and "Solved by" beside the tabs.
  */
 function DataSection({
   markets,
@@ -576,6 +654,8 @@ function DataSection({
   onPick,
   ahead,
   onAhead,
+  trades,
+  aside,
 }: {
   markets: MarketJson[];
   fills: Record<string, FillJson[]>;
@@ -587,6 +667,10 @@ function DataSection({
   /** The zoom of the Prediction tab, from now on, shared with the trading widget (#77); `null` is all of it. */
   ahead: [number, number] | null;
   onAhead: (v: [number, number]) => void;
+  /** Every trade, as a third tab (the pro layout, #211). */
+  trades?: React.ReactNode;
+  /** Beside the tabs, on a wide screen (the pro layout's "Solved by", #211). */
+  aside?: React.ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>('history');
   const [linear, setLinear] = useState(false);
@@ -618,7 +702,10 @@ function DataSection({
   );
 
   return (
-    <section aria-label="Markets" className="mt-10">
+    <section
+      aria-label="Markets"
+      className={cn('mt-10', aside && 'grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_260px]')}
+    >
       <Tabs
         value={tab}
         onValueChange={(t) => {
@@ -629,11 +716,13 @@ function DataSection({
       >
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <TabsList aria-label="Market data" className="gap-5">
-            {(['history', 'prediction'] as const).map((t) => (
-              <TabsTrigger key={t} value={t} variant="underline" className="capitalize">
-                {t}
-              </TabsTrigger>
-            ))}
+            {(trades ? (['history', 'prediction', 'trades'] as const) : (['history', 'prediction'] as const)).map(
+              (t) => (
+                <TabsTrigger key={t} value={t} variant="underline" className="capitalize">
+                  {t}
+                </TabsTrigger>
+              ),
+            )}
           </TabsList>
           {tab === 'history' && charted && (
             <div className="flex items-center gap-2 font-sans text-xs text-muted">
@@ -724,7 +813,13 @@ function DataSection({
             <p className="py-10 text-center text-muted">No open market to predict from.</p>
           )}
         </TabsContent>
+        {trades && (
+          <TabsContent value="trades" className="pt-4">
+            {trades}
+          </TabsContent>
+        )}
       </Tabs>
+      {aside && <div>{aside}</div>}
     </section>
   );
 }
@@ -742,6 +837,7 @@ function Activity({
   pickedId,
   onHover,
   onPick,
+  scrollClassName = 'max-h-[32rem]',
 }: {
   markets: MarketJson[];
   fills: Record<string, FillJson[]>;
@@ -750,6 +846,8 @@ function Activity({
   pickedId: string | null;
   onHover: (id: string | null) => void;
   onPick: (id: string) => void;
+  /** The scroll box's height. */
+  scrollClassName?: string;
 }) {
   const [shown, setShown] = useState(TAPE_SHOWN);
   const several = markets.length > 1;
@@ -771,7 +869,7 @@ function Activity({
         </p>
       )}
       {/* A box of its own height that loads older trades as it is scrolled to the end (#78). */}
-      <ScrollArea axis="y" scrollClassName="max-h-[32rem] overflow-x-auto">
+      <ScrollArea axis="y" scrollClassName={cn(scrollClassName, 'overflow-x-auto')}>
         <TapeTable
           fills={tape.slice(0, shown)}
           n={2}

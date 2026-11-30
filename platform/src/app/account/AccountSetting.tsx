@@ -3,10 +3,21 @@
 import { useState } from 'react';
 import { Checkbox, Note } from '@/components/ui';
 
-type MailField = 'mentionMailOptIn' | 'marketMailOptIn';
+type SettingField = 'mentionMailOptIn' | 'marketMailOptIn' | 'proLayout';
 
-/** One of the account's mail settings, as a checkbox. Saved through `PATCH /api/v1/me`. */
-export function MailSetting({ field, initial, label }: { field: MailField; initial: boolean; label: string }) {
+/** One of the account's settings, as a checkbox. Saved through `PATCH /api/v1/me`. */
+export function AccountSetting({
+  field,
+  initial,
+  label,
+  hint,
+}: {
+  field: SettingField;
+  initial: boolean;
+  label: string;
+  /** A line under the checkbox, saying what it changes. */
+  hint?: string;
+}) {
   const [on, setOn] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,7 +31,7 @@ export function MailSetting({ field, initial, label }: { field: MailField; initi
       body: JSON.stringify({ [field]: next }),
     });
     setBusy(false);
-    if (res.ok) setOn(((await res.json()) as Record<MailField, boolean>)[field]);
+    if (res.ok) setOn(((await res.json()) as Record<SettingField, boolean>)[field]);
     else setError('Could not save.');
   }
 
@@ -29,6 +40,7 @@ export function MailSetting({ field, initial, label }: { field: MailField; initi
       <Checkbox checked={on} disabled={busy} onCheckedChange={(c) => void toggle(c)}>
         {label}
       </Checkbox>
+      {hint && <p className="mt-1 ml-6 text-[13px] text-muted">{hint}</p>}
       {error && <Note ok={false}>{error}</Note>}
     </div>
   );

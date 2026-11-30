@@ -328,6 +328,13 @@ async function seedDevAccounts() {
     ),
     db,
   );
+  // A trader who sees the problem page in the pro layout (#211).
+  const pro = await acceptTerms(
+    await upsertSeedAccount('pro', password, db),
+    { version: TERMS_VERSION, how: 'confirm' },
+    db,
+  );
+  await db.update(accounts).set({ proLayout: true }).where(eq(accounts.id, pro.id));
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };
@@ -1504,7 +1511,8 @@ async function main() {
   console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
 accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
-  admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
+  admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}
+  pro:    ${SEED_ACCOUNTS.pro.email}   (a trader with the pro layout on)`);
 }
 
 main()

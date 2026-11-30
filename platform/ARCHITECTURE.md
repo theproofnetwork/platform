@@ -36,6 +36,9 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   Balances, positions, markets, jobs and submissions all live there.
   There is no Redis and no message broker.
   Files (repositories, evidence, archives) are in R2, and Postgres has their hashes.
+- **An account's settings are columns on `accounts`,** read and set through `GET`/`PATCH /me`, display ones too
+  (the problem page's pro layout, `proLayout`, #211): they follow the person to every device, and the API stays complete.
+  Cookies hold only what belongs to a browser, not a person (the headline's A/B arm).
 
 ## Overview
 
