@@ -1,0 +1,33 @@
+# A Blossom file server that takes uploads only from keys registered with a QED registrar
+# (hzrd149/blossom-server v6.5.0). NOT tried against a real server: written from the server's own
+# example config. Check each key against its README before you rely on it.
+#
+# The registrar publishes every active key at https://<registrar host>/.well-known/nostr.json
+# (a NIP-05 file with no name asked for), and Blossom can build an upload allowlist from such a
+# file: `nip05Domains`. Replace board.example.org with the registrar's host name (the server
+# fetches it itself, over https). A key that is revoked leaves the file; how soon the server
+# notices is the server's own business (it caches the file).
+#
+# Use it as the server's config: copy it over deploy/blossom.config.yml, or point the compose
+# file's blossom service at it.
+port: 3000
+host: 0.0.0.0
+database:
+  path: data/sqlite.db
+storage:
+  backend: local
+  local:
+    dir: ./data/blobs
+  rules:
+    # every file type, from the registered keys only. Add `expiration:` (see the server's example
+    # config for the format) if you want files to go after a while; as written, they stay.
+    - type: "*"
+      nip05Domains:
+        - board.example.org
+upload:
+  enabled: true
+  requireAuth: true
+  # refuse an upload from a key that no rule lists
+  requirePubkeyInRule: true
+  # the largest file, in bytes (the server's own default is 2 GB); set what your disk can hold
+  maxSize: 536870912

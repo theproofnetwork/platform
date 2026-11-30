@@ -1,0 +1,10 @@
+# Publishes the board on this machine only (127.0.0.1), for trying it out.
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml up --build
+# Relay: ws://127.0.0.1:7777   Registrar: http://127.0.0.1:8080
+services:
+  strfry:
+    ports:
+      - "127.0.0.1:7777:7777"
+  registrar:
+    ports:
+      - "127.0.0.1:8080:8080"
