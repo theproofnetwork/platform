@@ -199,14 +199,9 @@ describe('who may read the admin board (issue #81)', () => {
       });
       return cookieFrom(res);
     };
-    const saved = process.env.ADMIN_EMAILS;
-    process.env.ADMIN_EMAILS = SEED_ACCOUNTS.admin.email;
-    try {
-      expect((await api('GET', '/admin/backend', { cookie: await sessionOf('admin') })).status).toBe(200);
-      expect((await api('GET', '/admin/backend', { cookie: await sessionOf('dev') })).status).toBe(403);
-    } finally {
-      process.env.ADMIN_EMAILS = saved;
-    }
+    // The seed's admin is one through `accounts.is_admin`.
+    expect((await api('GET', '/admin/backend', { cookie: await sessionOf('admin') })).status).toBe(200);
+    expect((await api('GET', '/admin/backend', { cookie: await sessionOf('dev') })).status).toBe(403);
   });
 
   it('I81: the board is in the OpenAPI document, admin scope only', async () => {

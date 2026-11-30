@@ -11,8 +11,8 @@ import type { Db } from '@/server/ledger';
  * The seed's people for testing: a plain trader, an admin, and a trader with
  * the problem page's pro layout on (#211). They are
  * ordinary accounts with a password, signed in at `/sign-in` like anyone
- * else; the admin is an admin because `.env.example` lists its address in
- * `ADMIN_EMAILS`. Their addresses are not on the institution allowlist, so
+ * else; the admin is an admin through its account's `is_admin`, set here (as
+ * `npm run account:admin` does on a real site). Their addresses are not on the institution allowlist, so
  * nobody can sign up as them or mail them a link: they exist only in a
  * database the seed filled.
  */
@@ -44,6 +44,7 @@ export async function upsertSeedAccount(
     await ctx.internalAdapter.updatePassword(u.id, hash);
   }
   await ensureAccountForUser({ id: u.id, name: u.name, email: u.email }, database);
+  if (kind === 'admin') await database.update(accounts).set({ isAdmin: true }).where(eq(accounts.userId, u.id));
   const [account] = await database.select().from(accounts).where(eq(accounts.userId, u.id));
   return account;
 }

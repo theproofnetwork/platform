@@ -13,6 +13,7 @@ import { settlePendingMarkets } from '@/server/pending-markets';
 import { alarmLongPauses } from '@/server/market-admin';
 import { setSourcesReader } from '@/server/sources';
 import { finishSnapshots } from '@/server/submissions';
+import { adminAddresses } from '@/server/admins';
 import { OperatorAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
 import { contentSecurityPolicy, newNonce, withPolicyOnRequest, withSecurityHeaders } from '@/server/security-headers';
@@ -40,18 +41,15 @@ function connectDatabase(): void {
 }
 
 async function startWhatWasCopied(db: ReturnType<typeof createDb>): Promise<void> {
-  const started = await isolated('snapshots', () => finishSnapshots(db, new Date(), operators()));
+  const started = await isolated('snapshots', () => finishSnapshots(db, new Date(), operators(db)));
   // Here nothing may outlast the call, so it isn't left to the background.
   const { VERIFY } = env as { VERIFY?: { wake(): Promise<void> } };
   if (started && VERIFY) await isolated('wake', () => VERIFY.wake());
 }
 
-function operators(): OperatorAlarms {
-  const admins = (process.env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return new OperatorAlarms(admins, process.env.BETTER_AUTH_URL ?? '');
+/** Alarms by mail to the admins (`accounts.is_admin`), read from the database when one is raised. */
+function operators(db: ReturnType<typeof createDb>): OperatorAlarms {
+  return new OperatorAlarms(() => adminAddresses(db), process.env.BETTER_AUTH_URL ?? '');
 }
 
 type Fetch = (req: Request, env: unknown, ctx: unknown) => Promise<Response>;
@@ -83,12 +81,12 @@ const worker = {
         await pruneUnconfirmedUsers({}, db);
         return;
       }
-      await isolated('outbox', () => processOutbox(db, operators()));
+      await isolated('outbox', () => processOutbox(db, operators(db)));
       await startWhatWasCopied(db);
-      await isolated('due markets', () => settleDue(null, db, new Date(), operators()));
-      await isolated('long pauses', () => alarmLongPauses(db, operators(), new Date()));
+      await isolated('due markets', () => settleDue(null, db, new Date(), operators(db)));
+      await isolated('long pauses', () => alarmLongPauses(db, operators(db), new Date()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
-      await isolated('held markets', () => warnOfHeld(db, operators()));
+      await isolated('held markets', () => warnOfHeld(db, operators(db)));
       await isolated('search documents', () => indexSearchDocuments(db));
       await isolated('search embeddings', () => indexEmbeddings(db));
       // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
@@ -110,7 +108,7 @@ export class Verdicts extends WorkerEntrypoint {
     const pool = createPool();
     try {
       const db = createDb(pool);
-      await isolated('outbox', () => processOutbox(db, operators()));
+      await isolated('outbox', () => processOutbox(db, operators(db)));
       // A copy may have arrived, too.
       await startWhatWasCopied(db);
       // What the verdicts resolved, to who held or follows it (issue #94).

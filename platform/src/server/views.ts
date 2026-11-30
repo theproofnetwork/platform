@@ -76,6 +76,7 @@ import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
+import { officialAccount } from './admins';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -233,7 +234,7 @@ export async function presentVerifierPage(v: Verifier, database: Db = getDb()) {
   const [[creator], [totals], others] = await Promise.all([
     v.createdBy
       ? database
-          .select({ handle: accounts.handle, official: accounts.isPlatform })
+          .select({ handle: accounts.handle, official: officialAccount })
           .from(accounts)
           .where(and(eq(accounts.id, v.createdBy), eq(accounts.isHouse, false)))
       : Promise.resolve([]),
@@ -1094,7 +1095,7 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
       followers: sql<number>`(select count(*)::int from ${follows} where ${follows.problemId} = ${p.id})`,
       traders: sql<number>`(select count(distinct o.account_id)::int from ${orders} o join ${markets} m on m.id = o.market_id where m.problem_id = ${p.id})`,
       creator: sql<string | null>`(select handle from ${accounts} where id = ${p.createdBy} and not is_house)`,
-      creatorOfficial: sql<boolean>`coalesce((select is_platform from ${accounts} where id = ${p.createdBy}), false)`,
+      creatorOfficial: sql<boolean>`coalesce((select is_platform or is_admin from ${accounts} where id = ${p.createdBy}), false)`,
     })
     .from(sql`(select 1) one`);
   return {
@@ -1272,7 +1273,7 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     handle: a.handle,
     displayName: a.displayName,
     isBot: a.isBot,
-    official: a.isPlatform,
+    official: a.isPlatform || a.isAdmin,
     banned: a.bannedAt !== null,
     commentCount: counts.comments,
     submissionCount: counts.submissions,
@@ -1304,8 +1305,8 @@ export async function searchTraders(q: string, limit: number, database: Executor
       handle: accounts.handle,
       displayName: accounts.displayName,
       isBot: accounts.isBot,
-      // The platform's own account, with the official tick (#78).
-      official: accounts.isPlatform,
+      // The platform's own account and the admins, with the official tick (#78).
+      official: officialAccount,
       // Banned accounts can still receive (issue #80), so they are listed, marked.
       banned: sql<boolean>`${accounts.bannedAt} is not null`,
     })
@@ -2039,7 +2040,7 @@ export async function ranking(
     handle: string;
     display_name: string;
     is_bot: boolean;
-    is_platform: boolean;
+    official: boolean;
     institution: string | null;
     profit: string;
     invested: string;
@@ -2053,7 +2054,7 @@ export async function ranking(
     listed_pos: string;
   }>(sql`
     with public_accounts as (
-      select a.id, a.handle, a.display_name, a.is_bot, a.is_platform,
+      select a.id, a.handle, a.display_name, a.is_bot, (a.is_platform or a.is_admin) as official,
         case when a.show_institution then a.institution end as institution, ${listed} as listed
       from ${accounts} a
       where not a.is_house and (${listed} or ${isViewer})
@@ -2082,7 +2083,7 @@ export async function ranking(
       where status = 'passed' and account_id in (select id from public_accounts) group by account_id
     ),
     rows as (
-      select p.id, p.handle, p.display_name, p.is_bot, p.is_platform, p.institution,
+      select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution,
         p.listed and (act.trades is not null or pr.proofs is not null) as listed,
         coalesce(r.profit, 0) as profit,
         coalesce(r.invested, 0) as invested,
@@ -2111,7 +2112,7 @@ export async function ranking(
     handle: r.handle,
     displayName: r.display_name,
     isBot: r.is_bot,
-    official: r.is_platform,
+    official: r.official,
     institution: r.institution,
     url: pageUrl(userPath(r.handle)),
     profitMicro: coarseSigned(BigInt(r.profit)),

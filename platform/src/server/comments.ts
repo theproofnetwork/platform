@@ -24,6 +24,7 @@ import { ApiError } from './api/errors';
 import { insertCommentLinks, linkedProblems } from './links';
 import { participate, takenPartAt } from './participants';
 import { pageUrl, siteOrigin } from './site';
+import { officialAccount } from './admins';
 
 /**
  * A problem's discussion, ported from acceptodds without its pseudonyms or its
@@ -243,7 +244,7 @@ const commentColumns = {
   ts: sql<string>`to_char(${comments.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
   accountId: comments.accountId,
   isBot: accounts.isBot,
-  official: accounts.isPlatform,
+  official: officialAccount,
   banned: sql<boolean>`${accounts.bannedAt} is not null`,
   handle: accounts.handle,
   displayName: accounts.displayName,
