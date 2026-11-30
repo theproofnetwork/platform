@@ -1,4 +1,5 @@
 import { and, asc, count, eq, gt, inArray, lte, ne, sql } from 'drizzle-orm';
+import { accounts } from '@/db/schema';
 import { fetches, fetchUsage, runFetches, runs, type FetchResult } from '@/db/verify-schema';
 import type { FetchReport } from '@/lib/contract';
 import type { GitRef } from '@/lib/locators';
@@ -28,6 +29,18 @@ const MS_PER_DAY_OF_RUNS = 60 * 60_000;
 
 export type Asked = { state: 'waiting' } | { state: 'ended'; result: FetchResult } | { state: 'too_many' };
 
+/**
+ * The platform account seeds thousands of markets, each from its own file of a repository, so it has no limits on
+ * its fetches (#252), as it has none on open runs (#249).
+ */
+async function isPlatform(database: Executor, accountId: string): Promise<boolean> {
+  const [row] = await database
+    .select({ platform: accounts.isPlatform })
+    .from(accounts)
+    .where(eq(accounts.id, accountId));
+  return row?.platform === true;
+}
+
 /** Asks for a repository, or how it went. Safe to repeat. */
 export async function askForFetch(
   database: Executor,
@@ -50,7 +63,7 @@ export async function askForFetch(
       .where(and(eq(fetches.id, row.id), eq(fetches.status, 'failed')));
   }
   if (row) return joinIn(database, row.id, accountId, forRun, now);
-  if (accountId && !forRun) {
+  if (accountId && !forRun && !(await isPlatform(database, accountId))) {
     const [open] = await database
       .select({ n: count() })
       .from(fetches)
@@ -137,6 +150,7 @@ function busyToday(now: Date) {
 
 /** Whether nodes have been busy for an account for too long today: for its runs, or for what it asked for. */
 export async function usedUp(database: Executor, accountId: string, forRun: boolean, now: Date): Promise<boolean> {
+  if (await isPlatform(database, accountId)) return false;
   const [today] = await database
     .select({ ms: sql<number>`coalesce(sum(${fetchUsage.ms}), 0)::int` })
     .from(fetchUsage)
@@ -153,7 +167,10 @@ export async function usedUp(database: Executor, accountId: string, forRun: bool
 /** The fetches nodes may do now. One whose account has used up its day waits (`takeOver`). */
 export function leasable(now: Date) {
   const most = sql.raw(`case when verify.fetches.for_run then ${MS_PER_DAY_OF_RUNS} else ${MS_PER_DAY} end`);
-  return and(eq(fetches.status, 'queued'), sql`${busyToday(now)} < ${most}`);
+  return and(
+    eq(fetches.status, 'queued'),
+    sql`(${busyToday(now)} < ${most} or exists (select 1 from public.accounts a where a.id = ${fetches.accountId} and a.is_platform))`,
+  );
 }
 
 /**

@@ -1,12 +1,13 @@
 /** Fetch nodes: copying repositories into the snapshot store, against a real Postgres. */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { accounts } from '@/db/schema';
 import { fetches, fetchUsage, nodes } from '@/db/verify-schema';
 import { FetchLease } from '@/lib/contract';
 import { askForFetch, expireFetches, FETCH_LEASE_MS, leaseFetch } from '@/server/compute/fetches';
 import { queueSnapshotter } from '@/server/snapshots/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
-import { closePool, db, resetDatabase } from './helpers';
+import { closePool, db, makeTrader, resetDatabase } from './helpers';
 
 const sha = 'a'.repeat(64);
 const ref = { repoUrl: 'https://github.com/example/x', commit: 'c'.repeat(40) };
@@ -124,6 +125,19 @@ describe('fetch nodes', () => {
     expect(await ask({ commit: '9'.repeat(40) }, '', account)).toEqual({ state: 'too_many' });
     // What it already asked for is still answered.
     expect((await ask({ commit: '0'.repeat(40) }, '', account)).state).toBe('waiting');
+  });
+});
+
+describe('the platform account', () => {
+  it('has no limit on its fetches (#252)', async () => {
+    const { id } = await makeTrader('qedmarket');
+    await db.update(accounts).set({ isPlatform: true }).where(eq(accounts.id, id));
+    for (let i = 0; i < 12; i++) {
+      expect((await ask({ commit: String(i).padStart(40, '0') }, '', id)).state).toBe('waiting');
+    }
+    // Nodes lease its fetches however long they have been busy with it today.
+    await db.insert(fetchUsage).values({ accountId: id, forRun: false, ms: 10 ** 9, at: now });
+    expect(await leaseFetch(db, now)).not.toBeNull();
   });
 });
 
