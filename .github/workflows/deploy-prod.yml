@@ -1,10 +1,10 @@
-# Deploys the two production Workers (platform/; the web Worker on proofexchange-web-prod.proofmarket.workers.dev
-# until the cutover, PRODUCTION.md step 12) by hand: Actions → Deploy prod → Run workflow, from main only.
+# Deploys the two production Workers (platform/; the web Worker on qedmarket.com and www.qedmarket.com)
+# by hand: Actions → Deploy prod → Run workflow, from main only.
 #
 # Repository secret:
 #   CLOUDFLARE_PROD_TOKEN  an account token of proofmarket with "Workers Scripts Write",
 #                          "Account Settings Read", and "Workers Routes Edit" and "DNS Edit" on qedmarket.com
-#                          (for the custom domain at the cutover)
+#                          (custom domains)
 # Migrations are not run here (PRODUCTION.md, step 6). The node bundle is named in wrangler.verify.prod.jsonc.
 #
 # The web Worker's configuration is cloudflare.config.ts with DEPLOY_ENV=prod, for the build and the deploy.

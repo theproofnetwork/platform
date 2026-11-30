@@ -2,15 +2,14 @@ import { bindings, defineConfig, defineWorker, triggers } from 'cf/config';
 
 // The web Worker of one environment, chosen by DEPLOY_ENV when building and deploying (deploy-dev.yml,
 // deploy-prod.yml): `prod` is production, anything else staging. Both the build and the deploy must see
-// the same value. Production runs on its workers.dev host until the cutover (PRODUCTION.md, step 12);
-// until then qedmarket.com is a placeholder (wrangler.placeholder.jsonc).
+// the same value. Production is qedmarket.com; www.qedmarket.com redirects there (server/www-redirect.ts).
 const prod = process.env.DEPLOY_ENV === 'prod';
 
 const env = prod
   ? {
       name: 'proofexchange-web-prod',
-      domains: [] as string[],
-      url: 'https://proofexchange-web-prod.proofmarket.workers.dev',
+      domains: ['qedmarket.com', 'www.qedmarket.com'],
+      url: 'https://qedmarket.com',
       // Who gets the admin scope (server/auth.ts). Real people: they register the verifier and get the alarms.
       admins: 'benedict.armstrong@inf.ethz.ch',
       // No Umami website of its own yet: analytics stay off.
@@ -41,8 +40,8 @@ export default defineConfig({
     observability: { enabled: true },
     // Deploying to a custom domain needs a token that may edit Workers routes and DNS of qedmarket.com.
     domains: env.domains,
-    workersDev: prod,
-    // One host per environment: no per-version preview hosts.
+    // One host per environment: no workers.dev host, no per-version preview hosts.
+    workersDev: false,
     previewUrls: false,
     compatibilityDate: '2026-11-23',
     assets: {

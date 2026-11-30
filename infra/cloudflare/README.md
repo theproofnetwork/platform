@@ -6,7 +6,7 @@
 
 **The dev site** is `staging.qedmarket.com`, not behind Access: the web Worker asks for a shared login (user `SITE_USER`, password `SITE_PASSWORD`, `platform/src/server/site-gate.ts`). Its Access application was deleted by hand on 2026-11-26, so the next plan has nothing to destroy there.
 
-**`qedmarket.com`** (and `www`) is a placeholder Worker until production exists (`platform/wrangler.placeholder.jsonc`), behind the same kind of login. Production's web Worker takes the domain over at the cutover.
+**`qedmarket.com`** (and `www`, which redirects to it) is the production web Worker's custom domain since 2026-11-30. The Worker's deploy makes those DNS records, not OpenTofu. The placeholder Worker that answered there before is deleted.
 
 **Not managed, on purpose:** the service tokens of the agent and the nodes (an update could make a new secret). Read every plan for changes to Access before applying it.
 

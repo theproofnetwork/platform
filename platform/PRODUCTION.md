@@ -5,9 +5,9 @@ first markets from [theproofnetwork/open-problems](https://github.com/theproofne
 before launch is tracked in #84. How the parts fit together: [BACKEND.md](BACKEND.md). Staging (`staging.qedmarket.com`)
 is set up the same way and is the reference for every value below.
 
-**Where it stands (2026-11-30, #84):** steps 1 to 7 are done. Production runs on
-`proofexchange-web-prod.proofmarket.workers.dev`, behind the shared login. Steps 8 to 12 are still to do, and so is
-the production budget (step 4).
+**Where it stands (2026-11-30, #84):** steps 1 to 7 and step 12.1 are done. Production is at `qedmarket.com`,
+behind the shared login. Steps 8 to 11 and going public (12.2) are still to do, and so is the production budget
+(step 4).
 
 ## 0. Decide first
 
@@ -61,15 +61,15 @@ Two Workers, each naming the other (so the first deploy of the pair is done twic
 **Web Worker:** [cloudflare.config.ts](cloudflare.config.ts) with `DEPLOY_ENV=prod`, for the build and the deploy
 alike. Without it, the config describes staging. What production sets:
 
-| Setting            | Production                                                                 |
-| ------------------ | -------------------------------------------------------------------------- |
-| `name`             | e.g. `proofexchange-web-prod`                                              |
-| `domains`          | `qedmarket.com` (at the cutover, step 12; until then its workers.dev host) |
-| `BETTER_AUTH_URL`  | `https://qedmarket.com`                                                    |
-| `ADMIN_EMAILS`     | the admins' real addresses, not the test account                           |
-| `UMAMI_WEBSITE_ID` | a website of its own in Umami, or none                                     |
-| `VERIFY`           | the prod verification Worker                                               |
-| `DB`               | the Hyperdrive id of `app` from step 2                                     |
+| Setting            | Production                                                            |
+| ------------------ | --------------------------------------------------------------------- |
+| `name`             | e.g. `proofexchange-web-prod`                                         |
+| `domains`          | `qedmarket.com` and `www.qedmarket.com` (which redirects to the apex) |
+| `BETTER_AUTH_URL`  | `https://qedmarket.com`                                               |
+| `ADMIN_EMAILS`     | the admins' real addresses, not the test account                      |
+| `UMAMI_WEBSITE_ID` | a website of its own in Umami, or none                                |
+| `VERIFY`           | the prod verification Worker                                          |
+| `DB`               | the Hyperdrive id of `app` from step 2                                |
 
 Secrets (`wrangler secret put`): `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `RESEND_API_KEY`, and
 `SITE_PASSWORD` only for a soft launch. Don't set anything in the dashboard (BACKEND.md, #105).
@@ -189,8 +189,8 @@ QEDMARKET_TOKEN=px_live_… python3 -I scripts/create_markets.py \
 
 ## 12. Cutover
 
-1. Move `qedmarket.com` from the placeholder Worker (`wrangler.placeholder.jsonc`) to the prod web Worker
-   (`domains`), and retire the placeholder.
+1. Done on 2026-11-30: `qedmarket.com` moved from the placeholder Worker to the prod web Worker (`domains`), and
+   the placeholder was deleted. A custom domain can only belong to one Worker: delete the old one's first.
 2. To go public, delete `SITE_PASSWORD` (`wrangler secret delete`).
 3. Check: sign-up mail arrives; `/healthz`; the verifier page shows the tick and `ready`; one market's page; a
    submission of a known proof passes (as `npm run e2e:staging` does on staging, by hand on a test market that is

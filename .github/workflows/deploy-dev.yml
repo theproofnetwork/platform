@@ -1,4 +1,4 @@
-# Deploys the two dev Workers (platform/, staging.qedmarket.com) and the qedmarket.com placeholder
+# Deploys the two dev Workers (platform/, staging.qedmarket.com)
 # by hand: Actions → Deploy dev → Run workflow.
 #
 # Repository secret:
@@ -60,8 +60,5 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}
       - run: rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}
-      - run: npx wrangler deploy -c wrangler.placeholder.jsonc
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}

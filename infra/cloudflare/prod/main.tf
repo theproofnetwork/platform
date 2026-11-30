@@ -63,8 +63,8 @@ module "environment" {
   # Once on, this can't be undone for what is stored.
   keep_forever = true
   web_host = {
-    # Until the cutover a placeholder Worker answers here (platform/wrangler.placeholder.jsonc).
-    # Not behind Access: a shared login in the Worker, as on staging.
+    # The production web Worker's custom domain since 2026-11-30 (platform/cloudflare.config.ts, DEPLOY_ENV=prod),
+    # www too. Not behind Access: the site is public, or behind the Worker's shared login (SITE_PASSWORD) while that is set.
     name         = "qedmarket.com"
     members_only = false
   }
