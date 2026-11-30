@@ -55,9 +55,12 @@ interface Env {
 const IDLE_SECONDS = { fetch: 180, compute: 300 };
 
 /** Never many, whatever is configured. */
+/** At most this many machines per pool, whatever a setting says: a typo can't start a fleet. */
+const MAX_MACHINES = 20;
+
 function machines(value: string | undefined, standard: number): number {
   const n = Number(value ?? standard);
-  return Number.isInteger(n) && n >= 0 ? Math.min(n, 10) : standard;
+  return Number.isInteger(n) && n >= 0 ? Math.min(n, MAX_MACHINES) : standard;
 }
 
 /** The scaler's settings, or null where there are no machines to start. */
