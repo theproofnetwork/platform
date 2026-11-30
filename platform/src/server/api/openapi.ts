@@ -468,7 +468,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'The traders’ ranking',
       description:
-        'Traders by profit realised in resolved markets (winning shares paid minus what every order in them cost), the most first. Only accounts with a public profile are listed.',
+        'Every account, people and agents, by what it earned (net worth minus what it was given, unrealised gains included), the most first. There is no opting out.',
       request: { query: S.RankingQuery },
       ok: { status: 200, schema: S.Ranking, description: 'The ranking.' },
     }),
@@ -480,7 +480,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Institutions with a board on the ranking',
       description:
-        'Each institution some account on the ranking shows (`showInstitution` on `/me`), with how many. `GET /ranking?institution=` ranks one among itself.',
+        'Each institution an account is from, with how many. `GET /ranking?institution=` ranks one among itself.',
       ok: { status: 200, schema: S.RankedInstitutions, description: 'The institutions.' },
     }),
   );

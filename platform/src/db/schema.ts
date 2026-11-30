@@ -1008,6 +1008,11 @@ export const comments = pgTable(
     parentId: uuid('parent_id').references((): AnyPgColumn => comments.id, { onDelete: 'cascade' }),
     /** Markdown with TeX math, as written. Rendered by the client. */
     body: text('body').notNull(),
+    /**
+     * How it was posted: `web` for a session, `api` for an API key. A comment sent with an API key is an agent's
+     * (#262), shown as one whoever's account it is on. `null` for comments from before it was recorded.
+     */
+    via: text('via', { enum: ['web', 'api'] }),
     /** `clock_timestamp()`: two comments in one transaction still order. */
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()

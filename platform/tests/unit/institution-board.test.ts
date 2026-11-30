@@ -47,12 +47,12 @@ describe('institution boards (#239)', () => {
     expect(institutionBoardPath('A & B')).toBe('/ranking?institution=A+%26+B');
   });
 
-  it('F-239-AC5: the privacy page says the institution is shown only by choice, and what that makes public', () => {
+  it('F-239-AC5, #262: the privacy page says every account and its institution are on the ranking, with no opting out', () => {
     const text = renderToStaticMarkup(createElement(PrivacyPage))
       .replace(/<[^>]+>/g, '')
       .replace(/&#x27;/g, "'");
-    expect(text).toContain('whether you chose to show that institution on the ranking');
-    expect(text).toContain('Your institution is shown only if you choose to show it on the ranking');
-    expect(text).toContain("lists you on your institution's board, until you turn it off");
+    expect(text).toContain('Every account is on the ranking, with no opting out');
+    expect(text).toContain("lists you on your institution's board");
+    expect(text).not.toContain('until you turn it off');
   });
 });

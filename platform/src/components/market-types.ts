@@ -90,6 +90,8 @@ export interface CommentEntryJson {
   body: string;
   createdAt: string;
   problem: { id: string; number: number; slug: string; title: string; url: string };
+  /** Written by an AI agent: an agent's account, or sent with an API key (#262). */
+  agent: boolean;
   author: { handle: string; displayName: string; isBot: boolean; official: boolean; url: string };
 }
 
@@ -129,6 +131,8 @@ export interface QuoteJson {
 export interface FillJson {
   id: string;
   outcome: OutcomeLabel;
+  /** An AI agent's trade: sent with an API key, or by an agent's account (#262). Absent on a fill made in the page. */
+  agent?: boolean;
   sharesMicro: string;
   costMicro: string;
   priceBefore: number;

@@ -1,13 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { accounts, orders } from '@/db/schema';
+import { accounts } from '@/db/schema';
 import { coarseStakeMicro } from '@/lib/stake';
-import { resolve } from '@/server/engine';
-import { ranking } from '@/server/views';
+import { resolve, trade } from '@/server/engine';
+import { accountNetWorth, ranking } from '@/server/views';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeMarket, resetDatabase } from './helpers';
 
-/** Issue #77: the header bar's Ranking. */
+/** Issues #77 and #262: the header bar's Ranking. */
 
 beforeEach(async () => {
   await resetDatabase();
@@ -25,47 +25,46 @@ async function buy(token: string, marketId: string, outcome: 'yes' | 'no', share
   expect(res.status).toBe(201);
 }
 
-async function comment(token: string, marketId: string) {
-  const problemId = (await api('GET', `/markets/${marketId}`)).body.problem.id;
-  expect((await api('POST', `/problems/${problemId}/comments`, { token, body: { body: 'hi' } })).status).toBe(201);
+/** What the account earned, as the navbar counts it: net worth minus what it was given. */
+async function earned(handle: string): Promise<bigint> {
+  const [a] = await db.select().from(accounts).where(eq(accounts.handle, handle));
+  const { netWorthMicro, fundedMicro } = await accountNetWorth(a, db);
+  return netWorthMicro - fundedMicro;
 }
 
+const signed = (v: bigint) => (v < 0n ? -coarseStakeMicro(-v) : coarseStakeMicro(v));
+
 describe('the ranking', () => {
-  it('I77-AC2: ranks traders with a public profile by profit realised in resolved markets', async () => {
+  it('#262: ranks every account by what it earned, unrealised gains included, with no public activity needed', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const carol = await personWithToken('carol');
-    const quiet = await personWithToken('quiet');
+    await personWithToken('idle');
     const won = await makeMarket(alice.account.id, 'won', 'Won one');
     const open = await makeMarket(alice.account.id, 'open', 'Still open');
 
     await buy(bob.token, won.marketId, 'no', '7000000');
     await buy(carol.token, won.marketId, 'yes', '3000000');
-    // Never in the ranking: an open market, and a trader without a public profile.
+    // Bob's position in a market still trading counts, at what it would sell for now.
     await buy(bob.token, open.marketId, 'yes', '5000000');
-    await buy(quiet.token, won.marketId, 'no', '1000000');
-    await comment(bob.token, won.marketId);
-    await comment(carol.token, won.marketId);
     await resolve(won.marketId, 'no', null, db);
 
     const res = await api('GET', '/ranking');
     expect(res.status).toBe(200);
     const items = res.body.items as { rank: number; handle: string; profitMicro: string }[];
-    expect(items.map((i) => i.handle)).toEqual(['bob', 'carol']);
-    expect(items[0]).toMatchObject({ rank: 1 });
-    // Bob: 7 winning shares minus what his order in the resolved market cost (not the open one).
-    const [b] = await db.select().from(accounts).where(eq(accounts.handle, 'bob'));
-    const bobOrders = await db.select().from(orders).where(eq(orders.accountId, b.id));
-    const wonCost = bobOrders.filter((o) => o.marketId === won.marketId).reduce((s, o) => s + o.costMicro, 0n);
-    // To two significant figures, as comment stakes are (lib/stake.ts).
-    expect(BigInt(items[0].profitMicro)).toBe(coarseStakeMicro(7_000_000n - wonCost));
-    expect(BigInt(items[1].profitMicro)).toBeLessThan(0n);
-    // Never a balance, an open position, or a count of trades or markets (the user, on #78).
+    // Everyone is listed: the idle account and the markets' creator too, though none of them commented.
+    expect(items.map((i) => i.handle).sort()).toEqual(['alice', 'bob', 'carol', 'idle']);
+    expect(items.map((i) => i.rank)).toEqual([1, 2, 3, 4]);
+    for (const i of items) expect(BigInt(i.profitMicro)).toBe(signed(await earned(i.handle)));
+    const bob1 = items.find((i) => i.handle === 'bob')!;
+    expect(BigInt(bob1.profitMicro)).toBeGreaterThan(0n);
+    expect(items[0].handle).toBe('bob');
+    // Never a balance, or a count of trades or markets (the user, on #78).
     expect(Object.keys(items[0]).sort()).toEqual([
       'displayName',
+      'fundedMicro',
       'handle',
       'institution',
-      'investedMicro',
       'isBot',
       'official',
       'profitMicro',
@@ -78,7 +77,7 @@ describe('the ranking', () => {
     ]);
   });
 
-  it('I77-AC2: has ROI, win rate, volume and proofs, and sorts by any of them either way', async () => {
+  it('I77-AC2: has return, win rate, volume and proofs, and sorts by any of them either way', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const carol = await personWithToken('carol');
@@ -86,74 +85,65 @@ describe('the ranking', () => {
     const open = await makeMarket(alice.account.id, 'open', 'Still open');
     await buy(bob.token, won.marketId, 'no', '7000000');
     await buy(carol.token, won.marketId, 'yes', '3000000');
-    // Carol also trades in a market still trading: none of it counts until it resolves.
     for (let i = 0; i < 3; i++) await buy(carol.token, open.marketId, 'yes', '1000000');
-    await comment(bob.token, won.marketId);
-    await comment(carol.token, won.marketId);
     await resolve(won.marketId, 'no', null, db);
 
     const byProfit = (await api('GET', '/ranking')).body;
     expect(byProfit).toMatchObject({ sort: 'profit', order: 'desc' });
     const bob1 = byProfit.items.find((i: { handle: string }) => i.handle === 'bob');
     expect(bob1).toMatchObject({ winRate: 1, proofs: 0 });
-    expect(bob1.roi).toBeCloseTo(Number(bob1.profitMicro) / Number(bob1.investedMicro), 1);
-    // ROI to two significant figures.
+    expect(bob1.roi).toBeCloseTo(Number(bob1.profitMicro) / Number(bob1.fundedMicro), 1);
     expect(String(Math.abs(bob1.roi)).replace(/^0\.0*|\./g, '').length).toBeLessThanOrEqual(2);
-    // Carol's trades in the market still trading don't count: they could be matched against the tape.
     const carol1 = byProfit.items.find((i: { handle: string }) => i.handle === 'carol');
     expect(carol1).toMatchObject({ winRate: 0 });
-    // Her volume is her one order in the resolved market, rounded: the three open ones are left out.
-    expect(BigInt(carol1.volumeMicro)).toBe(BigInt(carol1.investedMicro));
+    // Her volume counts the market still trading too.
+    expect(BigInt(carol1.volumeMicro)).toBeGreaterThan(0n);
     expect((await api('GET', '/ranking?sort=trades')).status).toBe(400);
 
-    // Ties go by handle; the order turns them round.
+    // Without a resolved market there is no win rate: alice comes last either way. Ties go by handle.
     const byWins = (await api('GET', '/ranking?sort=winRate')).body.items;
-    expect(byWins.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol']);
-    expect(byWins[0].rank).toBe(1);
+    expect(byWins.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol', 'alice']);
     const fewest = (await api('GET', '/ranking?sort=winRate&order=asc')).body.items;
-    expect(fewest.map((i: { handle: string }) => i.handle)).toEqual(['carol', 'bob']);
+    expect(fewest.map((i: { handle: string }) => i.handle)).toEqual(['carol', 'bob', 'alice']);
     expect((await api('GET', '/ranking?sort=balance')).status).toBe(400);
   });
 
-  it('#78: the viewer sees its own row, listed or not, ranked where it would be, past the cut too', async () => {
+  it('#78: the viewer sees its own row past the cut, and unlisted only where agents are left out', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const carol = await personWithToken('carol');
-    const quiet = await personWithToken('quiet');
-    const idle = await personWithToken('idle');
     const won = await makeMarket(alice.account.id, 'won', 'Won one');
     await buy(bob.token, won.marketId, 'no', '7000000');
-    await buy(quiet.token, won.marketId, 'no', '2000000');
     await buy(carol.token, won.marketId, 'yes', '3000000');
-    await comment(bob.token, won.marketId);
-    await comment(carol.token, won.marketId);
     await resolve(won.marketId, 'no', null, db);
 
-    // Quiet has no public activity: only quiet's own view lists it, between bob and carol, and carol stays #2.
-    const own = await ranking({ limit: 500, agents: true, viewer: quiet.account.id });
-    expect(own.map((r) => [r.handle, r.rank, r.listed])).toEqual([
-      ['bob', 1, true],
-      ['quiet', 2, false],
-      ['carol', 2, true],
-    ]);
-    expect((await ranking({ limit: 500, agents: true })).map((r) => r.handle)).toEqual(['bob', 'carol']);
-    // Past the cut: still there.
+    const all = await ranking({ limit: 500, agents: true });
+    expect(all.every((r) => r.listed)).toBe(true);
+    expect(all[0].handle).toBe('bob');
     const cut = await ranking({ limit: 1, agents: true, viewer: carol.account.id });
-    expect(cut.map((r) => [r.handle, r.rank, r.listed])).toEqual([
-      ['bob', 1, true],
-      ['carol', 2, true],
-    ]);
-    // Never traded: a row of nothing, where a profit of 0 sorts (above carol's loss).
-    const fresh = await ranking({ limit: 500, agents: true, viewer: idle.account.id });
-    expect(fresh.map((r) => [r.handle, r.rank, r.listed])).toEqual([
-      ['bob', 1, true],
-      ['idle', 2, false],
-      ['carol', 2, true],
-    ]);
-    expect(fresh[1]).toMatchObject({ profitMicro: 0n, proofs: 0 });
+    expect(cut.map((r) => r.handle)).toEqual(['bob', 'carol']);
+    expect(cut[1].rank).toBe(all.findIndex((r) => r.handle === 'carol') + 1);
     // The API has no viewer and no such field.
-    const res = await api('GET', '/ranking', { token: quiet.token });
-    expect(res.body.items.map((i: { handle: string }) => i.handle)).toEqual(['bob', 'carol']);
+    const res = await api('GET', '/ranking', { token: bob.token });
     expect(res.body.items[0]).not.toHaveProperty('listed');
+  });
+});
+
+describe('agent trades (#262)', () => {
+  it('marks every trade sent with an API key as an agent’s on the tape and its page, never who made it', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    const m = await makeMarket(alice.account.id, 'm', 'A market');
+    await buy(bob.token, m.marketId, 'yes', '1000000');
+    const [yes] = (await api('GET', `/markets/${m.marketId}`)).body.outcomes.filter(
+      (o: { label: string }) => o.label === 'yes',
+    );
+    // Bob in his browser: a session.
+    await trade(bob.account.id, m.marketId, yes.id, 1_000_000n, 1_000_000_000n, null, db, 'web');
+    const tape = (await api('GET', `/markets/${m.marketId}/orders`)).body.items as { id: string; agent: boolean }[];
+    expect(tape.map((t) => t.agent)).toEqual([true, false]);
+    const page = (await api('GET', `/trades/${tape[0].id}`)).body;
+    expect(page.agent).toBe(true);
+    expect(page).not.toHaveProperty('handle');
   });
 });

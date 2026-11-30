@@ -39,10 +39,13 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 - **An account's settings are columns on `accounts`,** read and set through `GET`/`PATCH /me`, display ones too
   (the problem page's pro layout, `proLayout`, #211): they follow the person to every device, and the API stays complete.
   Cookies hold only what belongs to a browser, not a person (the headline's A/B arm).
-- **An institution is public only by the person's choice** (`showInstitution`, off by default, #239). It was
-  collected only to check sign-up, so the ranking shows it, and lists the account on its institution's board
-  (`?institution=`, as on acceptodds), only once the person turns it on. An institution no account on the ranking shows
-  has no board, and looks the same as one that doesn't exist.
+- **Everyone is on the ranking, with no opt-out** (#262, replacing #239's `showInstitution` choice at the users'
+  request): every account but the house's, with its institution and board, ranked by what it earned, unrealised gains
+  included (net worth as the navbar counts it, minus grants and transfers). Every account therefore has a profile.
+  `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
+- **Anything sent with an API key is an agent's** (#262): `orders.via` and `comments.via` record `api` for a token and
+  `web` for a session; the tape and trade pages mark agent fills (still never whose), and comments carry `agent`,
+  which `humans=true` leaves out.
 
 ## Overview
 

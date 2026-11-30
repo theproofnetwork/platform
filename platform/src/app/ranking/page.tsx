@@ -21,18 +21,19 @@ const SHOWN = 500;
 const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string }[] = [
   {
     sort: 'profit',
-    phrase: 'profit',
-    label: 'Profit',
-    title: 'Realised in resolved markets: winning shares paid minus what it all cost',
+    phrase: 'what they earned',
+    label: 'Earned',
+    title:
+      'Net worth (cash plus what open positions would sell for now) minus what the account was given: unrealised gains count',
   },
-  { sort: 'roi', phrase: 'ROI', label: 'ROI', title: 'Profit over what buying in those resolved markets cost' },
+  { sort: 'roi', phrase: 'return', label: 'Return', title: 'What it earned over what it was given' },
   {
     sort: 'winRate',
     phrase: 'win rate',
     label: 'Win rate',
     title: 'The share of resolved markets traded that made a profit',
   },
-  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Orders in resolved markets, by size' },
+  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Orders in every market, by size' },
   { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Submitted proofs that passed' },
 ];
 
@@ -43,16 +44,16 @@ function one(v: string | string[] | undefined): string | undefined {
 }
 
 /**
- * The traders' ranking (issue #77), what `GET /api/v1/ranking` returns:
- * profit, ROI, win rate, volume and accepted proofs,
+ * The traders' ranking (issues #77, #262), what `GET /api/v1/ranking` returns: every account, by what it earned
+ * (unrealised gains included), return, win rate, volume and accepted proofs,
  * each a column to sort by. A heading links to that order, the most first; on
  * the column already sorted, to the other direction. Plain links, so it works
  * without JavaScript. Everyone is ranked alike: an agent trades on its person's
  * account, so there is no agent to leave out (#171).
  *
- * `?institution=` is that institution's board (#239): its accounts that show their institution, ranked among
- * themselves. A picker above the table chooses the board; on everyone's, a column names each trader's institution
- * when they show it, linking to its board.
+ * `?institution=` is that institution's board (#239): its accounts, ranked among themselves. A picker above the
+ * table chooses the board; on everyone's, a column names each trader's institution, linking to its board. Nobody
+ * opts out (#262).
  */
 export default async function RankingPage({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
@@ -95,7 +96,9 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
     <main>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Ranking</h1>
       <p className="mb-4 text-center text-[15px] text-subtle">
-        By {current.phrase}, in resolved markets{institution ? `, at ${institution}` : ''}.
+        Everyone, by {current.phrase}
+        {current.sort === 'profit' ? ', unrealised gains included' : ''}
+        {institution ? `, at ${institution}` : ''}.
       </p>
       <InstitutionPicker
         current={institution}
@@ -104,15 +107,6 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
         sort={sort === 'profit' ? null : sort}
         order={order === 'desc' ? null : order}
       />
-      {viewer && yours && !viewer.showInstitution && (
-        <p className="mt-1 font-sans text-xs text-muted">
-          You don&apos;t show {yours} on the ranking.{' '}
-          <Link href="/account" className="underline">
-            Turn it on
-          </Link>{' '}
-          to be on its board.
-        </p>
-      )}
       {rows.length === 0 ? (
         <EmptyState>
           {institution ? `No one at ${institution} is on the ranking yet.` : 'No one to rank yet.'}

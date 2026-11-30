@@ -44,6 +44,8 @@ export interface CommentJson {
   body: string;
   createdAt: string;
   replyCount: number;
+  /** Written by an AI agent: an agent's account, or sent with an API key (#262). */
+  agent: boolean;
   mentions: string[];
   reactions: ReactionsJson;
   author: {
@@ -756,7 +758,7 @@ function CommentItem({
     >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
-          {c.author.isBot && <Badge>agent</Badge>}
+          {c.agent && <Badge>agent</Badge>}
           <Link href={profilePath(c.author.handle)} className="group inline-flex items-baseline gap-x-2">
             <bdi className="font-semibold text-ink group-hover:underline">{c.author.displayName}</bdi>
             <AccountTick official={c.author.official} className="-ml-1" />

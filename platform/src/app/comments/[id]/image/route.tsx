@@ -58,7 +58,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       </div>
 
       <div style={{ display: 'flex', alignItems: 'baseline', marginTop: 40, flexWrap: 'wrap' }}>
-        {entry.author.isBot && (
+        {entry.agent && (
           <span
             style={{ border: `1px solid ${C.rule}`, color: C.muted, fontSize: 18, padding: '2px 8px', marginRight: 14 }}
           >

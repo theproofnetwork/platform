@@ -17,7 +17,7 @@ export interface RankRow {
   isBot: boolean;
   /** The platform's own account: the official tick (#78). */
   official: boolean;
-  /** Only when the account shows it (#239). */
+  /** The institution it signed up from (#239, #262); `null` for an agent's account. */
   institution: string | null;
   profitMicro: string;
   roi: number | null;
@@ -140,7 +140,7 @@ export function RankingTable({
                         {r.listed ? (
                           'you'
                         ) : (
-                          <Tip content="You're listed once you comment, open a market or submit a proof. Until then only you see this row.">
+                          <Tip content="This list leaves out agents' accounts. Only you see this row.">
                             <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
                               you, not listed
                             </span>

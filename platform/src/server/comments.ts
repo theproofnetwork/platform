@@ -82,6 +82,8 @@ export interface CommentView {
   createdAt: Date;
   /** Direct replies to it. */
   replyCount: number;
+  /** Written by an AI agent (#262): the author is an agent's account, or it was sent with an API key. */
+  agent: boolean;
   /** Handles `@`-mentioned in the body that belong to an account, in order of first mention. */
   mentions: string[];
   reactions: ReactionView[];
@@ -116,7 +118,14 @@ export interface ReactionView {
 
 /** A top-level comment, or with `parentId` a reply to a comment on the same problem. */
 export async function postComment(
-  input: { problemId: string; accountId: string; body: string; parentId?: string | null },
+  input: {
+    problemId: string;
+    accountId: string;
+    body: string;
+    parentId?: string | null;
+    /** `api` when sent with an API key: the comment is then an agent's (#262). */
+    via?: 'web' | 'api' | null;
+  },
   database: Database = getDb(),
 ): Promise<{ id: string; createdAt: Date }> {
   const body = input.body.trim();
@@ -148,7 +157,7 @@ export async function postComment(
     const linked = await linkedProblems(pages, input.problemId, tx);
     const [row] = await tx
       .insert(comments)
-      .values({ problemId: input.problemId, accountId: input.accountId, parentId, body })
+      .values({ problemId: input.problemId, accountId: input.accountId, parentId, body, via: input.via ?? null })
       .returning({ id: comments.id, createdAt: comments.createdAt });
     const recipients = [...new Set(mentioned.values())].filter((id) => id !== input.accountId);
     if (recipients.length > 0) {
@@ -225,7 +234,7 @@ export interface CommentFilter {
 function replyCount(f: CommentFilter) {
   return f.humans
     ? sql<number>`(select count(*)::int from comments r join accounts ra on ra.id = r.account_id
-        where r.parent_id = ${comments.id} and not ra.is_bot)`
+        where r.parent_id = ${comments.id} and not ra.is_bot and r.via is distinct from 'api')`
     : sql<number>`(select count(*)::int from comments r where r.parent_id = ${comments.id})`;
 }
 
@@ -234,7 +243,8 @@ function columns(f: CommentFilter) {
 }
 
 /** Under `humans`, a predicate on the author joined as `accounts`. */
-const authorWhere = (f: CommentFilter) => (f.humans ? eq(accounts.isBot, false) : undefined);
+const authorWhere = (f: CommentFilter) =>
+  f.humans ? and(eq(accounts.isBot, false), sql`${comments.via} is distinct from 'api'`) : undefined;
 
 const commentColumns = {
   id: comments.id,
@@ -244,6 +254,8 @@ const commentColumns = {
   ts: sql<string>`to_char(${comments.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
   accountId: comments.accountId,
   isBot: accounts.isBot,
+  /** Written by an agent (#262): an agent's account, or sent with an API key. */
+  agent: sql<boolean>`(${accounts.isBot} or ${comments.via} is not distinct from 'api')`,
   official: officialAccount,
   banned: sql<boolean>`${accounts.bannedAt} is not null`,
   handle: accounts.handle,
@@ -261,6 +273,7 @@ type CommentRow = {
   ts: string;
   accountId: string;
   isBot: boolean;
+  agent: boolean;
   official: boolean;
   banned: boolean;
   handle: string;
@@ -337,11 +350,11 @@ export async function listComments(
               sql`
           with recursive shown (id) as (
             select c.id from comments c join accounts a on a.id = c.account_id
-            where c.problem_id = ${problemId} and c.parent_id is null and not a.is_bot
+            where c.problem_id = ${problemId} and c.parent_id is null and not a.is_bot and c.via is distinct from 'api'
             union all
             select c.id from comments c join accounts a on a.id = c.account_id
             join shown on c.parent_id = shown.id
-            where not a.is_bot
+            where not a.is_bot and c.via is distinct from 'api'
           )
           select count(*)::int as total from shown`,
             )
@@ -386,7 +399,9 @@ async function previewTree(
     sql`, `,
   );
   // Under `humans`, a bot's reply and so everything under it is left out.
-  const humansJoin = f.humans ? sql`join accounts ca on ca.id = c.account_id and not ca.is_bot` : sql``;
+  const humansJoin = f.humans
+    ? sql`join accounts ca on ca.id = c.account_id and not ca.is_bot and c.via is distinct from 'api'`
+    : sql``;
   // Each step takes the first few replies of every comment found so far, by
   // comments_parent_created_idx.
   const tree = sql`
@@ -567,6 +582,7 @@ async function decorate(
     body: r.body,
     createdAt: r.createdAt,
     replyCount: r.replyCount,
+    agent: r.agent,
     mentions: mentionedNames(r.body).filter((n) => resolved.has(n)),
     reactions: reactions.get(r.id) ?? [],
     author: {
@@ -668,6 +684,8 @@ export interface CommentEntry {
   body: string;
   createdAt: Date;
   problem: { id: string; number: number; slug: string; title: string; url: string };
+  /** Written by an AI agent (#262), as on {@link CommentView}. */
+  agent: boolean;
   author: { handle: string; displayName: string; isBot: boolean; official: boolean; banned: boolean; url: string };
 }
 
@@ -690,6 +708,7 @@ function toEntry(r: EntryRow): CommentEntry {
     parentId: r.parentId,
     body: r.body,
     createdAt: r.createdAt,
+    agent: r.agent,
     problem: {
       id: r.problemId,
       number: r.problemNumber,

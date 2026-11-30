@@ -477,7 +477,7 @@ export const listTags = route(async (req) => {
   return respond(S.TagList, { items: await views.listTags({ open: q.open === true, limit: q.limit }) }, { principal });
 });
 
-/** Traders by realised profit (issue #77). */
+/** Every account, by what it earned, unrealised gains included (issues #77, #262). */
 export const getRanking = route(async (req) => {
   const principal = await authenticate(req);
   const q = parseQuery(req, S.RankingQuery);
@@ -497,7 +497,7 @@ export const getRanking = route(async (req) => {
   return respond(S.Ranking, { sort: q.sort, order: q.order, institution: q.institution ?? null, items }, { principal });
 });
 
-/** The institutions with a board on the ranking: those some account shows (#239). */
+/** The institutions with a board on the ranking: every one an account is from (#239, #262). */
 export const getRankedInstitutions = route(async (req) => {
   const principal = await authenticate(req);
   return respond(S.RankedInstitutions, { items: await views.rankedInstitutions() }, { principal });
@@ -619,6 +619,7 @@ export const postProblemComment = route(async (req, params) => {
     accountId: principal.account.id,
     body: body.body,
     parentId: body.parentId ?? null,
+    via: principal.method === 'token' ? 'api' : 'web',
   });
   events.log('comment.posted', { accountId: principal.account.id });
   background('mentions mail', () => mailMentions(created.id));

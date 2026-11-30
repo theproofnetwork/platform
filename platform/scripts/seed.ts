@@ -710,7 +710,11 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
     const markets = all.filter((m) => m.problemId === problemId);
     const n = markets.every((m) => m.due) ? 2 : between(2, 4) + markets.length;
     for (let i = 0; i < n; i++) {
-      const top = await postComment({ problemId, accountId: pick(traders).id, body: pick(COMMENTS) }, db);
+      // Every fourth through the API: an agent's comment on a person's account (#262).
+      const top = await postComment(
+        { problemId, accountId: pick(traders).id, body: pick(COMMENTS), via: count % 4 === 0 ? 'api' : 'web' },
+        db,
+      );
       count++;
       // A few traders react, as on WhatsApp: one emoji each, the common ones more often.
       for (const trader of traders) {

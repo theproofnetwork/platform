@@ -4,7 +4,7 @@ import { rankedSearchBudget, searchBudget } from '@/server/search-budget';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
-import { OnboardingStrip } from '@/components/GettingStarted';
+import { GettingStarted, OnboardingStrip } from '@/components/GettingStarted';
 import { HoldingPnl } from '@/components/HoldingPnl';
 import { LoadMore } from '@/components/LoadMore';
 import { TagLink } from '@/components/TagLink';
@@ -273,7 +273,7 @@ export async function MarketsView({
             open={onboardingOpen}
             summary="How it works"
             dismiss="Hide distractions"
-            className="mb-6"
+            className="peer mb-6"
             summaryClassName="mt-0"
           >
             <div className={tutorial ? 'mb-6 px-11 text-center' : 'px-11 text-center'}>
@@ -294,6 +294,21 @@ export async function MarketsView({
             </div>
             {tutorial && <OnboardingStrip example={example} signedIn={me !== undefined} />}
           </Collapsible>
+          {/* Folded, the tutorial is gone but the agent's onboarding stays until the account has an agent (#262):
+              shown only while the box above is closed, by CSS, so it follows the fold without a reload. */}
+          {tutorial && (
+            <div className="-mt-4 mb-6 flex flex-wrap items-center justify-between gap-3 border border-rule bg-card px-4 py-3 peer-open:hidden">
+              <div>
+                <h2 className="font-serif text-[17px] leading-snug font-normal text-ink">Let your agent trade</h2>
+                <p className="mt-0.5 text-[14px] leading-snug text-subtle">
+                  {me !== undefined
+                    ? 'Paste one prompt into your AI agent and it trades for you.'
+                    : 'Paste one prompt into your AI agent: it signs you in and trades for you.'}
+                </p>
+              </div>
+              <GettingStarted example={example} signedIn={me !== undefined} agentOnly button />
+            </div>
+          )}
         </>
       ) : null}
       <>

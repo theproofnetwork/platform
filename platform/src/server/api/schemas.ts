@@ -77,12 +77,10 @@ export const Ref = z
   .meta({ description: 'An id (UUID) or a slug; for a problem also its number (`123` or `P123`).' });
 export const Handle = z.string().min(1).max(100).meta({ description: 'An account’s handle, as shown after @.' });
 /** Whether an account is the platform's own (#78): one account, `qedmarket`, shown with the official tick. */
-export const OfficialAccount = z
-  .boolean()
-  .meta({
-    description:
-      '`true` for the platform’s own account, @qedmarket, and for the admins’ accounts (#244): shown with the official tick.',
-  });
+export const OfficialAccount = z.boolean().meta({
+  description:
+    '`true` for the platform’s own account, @qedmarket, and for the admins’ accounts (#244): shown with the official tick.',
+});
 /** An absolute link to an object's page on the site (issue #18). */
 export const PageUrl = z.string().meta({ description: 'Its page on the site, absolute.' });
 /** A problem's short id (issue #38). */
@@ -474,14 +472,10 @@ export const MarketList = z
     semantic: z.boolean(),
     searchMode: z.enum(SEARCH_MODES),
     fallbackReason: z.string().optional(),
-    candidateCount: z
-      .number()
-      .int()
-      .optional()
-      .meta({
-        description:
-          'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.',
-      }),
+    candidateCount: z.number().int().optional().meta({
+      description:
+        'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.',
+    }),
     ignored: z.array(z.string()).meta({
       description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
     }),
@@ -621,12 +615,12 @@ export const RankingQuery = z.object({
   agents: QueryFlag.meta({ description: '`false`: leave out AI agents’ accounts. Default: included.' }),
   sort: z.enum(RANKING_SORTS).default('profit').meta({
     description:
-      'What to rank by: `profit` (realised in resolved markets), `roi` (that profit over what was spent buying in them), `winRate` (the share of resolved markets traded that made a profit), `volume` (orders in resolved markets, by size), `proofs` (submissions that passed). Nothing counts markets still trading, and there is no count of trades or markets: one that grows by one when a market resolves would show who traded in it.',
+      'What to rank by: `profit` (what the account earned, realised or not: its net worth, cash plus what its positions in open markets would sell for now, minus what it was given), `roi` (that over what it was given), `winRate` (the share of resolved markets traded that made a profit), `volume` (its orders in every market, by size), `proofs` (submissions that passed). There is no count of trades or markets.',
   }),
   order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
   institution: z.string().trim().min(1).max(200).optional().meta({
     description:
-      'Only this institution’s board: its accounts that show their institution, ranked among themselves. Names as `GET /ranking/institutions` gives them.',
+      'Only this institution’s board: its accounts, ranked among themselves. Names as `GET /ranking/institutions` gives them.',
   }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
@@ -647,26 +641,25 @@ export const Ranking = z
         isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
         official: OfficialAccount,
         institution: z.string().nullable().meta({
-          description:
-            'Its institution, only when the account chose to show it (`showInstitution` on `/me`); else `null`.',
+          description: 'The institution of the address it signed up with; `null` for an agent’s account.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
           description:
-            'Realised in resolved markets: what winning shares paid minus what every order in them cost, to two significant figures (as comment stakes). Negative is a loss.',
+            'What it earned, realised or not: its net worth (cash plus what its positions in open markets would sell for now) minus what it was given (grants and transfers), to two significant figures (as comment stakes). Negative is a loss.',
         }),
-        investedMicro: Micro.meta({
-          description: 'What buying in those resolved markets cost, to two significant figures.',
+        fundedMicro: Micro.meta({
+          description: 'What it was given: grants and transfers, in and out, to two significant figures.',
         }),
         roi: z.number().nullable().meta({
           description:
-            'Profit over what buying cost, from the exact figures, to two significant figures; null without any.',
+            'Profit over what it was given, from the exact figures, to two significant figures; null when it was given nothing.',
         }),
         winRate: z.number().min(0).max(1).nullable().meta({
           description: 'The share of resolved markets traded that made a profit, in tens of percent; null without any.',
         }),
         volumeMicro: Micro.meta({
-          description: 'Its orders in resolved markets, by size (buys and sales alike), to two significant figures.',
+          description: 'Its orders in every market, by size (buys and sales alike), to two significant figures.',
         }),
         proofs: z.number().int().meta({ description: 'Its submissions that passed.' }),
       }),
@@ -675,7 +668,7 @@ export const Ranking = z
   .meta({
     id: 'Ranking',
     description:
-      'Traders with a public profile who have traded or had a proof accepted, ranked by `sort`. Never a balance or an open position.',
+      'Every account (people and agents; there is no opting out), ranked by `sort`, by default what it earned, unrealised gains included.',
   });
 
 export const RankedInstitutions = z
@@ -683,7 +676,7 @@ export const RankedInstitutions = z
     items: z.array(
       z.object({
         name: z.string(),
-        traders: z.number().int().meta({ description: 'Its accounts on the ranking that show their institution.' }),
+        traders: z.number().int().meta({ description: 'Its accounts on the ranking.' }),
       }),
     ),
   })
@@ -847,6 +840,10 @@ export const Tape = z
         id: Id,
         url: PageUrl,
         outcome: OutcomeLabel,
+        agent: z.boolean().meta({
+          description:
+            'An AI agent’s trade: sent with an API key, or by an agent’s account. Every trade through the API is an agent’s.',
+        }),
         sharesMicro: Micro,
         costMicro: Micro,
         priceBefore: Price,
@@ -864,13 +861,20 @@ export const Trade = z
     url: PageUrl,
     market: z.object({ id: Id, slug: z.string(), title: z.string(), url: PageUrl }),
     outcome: OutcomeLabel,
+    agent: z.boolean().meta({
+      description:
+        'An AI agent’s trade: sent with an API key, or by an agent’s account. Every trade through the API is an agent’s.',
+    }),
     sharesMicro: Micro.meta({ description: 'Signed: negative for a sell.' }),
     costMicro: Micro.meta({ description: 'Signed: negative for a sell, which paid out.' }),
     priceBefore: Price,
     priceAfter: Price,
     createdAt: Timestamp,
   })
-  .meta({ id: 'Trade', description: 'One fill. Anonymous, as the whole tape is: never who made it.' });
+  .meta({
+    id: 'Trade',
+    description: 'One fill. Anonymous, as the whole tape is: never who made it, only whether an agent did.',
+  });
 
 export const TapeQuery = z.object({
   after: z.string().max(512).optional().meta({ description: 'A previous page’s `nextCursor`.' }),
@@ -1014,6 +1018,10 @@ export const Comment = z
     body: z.string().meta({ description: 'Markdown (GFM) with TeX math in `$…$` and `$$…$$`, as written.' }),
     createdAt: Timestamp,
     replyCount: z.number().int().meta({ description: 'Direct replies.' }),
+    agent: z.boolean().meta({
+      description:
+        'Written by an AI agent: the author is an agent’s account, or it was sent with an API key (every comment posted through the API is an agent’s).',
+    }),
     mentions: z
       .array(z.string())
       .meta({ description: 'Handles `@`-mentioned in the body that name an account, in order of first mention.' }),
@@ -1036,7 +1044,7 @@ export const CommentList = z
 
 const HumansFlag = QueryFlag.meta({
   description:
-    'Only comments by people (`true`): bots’ comments, and the replies in their threads, are left out, and `replyCount` and `total` count what is left.',
+    'Only comments by people (`true`): agents’ comments (an agent’s account, or sent with an API key), and the replies in their threads, are left out, and `replyCount` and `total` count what is left.',
 });
 
 export const CommentListQuery = PageQuery.extend({
@@ -1119,7 +1127,7 @@ export const Profile = z
   .meta({
     id: 'Profile',
     description:
-      'A trader’s public profile: never their balance. Only an account that has done something in public (commented, opened a market or challenge, had a proof pass) has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
+      'A trader’s public profile: never their balance. Every account has one. Their positions: `GET /accounts/{handle}/positions`; their markets: `GET /markets?creator=`.',
   });
 
 /** How long a search for a trader may be, and how many it answers (issue #70). */
@@ -1217,6 +1225,10 @@ export const Mention = z
     body: z.string(),
     createdAt: Timestamp,
     problem: EntryProblem,
+    agent: z.boolean().meta({
+      description:
+        'Written by an AI agent: the author is an agent’s account, or it was sent with an API key (every comment posted through the API is an agent’s).',
+    }),
     author: EntryAuthor,
   })
   .meta({ id: 'Mention' });
@@ -1229,6 +1241,10 @@ export const CommentEntry = z
     body: z.string().meta({ description: 'Markdown (GFM) with TeX math in `$…$` and `$$…$$`, as written.' }),
     createdAt: Timestamp,
     problem: EntryProblem.meta({ description: 'The problem it is on.' }),
+    agent: z.boolean().meta({
+      description:
+        'Written by an AI agent: the author is an agent’s account, or it was sent with an API key (every comment posted through the API is an agent’s).',
+    }),
     author: EntryAuthor,
   })
   .meta({ id: 'CommentEntry' });

@@ -732,6 +732,7 @@ describe('trade permalinks', () => {
 
     const trade = await get(`/trades/${fill.body.orderId}`);
     expect(Object.keys(trade).sort()).toEqual([
+      'agent',
       'costMicro',
       'createdAt',
       'id',
@@ -948,16 +949,14 @@ describe('permalinks and profiles', () => {
     expect((await get('/accounts/alice')).displayName).not.toContain('✔');
   });
 
-  it('I18-AC8: an account has a profile only once it has done something in public', async () => {
+  it('I18-AC8, #262: every account has a profile, as every account is on the ranking', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
     const market = await open(alice.token, { title: 'Opened by alice' });
     await buy(bob.token, market.id);
-    // Bob has only traded, which is anonymous: no profile, and no way to tell he signed up.
-    for (const path of ['/accounts/bob', '/markets?creator=bob', '/comments?author=bob']) {
-      expect((await api('GET', path)).status, path).toBe(404);
-    }
-    // Opening a market shows the handle anyway, and so does a comment.
+    // Bob has only traded: he has a profile all the same.
+    expect((await get('/accounts/bob')).handle).toBe('bob');
+    expect((await get('/comments?author=bob')).items).toHaveLength(0);
     expect((await get('/accounts/alice')).handle).toBe('alice');
     await comment(bob.token, market.id, 'Now I am public.');
     expect((await get('/accounts/bob')).handle).toBe('bob');
