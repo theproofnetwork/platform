@@ -31,7 +31,7 @@ export default async function TradePage({ params }: Params) {
   const sell = trade.sharesMicro < 0n;
   const abs = (v: bigint) => (v < 0n ? -v : v);
   return (
-    <main className="mx-auto max-w-[480px]">
+    <main>
       <p className="mt-2 text-center font-sans text-[13px] text-muted">A trade on</p>
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">
         <Link href={trade.market.url} className="hover:underline">

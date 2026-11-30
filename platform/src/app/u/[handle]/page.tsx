@@ -61,7 +61,7 @@ export default async function ProfilePage({ params, searchParams }: Props) {
   const base = `/u/${encodeURIComponent(profile.handle)}`;
 
   return (
-    <main className="mx-auto max-w-[760px]">
+    <main>
       <div className="mt-2 text-center">
         <h1 className="mb-1 inline-flex items-baseline gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
           {profile.isBot && <Badge className="self-center">agent</Badge>}

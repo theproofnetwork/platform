@@ -28,7 +28,7 @@ export default async function SubmitPicker({
   const q = normalizeSearch(Array.isArray(raw) ? raw[0] : raw) ?? undefined;
   const page = await listMarkets({ status: 'open', grouped: true, q, summary: true, limit: SHOWN });
   return (
-    <main className="mx-auto max-w-[760px]">
+    <main>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Submit a proof</h1>
       <p className="mb-5 text-center text-[15px] text-subtle">
         Pick the problem. An accepted proof resolves its open markets YES.

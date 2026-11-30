@@ -6,6 +6,7 @@ import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
 import { OnboardingStrip } from '@/components/GettingStarted';
 import { HoldingPnl } from '@/components/HoldingPnl';
+import { LoadMore } from '@/components/LoadMore';
 import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
@@ -69,6 +70,18 @@ const SORT_LABELS: Record<MarketSort, string> = {
 /** Markets per page in the main list, and in each section pinned above it. */
 const PAGE = 50;
 const SECTION_PAGE = 10;
+/**
+ * The main list scrolls on (#243): `?shown=` says how many of its markets to render, a page more each time the end
+ * comes into view. Bounded, so one request can't ask for every market at once.
+ */
+const SHOWN_MAX = 1000;
+
+/** `?shown=`, as a whole number of pages between one and `SHOWN_MAX`. */
+function shownOf(v: string | undefined): number {
+  const n = Number.parseInt(v ?? '', 10);
+  if (!Number.isFinite(n) || n <= PAGE) return PAGE;
+  return Math.min(Math.ceil(n / PAGE) * PAGE, SHOWN_MAX);
+}
 /** The most used tags shown above the list, and how many "more" opens; `GET /api/v1/tags` has them all. */
 const TAGS_SHOWN = 3;
 const TAGS_MORE = 50;
@@ -144,6 +157,7 @@ export async function MarketsView({
       ? await searchBudget(new Request('https://search.local', { headers: await headers() }), me)
       : false;
   const pins = dashboard && me !== undefined && !q;
+  const shown = shownOf(one(sp.shown));
   const except = { exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined };
 
   const [held, followed, all, tags] = await Promise.all([
@@ -162,8 +176,8 @@ export async function MarketsView({
         grouped: true,
         sort: sort ?? defaultSort,
       },
-      one(sp.cursor),
-      PAGE,
+      undefined,
+      shown,
     ),
     listTags({ limit: TAGS_MORE }),
   ]);
@@ -207,8 +221,12 @@ export async function MarketsView({
     const s = params.toString();
     return s ? `${base}?${s}` : base;
   };
-  const cursors = { cursor: one(sp.cursor), hcursor: one(sp.hcursor), fcursor: one(sp.fcursor) };
-  const pageHref = (key: keyof typeof cursors, anchor: string) => (cursor: string | undefined) =>
+  const cursors = {
+    shown: shown > PAGE ? String(shown) : undefined,
+    hcursor: one(sp.hcursor),
+    fcursor: one(sp.fcursor),
+  };
+  const pageHref = (key: 'hcursor' | 'fcursor', anchor: string) => (cursor: string | undefined) =>
     `${href({ ...cursors, [key]: cursor })}${anchor}`;
 
   const search = (
@@ -395,7 +413,9 @@ export async function MarketsView({
       {all.total > 0 && (
         <section id="all">
           <MarketList items={all.items} cards={cards} />
-          <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', '')} />
+          {all.nextCursor && shown < SHOWN_MAX && (
+            <LoadMore href={href({ ...cursors, shown: String(shown + PAGE) })} shown={all.items.length} />
+          )}
         </section>
       )}
     </main>
