@@ -25,7 +25,8 @@ const NODE_COLUMNS_APP_READS = [
  * the web app, `verify` the verification Worker; a database without them
  * (development, tests) is left alone.
  *
- * `verify` writes only its own schema, so it can't touch markets or play money.
+ * `verify` writes only its own schema, so it can't touch markets or play money; it reads whether an account is
+ * the platform's, and nothing else of an account.
  * `app` queues jobs, tops up and opens wallets and reads the outbox, but can't
  * change a job once it's queued or rewrite the usage ledger. For the admin
  * board (issue #81) it also reads archives and nodes, but never a node's token
@@ -51,6 +52,9 @@ const GRANTS: Record<'app' | 'verify', string[]> = {
   ],
   verify: [
     'grant usage on schema verify to verify',
+    // Which accounts are the platform's, for its fetch limits (#252): nothing else of an account.
+    'grant usage on schema public to verify',
+    'grant select (id, is_platform) on public.accounts to verify',
     'grant select, insert, update on verify.wallets, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.nodes, verify.cloud_spend, verify.archives, verify.run_fetches, verify.images to verify',
     'grant select, insert, update, delete on verify.stale_objects to verify',
     'grant delete on verify.archives to verify',
