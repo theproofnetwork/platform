@@ -57,8 +57,8 @@ export default function AboutPage() {
           is there to bring out, and your buying moves the price towards the truth before anyone has seen the proof.
         </p>
         <p>
-          For now, every market is priced by an automated market maker that follows Robin Hanson&apos;s logarithmic
-          market scoring rule (LMSR){' '}
+          For now, every market is priced by an automated market maker that follows the logarithmic market scoring rule
+          (LMSR){' '}
           <ProseLink href="#ref-2" aria-label="reference 2">
             [2]
           </ProseLink>
