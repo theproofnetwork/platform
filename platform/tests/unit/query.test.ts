@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import {
+  asTextNote,
   containsPattern,
   dateRange,
   MAX_SEARCH_TERMS,
@@ -73,12 +75,63 @@ describe('parseSearch', () => {
     expect(parseSearch('http://x.org').node).toEqual(text(['http://x.org']));
   });
 
-  it('drops a bad filter with an error, keeping the rest', () => {
-    const { node, errors } = parseSearch(
+  it('F-275-AC1: searches a filter whose value it can’t read as its text, a phrase, keeping the rest', () => {
+    const { node, errors, asText, fields } = parseSearch(
       'prime yes>abc status:void yes>150 title>x trades>1.5 by: due:2027-13 due<soon',
     );
-    expect(node).toEqual(text(['prime']));
-    expect(errors).toHaveLength(8);
+    expect(node).toEqual(
+      text([
+        'prime',
+        '"yes>abc"',
+        '"status:void"',
+        '"yes>150"',
+        '"title>x"',
+        '"trades>1.5"',
+        '"due:2027-13"',
+        '"due<soon"',
+      ]),
+    );
+    expect(asText.map((a) => a.raw)).toEqual([
+      'yes>abc',
+      'status:void',
+      'yes>150',
+      'title>x',
+      'trades>1.5',
+      'due:2027-13',
+      'due<soon',
+    ]);
+    // None of them filters, so the page's own filters stay as they are.
+    expect(fields.size).toBe(0);
+    expect(errors).toEqual(['“by:”: no value']);
+    // The question that led to it, and negated, with a real filter beside it.
+    expect(parseSearch('p=np').node).toEqual(text(['"p=np"']));
+    expect(parseSearch('-p=np yes>50').node).toEqual({
+      kind: 'and',
+      items: [text([], ['"p=np"']), { kind: 'compare', field: 'yes', op: '>', value: '50' }],
+    });
+  });
+
+  it('F-275-AC2: lists each in asText with why, naming the field an alias stands for; no value stays in errors', () => {
+    const { errors, asText } = parseSearch('p=np status:void volume:>');
+    expect(asText).toEqual([
+      { raw: 'p=np', line: '“p=np”: p, short for yes, takes a number' },
+      { raw: 'status:void', line: '“status:void”: status is open, closed, resolved, voided' },
+    ]);
+    expect(errors).toEqual(['“volume:>”: no value']);
+    expect(parseSearch('twin primes yes>=70').asText).toEqual([]);
+  });
+
+  it('F-275-AC3: the page’s note names the filter, why, and the quoted form to type', () => {
+    expect(asTextNote(parseSearch('p=np').asText)).toEqual({
+      text: 'Searched as text, not as a filter: “p=np” (p, short for yes, takes a number). Quotes always search what you type:',
+      quoted: '"p=np"',
+    });
+    expect(asTextNote(parseSearch('p=np s:void').asText)?.text).toMatch(
+      /^Searched as text, not as filters: “p=np” \(.+\), “s:void” \(s, short for status, is open, closed, resolved, voided\)\./,
+    );
+    expect(asTextNote(parseSearch('twin primes').asText)).toBeNull();
+    const page = readFileSync(new URL('../../src/app/markets-view.tsx', import.meta.url), 'utf8');
+    expect(page).toContain('asTextNote(parsed.asText)');
   });
 
   it('accepts a trailing % on yes, and key:>n on number and date fields only', () => {
@@ -87,6 +140,7 @@ describe('parseSearch', () => {
     expect(parseSearch('due:>=2027-06').node).toMatchObject({ kind: 'due', op: '>=' });
     expect(parseSearch('title:<x').node).toEqual({ kind: 'match', field: 'title', op: '=', value: '<x' });
     expect(parseSearch('volume:>').errors).toHaveLength(1);
+    expect(parseSearch('volume:>').asText).toEqual([]);
   });
 
   it('groups with OR and parentheses', () => {

@@ -33,7 +33,7 @@ import {
 import { shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { createPath } from '@/lib/paths';
-import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
+import { MARKET_SORTS, asTextNote, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
 import { hasAgentKey } from '@/server/agent-codes';
@@ -135,6 +135,7 @@ export async function MarketsView({
   // look, so the page's own status filter steps aside.
   const q = normalizeSearch(one(sp.q)) ?? undefined;
   const parsed = q ? parseSearch(q) : null;
+  const asTextHint = parsed ? asTextNote(parsed.asText) : null;
   const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
   // Without a `sort`, a search with words ranks by relevance, and anything else is newest first.
   // The menu offers the default as "" (no `sort`), so a new search goes back to best match.
@@ -315,6 +316,12 @@ export async function MarketsView({
         {search}
 
         {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
+        {/* Not an error: the search went ahead with the text. Most people search before reading the syntax (#275). */}
+        {asTextHint && (
+          <p role="status" className="mt-2 font-sans text-[13px] text-muted">
+            {asTextHint.text} <code className="font-mono text-ink">{asTextHint.quoted}</code>
+          </p>
+        )}
 
         <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
           {q && (

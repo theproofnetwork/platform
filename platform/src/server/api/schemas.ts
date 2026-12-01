@@ -477,7 +477,11 @@ export const MarketList = z
         'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.',
     }),
     ignored: z.array(z.string()).meta({
-      description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
+      description: 'The parts of `q` that were left out (a filter with no value, terms past the limit), one line each.',
+    }),
+    asText: z.array(z.string()).meta({
+      description:
+        'Filters in `q` whose value couldn’t be read (`p=np`: `p` is `yes`, which takes a number), searched as text instead, as if quoted; one line each, with why.',
     }),
   })
   .meta({ id: 'MarketList' });
@@ -499,7 +503,7 @@ export const MarketListQuery = PageQuery.extend({
     .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
   q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
     description:
-      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `$𝕚`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is left out and listed in `ignored`.',
+      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `$𝕚`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A filter whose value can’t be read is searched as text instead and listed in `asText`; one with no value is left out and listed in `ignored`.',
   }),
   sort: z.enum(MARKET_SORTS).optional().meta({
     description:
