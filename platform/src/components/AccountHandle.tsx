@@ -12,9 +12,11 @@ export const OFFICIAL_ACCOUNT_TITLE = 'Official: the platform’s own account or
  */
 export function AccountTick({ official, className }: { official: boolean; className?: string }) {
   if (!official) return null;
+  // `align-middle`: in running text (the ranking, link lists) the tick's centre sits on the middle of the lowercase
+  // letters, as the eye expects; it was 2.5px high at 15px with `align-[-0.15em]` (#269). In a flex row it is ignored.
   return (
     <Tip content={OFFICIAL_ACCOUNT_TITLE}>
-      <span tabIndex={0} className={cn('inline-flex self-center align-[-0.15em]', className)}>
+      <span tabIndex={0} className={cn('inline-flex self-center align-middle', className)}>
         <BadgeCheck aria-label="official account" strokeWidth={1.75} className="size-[1.1em] text-accent" />
       </span>
     </Tip>
