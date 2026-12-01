@@ -613,9 +613,9 @@ export const TagList = z
 
 export const RankingQuery = z.object({
   agents: QueryFlag.meta({ description: '`false`: leave out AI agents’ accounts. Default: included.' }),
-  sort: z.enum(RANKING_SORTS).default('profit').meta({
+  sort: z.enum(RANKING_SORTS).default('netWorth').meta({
     description:
-      'What to rank by: `profit` (what the account earned, realised or not: its net worth, cash plus what its positions in open markets would sell for now, minus what it was given), `roi` (that over what it was given), `winRate` (the share of resolved markets traded that made a profit), `volume` (its orders in every market, by size), `proofs` (submissions that passed). There is no count of trades or markets.',
+      'What to rank by: `netWorth` (the default: cash plus what its positions in open markets would sell for now, as the navbar counts it), `profit` (what the account earned, realised or not: its net worth, cash plus what its positions in open markets would sell for now, minus what it was given), `roi` (that over what it was given), `winRate` (the share of resolved markets traded that made a profit), `volume` (its orders in every market, by size), `proofs` (submissions that passed). There is no count of trades or markets.',
   }),
   order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
   institution: z.string().trim().min(1).max(200).optional().meta({
@@ -647,6 +647,10 @@ export const Ranking = z
         profitMicro: Micro.meta({
           description:
             'What it earned, realised or not: its net worth (cash plus what its positions in open markets would sell for now) minus what it was given (grants and transfers), to two significant figures (as comment stakes). Negative is a loss.',
+        }),
+        netWorthMicro: Micro.meta({
+          description:
+            'Its net worth: cash plus what its positions in open markets would sell for now, as the navbar counts it, to two significant figures (#268).',
         }),
         fundedMicro: Micro.meta({
           description: 'What it was given: grants and transfers, in and out, to two significant figures.',

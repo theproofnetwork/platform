@@ -49,7 +49,7 @@ describe('the ranking', () => {
     await buy(bob.token, open.marketId, 'yes', '5000000');
     await resolve(won.marketId, 'no', null, db);
 
-    const res = await api('GET', '/ranking');
+    const res = await api('GET', '/ranking?sort=profit');
     expect(res.status).toBe(200);
     const items = res.body.items as { rank: number; handle: string; profitMicro: string }[];
     // Everyone is listed: the idle account and the markets' creator too, though none of them commented.
@@ -66,6 +66,7 @@ describe('the ranking', () => {
       'handle',
       'institution',
       'isBot',
+      'netWorthMicro',
       'official',
       'profitMicro',
       'proofs',
@@ -88,7 +89,7 @@ describe('the ranking', () => {
     for (let i = 0; i < 3; i++) await buy(carol.token, open.marketId, 'yes', '1000000');
     await resolve(won.marketId, 'no', null, db);
 
-    const byProfit = (await api('GET', '/ranking')).body;
+    const byProfit = (await api('GET', '/ranking?sort=profit')).body;
     expect(byProfit).toMatchObject({ sort: 'profit', order: 'desc' });
     const bob1 = byProfit.items.find((i: { handle: string }) => i.handle === 'bob');
     expect(bob1).toMatchObject({ winRate: 1, proofs: 0 });

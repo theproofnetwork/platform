@@ -19,6 +19,7 @@ export interface RankRow {
   official: boolean;
   /** The institution it signed up from (#239, #262); `null` for an agent's account. */
   institution: string | null;
+  netWorthMicro: string;
   profitMicro: string;
   roi: number | null;
   winRate: number | null;
@@ -158,6 +159,9 @@ export function RankingTable({
                       )}
                     </Td>
                   )}
+                  <Td numeric className="pl-5">
+                    {money(BigInt(r.netWorthMicro), 0)}
+                  </Td>
                   <Td numeric className={`pl-5 ${tone(Number(r.profitMicro))}`}>
                     {signedMoney(BigInt(r.profitMicro), 0)}
                   </Td>
