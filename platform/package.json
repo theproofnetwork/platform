@@ -97,5 +97,8 @@
     "vitest": "^5.0.3",
     "wrangler": "4.167.0"
   },
-  "type": "module"
+  "type": "module",
+  "overrides": {
+    "katex": "$katex"
+  }
 }
