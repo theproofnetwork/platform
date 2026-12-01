@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { archives, fetches, jobs, results, runs, staleObjects, steps, wallets } from '@/db/verify-schema';
 import { FetchLease, Lease, Manifest, type StepReport } from '@/lib/contract';
 import { archiveKey, archiveObject, cleanArchives } from '@/server/compute/archive';
-import { expire, planOf, settleFetches, startRun } from '@/server/compute/queue';
+import { expire, planOf, settleFetches, settleHits, startRun } from '@/server/compute/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
 import { closePool, db, resetDatabase } from './helpers';
 
@@ -231,18 +231,18 @@ describe('an archive', () => {
     await tell(judge, { verdict: { status: 'accept', reason: 'ok', message: '' } });
     expect(await result(run.id)).toMatchObject({ verdict: 'passed' });
 
-    // No node is asked then, and nobody pays for it.
+    // No node is asked then, and nobody pays for it: it is done as soon as it is queued (#274).
     now = new Date(now.getTime() + 1000);
     const again = await upToArchives(items);
-    const same = (await lease())!;
-    expect(same.steps[0].name).toBe('judge');
-    const reused = same.inputs['dep-0.lib'];
-    expect('url' in reused && new URL(reused.url).pathname).toBe(path);
     const [dep] = await db
       .select()
       .from(jobs)
       .where(and(eq(jobs.runId, again.id), eq(jobs.group, 'c-0')));
     expect(dep).toMatchObject({ status: 'done', nodeId: null, chargedFreeMicro: 0n });
+    const same = (await lease())!;
+    expect(same.steps[0].name).toBe('judge');
+    const reused = same.inputs['dep-0.lib'];
+    expect('url' in reused && new URL(reused.url).pathname).toBe(path);
     await tell(same, { verdict: { status: 'accept', reason: 'ok', message: '' } });
     expect(await result(again.id)).toMatchObject({ verdict: 'passed' });
     now = new Date(now.getTime() + 1000);
@@ -265,6 +265,37 @@ describe('an archive', () => {
     const rest = [(await lease())!, (await lease())!].map((l) => l.steps[0]);
     expect(rest.find((s) => s.name === 'dep-0')?.archive).toMatchObject({ sha256: sha('7') });
   });
+
+  it.each([
+    ['right after the report', false],
+    ['by the minute’s sweep, when that was lost', true],
+  ])(
+    'that another run made whole while a job waited for it ends that job without a node, %s (#274)',
+    async (_, lost) => {
+      about = { x: 1 };
+      const items = [{ source: 0, wants: ['m'] }];
+      const later = await upToArchives(items, items);
+      const first = (await lease())!;
+      expect(first.steps[0].name).toBe('dep-0');
+      // The other one waits for the archive.
+      expect(await lease()).toBeNull();
+      expect(await settleHits(db, { now })).toBe(0);
+      let after: ((db: typeof deps.db) => Promise<unknown>) | null = null;
+      if (lost) deps.later = (work) => void (after = work);
+      await tell(first, { outputs: [out('lib', '7', { has: ['m'] })] });
+      expect(after !== null).toBe(lost);
+      expect(await settleHits(db, { now })).toBe(lost ? 1 : 0);
+      const [dep] = await db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.runId, later.id), eq(jobs.group, 'c-0')));
+      expect(dep).toMatchObject({ status: 'done', nodeId: null, chargedFreeMicro: 0n, chargedPaidMicro: 0n });
+      // Both go on to their checks, which always need a node.
+      const checks = [(await lease())!, (await lease())!].map((l) => l.steps[0].name);
+      expect(checks).toEqual(['judge', 'judge']);
+      expect(await settleHits(db, { now })).toBe(0);
+    },
+  );
 
   it('isn’t replaced by a job that started from an older one', async () => {
     await upToArchives([{ source: 0 }]);

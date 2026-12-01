@@ -185,7 +185,8 @@ async function queueGroups(
   reports: StepReport[],
   groups: string[],
   now: Date,
-): Promise<void> {
+): Promise<Job[]> {
+  const queued: Job[] = [];
   for (const group of groups) {
     const own = entry.steps.filter((s) => s.group === group);
     if (own[0].fetch) {
@@ -210,9 +211,11 @@ async function queueGroups(
         reads: [...new Set(reads)],
         createdAt: now,
       })
-      .returning({ id: jobs.id });
+      .returning();
     await tx.insert(steps).values(own.map((s) => ({ runId: run.id, name: s.name, jobId: job.id })));
+    queued.push(job);
   }
+  return queued;
 }
 
 /** The hash of a directory from an earlier group that a step reads, as the node gets it: what it keeps unpacked. */
@@ -406,28 +409,10 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
   const earlier = await reportsOf(tx, run.id);
   // Also when nothing is charged: ending the run may give something back.
   await lockWallet(tx, job.accountId, now);
-  const key = groupKey(run, planOf(run, earlier), job.group, earlier);
-  const made = key ? await resultsOf(tx, key, now) : null;
-  if (key && made) {
-    await tx.update(results).set({ usedAt: now }).where(eq(results.key, key));
-    await tx.update(jobs).set({ status: 'done', endedAt: now }).where(eq(jobs.id, job.id));
-    for (const r of made) {
-      await tx
-        .update(steps)
-        .set({ report: r })
-        .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
-    }
+  // Usually done when it was queued (`advance`) or a minute later (`settleHits`); this is what is left.
+  const made = await fromEarlier(tx, run, job, earlier, now);
+  if (made) {
     await advance(tx, run, [...earlier, ...made], now);
-    return 'next' as const;
-  }
-  const whole = await wholeArchive(tx, run, job, earlier, now);
-  if (whole) {
-    await tx.update(jobs).set({ status: 'done', endedAt: now }).where(eq(jobs.id, job.id));
-    await tx
-      .update(steps)
-      .set({ report: whole })
-      .where(and(eq(steps.runId, run.id), eq(steps.name, whole.step)));
-    await advance(tx, run, [...earlier, whole], now);
     return 'next' as const;
   }
   const slice = await charge(tx, job.accountId, priceOf(SLICE_MS, job.pricePerHourMicro), job.id, now);
@@ -457,6 +442,61 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
     .where(eq(jobs.id, job.id))
     .returning();
   return { job: { ...leased, paidUntil }, run, reports: earlier };
+}
+
+/**
+ * Ends a job with what an earlier run made of its group, if that is there: no node runs it, and nobody pays,
+ * as whoever was first paid for it. Returns its reports. The caller holds the run, its open jobs and its
+ * wallet, and has made sure nobody adds to its archive (`archiveFree`).
+ */
+async function fromEarlier(
+  tx: Tx,
+  run: Run,
+  job: Job,
+  earlier: StoredReport[],
+  now: Date,
+): Promise<StoredReport[] | null> {
+  const key = groupKey(run, planOf(run, earlier), job.group, earlier);
+  let made = key ? await resultsOf(tx, key, now) : null;
+  if (key && made) {
+    await tx.update(results).set({ usedAt: now }).where(eq(results.key, key));
+  } else {
+    const whole = await wholeArchive(tx, run, job, earlier, now);
+    made = whole && [whole];
+  }
+  if (!made) return null;
+  await tx.update(jobs).set({ status: 'done', endedAt: now }).where(eq(jobs.id, job.id));
+  for (const r of made) {
+    await tx
+      .update(steps)
+      .set({ report: r })
+      .where(and(eq(steps.runId, run.id), eq(steps.name, r.step)));
+  }
+  return made;
+}
+
+/**
+ * Of jobs just queued, ends those that earlier runs made already (`fromEarlier`). Returns their reports.
+ * The caller holds the run.
+ */
+async function fromEarlierAll(
+  tx: Tx,
+  run: Run,
+  queued: Job[],
+  earlier: StoredReport[],
+  now: Date,
+): Promise<StoredReport[]> {
+  if (queued.length === 0) return [];
+  // In the order of every other lock: open jobs and wallet before results and archives.
+  await lockOpenJobs(tx, run.id);
+  await lockWallet(tx, run.accountId, now);
+  const made: StoredReport[] = [];
+  for (const job of queued) {
+    // One that waits for its archive is ended when it is leased, or by `settleHits`.
+    if (!(await archiveFree(tx, job))) continue;
+    made.push(...((await fromEarlier(tx, run, job, earlier, now)) ?? []));
+  }
+  return made;
 }
 
 /** What a node would report of a job whose archive has all that is wanted: nothing is left to run. */
@@ -554,6 +594,8 @@ export async function report(
     const run = await lockRunOf(tx, jobId);
     const job = run && (await toReport(tx, jobId, leaseNo));
     if (!run || run.status !== 'running' || !job) return 'lost';
+    // Before results and archives: going on may take from them, and lock the wallet then (`advance`).
+    await lockWallet(tx, job.accountId, now);
     const earlier = await reportsOf(tx, run.id);
     const entry = planOf(run, earlier);
     const why = problem(entry, job.group, earlier, reports);
@@ -648,29 +690,94 @@ function ranWell(r: StepReport): boolean {
   return r.end.kind === 'exited' && r.end.code === 0;
 }
 
-/** Starts what can start now, or ends the run. */
-async function advance(tx: Tx, run: Run, all: StepReport[], now: Date): Promise<void> {
-  const after = planOf(run, all);
-  const rejected = rejection(after, all);
-  if (rejected) return finish(tx, run, { outcome: 'ran', ...rejected }, now);
-  const made = await tx.select({ group: jobs.group, status: jobs.status }).from(jobs).where(eq(jobs.runId, run.id));
-  const asked = await tx
-    .select({ name: steps.name, report: steps.report })
-    .from(steps)
-    .where(and(eq(steps.runId, run.id), isNull(steps.jobId)));
-  const fetched = after.fetches
-    .map((f) => ({ group: fetchGroup(f.name), row: asked.find((a) => a.name === f.name) }))
-    .filter((f) => f.row);
-  const begun = [...made.map((j) => j.group), ...fetched.map((f) => f.group)];
-  const over = [
-    ...made.filter((j) => j.status === 'done').map((j) => j.group),
-    ...fetched.filter((f) => f.row?.report).map((f) => f.group),
-  ];
-  const next = nextGroups(after, all, over, begun);
-  await queueGroups(tx, run, after, all, next, now);
-  if (next.length === 0 && over.length === begun.length) {
-    await finish(tx, run, { outcome: 'ran', ...decide(after, all) }, now);
+/**
+ * Starts what can start now, or ends the run. What earlier runs made already is taken at once, and
+ * the run goes on from there, until a job needs a node (#274).
+ */
+async function advance(tx: Tx, run: Run, reports: StoredReport[], now: Date): Promise<void> {
+  let all = reports;
+  // Each turn ends at least one job, so this ends.
+  for (;;) {
+    const after = planOf(run, all);
+    const rejected = rejection(after, all);
+    if (rejected) return finish(tx, run, { outcome: 'ran', ...rejected }, now);
+    const made = await tx.select({ group: jobs.group, status: jobs.status }).from(jobs).where(eq(jobs.runId, run.id));
+    const asked = await tx
+      .select({ name: steps.name, report: steps.report })
+      .from(steps)
+      .where(and(eq(steps.runId, run.id), isNull(steps.jobId)));
+    const fetched = after.fetches
+      .map((f) => ({ group: fetchGroup(f.name), row: asked.find((a) => a.name === f.name) }))
+      .filter((f) => f.row);
+    const begun = [...made.map((j) => j.group), ...fetched.map((f) => f.group)];
+    const over = [
+      ...made.filter((j) => j.status === 'done').map((j) => j.group),
+      ...fetched.filter((f) => f.row?.report).map((f) => f.group),
+    ];
+    const next = nextGroups(after, all, over, begun);
+    const queued = await queueGroups(tx, run, after, all, next, now);
+    if (next.length === 0 && over.length === begun.length) {
+      return finish(tx, run, { outcome: 'ran', ...decide(after, all) }, now);
+    }
+    const taken = await fromEarlierAll(tx, run, queued, all, now);
+    if (taken.length === 0) return;
+    all = [...all, ...taken];
   }
+}
+
+/** How long one look for jobs that earlier runs made by now may take; the rest waits for the next. */
+const SETTLE_HITS_MS = 20_000;
+
+/**
+ * Ends queued jobs that what earlier runs made covers by now, and goes on with their runs, without a node
+ * (#274): a job that was queued while another run made the same, or added to the archive it wants. Right
+ * after a job adds to an archive, for the jobs that wait for it (`archiveKey`); and every minute for all,
+ * before machines are started for what waits. Safe to repeat. Returns how many runs went on.
+ */
+export async function settleHits(
+  database: Db,
+  options: { now?: Date; budgetMs?: number; archiveKey?: string } = {},
+): Promise<number> {
+  const until = Date.now() + (options.budgetMs ?? SETTLE_HITS_MS);
+  const waiting = await database
+    .select({ runId: jobs.runId })
+    .from(jobs)
+    .innerJoin(runs, eq(runs.id, jobs.runId))
+    .where(
+      and(
+        eq(jobs.status, 'queued'),
+        eq(runs.status, 'running'),
+        options.archiveKey ? eq(jobs.archiveKey, options.archiveKey) : undefined,
+        // Without its archive, a job that adds to one has nothing to take.
+        sql`(${jobs.archiveKey} is null or exists (select 1 from ${archives} a where a.key = ${jobs.archiveKey}))`,
+      ),
+    )
+    .groupBy(jobs.runId)
+    .orderBy(sql`min(${jobs.seq})`);
+  let went = 0;
+  for (const { runId } of waiting) {
+    if (Date.now() > until) break;
+    const now = options.now ?? new Date();
+    const done = await isolated(`run ${runId}`, () =>
+      database.transaction(async (tx) => {
+        // One a node is leasing from or reporting to right now is left to it.
+        const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for('update', { skipLocked: true });
+        if (run?.status !== 'running' || !(await tryLockOpenJobs(tx, runId))) return false;
+        const queued = await tx
+          .select()
+          .from(jobs)
+          .where(and(eq(jobs.runId, runId), eq(jobs.status, 'queued')))
+          .orderBy(asc(jobs.seq));
+        const earlier = await reportsOf(tx, runId);
+        const taken = await fromEarlierAll(tx, run, queued, earlier, now);
+        if (taken.length === 0) return false;
+        await advance(tx, run, [...earlier, ...taken], now);
+        return true;
+      }),
+    );
+    if (done) went++;
+  }
+  return went;
 }
 
 /** Goes on with the runs, or the run of one job, whose repositories are all there. Safe to repeat. Returns how many. */
