@@ -23,8 +23,8 @@
     // executor/bundle.sh, then scripts/publish-node-bundle.ts.
     "NODE_BUNDLE": "nodes/6f14403f0610fbc398a760e20eea9175d2256a2aee7f4d0dd9d6ebffdd976b5a.tgz@6f14403f0610fbc398a760e20eea9175d2256a2aee7f4d0dd9d6ebffdd976b5a",
     "AWS_REGION": "eu-north-1",
-    "AWS_SUBNET_ID": "subnet-053b92bd7b66f1932",
-    "AWS_SECURITY_GROUP_ID": "sg-08e610007bf451ccf",
+    "AWS_SUBNET_ID": "subnet-052f4caedc18f8662",
+    "AWS_SECURITY_GROUP_ID": "sg-01a398c4552eda9a0",
     // Ubuntu 24.04.
     "AWS_IMAGE_ID": "ami-08e03b36885006906",
     // The most machines the scaler runs at once, per pool (the code's default: 2 compute, 1 fetch), unless the
