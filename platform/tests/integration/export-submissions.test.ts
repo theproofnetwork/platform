@@ -239,14 +239,15 @@ describe('submitting an export (issue #33)', () => {
   });
 
   it('I33-AC9: shows the export by its hash, and its source as the submitter’s word', async () => {
+    // Its own submitter sees it while it waits; others only once it passes (issue #144).
     const { token, account } = await personWithToken('prover');
     await ask(token, sha('6'), 77);
     store.upload(account.id, sha('6'), 77);
     const made = await submit(token, sha('6'));
-    const shown = await api('GET', `/submissions/${made.body.id}`);
+    const shown = await api('GET', `/submissions/${made.body.id}`, { token });
     expect(shown.body.locator).toEqual({ export: { sha256: sha('6'), bytes: 77 }, source: null });
     expect(shown.body.sourceUrl).toBeNull();
-    const listed = await api('GET', `/markets/${marketId}/submissions`);
+    const listed = await api('GET', `/markets/${marketId}/submissions`, { token });
     expect(listed.body.items[0].locator.export.sha256).toBe(sha('6'));
   });
 });
