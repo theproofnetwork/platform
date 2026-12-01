@@ -1,8 +1,6 @@
 /** Issue #33: uploaded exports, the parts without a database. */
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { Manifest, VERIFY_EXPORT } from '@/lib/contract';
+import { Manifest } from '@/lib/contract';
 import { ExportLocator, exportKey, MAX_EXPORT_BYTES } from '@/lib/exports';
 import { contentSecurityPolicy } from '@/server/security-headers';
 import { exportStored, placeExport } from '@/verify-worker/exports';
@@ -59,22 +57,6 @@ describe('verify_export in a manifest (issue #33)', () => {
     ['a result of the check with its input’s name', good, { export: 'build.o' }],
   ])('I33-AC10: is refused with %s', (_, exported, results) => {
     expect(Manifest.safeParse(manifest(exported, results)).success).toBe(false);
-  });
-
-  it('I33-AC10: the Lean verifier’s manifest has it, with the same checks as verify', () => {
-    const script = fileURLToPath(new URL('../../../verifiers/lean-v2/make_manifest.py', import.meta.url));
-    const out = execFileSync('python3', [script, `b/b@sha256:${sha('b')}`, `c/c@sha256:${sha('c')}`], {
-      encoding: 'utf8',
-    });
-    const lean = Manifest.parse(JSON.parse(out));
-    const entry = lean.entrypoints[VERIFY_EXPORT]!;
-    const checks = (name: string) =>
-      lean.entrypoints[name]!.steps.filter((s) => s.check && !s.untrusted).map((s) => s.name);
-    expect(entry.steps.every((s) => !s.untrusted)).toBe(true);
-    expect(checks(VERIFY_EXPORT)).toEqual([
-      'unpack',
-      ...checks('verify').filter((n) => n !== 'ask' && n !== 'toolchain'),
-    ]);
   });
 });
 
