@@ -47,12 +47,13 @@ as `r2-prod.env`.
 
 ## 4. AWS
 
-Production has its own stack in the same account: `proofexchange-nodes-prod`, from `infra/aws/runner-nodes.yaml` in
-`eu-north-1` with `Suffix=-prod` and `Pools=prod`. Its outputs are the subnet, the security group and the scaler user
-`proofexchange-node-scaler-prod`, whose access key the verification Worker gets. Then `runner-budget.yaml` in
-`us-east-1` with `Suffix=-prod` (alert email, monthly budget; staging uses $80). **Not done yet:** the organization's
-policy allows CloudFormation only in `eu-north-1` now, and budgets exist only in `us-east-1`. Until there is a budget,
-the verification Worker keeps to its default of 2 compute and 1 fetch machines. Change those in the database, without a
+Staging and production moved to a new AWS account on 2026-12-01 (the old one needed verification). Production has
+its own stack there: `proofexchange-nodes-prod`, from `infra/aws/runner-nodes.yaml` in `eu-north-1` with `Suffix=-prod` and `Pools=prod`.
+Its outputs are the subnet, the security group and the scaler user `proofexchange-node-scaler-prod`, whose access key
+the verification Worker gets. Then `runner-budget.yaml` in `us-east-1` with `Suffix=-prod`: stack
+`proofexchange-nodes-budget-prod`, $80 a month. The account's on-demand vCPU quota in `eu-north-1` is 32 (an
+`m7i-flex.large` is 2). The verification Worker starts at its default of 2 compute and 1 fetch machines. Change those in
+the database, without a
 deploy: `npm run pool:max -- --pool compute --max 4` (no arguments shows them, `--clear` goes back to the Worker's).
 
 ## 5. The Workers
