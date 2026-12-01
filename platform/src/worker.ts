@@ -43,8 +43,8 @@ function connectDatabase(): void {
   setExportStore(
     VERIFY
       ? {
-          placeExport: (sha256, bytes) => VERIFY.placeExport(sha256, bytes),
-          exportStored: (sha256) => VERIFY.exportStored(sha256),
+          placeExport: (accountId, sha256, bytes) => VERIFY.placeExport(accountId, sha256, bytes),
+          exportStored: (accountId, sha256) => VERIFY.exportStored(accountId, sha256),
         }
       : null,
   );

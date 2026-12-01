@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { SignInLink } from '@/components/SignInLink';
 import { Button, Field, Fine, Input } from '@/components/ui';
 import { track } from '@/lib/track';
 import { MAX_EXPORT_BYTES } from '@/lib/exports';
@@ -13,7 +14,15 @@ import { SUBMIT_MESSAGES } from '@/lib/submissions';
  * hashed here, uploaded straight to the store on a URL tied to that hash, then submitted. Nothing of theirs
  * runs on our machines.
  */
-export function ExportForm({ marketId, onNote }: { marketId: string | null; onNote: (n: Note | null) => void }) {
+export function ExportForm({
+  marketId,
+  signedOut,
+  onNote,
+}: {
+  marketId: string | null;
+  signedOut: boolean;
+  onNote: (n: Note | null) => void;
+}) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [source, setSource] = useState('');
@@ -23,7 +32,7 @@ export function ExportForm({ marketId, onNote }: { marketId: string | null; onNo
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!marketId || !file) return;
+    if (!marketId || !file || signedOut) return;
     if (file.size > MAX_EXPORT_BYTES) {
       onNote({ ok: false, text: `The file is larger than ${MAX_EXPORT_BYTES.toLocaleString('en')} bytes.` });
       return;
@@ -37,7 +46,7 @@ export function ExportForm({ marketId, onNote }: { marketId: string | null; onNo
     try {
       onNote({ ok: true, text: 'Hashing the file…' });
       const sha256 = await hash(file);
-      const asked = await post('/api/v1/exports', { sha256, bytes: file.size });
+      const asked = await post('/api/v1/exports', { sha256, bytes: file.size, marketId });
       if (!asked.ok) return refuse(asked);
       onNote({ ok: true, text: 'Uploading…' });
       const sent = await put(asked.body.upload, file, setProgress);
@@ -89,9 +98,20 @@ export function ExportForm({ marketId, onNote }: { marketId: string | null; onNo
           disabled={disabled}
         />
       </Field>
-      <Button type="submit" disabled={disabled || !file} className="mt-4">
-        {busy ? (progress === null ? 'Submitting…' : `Uploading ${Math.floor(progress * 100)}%`) : 'Upload and submit'}
-      </Button>
+      {signedOut ? (
+        // Nothing to keep through sign-in: a browser can't hand a file back.
+        <Button asChild className="mt-4">
+          <SignInLink>Sign in to submit</SignInLink>
+        </Button>
+      ) : (
+        <Button type="submit" disabled={disabled || !file} className="mt-4">
+          {busy
+            ? progress === null
+              ? 'Submitting…'
+              : `Uploading ${Math.floor(progress * 100)}%`
+            : 'Upload and submit'}
+        </Button>
+      )}
       <Fine>
         Make the file with <code>make_export.py</code> in the verifier’s build image, which pins its Lean and exporter:
         an export made with other versions can’t be judged. At most {(MAX_EXPORT_BYTES / 1e9).toLocaleString('en')} GB.

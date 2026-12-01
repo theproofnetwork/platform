@@ -67,6 +67,8 @@ export interface SubmitInitial {
   statements: Record<string, StatementJson>;
   /** Whether each verifier takes submissions now, by verifier id (issue #82). */
   verifiers: Record<string, VerifierStatus>;
+  /** The verifiers that judge uploaded exports (`verify_export`, issue #33), by id. */
+  exports?: Record<string, boolean>;
   submissions: { items: SubmissionJson[]; nextCursor: string | null };
   viewer: { signedIn: boolean; positions: PositionJson[] };
 }
@@ -190,6 +192,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
             problemId={problem.id}
             target={target}
             fields={initial.fields[target.verifierId] ?? {}}
+            takesExports={initial.exports?.[target.verifierId] ?? false}
             signedOut={!initial.viewer.signedIn}
           />
           <div>
@@ -257,12 +260,15 @@ export function SubmitForm({
   target,
   fields,
   signedOut,
+  takesExports = false,
   kept = null,
 }: {
   problemId: string;
   target: Target;
   fields: Fields;
   signedOut: boolean;
+  /** Whether its verifier judges uploaded exports: only then is there the choice (issue #33). */
+  takesExports?: boolean;
   /** The repository and commit typed before signing in (`useDraft`). */
   kept?: { repo: string; commit: string } | null;
 }) {
@@ -332,7 +338,7 @@ export function SubmitForm({
     setBusy(false);
   }
 
-  const kindSwitch = (
+  const kindSwitch = takesExports && (
     <SegmentedControl
       aria-label="What you submit"
       value={kind}
@@ -348,12 +354,12 @@ export function SubmitForm({
       className="mb-3"
     />
   );
-  if (kind === 'export') {
+  if (kind === 'export' && takesExports) {
     return (
       <div className="font-sans text-sm">
         <SectionHeading className="mb-1">Your proof</SectionHeading>
         {kindSwitch}
-        <ExportForm marketId={market?.id ?? null} onNote={setNote} />
+        <ExportForm marketId={market?.id ?? null} signedOut={signedOut} onNote={setNote} />
         {!market && (
           <Note ok={false}>
             Every market on this statement is past its due date or resolved: it takes no new submissions.

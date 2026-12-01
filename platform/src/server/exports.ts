@@ -1,6 +1,7 @@
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { exportUploads } from '@/db/schema';
+import { exportUploads, markets, verifiers } from '@/db/schema';
+import { VERIFY_EXPORT } from '@/lib/contract';
 import {
   EXPORT_BYTES_PER_DAY,
   EXPORT_FRESH_MS,
@@ -13,15 +14,16 @@ import type { Db, Executor } from './ledger';
 
 /**
  * Exports their submitters upload instead of a repository (issue #33). The bytes go straight to the store
- * on a presigned URL that is tied to their sha256; here is only who may, how much, and whether it is there.
- * Only the verification Worker can sign for the store (`verify-worker/exports.ts`).
+ * on a presigned URL that is tied to their account and sha256 (`exportKey`); here is only who may, how much,
+ * and whether it is there. Only the verification Worker can sign for the store (`verify-worker/exports.ts`).
  */
 export interface ExportStore {
   placeExport(
+    accountId: string,
     sha256: string,
     bytes: number,
   ): Promise<{ url: string; method: 'PUT'; headers: Record<string, string>; expiresAt: string }>;
-  exportStored(sha256: string): Promise<{ bytes: number; uploadedAt: string } | null>;
+  exportStored(accountId: string, sha256: string): Promise<{ bytes: number; uploadedAt: string } | null>;
 }
 
 let store: ExportStore | null = null;
@@ -50,6 +52,18 @@ export async function requestUpload(
 ) {
   const placing = storeOrThrow();
   if (file.bytes > MAX_EXPORT_BYTES) throw new ApiError(413, 'export_too_large', `at most ${MAX_EXPORT_BYTES} bytes`);
+  // Before anything is counted or sent: a verifier that judges repositories only would refuse it after the upload.
+  if (file.marketId) {
+    const [market] = await database
+      .select({ manifest: verifiers.manifest })
+      .from(markets)
+      .innerJoin(verifiers, eq(verifiers.id, markets.verifierId))
+      .where(eq(markets.id, file.marketId));
+    if (!market) throw new ApiError(404, 'not_found', `no market ${file.marketId}`);
+    if (!market.manifest.entrypoints[VERIFY_EXPORT]) {
+      throw new ApiError(422, 'exports_not_supported', 'this market’s verifier judges repositories only');
+    }
+  }
   await database.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`export-uploads:${accountId}`}, 0))`);
     const since = new Date(now.getTime() - DAY_MS);
@@ -72,34 +86,40 @@ export async function requestUpload(
     }
     await tx.insert(exportUploads).values({ accountId, sha256: file.sha256, bytes: file.bytes, createdAt: now });
   });
-  return { sha256: file.sha256, bytes: file.bytes, upload: await placing.placeExport(file.sha256, file.bytes) };
+  return {
+    sha256: file.sha256,
+    bytes: file.bytes,
+    upload: await placing.placeExport(accountId, file.sha256, file.bytes),
+  };
 }
 
 /**
- * The bytes of an export this account asked to upload and that is in the store, recently enough for a run
- * to read it. Anything else is refused, with what to do.
+ * The bytes of an export this account asked to upload and uploaded itself (`exportKey`), in the store
+ * recently enough for a run to read it, and of a size this account asked for. Anything else is refused,
+ * with what to do: `status` is 422 for a submission, 409 for an operator's retry.
  */
 export async function uploadedExport(
   accountId: string,
   sha256: string,
   database: Executor = getDb(),
   now: Date = new Date(),
+  status: 409 | 422 = 422,
 ): Promise<number> {
-  const [asked] = await database
-    .select({ id: exportUploads.id })
+  const asked = await database
+    .select({ bytes: exportUploads.bytes })
     .from(exportUploads)
-    .where(and(eq(exportUploads.accountId, accountId), eq(exportUploads.sha256, sha256)))
-    .limit(1);
-  if (!asked) {
-    throw new ApiError(422, 'export_not_uploaded', 'ask for an upload first: POST /api/v1/exports');
+    .where(and(eq(exportUploads.accountId, accountId), eq(exportUploads.sha256, sha256)));
+  if (asked.length === 0) {
+    throw new ApiError(status, 'export_not_uploaded', 'ask for an upload first: POST /api/v1/exports');
   }
-  const there = await storeOrThrow().exportStored(sha256);
-  if (!there) throw new ApiError(422, 'export_not_uploaded', 'the file is not uploaded yet, or no longer kept');
+  const there = await storeOrThrow().exportStored(accountId, sha256);
+  if (!there) throw new ApiError(status, 'export_not_uploaded', 'the file is not uploaded yet, or no longer kept');
   if (now.getTime() - Date.parse(there.uploadedAt) > EXPORT_FRESH_MS) {
-    throw new ApiError(422, 'export_not_uploaded', 'the upload is too old to be kept for a run; upload it again');
+    throw new ApiError(status, 'export_not_uploaded', 'the upload is too old to be kept for a run; upload it again');
   }
-  if (there.bytes < 1 || there.bytes > MAX_EXPORT_BYTES) {
-    throw new ApiError(422, 'export_too_large', `at most ${MAX_EXPORT_BYTES} bytes`);
+  // The store signed the size it took, so this is only for a file put there some other way.
+  if (there.bytes < 1 || there.bytes > MAX_EXPORT_BYTES || !asked.some((a) => a.bytes === there.bytes)) {
+    throw new ApiError(status, 'export_not_uploaded', 'the stored file is not the one asked for; upload it again');
   }
   return there.bytes;
 }

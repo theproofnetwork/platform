@@ -80,23 +80,27 @@ describe('verify_export in a manifest (issue #33)', () => {
 
 describe('the upload (issue #33)', () => {
   const now = new Date('2026-11-29T12:00:00Z');
+  const acct = '0b0e1f2a-0000-4000-8000-000000000001';
 
   it('I33-AC3: is one PUT whose length and sha256 are signed, so the store refuses other bytes', () => {
-    const placed = placeExport(store, sha('1'), 1234, now);
+    const placed = placeExport(store, acct, sha('1'), 1234, now);
     const url = new URL(placed.url);
-    expect(url.pathname).toBe(`/b/${exportKey(sha('1'))}`);
+    expect(url.pathname).toBe(`/b/${exportKey(acct, sha('1'))}`);
     expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe('content-length;host;x-amz-checksum-sha256');
     expect(placed.headers).toEqual({ 'x-amz-checksum-sha256': Buffer.from(sha('1'), 'hex').toString('base64') });
     expect(placed.method).toBe('PUT');
     // Another hash or size is another signature.
-    expect(placeExport(store, sha('2'), 1234, now).url).not.toBe(placed.url);
-    expect(placeExport(store, sha('1'), 1235, now).url).not.toBe(placed.url);
+    expect(placeExport(store, acct, sha('2'), 1234, now).url).not.toBe(placed.url);
+    expect(placeExport(store, acct, sha('1'), 1235, now).url).not.toBe(placed.url);
   });
 
   it('I33-AC3: takes no size beyond what the checks can read', () => {
-    expect(() => placeExport(store, sha('1'), MAX_EXPORT_BYTES + 1, now)).toThrow();
-    expect(() => placeExport(store, sha('1'), 0, now)).toThrow();
-    expect(() => exportKey('../x')).toThrow();
+    expect(() => placeExport(store, acct, sha('1'), MAX_EXPORT_BYTES + 1, now)).toThrow();
+    expect(() => placeExport(store, acct, sha('1'), 0, now)).toThrow();
+    expect(() => exportKey(acct, '../x')).toThrow();
+    expect(() => exportKey('../x', sha('1'))).toThrow();
+    // Each account's own: a hash alone names no file.
+    expect(exportKey(acct, sha('1'))).not.toBe(exportKey('0b0e1f2a-0000-4000-8000-000000000002', sha('1')));
   });
 
   it('I33-AC6: reads the size and the date of a file the store has, and nothing of one it hasn’t', async () => {
@@ -104,13 +108,14 @@ describe('the upload (issue #33)', () => {
       (async () => new Response(null, { status, headers })) as unknown as typeof fetch;
     const there = await exportStored(
       store,
+      acct,
       sha('1'),
       now,
       answer(200, { 'content-length': '77', 'last-modified': now.toUTCString() }),
     );
     expect(there).toEqual({ bytes: 77, uploadedAt: now.toISOString() });
-    expect(await exportStored(store, sha('1'), now, answer(404))).toBeNull();
-    await expect(exportStored(store, sha('1'), now, answer(500))).rejects.toThrow();
+    expect(await exportStored(store, acct, sha('1'), now, answer(404))).toBeNull();
+    await expect(exportStored(store, acct, sha('1'), now, answer(500))).rejects.toThrow();
   });
 
   it('I33-AC9: a source is a plain https link, or none', () => {

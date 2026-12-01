@@ -8,6 +8,7 @@ import { requireReady } from './challenges';
 import { imagesOf, wantImages } from './compute/images';
 import { runSubmission, subjectOf } from './compute/submission';
 import { wakeMachines } from './compute/wake';
+import { uploadedExport } from './exports';
 import type { Db } from './ledger';
 import type { Alarms } from './verification/alarms';
 import { afterVerdict } from './verification/outcome';
@@ -38,6 +39,8 @@ export async function retrySubmission(id: string, database: Db = getDb()): Promi
   if (!stalled.bundleSha256 && stalled.exportBytes === null) {
     throw new ApiError(409, 'not_copied', 'its repository was never copied, so there is nothing to run; give up on it');
   }
+  // The store deletes uploads after a few days: a run of one that is gone could only stall again.
+  if (stalled.exportBytes !== null) await uploadedExport(stalled.accountId, stalled.sha256, database, new Date(), 409);
   const [counted] = await database
     .select({ id: markets.id })
     .from(markets)

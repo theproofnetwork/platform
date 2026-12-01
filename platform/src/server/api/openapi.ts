@@ -578,7 +578,9 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { ...body(S.ExportUploadRequest) },
       ok: { status: 200, schema: S.ExportUpload, description: 'Where to upload it.' },
       errors: {
+        404: 'not_found: no market `marketId`.',
         413: 'export_too_large',
+        422: 'exports_not_supported: the verifier of market `marketId` takes no exports. Nothing was counted.',
         429: 'too_many_uploads: your uploads of the last 24 hours.',
         503: 'exports_unavailable',
       },
@@ -611,7 +613,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         402: 'quota_exhausted: its author’s verification quota is used up.',
         404: 'not_found',
-        409: 'not_stalled; not_copied (its repository was never copied: give up instead); market_not_open (no unresolved market counts for it); or locator_conflict (its author submitted the same again).',
+        409: 'not_stalled; not_copied (its repository was never copied: give up instead); export_not_uploaded (its uploaded export is no longer kept: give up instead); market_not_open (no unresolved market counts for it); or locator_conflict (its author submitted the same again).',
         422: 'verifier_unusable: the verifier is blocked or its images could not be copied.',
         429: 'rate_limited, or too_many_runs for its author.',
         503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',

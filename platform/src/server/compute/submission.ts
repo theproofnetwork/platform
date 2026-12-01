@@ -62,7 +62,7 @@ async function runExport(
   if (!entry || submission.exportBytes === null) throw new Error('a run of an export needs verify_export and the file');
   const given: RunPayload['inputs'] = {
     ...challengeInput(challenge),
-    export: { key: exportKey(submission.sha256), sha256: submission.sha256 },
+    export: { key: exportKey(submission.accountId, submission.sha256), sha256: submission.sha256 },
     ...(await checkedInputs(tx, challenge.id, submission.verifierId, manifest)),
   };
   const payload: RunPayload = {

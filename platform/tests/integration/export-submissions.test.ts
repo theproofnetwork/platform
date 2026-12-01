@@ -4,11 +4,12 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { challenges, exportUploads, submissions, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { nodes, runs } from '@/db/verify-schema';
 import { Manifest, type StepReport } from '@/lib/contract';
-import { EXPORT_BYTES_PER_DAY, EXPORT_UPLOADS_PER_DAY, MAX_EXPORT_BYTES } from '@/lib/exports';
+import { EXPORT_BYTES_PER_DAY, EXPORT_UPLOADS_PER_DAY, exportKey, MAX_EXPORT_BYTES } from '@/lib/exports';
 import { requireChecked } from '@/server/compute/challenge';
 import { lease, report } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
 import { setExportStore, type ExportStore } from '@/server/exports';
+import { retrySubmission } from '@/server/operators';
 import { api, personWithToken } from './api-client';
 import { closePool, db, imagesCopied, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
 
@@ -55,20 +56,20 @@ const raw = (withExports = true) => ({
 /** The store as the verification Worker answers for it: what was uploaded, and when. */
 class FakeStore implements ExportStore {
   files = new Map<string, { bytes: number; uploadedAt: string }>();
-  async placeExport(sha256: string, bytes: number) {
+  async placeExport(accountId: string, sha256: string, bytes: number) {
     return {
-      url: `https://store.example/uploads/exports/${sha256}.zst?signed`,
+      url: `https://store.example/${exportKey(accountId, sha256)}?signed`,
       method: 'PUT' as const,
       headers: { 'x-amz-checksum-sha256': Buffer.from(sha256, 'hex').toString('base64') },
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
       bytes,
     };
   }
-  async exportStored(sha256: string) {
-    return this.files.get(sha256) ?? null;
+  async exportStored(accountId: string, sha256: string) {
+    return this.files.get(exportKey(accountId, sha256)) ?? null;
   }
-  upload(sha256: string, bytes: number, at = new Date()) {
-    this.files.set(sha256, { bytes, uploadedAt: at.toISOString() });
+  upload(accountId: string, sha256: string, bytes: number, at = new Date()) {
+    this.files.set(exportKey(accountId, sha256), { bytes, uploadedAt: at.toISOString() });
   }
 }
 
@@ -172,9 +173,9 @@ describe('submitting an export (issue #33)', () => {
   beforeEach(() => setUp());
 
   it('I33-AC5: starts the verifier’s verify_export on the file and the challenge’s export, without a copy', async () => {
-    const { token } = await personWithToken('prover');
+    const { token, account } = await personWithToken('prover');
     await ask(token, sha('1'), 500);
-    store.upload(sha('1'), 500);
+    store.upload(account.id, sha('1'), 500);
     const res = await submit(token, sha('1'), 'https://github.com/me/proof');
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
@@ -186,7 +187,7 @@ describe('submitting an export (issue #33)', () => {
     const run = (await db.select().from(runs)).find((r) => r.subject === `submission:${res.body.id}`)!;
     expect(run.entrypoint).toBe('verify_export');
     expect(run.payload.inputs).toEqual({
-      export: { key: `uploads/exports/${sha('1')}.zst`, sha256: sha('1') },
+      export: { key: exportKey(account.id, sha('1')), sha256: sha('1') },
       challenge_export: { key: `evidence/runs/${checkRun}/build.o.${sha('7')}`, sha256: sha('7') },
     });
     expect(run.payload.params).toMatchObject({ export: { sha256: sha('1'), bytes: 500 } });
@@ -196,8 +197,8 @@ describe('submitting an export (issue #33)', () => {
   });
 
   it('I33-AC6: refuses a file the account didn’t ask to upload, that isn’t there, or that is too old', async () => {
-    const { token } = await personWithToken('prover');
-    store.upload(sha('2'), 10);
+    const { token, account } = await personWithToken('prover');
+    store.upload(account.id, sha('2'), 10);
     expect(await submit(token, sha('2'))).toMatchObject({
       status: 422,
       body: { error: { code: 'export_not_uploaded' } },
@@ -208,7 +209,7 @@ describe('submitting an export (issue #33)', () => {
       body: { error: { code: 'export_not_uploaded' } },
     });
     await ask(token, sha('4'), 10);
-    store.upload(sha('4'), 10, new Date(Date.now() - 4 * 86_400_000));
+    store.upload(account.id, sha('4'), 10, new Date(Date.now() - 4 * 86_400_000));
     expect(await submit(token, sha('4'))).toMatchObject({
       status: 422,
       body: { error: { code: 'export_not_uploaded' } },
@@ -223,9 +224,9 @@ describe('submitting an export (issue #33)', () => {
   });
 
   it('I33-AC7: the same file again is the same submission, and a verdict on it is everybody’s', async () => {
-    const { token } = await personWithToken('prover');
+    const { token, account } = await personWithToken('prover');
     await ask(token, sha('5'), 10);
-    store.upload(sha('5'), 10);
+    store.upload(account.id, sha('5'), 10);
     const first = await submit(token, sha('5'));
     const again = await submit(token, sha('5'));
     expect([first.status, again.status]).toEqual([201, 200]);
@@ -238,9 +239,9 @@ describe('submitting an export (issue #33)', () => {
   });
 
   it('I33-AC9: shows the export by its hash, and its source as the submitter’s word', async () => {
-    const { token } = await personWithToken('prover');
+    const { token, account } = await personWithToken('prover');
     await ask(token, sha('6'), 77);
-    store.upload(sha('6'), 77);
+    store.upload(account.id, sha('6'), 77);
     const made = await submit(token, sha('6'));
     const shown = await api('GET', `/submissions/${made.body.id}`);
     expect(shown.body.locator).toEqual({ export: { sha256: sha('6'), bytes: 77 }, source: null });
@@ -250,17 +251,67 @@ describe('submitting an export (issue #33)', () => {
   });
 });
 
+describe('whose upload counts (issue #33)', () => {
+  beforeEach(() => setUp());
+
+  it('I33-AC6: a file counts only for the account that sent its bytes, not one that only knows its hash', async () => {
+    const prover = await personWithToken('prover');
+    await ask(prover.token, sha('8'), 10);
+    store.upload(prover.account.id, sha('8'), 10);
+    const theirs = await submit(prover.token, sha('8'));
+    expect(theirs.status).toBe(201);
+    // The hash is on the prover's public page; the bytes are not.
+    const copier = await personWithToken('copier');
+    expect((await ask(copier.token, sha('8'), 10)).status).toBe(200);
+    expect(await submit(copier.token, sha('8'))).toMatchObject({
+      status: 422,
+      body: { error: { code: 'export_not_uploaded' } },
+    });
+    expect(await db.select().from(submissions)).toHaveLength(1);
+  });
+
+  it('I33-AC6: refuses a stored file of another size than the one asked for, as not uploaded', async () => {
+    const { token, account } = await personWithToken('prover');
+    await ask(token, sha('9'), 10);
+    store.upload(account.id, sha('9'), 0);
+    expect(await submit(token, sha('9'))).toMatchObject({
+      status: 422,
+      body: { error: { code: 'export_not_uploaded' } },
+    });
+  });
+
+  it('I33-AC6: an operator can’t retry a stalled export whose file is gone', async () => {
+    const { token, account } = await personWithToken('prover');
+    await ask(token, sha('a'), 10);
+    store.upload(account.id, sha('a'), 10);
+    const made = await submit(token, sha('a'));
+    await db.update(submissions).set({ status: 'stalled' }).where(eq(submissions.id, made.body.id));
+    store.files.clear();
+    await expect(retrySubmission(made.body.id, db)).rejects.toMatchObject({
+      status: 409,
+      code: 'export_not_uploaded',
+    });
+  });
+});
+
 describe('a verifier without verify_export (issue #33)', () => {
   beforeEach(() => setUp(false));
 
   it('I33-AC8: takes no exports, and nothing is run', async () => {
-    const { token } = await personWithToken('prover');
+    const { token, account } = await personWithToken('prover');
     await ask(token, sha('1'), 10);
-    store.upload(sha('1'), 10);
+    store.upload(account.id, sha('1'), 10);
     expect(await submit(token, sha('1'))).toMatchObject({
       status: 422,
       body: { error: { code: 'exports_not_supported' } },
     });
     expect(await db.select().from(submissions)).toEqual([]);
+  });
+
+  it('I33-AC8: refuses the upload itself when asked for this market, before counting it', async () => {
+    const { token } = await personWithToken('prover');
+    const res = await api('POST', '/exports', { token, body: { sha256: sha('1'), bytes: 10, marketId } });
+    expect(res).toMatchObject({ status: 422, body: { error: { code: 'exports_not_supported' } } });
+    expect(await db.select().from(exportUploads)).toEqual([]);
   });
 });

@@ -150,7 +150,9 @@ resource "cloudflare_r2_bucket_lifecycle" "files" {
 }
 
 # Browsers upload exports straight to the bucket on a presigned URL (issue #33). Only a PUT, only from the
-# site, and the ETag is what a page may read back.
+# site, and the ETag is what a page may read back. Only the main host: the web Worker has no preview hosts
+# (`previewUrls: false` in platform/cloudflare.config.ts), and a local `dev:workers` signs for no store.
+# The URL's signature, not the origin, is what guards the bucket.
 resource "cloudflare_r2_bucket_cors" "files" {
   account_id  = var.account_id
   bucket_name = cloudflare_r2_bucket.files.name

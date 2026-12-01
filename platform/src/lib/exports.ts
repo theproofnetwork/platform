@@ -20,10 +20,14 @@ export const EXPORT_BYTES_PER_DAY = 5_000_000_000;
 
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex digest');
 
-/** Its name in the store: content-addressed, so two uploads of the same bytes are one file. */
-export function exportKey(sha256: string): string {
+/**
+ * Its name in the store: its account's, then its hash. Per account, so a file counts as uploaded only by
+ * whoever sent its bytes: a sha256 is public on every submission's page, the bytes aren't.
+ */
+export function exportKey(accountId: string, sha256: string): string {
+  if (!/^[0-9a-f-]{36}$/.test(accountId)) throw new Error('not an account id');
   if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('not a sha256');
-  return `uploads/exports/${sha256}.zst`;
+  return `uploads/exports/${accountId}/${sha256}.zst`;
 }
 
 export const UploadRequest = z
@@ -35,6 +39,12 @@ export const UploadRequest = z
       .min(1)
       .max(MAX_EXPORT_BYTES)
       .meta({ description: `Its size in bytes, at most ${MAX_EXPORT_BYTES.toLocaleString('en')}.` }),
+    marketId: z
+      .uuid()
+      .optional()
+      .meta({
+        description: 'The market it is for: refused now, before the upload, when its verifier takes no exports.',
+      }),
   })
   .strict()
   .meta({ id: 'ExportUploadRequest' });
