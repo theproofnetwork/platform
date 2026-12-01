@@ -199,6 +199,38 @@ export const agentCodes = pgTable(
 );
 
 /**
+ * Addresses an admin let in one by one (issue #276), beside the domain
+ * allowlist (`server/institution-domains.ts`): `server/invites.ts` alone
+ * writes it. One row per address, stored as `normalizeEmail` spells it.
+ * An invite admits its address while it is neither revoked nor expired, and
+ * for good once used; the account then shows `institution`, which the admin
+ * set. Inviting an address again renews its row unless it was used.
+ */
+export const invites = pgTable(
+  'invites',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    email: text('email').notNull(),
+    /** What the account shows as its institution (`accounts.institution`), as the admin wrote it. */
+    institution: text('institution').notNull(),
+    invitedBy: uuid('invited_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    /** `null`: it doesn't expire. Ignored once used. */
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }),
+    /** When an account was made with it, and which. */
+    usedAt: timestamp('used_at', { withTimezone: true, mode: 'date' }),
+    usedBy: uuid('used_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
+    revokedBy: uuid('revoked_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    uniqueIndex('invites_email_key').on(t.email),
+    check('invites_email_normal', sql`${t.email} = lower(trim(${t.email}))`),
+    check('invites_institution_length', sql`char_length(${t.institution}) between 1 and 200`),
+  ],
+);
+
+/**
  * Sign-in links an AI agent asks for (`server/agent-links.ts`, which alone
  * writes it): the person opens `/agent/connect/<id>` in their browser, signs
  * in there (or signs up), and approves; the agent, holding the secret, then

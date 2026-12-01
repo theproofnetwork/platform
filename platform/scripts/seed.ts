@@ -29,6 +29,7 @@ import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
   accounts,
+  invites,
   marketMails,
   markets,
   problemParticipants,
@@ -296,7 +297,7 @@ async function reset() {
       verify.nodes, verify.archives, verify.images, verify.cloud_spend,
       events, rate_limit_buckets, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, transfers, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
-      apikey, session, account, verification, "user"
+      invites, apikey, session, account, verification, "user"
     restart identity cascade
   `);
 }
@@ -781,6 +782,31 @@ async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
  * opened a market on the second, and the admin banned it. Its comment stays,
  * marked as from a banned account, and its market shows "creator banned".
  */
+/**
+ * Invites (issue #276): the admin let in one address off the institution list, still open, and revoked another.
+ * Inserted as `server/invites.ts` would write them, without mailing anyone.
+ */
+async function seedInvites(admin: Account) {
+  const day = 86_400_000;
+  await db.insert(invites).values([
+    {
+      email: 'guest@example.com',
+      institution: 'Independent researcher',
+      invitedBy: admin.id,
+      createdAt: new Date(Date.now() - 2 * day),
+      expiresAt: new Date(Date.now() + 28 * day),
+    },
+    {
+      email: 'former@example.net',
+      institution: 'Visiting scholar',
+      invitedBy: admin.id,
+      createdAt: new Date(Date.now() - 9 * day),
+      revokedAt: new Date(Date.now() - 3 * day),
+      revokedBy: admin.id,
+    },
+  ]);
+}
+
 async function seedBan(open: SeededMarket[], admin: Account) {
   const spammer = await createAccount({ handle: 'cheap-qed', displayName: 'Cheap QED' }, db);
   await postComment(
@@ -1490,6 +1516,7 @@ async function main() {
   const variety = await seedVariety(verifier, dev.admin, people, traders);
   await markImagesCopied();
   await seedBan(open, dev.admin);
+  await seedInvites(dev.admin);
   await seedBackend();
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
@@ -1514,7 +1541,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}

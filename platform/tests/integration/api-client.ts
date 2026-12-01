@@ -92,6 +92,8 @@ const ROUTES = [
   'admin/backend/archives',
   'admin/backend/snapshots',
   'admin/backend/images',
+  'admin/invites',
+  'admin/invites/[id]/revoke',
 ];
 
 export const ROUTE_FILES = ROUTES;

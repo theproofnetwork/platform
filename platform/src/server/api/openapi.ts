@@ -1295,6 +1295,51 @@ export function buildRegistry(): OpenAPIRegistry {
   );
   admin('/images', 'Image copies', 'Copies of verifiers’ images, newest first.', A.AdminImageList, A.AdminPageQuery);
 
+  // -- admin: invites (issue #276) ---------------------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/admin/invites',
+      tags: ['admin'],
+      summary: 'Invites',
+      description: 'Admins only. Addresses let in one by one, newest first; `state` keeps only those.',
+      scope: 'admin',
+      request: { query: A.AdminInviteQuery },
+      ok: { status: 200, schema: A.AdminInviteList, description: 'The invites.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/admin/invites',
+      tags: ['admin'],
+      summary: 'Invite an address',
+      description:
+        'Admins only. Lets one address make an account although its domain isn’t on the institution list (others on its domain still can’t, nor the address with a `+tag`), and mails it a sign-up link. Its account shows `institution` and trades like any other. Inviting an address again renews its invite (institution, expiry, no longer revoked) unless it was used.',
+      scope: 'admin',
+      request: { ...body(A.AdminInviteRequest) },
+      ok: { status: 201, schema: A.AdminInvite, description: 'The invite.' },
+      errors: {
+        409: 'account_exists: the address has an account already. invite_used: its invite was used.',
+        422: 'validation_error: a `+tag`, an empty or too long institution, or an expiry in the past.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/admin/invites/{id}/revoke',
+      tags: ['admin'],
+      summary: 'Revoke an invite',
+      description:
+        'Admins only. The invite stops admitting its address. One already used can’t be revoked: its account stays. Revoking twice changes nothing.',
+      scope: 'admin',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: A.AdminInvite, description: 'The invite.' },
+      errors: { 404: 'not_found', 409: 'invite_used: an account was made with it.' },
+    }),
+  );
+
   return r;
 }
 
@@ -1311,7 +1356,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [
@@ -1324,7 +1369,7 @@ export function openApiDocument() {
       { name: 'me', description: 'The authenticated account.' },
       { name: 'sign-up', description: 'Making an account, for a person or by their agent.' },
       { name: 'meta', description: 'About the server itself.' },
-      { name: 'admin', description: 'For admins: what the verification backend is doing.' },
+      { name: 'admin', description: 'For admins: what the verification backend is doing, and invites.' },
     ],
   });
   return cached;

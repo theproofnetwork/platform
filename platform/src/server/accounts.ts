@@ -9,7 +9,7 @@ import { CHECK_MARK_PROBLEM, cleanDisplayName, displayNameProblem, hasCheckMark,
 import { TERMS_VERSION } from '@/lib/terms';
 import { ApiError } from './api/errors';
 import * as events from './events';
-import { institutionForEmail } from './institution-domains';
+import { institutionFor, markInviteUsed } from './invites';
 import { credit, type Db, type Tx } from './ledger';
 
 /**
@@ -119,7 +119,8 @@ function randomSuffix(): string {
 /**
  * The trader account of a Better Auth user whose address is **confirmed**,
  * created with its starting grant the first time, and with the institution
- * its address is at (`institutionForEmail`). Idempotent and safe under
+ * its address is at (`institutionFor`: its invite's, or its domain's); making
+ * it marks the invite used (issue #276). Idempotent and safe under
  * concurrency: the unique index on `user_id` decides a race, and the loser
  * reads the winner's row.
  *
@@ -141,12 +142,12 @@ export async function ensureAccountForUser(
   const [existing] = await database.select().from(accounts).where(eq(accounts.userId, user.id));
   if (existing) return existing;
 
-  const institution = institutionForEmail(user.email)?.name ?? null;
+  const institution = (await institutionFor(user.email, database))?.name ?? null;
   const base = handleFrom(user.name);
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const handle = attempt === 0 && base !== 'trader' ? base : `${base.slice(0, 25)}-${randomSuffix()}`;
     try {
-      return await createAccount(
+      const made = await createAccount(
         {
           handle,
           // A name passing for the platform's account (#78's review) gives way to the handle.
@@ -157,6 +158,8 @@ export async function ensureAccountForUser(
         },
         database,
       );
+      await markInviteUsed(user.email, made.id, database);
+      return made;
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
       const [winner] = await database.select().from(accounts).where(eq(accounts.userId, user.id));

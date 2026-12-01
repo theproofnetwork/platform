@@ -62,6 +62,29 @@ export function magicLinkMail(url: string): RenderedMail {
   });
 }
 
+/**
+ * An admin's invite (issue #276): the address may make an account although
+ * its domain isn't on the list, and the account shows `institution`. The
+ * link is the sign-up page; nothing is made until the address is confirmed.
+ */
+export function inviteMail(institution: string, signUpUrl: string): RenderedMail {
+  return mail(signUpUrl, {
+    subject: `You are invited to ${SITE}`,
+    title: `You are invited to ${SITE}`,
+    blocks: [
+      {
+        kind: 'p',
+        text: `You are invited to ${SITE}, a prediction market on mathematical statements. Sign up with this address; your account will show ${institution} as your institution:`,
+      },
+      { kind: 'link', label: 'Sign up', url: signUpUrl },
+      {
+        kind: 'p',
+        text: 'Signing up mails you a code to confirm this address. If you did not expect this, ignore it; nothing is made without that code.',
+      },
+    ],
+  });
+}
+
 /** `first`: the account has no password yet (onboarding made it), so it is chosen, not reset. */
 export function passwordMail(first: boolean, url: string): RenderedMail {
   if (first) {

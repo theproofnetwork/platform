@@ -69,6 +69,9 @@ export const API_ERROR_CODES = [
   'invalid_recipient',
   'amount_too_small',
   'exceeds_sendable',
+  // invites (issue #276)
+  'account_exists',
+  'invite_used',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

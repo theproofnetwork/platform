@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import { Badge, EmptyState, Fine, SectionHeading, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
 import { ago } from '@/lib/format';
 import type * as A from '@/server/api/admin-schemas';
+import { AdminInvites } from './AdminInvites';
 
 /**
  * The admin board (issue #81): what `GET /api/v1/admin/backend…` returns, in
@@ -123,7 +124,16 @@ function SubjectLink({ subject }: { subject: z.output<typeof A.AdminSubject> | n
   );
 }
 
-export function AdminBoard({ data, query: q }: { data: AdminBoardData; query: AdminBoardQuery }) {
+export function AdminBoard({
+  data,
+  query: q,
+  invites,
+}: {
+  data: AdminBoardData;
+  query: AdminBoardQuery;
+  /** `GET /admin/invites`'s items (issue #276); absent, the section isn't shown. */
+  invites?: z.output<typeof A.AdminInviteList>['items'];
+}) {
   const { overview: o } = data;
   const now = new Date(o.at).getTime();
   const budget = o.health.budget;
@@ -137,6 +147,8 @@ export function AdminBoard({ data, query: q }: { data: AdminBoardData; query: Ad
           UTC. The same is in <code>GET /api/v1/admin/backend</code>.
         </p>
       </div>
+
+      {invites && <AdminInvites items={invites} />}
 
       <section aria-labelledby="health">
         <SectionHeading id="health" as="h2">

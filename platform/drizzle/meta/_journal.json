@@ -239,6 +239,13 @@
       "when": 1796077166955,
       "tag": "0033_agent_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796168084279,
+      "tag": "0034_admin_invites",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,7 @@
+import * as h from '@/server/api/admin-handlers';
+import { methodNotAllowed } from '@/server/api/http';
+
+export const dynamic = 'force-dynamic';
+
+export const POST = h.postInviteRevoke;
+export const { GET, PUT, PATCH, DELETE } = methodNotAllowed('POST');
