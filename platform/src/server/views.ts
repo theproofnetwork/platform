@@ -1678,9 +1678,13 @@ export async function accountSettlements(
   q: { cursor?: string; limit: number },
   database: Db = getDb(),
 ) {
-  const held = sql`exists (
-    select 1 from ${orders} o where o.account_id = ${accountId} and o.market_id = ${markets.id}
-    group by o.outcome_id having sum(o.shares_micro) > 0)`;
+  // Driven from the account's own orders and markets, not from every resolved market on the site
+  // (M1ngXU's review of #150): the markets it held shares in, plus those it created.
+  const mine = sql`(
+    select o.market_id from ${orders} o where o.account_id = ${accountId}
+    group by o.market_id, o.outcome_id having sum(o.shares_micro) > 0
+    union
+    select m.id from ${markets} m where m.created_by = ${accountId})`;
   const rows = await database
     .select({
       market: markets,
@@ -1696,7 +1700,7 @@ export async function accountSettlements(
       and(
         eq(markets.status, 'resolved'),
         isNotNull(markets.resolvedAt),
-        or(eq(markets.createdBy, accountId), held),
+        sql`${markets.id} in ${mine}`,
         before({ createdAt: markets.resolvedAt, id: markets.id }, q.cursor),
       ),
     )

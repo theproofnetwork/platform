@@ -29,8 +29,9 @@ export const metadata: Metadata = { title: 'Portfolio · qedmarket' };
 
 /** Trades per page of the history. */
 const TRADES_PAGE = 25;
-/** Resolved markets shown; the rest are in `GET /api/v1/me/settlements`. */
+/** Resolved markets per page of the settlements. */
 const SETTLEMENTS_SHOWN = 25;
+
 /** The newest submissions shown; each links to its page. */
 const SUBMISSIONS_SHOWN = 50;
 /** Transfers per page of their history (issue #70). */
@@ -62,20 +63,23 @@ export default async function PortfolioPage({
   };
   const cursor = param('cursor');
   const transfersCursor = param('transfers');
-  /** This page with one of its two cursors changed, keeping the other. */
-  const pageHref = (change: { cursor?: string | null; transfers?: string | null }) => {
+  const settledCursor = param('settled');
+  /** This page with one of its cursors changed, keeping the others. */
+  const pageHref = (change: { cursor?: string | null; transfers?: string | null; settled?: string | null }) => {
     const next = new URLSearchParams();
     const c = change.cursor === undefined ? cursor : change.cursor;
     const t = change.transfers === undefined ? transfersCursor : change.transfers;
+    const st = change.settled === undefined ? settledCursor : change.settled;
     if (c) next.set('cursor', c);
     if (t) next.set('transfers', t);
+    if (st) next.set('settled', st);
     const qs = next.toString();
     return qs ? `/portfolio?${qs}` : '/portfolio';
   };
   const [held, trades, settled, submitted, sent, sendable] = await Promise.all([
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
-    accountSettlements(account.id, { limit: SETTLEMENTS_SHOWN }),
+    accountSettlements(account.id, { cursor: settledCursor, limit: SETTLEMENTS_SHOWN }),
     listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }, readerOf(viewer)),
     accountTransfers(account.id, { cursor: transfersCursor, limit: TRANSFERS_PAGE }),
     // Only for the send form, which is gone while transfers are paused (issue #285).
@@ -269,14 +273,21 @@ export default async function PortfolioPage({
                 </TableBody>
               </Table>
             </ScrollArea>
-            {settled.nextCursor && (
-              <p className="mt-2 text-xs text-muted">
-                The latest {SETTLEMENTS_SHOWN} markets only; all of them:{' '}
-                <a href={`/api/v1/me/settlements`} className="underline">
-                  GET /api/v1/me/settlements
-                </a>
-                .
-              </p>
+            {(settledCursor || settled.nextCursor) && (
+              <nav aria-label="Pages of settlements" className="mt-3 flex justify-center gap-6 font-serif text-sm">
+                {settledCursor && (
+                  <Button asChild variant="quiet">
+                    <Link href={pageHref({ settled: null })}>← latest</Link>
+                  </Button>
+                )}
+                {settled.nextCursor && (
+                  <Button asChild variant="quiet">
+                    <Link href={pageHref({ settled: settled.nextCursor })} rel="next">
+                      older →
+                    </Link>
+                  </Button>
+                )}
+              </nav>
             )}
           </>
         )}
