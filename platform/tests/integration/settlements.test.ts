@@ -237,7 +237,9 @@ describe('settlements (issue #121)', () => {
       const first = await render({ cursor: 'trades-page' });
       expect(collaterals(first)).toBe(25);
       expect(first).not.toContain('/api/v1/me/settlements');
-      const older = /href="([^"]*)"[^>]*rel="next"/.exec(pages(first))?.[1];
+      // The link's attributes come in any order (Button's Slot puts `rel` first).
+      const nextLink = /<a\b[^>]*\brel="next"[^>]*>/.exec(pages(first))?.[0] ?? '';
+      const older = /\bhref="([^"]*)"/.exec(nextLink)?.[1];
       expect(older).toMatch(/^\/portfolio\?cursor=trades-page&settled=/);
       expect(pages(first)).not.toContain('latest');
 
