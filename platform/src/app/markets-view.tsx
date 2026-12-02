@@ -88,7 +88,7 @@ const TAGS_MORE = 50;
 /** Cookies remembering whether a section was left collapsed. */
 const POSITIONS_COOKIE = 'home_positions_open';
 /** Whether the dashboard's four onboarding steps were left open (#78): folded away, they stay folded on a reload. */
-const ONBOARDING_COOKIE = 'home_onboarding_open';
+export const ONBOARDING_COOKIE = 'home_onboarding_open';
 const FOLLOWING_COOKIE = 'home_following_open';
 
 function one(v: string | string[] | undefined): string | undefined {
