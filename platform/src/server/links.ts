@@ -7,7 +7,7 @@ import type { Db, Executor } from './ledger';
 import { siteOrigin } from './site';
 
 /**
- * Links between work (issue #18, `docs/ai-notes/search.md`): the problems a
+ * Links between work (issue #18): the problems a
  * challenge's description or a comment links to, recorded once, in the
  * transaction that writes the text, since neither can be edited. Which links
  * count is `lib/market-links.ts`; a link to a market, a comment or a trade

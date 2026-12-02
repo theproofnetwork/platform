@@ -27,10 +27,6 @@ describe('a node’s disk', () => {
     expect(() => diskGbFor(40_000)).toThrow(/more than 150/);
   });
 
-  it('takes every group of the Lean verifier', () => {
-    const script = readFileSync(new URL('../../../verifiers/lean-v2/make_manifest.py', import.meta.url), 'utf8');
-    const disks = [...script.matchAll(/"diskMb":\s*([\d_]+)/g)].map((m) => Number(m[1].replaceAll('_', '')));
-    expect(disks.length).toBeGreaterThan(0);
-    for (const disk of disks) expect(disk).toBeLessThanOrEqual(MACHINE.capacity.diskMb);
-  });
+  // That every group of the Lean verifier fits is tested in its repository, theproofnetwork/lean-verifier, which reads
+  // MACHINE from here (#167).
 });

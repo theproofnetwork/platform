@@ -54,3 +54,22 @@ export const getDb = scoped((): Database => createDb(getPool()));
 export async function checkDatabase(): Promise<void> {
   await getDb().execute(sql`select 1`);
 }
+
+/**
+ * The newest migration this database has applied, as drizzle records it: the
+ * journal's `when` (`drizzle/meta/_journal.json`), which is what `db:migrate`
+ * compares to decide what is still to run. `null` when it can't be read (no
+ * migrations yet, or a role without the grant). For `/healthz`, which the
+ * deploy workflows read to refuse a deploy the database isn't migrated for
+ * (issue #241, `scripts/check-deployed-migrations.ts`).
+ */
+export async function appliedMigration(): Promise<number | null> {
+  try {
+    const { rows } = await getPool().query<{ when: string | null }>(
+      'select max(created_at)::text as "when" from drizzle.__drizzle_migrations',
+    );
+    return rows[0]?.when == null ? null : Number(rows[0].when);
+  } catch {
+    return null;
+  }
+}

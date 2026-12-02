@@ -1,11 +1,13 @@
 #!/usr/bin/perl
 # In a sandbox without network: the tree digest of a bundle's commit
-# (verifiers/lean/scripts/tree-digest.sh is the reference) into /out/digest, and the file to
+# (contract/tree-digest.sh is the reference) into /out/digest, and the file to
 # keep into /out/kept, and how many lines the tree's text files have into /out/lines (every regular file of at most
 # 1 MiB without a NUL in its first 8000 bytes, as git tells text; a line is ended by "\n" or by the end of a file).
 # And the browsable copy into /out/sources (#148): a tar of those text files while they fit in 20 MB, its first
 # member an index of every file, byte for byte as `platform/src/server/snapshots/source-archive.ts` makes it.
-# Exits 12 for submodules, 13 for a tree over the limits.
+# A submodule (a gitlink, #176) has no content here: its record in the digest is "160000 <commit id> <path>\0", it
+# counts no lines and isn't in the browsable copy, and the first one's path (cut to 1024 bytes) goes to /out/submodule,
+# as challenges and submissions refuse them. Exits 13 for a tree over the limits.
 use strict;
 use warnings;
 use Digest::SHA;
@@ -41,7 +43,7 @@ my @entries;
     while (my $line = <$ls>) {
         chomp $line;
         my ($mode, $type, $oid, $path) = $line =~ /^([0-7]{6}) (\w+) ([0-9a-f]+)\t(.*)$/s or die "an odd entry\n";
-        exit 12 if $type ne 'blob';
+        $type eq 'blob' || ($type eq 'commit' && $mode eq '160000') or die "an entry of type $type\n";
         push @entries, [$mode, $oid, $path];
         exit 13 if @entries > $MAX_FILES;
     }
@@ -133,8 +135,15 @@ my $pid = open2(my $from, my $to, 'git', '-C', $repo, 'cat-file', '--batch');
 binmode $from;
 my $digest = Digest::SHA->new(256);
 my $total = 0;
+my $submodule;
 for my $entry (@entries) {
     my ($mode, $oid, $path) = @$entry;
+    if ($mode eq '160000') {
+        # Its commit id stands for its content, which isn't in the repository.
+        $digest->add("$mode $oid $path\0");
+        $submodule //= substr($path, 0, 1024);
+        next;
+    }
     print {$to} "$oid\n";
     $to->flush();
     my $header = <$from> // die "cat-file ended\n";
@@ -178,6 +187,11 @@ waitpid $pid, 0;
 open(my $out, '>', '/out/digest') or die "digest\n";
 print {$out} $digest->hexdigest, "\n";
 close $out;
+if (defined $submodule) {
+    open($out, '>', '/out/submodule') or die "submodule\n";
+    print {$out} $submodule or die "submodule\n";
+    close $out or die "submodule\n";
+}
 open($out, '>', '/out/lines') or die "lines\n";
 print {$out} ($lines > $MAX_LINES ? $MAX_LINES : $lines), "\n";
 close $out;

@@ -11,6 +11,7 @@ import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/
 import { marketPath, tradePath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
 import { sendableMicro } from '@/server/transfers';
+import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { MySubmissions, type MySubmission } from '@/components/MySubmissions';
 import { toWire } from '@/server/api/http';
 import {
@@ -81,7 +82,8 @@ export default async function PortfolioPage({
     accountSettlements(account.id, { cursor: settledCursor, limit: SETTLEMENTS_SHOWN }),
     listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }, readerOf(viewer)),
     accountTransfers(account.id, { cursor: transfersCursor, limit: TRANSFERS_PAGE }),
-    sendableMicro(account),
+    // Only for the send form, which is gone while transfers are paused (issue #285).
+    TRANSFERS_ENABLED ? sendableMicro(account) : null,
   ]);
   // Each submission with its problem (#78).
   const problemOf = await problemsOfSubmissions(submitted.items);
@@ -108,7 +110,7 @@ export default async function PortfolioPage({
   }`;
 
   return (
-    <main className="mx-auto max-w-[900px]">
+    <main>
       <div className="mt-2 text-center">
         <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">Portfolio</h1>
         <div className="font-mono text-[13px] text-muted">
@@ -163,7 +165,7 @@ export default async function PortfolioPage({
           <EmptyState>
             No open positions. Pick a problem on the{' '}
             <Button asChild variant="link">
-              <Link href="/markets">markets</Link>
+              <Link href="/">markets</Link>
             </Button>{' '}
             page to trade.
           </EmptyState>
@@ -379,9 +381,15 @@ export default async function PortfolioPage({
         <SectionHeading className="mb-1">Transfers</SectionHeading>
         <p className="text-[15px] text-subtle">
           Money you sent to other traders and received from them, newest first. Only the two sides of a transfer see it.
-          Find a trader by handle or name to send them some (or use the form on their profile).
+          {TRANSFERS_ENABLED
+            ? ' Find a trader by handle or name to send them some (or use the form on their profile).'
+            : ' Transfers are paused for now: you can’t send money to another trader.'}
         </p>
-        <SendMoney self={account.handle} sendableMicro={sendable.toString()} className="mt-3 mb-4 max-w-sm" />
+        {sendable !== null ? (
+          <SendMoney self={account.handle} sendableMicro={sendable.toString()} className="mt-3 mb-4 max-w-sm" />
+        ) : (
+          <div className="mb-4" />
+        )}
         {sent.items.length === 0 ? (
           <EmptyState>No transfers yet.</EmptyState>
         ) : (

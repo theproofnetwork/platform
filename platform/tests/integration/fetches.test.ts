@@ -1,12 +1,13 @@
 /** Fetch nodes: copying repositories into the snapshot store, against a real Postgres. */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { accounts } from '@/db/schema';
 import { fetches, fetchUsage, nodes } from '@/db/verify-schema';
 import { FetchLease } from '@/lib/contract';
-import { askForFetch, expireFetches, FETCH_LEASE_MS, leaseFetch } from '@/server/compute/fetches';
+import { askForFetch, expireFetches, FETCH_LEASE_MS, leaseFetch, runsFetchTooMuch } from '@/server/compute/fetches';
 import { queueSnapshotter } from '@/server/snapshots/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
-import { closePool, db, resetDatabase } from './helpers';
+import { closePool, db, makeTrader, resetDatabase } from './helpers';
 
 const sha = 'a'.repeat(64);
 const ref = { repoUrl: 'https://github.com/example/x', commit: 'c'.repeat(40) };
@@ -127,6 +128,21 @@ describe('fetch nodes', () => {
   });
 });
 
+describe('the platform account', () => {
+  it('has no limit on its fetches (#252)', async () => {
+    const { id } = await makeTrader('qedmarket');
+    await db.update(accounts).set({ isPlatform: true }).where(eq(accounts.id, id));
+    for (let i = 0; i < 12; i++) {
+      expect((await ask({ commit: String(i).padStart(40, '0') }, '', id)).state).toBe('waiting');
+    }
+    // Nodes lease its fetches however long they have been busy with it today.
+    await db.insert(fetchUsage).values({ accountId: id, forRun: false, ms: 10 ** 9, at: now });
+    expect(await leaseFetch(db, now)).not.toBeNull();
+    // Nor on the repositories its runs ask for (a run's fetch step): 500 a day for others.
+    expect(await runsFetchTooMuch(db, id, now)).toBe(false);
+  });
+});
+
 describe('the queue as a snapshotter', () => {
   const taker = (sleep: () => Promise<void>) =>
     queueSnapshotter({ db: () => db, sleep, waitMs: 9_000, everyMs: 3_000 });
@@ -140,9 +156,19 @@ describe('the queue as a snapshotter', () => {
       snapshot: { commit: ref.commit, sha256: sha, bundleSha256: 'b'.repeat(64) },
       keptFile: 'theorem',
       lineCount: null,
-      // An older node's report: no browsable copy (#148).
+      // An older node's report: no browsable copy (#148), no word on submodules (#176).
       sources: null,
+      submodule: null,
     });
+  });
+
+  it('#176: passes on the submodule a node found, which a dependency may have', async () => {
+    const taken = await taker(async () => {
+      const res = await post('/v1/fetches', token);
+      if (res.status === 200) await report(FetchLease.parse(await res.json()), { ...fetched, submodule: 'vendor/sub' });
+    }).take(ref);
+    expect(taken.submodule).toBe('vendor/sub');
+    expect((await db.select().from(fetches))[0].result).toMatchObject({ submodule: 'vendor/sub' });
   });
 
   it('asks the user to come back when no node is there yet, and then has it', async () => {
@@ -266,9 +292,16 @@ describe('a commit whose bundle is stored', () => {
       keptFile: 'theorem',
       lineCount: null,
       sources: null,
+      submodule: null,
     });
     expect(seen[0].bundle, 'nothing stored yet').toBeUndefined();
-    expect(await taker(null, seen).take(ref)).toEqual({ snapshot, keptFile: null, lineCount: null, sources: null });
+    expect(await taker(null, seen).take(ref)).toEqual({
+      snapshot,
+      keptFile: null,
+      lineCount: null,
+      sources: null,
+      submodule: null,
+    });
     expect(seen).toHaveLength(2);
     storedBundle(seen[1]);
     expect((await db.select().from(fetches)).map((f) => f.status)).toEqual(['done', 'done']);
@@ -281,12 +314,14 @@ describe('a commit whose bundle is stored', () => {
       keptFile: 'theorem a',
       lineCount: null,
       sources: null,
+      submodule: null,
     });
     expect(await taker('theorem b', seen).take(ref, 'B.lean')).toEqual({
       snapshot,
       keptFile: 'theorem b',
       lineCount: null,
       sources: null,
+      submodule: null,
     });
     expect(seen.map((l) => l.keepFile)).toEqual(['A.lean', 'B.lean']);
     storedBundle(seen[1]);

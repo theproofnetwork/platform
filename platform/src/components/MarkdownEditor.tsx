@@ -54,5 +54,3 @@ export function MarkdownEditor({
   );
 }
 
-/** What a comment's text may contain, for the line under the editor. */
-export const MARKDOWN_HINT = 'Markdown and TeX math ($…$, $$…$$) supported.';

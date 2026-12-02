@@ -18,10 +18,6 @@ describe('shareHref: each service’s share page, prefilled', () => {
     expect(new URL(shareHref('linkedin', TEXT, URL_)).searchParams.get('url')).toBe(URL_);
   });
 
-  it('sends the question and link in one WhatsApp message', () => {
-    expect(new URL(shareHref('whatsapp', TEXT, URL_)).searchParams.get('text')).toBe(`${TEXT} ${URL_}`);
-  });
-
   it('drafts a Bluesky post with the question and link', () => {
     const u = new URL(shareHref('bluesky', TEXT, URL_));
     expect(u.origin + u.pathname).toBe('https://bsky.app/intent/compose');

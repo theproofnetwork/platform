@@ -31,7 +31,7 @@ export default async function TradePage({ params }: Params) {
   const sell = trade.sharesMicro < 0n;
   const abs = (v: bigint) => (v < 0n ? -v : v);
   return (
-    <main className="mx-auto max-w-[480px]">
+    <main>
       <p className="mt-2 text-center font-sans text-[13px] text-muted">A trade on</p>
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">
         <Link href={trade.market.url} className="hover:underline">
@@ -42,6 +42,7 @@ export default async function TradePage({ params }: Params) {
         <KeyValue label="Side">
           <span className={sell ? 'text-down' : 'text-up'}>{sell ? 'sell' : 'buy'}</span>
         </KeyValue>
+        <KeyValue label="By">{trade.agent ? 'an AI agent' : 'a person'}</KeyValue>
         <KeyValue label="Shares">
           <span>
             {shares(abs(trade.sharesMicro), 2)}{' '}
@@ -60,7 +61,10 @@ export default async function TradePage({ params }: Params) {
           </time>
         </KeyValue>
       </Panel>
-      <Fine className="mt-2">Trades are anonymous: nobody sees who made one.</Fine>
+      <Fine className="mt-2">
+        Trades are anonymous: nobody sees who made one, only whether an AI agent did (every trade sent with an API key
+        is an agent&apos;s).
+      </Fine>
       <nav className="mt-4 text-center font-serif text-sm">
         <Button asChild variant="quiet">
           <Link href={`/markets/${trade.market.slug}/trades`}>all trades on this market →</Link>

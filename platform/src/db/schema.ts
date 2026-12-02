@@ -64,6 +64,12 @@ export const accounts = pgTable(
      */
     isPlatform: boolean('is_platform').notNull().default(false),
     /**
+     * An admin: a signed-in session of this account gets the `admin` scope, and the account shows the official tick
+     * as the platform account does. Set by operators against the database (`npm run account:admin`), never through
+     * the API, so making someone an admin needs no deploy.
+     */
+    isAdmin: boolean('is_admin').notNull().default(false),
+    /**
      * The institution of the confirmed address this account signed up with
      * (`server/institution-domains.ts`), as the allowlist named it then; `null` for bots.
      */
@@ -75,6 +81,22 @@ export const accounts = pgTable(
      * (`server/market-mails.ts`, issue #94). On by default; every such mail has a link that turns it off.
      */
     marketMailOptIn: boolean('market_mail_opt_in').notNull().default(true),
+    /**
+     * The problem page's pro layout (#211): the trading widget under the charts, every trade in a tab beside them,
+     * as before #171. Off by default; a display setting only, set on `/account`.
+     */
+    proLayout: boolean('pro_layout').notNull().default(false),
+    /**
+     * Whether `institution` is public (#239): shown next to the handle on the ranking, and the account listed on its
+     * institution's board. Off by default: until the person turns it on, the institution is used only to check
+     * sign-up (`/privacy`).
+     */
+    showInstitution: boolean('show_institution').notNull().default(false),
+    /**
+     * How many of its runs may wait or run at once (`server/compute/quota.ts`, #249). `null`: no limit, as for
+     * `qedmarket`, which seeds many markets. Set by an operator in the database.
+     */
+    maxOpenRuns: integer('max_open_runs').default(10),
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),
@@ -108,6 +130,7 @@ export const accounts = pgTable(
       .on(t.isPlatform)
       .where(sql`is_platform`),
     check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
+    check('accounts_max_open_runs_not_negative', sql`${t.maxOpenRuns} >= 0`),
   ],
 );
 
@@ -746,11 +769,19 @@ export const submissions = pgTable(
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id),
-    ...gitCommit(),
-    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
+    /** The repository at a commit, or null for an uploaded export (issue #33). */
+    repoUrl: text('repo_url'),
+    commit: text('commit'),
+    /** The commit's tree digest; of an uploaded export, the sha256 of the file as uploaded. */
+    sha256: text('sha256').notNull(),
+    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots, and for exports. */
     bundleSha256: text('bundle_sha256'),
     /** The browsable copy of its text files, as on `challenges`. */
     sourcesSha256: text('sources_sha256'),
+    /** An uploaded export (issue #33): its size as uploaded, zstd-compressed. Null for a repository. */
+    exportBytes: bigint('export_bytes', { mode: 'number' }),
+    /** Where its submitter says the export's source is. Never checked, and shown as such. */
+    exportSource: text('export_source'),
     /** The values of the verifier's fields for a submission. */
     params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),
@@ -794,6 +825,14 @@ export const submissions = pgTable(
     uniqueIndex('submissions_locator_key')
       .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
       .where(sql`status not in ('couldnt_finish', 'stalled')`),
+    // The same for exports, which have no repository: one live submission per account, file and pair.
+    uniqueIndex('submissions_export_key')
+      .on(t.challengeId, t.verifierId, t.accountId, t.sha256)
+      .where(sql`export_bytes is not null and status not in ('couldnt_finish', 'stalled')`),
+    check(
+      'submissions_repository_or_export',
+      sql`(${t.repoUrl} is not null and ${t.commit} is not null and ${t.exportBytes} is null) or (${t.repoUrl} is null and ${t.commit} is null and ${t.exportBytes} is not null)`,
+    ),
   ],
 );
 
@@ -891,6 +930,24 @@ export const marketHolds = pgTable('market_holds', {
 });
 
 /**
+ * Uploads of exports an account asked for (issue #33): what its quota counts. The file itself is in the store
+ * (`server/exports.ts`), under its hash, for a few days.
+ */
+export const exportUploads = pgTable(
+  'export_uploads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    sha256: text('sha256').notNull(),
+    bytes: bigint('bytes', { mode: 'number' }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('export_uploads_account_created_idx').on(t.accountId, t.createdAt)],
+);
+
+/**
  * The global log, never a source of truth. No payload and no foreign keys, as
  * in acceptodds: a log insert must never take a lock the engine holds.
  */
@@ -985,6 +1042,11 @@ export const comments = pgTable(
     parentId: uuid('parent_id').references((): AnyPgColumn => comments.id, { onDelete: 'cascade' }),
     /** Markdown with TeX math, as written. Rendered by the client. */
     body: text('body').notNull(),
+    /**
+     * How it was posted: `web` for a session, `api` for an API key. A comment sent with an API key is an agent's
+     * (#262), shown as one whoever's account it is on. `null` for comments from before it was recorded.
+     */
+    via: text('via', { enum: ['web', 'api'] }),
     /** `clock_timestamp()`: two comments in one transaction still order. */
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()

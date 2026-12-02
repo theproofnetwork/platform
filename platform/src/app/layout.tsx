@@ -8,6 +8,7 @@ import { TermsBanner } from '@/components/TermsBanner';
 import { termsPrompt } from '@/lib/terms';
 import { viewerFromHeaders } from '@/server/auth';
 import { headers } from 'next/headers';
+import { Suspense } from 'react';
 import 'katex/dist/katex.min.css';
 import './globals.css';
 
@@ -35,17 +36,29 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // Render per request, so the env above is read at runtime, not baked in at build.
   await connection();
   const tracker = analytics();
-  const viewer = await viewerFromHeaders(await headers());
   return (
     <html lang="en">
       <body>
-        <ConfirmBanner signedIn={viewer !== null} />
-        <TermsBanner prompt={viewer ? termsPrompt(viewer.account.termsVersion) : null} />
+        {/* The banners need the viewer, a read of the database: they follow the frame rather than hold it (#289). */}
+        <Suspense fallback={null}>
+          <ViewerBanners />
+        </Suspense>
         <Navbar />
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{children}</div>
         <Footer />
         {tracker && <Analytics {...tracker} />}
       </body>
     </html>
+  );
+}
+
+/** The banners a signed-in viewer may see: confirm the email address, agree to the current terms. */
+async function ViewerBanners() {
+  const viewer = await viewerFromHeaders(await headers());
+  return (
+    <>
+      <ConfirmBanner signedIn={viewer !== null} />
+      <TermsBanner prompt={viewer ? termsPrompt(viewer.account.termsVersion) : null} />
+    </>
   );
 }
