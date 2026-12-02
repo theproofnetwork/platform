@@ -15,8 +15,8 @@ const env = prod
       verify: 'proofexchange-verify-prod',
       // proofexchange-prod-app: the role `app` on pg-prod, through the tunnel pg-prod (infra/cloudflare/prod).
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
-      // At the visitor's edge until staging shows what Smart Placement does (below).
-      placement: undefined,
+      // Near the database, as staging (below), where it cut page times by three to five (#280).
+      placement: { mode: 'smart' } as const,
     }
   : {
       name: 'proofexchange-web-dev',
