@@ -1840,8 +1840,18 @@ export function readerOf(
 /** What `reader` may see, as a condition on `submissions`; `undefined` when it sees every submission. */
 function visibleSubmissions(reader: SubmissionReader): SQL | undefined {
   if (reader.admin) return undefined;
-  const passed = eq(submissions.status, 'passed');
-  return reader.accountId === null ? passed : or(passed, eq(submissions.accountId, reader.accountId));
+  const shown = publicSubmission();
+  return reader.accountId === null ? shown : or(shown, eq(submissions.accountId, reader.accountId));
+}
+
+/**
+ * A submission everyone may see: one that passed, or one a market resolved YES on. The latter is a
+ * submission made in time whose code passed in someone's later submission (review of PR #119): a market's
+ * solution is public, and its code is public anyway through that pass.
+ */
+function publicSubmission(): SQL {
+  return sql`(${submissions.status} = 'passed' or exists (select 1 from ${markets} solved
+    where solved.resolved_submission_id = ${submissions.id}))`;
 }
 
 /** A submission as `GET /submissions/{id}` shows it, to a reader allowed to see it (`visibleSubmissions`). */
