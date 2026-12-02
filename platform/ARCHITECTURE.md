@@ -90,6 +90,9 @@ terms. The choices, and why:
 - **Kept a week, used for three days.** R2's lifecycle deletes `uploads/` after 7 days (`infra/cloudflare/environment`);
   a submission takes an upload at most 3 days old (`EXPORT_FRESH_MS`), so its run can still read it. A verdict keeps
   only the hash. An operator can't retry a stalled one whose file is gone.
+- **Hashed in pieces in the browser** (`src/lib/sha256.ts`, our own SHA-256 tested against Node's): WebCrypto
+  only hashes a whole buffer, and a gigabyte at once can be more than a tab may hold. A small function, not a
+  dependency.
 - **Counted per account** (`export_uploads`): 20 uploads and 5 GB a day, counted when the URL is handed out, since the
   store can't count.
 - **A submission without a repository.** `submissions.repo_url` and `commit` are null for an export, `export_bytes`

@@ -579,7 +579,7 @@ export function buildRegistry(): OpenAPIRegistry {
       ok: { status: 200, schema: S.ExportUpload, description: 'Where to upload it.' },
       errors: {
         404: 'not_found: no market `marketId`.',
-        413: 'export_too_large',
+        409: 'market_not_open, or market_closed: market `marketId` would refuse it. Nothing was counted.',
         422: 'exports_not_supported: the verifier of market `marketId` takes no exports. Nothing was counted.',
         429: 'too_many_uploads: your uploads of the last 24 hours.',
         503: 'exports_unavailable',

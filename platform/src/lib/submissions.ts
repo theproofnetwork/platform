@@ -257,7 +257,6 @@ export const SUBMIT_MESSAGES: Record<string, string> = {
   verifier_unusable: 'The verifier can’t run right now, so it takes no submissions.',
   exports_not_supported: 'This statement’s verifier judges repositories only: submit a repository instead.',
   export_not_uploaded: 'The file isn’t in the store, or the upload is too old. Upload it again.',
-  export_too_large: 'The file is too large to upload.',
   too_many_uploads: 'You have uploaded too much today. Try again tomorrow.',
   exports_unavailable: 'Uploads of exports aren’t available on this server.',
 };

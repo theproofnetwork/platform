@@ -27,9 +27,11 @@ const env = prod
       hyperdrive: 'f757f61923a647b08388096266f36a8d',
     };
 
+// The account proofmarket; never whichever account the login defaults to.
+const ACCOUNT_ID = 'a5919e89cd62948d92e662cacb7f7efa';
+
 export default defineConfig({
-  // The account proofmarket; never whichever account the login defaults to.
-  accountId: 'a5919e89cd62948d92e662cacb7f7efa',
+  accountId: ACCOUNT_ID,
   worker: defineWorker({
     name: env.name,
     entrypoint: './src/worker.ts',
@@ -70,7 +72,8 @@ export default defineConfig({
           }
         : {}),
       // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
-      EXPORT_UPLOAD_URL: bindings.text('https://a5919e89cd62948d92e662cacb7f7efa.r2.cloudflarestorage.com'),
+      // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).
+      EXPORT_UPLOAD_URL: bindings.text(`https://${ACCOUNT_ID}.r2.cloudflarestorage.com`),
       // The shared login in front of the site (server/site-gate.ts). No password: public.
       SITE_USER: bindings.text('qed'),
       SITE_PASSWORD: bindings.secret(),

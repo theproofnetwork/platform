@@ -8,8 +8,6 @@ import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
-
-export const ExportUploadRequest = UploadRequest;
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
@@ -22,6 +20,8 @@ import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
 import { BAN_REASON_MAX } from '../bans';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
+
+export const ExportUploadRequest = UploadRequest;
 
 /**
  * The `/api/v1` contract, as Zod. **One schema per boundary**, used three ways:

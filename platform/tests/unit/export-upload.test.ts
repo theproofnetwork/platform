@@ -1,7 +1,10 @@
 /** Issue #33: uploaded exports, the parts without a database. */
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Manifest } from '@/lib/contract';
 import { ExportLocator, exportKey, MAX_EXPORT_BYTES } from '@/lib/exports';
+import { Sha256 } from '@/lib/sha256';
 import { contentSecurityPolicy } from '@/server/security-headers';
 import { exportStored, placeExport } from '@/verify-worker/exports';
 
@@ -114,5 +117,35 @@ describe('the upload (issue #33)', () => {
     expect(directive('connect-src')).toBe(`connect-src 'self' ${store.endpoint}`);
     expect(directive('script-src')).not.toContain(store.endpoint);
     expect(contentSecurityPolicy('bm9uY2U=', { uploadUrl: 'http://plain.example' })).not.toContain('plain.example');
+  });
+});
+
+describe('hashing in the browser (issue #33)', () => {
+  it('I33-AC3: hashes in pieces exactly as at once, whatever the pieces', () => {
+    for (const size of [0, 1, 55, 56, 63, 64, 65, 119, 120, 1000, 100_003]) {
+      const data = randomBytes(size);
+      const want = createHash('sha256').update(data).digest('hex');
+      expect(new Sha256().update(data).hex()).toBe(want);
+      const pieces = new Sha256();
+      for (let at = 0, step = 1; at < size; at += step, step = (step * 7 + 3) % 97 || 1) {
+        pieces.update(data.subarray(at, at + step));
+      }
+      expect(pieces.hex()).toBe(want);
+    }
+    expect(new Sha256().update(new TextEncoder().encode('abc')).hex()).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+  });
+});
+
+describe('where browsers upload (issue #33)', () => {
+  it('I33-AC3: the page allows the endpoint the verification Worker signs for', () => {
+    const config = readFileSync(new URL('../../cloudflare.config.ts', import.meta.url), 'utf8');
+    const account = /const ACCOUNT_ID = '([0-9a-f]{32})'/.exec(config)?.[1];
+    expect(config).toContain('EXPORT_UPLOAD_URL: bindings.text(`https://${ACCOUNT_ID}.r2.cloudflarestorage.com`)');
+    for (const file of ['wrangler.verify.jsonc', 'wrangler.verify.prod.jsonc']) {
+      const verify = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+      expect(/"R2_ENDPOINT":\s*"([^"]+)"/.exec(verify)?.[1], file).toBe(`https://${account}.r2.cloudflarestorage.com`);
+    }
   });
 });

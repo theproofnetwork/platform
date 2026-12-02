@@ -1,6 +1,6 @@
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, notInArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { exportUploads, markets, verifiers } from '@/db/schema';
+import { exportUploads, markets, submissions, verifiers } from '@/db/schema';
 import { VERIFY_EXPORT } from '@/lib/contract';
 import {
   EXPORT_BYTES_PER_DAY,
@@ -9,6 +9,7 @@ import {
   MAX_EXPORT_BYTES,
   type UploadRequest,
 } from '@/lib/exports';
+import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { ApiError } from './api/errors';
 import type { Db, Executor } from './ledger';
 
@@ -51,19 +52,10 @@ export async function requestUpload(
   now: Date = new Date(),
 ) {
   const placing = storeOrThrow();
-  if (file.bytes > MAX_EXPORT_BYTES) throw new ApiError(413, 'export_too_large', `at most ${MAX_EXPORT_BYTES} bytes`);
-  // Before anything is counted or sent: a verifier that judges repositories only would refuse it after the upload.
-  if (file.marketId) {
-    const [market] = await database
-      .select({ manifest: verifiers.manifest })
-      .from(markets)
-      .innerJoin(verifiers, eq(verifiers.id, markets.verifierId))
-      .where(eq(markets.id, file.marketId));
-    if (!market) throw new ApiError(404, 'not_found', `no market ${file.marketId}`);
-    if (!market.manifest.entrypoints[VERIFY_EXPORT]) {
-      throw new ApiError(422, 'exports_not_supported', 'this market’s verifier judges repositories only');
-    }
-  }
+  // Before anything is counted or sent: what the market would refuse after the upload.
+  if (file.marketId) await requireTakesExports(accountId, file.marketId, file.sha256, database, now);
+  // Signed before it is counted: an account isn't charged for a URL it never got.
+  const upload = await placing.placeExport(accountId, file.sha256, file.bytes);
   await database.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`export-uploads:${accountId}`}, 0))`);
     const since = new Date(now.getTime() - DAY_MS);
@@ -86,11 +78,45 @@ export async function requestUpload(
     }
     await tx.insert(exportUploads).values({ accountId, sha256: file.sha256, bytes: file.bytes, createdAt: now });
   });
-  return {
-    sha256: file.sha256,
-    bytes: file.bytes,
-    upload: await placing.placeExport(accountId, file.sha256, file.bytes),
-  };
+  return { sha256: file.sha256, bytes: file.bytes, upload };
+}
+
+/**
+ * A market a submission of this file could be made to now: its verifier takes exports, it is open, and it isn't
+ * past its due date, unless this account's same file couldn't finish lately and may be submitted again (issue #85).
+ * The same rules as `createExportSubmission`, asked before the upload.
+ */
+async function requireTakesExports(accountId: string, marketId: string, sha256: string, database: Db, now: Date) {
+  const [market] = await database
+    .select({ market: markets, manifest: verifiers.manifest })
+    .from(markets)
+    .innerJoin(verifiers, eq(verifiers.id, markets.verifierId))
+    .where(eq(markets.id, marketId));
+  if (!market) throw new ApiError(404, 'not_found', `no market ${marketId}`);
+  if (!market.manifest.entrypoints[VERIFY_EXPORT]) {
+    throw new ApiError(422, 'exports_not_supported', 'this market’s verifier judges repositories only');
+  }
+  const { market: m } = market;
+  if (m.status !== 'open') throw new ApiError(409, 'market_not_open', `market ${m.id} is ${m.status}`);
+  if (now.getTime() < m.dueAt.getTime()) return;
+  const [again] = await database
+    .select({ id: submissions.id })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, m.challengeId),
+        eq(submissions.verifierId, m.verifierId),
+        eq(submissions.accountId, accountId),
+        isNotNull(submissions.exportBytes),
+        eq(submissions.sha256, sha256),
+        eq(submissions.status, 'couldnt_finish'),
+        gt(submissions.decidedAt, new Date(now.getTime() - RESUBMIT_WINDOW_MS)),
+        notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
+        sql`${submissions.createdAt} <= ${m.dueAt}`,
+      ),
+    )
+    .limit(1);
+  if (!again) throw new ApiError(409, 'market_closed', `market ${m.id} is past its due date`);
 }
 
 /**

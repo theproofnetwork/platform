@@ -6,6 +6,7 @@ import { SignInLink } from '@/components/SignInLink';
 import { Button, Field, Fine, Input } from '@/components/ui';
 import { track } from '@/lib/track';
 import { MAX_EXPORT_BYTES } from '@/lib/exports';
+import { Sha256 } from '@/lib/sha256';
 import { submissionPath } from '@/lib/paths';
 import { SUBMIT_MESSAGES } from '@/lib/submissions';
 
@@ -45,7 +46,13 @@ export function ExportForm({
     setBusy(true);
     try {
       onNote({ ok: true, text: 'Hashing the file…' });
-      const sha256 = await hash(file);
+      let sha256: string;
+      try {
+        sha256 = await hash(file, (p) => onNote({ ok: true, text: `Hashing the file… ${Math.floor(p * 100)}%` }));
+      } catch {
+        onNote({ ok: false, text: 'The file could not be read. Pick it again, or upload it with the API.' });
+        return;
+      }
       const asked = await post('/api/v1/exports', { sha256, bytes: file.size, marketId });
       if (!asked.ok) return refuse(asked);
       onNote({ ok: true, text: 'Uploading…' });
@@ -143,10 +150,15 @@ async function post(url: string, body: unknown): Promise<Answer> {
   return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) };
 }
 
-/** The file's sha256, in hex. Up to the size we take, the browser holds it at once. */
-async function hash(file: File): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+/** The file's sha256, in hex, read a few megabytes at a time: a gigabyte at once can be more than a tab may hold. */
+async function hash(file: File, onProgress: (p: number) => void): Promise<string> {
+  const hasher = new Sha256();
+  const CHUNK = 8 << 20;
+  for (let at = 0; at < file.size; at += CHUNK) {
+    hasher.update(new Uint8Array(await file.slice(at, at + CHUNK).arrayBuffer()));
+    onProgress(Math.min(1, (at + CHUNK) / file.size));
+  }
+  return hasher.hex();
 }
 
 /** One PUT straight to the store, with the signed headers as they are. XHR, for its progress. */

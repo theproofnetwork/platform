@@ -451,6 +451,8 @@ export async function releaseHeld(
         const fate = await fateOf(tx, row);
         if (fate === 'hold') return null;
         if (fate === 'cancel') return 'cancel' as const;
+        // An uploaded export may have waited longer than the store keeps it (issue #33): a run couldn't read it.
+        if (row.exportBytes !== null) await uploadedExport(row.accountId, row.sha256, tx, now);
         const [pairRow] = await tx
           .select({ challenge: challenges, verifier: verifiers })
           .from(challenges)
@@ -476,7 +478,11 @@ export async function releaseHeld(
       if (!(err instanceof ApiError)) throw err;
       // It stays held, and starts when others of its account are over.
       if (err.code === 'too_many_runs') continue;
-      if (await endUnstarted(submission, err.code, now, database, undefined, stillHeld)) done++;
+      const message =
+        err.code === 'export_not_uploaded'
+          ? 'Its uploaded export was no longer kept when its market was resumed. Upload it again and submit it.'
+          : undefined;
+      if (await endUnstarted(submission, err.code, now, database, undefined, stillHeld, message)) done++;
     }
   }
   if (started) wakeMachines();

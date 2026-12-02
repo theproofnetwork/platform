@@ -1,13 +1,15 @@
 /** Issue #33: a proof submitted as an export its submitter built and uploaded, instead of a repository. */
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { challenges, exportUploads, submissions, verifiers, type Challenge, type Verifier } from '@/db/schema';
+import { challenges, exportUploads, markets, submissions, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { nodes, runs } from '@/db/verify-schema';
 import { Manifest, type StepReport } from '@/lib/contract';
 import { EXPORT_BYTES_PER_DAY, EXPORT_UPLOADS_PER_DAY, exportKey, MAX_EXPORT_BYTES } from '@/lib/exports';
 import { requireChecked } from '@/server/compute/challenge';
 import { lease, report } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
+import { pause, resume } from '@/server/market-admin';
+import { resubmitWindows } from '@/server/verification/outcome';
 import { setExportStore, type ExportStore } from '@/server/exports';
 import { retrySubmission } from '@/server/operators';
 import { api, personWithToken } from './api-client';
@@ -78,6 +80,7 @@ let challenge: Challenge;
 let verifier: Verifier;
 let marketId: string;
 let checkRun: string;
+let creatorId: string;
 
 async function setUp(withExports = true) {
   const manifest = Manifest.parse(raw(withExports));
@@ -90,6 +93,7 @@ async function setUp(withExports = true) {
   [verifier] = await db.update(verifiers).set({ manifest }).where(eq(verifiers.id, made.id)).returning();
   await imagesCopied(manifest);
   const creator = (await makeTrader('creator')).id;
+  creatorId = creator;
   const now = new Date();
   await db.insert(nodes).values({ id: 'n', tokenSha256: 'n', expiresAt: new Date(now.getTime() + 1e9), ...small });
   await expect(requireChecked(challenge, verifier, creator, db, now)).rejects.toMatchObject({ status: 503 });
@@ -292,6 +296,93 @@ describe('whose upload counts (issue #33)', () => {
       status: 409,
       code: 'export_not_uploaded',
     });
+  });
+});
+
+describe('exports and the markets they wait for (issue #33)', () => {
+  beforeEach(() => setUp());
+
+  it('I33-AC6: refuses the upload for a market past its due date, before counting it', async () => {
+    const { token } = await personWithToken('prover');
+    await db
+      .update(markets)
+      .set({ dueAt: new Date(Date.now() - 1000) })
+      .where(eq(markets.id, marketId));
+    const res = await api('POST', '/exports', { token, body: { sha256: sha('1'), bytes: 10, marketId } });
+    expect(res).toMatchObject({ status: 409, body: { error: { code: 'market_closed' } } });
+    expect(await db.select().from(exportUploads)).toEqual([]);
+  });
+
+  it('I33-AC4: counts nothing when the store can’t sign', async () => {
+    const { token } = await personWithToken('prover');
+    store.placeExport = async () => {
+      throw new Error('the verification Worker is away');
+    };
+    expect((await ask(token, sha('1'), 10)).status).toBe(500);
+    expect(await db.select().from(exportUploads)).toEqual([]);
+  });
+
+  it('I33-AC6: a held export whose file is gone by the resume ends without a run', async () => {
+    const { token, account } = await personWithToken('prover');
+    await pause(marketId, creatorId, 'a look', db);
+    await ask(token, sha('b'), 10);
+    store.upload(account.id, sha('b'), 10);
+    const made = await submit(token, sha('b'));
+    expect(made.status).toBe(201);
+    expect(
+      await db
+        .select()
+        .from(runs)
+        .where(eq(runs.subject, `submission:${made.body.id}`)),
+    ).toEqual([]);
+    store.files.clear();
+    await resume(marketId, creatorId, 'fine', db);
+    const [row] = await db.select().from(submissions).where(eq(submissions.id, made.body.id));
+    expect(row).toMatchObject({ status: 'couldnt_finish', reason: 'export_not_uploaded', heldAt: null });
+    expect(
+      await db
+        .select()
+        .from(runs)
+        .where(eq(runs.subject, `submission:${made.body.id}`)),
+    ).toEqual([]);
+  });
+
+  it('I85: the same export judged since ends a market’s wait for it', async () => {
+    const { token, account } = await personWithToken('prover');
+    await ask(token, sha('c'), 10);
+    store.upload(account.id, sha('c'), 10);
+    const first = await submit(token, sha('c'));
+    const now = new Date();
+    await db
+      .update(submissions)
+      .set({ status: 'couldnt_finish', reason: 'timeout', decidedAt: now })
+      .where(eq(submissions.id, first.body.id));
+    await db
+      .update(markets)
+      .set({ dueAt: new Date(now.getTime() - 1000) })
+      .where(eq(markets.id, marketId));
+    await db
+      .update(submissions)
+      .set({ createdAt: new Date(now.getTime() - 2000) })
+      .where(eq(submissions.id, first.body.id));
+    expect((await resubmitWindows([marketId], db, now)).has(marketId)).toBe(true);
+    const [again] = await db
+      .insert(submissions)
+      .values({
+        challengeId: challenge.id,
+        verifierId: verifier.id,
+        accountId: account.id,
+        repoUrl: null,
+        commit: null,
+        sha256: sha('c'),
+        exportBytes: 10,
+        params: {},
+        status: 'rejected',
+        decidedAt: now,
+      })
+      .returning();
+    expect(again.status).toBe('rejected');
+    expect((await resubmitWindows([marketId], db, now)).has(marketId)).toBe(false);
   });
 });
 
