@@ -11,13 +11,34 @@ import { headers } from 'next/headers';
 import { Suspense } from 'react';
 import 'katex/dist/katex.min.css';
 import './globals.css';
+import { pageUrl } from '@/server/site';
 
-export const metadata: Metadata = {
-  title: 'qedmarket',
-  description: 'Prediction markets on mathematical statements, resolved by machine-checked proofs.',
-  // Agents find the machine-readable docs from any page.
-  alternates: { types: { 'application/json': '/api/v1/openapi.json' } },
-};
+const DESCRIPTION = 'Prediction markets on mathematical statements, resolved by machine-checked proofs.';
+
+/** Per request, like the page: the preview's URL needs the origin, read from the env at runtime. */
+export function generateMetadata(): Metadata {
+  // The site's link preview (`app/preview`), for every page without its own.
+  const preview = {
+    url: pageUrl('/preview'),
+    width: 1200,
+    height: 630,
+    alt: 'qedmarket: prediction markets for math problems',
+  };
+  return {
+    title: 'qedmarket',
+    description: DESCRIPTION,
+    openGraph: {
+      type: 'website',
+      siteName: 'qedmarket',
+      title: 'qedmarket',
+      description: DESCRIPTION,
+      images: [preview],
+    },
+    twitter: { card: 'summary_large_image', title: 'qedmarket', description: DESCRIPTION, images: [preview] },
+    // Agents find the machine-readable docs from any page.
+    alternates: { types: { 'application/json': '/api/v1/openapi.json' } },
+  };
+}
 
 /**
  * Page analytics, when `UMAMI_URL` and `UMAMI_WEBSITE_ID` are both set: read

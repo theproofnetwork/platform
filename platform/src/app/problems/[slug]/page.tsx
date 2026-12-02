@@ -51,11 +51,34 @@ async function find(params: Props['params']) {
 export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
   const problem = await find(params);
   if (!problem) return {};
-  const title = `${(await presentProblem(problem)).question} · P${problem.number} · qedmarket`;
+  const question = (await presentProblem(problem)).question;
+  const title = `${question} · P${problem.number} · qedmarket`;
   const linked = (await searchParams).comment;
   const comment =
     typeof linked === 'string' && UUID.test(linked.toLowerCase()) ? await getCommentEntry(linked.toLowerCase()) : null;
-  if (!comment || comment.problem.id !== problem.id) return { title };
+  if (!comment || comment.problem.id !== problem.id) {
+    // The problem's own preview: its question, the price and a chart of every market on it (`./image`).
+    const description =
+      plainPreview(problem.description ?? '', 200) || 'A prediction market on a math problem, settled by Lean.';
+    const image = {
+      url: pageUrl(`${problemPath(problem)}/image`),
+      ...COMMENT_IMAGE,
+      alt: `${question}: the price of YES on each market over time`,
+    };
+    return {
+      title,
+      description,
+      openGraph: {
+        type: 'website',
+        siteName: 'qedmarket',
+        url: pageUrl(problemPath(problem)),
+        title: question,
+        description,
+        images: [image],
+      },
+      twitter: { card: 'summary_large_image', title: question, description, images: [image] },
+    };
+  }
   // A comment's link (issue #37) previews as the comment: who wrote it, their stake, what they wrote.
   const heading = `${comment.author.displayName} on P${problem.number}: ${problem.title}`;
   const description = plainPreview(comment.body, 200);

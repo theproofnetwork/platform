@@ -160,6 +160,21 @@ blocks, image and submission retries, bans, tags), so they keep their schemas, c
 calls them with each admin's own admin-scoped token. The in-page admin controls on problem, profile and submission
 pages stay for now.
 
+### Link previews are drawn per request, and counted when fetched
+
+Problem pages (`/problems/<n>/image`), comments (`/comments/<id>/image`) and every other page (`/preview`, set in
+`app/layout.tsx`) have an `og:image` drawn by `next/og`, so it shows the prices and charts as they are. Drawing costs
+a database read and a render, so each is kept a day in the Workers cache of the data centre (`cachedPreview`, no
+binding needed): a service showing a link, or a person, gets a copy at most an hour old, and a crawler (a search
+engine, a scraper) any copy kept, and never makes a new one while one is. The fonts are Gelasio and Inter,
+fetched from Google Fonts once per isolate: the site's own faces are the reader's system fonts (Georgia, the system
+sans), which can't be bundled; Gelasio is metric-compatible with Georgia. Without them the renderer's built-in sans
+draws the image.
+
+A preview fetched by a service showing a link (X, Slack, WhatsApp, … by User-Agent: `lib/link-preview.ts`
+`unfurler`) is sent to Umami from the server as a `link_unfurled` event (`target` the service, `page` which preview),
+since no browser of ours is there to send it. It is the only server-side Umami event, sent after the response.
+
 ## Currency and ledger
 
 The currency is a crypto token we mint ourselves, called QED here, with no real value at first.
