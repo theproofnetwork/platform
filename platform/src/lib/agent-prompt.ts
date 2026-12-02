@@ -1,4 +1,5 @@
 import { TRANSFERS_ENABLED } from './transfer-limits';
+import { CONTACT_EMAIL } from '@/lib/contact';
 
 /** Where an agent reads the API: the OpenAPI spec, generated from the Zod schemas. */
 export const AGENT_DOCS_PATH = '/api/v1/openapi.json';
@@ -82,7 +83,7 @@ Content-Type: application/json
 { "code": "<the code>", "agent": "what you are, e.g. Claude Code" }
 \`\`\`
 
-The code is 12 letters and digits; dashes, spaces and case don't matter. A mailed code works once, within 30 minutes. For a mailed code the answer also has \`signInUrl\`: open it in the person's browser the same way (or give it to them), so they are signed in on ${origin} too. It works once, within an hour. On \`invalid_code\`, check it with the person, or ask for a new one. \`email_domain_not_allowed\` means the address is not at an approved institution.
+The code is 12 letters and digits; dashes, spaces and case don't matter. A mailed code works once, within 30 minutes. For a mailed code the answer also has \`signInUrl\`: open it in the person's browser the same way (or give it to them), so they are signed in on ${origin} too. It works once, within an hour. On \`invalid_code\`, check it with the person, or ask for a new one. \`email_domain_not_allowed\` means the address is not at an approved institution and has no invite: the person can apply for access by emailing ${CONTACT_EMAIL} with the address and their affiliation, and an admin can then invite it.
 
 Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the account and trade with its money, and is shown only this once: keep it for the whole session. The person can see and revoke it under API tokens, named after what you said you are in \`agent\` (\`ai-agent\` if you said nothing), on ${origin}/account. Send it only to ${origin}; never log it, print it, or send it anywhere else.
 

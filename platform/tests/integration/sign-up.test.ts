@@ -58,6 +58,8 @@ describe('email sign-up', () => {
       const res = await api('POST', '/onboarding', { body: { email } });
       expect(res.status).toBe(422);
       expect(res.body.error.code).toBe('email_domain_not_allowed');
+      // I306-AC1: says how to apply for access instead (an admin can then invite the address).
+      expect(res.body.error.message).toContain('hello@qedmarket.com');
     }
     expect(devOutbox()).toHaveLength(0);
   });

@@ -2,6 +2,7 @@ import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteaso
 import { z } from 'zod';
 import * as S from './schemas';
 import { TRANSFER_DAILY_MAX_MICRO, TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
+import { CONTACT_EMAIL } from '@/lib/contact';
 
 /**
  * The OpenAPI 3.1 document for `/api/v1`, generated from the same Zod schemas
@@ -1178,7 +1179,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: body(S.OnboardingRequest),
       ok: { status: 202, schema: S.SignUpStarted, description: 'The mail is on its way.' },
       errors: {
-        422: 'email_domain_not_allowed: not an approved institutional address.',
+        422: `email_domain_not_allowed: not an approved institutional address, nor invited. To apply for access, email ${CONTACT_EMAIL}.`,
         429: 'rate_limited: too many mails to this address today.',
       },
     }),
@@ -1195,7 +1196,7 @@ export function buildRegistry(): OpenAPIRegistry {
       request: body(S.AgentCodeRequest),
       ok: { status: 200, schema: S.AgentCodeSent, description: 'The mail is on its way.' },
       errors: {
-        422: 'email_domain_not_allowed: not an approved institutional address.',
+        422: `email_domain_not_allowed: not an approved institutional address, nor invited. To apply for access, email ${CONTACT_EMAIL}.`,
         429: 'rate_limited: too many codes to this address today.',
       },
     }),
