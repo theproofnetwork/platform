@@ -774,18 +774,22 @@ export interface MarketPage extends Page<MarketView> {
   candidateCount?: number;
   /** The parts of `q` that couldn't be read and were left out, one line each. */
   ignored: string[];
+  /** Filters in `q` whose value couldn't be read, searched as text instead, one line each (#275). */
+  asText: string[];
 }
 
 export async function listMarkets(q: MarketListFilter, database: Db = getDb()): Promise<MarketPage> {
   const parsed = q.q ? parseSearch(q.q) : null;
   const ignored = parsed?.errors ?? [];
+  const asText = parsed?.asText.map((a) => a.line) ?? [];
   const terms = rankTerms(parsed?.node ?? null);
   const ranked = await rankedSearchPage(q, parsed?.node ?? null, database);
-  if (ranked) return { ...ranked, ignored };
+  if (ranked) return { ...ranked, ignored, asText };
   const sort = q.sort ?? (terms.length > 0 ? 'relevance' : 'new');
   // Trending's window is decided first, alone: the day's trades, and the week's only when the day had too few.
   const keys = sortKeys(sort, terms, sort === 'trending' ? await trendingHours(database) : undefined);
-  if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored, semantic: false, searchMode: 'keyword' };
+  if (q.grouped)
+    return { ...(await groupedPage(q, keys, database)), ignored, asText, semantic: false, searchMode: 'keyword' };
   const texts = q.summary ? 'none' : 'description';
 
   if (!keys) {
@@ -800,6 +804,7 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
       items,
       nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null,
       ignored,
+      asText,
       semantic: false,
       searchMode: 'keyword',
     };
@@ -824,6 +829,7 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
     items,
     nextCursor: ids.length > q.limit ? encodeOffset(offset + q.limit) : null,
     ignored,
+    asText,
     semantic: false,
     searchMode: 'keyword',
   };
@@ -853,7 +859,7 @@ async function rankedSearchPage(
   q: MarketListFilter,
   node: SearchNode | null,
   database: Db,
-): Promise<Omit<MarketPage, 'ignored'> | null> {
+): Promise<Omit<MarketPage, 'ignored' | 'asText'> | null> {
   const mode = q.search ?? defaultSearchMode();
   const parts = semanticParts(node);
   // Explicit phrases, boolean expressions and non-relevance sorts preserve keyword behavior.
@@ -1846,10 +1852,16 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     challengeId: s.challengeId,
     verifierId: s.verifierId,
     submitter: handle,
-    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params },
+    locator:
+      s.repoUrl !== null && s.commit !== null
+        ? { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params }
+        : { export: { sha256: s.sha256, bytes: s.exportBytes ?? 0 }, source: s.exportSource },
     snapshot: snapshotOf(s),
     sources: sourcesOf('submission', s),
-    sourceUrl: linkOf(s, parametersOf(v).submission.fields, s.params),
+    sourceUrl:
+      s.repoUrl !== null && s.commit !== null
+        ? linkOf({ repoUrl: s.repoUrl, commit: s.commit }, parametersOf(v).submission.fields, s.params)
+        : null,
     status: s.status,
     reason: s.reason,
     message: s.message,

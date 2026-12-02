@@ -4,7 +4,7 @@
  *   npm run account:admin -- --handle <handle> [--revoke]
  *
  * A signed-in session of an admin gets the `admin` scope (it registers verifiers, pauses and voids markets, bans
- * accounts and sees the admin board), and the account shows the official tick. API keys never get the admin scope
+ * accounts), and the account shows the official tick. API keys never get the admin scope
  * from this: a key carries only the scopes it was minted with.
  */
 import 'dotenv/config';

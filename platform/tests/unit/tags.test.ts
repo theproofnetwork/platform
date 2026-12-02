@@ -31,15 +31,17 @@ describe('tags', () => {
     expect(parseSearch(q).node).toEqual({ kind: 'tag', op: '=', value: 'millennium problem' });
   });
 
-  it('are a search field: tag: and tags:, negated, with bad values reported', () => {
+  it('are a search field: tag: and tags:, negated, with bad values searched as text', () => {
     expect(parseSearch('-tags:Number-Theory').node).toEqual({
       kind: 'not',
       item: { kind: 'tag', op: '=', value: 'number theory' },
     });
     expect(parseSearch('tag!=primes').node).toEqual({ kind: 'tag', op: '!=', value: 'primes' });
+    // Not a tag: searched as text instead (#275).
     const bad = parseSearch('tag:<b> collatz');
-    expect(bad.errors).toHaveLength(1);
-    expect(bad.node).toMatchObject({ kind: 'text', include: ['collatz'] });
+    expect(bad.errors).toEqual([]);
+    expect(bad.asText).toHaveLength(1);
+    expect(bad.node).toMatchObject({ kind: 'text', include: ['"tag:<b>"', 'collatz'] });
     expect(parseSearch('tag:primes').fields.has('tag')).toBe(true);
   });
 });

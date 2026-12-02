@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
+import { Suspense } from 'react';
 import { notFound, redirect } from 'next/navigation';
 import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson } from '@/components/market-types';
 import { COMMENT_PAGE } from '@/lib/comment-limits';
@@ -9,6 +10,7 @@ import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@/server/comments';
 import { cardsFor } from '@/server/cards';
+import { ProblemSkeleton } from '@/components/Skeleton';
 import { pageUrl } from '@/server/site';
 import { highlightedStatements } from '@/server/statements';
 import type { SubmissionJson } from '@/lib/submissions';
@@ -90,6 +92,25 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const query = await searchParams;
   const canonical = problemPath(found);
   if (`/problems/${(await params).slug}` !== canonical) redirect(canonical + queryString(query));
+  // Found and at its canonical path: the page is sent from here on, its frame at once and the rest when read (#289).
+  // The lookup above stays outside, so a missing problem is a real 404 and an old path a real redirect.
+  return (
+    <main>
+      <Suspense fallback={<ProblemSkeleton />}>
+        <ProblemContent found={found} query={query} />
+      </Suspense>
+    </main>
+  );
+}
+
+/** Everything the page reads about the problem and its viewer, for `ProblemLive`. */
+async function ProblemContent({
+  found,
+  query,
+}: {
+  found: NonNullable<Awaited<ReturnType<typeof find>>>;
+  query: Record<string, string | string[] | undefined>;
+}) {
   const wanted = query.market;
   const linkedId = typeof query.comment === 'string' ? query.comment.toLowerCase() : null;
 
@@ -184,11 +205,7 @@ export default async function ProblemPage({ params, searchParams }: Props) {
     },
   };
 
-  return (
-    <main>
-      <ProblemLive initial={initial} />
-    </main>
-  );
+  return <ProblemLive initial={initial} />;
 }
 
 /** Every fill of a market, oldest first. */

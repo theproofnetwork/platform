@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { accounts, ledgerEntries, transfers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
@@ -18,6 +18,12 @@ import {
   STARTING_MICRO,
   totalBalance,
 } from './helpers';
+
+// Transfers are paused (issue #285); these tests are of transfers as they work when on.
+vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transfer-limits')>()),
+  TRANSFERS_ENABLED: true,
+}));
 
 /**
  * Issue #70: traders send each other play money through the ledger, as a

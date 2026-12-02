@@ -7,18 +7,21 @@ import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/nam
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
+import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
-import { RECIPIENT_QUERY_MAX } from '@/lib/transfer-limits';
+import { RECIPIENT_QUERY_MAX, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
 import { BAN_REASON_MAX } from '../bans';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
+
+export const ExportUploadRequest = UploadRequest;
 
 /**
  * The `/api/v1` contract, as Zod. **One schema per boundary**, used three ways:
@@ -477,7 +480,11 @@ export const MarketList = z
         'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.',
     }),
     ignored: z.array(z.string()).meta({
-      description: 'The parts of `q` that couldn’t be read and were left out (a bad filter), one line each.',
+      description: 'The parts of `q` that were left out (a filter with no value, terms past the limit), one line each.',
+    }),
+    asText: z.array(z.string()).meta({
+      description:
+        'Filters in `q` whose value couldn’t be read (`p=np`: `p` is `yes`, which takes a number), searched as text instead, as if quoted; one line each, with why.',
     }),
   })
   .meta({ id: 'MarketList' });
@@ -499,7 +506,7 @@ export const MarketListQuery = PageQuery.extend({
     .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
   q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
     description:
-      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `$𝕚`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A bad filter is left out and listed in `ignored`.',
+      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `$𝕚`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A filter whose value can’t be read is searched as text instead and listed in `asText`; one with no value is left out and listed in `ignored`.',
   }),
   sort: z.enum(MARKET_SORTS).optional().meta({
     description:
@@ -895,12 +902,41 @@ export const SubmissionStatus = z
 
 export const SubmitRequest = z
   .object({
-    locator: SubmissionLocator.meta({
+    locator: z.union([SubmissionLocator, ExportLocator]).meta({
       description:
-        'A repository at a full commit, and the values of the verifier’s fields. For Lean: a package whose module declares the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
+        'Either a repository at a full commit and the values of the verifier’s fields, or an export you uploaded (`POST /exports`). For Lean: a package whose module declares the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle. An export is lean4export’s NDJSON of that module, compressed with zstd, made with the verifier’s pinned versions (`make_export.py` in its build image); `source` is shown as unverified.',
     }),
   })
   .meta({ id: 'SubmitRequest' });
+
+/** A submitted export, as it is judged (issue #33). */
+export const ExportSubmissionLocator = z
+  .object({
+    export: z.object({
+      sha256: z.string().meta({ description: 'sha256 of the file as uploaded: what is judged.' }),
+      bytes: z.number().int(),
+    }),
+    source: z.string().nullable().meta({ description: 'Where the submitter says its source is. Never checked.' }),
+  })
+  .meta({ id: 'ExportSubmissionLocator' });
+
+export const ExportUpload = z
+  .object({
+    sha256: z.string(),
+    bytes: z.number().int(),
+    upload: z
+      .object({
+        url: z.string(),
+        method: z.literal('PUT'),
+        headers: z.record(z.string(), z.string()),
+        expiresAt: z.string(),
+      })
+      .meta({
+        description:
+          'Send the file’s bytes to `url` with `method` and exactly these `headers`. The store checks the size and the sha256 and refuses other bytes. Then submit `{ "locator": { "export": { "sha256": … } } }`.',
+      }),
+  })
+  .meta({ id: 'ExportUpload' });
 
 export const Submission = z
   .object({
@@ -909,7 +945,7 @@ export const Submission = z
     challengeId: Id,
     verifierId: Id,
     submitter: z.string().meta({ description: 'The submitter’s handle.' }),
-    locator: SubmissionLocator,
+    locator: z.union([SubmissionLocator, ExportSubmissionLocator]),
     snapshot: SnapshotOrNull,
     sources: SourcesRef,
     sourceUrl: z.string().nullable(),
@@ -1307,6 +1343,7 @@ export const Me = z
     balanceMicro: Micro,
     sendableMicro: Micro.meta({
       description:
+        (TRANSFERS_ENABLED ? '' : 'Always 0 for now: transfers are paused. ') +
         'What you can send to another trader (`POST /me/transfers`): your balance less the grants you were given, never below 0. Only earned money moves.',
     }),
     institution: z

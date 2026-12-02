@@ -29,6 +29,28 @@ export const NO_RESUBMIT_WINDOW = [
   'abandoned',
 ];
 
+export interface RepositoryLocator {
+  git: { repoUrl: string; commit: string };
+  params: Record<string, unknown>;
+}
+
+/** An export its submitter uploaded (issue #33). `source` is their word only. */
+export interface ExportLocatorJson {
+  export: { sha256: string; bytes: number };
+  source: string | null;
+}
+
+export function isExport(locator: SubmissionJson['locator']): locator is ExportLocatorJson {
+  return 'export' in locator;
+}
+
+/** A submission in a few words: its repository at a commit, or its export by hash. */
+export function locatorName(locator: SubmissionJson['locator']): string {
+  if (isExport(locator)) return `export ${locator.export.sha256.slice(0, 12)}`;
+  const m = /github\.com\/([^/]+\/[^/]+)$/.exec(locator.git.repoUrl);
+  return `${m ? m[1] : locator.git.repoUrl}@${locator.git.commit.slice(0, 7)}`;
+}
+
 /** The wire form of `S.Submission` (`GET /submissions/{id}`). */
 export interface SubmissionJson {
   id: string;
@@ -36,7 +58,7 @@ export interface SubmissionJson {
   challengeId: string;
   verifierId: string;
   submitter: string;
-  locator: { git: { repoUrl: string; commit: string }; params: Record<string, unknown> };
+  locator: RepositoryLocator | ExportLocatorJson;
   snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
   /** The browsable copy of its repository's text files (#148); null when none was kept. */
   sources: { sha256: string; page: string; url: string } | null;
@@ -233,6 +255,10 @@ export const SUBMIT_MESSAGES: Record<string, string> = {
   rate_limited: 'Too many requests. Wait a moment.',
   verifier_not_ready: 'The verifier is being prepared. Try again in a few minutes.',
   verifier_unusable: 'The verifier can’t run right now, so it takes no submissions.',
+  exports_not_supported: 'This statement’s verifier judges repositories only: submit a repository instead.',
+  export_not_uploaded: 'The file isn’t in the store, or the upload is too old. Upload it again.',
+  too_many_uploads: 'You have uploaded too much today. Try again tomorrow.',
+  exports_unavailable: 'Uploads of exports aren’t available on this server.',
 };
 
 /** What `GET /verifiers/{id}` says of a verifier: whether it can take markets and submissions. */
