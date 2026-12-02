@@ -43,6 +43,11 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   request): every account but the house's, with its institution and board, ranked by what it earned, unrealised gains
   included (net worth as the navbar counts it, minus grants and transfers). Every account therefore has a profile.
   `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
+- **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
+  the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
+  no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
+  check of who may have an account asks `server/invites.ts` (`institutionFor`). A table rather than signed links, so
+  invites can be listed, revoked and traced to who made them. Invited accounts trade like any other.
 - **Anything sent with an API key is an agent's** (#262): `orders.via` and `comments.via` record `api` for a token and
   `web` for a session; the tape and trade pages mark agent fills (still never whose), and comments carry `agent`,
   which `humans=true` leaves out.
@@ -72,6 +77,32 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 
 The platform stores repositories as git bundles, copied when the challenge or the submission is made.
 What is in them is entirely the verifier's business.
+
+### Uploaded exports (issue #33)
+
+A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,
+compressed with zstd), for a verifier whose manifest has the entry point `verify_export`. It is for proofs whose
+build is too large or slow for our machines: none of the prover's code runs here, only the checks, on the exported
+terms. The choices, and why:
+
+- **Straight to R2.** The browser or agent PUTs the file to a presigned URL (`src/verify-worker/exports.ts`). A Worker's
+  request body is far smaller than an export, and only the verification Worker holds the store's credentials, so the
+  web app asks it to sign. The URL signs the length and the sha256, so R2 takes no other bytes under that name.
+- **Keyed by account and hash** (`uploads/exports/<account>/<sha256>.zst`, `exportKey`). A file counts as uploaded only
+  by whoever sent its bytes: the hash is public on every submission's page, so a content-only key would let anyone
+  submit someone else's export as their own. What is judged is still the hash: a pass on it is everybody's, as a
+  commit's is.
+- **Kept a week, used for three days.** R2's lifecycle deletes `uploads/` after 7 days (`infra/cloudflare/environment`);
+  a submission takes an upload at most 3 days old (`EXPORT_FRESH_MS`), so its run can still read it. A verdict keeps
+  only the hash. An operator can't retry a stalled one whose file is gone.
+- **Hashed in pieces in the browser** (`src/lib/sha256.ts`, our own SHA-256 tested against Node's): WebCrypto
+  only hashes a whole buffer, and a gigabyte at once can be more than a tab may hold. A small function, not a
+  dependency.
+- **Counted per account** (`export_uploads`): 20 uploads and 5 GB a day, counted when the URL is handed out, since the
+  store can't count.
+- **A submission without a repository.** `submissions.repo_url` and `commit` are null for an export, `export_bytes`
+  and `export_source` set (a check constraint keeps it one or the other). The source link is the prover's word,
+  shown as unverified. The rest (reuse, due dates, paused markets, quotas) is as for a repository.
 
 How to write one: [verifiers/README.md](../verifiers/README.md).
 The Lean verifier: [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier) (folder `src`).
@@ -115,6 +146,20 @@ Copy the code in, without making acceptodds a shared dependency.
 
 Migrations run as their own step, and `src/db/grants.ts` sets what each role may do after them.
 
+### Admin views live in a separate dashboard
+
+What the verification backend is doing (nodes, jobs, archives, snapshots, image copies, the outbox, alarms and the
+platform's budget) is not shown by the platform. Operators see it on a private dashboard at dashboard.qedmarket.com
+(repository `theproofnetwork/qedmarket-dashboard`), which reads the prod Postgres directly as a read-only role (#293).
+That role, not `app`, is what may read `verify.archives` and `verify.nodes` (never a node's `token_sha256`).
+
+The reason: these views were internal-only read endpoints (under `GET /api/v1/admin/`) and a page (`/admin`) that no
+trader or agent needs, in the public API and the web Worker only for operators, and they made `app` read tables it
+otherwise never touches. Admin _actions_ stay in `/api/v1` (pause, resume and void a market, verifier and challenge
+blocks, image and submission retries, bans, tags), so they keep their schemas, checks and audit trail; the dashboard
+calls them with each admin's own admin-scoped token. The in-page admin controls on problem, profile and submission
+pages stay for now.
+
 ## Currency and ledger
 
 The currency is a crypto token we mint ourselves, called QED here, with no real value at first.
@@ -133,7 +178,25 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - Agents trade over the API without signing anything per trade.
   - A trader can send another trader what they earned, their balance less the grants they were given
     (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one
-    transaction, like a trade. It stays off-chain and mints nothing, and grants can't be pooled into one account.
+    transaction, like a trade. It stays off-chain and mints nothing.
+  - A grant can't be sent on as it is, but grants can still be pooled through trades: one account trading against
+    another, through a market, turns the other's grant into its own earnings, even before the market resolves. So an
+    account sends at most 100 in any 24 hours (`TRANSFER_DAILY_MAX_MICRO`), which bounds how fast such money moves on.
+    The cap is a decision still to be confirmed (#97).
+  - **Transfers are paused** (issue #285, decided by Ben, December 2026): `TRANSFERS_ENABLED` in
+    `src/lib/transfer-limits.ts` is `false`. `sendTransfer` (`server/transfers.ts`), the only code that writes a
+    `transfers` row, refuses every new transfer with `403 transfers_paused` ("Transfers are paused"), so the API, an
+    agent's key and the site's form all stop there. A retry with the idempotency key of a transfer sent before the
+    pause still answers with that transfer. `GET /me` reports `sendableMicro` as 0. The portfolio and profiles show
+    no send form; the portfolio still lists past transfers and `GET /me/transfers` still answers, so balances still
+    add up. The OpenAPI spec and `/agent.md` say transfers are paused. The seed writes its transfers as rows from
+    before the pause. The table, its rows and the code stay. Grants, admin adjustments, market collateral,
+    crowdfunding and payouts are not transfers between traders and are not gated.
+
+    To turn transfers back on: set the flag to `true` (the form, `GET /me`, the seed and the docs follow it), delete
+    `tests/integration/transfers-paused.test.ts` and the "transfers are paused" block of `tests/unit/send-money.test.ts`,
+    and drop the `vi.mock` of `@/lib/transfer-limits` in `tests/integration/transfers.test.ts` and `engine.test.ts`,
+    which then does nothing.
 - **The chain is where the tokens live, and deposits and withdrawals move them.**
   - A deposit to the platform's address credits the ledger after enough confirmations.
   - A withdrawal debits the ledger and sends the tokens.

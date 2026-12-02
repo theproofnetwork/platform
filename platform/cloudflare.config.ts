@@ -15,8 +15,8 @@ const env = prod
       verify: 'proofexchange-verify-prod',
       // proofexchange-prod-app: the role `app` on pg-prod, through the tunnel pg-prod (infra/cloudflare/prod).
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
-      // At the visitor's edge until staging shows what Smart Placement does (below).
-      placement: undefined,
+      // Near the database, as staging (below), where it cut page times by three to five (#280).
+      placement: { mode: 'smart' } as const,
     }
   : {
       name: 'proofexchange-web-dev',
@@ -32,9 +32,11 @@ const env = prod
       placement: { mode: 'smart' } as const,
     };
 
+// The account proofmarket; never whichever account the login defaults to.
+const ACCOUNT_ID = 'a5919e89cd62948d92e662cacb7f7efa';
+
 export default defineConfig({
-  // The account proofmarket; never whichever account the login defaults to.
-  accountId: 'a5919e89cd62948d92e662cacb7f7efa',
+  accountId: ACCOUNT_ID,
   worker: defineWorker({
     name: env.name,
     entrypoint: './src/worker.ts',
@@ -75,6 +77,9 @@ export default defineConfig({
             UMAMI_WEBSITE_ID: bindings.text(env.umamiWebsiteId),
           }
         : {}),
+      // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
+      // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).
+      EXPORT_UPLOAD_URL: bindings.text(`https://${ACCOUNT_ID}.r2.cloudflarestorage.com`),
       // The shared login in front of the site (server/site-gate.ts). No password: public.
       SITE_USER: bindings.text('qed'),
       SITE_PASSWORD: bindings.secret(),

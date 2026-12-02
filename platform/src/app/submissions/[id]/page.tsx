@@ -11,6 +11,7 @@ import { submitPath, userPath } from '@/lib/paths';
 import { submissionSourcePath } from '@/lib/source-view';
 import {
   countsFor,
+  isExport,
   isPending,
   isPlainHttps,
   repoName,
@@ -46,7 +47,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!s) return {};
   const [market] = await marketsOnPair(s);
   const title = `A proof by @${s.submitter}${market ? ` for P${market.problem.number}` : ''} · qedmarket`;
-  const description = `${STATUS_LABEL[s.status]}: ${repoName(s.locator.git.repoUrl)} at ${s.locator.git.commit.slice(0, 7)}`;
+  const description = isExport(s.locator)
+    ? `${STATUS_LABEL[s.status]}: an uploaded export, sha256 ${s.locator.export.sha256.slice(0, 12)}`
+    : `${STATUS_LABEL[s.status]}: ${repoName(s.locator.git.repoUrl)} at ${s.locator.git.commit.slice(0, 7)}`;
   return { title, openGraph: { type: 'article', siteName: 'qedmarket', url: s.url, title, description } };
 }
 
@@ -64,9 +67,10 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
   const markets = toWire(await marketsOnPair(s)) as MarketJson[];
   const counted = countsFor(s, markets);
   const problem = markets[0]?.problem ?? null;
-  const git = s.locator.git;
+  const uploaded = isExport(s.locator) ? s.locator : null;
+  const git = isExport(s.locator) ? null : s.locator.git;
   const pending = isPending(s.status);
-  const params_ = Object.entries(s.locator.params);
+  const params_ = isExport(s.locator) ? [] : Object.entries(s.locator.params);
   // Admins can move a stalled submission on (issue #109).
   const operator = s.status === 'stalled' && (await viewerFromHeaders(await headers()))?.isAdmin === true;
 
@@ -85,7 +89,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
       </h1>
       {again && (
         <p role="status" className="mb-3 text-center text-[13px] text-muted">
-          This commit was submitted before: here is that submission.
+          {uploaded ? 'This export' : 'This commit'} was submitted before: here is that submission.
         </p>
       )}
       <Panel>
@@ -121,17 +125,44 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
             </time>
           </KeyValue>
         )}
-        <KeyValue label="Repository">
-          <span className="text-right">
-            {repoName(git.repoUrl)} <OriginalLink href={git.repoUrl} className="text-xs" />
-          </span>
-        </KeyValue>
-        <KeyValue label="Commit">
-          <span className="text-right">
-            <span className="font-mono text-[13px]">{git.commit.slice(0, 12)}</span>{' '}
-            <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} className="text-xs" />
-          </span>
-        </KeyValue>
+        {git && (
+          <>
+            <KeyValue label="Repository">
+              <span className="text-right">
+                {repoName(git.repoUrl)} <OriginalLink href={git.repoUrl} className="text-xs" />
+              </span>
+            </KeyValue>
+            <KeyValue label="Commit">
+              <span className="text-right">
+                <span className="font-mono text-[13px]">{git.commit.slice(0, 12)}</span>{' '}
+                <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} className="text-xs" />
+              </span>
+            </KeyValue>
+          </>
+        )}
+        {uploaded && (
+          <>
+            <KeyValue label="Export sha256">
+              <span className="font-mono text-[12px] break-all">{uploaded.export.sha256}</span>
+            </KeyValue>
+            <KeyValue label="Export size">
+              <span className="font-mono text-[13px]">{uploaded.export.bytes.toLocaleString('en')} bytes</span>
+            </KeyValue>
+            <KeyValue label="Source (unverified)">
+              {uploaded.source && isPlainHttps(uploaded.source) ? (
+                <span>
+                  {uploaded.source.replace(/^https:\/\//, '').slice(0, 60)}{' '}
+                  <OriginalLink href={uploaded.source} className="text-xs" />
+                  <span className="block text-[12px] text-muted">
+                    The submitter’s word: nothing ties this source to the export that was judged.
+                  </span>
+                </span>
+              ) : (
+                <span className="text-muted">none given</span>
+              )}
+            </KeyValue>
+          </>
+        )}
         {params_.map(([k, v]) => (
           <KeyValue key={k} label={k}>
             <span className="font-mono text-[13px] break-all">{typeof v === 'string' ? v : JSON.stringify(v)}</span>
@@ -144,7 +175,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
             </Link>
           </KeyValue>
         )}
-        {s.sourceUrl && isPlainHttps(s.sourceUrl) && (
+        {git && s.sourceUrl && isPlainHttps(s.sourceUrl) && (
           <KeyValue label="Proof file">
             <span className="text-right">
               {s.sources && proofPath(s.sourceUrl, git.commit) && (
@@ -161,7 +192,13 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
         )}
         <KeyValue label="Our copy">
           <span className="text-right">
-            {s.snapshot ? `taken ${day(s.createdAt)}` : s.status === 'snapshotting' ? 'being taken' : 'none kept'}
+            {uploaded
+              ? 'the file, for a few days; then only its sha256'
+              : s.snapshot
+                ? `taken ${day(s.createdAt)}`
+                : s.status === 'snapshotting'
+                  ? 'being taken'
+                  : 'none kept'}
           </span>
         </KeyValue>
         {s.snapshot && (
@@ -178,14 +215,16 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
             </KeyValue>
           </>
         )}
-        <CopyNote
-          of="submission"
-          commit={git.commit}
-          snapshot={s.snapshot}
-          takenAt={s.createdAt}
-          copying={s.status === 'snapshotting'}
-          className="mt-2"
-        />
+        {git && (
+          <CopyNote
+            of="submission"
+            commit={git.commit}
+            snapshot={s.snapshot}
+            takenAt={s.createdAt}
+            copying={s.status === 'snapshotting'}
+            className="mt-2"
+          />
+        )}
       </Panel>
       {operator && <OperatorActions id={s.id} />}
 

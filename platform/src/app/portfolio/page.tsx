@@ -11,6 +11,7 @@ import { marketPath, tradePath } from '@/lib/paths';
 import { requireSessionCookie, signedInViewer } from '@/server/page-viewer';
 import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
 import { sendableMicro } from '@/server/transfers';
+import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { MySubmissions, type MySubmission } from '@/components/MySubmissions';
 import { toWire } from '@/server/api/http';
 import {
@@ -28,8 +29,9 @@ export const metadata: Metadata = { title: 'Portfolio · qedmarket' };
 
 /** Trades per page of the history. */
 const TRADES_PAGE = 25;
-/** Resolved markets shown; the rest are in `GET /api/v1/me/settlements`. */
+/** Resolved markets per page of the settlements. */
 const SETTLEMENTS_SHOWN = 25;
+
 /** The newest submissions shown; each links to its page. */
 const SUBMISSIONS_SHOWN = 50;
 /** Transfers per page of their history (issue #70). */
@@ -99,23 +101,27 @@ async function PortfolioContent({ query }: { query: Record<string, string | stri
   };
   const cursor = param('cursor');
   const transfersCursor = param('transfers');
-  /** This page with one of its two cursors changed, keeping the other. */
-  const pageHref = (change: { cursor?: string | null; transfers?: string | null }) => {
+  const settledCursor = param('settled');
+  /** This page with one of its cursors changed, keeping the others. */
+  const pageHref = (change: { cursor?: string | null; transfers?: string | null; settled?: string | null }) => {
     const next = new URLSearchParams();
     const c = change.cursor === undefined ? cursor : change.cursor;
     const t = change.transfers === undefined ? transfersCursor : change.transfers;
+    const st = change.settled === undefined ? settledCursor : change.settled;
     if (c) next.set('cursor', c);
     if (t) next.set('transfers', t);
+    if (st) next.set('settled', st);
     const qs = next.toString();
     return qs ? `/portfolio?${qs}` : '/portfolio';
   };
   const [held, trades, settled, submitted, sent, sendable] = await Promise.all([
     accountPositions(account.id),
     accountOrders(account.id, { cursor, limit: TRADES_PAGE }),
-    accountSettlements(account.id, { limit: SETTLEMENTS_SHOWN }),
+    accountSettlements(account.id, { cursor: settledCursor, limit: SETTLEMENTS_SHOWN }),
     listSubmissions({ accountId: account.id, limit: SUBMISSIONS_SHOWN }, readerOf(viewer)),
     accountTransfers(account.id, { cursor: transfersCursor, limit: TRANSFERS_PAGE }),
-    sendableMicro(account),
+    // Only for the send form, which is gone while transfers are paused (issue #285).
+    TRANSFERS_ENABLED ? sendableMicro(account) : null,
   ]);
   // Each submission with its problem (#78).
   const problemOf = await problemsOfSubmissions(submitted.items);
@@ -298,14 +304,21 @@ async function PortfolioContent({ query }: { query: Record<string, string | stri
                 </TableBody>
               </Table>
             </ScrollArea>
-            {settled.nextCursor && (
-              <p className="mt-2 text-xs text-muted">
-                The latest {SETTLEMENTS_SHOWN} markets only; all of them:{' '}
-                <a href={`/api/v1/me/settlements`} className="underline">
-                  GET /api/v1/me/settlements
-                </a>
-                .
-              </p>
+            {(settledCursor || settled.nextCursor) && (
+              <nav aria-label="Pages of settlements" className="mt-3 flex justify-center gap-6 font-serif text-sm">
+                {settledCursor && (
+                  <Button asChild variant="quiet">
+                    <Link href={pageHref({ settled: null })}>← latest</Link>
+                  </Button>
+                )}
+                {settled.nextCursor && (
+                  <Button asChild variant="quiet">
+                    <Link href={pageHref({ settled: settled.nextCursor })} rel="next">
+                      older →
+                    </Link>
+                  </Button>
+                )}
+              </nav>
             )}
           </>
         )}
@@ -399,9 +412,15 @@ async function PortfolioContent({ query }: { query: Record<string, string | stri
         <SectionHeading className="mb-1">Transfers</SectionHeading>
         <p className="text-[15px] text-subtle">
           Money you sent to other traders and received from them, newest first. Only the two sides of a transfer see it.
-          Find a trader by handle or name to send them some (or use the form on their profile).
+          {TRANSFERS_ENABLED
+            ? ' Find a trader by handle or name to send them some (or use the form on their profile).'
+            : ' Transfers are paused for now: you can’t send money to another trader.'}
         </p>
-        <SendMoney self={account.handle} sendableMicro={sendable.toString()} className="mt-3 mb-4 max-w-sm" />
+        {sendable !== null ? (
+          <SendMoney self={account.handle} sendableMicro={sendable.toString()} className="mt-3 mb-4 max-w-sm" />
+        ) : (
+          <div className="mb-4" />
+        )}
         {sent.items.length === 0 ? (
           <EmptyState>No transfers yet.</EmptyState>
         ) : (

@@ -5,7 +5,9 @@ import { track } from '@/lib/track';
 import { useEffect, useRef, useState } from 'react';
 import { TermsNotice } from '@/components/TermsNotice';
 import { Button, Field, Fine, Input, Note } from '@/components/ui';
+import { ContactText } from '@/components/ContactText';
 import { authClient } from '@/lib/auth-client';
+import { NOT_ADMITTED } from '@/lib/contact';
 import { hasSubaddress, SUBADDRESS_REFUSED } from '@/lib/email-address';
 import { setPasswordPath } from '@/lib/links';
 import { rememberPending } from '@/lib/pending-confirmation';
@@ -72,7 +74,7 @@ export function SignInForm({ next }: { next: string }) {
       track('signin_link_refused', { reason: String(error.code ?? error.status) });
       setError(
         error.code === 'EMAIL_DOMAIN_NOT_ALLOWED'
-          ? 'That address is not at an institution on our list.'
+          ? NOT_ADMITTED
           : error.status === 429
             ? 'Too many links to this address. Try again later, or use your password.'
             : (error.message ?? 'Could not send a link.'),
@@ -203,7 +205,11 @@ export function SignInForm({ next }: { next: string }) {
           hour.
         </Note>
       )}
-      {error && <Note ok={false}>{error}</Note>}
+      {error && (
+        <Note ok={false}>
+          <ContactText text={error} />
+        </Note>
+      )}
     </form>
   );
 }

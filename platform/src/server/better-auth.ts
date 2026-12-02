@@ -13,13 +13,14 @@ import { scoped } from './runtime';
 import { CLIENT_IP_HEADER } from './api/http';
 import { ensureAccountForUser } from './accounts';
 import { isUserBanned } from './bans';
-import { institutionForEmail } from './institution-domains';
+import { institutionFor } from './invites';
 import { consume, type RateLimitConfig } from './ratelimit';
 import { confirmationMail, existingAccountMail, magicLinkMail, passwordMail } from '@/lib/auth-mails';
 import { mailLinkUrl } from '@/lib/links';
 import { VERIFY_EMAIL } from '@/lib/return-to';
 import { TERMS_VERSION } from '@/lib/terms';
 import { sendMail } from './mail';
+import { CONTACT_EMAIL } from '@/lib/contact';
 
 /**
  * Better Auth, mounted in-app at `/api/auth` with its tables in our Postgres,
@@ -351,10 +352,10 @@ export function createAuth(database: Database) {
           // leave the person waiting for a mail that never comes. The domain
           // list is not a secret, so saying no plainly leaks nothing.
           before: async (user) => {
-            if (!institutionForEmail(user.email)) {
+            if (!(await institutionFor(user.email, database))) {
               throw new APIError('UNPROCESSABLE_ENTITY', {
                 code: EMAIL_DOMAIN_NOT_ALLOWED,
-                message: 'sign-up is open to approved institutional email domains only, without a +tag',
+                message: `sign-up is open to approved institutional email domains and invited addresses only, without a +tag; to apply for access, email ${CONTACT_EMAIL} with the address and an affiliation`,
               });
             }
           },
@@ -428,10 +429,10 @@ export function createAuth(database: Database) {
           const address = email.trim().toLowerCase();
           // Never the verify URL itself: a mail scanner's GET would spend the token (`mailLinkUrl`).
           const url = mailLinkUrl(verifyUrl);
-          if (!institutionForEmail(address)) {
+          if (!(await institutionFor(address, database))) {
             throw new APIError('UNPROCESSABLE_ENTITY', {
               code: EMAIL_DOMAIN_NOT_ALLOWED,
-              message: 'sign-in is open to approved institutional email domains only, without a +tag',
+              message: `sign-in is open to approved institutional email domains and invited addresses only, without a +tag; to apply for access, email ${CONTACT_EMAIL} with the address and an affiliation`,
             });
           }
           if (metadata?.handBack === handBack() && typeof metadata.nonce === 'string') {

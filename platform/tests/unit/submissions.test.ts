@@ -5,6 +5,7 @@ import { submissionPath, submitPath } from '@/lib/paths';
 import {
   buildLocator,
   countsFor,
+  pollEvery,
   splitRepoLink,
   SUBMIT_MESSAGES,
   targets,
@@ -139,5 +140,21 @@ describe('the submit page when the verifier can’t run (issue #82)', () => {
   it('issue #82 explains both refusals of POST /markets/{id}/submissions', () => {
     expect(SUBMIT_MESSAGES.verifier_unusable).toBeDefined();
     expect(SUBMIT_MESSAGES.verifier_not_ready).toBeDefined();
+  });
+});
+
+describe('how often the submit page reloads its list (issue #144)', () => {
+  const open = { status: 'open' } as const;
+  const resolved = { status: 'resolved' } as const;
+  it('issue #144 polls often while a listed submission waits for a verdict', () => {
+    expect(pollEvery(['passed', 'queued'], [resolved])).toBe(10_000);
+    expect(pollEvery(['snapshotting'], [open])).toBe(10_000);
+  });
+  it('issue #144 polls slowly while a market is unresolved, also with nothing pending in sight', () => {
+    expect(pollEvery([], [open])).toBe(60_000);
+    expect(pollEvery(['passed'], [resolved, { status: 'closed' }])).toBe(60_000);
+  });
+  it('issue #144 stops once every market is resolved and nothing listed waits', () => {
+    expect(pollEvery(['passed', 'rejected'], [resolved])).toBeNull();
   });
 });

@@ -33,7 +33,7 @@ import {
 import { shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { createPath } from '@/lib/paths';
-import type { MarketSort } from '@/lib/query';
+import { asTextNote, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { hasAgentKey } from '@/server/agent-codes';
@@ -177,6 +177,8 @@ export async function MarketsView({
   const base = '/';
   const h = homeQuery(sp);
   const { status, q, parsed, defaultSort, sorts, sort } = h;
+  // A filter that can't be read was searched as text: say so, with how to quote it (#275).
+  const asTextHint = parsed ? asTextNote(parsed.asText) : null;
   const shown = shownOf(one(sp.shown));
   const cookieJar = await cookies();
   const explored = cookieJar.get(EXPLORED_COOKIE)?.value === '1';
@@ -300,6 +302,12 @@ export async function MarketsView({
         {search}
 
         {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
+        {/* Not an error: the search went ahead with the text. Most people search before reading the syntax (#275). */}
+        {asTextHint && (
+          <p role="status" className="mt-2 font-sans text-[13px] text-muted">
+            {asTextHint.text} <code className="font-mono text-ink">{asTextHint.quoted}</code>
+          </p>
+        )}
 
         <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
           {q && (

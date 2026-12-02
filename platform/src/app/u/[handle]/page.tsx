@@ -11,6 +11,7 @@ import { ago, day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { viewerFromHeaders } from '@/server/auth';
 import { sendableMicro } from '@/server/transfers';
+import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
 import { findProfile, profilePositions, readerOf } from '@/server/views';
@@ -44,7 +45,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * positions grouped by problem with the resolved ones apart (issue #47), and
  * what they have written, newest first. What `GET /api/v1/accounts/{handle}`,
  * its `/positions` and its `/comments` return; never a balance. A signed-in
- * viewer can send them money from here (`POST /api/v1/me/transfers`, issue #70). Comments are
+ * viewer can send them money from here (`POST /api/v1/me/transfers`, issue #70), unless transfers are paused (#285). Comments are
  * paged with plain links, so it works without JavaScript.
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
@@ -76,8 +77,9 @@ export default async function ProfilePage({ params, searchParams }: Props) {
         </div>
       </div>
 
-      {/* A signed-in trader can send this one money (issue #70); never themselves. */}
-      {!cursor && other && (
+      {/* A signed-in trader can send this one money (issue #70); never themselves, and not while transfers are
+          paused (issue #285). */}
+      {!cursor && other && TRANSFERS_ENABLED && (
         <Suspense fallback={<BlockSkeleton className="mx-auto mt-6 h-10 max-w-sm" />}>
           <Send viewer={viewer} handle={profile.handle} />
         </Suspense>

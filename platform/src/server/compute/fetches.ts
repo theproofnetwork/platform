@@ -63,31 +63,39 @@ export async function askForFetch(
       .where(and(eq(fetches.id, row.id), eq(fetches.status, 'failed')));
   }
   if (row) return joinIn(database, row.id, accountId, forRun, now);
-  if (accountId && !forRun && !(await isPlatform(database, accountId))) {
-    const [open] = await database
-      .select({ n: count() })
-      .from(fetches)
-      .where(
-        and(eq(fetches.accountId, accountId), eq(fetches.forRun, false), inArray(fetches.status, ['queued', 'leased'])),
-      );
-    const [today] = await database
-      .select({ n: count() })
-      .from(fetches)
-      .where(
-        and(
-          eq(fetches.accountId, accountId),
-          eq(fetches.forRun, false),
-          gt(fetches.createdAt, new Date(now.getTime() - 86_400_000)),
-        ),
-      );
-    if (open.n >= PER_ACCOUNT || today.n >= PER_DAY || (await usedUp(database, accountId, false, now)))
-      return { state: 'too_many' };
-  }
+  if (accountId && !forRun && (await fetchLimitReached(database, accountId, now))) return { state: 'too_many' };
   await database
     .insert(fetches)
     .values({ accountId, forRun, repoUrl: ref.repoUrl, commit: ref.commit, keepFile, createdAt: now })
     .onConflictDoNothing();
   return { state: 'waiting' };
+}
+
+/**
+ * Whether an account may ask for no new repository now (never the platform
+ * account, #252). Submissions check it
+ * also for a repository copied before, so that it doesn't tell whether one
+ * was (issue #144).
+ */
+export async function fetchLimitReached(database: Executor, accountId: string, now: Date): Promise<boolean> {
+  if (await isPlatform(database, accountId)) return false;
+  const [open] = await database
+    .select({ n: count() })
+    .from(fetches)
+    .where(
+      and(eq(fetches.accountId, accountId), eq(fetches.forRun, false), inArray(fetches.status, ['queued', 'leased'])),
+    );
+  const [today] = await database
+    .select({ n: count() })
+    .from(fetches)
+    .where(
+      and(
+        eq(fetches.accountId, accountId),
+        eq(fetches.forRun, false),
+        gt(fetches.createdAt, new Date(now.getTime() - 86_400_000)),
+      ),
+    );
+  return open.n >= PER_ACCOUNT || today.n >= PER_DAY || (await usedUp(database, accountId, false, now));
 }
 
 /** Wants what is asked for already. Refused when it waits for an account whose day is used up, as this one's is. */

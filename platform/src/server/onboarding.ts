@@ -7,8 +7,9 @@ import { normalizeEmail } from '@/lib/email-address';
 import { authHref, VERIFY_EMAIL } from '@/lib/return-to';
 import { ApiError } from './api/errors';
 import { getAuth, mailExistingAccount } from './better-auth';
-import { institutionForEmail } from './institution-domains';
+import { institutionFor } from './invites';
 import { consume, rateLimitHeaders, type RateLimitConfig } from './ratelimit';
+import { CONTACT_EMAIL } from '@/lib/contact';
 
 /**
  * Sign-up, ported from acceptodds' onboarding: someone with no account gives
@@ -43,11 +44,11 @@ const MAIL_BUDGET: RateLimitConfig = { burst: 5, perSecond: 5 / 86_400 };
 
 export async function startOnboarding(input: StartOnboarding, database: Database = getDb()): Promise<void> {
   const email = normalizeEmail(input.email);
-  if (!institutionForEmail(email)) {
+  if (!(await institutionFor(email, database))) {
     throw new ApiError(
       422,
       'email_domain_not_allowed',
-      'sign-up is open to approved institutional email domains only, without a +tag',
+      `sign-up is open to approved institutional email domains and invited addresses only, without a +tag; to apply for access, email ${CONTACT_EMAIL} with the address and an affiliation`,
     );
   }
   const budget = await consume(`signup-mail:${email}`, MAIL_BUDGET);

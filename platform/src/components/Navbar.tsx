@@ -38,7 +38,7 @@ export function Navbar() {
 /** The tabs and the right side of the bar, for the viewer: their net worth and handle, or "Sign in". */
 async function ViewerNavbar() {
   const viewer = await viewerFromHeaders(await headers());
-  const links = navLinks(viewer !== null, viewer?.isAdmin === true);
+  const links = navLinks(viewer !== null);
   return (
     <>
       <NavTabs

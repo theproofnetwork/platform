@@ -160,6 +160,10 @@ From [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-ver
 Register no other verifier: production should show only this one, and `create_markets.py` (step 11) refuses to
 pick when more than one is official and ready. A later release is registered the same way; then
 mark the old one not official and block it (`PUT /api/v1/verifiers/{id}/block`) once its markets have ended.
+Until going live, a release that judges challenges alike (same `versions`, parameters and challenge checks) can
+instead take the old one's place everywhere: `npm run verifier:replace -- --from <old slug> --to <new slug>` shows
+what it would move, `--write` moves its challenges, markets and submissions and deletes the old one (staging,
+lean-v2-9 → lean-v2-10, 2026-12-02).
 
 ## 10. Mathlib in the archives
 
@@ -199,7 +203,7 @@ QEDMARKET_TOKEN=px_live_… python3 -I scripts/create_markets.py \
 2. To go public, delete `SITE_PASSWORD` (`wrangler secret delete`).
 3. Check: sign-up mail arrives; `/healthz`; the verifier page shows the tick and `ready`; one market's page; a
    submission of a known proof passes (as `npm run e2e:staging` does on staging, by hand on a test market that is
-   then voided); the admin board (`/admin`) shows machines starting and stopping.
+   then voided); the dashboard (dashboard.qedmarket.com) shows machines starting and stopping.
 
 ## Afterwards
 

@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Checkbox, Field, Input, NativeSelect } from '@/components/ui';
 import type { Field as VerifierField } from '@/lib/contract/parameters';
 import type { FieldInput } from '@/lib/submissions';
@@ -14,19 +15,28 @@ export function VerifierInput({
   value,
   onChange,
   disabled,
+  hint,
   showRequirement = false,
 }: {
   field: VerifierField;
   value: FieldInput | undefined;
   onChange: (v: FieldInput) => void;
   disabled: boolean;
+  /** The platform's own words on the field, after the verifier's description. */
+  hint?: ReactNode;
   showRequirement?: boolean;
 }) {
   const label = (
     <>
       {field.label}
       {field.optional ? ' (optional)' : showRequirement && field.type !== 'boolean' ? ' (required)' : ''}
-      {field.description && <span className="block text-xs text-faint">{field.description}</span>}
+      {(field.description || hint) && (
+        <span className="block text-xs text-faint">
+          {field.description}
+          {field.description && hint && ' '}
+          {hint}
+        </span>
+      )}
     </>
   );
   switch (field.type) {

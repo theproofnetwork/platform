@@ -146,6 +146,11 @@ export type Entrypoint = z.infer<typeof Entrypoint>;
 
 /** The entry point that judges a submission. Every manifest has it. */
 export const VERIFY = 'verify';
+/**
+ * Judges an export its submitter built and uploaded (issue #33), instead of a repository: optional. It gets
+ * the file as `job.export`, and what `check_challenge` made, as `verify` does. No submitted code runs.
+ */
+export const VERIFY_EXPORT = 'verify_export';
 /** Looks at a challenge before there is a market on it. What it makes of it, `verify` gets: made once, and fixed. */
 export const CHECK_CHALLENGE = 'check_challenge';
 
@@ -171,6 +176,7 @@ export const Manifest = z
     const given: Record<string, string[]> = {
       [VERIFY]: [...source, 'submission', ...Object.keys(check?.results ?? {})],
       [CHECK_CHALLENGE]: source,
+      [VERIFY_EXPORT]: [...source, 'export', ...Object.keys(check?.results ?? {})],
     };
     for (const [name, inputs] of Object.entries(given)) {
       const unknown = m.entrypoints[name]?.inputs.filter((i) => !inputs.includes(i)) ?? [];
@@ -180,6 +186,11 @@ export const Manifest = z
     if (!verify) fail('a manifest needs the entry point "verify"');
     else if (!verify.steps.some((s) => s.check && !s.untrusted))
       fail('"verify" needs a check that runs no submitted code');
+    const exported = m.entrypoints[VERIFY_EXPORT];
+    if (exported && !exported.steps.some((s) => s.check && !s.untrusted))
+      fail('"verify_export" needs a check that runs no submitted code');
+    if (exported && Object.hasOwn(check?.results ?? {}, 'export'))
+      fail('with "verify_export", no result of "check_challenge" may be called "export"');
   });
 export type Manifest = z.infer<typeof Manifest>;
 

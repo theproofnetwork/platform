@@ -18,17 +18,21 @@ import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { accounts, challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
 import { fetches, runs } from '@/db/verify-schema';
+import { VERIFY, VERIFY_EXPORT } from '@/lib/contract';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
+import { ExportLocator } from '@/lib/exports';
 import { canonical, SubmissionLocator } from '@/lib/locators';
 import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { ApiError } from './api/errors';
 import { requireReady } from './challenges';
-import { requireQuota, requireRoom } from './compute/quota';
+import { fetchLimitReached } from './compute/fetches';
+import { requireQuota, requireRoom, reserveSlice } from './compute/quota';
 import { runSubmission } from './compute/submission';
 import { wakeMachines } from './compute/wake';
 import { lockPair } from './engine';
 import { EngineError } from './errors';
 import * as events from './events';
+import { uploadedExport } from './exports';
 import type { Db, Executor } from './ledger';
 import { snapshot } from './snapshots';
 import type { Alarms } from './verification/alarms';
@@ -36,10 +40,16 @@ import { afterVerdict } from './verification/outcome';
 
 /**
  * Submit a proof: a submission locator for a market's (challenge, verifier)
- * pair (F-005, "Submitting"). The repository is snapshotted now (`snapshots/`),
- * so a run never depends on it still existing (F-005-AC9), and a repository
- * that can't be copied is refused now, with a reason. Then its run waits in the
- * compute queue (`compute/queue.ts`).
+ * pair (F-005, "Submitting"). It is stored as `snapshotting`, and
+ * `finishSnapshots` (every minute) copies the repository (`snapshots/`), so a
+ * run never depends on it still existing (F-005-AC9), and starts its run in
+ * the compute queue (`compute/queue.ts`). A repository that can't be copied
+ * ends it as `couldnt_finish`, with the reason.
+ *
+ * A new submission is always answered `snapshotting`, after every check of
+ * the account, and before any copy is looked at (issue #144): copies are
+ * shared by repository and commit, so answering `queued` at once, or a
+ * failure, would tell another account that somebody submitted that commit.
  *
  * The same locators again return the existing submission instead of a second
  * one: a stored `passed` verdict (anyone's) or `rejected` verdict (the same
@@ -107,10 +117,10 @@ export async function createSubmission(
     return row;
   };
 
-  // Reuse comes first: a stored verdict is an answer even once the market is closed.
+  // Reuse comes first: a stored verdict is an answer even once the market is closed. An own
+  // submission still being copied is returned as it is: `finishSnapshots` goes on with it.
   const existing = await live();
-  if (existing && existing.status !== 'snapshotting') return { submission: existing, created: false };
-  if (existing) return { submission: await finishSnapshot(existing, database), created: false };
+  if (existing) return { submission: existing, created: false };
   if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
   // The same code again after it couldn't finish: it keeps the time of the first (issue #85).
   const [again] = await database
@@ -141,8 +151,17 @@ export async function createSubmission(
   // Before anything is copied or charged (issue #82).
   await requireReady(pair.verifier, database, 'submissions');
 
+  // Everything the account could be refused for is checked now, the same whether or not the
+  // repository was copied before (issue #144). A copy's own failure ends the submission later.
   await requireQuota(input.accountId, pair.verifier.manifest, database);
   const { accountId } = input;
+  if (await fetchLimitReached(database, accountId, now)) {
+    throw new ApiError(
+      429,
+      'too_many_snapshots',
+      'you have too many repositories being copied; wait for one to finish, or until tomorrow',
+    );
+  }
 
   // Stored before the copy, which takes a while: the due date may pass meanwhile, and the market must wait.
   let submission: Submission;
@@ -165,8 +184,10 @@ export async function createSubmission(
           'you have too many repositories being copied; wait for one to finish',
         );
       }
-      // Its run needs a place once the copy is there, so it takes one now.
+      // Its run needs a place once the copy is there, so it takes one now, and its account must be
+      // able to pay for it, as `runSubmission` checks once the copy is there.
       await requireRoom(accountId, tx, open.n + held.n);
+      await reserveSlice(tx, accountId, pair.verifier.manifest, VERIFY);
       const [row] = await tx
         .insert(submissions)
         .values({
@@ -189,17 +210,143 @@ export async function createSubmission(
     if (raced) return { submission: raced, created: false };
     throw err;
   }
-  try {
-    submission = await finishSnapshot(submission, database);
-  } catch (err) {
-    // Refused: it was never a submission.
-    await database
-      .delete(submissions)
-      .where(and(eq(submissions.id, submission.id), eq(submissions.status, 'snapshotting')));
-    throw err;
-  }
   events.log('submission.created', { accountId: input.accountId, marketId: market.id });
   return { submission, created: true };
+}
+
+/**
+ * Submit an export its submitter built and uploaded (issue #33), instead of a repository. The same rules
+ * as `createSubmission` (reuse, the due date, the window after a `couldnt_finish`, paused markets), but
+ * nothing is copied: the file is in the store already, under its account and sha256, and the run starts now
+ * or is held. A pass on the same file is everybody's; anything else of it is its account's.
+ */
+export async function createExportSubmission(
+  input: { marketId: string; accountId: string; locator: ExportLocator; now?: Date },
+  database: Db = getDb(),
+): Promise<{ submission: Submission; created: boolean }> {
+  const [market] = await database.select().from(markets).where(eq(markets.id, input.marketId));
+  if (!market) throw new EngineError('not_found', `no market ${input.marketId}`);
+  const now = input.now ?? new Date();
+  const parsed = ExportLocator.safeParse(input.locator);
+  if (!parsed.success) {
+    throw new ApiError(
+      422,
+      'invalid_job',
+      parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+    );
+  }
+  const { sha256 } = parsed.data.export;
+  const { accountId } = input;
+  const [pair] = await database
+    .select({ challenge: challenges, verifier: verifiers })
+    .from(challenges)
+    .innerJoin(verifiers, eq(verifiers.id, market.verifierId))
+    .where(eq(challenges.id, market.challengeId));
+  const sameFile = and(
+    eq(submissions.challengeId, market.challengeId),
+    eq(submissions.verifierId, market.verifierId),
+    isNotNull(submissions.exportBytes),
+    eq(submissions.sha256, sha256),
+  );
+  const live = async () => {
+    const [row] = await database
+      .select()
+      .from(submissions)
+      .where(
+        and(
+          sameFile,
+          // As for a repository: a pass is everybody's, a rejection private (issue #144).
+          or(
+            eq(submissions.status, 'passed'),
+            and(eq(submissions.accountId, accountId), notInArray(submissions.status, ['couldnt_finish', 'stalled'])),
+          ),
+        ),
+      )
+      .orderBy(asc(submissions.createdAt))
+      .limit(1);
+    return row;
+  };
+  const existing = await live();
+  if (existing) return { submission: existing, created: false };
+  if (!pair.verifier.manifest.entrypoints[VERIFY_EXPORT]) {
+    throw new ApiError(422, 'exports_not_supported', 'this market’s verifier judges repositories only');
+  }
+  if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
+  // The same file again after it couldn't finish: it keeps the time of the first (issue #85).
+  const [again] = await database
+    .select({ createdAt: submissions.createdAt })
+    .from(submissions)
+    .where(
+      and(
+        sameFile,
+        eq(submissions.accountId, accountId),
+        eq(submissions.status, 'couldnt_finish'),
+        gt(submissions.decidedAt, new Date(now.getTime() - RESUBMIT_WINDOW_MS)),
+        notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
+      ),
+    )
+    .orderBy(asc(submissions.createdAt))
+    .limit(1);
+  const countsAt = again?.createdAt ?? now;
+  if (again ? countsAt.getTime() > market.dueAt.getTime() : now.getTime() >= market.dueAt.getTime()) {
+    throw new EngineError('market_closed', `market ${market.id} is past its due date`);
+  }
+  if (pair.challenge.repoUrl && !pair.challenge.bundleSha256) {
+    throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
+  }
+  await requireReady(pair.verifier, database, 'submissions');
+  const bytes = await uploadedExport(accountId, sha256, database, now);
+  await requireQuota(accountId, pair.verifier.manifest, database, VERIFY_EXPORT);
+  let submission: Submission;
+  try {
+    submission = await database.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`snapshotting:${accountId}`}, 0))`);
+      // Copies and held ones each take a place once they run, as in `createSubmission`.
+      const [waiting] = await tx
+        .select({ n: count() })
+        .from(submissions)
+        .where(
+          and(
+            eq(submissions.accountId, accountId),
+            or(eq(submissions.status, 'snapshotting'), isNotNull(submissions.heldAt)),
+          ),
+        );
+      await requireRoom(accountId, tx, waiting.n);
+      // Before it looks at its markets: a pause that commits meanwhile waits, or is seen.
+      await lockPair(tx, market);
+      const fate = await fateOf(tx, { challengeId: market.challengeId, verifierId: market.verifierId, createdAt: now });
+      const [row] = await tx
+        .insert(submissions)
+        .values({
+          challengeId: market.challengeId,
+          verifierId: market.verifierId,
+          accountId,
+          repoUrl: null,
+          commit: null,
+          sha256,
+          exportBytes: bytes,
+          exportSource: parsed.data.source ?? null,
+          params: {},
+          status: 'queued',
+          heldAt: fate === 'run' ? null : now,
+          createdAt: now,
+          countsAt,
+        })
+        .returning();
+      if (fate === 'run') await runSubmission(tx, row, pair.challenge, pair.verifier.manifest);
+      return row;
+    });
+  } catch (err) {
+    const raced = isUniqueViolation(err) ? await live() : undefined;
+    if (raced) return { submission: raced, created: false };
+    throw err;
+  }
+  if (submission.heldAt)
+    await releaseHeld({ challengeId: submission.challengeId, verifierId: submission.verifierId }, database);
+  else wakeMachines();
+  events.log('submission.created', { accountId, marketId: market.id });
+  const [current] = await database.select().from(submissions).where(eq(submissions.id, submission.id));
+  return { submission: current, created: true };
 }
 
 /**
@@ -208,6 +355,7 @@ export async function createSubmission(
  * done, the submission is returned as it is, and `finishSnapshots` goes on.
  */
 async function finishSnapshot(submission: Submission, database: Db, waitMs?: number): Promise<Submission> {
+  if (submission.repoUrl === null || submission.commit === null) throw new Error('an export has no repository to copy');
   const ref = { repoUrl: submission.repoUrl, commit: submission.commit };
   let taken;
   try {
@@ -312,6 +460,8 @@ export async function releaseHeld(
         const fate = await fateOf(tx, row);
         if (fate === 'hold') return null;
         if (fate === 'cancel') return 'cancel' as const;
+        // An uploaded export may have waited longer than the store keeps it (issue #33): a run couldn't read it.
+        if (row.exportBytes !== null) await uploadedExport(row.accountId, row.sha256, tx, now);
         const [pairRow] = await tx
           .select({ challenge: challenges, verifier: verifiers })
           .from(challenges)
@@ -337,7 +487,11 @@ export async function releaseHeld(
       if (!(err instanceof ApiError)) throw err;
       // It stays held, and starts when others of its account are over.
       if (err.code === 'too_many_runs') continue;
-      if (await endUnstarted(submission, err.code, now, database, undefined, stillHeld)) done++;
+      const message =
+        err.code === 'export_not_uploaded'
+          ? 'Its uploaded export was no longer kept when its market was resumed. Upload it again and submit it.'
+          : undefined;
+      if (await endUnstarted(submission, err.code, now, database, undefined, stillHeld, message)) done++;
     }
   }
   if (started) wakeMachines();
@@ -391,6 +545,31 @@ export async function endVoidedRuns(
   return ended;
 }
 
+/**
+ * Goes on with one submission now, as `finishSnapshots` would: for the seed,
+ * scripts and tests, which can't wait for the minute. Its submission as it is
+ * afterwards; one that isn't being copied is returned as it is.
+ */
+export async function copySubmission(id: string, database: Db = getDb()): Promise<Submission> {
+  const [row] = await database.select().from(submissions).where(eq(submissions.id, id));
+  if (!row) throw new EngineError('not_found', `no submission ${id}`);
+  if (row.status === 'snapshotting') await goOn(row, new Date(), database);
+  return (await database.select().from(submissions).where(eq(submissions.id, id)))[0];
+}
+
+/** One step of `finishSnapshots` for one submission. Whether it ended or started. */
+async function goOn(submission: Submission, now: Date, database: Db, alarms?: Alarms): Promise<boolean> {
+  try {
+    return (await finishSnapshot(submission, database, 0)).status !== 'snapshotting';
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err;
+    // It was made in time. It starts when others of its account are over, or once the store is back
+    // (our fault, not the submission's: after a day it stalls, below).
+    if (err.code === 'too_many_runs' || err.code === 'snapshots_unavailable') return false;
+    return endUnstarted(submission, err.code, now, database, alarms);
+  }
+}
+
 /** Submissions of an account whose repositories are being copied. */
 const SNAPSHOTTING = 5;
 /**
@@ -428,16 +607,7 @@ export async function finishSnapshots(
     .orderBy(sql`random()`)
     .limit(20);
   let done = 0;
-  for (const submission of [...ready, ...rest]) {
-    try {
-      if ((await finishSnapshot(submission, database, 0)).status !== 'snapshotting') done++;
-    } catch (err) {
-      if (!(err instanceof ApiError)) throw err;
-      // It was made in time. It starts when others of its account are over.
-      if (err.code === 'too_many_runs') continue;
-      if (await endUnstarted(submission, err.code, now, database, alarms)) done++;
-    }
-  }
+  for (const submission of [...ready, ...rest]) if (await goOn(submission, now, database, alarms)) done++;
   done += await releaseHeld(null, database, now);
   const overdue = await database
     .select({ submission: submissions, copied: sql<boolean>`${copied}` })

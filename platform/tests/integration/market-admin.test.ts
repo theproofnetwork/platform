@@ -24,7 +24,7 @@ import {
 import { reconcileBalances } from '@/server/ledger';
 import { alarmLongPauses, pause, previewVoid, resume, setBlock, voidIt } from '@/server/market-admin';
 import { MemoryAlarms } from '@/server/verification/alarms';
-import { createSubmission, finishSnapshots } from '@/server/submissions';
+import { copySubmission, createSubmission, finishSnapshots } from '@/server/submissions';
 import { settleDue } from '@/server/verification/outcome';
 import { decide } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
@@ -40,6 +40,11 @@ import {
 } from './helpers';
 
 const MAX = 10n ** 15n;
+/** A submission, copied now as the minute's `finishSnapshots` would: it is stored being copied (issue #144). */
+async function submitNow(input: Parameters<typeof createSubmission>[0]) {
+  const made = await createSubmission(input);
+  return { ...made, submission: await copySubmission(made.submission.id) };
+}
 const DAY_MS = 86_400_000;
 
 beforeEach(async () => {
@@ -196,7 +201,7 @@ describe('#16 submissions to a paused market are held', () => {
     const { admin, market } = await setUp();
     const prover = await makeTrader('prover');
     await pause(market.marketId, admin.id, 'r', db);
-    const { submission, created } = await createSubmission({
+    const { submission, created } = await submitNow({
       marketId: market.marketId,
       accountId: prover.id,
       locator: locator(1),
@@ -222,8 +227,10 @@ describe('#16 submissions to a paused market are held', () => {
       token: prover.token,
       body: { locator: locator(1) },
     });
-    expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ status: 'queued', held: true });
+    expect([res.status, res.body.status]).toEqual([201, 'snapshotting']);
+    await copySubmission(res.body.id);
+    const held = await api('GET', `/submissions/${res.body.id}`, { token: prover.token });
+    expect(held.body).toMatchObject({ status: 'queued', held: true });
   });
 
   it('#16 runs a submission that another, unpaused market on its pair counts', async () => {
@@ -239,7 +246,7 @@ describe('#16 submissions to a paused market are held', () => {
     );
     const prover = await makeTrader('prover');
     await pause(market.marketId, admin.id, 'r', db);
-    const { submission } = await createSubmission({
+    const { submission } = await submitNow({
       marketId: later.marketId,
       accountId: prover.id,
       locator: locator(1),
@@ -259,7 +266,7 @@ describe('#16 submissions to a paused market are held', () => {
     const prover = await makeTrader('prover');
     await pause(market.marketId, admin.id, 'r', db);
     for (let n = 1; n <= 10; n += 1) {
-      await createSubmission({ marketId: market.marketId, accountId: prover.id, locator: locator(n) });
+      await submitNow({ marketId: market.marketId, accountId: prover.id, locator: locator(n) });
     }
     await expect(
       createSubmission({ marketId: market.marketId, accountId: prover.id, locator: locator(11) }),
@@ -270,7 +277,7 @@ describe('#16 submissions to a paused market are held', () => {
     const { admin, market } = await setUp();
     const prover = await makeTrader('prover');
     await pause(market.marketId, admin.id, 'r', db);
-    const { submission } = await createSubmission({
+    const { submission } = await submitNow({
       marketId: market.marketId,
       accountId: prover.id,
       locator: locator(1),
@@ -293,7 +300,7 @@ describe('#16 a paused market doesn’t settle', () => {
   it('#16 a pass that arrives while paused resolves YES only once resumed', async () => {
     const { admin, market } = await setUp();
     const prover = await makeTrader('prover');
-    const { submission } = await createSubmission({
+    const { submission } = await submitNow({
       marketId: market.marketId,
       accountId: prover.id,
       locator: locator(1),
@@ -310,7 +317,7 @@ describe('#16 a paused market doesn’t settle', () => {
   it('#16 a market paused after its due date doesn’t settle while paused, and settles NO once resumed', async () => {
     const { admin, market } = await setUp();
     const prover = await makeTrader('prover');
-    const { submission } = await createSubmission({
+    const { submission } = await submitNow({
       marketId: market.marketId,
       accountId: prover.id,
       locator: locator(1),
@@ -355,7 +362,7 @@ describe('#16 a paused market doesn’t settle', () => {
     const { admin, market } = await setUp();
     const prover = await makeTrader('prover');
     await pause(market.marketId, admin.id, 'r', db);
-    const { submission } = await createSubmission({
+    const { submission } = await submitNow({
       marketId: market.marketId,
       accountId: prover.id,
       locator: locator(1),
@@ -572,7 +579,7 @@ describe('#16 voiding a market reverses every order', () => {
   it('#16 ends a running submission that only the voided market counts, and ignores its verdict', async () => {
     const { admin, market } = await setUp();
     const prover = await makeTrader('prover');
-    const { submission } = await createSubmission({
+    const { submission } = await submitNow({
       marketId: market.marketId,
       accountId: prover.id,
       locator: locator(1),
@@ -598,7 +605,7 @@ describe('#16 voiding a market reverses every order', () => {
       db,
     );
     const prover = await makeTrader('prover');
-    const { submission } = await createSubmission({
+    const { submission } = await submitNow({
       marketId: market.marketId,
       accountId: prover.id,
       locator: locator(1),
