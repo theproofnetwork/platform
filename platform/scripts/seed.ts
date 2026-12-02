@@ -35,12 +35,14 @@ import {
   problems,
   outcomes,
   submissions,
+  transfers,
   type Account,
   type Challenge,
   type Verifier,
   verifiers,
 } from '@/db/schema';
 import { runs } from '@/db/verify-schema';
+import { credit } from '@/server/ledger';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
@@ -65,7 +67,7 @@ import { pause, voidIt } from '@/server/market-admin';
 import { requestUpload, setExportStore } from '@/server/exports';
 import { createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
-import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
+import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
 import { digestOf, imagesOf } from '@/server/compute/images';
@@ -795,7 +797,10 @@ async function seedWinnings(open: SeededMarket[], dev: Account, admin: Account) 
  * sends it, after the markets have settled: out of `seedWinnings`, the admin
  * pays the dev account back and lends a trader some, and the dev account pools
  * with two traders, so its portfolio lists transfers both ways. Never more
- * than the sender earned. No random draws.
+ * than the sender earned. No random draws. While transfers are paused (issue
+ * #285) `sendTransfer` refuses them, so they are written as it wrote them
+ * before the pause, standing for transfers made then: the portfolio still
+ * lists past transfers.
  */
 async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
   const [emmy, sophie, kurt] = people;
@@ -811,10 +816,23 @@ async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
     const sendable = await sendableMicro(now, db);
     const amountMicro = unitsToMicro(units) < sendable ? unitsToMicro(units) : (sendable / 10_000n) * 10_000n;
     if (amountMicro < TRANSFER_MIN_MICRO) continue;
-    await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro, note }, db);
+    if (TRANSFERS_ENABLED) await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro, note }, db);
+    else await pastTransfer(from, to, amountMicro, note);
     sent += 1;
   }
   return sent;
+}
+
+/** A transfer from before the pause (issue #285): its row and balanced pair of ledger rows, in one transaction. */
+async function pastTransfer(from: Account, to: Account, amountMicro: bigint, note: string | null) {
+  await db.transaction(async (tx) => {
+    const [t] = await tx
+      .insert(transfers)
+      .values({ fromAccountId: from.id, toAccountId: to.id, amountMicro, note })
+      .returning();
+    await credit(tx, from.id, -amountMicro, 'transfer', { transferId: t.id });
+    await credit(tx, to.id, amountMicro, 'transfer', { transferId: t.id });
+  });
 }
 
 /**

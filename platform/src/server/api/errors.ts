@@ -69,6 +69,7 @@ export const API_ERROR_CODES = [
   'invalid_recipient',
   'amount_too_small',
   'exceeds_sendable',
+  'transfers_paused',
   // uploaded exports (issue #33)
   'exports_unavailable',
   'exports_not_supported',

@@ -174,6 +174,20 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - A trader can send another trader what they earned, their balance less the grants they were given
     (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one
     transaction, like a trade. It stays off-chain and mints nothing, and grants can't be pooled into one account.
+  - **Transfers are paused** (issue #285, decided by Ben, December 2026): `TRANSFERS_ENABLED` in
+    `src/lib/transfer-limits.ts` is `false`. `sendTransfer` (`server/transfers.ts`), the only code that writes a
+    `transfers` row, refuses every new transfer with `403 transfers_paused` ("Transfers are paused"), so the API, an
+    agent's key and the site's form all stop there. A retry with the idempotency key of a transfer sent before the
+    pause still answers with that transfer. `GET /me` reports `sendableMicro` as 0. The portfolio and profiles show
+    no send form; the portfolio still lists past transfers and `GET /me/transfers` still answers, so balances still
+    add up. The OpenAPI spec and `/agent.md` say transfers are paused. The seed writes its transfers as rows from
+    before the pause. The table, its rows and the code stay. Grants, admin adjustments, market collateral,
+    crowdfunding and payouts are not transfers between traders and are not gated.
+
+    To turn transfers back on: set the flag to `true` (the form, `GET /me`, the seed and the docs follow it), delete
+    `tests/integration/transfers-paused.test.ts` and the "transfers are paused" block of `tests/unit/send-money.test.ts`,
+    and drop the `vi.mock` of `@/lib/transfer-limits` in `tests/integration/transfers.test.ts` and `engine.test.ts`,
+    which then does nothing.
 - **The chain is where the tokens live, and deposits and withdrawals move them.**
   - A deposit to the platform's address credits the ledger after enough confirmations.
   - A withdrawal debits the ledger and sends the tokens.

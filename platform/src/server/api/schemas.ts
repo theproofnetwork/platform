@@ -14,7 +14,7 @@ import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
-import { RECIPIENT_QUERY_MAX } from '@/lib/transfer-limits';
+import { RECIPIENT_QUERY_MAX, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
 import { BAN_REASON_MAX } from '../bans';
@@ -1339,6 +1339,7 @@ export const Me = z
     balanceMicro: Micro,
     sendableMicro: Micro.meta({
       description:
+        (TRANSFERS_ENABLED ? '' : 'Always 0 for now: transfers are paused. ') +
         'What you can send to another trader (`POST /me/transfers`): your balance less the grants you were given, never below 0. Only earned money moves.',
     }),
     institution: z

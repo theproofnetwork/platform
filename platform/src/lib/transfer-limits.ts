@@ -6,6 +6,18 @@ import { parseAmount } from './money';
  * the form and the API agree.
  */
 
+/**
+ * Whether traders can send each other money (issue #70). Off: transfers are
+ * paused (issue #285). `sendTransfer` refuses every new one with
+ * `403 transfers_paused`, and no page shows the send form; past transfers
+ * still show, and `GET /me/transfers` still lists them. To turn transfers back
+ * on, set this to `true` (see ARCHITECTURE.md, "Transfers are paused").
+ */
+export const TRANSFERS_ENABLED: boolean = false;
+
+/** What a refused transfer says while they are paused. */
+export const TRANSFERS_PAUSED_MESSAGE = 'Transfers are paused';
+
 /** The smallest transfer, `0.01 $𝕚`: against flooding a recipient with dust. */
 export const TRANSFER_MIN_MICRO = 10_000n;
 
