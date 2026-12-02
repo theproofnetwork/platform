@@ -6,6 +6,7 @@ import { Parameters } from '@/lib/contract/parameters';
 import { subjectOf } from '@/server/compute/submission';
 import { processOutbox } from '@/server/compute/outbox';
 import type { Db } from '@/server/ledger';
+import { copySubmission } from '@/server/submissions';
 import { MemoryAlarms } from '@/server/verification/alarms';
 
 /** The fields of the Lean verifier. */
@@ -96,8 +97,12 @@ export interface MadeUp {
   reason: string;
 }
 
-/** Ends the run of a submission as if a node had reported it. */
+/**
+ * Ends the run of a submission as if a node had reported it. One still being
+ * copied is copied first, as the minute's `finishSnapshots` would.
+ */
 export async function decide(db: Db, submissionId: string, { verdict, reason }: MadeUp): Promise<void> {
+  await copySubmission(submissionId, db);
   const now = new Date();
   const [run] = await db
     .update(runs)

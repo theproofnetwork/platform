@@ -1,9 +1,18 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import * as schema from '@/db/schema';
-import { accounts, challenges, marketAdminEvents, markets, orders, outcomes, positions } from '@/db/schema';
+import {
+  accounts,
+  challenges,
+  marketAdminEvents,
+  markets,
+  orders,
+  outcomes,
+  positions,
+  submissions,
+} from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
 import { EngineError } from './errors';
@@ -321,6 +330,7 @@ export async function quote(
   const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
   if (!market) throw new EngineError('not_found', `no market ${marketId}`);
   requireTradable(market, new Date());
+  await requireUndecided(database, market);
   const board = await readBoard(database, market);
   const index = outcomeIndex(board, outcomeId, marketId);
   const priced = priceTrade(board, index, sharesMicro, marketId);
@@ -361,6 +371,28 @@ function requireTradable(market: typeof markets.$inferSelect, now: Date): void {
   if (now.getTime() >= market.dueAt.getTime()) {
     throw new EngineError('market_closed', `market ${market.id} closed for trading at its due date`);
   }
+}
+
+/**
+ * Trading also stops once a submission that counts for the market has passed,
+ * before the market is resolved YES (`verification/outcome.ts`): a pass is
+ * public from then on (issue #144), and nobody may buy on it. Read in the
+ * order's transaction, after its market lock.
+ */
+async function requireUndecided(database: Executor, market: typeof markets.$inferSelect): Promise<void> {
+  const [passed] = await database
+    .select({ id: submissions.id })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, market.challengeId),
+        eq(submissions.verifierId, market.verifierId),
+        eq(submissions.status, 'passed'),
+        lte(submissions.createdAt, market.dueAt),
+      ),
+    )
+    .limit(1);
+  if (passed) throw new EngineError('market_not_open', `a submission for market ${market.id} has passed`);
 }
 
 /**
@@ -422,6 +454,7 @@ async function runTrade(
       if (replay) return sameOrder(replay, marketId, outcomeId, sharesMicro);
     }
     requireTradable(market, new Date());
+    await requireUndecided(tx, market);
 
     // The trader and the maker, in id order, as every write that moves money between accounts takes them.
     const account = (await lockAccounts(tx, [accountId, market.makerAccountId])).find((a) => a.id === accountId);

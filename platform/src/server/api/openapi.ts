@@ -510,7 +510,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 $𝕚`.',
         404: 'not_found',
-        409: 'market_not_open, market_closed, market_paused (an admin paused it) or insufficient_shares.',
+        409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), market_closed, market_paused (an admin paused it) or insufficient_shares.',
       },
     }),
   );
@@ -527,7 +527,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 $𝕚`.',
         404: 'not_found',
-        409: 'market_not_open, market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
+        409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
     }),
   );
@@ -553,13 +553,15 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored: `snapshotting` while its repository is copied, then `queued` while its run waits for a machine or is being verified. The same locators again return your own existing submission, or anyone’s `passed` one, with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again. After `couldnt_finish` or `stalled` a new one is queued while the market is open: before its due date, or, for its submitter, within 2 days of a `couldnt_finish` also past the due date (the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over). A `stalled` submission keeps the markets it counts for from resolving NO, even after a new one of the same locators is rejected, until an admin retries it or gives it up. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored, always as `snapshotting`: its repository is copied in the background, usually within a few minutes, and then it is `queued` while its run waits for a machine or is being verified (poll `GET /submissions/{id}` with your token). A new submission is answered `snapshotting` whether or not that commit was copied before, so the answer doesn’t tell whether someone else submitted it. A repository that can’t be copied ends it `couldnt_finish`, with the reason (such as `repository_unreachable` or `commit_not_found`). The same locators again return your own existing submission, or anyone’s `passed` one, with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again. After `couldnt_finish` or `stalled` a new one is queued while the market is open: before its due date, or, for its submitter, within 2 days of a `couldnt_finish` also past the due date (the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over). A `stalled` submission keeps the markets it counts for from resolving NO, even after a new one of the same locators is rejected, until an admin retries it or gives it up. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
-      ok: { status: 201, schema: S.Submission, description: 'The new submission: `snapshotting` or `queued`.' },
+      ok: { status: 201, schema: S.Submission, description: 'The new submission, `snapshotting`.' },
       errors: {
+        402: 'quota_exhausted: your verification quota can’t pay for its run as well as those of yours that wait. Nothing was stored.',
         404: 'not_found',
         409: 'market_not_open, or market_closed (past its due date, and not the same code again within 2 days of a `couldnt_finish`).',
+        429: 'rate_limited; too_many_runs (too many of your submissions wait or run); or too_many_snapshots (too many of your repositories are being copied, or were today). Nothing was stored.',
         422: 'invalid_job: the job doesn’t match what the verifier takes; verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions; exports_not_supported: the verifier takes no exports; export_not_uploaded: no upload of that file by you, or it is gone or older than 3 days. Nothing was queued.',
         503: 'verifier_not_ready: the market’s verifier’s images are being copied; try again in a few minutes. Nothing was queued.',
       },

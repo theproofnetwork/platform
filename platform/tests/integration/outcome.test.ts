@@ -6,7 +6,7 @@ import { runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { createMarket } from '@/server/engine';
 import type { Mail } from '@/server/mail';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { MemoryAlarms, OperatorAlarms, type Alarm, type Alarms } from '@/server/verification/alarms';
 import { afterVerdict, settleDue } from '@/server/verification/outcome';
 import { ANONYMOUS, EVERY_SUBMISSION, findEvidence, findMarket, findSubmission } from '@/server/views';
@@ -41,7 +41,11 @@ const locator = (n: number): SubmissionLocator => ({
   git: { repoUrl: 'https://github.com/example/solution', commit: String(n).padStart(40, '0') },
   params: { module: 'Solution' },
 });
-const submit = (n: number) => createSubmission({ marketId, accountId, locator: locator(n) });
+/** Copied now, as the minute's `finishSnapshots` would: a submission is stored being copied (issue #144). */
+const submit = async (n: number) => {
+  const made = await createSubmission({ marketId, accountId, locator: locator(n) });
+  return { ...made, submission: await copySubmission(made.submission.id) };
+};
 const row = async (id: string) => (await db.select().from(submissions).where(eq(submissions.id, id)))[0];
 const market = async () => (await db.select().from(markets).where(eq(markets.id, marketId)))[0];
 const expire = () => db.update(markets).set({ dueAt: new Date() }).where(eq(markets.id, marketId));

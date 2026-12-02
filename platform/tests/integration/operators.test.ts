@@ -8,7 +8,7 @@ import { openApiDocument } from '@/server/api/openapi';
 import { subjectOf } from '@/server/compute/submission';
 import { createMarket } from '@/server/engine';
 import { warnOfHeld } from '@/server/operators';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
 import { decide } from '../../scripts/stand-in';
@@ -54,6 +54,7 @@ beforeEach(async () => {
     dueAt: new Date(Date.now() + 30 * 86_400_000),
   }));
   submissionId = (await createSubmission({ marketId, accountId: prover.id, locator })).submission.id;
+  await copySubmission(submissionId);
   await stall(submissionId);
   admin = (await personWithToken('admin', ['read', 'trade', 'admin'])).token;
   trader = (await personWithToken('trader')).token;
@@ -178,6 +179,19 @@ describe('giving up on a stalled submission (issue #109)', () => {
   });
 });
 
+describe('the answer to an operator action on a submission that is not public (issue #144)', () => {
+  // #151 review, item 1: both read the submission back as the admin, who may see it.
+  it.each(['retry', 'give-up'])('issue #144 %s answers the admin 200 with the submission', async (action) => {
+    const res = await post(`/submissions/${submissionId}/${action}`, admin);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: submissionId, submitter: 'prover' });
+    expect(res.body.status).not.toBe('passed');
+    // Still not public.
+    expect((await api('GET', `/submissions/${submissionId}`)).status).toBe(404);
+    expect((await api('GET', `/submissions/${submissionId}`, { token: trader })).status).toBe(404);
+  });
+});
+
 describe('copying a failed image again (issue #109)', () => {
   it('issue #109 queues the failed copies of a verifier, without registering it again', async () => {
     await db.update(images).set({ status: 'failed', error: 'image_not_found', failures: 3 });
@@ -222,6 +236,8 @@ describe('a market a stalled submission holds (issue #109)', () => {
     const again = (await createSubmission({ marketId, accountId: proverId, locator: code })).submission;
     expect(again.createdAt.getTime()).toBeGreaterThan(dueAt.getTime());
     expect(again.countsAt).toEqual(first.createdAt);
+    // Copied as the minute would, so that it has a run to stall (issue #144).
+    await copySubmission(again.id);
     await stall(again.id);
     const alarms = new MemoryAlarms();
     expect(await warnOfHeld(db, alarms, new Date(dueAt.getTime() + 5_000))).toEqual([marketId]);

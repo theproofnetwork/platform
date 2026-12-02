@@ -36,6 +36,7 @@ import {
   buildLocator,
   countsFor,
   isPending,
+  pollEvery,
   repoName,
   shortCommit,
   HELD_TEXT,
@@ -80,7 +81,7 @@ export interface SubmitInitial {
  * The submit page (issue #68): what a proof must be and where it goes, the
  * form, what a pass would resolve and pay, and the submissions so far. The
  * table polls `GET /problems/{id}/submissions` while any is waiting for a
- * verdict.
+ * verdict, and slowly while a market is unresolved (`pollEvery`).
  */
 export function SubmitLive({ initial }: { initial: SubmitInitial }) {
   const { problem } = initial;
@@ -100,7 +101,10 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
   const [list, setList] = useState(initial.submissions);
   const passed = list.items.filter((s) => s.status === 'passed');
   const rest = list.items.filter((s) => s.status !== 'passed');
-  const pending = list.items.some((s) => isPending(s.status));
+  const every = pollEvery(
+    list.items.map((s) => s.status),
+    problem.markets,
+  );
   // A verifier that can't run takes no submissions: the form would only make a run nobody can judge.
   const notice = verifierNotice(initial.verifiers[target.verifierId]);
 
@@ -124,10 +128,10 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
   }, [problem.id]);
 
   useEffect(() => {
-    if (!pending) return;
-    const t = setInterval(() => document.visibilityState === 'visible' && void refresh(), 10_000);
+    if (every === null) return;
+    const t = setInterval(() => document.visibilityState === 'visible' && void refresh(), every);
     return () => clearInterval(t);
-  }, [pending, refresh]);
+  }, [every, refresh]);
 
   async function older() {
     if (!list.nextCursor) return;
@@ -431,8 +435,8 @@ export function SubmitForm({
       <Fine>
         {signedOut &&
           'Submitting needs an account: the repository and commit you typed are kept in this browser and are back here after you sign in. '}
-        Free up to your verification quota. Submitting the same commit again returns the earlier submission. A
-        submission is public at once.
+        Free up to your verification quota. Submitting the same commit again returns your earlier submission. Only you
+        and the admins see it until it passes.
       </Fine>
     </form>
   );

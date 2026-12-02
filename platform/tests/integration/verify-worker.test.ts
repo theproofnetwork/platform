@@ -1,6 +1,6 @@
 /** The verification Worker's routes, and from a submission to a resolved market, against a real Postgres. */
 import { createHash, randomUUID } from 'node:crypto';
-import { eq, ne } from 'drizzle-orm';
+import { asc, eq, ne } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
 import { fetches, fetchUsage, jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
@@ -11,7 +11,7 @@ import { expire, MAX_RETRIES } from '@/server/compute/queue';
 import { setWaker } from '@/server/compute/wake';
 import { queueSnapshotter } from '@/server/snapshots/queue';
 import { createMarket } from '@/server/engine';
-import { createSubmission, finishSnapshots } from '@/server/submissions';
+import { copySubmission, createSubmission, finishSnapshots } from '@/server/submissions';
 import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
 import { settleDue } from '@/server/verification/outcome';
 import { MemoryAlarms } from '@/server/verification/alarms';
@@ -92,8 +92,9 @@ const post = (path: string, auth: string | null, body?: unknown) =>
     }),
     deps,
   );
-const submit = (n = 1) =>
-  createSubmission({
+/** A submission, copied now as the minute's `finishSnapshots` would (issue #144: it is stored being copied). */
+const submit = async (n = 1) => {
+  const made = await createSubmission({
     marketId,
     accountId: proverId,
     locator: {
@@ -101,6 +102,8 @@ const submit = (n = 1) =>
       params: { module: 'Solution' },
     },
   });
+  return { ...made, submission: await copySubmission(made.submission.id, db) };
+};
 const at = (input: Lease['inputs'][string]) => {
   if (!('url' in input)) throw new Error('not in the store');
   return input;
@@ -658,8 +661,8 @@ describe('a submission whose copy takes long', () => {
     });
     expect(await finishSnapshots(db)).toBe(1);
     expect(await submission()).toMatchObject({ status: 'couldnt_finish', reason: 'commit_not_found' });
-    // Refused at once, it was never a submission.
-    await expect(submit(2)).rejects.toMatchObject({ code: 'commit_not_found' });
+    // Stored, then ended by its copy, like any other: the answer doesn't tell whether it was copied before (issue #144).
+    expect((await submit(2)).submission).toMatchObject({ status: 'couldnt_finish', reason: 'commit_not_found' });
     setSnapshotter(busy);
     await submit(3);
     const after = (hours: number) => new Date(Date.now() + hours * 3_600_000);
@@ -669,7 +672,11 @@ describe('a submission whose copy takes long', () => {
     expect(await finishSnapshots(db, after(23), alarms)).toBe(0);
     expect(await finishSnapshots(db, after(25), alarms)).toBe(1);
     expect(alarms.raised).toMatchObject([{ kind: 'retries_exhausted' }]);
-    expect((await db.select().from(submissions)).map((s) => s.status)).toEqual(['couldnt_finish', 'stalled']);
+    expect((await db.select().from(submissions).orderBy(asc(submissions.createdAt))).map((s) => s.status)).toEqual([
+      'couldnt_finish',
+      'couldnt_finish',
+      'stalled',
+    ]);
     expect(await settleDue(null, db)).toEqual([]);
   });
 
@@ -819,7 +826,14 @@ describe('quota', () => {
         git: { repoUrl: 'https://github.com/example/other', commit: String(i).padStart(40, '1') },
         params: { module: 'S' },
       };
-      await createSubmission({ marketId, accountId, locator, now: new Date(Date.now() - 60_000) });
+      const { submission } = await createSubmission({
+        marketId,
+        accountId,
+        locator,
+        now: new Date(Date.now() - 60_000),
+      });
+      // Its copy is asked for.
+      await copySubmission(submission.id, db);
       // Then ten runs of its own take all its room.
       for (let r = 0; r < 10; r++)
         full.push({ ...one, id: randomUUID(), accountId, status: 'running', subject: `challenge:${i}:${r}` });

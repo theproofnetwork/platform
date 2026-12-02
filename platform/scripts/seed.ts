@@ -66,7 +66,7 @@ import { storeFromSpec } from '@/server/snapshots/store';
 import { subjectOf } from '@/server/compute/submission';
 import { pause, voidIt } from '@/server/market-admin';
 import { requestUpload, setExportStore } from '@/server/exports';
-import { createExportSubmission, createSubmission } from '@/server/submissions';
+import { copySubmission, createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
 import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
@@ -690,8 +690,13 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
   }
   // Stays in the queue.
   for (const [market, by, n, outcome] of plan) {
-    if (outcome === 'queued')
-      await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
+    if (outcome === 'queued') {
+      const made = await createSubmission(
+        { marketId: market.id, accountId: by.id, locator: solution(by.handle, n) },
+        db,
+      );
+      await copySubmission(made.submission.id, db);
+    }
   }
   return plan.length;
 }
@@ -748,7 +753,8 @@ async function pauseAndVoid(open: SeededMarket[], admin: Account, prover: Accoun
     git: { repoUrl: `https://github.com/${prover.handle}/proofs`, commit: sha1(`submission:${prover.handle}:held`) },
     params: { module: 'Proofs.Main' },
   };
-  await createSubmission({ marketId: paused.id, accountId: prover.id, locator }, db);
+  const held = await createSubmission({ marketId: paused.id, accountId: prover.id, locator }, db);
+  await copySubmission(held.submission.id, db);
   const voided = open.filter((m) => m.challengeSlug === 'collatz')[1];
   await voidIt(voided.id, admin.id, 'The challenge states an easier theorem than the conjecture.', db);
   return 2;
@@ -1427,6 +1433,7 @@ async function closeMarkets(closed: SeededMarket[], people: Account[]) {
       params: { module: 'Proofs.Main' },
     };
     const { submission } = await createSubmission({ marketId: market.id, accountId: by.id, locator }, db);
+    await copySubmission(submission.id, db);
     await moveIntoPast(market);
     await db.execute(sql`
       update submissions s set created_at = m.due_at - interval '20 hours', counts_at = m.due_at - interval '20 hours'

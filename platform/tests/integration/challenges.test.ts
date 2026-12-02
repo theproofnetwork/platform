@@ -6,7 +6,7 @@ import { runs } from '@/db/verify-schema';
 import { Manifest } from '@/lib/contract';
 import { createMarket } from '@/server/engine';
 import { createChallenge } from '@/server/challenges';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
@@ -111,8 +111,11 @@ describe('a challenge', () => {
     const dueAt = new Date(Date.now() + 86_400_000);
     const market = await createMarket({ challengeId: challenge.id, creatorId: account, dueAt }, db);
     const prover = (await makeTrader('prover')).id;
-    const submit = (params: Record<string, string>) =>
-      createSubmission({ marketId: market.marketId, accountId: prover, locator: { git, params } });
+    const submit = async (params: Record<string, string>) => {
+      const made = await createSubmission({ marketId: market.marketId, accountId: prover, locator: { git, params } });
+      await copySubmission(made.submission.id);
+      return made;
+    };
     await expect(submit({ module: 'M' })).rejects.toMatchObject({ code: 'invalid_job' });
     await submit({ entry: 'main' });
     expect((await submit({ entry: 'main' })).created).toBe(false);

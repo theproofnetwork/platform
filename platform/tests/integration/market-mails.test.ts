@@ -23,7 +23,7 @@ import {
   sendMarketMails,
 } from '@/server/market-mails';
 import { consume } from '@/server/ratelimit';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { unsubscribeToken } from '@/server/unsubscribe';
 import { settleDue } from '@/server/verification/outcome';
 import { decide } from '../../scripts/stand-in';
@@ -108,8 +108,11 @@ const locator = (): SubmissionLocator => ({
   git: { repoUrl: 'https://github.com/example/solution', commit: String(++commit).padStart(40, '0') },
   params: { module: 'Solution' },
 });
+/** Copied now, as the minute's `finishSnapshots` would: a submission is stored being copied (issue #144). */
 const submit = async (market = marketId) =>
-  (await createSubmission({ marketId: market, accountId: prover.account.id, locator: locator() })).submission;
+  copySubmission(
+    (await createSubmission({ marketId: market, accountId: prover.account.id, locator: locator() })).submission.id,
+  );
 const laterMarket = async () =>
   (
     await createMarket({
