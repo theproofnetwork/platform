@@ -18,7 +18,7 @@ import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger } from '.
  */
 export async function Navbar() {
   const viewer = await viewerFromHeaders(await headers());
-  const links = navLinks(viewer !== null, viewer?.isAdmin === true);
+  const links = navLinks(viewer !== null);
   const worth = viewer ? await accountNetWorth(viewer.account) : null;
   const change = worth ? signedPctShort(worth.netWorthMicro - worth.fundedMicro, worth.fundedMicro) : null;
   const changeClass =

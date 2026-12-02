@@ -115,6 +115,20 @@ Copy the code in, without making acceptodds a shared dependency.
 
 Migrations run as their own step, and `src/db/grants.ts` sets what each role may do after them.
 
+### Admin views live in a separate dashboard
+
+What the verification backend is doing (nodes, jobs, archives, snapshots, image copies, the outbox, alarms and the
+platform's budget) is not shown by the platform. Operators see it on a private dashboard at dashboard.qedmarket.com
+(repository `theproofnetwork/qedmarket-dashboard`), which reads the prod Postgres directly as a read-only role (#293).
+That role, not `app`, is what may read `verify.archives` and `verify.nodes` (never a node's `token_sha256`).
+
+The reason: these views were internal-only read endpoints (under `GET /api/v1/admin/`) and a page (`/admin`) that no
+trader or agent needs, in the public API and the web Worker only for operators, and they made `app` read tables it
+otherwise never touches. Admin _actions_ stay in `/api/v1` (pause, resume and void a market, verifier and challenge
+blocks, image and submission retries, bans, tags), so they keep their schemas, checks and audit trail; the dashboard
+calls them with each admin's own admin-scoped token. The in-page admin controls on problem, profile and submission
+pages stay for now.
+
 ## Currency and ledger
 
 The currency is a crypto token we mint ourselves, called QED here, with no real value at first.

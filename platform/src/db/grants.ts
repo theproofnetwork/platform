@@ -1,7 +1,10 @@
 import type { Pool } from 'pg';
 
-/** Of `verify.nodes`, what the web app reads for the admin board (issue #81): all but `token_sha256`. */
-const NODE_COLUMNS_APP_READS = [
+/**
+ * Of `verify.nodes`, all but `token_sha256`: what a role outside verification may read of a node. The web app reads
+ * none of it since the admin board left it (#293); a read-only role for the operators' dashboard may.
+ */
+export const NODE_COLUMNS_APP_READS = [
   'id',
   'pool',
   'cpus',
@@ -28,18 +31,16 @@ const NODE_COLUMNS_APP_READS = [
  * `verify` writes only its own schema, so it can't touch markets or play money; it reads whether an account is
  * the platform's, and nothing else of an account.
  * `app` queues jobs, tops up and opens wallets and reads the outbox, but can't
- * change a job once it's queued or rewrite the usage ledger. For the admin
- * board (issue #81) it also reads archives and nodes, but never a node's token
- * hash (`NODE_COLUMNS_APP_READS`), and it writes neither. It reads which
- * migrations ran, for `/healthz` and the deploy's check (issue #241).
+ * change a job once it's queued or rewrite the usage ledger, and it reads neither
+ * archives nor nodes. It reads which migrations ran, for `/healthz` and the
+ * deploy's check (issue #241).
  */
 const GRANTS: Record<'app' | 'verify', string[]> = {
   app: [
     'grant usage on schema public, verify to app',
     'grant select, insert, update, delete on all tables in schema public to app',
     'grant usage on all sequences in schema public, verify to app',
-    'grant select on verify.wallets, verify.usage_entries, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.outbox, verify.images, verify.cloud_spend, verify.fetch_usage, verify.archives to app',
-    `grant select (${NODE_COLUMNS_APP_READS}) on verify.nodes to app`,
+    'grant select on verify.wallets, verify.usage_entries, verify.fetches, verify.runs, verify.steps, verify.jobs, verify.outbox, verify.images, verify.cloud_spend, verify.fetch_usage to app',
     'grant insert on verify.images to app',
     'grant update (name, status, failures, error) on verify.images to app',
     'grant insert on verify.fetches, verify.runs, verify.steps, verify.jobs, verify.wallets, verify.usage_entries to app',

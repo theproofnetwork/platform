@@ -88,7 +88,7 @@ export async function decide(db: Db, submissionId: string, { verdict, reason }: 
     )
     .returning();
   if (!run) throw new Error('the submission has no run');
-  // As if a node had done its job: none is left in the queue (the admin board shows it, issue #81).
+  // As if a node had done its job: none is left in the queue (the operators' dashboard shows it).
   await db
     .update(jobs)
     .set({ status: 'done', endedAt: now })

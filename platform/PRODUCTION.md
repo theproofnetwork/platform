@@ -199,7 +199,7 @@ QEDMARKET_TOKEN=px_live_… python3 -I scripts/create_markets.py \
 2. To go public, delete `SITE_PASSWORD` (`wrangler secret delete`).
 3. Check: sign-up mail arrives; `/healthz`; the verifier page shows the tick and `ready`; one market's page; a
    submission of a known proof passes (as `npm run e2e:staging` does on staging, by hand on a test market that is
-   then voided); the admin board (`/admin`) shows machines starting and stopping.
+   then voided); the dashboard (dashboard.qedmarket.com) shows machines starting and stopping.
 
 ## Afterwards
 
