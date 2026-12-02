@@ -62,6 +62,7 @@ const ROUTES = [
   'challenges/[id]/source/archive',
   'submissions/[id]/retry',
   'submissions/[id]/give-up',
+  'exports',
   'me',
   'me/mentions',
   'me/positions',

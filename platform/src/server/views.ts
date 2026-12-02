@@ -1829,10 +1829,16 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     challengeId: s.challengeId,
     verifierId: s.verifierId,
     submitter: handle,
-    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params },
+    locator:
+      s.repoUrl !== null && s.commit !== null
+        ? { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params }
+        : { export: { sha256: s.sha256, bytes: s.exportBytes ?? 0 }, source: s.exportSource },
     snapshot: snapshotOf(s),
     sources: sourcesOf('submission', s),
-    sourceUrl: linkOf(s, parametersOf(v).submission.fields, s.params),
+    sourceUrl:
+      s.repoUrl !== null && s.commit !== null
+        ? linkOf({ repoUrl: s.repoUrl, commit: s.commit }, parametersOf(v).submission.fields, s.params)
+        : null,
     status: s.status,
     reason: s.reason,
     message: s.message,

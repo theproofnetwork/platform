@@ -73,6 +73,32 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 The platform stores repositories as git bundles, copied when the challenge or the submission is made.
 What is in them is entirely the verifier's business.
 
+### Uploaded exports (issue #33)
+
+A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,
+compressed with zstd), for a verifier whose manifest has the entry point `verify_export`. It is for proofs whose
+build is too large or slow for our machines: none of the prover's code runs here, only the checks, on the exported
+terms. The choices, and why:
+
+- **Straight to R2.** The browser or agent PUTs the file to a presigned URL (`src/verify-worker/exports.ts`). A Worker's
+  request body is far smaller than an export, and only the verification Worker holds the store's credentials, so the
+  web app asks it to sign. The URL signs the length and the sha256, so R2 takes no other bytes under that name.
+- **Keyed by account and hash** (`uploads/exports/<account>/<sha256>.zst`, `exportKey`). A file counts as uploaded only
+  by whoever sent its bytes: the hash is public on every submission's page, so a content-only key would let anyone
+  submit someone else's export as their own. What is judged is still the hash: a pass on it is everybody's, as a
+  commit's is.
+- **Kept a week, used for three days.** R2's lifecycle deletes `uploads/` after 7 days (`infra/cloudflare/environment`);
+  a submission takes an upload at most 3 days old (`EXPORT_FRESH_MS`), so its run can still read it. A verdict keeps
+  only the hash. An operator can't retry a stalled one whose file is gone.
+- **Hashed in pieces in the browser** (`src/lib/sha256.ts`, our own SHA-256 tested against Node's): WebCrypto
+  only hashes a whole buffer, and a gigabyte at once can be more than a tab may hold. A small function, not a
+  dependency.
+- **Counted per account** (`export_uploads`): 20 uploads and 5 GB a day, counted when the URL is handed out, since the
+  store can't count.
+- **A submission without a repository.** `submissions.repo_url` and `commit` are null for an export, `export_bytes`
+  and `export_source` set (a check constraint keeps it one or the other). The source link is the prover's word,
+  shown as unverified. The rest (reuse, due dates, paused markets, quotas) is as for a repository.
+
 How to write one: [verifiers/README.md](../verifiers/README.md).
 The Lean verifier: [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier) (folder `src`).
 
