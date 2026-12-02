@@ -31,7 +31,7 @@ else: the domain must be on `config/institution-domains.json` (generated; edit `
 or the exact address invited by an admin (`server/invites.ts`, `POST /admin/invites`, #276),
 with the institution the admin set. Ask `institutionFor`, never the domain list alone.
 A refused address is told to apply for access by mailing `CONTACT_EMAIL` (hello@qedmarket.com, `lib/contact.ts`);
-an admin then invites it with an affiliation, from the admin dashboard (`theproofnetwork/qedmarket-dashboard`) or `/admin`.
+an admin then invites it with an affiliation, on the admin dashboard (`theproofnetwork/qedmarket-dashboard`, `/invites`).
 It mails a 6-digit code and a link. Confirming makes the account and its grant, and `/verify-email` then asks for a
 name and an optional password. People sign in with a mailed link or that password.
 
