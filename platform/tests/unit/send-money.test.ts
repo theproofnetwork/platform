@@ -2,9 +2,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  earnedOf,
   recipientQuery,
   RECIPIENT_QUERY_MAX,
   sendableOf,
+  TRANSFER_DAILY_MAX_MICRO,
   TRANSFER_MIN_MICRO,
   TRANSFERS_ENABLED,
   transferAmount,
@@ -21,8 +23,19 @@ describe('the send form (issue #70)', () => {
     const grant = 1_000_000_000n;
     expect(sendableOf(grant, grant)).toBe(0n); // a fresh account
     expect(sendableOf(grant - 300_000_000n, grant)).toBe(0n); // spent some, earned nothing
-    expect(sendableOf(grant + 200_000_000n, grant)).toBe(200_000_000n); // made 200
+    expect(earnedOf(grant + 200_000_000n, grant)).toBe(200_000_000n); // made 200
+    expect(sendableOf(grant + 50_000_000n, grant)).toBe(50_000_000n); // made 50, under the daily cap
     expect(sendableOf(5_000_000n, 0n)).toBe(5_000_000n); // never granted: received or earned it all
+  });
+
+  it('I70 (review of #97, item 1): sends at most 100 in any 24 hours, whatever was earned', () => {
+    const grant = 1_000_000_000n;
+    expect(TRANSFER_DAILY_MAX_MICRO).toBe(100_000_000n);
+    expect(sendableOf(grant + 500_000_000n, grant)).toBe(TRANSFER_DAILY_MAX_MICRO); // made 500: 100 today
+    expect(sendableOf(grant + 500_000_000n, grant, 60_000_000n)).toBe(40_000_000n); // sent 60 today
+    expect(sendableOf(grant + 500_000_000n, grant, 100_000_000n)).toBe(0n);
+    expect(sendableOf(grant + 500_000_000n, grant, 150_000_000n)).toBe(0n); // never below 0
+    expect(sendableOf(grant + 20_000_000n, grant, 60_000_000n)).toBe(20_000_000n); // earnings bind first
   });
 
   it('I70: reads the amount, and says what is wrong with it: unreadable, under 0.01, more than can be sent', () => {
@@ -51,6 +64,11 @@ describe('the send form (issue #70)', () => {
     expect(onProfile).toContain('You can send up to');
     expect(onProfile).toContain('25.00');
     expect(onProfile).not.toContain('a handle or a name');
+    // The rules, in the form: earned money only, the daily cap, and what that means for someone who borrowed.
+    expect(onProfile).toContain('at most 100.00');
+    expect(onProfile).toMatch(
+      /if you borrowed money and your cash is now below your grants, you can pay it back only once/,
+    );
 
     const onPortfolio = renderToStaticMarkup(createElement(SendMoney, { self: 'alice', sendableMicro: '25000000' }));
     expect(onPortfolio).toContain('>To<');

@@ -1344,7 +1344,7 @@ export const Me = z
     sendableMicro: Micro.meta({
       description:
         (TRANSFERS_ENABLED ? '' : 'Always 0 for now: transfers are paused. ') +
-        'What you can send to another trader (`POST /me/transfers`): your balance less the grants you were given, never below 0. Only earned money moves.',
+        'What you can send to another trader now (`POST /me/transfers`): your balance less the grants you were given, never below 0, and at most what is left of `100 $𝕚` in any 24 hours. Only earned money moves.',
     }),
     institution: z
       .string()
@@ -1498,7 +1498,7 @@ export const TransferRequest = z
       description: 'The recipient’s handle: any trader, person or agent (`GET /accounts?q=` finds one).',
     }),
     amountMicro: MicroInput.meta({
-      description: `${MICRO_DESCRIPTION} At least 10,000 (\`0.01 $𝕚\`) and at most your \`sendableMicro\` (\`GET /me\`). A JSON integer is also accepted.`,
+      description: `${MICRO_DESCRIPTION} At least 10,000 (\`0.01 $𝕚\`) and at most your \`sendableMicro\` (\`GET /me\`), which includes the daily cap. A JSON integer is also accepted.`,
     }),
     note: z
       .string()
