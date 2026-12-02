@@ -842,7 +842,7 @@ async function seedBan(open: SeededMarket[], admin: Account) {
 }
 
 /**
- * Something on every part of the admin board (issue #81): a compute node
+ * Something on every part of the operators' dashboard (#293), which reads the database directly: a compute node
  * working on the queued submission, an idle fetch node, a benched one and one
  * that ended; an archive that job adds to; an image that couldn't be copied;
  * this month's cloud spend past half the cap, with its alarm, and a stalled

@@ -1483,6 +1483,8 @@ describe('database roles', () => {
     'update verify.outbox set kind = null',
     'update verify.usage_entries set free_micro = 0',
     'delete from verify.wallets',
+    'select 1 from verify.archives',
+    'select id from verify.nodes',
     'create table public.x (y int)',
   ])('app may not: %s', async (statement) => {
     // Postgres 14 and older let everyone create in `public`; ours is newer.
