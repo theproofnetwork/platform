@@ -160,14 +160,7 @@ export async function MarketsView({
   const shown = shownOf(one(sp.shown));
   const except = { exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined };
 
-  // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
-  // then onboarding an AI agent, until they have one. Read alongside the lists, which it doesn't wait on.
-  const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
-  const onboarding = (async () => {
-    const tutorial = account && (await hasAgentKey(account)) ? null : explored ? 'agent' : 'start';
-    return { tutorial, example: tutorial === 'start' ? await tutorialExample() : undefined };
-  })();
-  const [held, followed, all, tags, { tutorial, example }] = await Promise.all([
+  const [held, followed, all, tags] = await Promise.all([
     // One row per problem, like the other lists; the row lists every market held on it.
     pins ? section({ status, heldBy: me, grouped: true }, one(sp.hcursor), SECTION_PAGE) : null,
     // Grouped, `exceptHeldBy` leaves out every problem with a market in "My positions".
@@ -187,23 +180,29 @@ export async function MarketsView({
       shown,
     ),
     listTags({ limit: TAGS_MORE }),
-    onboarding,
   ]);
-  // The cards, the viewer's holdings and their positions need only the lists, so they are read together.
-  const heldOn = held && me && held.items.length > 0 ? held.items.map((m) => m.problem.id) : null;
-  const [cardList, holdings, positions] = await Promise.all([
-    cardsFor([...(held?.items ?? []), ...(followed?.items ?? []), ...all.items]),
-    heldOn && me ? heldShares(me, heldOn, status) : undefined,
-    heldOn && me ? accountPositions(me) : [],
-  ]);
+  const cardList = await cardsFor([...(held?.items ?? []), ...(followed?.items ?? []), ...all.items]);
   const cards = new Map(cardList.map((c) => [c.focus, c]));
+  const holdings =
+    held && me
+      ? await heldShares(
+          me,
+          held.items.map((m) => m.problem.id),
+          status,
+        )
+      : undefined;
   // Each holding's P/L, as the portfolio works it out (`positionChange`), by market and outcome:
   // only while the market trades, what selling it all would pay against what it cost.
   const pnl = new Map<string, { change: bigint; basis: bigint }>();
-  if (holdings && holdings.size > 0)
-    for (const p of positions)
+  if (holdings && holdings.size > 0 && me)
+    for (const p of await accountPositions(me))
       if (p.saleValueMicro !== null)
         pnl.set(`${p.marketId}:${p.outcome}`, { change: p.saleValueMicro - p.costBasisMicro, basis: p.costBasisMicro });
+  // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
+  // then onboarding an AI agent, until they have one.
+  const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
+  const tutorial = account && (await hasAgentKey(account)) ? null : explored ? 'agent' : 'start';
+  const example = tutorial === 'start' ? await tutorialExample() : undefined;
   const cookieJar = await cookies();
   const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';
   const followingOpen = cookieJar.get(FOLLOWING_COOKIE)?.value !== '0';

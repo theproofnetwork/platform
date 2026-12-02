@@ -33,7 +33,8 @@ import {
   requireReady,
   setVerifierOfficial,
 } from '../challenges';
-import { createSubmission } from '../submissions';
+import { requestUpload } from '../exports';
+import { createExportSubmission, createSubmission } from '../submissions';
 import { sendableMicro, sendTransfer } from '../transfers';
 import { abandonSubmission, retryImages, retrySubmission } from '../operators';
 import * as marketAdmin from '../market-admin';
@@ -510,13 +511,20 @@ export const postSubmission = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.SubmitRequest);
-  const { submission, created } = await createSubmission({
-    marketId: market.id,
-    accountId: principal.account.id,
-    locator: body.locator,
-  });
+  const input = { marketId: market.id, accountId: principal.account.id };
+  const { submission, created } =
+    'export' in body.locator
+      ? await createExportSubmission({ ...input, locator: body.locator })
+      : await createSubmission({ ...input, locator: body.locator });
   const view = await views.findSubmission(submission.id, views.readerOf(principal));
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
+});
+
+/** Where to upload an export (issue #33), counted against the account's day. */
+export const postExport = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.ExportUploadRequest);
+  return respond(S.ExportUpload, await requestUpload(principal.account.id, body), { principal });
 });
 
 /**

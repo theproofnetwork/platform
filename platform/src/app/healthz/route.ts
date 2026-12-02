@@ -16,15 +16,11 @@ export async function GET() {
   const { version, commit, startedAt } = runningVersion();
   const running = { version, commit, startedAt: startedAt.toISOString() };
   const headers = { 'Cache-Control': 'no-store' };
-  // Both at once: `appliedMigration` never throws, so it needn't wait to hear the database is up.
-  const [reachable, migration] = await Promise.all([
-    checkDatabase().then(
-      () => true,
-      () => false,
-    ),
-    appliedMigration(),
-  ]);
-  if (!reachable)
+  try {
+    await checkDatabase();
+  } catch {
     return NextResponse.json({ status: 'error', database: 'unreachable', ...running }, { status: 503, headers });
+  }
+  const migration = await appliedMigration();
   return NextResponse.json({ status: 'ok', database: 'ok', migration, ...running }, { headers });
 }

@@ -46,6 +46,28 @@ export const standIn: Manifest = Manifest.parse({
   },
 });
 
+/** The stand-in that also judges uploaded exports (`verify_export`, issue #33), as the Lean verifier does. */
+export const standInWithExports: Manifest = Manifest.parse({
+  ...standIn,
+  entrypoints: {
+    ...standIn.entrypoints,
+    verify_export: {
+      inputs: ['challenge', 'export'],
+      steps: [
+        {
+          name: 'judge',
+          group: 'check',
+          image: STAND_IN_IMAGE,
+          command: ['x'],
+          inputs: ['job.challenge', 'job.export'],
+          limits: { pids: 10 },
+          check: true,
+        },
+      ],
+    },
+  },
+});
+
 /** The stand-in with a check of challenges first (`check_challenge`), as a verifier may have (issue #72). */
 export const standInChecking: Manifest = Manifest.parse({
   ...standIn,

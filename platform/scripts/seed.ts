@@ -62,7 +62,8 @@ import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/ser
 import { storeFromSpec } from '@/server/snapshots/store';
 import { subjectOf } from '@/server/compute/submission';
 import { pause, voidIt } from '@/server/market-admin';
-import { createSubmission } from '@/server/submissions';
+import { requestUpload, setExportStore } from '@/server/exports';
+import { createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
 import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
@@ -70,7 +71,7 @@ import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-s
 import { digestOf, imagesOf } from '@/server/compute/images';
 import { lease, monthOf, recordCloudSpend } from '@/server/compute/queue';
 import { settleDue } from '@/server/verification/outcome';
-import { decide, standIn, type MadeUp } from './stand-in';
+import { decide, standIn, standInWithExports, type MadeUp } from './stand-in';
 
 const db = getDb();
 const DAY = 86_400_000;
@@ -379,7 +380,11 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     .update(verifiers)
     .set({ createdAt: new Date(Date.now() - 120 * DAY), blockedReason: 'Replaced by a newer version.' })
     .where(eq(verifiers.id, earlier.id));
-  return createVerifier({ ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), slug: 'lean' }, db);
+  // The current one also takes uploaded exports (issue #33), as the Lean verifier does.
+  return createVerifier(
+    { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest: standInWithExports, slug: 'lean' },
+    db,
+  );
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
@@ -678,6 +683,42 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     if (outcome === 'queued')
       await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
   }
+  return plan.length;
+}
+
+/**
+ * Proofs submitted as exports their provers built and uploaded (issue #33): the dev trader's, one judged and
+ * one waiting. Nothing is uploaded: a store that only remembers what it was told stands in for R2.
+ */
+async function seedExports(open: SeededMarket[], dev: Account) {
+  const stored = new Map<string, number>();
+  const at = new Date().toISOString();
+  setExportStore({
+    async placeExport(accountId, sha256, bytes) {
+      stored.set(`${accountId}/${sha256}`, bytes);
+      const url = `https://store.invalid/uploads/exports/${accountId}/${sha256}.zst`;
+      return { url, method: 'PUT', headers: {}, expiresAt: at };
+    },
+    async exportStored(accountId, sha256) {
+      const bytes = stored.get(`${accountId}/${sha256}`);
+      return bytes === undefined ? null : { bytes, uploadedAt: at };
+    },
+  });
+  const plan: Array<[slug: string, n: number, outcome: MadeUp | 'queued', source: string | null]> = [
+    ['collatz', 1, { verdict: 'rejected', reason: 'statement_mismatch' }, 'https://github.com/dev/proofs'],
+    ['goldbach-small', 1, 'queued', null],
+  ];
+  for (const [slug, n, outcome, source] of plan) {
+    const market = open.find((m) => m.challengeSlug === slug)!;
+    const sha = sha256(`export:${dev.handle}:${slug}:${n}`);
+    await requestUpload(dev.id, { sha256: sha, bytes: 40_000_000 + n }, db);
+    const { submission } = await createExportSubmission(
+      { marketId: market.id, accountId: dev.id, locator: { export: { sha256: sha }, source } },
+      db,
+    );
+    if (outcome !== 'queued') await decide(db, submission.id, outcome);
+  }
+  setExportStore(null);
   return plan.length;
 }
 
@@ -1479,7 +1520,7 @@ async function main() {
   const trades = await seedTrades(open, traders);
   await seedSettlements(open, dev.dev);
   const crowdTrades = await seedRankingCrowd(open, dev.dev);
-  const submissions = await seedSubmissions(open, people, bots, dev.dev);
+  const submissions = (await seedSubmissions(open, people, bots, dev.dev)) + (await seedExports(open, dev.dev));
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);

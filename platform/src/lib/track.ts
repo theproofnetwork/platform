@@ -81,6 +81,8 @@ export type EventName =
 export interface EventData {
   /** A refusal or failure: the error code, never its message. */
   reason?: string;
+  /** What a proof was submitted as (issue #33). */
+  kind?: 'repository' | 'export';
   side?: 'buy' | 'sell';
   /** The outcome traded. */
   outcome?: 'yes' | 'no';
