@@ -36,9 +36,9 @@ const r = (n: number) => Math.round(n * 100) / 100;
 export function chartPaths(series: ChartSeries[], box: ChartBox, now: number): ChartPaths[] {
   const pad = box.pad ?? 0;
   const starts = series.flatMap((s) => (s.points.length > 0 ? [s.points[0].at] : []));
-  const t0 = Math.min(now, ...starts);
-  // With no history at all, every line is flat: any span draws it.
-  const span = now - t0 || 1;
+  // With no history at all (no market has traded), every line is flat across the whole box: any span draws it.
+  const t0 = Math.min(now - 1, ...starts);
+  const span = now - t0;
   const x = (t: number) => r(((Math.min(Math.max(t, t0), now) - t0) / span) * box.width);
   const y = (p: number) => r(pad + (1 - Math.min(Math.max(p, 0), 1)) * (box.height - 2 * pad));
 

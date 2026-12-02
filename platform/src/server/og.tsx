@@ -236,6 +236,9 @@ export function trackUnfurl(req: Request, page: 'home' | 'problem' | 'comment', 
   });
 }
 
+/** Raise when the drawing changes: a deploy leaves the cache as it was, and older copies are then never served. */
+const PREVIEW_VERSION = 2;
+
 /** When a cached preview was drawn, in ms: kept on the cached copy, so its age is known when served. */
 const MADE = 'x-preview-made';
 
@@ -259,7 +262,7 @@ export async function cachedPreview(req: Request, path: string, draw: () => Prom
   const cache = edgeCache();
   const origin = siteOrigin() ?? new URL(req.url).origin;
   // Under a path no page has, so it can't be mistaken for one: `/__preview/problems/7`, `/__preview/`.
-  const key = new Request(`${origin}/__preview${path}`);
+  const key = new Request(`${origin}/__preview/v${PREVIEW_VERSION}${path}`);
   const crawler = isCrawler(req.headers.get('user-agent'));
   if (cache) {
     const hit = await cache.match(key).catch(() => undefined);

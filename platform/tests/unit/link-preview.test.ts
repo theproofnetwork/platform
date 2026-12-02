@@ -37,6 +37,19 @@ describe('link previews: the price chart', () => {
     expect(flat.line).toBe('M0,60 H100');
   });
 
+  it('draws markets that never traded flat across the whole box', () => {
+    const [a, b] = chartPaths(
+      [
+        { points: [], yes: 0.5 },
+        { points: [], yes: 0.25 },
+      ],
+      box,
+      1_000,
+    );
+    expect(a.line).toBe('M0,50 H100');
+    expect(b.line).toBe('M0,75 H100');
+  });
+
   it('keeps the padding free and clamps prices to 0–100%', () => {
     const [p] = chartPaths([{ points: [{ at: 0, yes: 1.2 }], yes: -0.1 }], { width: 100, height: 100, pad: 10 }, 10);
     expect(p.line).toBe('M0,10 H100 V90');
@@ -157,7 +170,7 @@ describe('link previews: cached, and never redrawn for a crawler', () => {
     expect(first.headers.get('Cache-Control')).toBe('public, max-age=3600');
     expect([...new Uint8Array(await first.arrayBuffer())]).toEqual([1, 2, 3]);
     await vi.waitFor(() => expect(cache.put).toHaveBeenCalledOnce());
-    expect([...store.keys()]).toEqual([expect.stringMatching(/\/__preview\/problems\/7$/)]);
+    expect([...store.keys()]).toEqual([expect.stringMatching(/\/__preview\/v\d+\/problems\/7$/)]);
 
     await cachedPreview(by('Slackbot-LinkExpanding 1.0'), '/problems/7', draw);
     expect(draw).toHaveBeenCalledOnce();
