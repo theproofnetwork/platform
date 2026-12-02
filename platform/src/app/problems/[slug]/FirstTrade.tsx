@@ -27,8 +27,8 @@ export function markFirstTradeShown(): void {
 /** What a first trade says, to copy or post: "I bet that … will be proved by …. What do you think?" */
 export function firstTradeStatement(t: { side: 'yes' | 'no'; title: string; due: string }): string {
   return t.side === 'yes'
-    ? `I bet that ${t.title} will be proved in Lean by ${t.due}. What do you think?`
-    : `I bet that ${t.title} won't be proved in Lean by ${t.due}. What do you think?`;
+    ? `I bet that ${t.title} will be proven in Lean by ${t.due}. What do you think?`
+    : `I bet that ${t.title} won't be proven in Lean by ${t.due}. What do you think?`;
 }
 
 const COLORS = ['#1a7f37', '#b31b1b', '#1f4e8c', '#1d1d1d', '#c9a227'];

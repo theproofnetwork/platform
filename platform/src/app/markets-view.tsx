@@ -40,7 +40,7 @@ import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { HeadlineArmCookie } from '@/components/HeadlineArm';
-import { HEADLINE_COOKIE, HEADLINES, headlineArm } from '@/lib/headline';
+import { HEADLINE_COOKIE, HEADLINE_TEST_RUNNING, HEADLINES, headlineArm } from '@/lib/headline';
 import { mightBeSignedIn } from '@/server/page-viewer';
 import {
   accountPositions,
@@ -185,7 +185,7 @@ export async function MarketsView({
   const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';
   const followingOpen = cookieJar.get(FOLLOWING_COOKIE)?.value !== '0';
   const onboardingOpen = cookieJar.get(ONBOARDING_COOKIE)?.value !== '0';
-  // The headline's A/B arm (#171), kept in a cookie once shown.
+  // The headline's A/B arm (#171), kept in a cookie once shown; the default while the test is paused.
   const headline = headlineArm(cookieJar.get(HEADLINE_COOKIE)?.value);
   const signedInGuess = mightBeSignedIn(cookieJar.getAll().map((c) => c.name));
 
@@ -275,7 +275,7 @@ export async function MarketsView({
                 {HEADLINES[headline].title}
               </h1>
               <p className="mt-1.5 text-[16px] text-subtle">{HEADLINES[headline].subtitle}</p>
-              <HeadlineArmCookie arm={headline} />
+              {HEADLINE_TEST_RUNNING && <HeadlineArmCookie arm={headline} />}
               <p className="mt-1 font-sans text-[13px] text-muted">
                 <a href={REPOSITORY_URL} className="hover:underline">
                   Source on GitHub
