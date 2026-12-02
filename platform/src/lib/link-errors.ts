@@ -8,6 +8,8 @@
  * which works for every account.
  */
 
+import { APPLY_FOR_ACCESS } from './contact';
+
 export const LINK_USED = 'LINK_USED';
 
 const MESSAGES: Record<string, string> = {
@@ -18,7 +20,7 @@ const MESSAGES: Record<string, string> = {
   USER_NOT_FOUND: 'That link is for an address with no account. Sign up again for a new one.',
   [LINK_USED]:
     'That link was already used, so your address is confirmed. Sign in, or email yourself a sign-in link below.',
-  EMAIL_DOMAIN_NOT_ALLOWED: 'That address is not at an institution on our list, and has no invite.',
+  EMAIL_DOMAIN_NOT_ALLOWED: `That address is not at an institution on our list, and has no invite. ${APPLY_FOR_ACCESS}`,
 };
 
 /** What to tell the person, or `null` when there is no error. Unknown codes get a general message, never the code. */

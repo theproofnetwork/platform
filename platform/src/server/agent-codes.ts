@@ -18,6 +18,7 @@ import { userForEmail } from './onboarding';
 import { consume, rateLimitHeaders, type RateLimitConfig } from './ratelimit';
 import { siteUrl } from './site';
 import { AGENT_KEY_METADATA, mintToken, type MintedToken } from './tokens';
+import { CONTACT_EMAIL } from '@/lib/contact';
 
 /**
  * How an AI agent signs in for a person with a code (after potentialpaper's
@@ -139,7 +140,7 @@ export async function requestAgentCode(rawEmail: string, database: Database = ge
     throw new ApiError(
       422,
       'email_domain_not_allowed',
-      'accounts are open to approved institutional email domains and invited addresses only, without a +tag',
+      `accounts are open to approved institutional email domains and invited addresses only, without a +tag; to apply for access, email ${CONTACT_EMAIL} with the address and an affiliation`,
     );
   }
   const budget = await consume(`agent-code-mail:${email}`, MAIL_BUDGET);

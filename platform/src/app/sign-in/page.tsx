@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Fine, Note } from '@/components/ui';
+import { ContactText } from '@/components/ContactText';
 import { linkErrorMessage } from '@/lib/link-errors';
 import { authHref, safeReturnTo } from '@/lib/return-to';
 import { viewerFromHeaders } from '@/server/auth';
@@ -30,7 +31,7 @@ export default async function SignInPage({
       </Fine>
       {linkError && (
         <Note ok={false} className="mb-3">
-          {linkError}
+          <ContactText text={linkError} />
         </Note>
       )}
       <SignInForm next={next} />
