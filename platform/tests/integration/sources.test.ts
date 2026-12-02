@@ -1,6 +1,6 @@
 /** A run that asks for repositories and builds them into archives, as its nodes see it. */
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { archives, fetches, jobs, results, runs, staleObjects, steps, wallets } from '@/db/verify-schema';
 import { FetchLease, Lease, Manifest, type StepReport } from '@/lib/contract';
@@ -274,7 +274,7 @@ describe('an archive', () => {
     async (_, lost) => {
       about = { x: 1 };
       const items = [{ source: 0, wants: ['m'] }];
-      const later = await upToArchives(items, items);
+      await upToArchives(items, items);
       const first = (await lease())!;
       expect(first.steps[0].name).toBe('dep-0');
       // The other one waits for the archive.
@@ -288,7 +288,7 @@ describe('an archive', () => {
       const [dep] = await db
         .select()
         .from(jobs)
-        .where(and(eq(jobs.runId, later.id), eq(jobs.group, 'c-0')));
+        .where(and(eq(jobs.group, 'c-0'), ne(jobs.id, first.jobId)));
       expect(dep).toMatchObject({ status: 'done', nodeId: null, chargedFreeMicro: 0n, chargedPaidMicro: 0n });
       // Both go on to their checks, which always need a node.
       const checks = [(await lease())!, (await lease())!].map((l) => l.steps[0].name);
@@ -300,7 +300,7 @@ describe('an archive', () => {
   it('that a lease finds whole ends the job, and the lease answers in time (#274)', async () => {
     about = { x: 1 };
     const items = [{ source: 0, wants: ['m'] }];
-    const later = await upToArchives(items, items);
+    await upToArchives(items, items);
     const first = (await lease())!;
     // Neither after the report nor by the sweep.
     deps.later = () => {};
@@ -310,7 +310,7 @@ describe('an archive', () => {
     const [dep] = await db
       .select()
       .from(jobs)
-      .where(and(eq(jobs.runId, later.id), eq(jobs.group, 'c-0')));
+      .where(and(eq(jobs.group, 'c-0'), ne(jobs.id, first.jobId)));
     expect(dep).toMatchObject({ status: 'done', nodeId: null });
     expect((await lease())!.steps[0].name).toBe('judge');
   });
