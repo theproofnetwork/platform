@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Button, Input, Note } from '@/components/ui';
+import { Button, Input, Note, UsernameField } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 import { setPasswordPath } from '@/lib/links';
 
@@ -89,7 +89,7 @@ export function SetPasswordForm({
         </Note>
       )}
       {/* For password managers: which account the new password belongs to. */}
-      <input type="email" value={target.email} readOnly hidden autoComplete="username" />
+      <UsernameField email={target.email} />
       <Input
         type="password"
         value={password}
@@ -97,6 +97,7 @@ export function SetPasswordForm({
         required
         minLength={12}
         autoFocus
+        name="password"
         autoComplete="new-password"
         placeholder="Password (12+ characters)"
         aria-label="Password"

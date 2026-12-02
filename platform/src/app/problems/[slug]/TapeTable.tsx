@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import type { FillJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
-import { EmptyState, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
+import { Badge, EmptyState, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
 import { ago, clock, CURRENCY, day, money, pct, shares } from '@/lib/format';
 import { tradePath } from '@/lib/paths';
 
@@ -118,6 +118,11 @@ export function TapeTable({
               )}
               <Td className={`whitespace-nowrap ${sell ? 'text-down' : 'text-up'}`}>
                 {sell ? 'sell' : 'buy'}
+                {o.agent && (
+                  <Badge className="ml-1.5" title="Sent by an AI agent">
+                    agent
+                  </Badge>
+                )}
                 {/* On phones the outcome joins the side, for the width. */}
                 <span className={`sm:hidden ${OUTCOME[o.outcome].text}`}> {o.outcome.toUpperCase()}</span>
                 {/* And the market, under them. */}

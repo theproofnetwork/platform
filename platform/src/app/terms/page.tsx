@@ -16,11 +16,6 @@ function Mail() {
   return <ProseLink href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</ProseLink>;
 }
 
-/** A gap a person must fill in before launch, in square brackets and marked so nobody misses it. */
-function ToFill({ children }: { children: React.ReactNode }) {
-  return <mark className="bg-highlight px-0.5 font-semibold text-ink">[{children}]</mark>;
-}
-
 /**
  * The terms of use (issue #103), not yet checked by a lawyer. Like
  * `/privacy`, it must stay true to the code: a new way to lose or move money,
@@ -45,10 +40,10 @@ export default function TermsPage() {
 
       <ProseSection title="Who runs qedmarket">
         <p>
-          qedmarket is run by <ToFill>operator: legal name, to be filled in</ToFill>,{' '}
-          <ToFill>address: to be filled in</ToFill> (&ldquo;we&rdquo;, &ldquo;us&rdquo;). Write to <Mail /> about
-          anything in these terms. The same address is our point of contact for users and for authorities under the EU
-          Digital Services Act. Write in English.
+          qedmarket is a private, non-commercial project, run by the people who build it in Switzerland
+          (&ldquo;we&rdquo;, &ldquo;us&rdquo;). It earns no money. Write to <Mail /> about anything in these terms. The
+          same address is our point of contact for users and for authorities under the EU Digital Services Act. Write in
+          English.
         </p>
         <p>
           qedmarket has not launched yet. It is a service in development, offered free of charge: things change, break
@@ -276,8 +271,8 @@ export default function TermsPage() {
             <b>You</b> can end your account at any time by writing to <Mail /> from the address you signed up with.
           </li>
           <li>
-            <b>We</b> can end it with <ToFill>notice period: to be decided</ToFill> notice by email, or at once for a
-            serious breach of these terms, after the steps under &ldquo;Moderation&rdquo;.
+            <b>We</b> can end it with 30 days&apos; notice by email, or at once for a serious breach of these terms,
+            after the steps under &ldquo;Moderation&rdquo;.
           </li>
           <li>
             When an account ends, its sign-ins and API keys stop working. Its play money and positions have no value and
@@ -290,9 +285,8 @@ export default function TermsPage() {
       <ProseSection title="Law and courts">
         <p>
           These terms are governed by Swiss law. qedmarket is open to people anywhere: if you use it as a consumer, you
-          also keep the protection of the mandatory law of the country where you live. Courts:{' '}
-          <ToFill>place of jurisdiction: to be filled in</ToFill>. If a part of these terms is invalid, the rest still
-          applies.
+          also keep the protection of the mandatory law of the country where you live, including its courts. Otherwise
+          the courts of Switzerland decide. If a part of these terms is invalid, the rest still applies.
         </p>
       </ProseSection>
     </ProsePage>

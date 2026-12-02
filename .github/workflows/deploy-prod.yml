@@ -1,0 +1,68 @@
+# Deploys the two production Workers (platform/; the web Worker on qedmarket.com and www.qedmarket.com)
+# by hand: Actions → Deploy prod → Run workflow, from main only.
+#
+# Repository secret:
+#   CLOUDFLARE_PROD_TOKEN  an account token of proofmarket with "Workers Scripts Write",
+#                          "Account Settings Read", and "Workers Routes Edit" and "DNS Edit" on qedmarket.com
+#                          (custom domains)
+# Migrations are not run here (PRODUCTION.md, step 6). The node bundle is named in wrangler.verify.prod.jsonc.
+# But the deploy stops before uploading anything when the database hasn't run every migration in this
+# checkout: the running Worker's /healthz says which it has (scripts/check-deployed-migrations.ts, #241).
+#
+# The web Worker's configuration is cloudflare.config.ts with DEPLOY_ENV=prod, for the build and the deploy.
+# After an edit of the web Worker in the Cloudflare dashboard, its deploy aborts and lists what it would remove
+# or change: see deploy-dev.yml.
+
+name: Deploy prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      overwrite_dashboard:
+        description: Overwrite dashboard changes to the web Worker (first read the list in the aborted run)
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    # The token must not reach whatever a branch installs.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: platform
+    env:
+      CLOUDFLARE_ACCOUNT_ID: a5919e89cd62948d92e662cacb7f7efa
+      CI: "1"
+      DEPLOY_ENV: prod
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: platform/.node-version
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npm run db:check-deployed -- https://qedmarket.com
+      # The token only where it is needed, so a dependency's install script never sees it.
+      - run: npx vinext-cloudflare deploy
+        if: ${{ !inputs.overwrite_dashboard }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PROD_TOKEN }}
+      # `vinext-cloudflare deploy` can't pass --force on, so its two steps by hand.
+      - run: npx vite build
+        if: ${{ inputs.overwrite_dashboard }}
+      - run: npx cf deploy --prebuilt --mode production --force
+        if: ${{ inputs.overwrite_dashboard }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PROD_TOKEN }}
+      - run: rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.prod.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PROD_TOKEN }}

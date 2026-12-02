@@ -8,8 +8,8 @@ import { indexSearchDocuments } from '@/server/search-index';
  * Also creates two accounts to test with (`seed-accounts.ts`), a trader and
  * an admin, which sign in at `/sign-in` with their email and password, and
  * prints an API token for each. The password, the same for both, is
- * `SEED_DEV_PASSWORD`, or `1234`. The admin is one only while
- * its address is in `ADMIN_EMAILS`. It is also the platform's own account,
+ * `SEED_DEV_PASSWORD`, or `1234`. The admin is one through its account's
+ * `is_admin`. It is also the platform's own account,
  * @qedmarket, shown with the official tick (#78).
  *
  * Everything goes through the same server functions the API uses (accounts,
@@ -29,18 +29,21 @@ import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
   accounts,
+  invites,
   marketMails,
   markets,
   problemParticipants,
   problems,
   outcomes,
   submissions,
+  transfers,
   type Account,
   type Challenge,
   type Verifier,
   verifiers,
 } from '@/db/schema';
 import { runs } from '@/db/verify-schema';
+import { credit } from '@/server/ledger';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
@@ -62,15 +65,16 @@ import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/ser
 import { storeFromSpec } from '@/server/snapshots/store';
 import { subjectOf } from '@/server/compute/submission';
 import { pause, voidIt } from '@/server/market-admin';
-import { createSubmission } from '@/server/submissions';
+import { requestUpload, setExportStore } from '@/server/exports';
+import { createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
-import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
+import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
 import { digestOf, imagesOf } from '@/server/compute/images';
 import { lease, monthOf, recordCloudSpend } from '@/server/compute/queue';
 import { settleDue } from '@/server/verification/outcome';
-import { decide, standIn, type MadeUp } from './stand-in';
+import { decide, standIn, standInWithExports, type MadeUp } from './stand-in';
 
 const db = getDb();
 const DAY = 86_400_000;
@@ -296,7 +300,7 @@ async function reset() {
       verify.nodes, verify.archives, verify.images, verify.cloud_spend,
       events, rate_limit_buckets, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, transfers, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
-      apikey, session, account, verification, "user"
+      invites, apikey, session, account, verification, "user"
     restart identity cascade
   `);
 }
@@ -328,19 +332,28 @@ async function seedDevAccounts() {
     ),
     db,
   );
+  // As the migration does for the real one: no limit on its open runs (#249).
+  await db.update(accounts).set({ maxOpenRuns: null }).where(eq(accounts.id, admin.id));
+  // A trader who sees the problem page in the pro layout (#211).
+  const pro = await acceptTerms(
+    await upsertSeedAccount('pro', password, db),
+    { version: TERMS_VERSION, how: 'confirm' },
+    db,
+  );
+  await db.update(accounts).set({ proLayout: true }).where(eq(accounts.id, pro.id));
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };
 }
 
-/** What the Lean verifier (`verifiers/lean-v2`) checks, as its page says it (#78). */
+/** What the Lean verifier (theproofnetwork/lean-verifier, `src`) checks, as its page says it (#78). */
 const LEAN_DESCRIPTION =
   'Checks a Lean 4 proof of the challenge’s theorem, with any Mathlib and dependencies that build with its Lean version. ' +
   'The statement must be unchanged, the proof may use only the standard axioms (propext, Quot.sound, ' +
   'Classical.choice), and three kernels (Lean’s own, nanoda and eink0rn) must each accept it.';
 
 async function seedVerifier(admin: Account): Promise<Verifier> {
-  const repoUrl = 'https://github.com/theproofnetwork/proofexchange.org';
+  const repoUrl = 'https://github.com/theproofnetwork/lean-verifier';
   // Nothing copies the stand-in's image here: as copied, or the verifier takes no submissions (issue #82).
   for (const name of imagesOf(standIn)) {
     await db
@@ -353,7 +366,7 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     description: LEAN_DESCRIPTION,
     locator: {
       git: { repoUrl, commit: sha1(commit), sha256: sha256(commit) },
-      folder: 'verifiers/lean-v2',
+      folder: 'src',
       image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256(`image:${commit}`)}`,
     },
     manifest: standIn,
@@ -370,7 +383,11 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     .update(verifiers)
     .set({ createdAt: new Date(Date.now() - 120 * DAY), blockedReason: 'Replaced by a newer version.' })
     .where(eq(verifiers.id, earlier.id));
-  return createVerifier({ ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), slug: 'lean' }, db);
+  // The current one also takes uploaded exports (issue #33), as the Lean verifier does.
+  return createVerifier(
+    { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest: standInWithExports, slug: 'lean' },
+    db,
+  );
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
@@ -472,7 +489,7 @@ async function seedMarkets(
     // Past its due date, its proof stalled: it holds the market until an admin retries it or gives up (issue #109).
     ['twin-primes', 30, 4, 'stalled'],
     // Past its due date, its proof couldn't finish a day ago: it may be submitted again for 2 days from then, and the
-    // market waits (admins are told, and the admin board lists it; issue #85).
+    // market waits (admins are told; issue #85).
     ['erdos-straus', 30, 12, 'held'],
     // Ran out of time: traded, a proof rejected, nobody proved it by the due date.
     ['twin-primes', 31, 20, 'no'],
@@ -680,6 +697,42 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
 }
 
 /**
+ * Proofs submitted as exports their provers built and uploaded (issue #33): the dev trader's, one judged and
+ * one waiting. Nothing is uploaded: a store that only remembers what it was told stands in for R2.
+ */
+async function seedExports(open: SeededMarket[], dev: Account) {
+  const stored = new Map<string, number>();
+  const at = new Date().toISOString();
+  setExportStore({
+    async placeExport(accountId, sha256, bytes) {
+      stored.set(`${accountId}/${sha256}`, bytes);
+      const url = `https://store.invalid/uploads/exports/${accountId}/${sha256}.zst`;
+      return { url, method: 'PUT', headers: {}, expiresAt: at };
+    },
+    async exportStored(accountId, sha256) {
+      const bytes = stored.get(`${accountId}/${sha256}`);
+      return bytes === undefined ? null : { bytes, uploadedAt: at };
+    },
+  });
+  const plan: Array<[slug: string, n: number, outcome: MadeUp | 'queued', source: string | null]> = [
+    ['collatz', 1, { verdict: 'rejected', reason: 'statement_mismatch' }, 'https://github.com/dev/proofs'],
+    ['goldbach-small', 1, 'queued', null],
+  ];
+  for (const [slug, n, outcome, source] of plan) {
+    const market = open.find((m) => m.challengeSlug === slug)!;
+    const sha = sha256(`export:${dev.handle}:${slug}:${n}`);
+    await requestUpload(dev.id, { sha256: sha, bytes: 40_000_000 + n }, db);
+    const { submission } = await createExportSubmission(
+      { marketId: market.id, accountId: dev.id, locator: { export: { sha256: sha }, source } },
+      db,
+    );
+    if (outcome !== 'queued') await decide(db, submission.id, outcome);
+  }
+  setExportStore(null);
+  return plan.length;
+}
+
+/**
  * An admin's remedies (issue #16): one market paused, with a proof submitted since that is held until it is
  * resumed, and one voided, its traders refunded. Each shows the admin's reason.
  */
@@ -708,7 +761,11 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
     const markets = all.filter((m) => m.problemId === problemId);
     const n = markets.every((m) => m.due) ? 2 : between(2, 4) + markets.length;
     for (let i = 0; i < n; i++) {
-      const top = await postComment({ problemId, accountId: pick(traders).id, body: pick(COMMENTS) }, db);
+      // Every fourth through the API: an agent's comment on a person's account (#262).
+      const top = await postComment(
+        { problemId, accountId: pick(traders).id, body: pick(COMMENTS), via: count % 4 === 0 ? 'api' : 'web' },
+        db,
+      );
       count++;
       // A few traders react, as on WhatsApp: one emoji each, the common ones more often.
       for (const trader of traders) {
@@ -748,7 +805,10 @@ async function seedWinnings(open: SeededMarket[], dev: Account, admin: Account) 
  * sends it, after the markets have settled: out of `seedWinnings`, the admin
  * pays the dev account back and lends a trader some, and the dev account pools
  * with two traders, so its portfolio lists transfers both ways. Never more
- * than the sender earned. No random draws.
+ * than the sender earned. No random draws. While transfers are paused (issue
+ * #285) `sendTransfer` refuses them, so they are written as it wrote them
+ * before the pause, standing for transfers made then: the portfolio still
+ * lists past transfers.
  */
 async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
   const [emmy, sophie, kurt] = people;
@@ -764,10 +824,23 @@ async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
     const sendable = await sendableMicro(now, db);
     const amountMicro = unitsToMicro(units) < sendable ? unitsToMicro(units) : (sendable / 10_000n) * 10_000n;
     if (amountMicro < TRANSFER_MIN_MICRO) continue;
-    await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro, note }, db);
+    if (TRANSFERS_ENABLED) await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro, note }, db);
+    else await pastTransfer(from, to, amountMicro, note);
     sent += 1;
   }
   return sent;
+}
+
+/** A transfer from before the pause (issue #285): its row and balanced pair of ledger rows, in one transaction. */
+async function pastTransfer(from: Account, to: Account, amountMicro: bigint, note: string | null) {
+  await db.transaction(async (tx) => {
+    const [t] = await tx
+      .insert(transfers)
+      .values({ fromAccountId: from.id, toAccountId: to.id, amountMicro, note })
+      .returning();
+    await credit(tx, from.id, -amountMicro, 'transfer', { transferId: t.id });
+    await credit(tx, to.id, amountMicro, 'transfer', { transferId: t.id });
+  });
 }
 
 /**
@@ -775,6 +848,31 @@ async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
  * opened a market on the second, and the admin banned it. Its comment stays,
  * marked as from a banned account, and its market shows "creator banned".
  */
+/**
+ * Invites (issue #276): the admin let in one address off the institution list, still open, and revoked another.
+ * Inserted as `server/invites.ts` would write them, without mailing anyone.
+ */
+async function seedInvites(admin: Account) {
+  const day = 86_400_000;
+  await db.insert(invites).values([
+    {
+      email: 'guest@example.com',
+      institution: 'Independent researcher',
+      invitedBy: admin.id,
+      createdAt: new Date(Date.now() - 2 * day),
+      expiresAt: new Date(Date.now() + 28 * day),
+    },
+    {
+      email: 'former@example.net',
+      institution: 'Visiting scholar',
+      invitedBy: admin.id,
+      createdAt: new Date(Date.now() - 9 * day),
+      revokedAt: new Date(Date.now() - 3 * day),
+      revokedBy: admin.id,
+    },
+  ]);
+}
+
 async function seedBan(open: SeededMarket[], admin: Account) {
   const spammer = await createAccount({ handle: 'cheap-qed', displayName: 'Cheap QED' }, db);
   await postComment(
@@ -795,7 +893,7 @@ async function seedBan(open: SeededMarket[], admin: Account) {
 }
 
 /**
- * Something on every part of the admin board (issue #81): a compute node
+ * Something on every part of the operators' dashboard (#293), which reads the database directly: a compute node
  * working on the queued submission, an idle fetch node, a benched one and one
  * that ended; an archive that job adds to; an image that couldn't be copied;
  * this month's cloud spend past half the cap, with its alarm, and a stalled
@@ -1469,7 +1567,7 @@ async function main() {
   const trades = await seedTrades(open, traders);
   await seedSettlements(open, dev.dev);
   const crowdTrades = await seedRankingCrowd(open, dev.dev);
-  const submissions = await seedSubmissions(open, people, bots, dev.dev);
+  const submissions = (await seedSubmissions(open, people, bots, dev.dev)) + (await seedExports(open, dev.dev));
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);
@@ -1482,6 +1580,7 @@ async function main() {
   const variety = await seedVariety(verifier, dev.admin, people, traders);
   await markImagesCopied();
   await seedBan(open, dev.admin);
+  await seedInvites(dev.admin);
   await seedBackend();
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
   await settleDue(null, db);
@@ -1506,10 +1605,11 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
-accounts to test with, password ${dev.password} (the admin needs its address in ADMIN_EMAILS):
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
+accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
-  admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}`);
+  admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}
+  pro:    ${SEED_ACCOUNTS.pro.email}   (a trader with the pro layout on)`);
 }
 
 main()

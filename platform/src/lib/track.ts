@@ -35,7 +35,7 @@ export type EventName =
   | 'finish_left'
   // trading
   | 'market_picked'
-  // a problem page's data tab (issue #77): history, prediction or trades
+  // a problem page's tab: history, prediction or (pro layout, #211) trades (issue #77), discussion or activity (#171)
   | 'problem_tab'
   // a discussion searched (issue #77)
   | 'comments_searched'
@@ -81,6 +81,8 @@ export type EventName =
 export interface EventData {
   /** A refusal or failure: the error code, never its message. */
   reason?: string;
+  /** What a proof was submitted as (issue #33). */
+  kind?: 'repository' | 'export';
   side?: 'buy' | 'sell';
   /** The outcome traded. */
   outcome?: 'yes' | 'no';
@@ -90,10 +92,10 @@ export interface EventData {
   signedIn?: boolean;
   /** A toggle's new state. */
   on?: boolean;
-  /** A problem page's data tab (issue #77). */
-  tab?: 'history' | 'prediction' | 'trades';
+  /** A problem page's chart tab (issue #77; trades in the pro layout, #211), or discussion or activity (#171). */
+  tab?: 'history' | 'prediction' | 'trades' | 'discussion' | 'activity';
   /**
-   * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'whatsapp' | 'link'; how much a sell was:
+   * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'link'; how much a sell was:
    * '10' | '50' | '100' | 'custom'; a sort: 'top' | 'new' | …; a reaction's emoji; a finish step:
    * 'name' | 'password'; how the tutorial ended: 'explore' | 'agent'; a tutorial step's name
    * ('markets' | 'proof' | 'create' | 'agent' | 'prompt'); where an agent prompt was copied; where a comment went: 'comment' | 'reply'.

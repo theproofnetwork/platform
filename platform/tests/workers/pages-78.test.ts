@@ -35,8 +35,12 @@ describe.skipIf(!base || !chromePath)('#78’s pages', () => {
     const open = `document.querySelector('${block}').open`;
     await load(page, '/', hydrated(block));
     expect(await page.evaluate(open)).toBe(true);
-    await page.evaluate(`document.querySelector('${block} > summary').click()`);
-    await new Promise((r) => setTimeout(r, 200));
+    // Folded by the "Hide distractions" button below it (the heading is hidden while open); the fold slides for 250ms.
+    expect(await page.evaluate(`document.querySelector('${block} [data-dismiss]').textContent`)).toBe(
+      'Hide distractions',
+    );
+    await page.evaluate(`document.querySelector('${block} [data-dismiss]').click()`);
+    await new Promise((r) => setTimeout(r, 400));
     expect(await page.evaluate(open)).toBe(false);
 
     await load(page, '/', hydrated(block));

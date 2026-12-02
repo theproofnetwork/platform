@@ -2,6 +2,19 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Everything proofexchange needs to run verification machines: a network of their own and
   a user that can only start and stop them. Create it in eu-north-1, then runner-budget.yaml.
+  One stack per environment: staging's is "proofexchange-nodes" with the defaults, production's
+  "proofexchange-nodes-prod" with Suffix "-prod" and Pools "prod".
+
+Parameters:
+  Suffix:
+    Type: String
+    Default: ''
+    AllowedValues: ['', '-prod']
+    Description: Appended to the names, so two environments can share the account.
+  Pools:
+    Type: CommaDelimitedList
+    Default: dev,prod
+    Description: The proofexchange-pool tags (the Worker's ENVIRONMENT) whose machines the scaler may start and stop.
 
 Resources:
   Vpc:
@@ -10,7 +23,7 @@ Resources:
       CidrBlock: 10.77.0.0/24
       EnableDnsSupport: true
       EnableDnsHostnames: false
-      Tags: [{ Key: Name, Value: proofexchange-nodes }]
+      Tags: [{ Key: Name, Value: !Sub 'proofexchange-nodes${Suffix}' }]
 
   Gateway:
     Type: AWS::EC2::InternetGateway
@@ -26,7 +39,7 @@ Resources:
       CidrBlock: 10.77.0.0/25
       # A public address instead of a NAT gateway, which would cost more than the machines.
       MapPublicIpOnLaunch: true
-      Tags: [{ Key: Name, Value: proofexchange-nodes }]
+      Tags: [{ Key: Name, Value: !Sub 'proofexchange-nodes${Suffix}' }]
 
   RouteTable:
     Type: AWS::EC2::RouteTable
@@ -53,7 +66,7 @@ Resources:
   NodeScaler:
     Type: AWS::IAM::User
     Properties:
-      UserName: proofexchange-node-scaler
+      UserName: !Sub 'proofexchange-node-scaler${Suffix}'
       ManagedPolicyArns: [!Ref ScalerPolicy]
 
   ScalerPolicy:
@@ -76,7 +89,7 @@ Resources:
               StringEquals:
                 ec2:InstanceType: [m7i.2xlarge, m7i.xlarge, m7i-flex.large]
                 ec2:MetadataHttpTokens: required
-                aws:RequestTag/proofexchange-pool: [dev, prod]
+                aws:RequestTag/proofexchange-pool: !Ref Pools
           - Sid: SmallDisksOnly
             Effect: Allow
             Action: ec2:RunInstances
@@ -115,7 +128,7 @@ Resources:
             Effect: Allow
             Action: ec2:TerminateInstances
             Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
-            Condition: { StringEquals: { 'aws:ResourceTag/proofexchange-pool': [dev, prod] } }
+            Condition: { StringEquals: { 'aws:ResourceTag/proofexchange-pool': !Ref Pools } }
 
 Outputs:
   Region: { Value: !Ref AWS::Region }

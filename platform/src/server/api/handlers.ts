@@ -8,6 +8,7 @@ import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
 import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
+import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import {
   getComment,
   getCommentEntry,
@@ -33,8 +34,10 @@ import {
   requireReady,
   setVerifierOfficial,
 } from '../challenges';
-import { createSubmission } from '../submissions';
+import { requestUpload } from '../exports';
+import { createExportSubmission, createSubmission } from '../submissions';
 import { sendableMicro, sendTransfer } from '../transfers';
+import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { abandonSubmission, retryImages, retrySubmission } from '../operators';
 import * as marketAdmin from '../market-admin';
 import { setFirstPassword, startOnboarding } from '../onboarding';
@@ -477,18 +480,30 @@ export const listTags = route(async (req) => {
   return respond(S.TagList, { items: await views.listTags({ open: q.open === true, limit: q.limit }) }, { principal });
 });
 
-/** Traders by realised profit (issue #77). */
+/** Every account, by what it earned, unrealised gains included (issues #77, #262). */
 export const getRanking = route(async (req) => {
   const principal = await authenticate(req);
   const q = parseQuery(req, S.RankingQuery);
-  const rows = await views.ranking({ limit: q.limit, agents: q.agents !== false, sort: q.sort, order: q.order });
+  const rows = await views.ranking({
+    limit: q.limit,
+    agents: q.agents !== false,
+    sort: q.sort,
+    order: q.order,
+    institution: q.institution,
+  });
   // Without a viewer every row is listed: the field is the page's.
   const items = rows.map((row) => {
     const { listed, ...rest } = row;
     void listed;
     return rest;
   });
-  return respond(S.Ranking, { sort: q.sort, order: q.order, items }, { principal });
+  return respond(S.Ranking, { sort: q.sort, order: q.order, institution: q.institution ?? null, items }, { principal });
+});
+
+/** The institutions with a board on the ranking: every one an account is from (#239, #262). */
+export const getRankedInstitutions = route(async (req) => {
+  const principal = await authenticate(req);
+  return respond(S.RankedInstitutions, { items: await views.rankedInstitutions() }, { principal });
 });
 
 // -- submissions --------------------------------------------------------------
@@ -498,13 +513,20 @@ export const postSubmission = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.SubmitRequest);
-  const { submission, created } = await createSubmission({
-    marketId: market.id,
-    accountId: principal.account.id,
-    locator: body.locator,
-  });
+  const input = { marketId: market.id, accountId: principal.account.id };
+  const { submission, created } =
+    'export' in body.locator
+      ? await createExportSubmission({ ...input, locator: body.locator })
+      : await createSubmission({ ...input, locator: body.locator });
   const view = await views.findSubmission(submission.id, views.readerOf(principal));
   return respond(S.Submission, view, { status: created ? 201 : 200, principal });
+});
+
+/** Where to upload an export (issue #33), counted against the account's day. */
+export const postExport = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.ExportUploadRequest);
+  return respond(S.ExportUpload, await requestUpload(principal.account.id, body), { principal });
 });
 
 /**
@@ -607,6 +629,7 @@ export const postProblemComment = route(async (req, params) => {
     accountId: principal.account.id,
     body: body.body,
     parentId: body.parentId ?? null,
+    via: principal.method === 'token' ? 'api' : 'web',
   });
   events.log('comment.posted', { accountId: principal.account.id });
   background('mentions mail', () => mailMentions(created.id));
@@ -736,10 +759,13 @@ function presentTerms(account: typeof accounts.$inferSelect) {
 async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
-    sendableMicro: await sendableMicro(account),
+    // Nothing can be sent while transfers are paused (issue #285).
+    sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
+    proLayout: account.proLayout,
+    showInstitution: account.showInstitution,
     scopes: [...scopes],
     terms: presentTerms(account),
     banned: account.bannedAt !== null,
@@ -752,7 +778,7 @@ export const getMe = route(async (req) => {
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, and the name shown for them. */
+/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, `proLayout`, `showInstitution`, and the name shown for them. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
@@ -768,6 +794,15 @@ export const patchMe = route(async (req) => {
     await db
       .update(accounts)
       .set({ marketMailOptIn: body.marketMailOptIn })
+      .where(eq(accounts.id, principal.account.id));
+  }
+  if (body.proLayout !== undefined) {
+    await db.update(accounts).set({ proLayout: body.proLayout }).where(eq(accounts.id, principal.account.id));
+  }
+  if (body.showInstitution !== undefined) {
+    await db
+      .update(accounts)
+      .set({ showInstitution: body.showInstitution })
       .where(eq(accounts.id, principal.account.id));
   }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
@@ -957,4 +992,46 @@ export const postAgentLinkAnswer = route(async (req) => {
   const principal = await requireSession(req);
   await answerAgentLink(await parseBody(req, S.AgentLinkAnswerRequest), principal.account, req);
   return new Response(null, { status: 204 });
+});
+
+// -- invites (issue #276) ------------------------------------------------------
+
+/** An invite as `S.AdminInvite` shows it: handles, never account ids. */
+export function presentInvite(invite: InviteView) {
+  return {
+    id: invite.id,
+    email: invite.email,
+    institution: invite.institution,
+    state: invite.state,
+    invitedBy: invite.invitedByHandle,
+    createdAt: invite.createdAt,
+    expiresAt: invite.expiresAt,
+    usedAt: invite.usedAt,
+    usedBy: invite.usedByHandle,
+    revokedAt: invite.revokedAt,
+  };
+}
+
+export const getInvites = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const { state } = parseQuery(req, S.AdminInviteQuery);
+  const items = await listInvites({ state });
+  return respond(S.AdminInviteList, { items: items.map(presentInvite) }, { principal });
+});
+
+export const postInvite = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.AdminInviteRequest);
+  const invite = await createInvite(
+    { email: body.email, institution: body.institution, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null },
+    principal.account.id,
+  );
+  return respond(S.AdminInvite, presentInvite((await findInvite(invite.id))!), { status: 201, principal });
+});
+
+export const postInviteRevoke = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const id = parseParam(params.id, S.Id, 'id');
+  await revokeInvite(id, principal.account.id);
+  return respond(S.AdminInvite, presentInvite((await findInvite(id))!), { principal });
 });

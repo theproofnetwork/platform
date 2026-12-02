@@ -1,12 +1,10 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Button } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 
 export function SignOutButton() {
-  const router = useRouter();
   const [pending, setPending] = useState(false);
   return (
     <Button
@@ -16,8 +14,9 @@ export function SignOutButton() {
       onClick={async () => {
         setPending(true);
         await authClient.signOut();
-        router.push('/');
-        router.refresh();
+        // A full load, not a client navigation: the navbar sits in the root layout, which a soft navigation and
+        // `router.refresh()` keep from the cache, so it went on showing the account until a reload.
+        window.location.assign('/');
       }}
     >
       Sign out

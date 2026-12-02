@@ -1,4 +1,4 @@
-# Deploys the two dev Workers (platform/, staging.qedmarket.com) and the qedmarket.com placeholder
+# Deploys the two dev Workers (platform/, staging.qedmarket.com)
 # by hand: Actions → Deploy dev → Run workflow.
 #
 # Repository secret:
@@ -6,6 +6,8 @@
 #                         "Account Settings Read" (tokens can't be limited to single Workers),
 #                         and "Workers Routes Edit" and "DNS Edit" on qedmarket.com (custom domains)
 # Migrations are not run here: platform/scripts/dev-db.sh npm run db:migrate.
+# But the deploy stops before uploading anything when the database hasn't run every migration in this
+# checkout: the running Worker's /healthz says which it has (scripts/check-deployed-migrations.ts, #241).
 #
 # After an edit of the web Worker in the Cloudflare dashboard, its deploy step aborts and lists what
 # it would remove or change. `environment: "production"` on the VERIFY binding is always listed:
@@ -47,6 +49,7 @@ jobs:
           node-version-file: platform/.node-version
       - run: npm ci
       - run: npm run typecheck && npm test
+      - run: npm run db:check-deployed -- https://staging.qedmarket.com
       # The token only where it is needed, so a dependency's install script never sees it.
       - run: npx vinext-cloudflare deploy
         if: ${{ !inputs.overwrite_dashboard }}
@@ -60,8 +63,5 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}
       - run: rm -rf .cloudflare/output && npx wrangler deploy -c wrangler.verify.jsonc
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}
-      - run: npx wrangler deploy -c wrangler.placeholder.jsonc
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_TOKEN }}

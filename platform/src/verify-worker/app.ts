@@ -36,8 +36,10 @@ import {
   reportable,
   reportsOf,
   settleFetches,
+  settleHits,
   type QueueOptions,
 } from '@/server/compute/queue';
+import { isolated } from '@/server/compute/isolated';
 import type { Db } from '@/server/ledger';
 import { closeMultipart, openMultipart, PART_BYTES, SINGLE_BYTES } from './multipart';
 import { presign, type StoreCredentials } from './presign';
@@ -75,9 +77,14 @@ export interface Deps {
   arrived?: () => void;
   /** Something was queued while perhaps no machine runs. */
   queued?: () => void;
+  /** Work after the answer, on a connection of its own. Without it, it is done before answering. */
+  later?: (work: (db: Db) => Promise<unknown>) => void;
   /** To the store. */
   send?: typeof fetch;
 }
+
+/** How long settling after a report may take: work after the answer has 30 s in all. The minute's sweep does the rest. */
+const SETTLE_AFTER_MS = 10_000;
 
 const MAX_BODY_BYTES = 4_000_000;
 /**
@@ -476,6 +483,14 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     // Nobody is woken: this node asks for the next jobs at once, which are often short. If they aren't, the next minute's look adds a machine.
     await settleFetches(deps.db, now, jobId);
+    // Jobs of other runs that waited for the archive it added to may need nothing more (#274).
+    const [{ key }] = await deps.db.select({ key: jobs.archiveKey }).from(jobs).where(eq(jobs.id, jobId));
+    if (key) {
+      const settle = (db: Db) =>
+        isolated('settle hits', () => settleHits(db, { archiveKey: key, budgetMs: SETTLE_AFTER_MS }));
+      if (deps.later) deps.later(settle);
+      else await settle(deps.db);
+    }
     await tellOfNews(deps);
     return json({});
   }

@@ -201,8 +201,64 @@
     {
       "idx": 28,
       "version": "7",
-      "when": 1795972649142,
-      "tag": "0028_hold_notified",
+      "when": 1795993679708,
+      "tag": "0028_pro_layout",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796034032416,
+      "tag": "0029_show_institution",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796050985228,
+      "tag": "0030_admins",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796051378289,
+      "tag": "0031_open_runs_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796055122875,
+      "tag": "0032_pool_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796077166955,
+      "tag": "0033_agent_comments",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796165414025,
+      "tag": "0034_export_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796213079932,
+      "tag": "0035_admin_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796214087355,
+      "tag": "0036_hold_notified",
       "breakpoints": true
     }
   ]

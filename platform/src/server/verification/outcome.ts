@@ -19,8 +19,8 @@ import type { Alarms } from './alarms';
  *     yet, so it holds the market open until operators act.
  *
  * A `couldnt_finish` says nothing about the proof (often our limits did it), so
- * it is no verdict for NO either (issue #85; `docs/ai-notes/market-lifecycle.md`,
- * problem 2): one made by the due date holds the market for `RESUBMIT_WINDOW_MS`
+ * it is no verdict for NO either (issue #85):
+ * one made by the due date holds the market for `RESUBMIT_WINDOW_MS`
  * after its result, and its author may submit the same code again meanwhile,
  * also past the due date. That submission counts as made when the first one was
  * (`countsAt`). After the window it counts as not verified.
@@ -42,11 +42,15 @@ export async function afterVerdict(submission: Submission, database: Db = getDb(
   await settleDue(pair, database, now, alarms);
 }
 
-/** `a` and `b` (aliases of `submissions`) are the same code on the same pair: a verdict on one is one on both. */
+/**
+ * `a` and `b` (aliases of `submissions`) are the same code on the same pair: a verdict on one is one on both. The
+ * same repository, commit and values, or the same uploaded export (issue #33).
+ */
 const sameCode = (a: string, b: string): SQL =>
   sql.raw(
-    `${a}.challenge_id = ${b}.challenge_id and ${a}.verifier_id = ${b}.verifier_id and ${a}.repo_url = ${b}.repo_url ` +
-      `and ${a}.commit = ${b}.commit and ${a}.params = ${b}.params`,
+    `${a}.challenge_id = ${b}.challenge_id and ${a}.verifier_id = ${b}.verifier_id ` +
+      `and ((${a}.repo_url = ${b}.repo_url and ${a}.commit = ${b}.commit and ${a}.params = ${b}.params) ` +
+      `or (${a}.export_bytes is not null and ${b}.export_bytes is not null and ${a}.sha256 = ${b}.sha256))`,
   );
 
 /**
@@ -292,7 +296,7 @@ export interface Hold {
 /**
  * Until when each of these markets waits for a `couldnt_finish` to be submitted again (issue #85), for
  * those that are past their due date, unresolved, and held (`latestHold`). The market page shows it
- * (`MarketView.resubmitUntil`), and so does the admin board.
+ * (`MarketView.resubmitUntil`).
  */
 export async function resubmitWindows(
   marketIds: readonly string[],

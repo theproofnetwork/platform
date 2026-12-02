@@ -133,32 +133,17 @@ function presentBan(account: Account, adminHandle: string | null, past: BanHisto
   };
 }
 
-function adminEmails(): string[] {
-  return (process.env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-}
-
 /**
- * Whether an admin other than `except` is not banned: an account whose
- * address is in `ADMIN_EMAILS`, or that holds a live API key with the
- * `admin` scope (`server/auth.ts`, the two ways to be one).
+ * Whether an admin other than `except` is not banned: an account marked
+ * `is_admin`, or that holds a live API key with the `admin` scope
+ * (`server/auth.ts`, the two ways to be one).
  */
 async function anotherAdminLeft(except: string, database: Executor): Promise<boolean> {
-  const emails = adminEmails();
-  const byEmail = emails.length
-    ? sql`lower(u.email) in (${sql.join(
-        emails.map((e) => sql`${e}`),
-        sql`, `,
-      )})`
-    : sql`false`;
   const result = await database.execute<{ left: boolean }>(sql`
     select exists (
       select 1 from accounts a
-      left join "user" u on u.id = a.user_id
       where a.banned_at is null and not a.is_house and a.id <> ${except}
-        and (${byEmail} or exists (
+        and (a.is_admin or exists (
           select 1 from apikey k
           where k.reference_id = a.user_id and k.enabled is not false
             and (k.expires_at is null or k.expires_at > now())

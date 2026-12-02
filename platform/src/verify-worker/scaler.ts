@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, count, eq, gte, isNotNull, isNull, lt, sql } from 'drizzle-orm';
-import { cloudSpend, fetches, images, jobs, nodes, outbox } from '@/db/verify-schema';
+import { cloudSpend, fetches, images, jobs, nodes, outbox, pools } from '@/db/verify-schema';
 import type { Resources } from '@/lib/contract';
 import {
   FETCH_CAP_MICRO,
@@ -28,7 +28,17 @@ export interface PoolConfig {
   type: string;
   capacity: Resources;
   pricePerHourMicro: bigint;
+  /** The most machines at once when `verify.pools` has no row for the pool. */
   max: number;
+}
+
+/** At most this many machines per pool, whatever a setting or `verify.pools` says: a typo can't start a fleet. */
+export const MAX_MACHINES = 20;
+
+/** The most machines a pool may run now: its row in `verify.pools` (#255), else its setting, never above the ceiling. */
+export async function maxNodes(db: Executor, pool: PoolConfig): Promise<number> {
+  const [row] = await db.select({ max: pools.maxNodes }).from(pools).where(eq(pools.pool, pool.pool));
+  return Math.min(row?.max ?? pool.max, MAX_MACHINES);
 }
 
 export interface ScalerOptions {
@@ -229,7 +239,7 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
         n.bundle === (options.bundle ?? null) &&
         now.getTime() - (n.startedAt ?? now).getTime() < MAX_AGE_MS,
     );
-    const wanted = Math.min(work.n - working.length, pool.max - open.length);
+    const wanted = Math.min(work.n - working.length, (await maxNodes(tx, pool)) - open.length);
     const ids: { id: string; token: string }[] = [];
     for (let i = 0; i < wanted; i++) {
       const id = `${pool.pool}-${randomUUID()}`;

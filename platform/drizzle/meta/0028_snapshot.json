@@ -1,5 +1,5 @@
 {
-  "id": "d83254a5-bbf7-4d34-a8a2-9f87ac83ee5e",
+  "id": "6fe7cb25-3d5b-4e2e-81e9-24bfff423035",
   "prevId": "e00f731b-284e-4337-beba-28ff3cb58795",
   "version": "7",
   "dialect": "postgresql",
@@ -187,6 +187,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "pro_layout": {
+          "name": "pro_layout",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "balance_micro": {
           "name": "balance_micro",
@@ -1683,12 +1690,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "notified_at": {
-          "name": "notified_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},

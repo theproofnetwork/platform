@@ -501,9 +501,10 @@ export function OnboardingStrip({ example: market, signedIn }: { example?: Marke
           key={s.key}
           className="flex w-[85%] shrink-0 snap-center flex-col border border-rule bg-card p-3 sm:w-[60%] lg:w-auto"
         >
-          {/* The sketch scaled down to the box: drawn for the dialog, about twice as wide. */}
-          <div className="relative h-36 overflow-hidden">
-            <div className="absolute top-0 left-1/2 w-[200%] origin-top -translate-x-1/2 scale-50">
+          {/* The sketch scaled down to the box: drawn for the dialog (224px tall), shown at 70% so its text stays
+              legible; its frame is the box's width over 0.7, so scaled it fills the box. */}
+          <div className="relative h-[9.8rem] overflow-hidden">
+            <div className="absolute top-0 left-1/2 w-[calc(100%/0.7)] origin-top -translate-x-1/2 scale-[0.7]">
               <Art>{s.art}</Art>
             </div>
           </div>

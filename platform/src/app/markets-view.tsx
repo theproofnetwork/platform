@@ -1,11 +1,12 @@
-import { Funnel, Plus } from 'lucide-react';
+import { Funnel } from 'lucide-react';
 import { defaultSearchMode } from '@/lib/search-ranking';
 import { rankedSearchBudget, searchBudget } from '@/server/search-budget';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
-import { OnboardingStrip } from '@/components/GettingStarted';
+import { GettingStarted, OnboardingStrip } from '@/components/GettingStarted';
 import { HoldingPnl } from '@/components/HoldingPnl';
+import { LoadMore } from '@/components/LoadMore';
 import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
@@ -32,12 +33,14 @@ import {
 import { shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { createPath } from '@/lib/paths';
-import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
+import { MARKET_SORTS, asTextNote, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
 import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
+import { HeadlineArmCookie } from '@/components/HeadlineArm';
+import { HEADLINE_COOKIE, HEADLINES, headlineArm } from '@/lib/headline';
 import {
   accountPositions,
   countMarkets,
@@ -67,15 +70,25 @@ const SORT_LABELS: Record<MarketSort, string> = {
 /** Markets per page in the main list, and in each section pinned above it. */
 const PAGE = 50;
 const SECTION_PAGE = 10;
-/** How many trending problems the home page shows in place of the full list (issue #76). */
-const TRENDING_SHOWN = 10;
+/**
+ * The main list scrolls on (#243): `?shown=` says how many of its markets to render, a page more each time the end
+ * comes into view. Bounded, so one request can't ask for every market at once.
+ */
+const SHOWN_MAX = 1000;
+
+/** `?shown=`, as a whole number of pages between one and `SHOWN_MAX`. */
+function shownOf(v: string | undefined): number {
+  const n = Number.parseInt(v ?? '', 10);
+  if (!Number.isFinite(n) || n <= PAGE) return PAGE;
+  return Math.min(Math.ceil(n / PAGE) * PAGE, SHOWN_MAX);
+}
 /** The most used tags shown above the list, and how many "more" opens; `GET /api/v1/tags` has them all. */
 const TAGS_SHOWN = 3;
 const TAGS_MORE = 50;
 /** Cookies remembering whether a section was left collapsed. */
 const POSITIONS_COOKIE = 'home_positions_open';
 /** Whether the dashboard's four onboarding steps were left open (#78): folded away, they stay folded on a reload. */
-const ONBOARDING_COOKIE = 'home_onboarding_open';
+export const ONBOARDING_COOKIE = 'home_onboarding_open';
 const FOLLOWING_COOKIE = 'home_following_open';
 
 function one(v: string | string[] | undefined): string | undefined {
@@ -95,10 +108,8 @@ async function section(filter: Omit<MarketListFilter, 'cursor' | 'limit'>, curso
  * The home page, after acceptodds': a search, a status filter, the most used
  * tags, and, for a signed-in viewer who is not searching, the markets they
  * hold shares in and then the problems they follow, pinned above the rest.
- * Below them, until the viewer searches, filters, sorts or asks for all
- * markets (`?list=all`), the top {@link TRENDING_SHOWN} trending problems
- * (`sort=trending`, issue #76) stand in for the full list, with a link to it;
- * when nothing trends, the full list shows as before.
+ * Below them every other market, a page at a time, the recently active first (#171: one page for all
+ * markets, the viewer's own first, in place of a trending few and a separate markets page).
  * A problem is listed in one section only: held beats followed beats the rest.
  * Every section has one row per problem; "My positions" names each market held on it.
  */
@@ -114,8 +125,9 @@ export async function MarketsView({
   mode: 'dashboard' | 'markets';
 }) {
   const sp = await searchParams;
+  // One page for every market and the viewer's own (#171): `/markets` redirects here.
   const dashboard = mode === 'dashboard';
-  const base = dashboard ? '/' : '/markets';
+  const base = '/';
   const status: Status = (STATUSES as readonly string[]).includes(one(sp.status) ?? '')
     ? (one(sp.status) as Status)
     : 'open';
@@ -123,11 +135,13 @@ export async function MarketsView({
   // look, so the page's own status filter steps aside.
   const q = normalizeSearch(one(sp.q)) ?? undefined;
   const parsed = q ? parseSearch(q) : null;
+  const asTextHint = parsed ? asTextNote(parsed.asText) : null;
   const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
   // Without a `sort`, a search with words ranks by relevance, and anything else is newest first.
   // The menu offers the default as "" (no `sort`), so a new search goes back to best match.
   const words = rankTerms(parsed?.node ?? null).length > 0;
-  const defaultSort: MarketSort = words ? 'relevance' : 'new';
+  // Browsing, the markets with something going on first (#171).
+  const defaultSort: MarketSort = words ? 'relevance' : 'active';
   // Trending is a section of its own, not an order of the full list.
   const sorts = MARKET_SORTS.filter((s) => (s !== 'relevance' || words) && s !== defaultSort && s !== 'trending');
   const sort = sorts.find((s) => s === one(sp.sort));
@@ -144,14 +158,17 @@ export async function MarketsView({
       ? await searchBudget(new Request('https://search.local', { headers: await headers() }), me)
       : false;
   const pins = dashboard && me !== undefined && !q;
-  // `?list=all` asks for the full list, which trending otherwise stands in for.
-  const listAll = !dashboard;
-  // Not searching, filtering or sorting: where trending stands in for the full list.
-  const browsingAll = !q && status === 'open' && sort === undefined;
-  const browsing = browsingAll && one(sp.cursor) === undefined && !listAll;
+  const shown = shownOf(one(sp.shown));
   const except = { exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined };
 
-  const [held, followed, all, trending, tags] = await Promise.all([
+  // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
+  // then onboarding an AI agent, until they have one. Read alongside the lists, which it doesn't wait on.
+  const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
+  const onboarding = (async () => {
+    const tutorial = account && (await hasAgentKey(account)) ? null : explored ? 'agent' : 'start';
+    return { tutorial, example: tutorial === 'start' ? await tutorialExample() : undefined };
+  })();
+  const [held, followed, all, tags, { tutorial, example }] = await Promise.all([
     // One row per problem, like the other lists; the row lists every market held on it.
     pins ? section({ status, heldBy: me, grouped: true }, one(sp.hcursor), SECTION_PAGE) : null,
     // Grouped, `exceptHeldBy` leaves out every problem with a market in "My positions".
@@ -165,79 +182,59 @@ export async function MarketsView({
         semanticAllowed,
         ...except,
         grouped: true,
-        sort,
+        sort: sort ?? defaultSort,
       },
-      one(sp.cursor),
-      // On the dashboard, the newest few: they stand in for trending when nothing trends.
-      dashboard ? TRENDING_SHOWN : PAGE,
+      undefined,
+      shown,
     ),
-    // The same list as `GET /api/v1/markets?sort=trending&status=open&grouped=true&limit=10`.
-    browsing
-      ? listMarkets({
-          status: 'open',
-          ...except,
-          grouped: true,
-          sort: 'trending',
-          summary: true,
-          limit: TRENDING_SHOWN,
-        })
-      : null,
     listTags({ limit: TAGS_MORE }),
+    onboarding,
   ]);
-  const showTrending = trending !== null && trending.items.length > 0;
-  const newest = all.items;
-  const cardList = await cardsFor([
-    ...(held?.items ?? []),
-    ...(followed?.items ?? []),
-    ...(showTrending ? trending.items : all.items),
+  // The cards, the viewer's holdings and their positions need only the lists, so they are read together.
+  const heldOn = held && me && held.items.length > 0 ? held.items.map((m) => m.problem.id) : null;
+  const [cardList, holdings, positions] = await Promise.all([
+    cardsFor([...(held?.items ?? []), ...(followed?.items ?? []), ...all.items]),
+    heldOn && me ? heldShares(me, heldOn, status) : undefined,
+    heldOn && me ? accountPositions(me) : [],
   ]);
   const cards = new Map(cardList.map((c) => [c.focus, c]));
-  const holdings =
-    held && me
-      ? await heldShares(
-          me,
-          held.items.map((m) => m.problem.id),
-          status,
-        )
-      : undefined;
   // Each holding's P/L, as the portfolio works it out (`positionChange`), by market and outcome:
   // only while the market trades, what selling it all would pay against what it cost.
   const pnl = new Map<string, { change: bigint; basis: bigint }>();
-  if (holdings && holdings.size > 0 && me)
-    for (const p of await accountPositions(me))
+  if (holdings && holdings.size > 0)
+    for (const p of positions)
       if (p.saleValueMicro !== null)
         pnl.set(`${p.marketId}:${p.outcome}`, { change: p.saleValueMicro - p.costBasisMicro, basis: p.costBasisMicro });
-  // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
-  // then onboarding an AI agent, until they have one.
-  const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
-  const tutorial = account && (await hasAgentKey(account)) ? null : explored ? 'agent' : 'start';
-  const example = tutorial === 'start' ? await tutorialExample() : undefined;
   const cookieJar = await cookies();
   const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';
   const followingOpen = cookieJar.get(FOLLOWING_COOKIE)?.value !== '0';
   const onboardingOpen = cookieJar.get(ONBOARDING_COOKIE)?.value !== '0';
+  // The headline's A/B arm (#171), kept in a cookie once shown.
+  const headline = headlineArm(cookieJar.get(HEADLINE_COOKIE)?.value);
 
   // Filter links keep the search and go back to the first page of every list;
   // a section's "more" link keeps the others' pages.
   const href = (patch: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries({ status, q, sort, list: listAll ? 'all' : undefined, ...patch }))
-      if (v) params.set(k, v);
+    for (const [k, v] of Object.entries({ status, q, sort, ...patch })) if (v) params.set(k, v);
     if (params.get('status') === 'open') params.delete('status');
     if (params.get('sort') === defaultSort) params.delete('sort');
     params.delete('list');
     const s = params.toString();
     return s ? `${base}?${s}` : base;
   };
-  const cursors = { cursor: one(sp.cursor), hcursor: one(sp.hcursor), fcursor: one(sp.fcursor) };
-  const pageHref = (key: keyof typeof cursors, anchor: string) => (cursor: string | undefined) =>
+  const cursors = {
+    shown: shown > PAGE ? String(shown) : undefined,
+    hcursor: one(sp.hcursor),
+    fcursor: one(sp.fcursor),
+  };
+  const pageHref = (key: 'hcursor' | 'fcursor', anchor: string) => (cursor: string | undefined) =>
     `${href({ ...cursors, [key]: cursor })}${anchor}`;
 
   const search = (
     // A plain GET form, so search works without JavaScript. It filters as it is typed (#78): on the dashboard, by
     // moving to the markets page, whose box takes over the typing.
-    <form id="search" action="/markets" method="get" role="search" className="flex gap-2">
-      {dashboard && status !== 'open' && <input type="hidden" name="status" value={status} />}
+    <form id="search" action="/" method="get" role="search" className="flex gap-2">
       <SearchInput
         live="navigate"
         name="q"
@@ -251,7 +248,7 @@ export async function MarketsView({
       </Button>
       <SearchHelp />
       {/* On a phone the sort and status fold into this one menu, with the search syntax. */}
-      {!dashboard && (
+      {
         <Filters
           sorts={[undefined, ...sorts].map((s) => ({
             label: SORT_LABELS[s ?? defaultSort],
@@ -261,7 +258,7 @@ export async function MarketsView({
           statuses={STATUSES.map((s) => ({ label: s, href: href({ status: s }), current: s === status }))}
           active={status !== 'open' || sort !== undefined}
         />
-      )}
+      }
     </form>
   );
 
@@ -270,132 +267,119 @@ export async function MarketsView({
       {dashboard ? (
         <>
           {/* What it is, in a line, and how it works, in four steps (#78), in place of a title and an abstract.
-              It all folds away under "How it works" by a × in its corner, remembered in a cookie so a reload
+              It all folds away under "How it works" by "Hide distractions" below it, remembered in a cookie so a reload
               renders it folded. */}
           <Collapsible
             id="how-it-works"
             cookie={ONBOARDING_COOKIE}
             open={onboardingOpen}
             summary="How it works"
-            dismiss="Hide how it works"
-            className="mb-6"
+            dismiss="Hide distractions"
+            className="peer mb-6"
             summaryClassName="mt-0"
           >
             <div className={tutorial ? 'mb-6 px-11 text-center' : 'px-11 text-center'}>
               <h1 className="font-serif text-[clamp(1.75rem,5vw,2.5rem)] leading-tight font-normal">
-                Bet on what gets proved.
+                {HEADLINES[headline].title}
               </h1>
-              <p className="mt-1.5 text-[16px] text-subtle">
-                Prediction markets on math, settled by the Lean proof checker.
-              </p>
+              <p className="mt-1.5 text-[16px] text-subtle">{HEADLINES[headline].subtitle}</p>
+              <HeadlineArmCookie arm={headline} />
               <p className="mt-1 font-sans text-[13px] text-muted">
                 <a href={REPOSITORY_URL} className="hover:underline">
                   Source on GitHub
                 </a>{' '}
                 ·{' '}
-                <a href={WHITEPAPER_URL} className="hover:underline">
-                  Whitepaper
-                </a>
+                <Link href="/about" className="hover:underline">
+                  About
+                </Link>
               </p>
             </div>
             {tutorial && <OnboardingStrip example={example} signedIn={me !== undefined} />}
           </Collapsible>
-          {search}
+          {/* Folded, the tutorial is gone but the agent's onboarding stays until the account has an agent (#262):
+              shown only while the box above is closed, by CSS, so it follows the fold without a reload. */}
+          {tutorial && (
+            <div className="-mt-4 mb-6 flex flex-wrap items-center justify-between gap-3 border border-rule bg-card px-4 py-3 peer-open:hidden">
+              <div>
+                <h2 className="font-serif text-[17px] leading-snug font-normal text-ink">Let your agent trade</h2>
+                <p className="mt-0.5 text-[14px] leading-snug text-subtle">
+                  {me !== undefined
+                    ? 'Paste one prompt into your AI agent and it trades for you.'
+                    : 'Paste one prompt into your AI agent: it signs you in and trades for you.'}
+                </p>
+              </div>
+              <GettingStarted example={example} signedIn={me !== undefined} agentOnly button />
+            </div>
+          )}
         </>
-      ) : (
-        <>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="font-serif text-[30px] leading-tight font-normal max-sm:text-2xl">Markets</h1>
-            <Button asChild variant="outline" size="md" className="font-serif text-[15px]">
-              <Link href={createPath}>
-                <Plus aria-hidden="true" strokeWidth={1.75} className="mr-1 inline-block size-4 -translate-y-px" />
-                Open a market
-              </Link>
-            </Button>
-          </div>
-          {search}
+      ) : null}
+      <>
+        {search}
 
-          {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
+        {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
+        {/* Not an error: the search went ahead with the text. Most people search before reading the syntax (#275). */}
+        {asTextHint && (
+          <p role="status" className="mt-2 font-sans text-[13px] text-muted">
+            {asTextHint.text} <code className="font-mono text-ink">{asTextHint.quoted}</code>
+          </p>
+        )}
 
-          <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
-            {q && (
-              <span>
-                {all.semantic ? 'Top matches: ' : all.candidateCount !== undefined ? 'Top keyword matches: ' : ''}
-                {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
-                {statusFilter !== 'all' && `, ${statusFilter}`}.
-              </span>
-            )}
-            {/* The most used tags on the left; Sort and Filter on the right. */}
-            {tags.length > 0 && (
-              <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
-                <span className="mr-0.5">Tags:</span>
-                {tags.slice(0, TAGS_SHOWN).map((t) => (
-                  <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
-                ))}
-                {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
-              </nav>
-            )}
-            <span className="flex-1" />
-            {/* Sort and Filter side by side, the same menu each (#158). Part of the search form: changing either
+        <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
+          {q && (
+            <span>
+              {all.semantic ? 'Top matches: ' : all.candidateCount !== undefined ? 'Top keyword matches: ' : ''}
+              {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{q}”
+              {statusFilter !== 'all' && `, ${statusFilter}`}.
+            </span>
+          )}
+          {/* The most used tags on the left; Sort and Filter on the right. */}
+          {tags.length > 0 && (
+            <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
+              <span className="mr-0.5">Tags:</span>
+              {tags.slice(0, TAGS_SHOWN).map((t) => (
+                <TagLink key={t.tag} tag={t.tag} current={tagFilter === t.tag} count={t.problems} />
+              ))}
+              {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={tagFilter} />}
+            </nav>
+          )}
+          <span className="flex-1" />
+          {/* Sort and Filter side by side, the same menu each (#158). Part of the search form: changing either
                 searches again, keeping the words. Keyed by their value: Next keeps a page's client state when only
                 the query changes. */}
-            <div className="flex items-center gap-4 narrow:hidden">
-              <SortSelect
-                key={`sort-${sort ?? ''}`}
-                name="sort"
-                form="search"
-                defaultValue={sort ?? ''}
-                autoComplete="off"
-                submitOnChange
-              >
-                <option value="">{SORT_LABELS[defaultSort]}</option>
-                {sorts.map((s) => (
-                  <option key={s} value={s}>
-                    {SORT_LABELS[s]}
-                  </option>
-                ))}
-              </SortSelect>
-              <SortSelect
-                label="Filter"
-                key={`status-${status}`}
-                name="status"
-                form="search"
-                defaultValue={status === 'open' ? '' : status}
-                autoComplete="off"
-                submitOnChange
-              >
-                {STATUSES.map((s) => (
-                  <option key={s} value={s === 'open' ? '' : s}>
-                    {STATUS_LABELS[s]}
-                  </option>
-                ))}
-              </SortSelect>
-            </div>
+          <div className="flex items-center gap-4 narrow:hidden">
+            <SortSelect
+              key={`sort-${sort ?? ''}`}
+              name="sort"
+              form="search"
+              defaultValue={sort ?? ''}
+              autoComplete="off"
+              submitOnChange
+            >
+              <option value="">{SORT_LABELS[defaultSort]}</option>
+              {sorts.map((s) => (
+                <option key={s} value={s}>
+                  {SORT_LABELS[s]}
+                </option>
+              ))}
+            </SortSelect>
+            <SortSelect
+              label="Filter"
+              key={`status-${status}`}
+              name="status"
+              form="search"
+              defaultValue={status === 'open' ? '' : status}
+              autoComplete="off"
+              submitOnChange
+            >
+              {STATUSES.map((s) => (
+                <option key={s} value={s === 'open' ? '' : s}>
+                  {STATUS_LABELS[s]}
+                </option>
+              ))}
+            </SortSelect>
           </div>
-
-          {all.total === 0 && (
-            <EmptyState>
-              {q ? (
-                <>
-                  No {status === 'all' ? '' : `${status} `}markets match “{q}”.
-                </>
-              ) : status === 'open' ? (
-                <>
-                  No open markets yet. <Link href={createPath}>Open one</Link>.
-                </>
-              ) : (
-                <>No {status === 'all' ? '' : `${status} `}markets.</>
-              )}
-            </EmptyState>
-          )}
-          {all.total > 0 && (
-            <section id="all">
-              <MarketList items={all.items} cards={cards} />
-              <More paged={all.paged} next={all.nextCursor} href={pageHref('cursor', '')} />
-            </section>
-          )}
-        </>
-      )}
+        </div>
+      </>
 
       {held && held.total > 0 && (
         <Collapsible
@@ -429,22 +413,31 @@ export async function MarketsView({
         </Collapsible>
       )}
 
-      {dashboard && (
-        <section id="trending">
-          <div className="mt-7 mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
-            <SectionHeading as="h2">{showTrending ? 'Trending' : 'Newest'}</SectionHeading>
-            <Button asChild variant="quiet" className="font-serif text-sm">
-              <Link href="/markets">All markets ({all.total.toLocaleString('en')}) →</Link>
-            </Button>
-          </div>
-          {showTrending ? (
-            <MarketList items={trending.items} cards={cards} />
-          ) : all.total === 0 ? (
-            <EmptyState>
+      {(held?.total ?? 0) + (followed?.total ?? 0) > 0 && (
+        <SectionHeading as="h2" className="mt-7 mb-2">
+          {q ? 'Other matches' : 'All markets'}
+        </SectionHeading>
+      )}
+      {all.total === 0 && (
+        <EmptyState>
+          {q ? (
+            <>
+              No {status === 'all' ? '' : `${status} `}markets match “{q}”.
+            </>
+          ) : status === 'open' ? (
+            <>
               No open markets yet. <Link href={createPath}>Open one</Link>.
-            </EmptyState>
+            </>
           ) : (
-            <MarketList items={newest} cards={cards} />
+            <>No {status === 'all' ? '' : `${status} `}markets.</>
+          )}
+        </EmptyState>
+      )}
+      {all.total > 0 && (
+        <section id="all">
+          <MarketList items={all.items} cards={cards} />
+          {all.nextCursor && shown < SHOWN_MAX && (
+            <LoadMore href={href({ ...cursors, shown: String(shown + PAGE) })} shown={all.items.length} />
           )}
         </section>
       )}
@@ -674,5 +667,3 @@ function Pnl({ of }: { of?: { change: bigint; basis: bigint } }) {
 
 /** The platform's source; private until launch, so the link 404s for visitors until then. */
 const REPOSITORY_URL = 'https://github.com/theproofnetwork/proofexchange.org';
-/** Where the whitepaper lives: the PDF in the org's repo. */
-const WHITEPAPER_URL = 'https://github.com/theproofnetwork/proofmarket-whitepaper/blob/main/main.pdf';
