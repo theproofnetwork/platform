@@ -27,7 +27,6 @@ import {
   accounts,
   challengeLinks,
   challenges,
-  comments,
   follows,
   ledgerEntries,
   markets,
@@ -66,7 +65,6 @@ import {
   type MarketSort,
   type SearchNode,
 } from '@/lib/query';
-import type { PgTable as AnyTable } from 'drizzle-orm/pg-core';
 import type { Db, Executor } from './ledger';
 import type { RankingSort } from '@/lib/ranking';
 import { coarseStakeMicro } from '@/lib/stake';
@@ -76,6 +74,7 @@ import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
 import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
+import { officialAccount } from './admins';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -233,7 +232,7 @@ export async function presentVerifierPage(v: Verifier, database: Db = getDb()) {
   const [[creator], [totals], others] = await Promise.all([
     v.createdBy
       ? database
-          .select({ handle: accounts.handle, official: accounts.isPlatform })
+          .select({ handle: accounts.handle, official: officialAccount })
           .from(accounts)
           .where(and(eq(accounts.id, v.createdBy), eq(accounts.isHouse, false)))
       : Promise.resolve([]),
@@ -359,36 +358,42 @@ export type MarketView = ReturnType<typeof presentMarket>;
 
 type MarketRow = { market: Market; problem: Problem; challenge: ChallengeFields; verifier: Verifier };
 
-async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): Promise<MarketView[]> {
+async function hydrate(
+  rows: MarketRow[],
+  database: Db,
+  texts: ChallengeTexts,
+  /** Their outcomes, when the caller already read them (`marketsInOrder`). */
+  read?: Outcome[],
+): Promise<MarketView[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.market.id);
-  const outcomeRows = await database.select().from(outcomes).where(inArray(outcomes.marketId, ids));
   const solutionIds = rows.map((r) => r.market.resolvedSubmissionId).filter((x): x is string => !!x);
-  const solvers = solutionIds.length
-    ? await database
-        .select({ id: submissions.id, handle: accounts.handle })
-        .from(submissions)
-        .innerJoin(accounts, eq(accounts.id, submissions.accountId))
-        .where(inArray(submissions.id, solutionIds))
-    : [];
-  const solverBy = new Map(solvers.map((s) => [s.id, s.handle]));
   // Whose markets and challenges these are, among them the banned accounts (issue #80).
   const creatorIds = [
     ...new Set(rows.flatMap((r) => [r.market.createdBy, r.challenge.createdBy]).filter((x): x is string => !!x)),
   ];
-  const banned = new Set(
-    creatorIds.length
-      ? (
-          await database
-            .select({ id: accounts.id })
-            .from(accounts)
-            .where(and(inArray(accounts.id, creatorIds), isNotNull(accounts.bannedAt)))
-        ).map((a) => a.id)
-      : [],
-  );
   const now = new Date();
   const due = rows.filter((r) => marketPhase(r.market, now) === 'closed').map((r) => r.market.id);
-  const windows = await resubmitWindows(due, database, now);
+  // Each read needs only the rows, so they go out together: one round trip to the database, not four.
+  const [outcomeRows, solvers, bannedRows, windows] = await Promise.all([
+    read ?? database.select().from(outcomes).where(inArray(outcomes.marketId, ids)),
+    solutionIds.length
+      ? database
+          .select({ id: submissions.id, handle: accounts.handle })
+          .from(submissions)
+          .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+          .where(inArray(submissions.id, solutionIds))
+      : [],
+    creatorIds.length
+      ? database
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(and(inArray(accounts.id, creatorIds), isNotNull(accounts.bannedAt)))
+      : [],
+    resubmitWindows(due, database, now),
+  ]);
+  const solverBy = new Map(solvers.map((s) => [s.id, s.handle]));
+  const banned = new Set(bannedRows.map((a) => a.id));
   return rows.map((r) => {
     const sid = r.market.resolvedSubmissionId;
     return presentMarket(
@@ -769,18 +774,22 @@ export interface MarketPage extends Page<MarketView> {
   candidateCount?: number;
   /** The parts of `q` that couldn't be read and were left out, one line each. */
   ignored: string[];
+  /** Filters in `q` whose value couldn't be read, searched as text instead, one line each (#275). */
+  asText: string[];
 }
 
 export async function listMarkets(q: MarketListFilter, database: Db = getDb()): Promise<MarketPage> {
   const parsed = q.q ? parseSearch(q.q) : null;
   const ignored = parsed?.errors ?? [];
+  const asText = parsed?.asText.map((a) => a.line) ?? [];
   const terms = rankTerms(parsed?.node ?? null);
   const ranked = await rankedSearchPage(q, parsed?.node ?? null, database);
-  if (ranked) return { ...ranked, ignored };
+  if (ranked) return { ...ranked, ignored, asText };
   const sort = q.sort ?? (terms.length > 0 ? 'relevance' : 'new');
   // Trending's window is decided first, alone: the day's trades, and the week's only when the day had too few.
   const keys = sortKeys(sort, terms, sort === 'trending' ? await trendingHours(database) : undefined);
-  if (q.grouped) return { ...(await groupedPage(q, keys, database)), ignored, semantic: false, searchMode: 'keyword' };
+  if (q.grouped)
+    return { ...(await groupedPage(q, keys, database)), ignored, asText, semantic: false, searchMode: 'keyword' };
   const texts = q.summary ? 'none' : 'description';
 
   if (!keys) {
@@ -795,6 +804,7 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
       items,
       nextCursor: more && last ? encodeCursor(last.createdAtText, last.market.id) : null,
       ignored,
+      asText,
       semantic: false,
       searchMode: 'keyword',
     };
@@ -819,6 +829,7 @@ export async function listMarkets(q: MarketListFilter, database: Db = getDb()): 
     items,
     nextCursor: ids.length > q.limit ? encodeOffset(offset + q.limit) : null,
     ignored,
+    asText,
     semantic: false,
     searchMode: 'keyword',
   };
@@ -848,7 +859,7 @@ async function rankedSearchPage(
   q: MarketListFilter,
   node: SearchNode | null,
   database: Db,
-): Promise<Omit<MarketPage, 'ignored'> | null> {
+): Promise<Omit<MarketPage, 'ignored' | 'asText'> | null> {
   const mode = q.search ?? defaultSearchMode();
   const parts = semanticParts(node);
   // Explicit phrases, boolean expressions and non-relevance sorts preserve keyword behavior.
@@ -943,12 +954,17 @@ async function rankedSearchPage(
 /** The markets with these ids, in this order. */
 async function marketsInOrder(ids: string[], texts: ChallengeTexts, database: Db): Promise<MarketView[]> {
   if (ids.length === 0) return [];
-  const rows = await marketQuery(database, texts).where(inArray(markets.id, ids));
+  // The outcomes need only the ids, so they are read alongside the rows rather than after them.
+  const [rows, outcomeRows] = await Promise.all([
+    marketQuery(database, texts).where(inArray(markets.id, ids)),
+    database.select().from(outcomes).where(inArray(outcomes.marketId, ids)),
+  ]);
   const byId = new Map(rows.map((r) => [r.market.id, r]));
   return hydrate(
     ids.flatMap((id) => byId.get(id) ?? []),
     database,
     texts,
+    outcomeRows,
   );
 }
 
@@ -999,13 +1015,16 @@ async function groupedPage(
     )}
     limit ${q.limit + 1} offset ${offset}`);
   const ids = result.rows.map((r) => r.id).slice(0, q.limit);
-  const items = await marketsInOrder(ids, q.summary ? 'none' : 'description', database);
   const more = result.rows.length > q.limit;
   const last = result.rows[q.limit - 1];
+  // The last row's time to the microsecond, read for it alone: formatting every row before the limit costs a third.
+  // Read alongside the page's rows, which it doesn't wait on.
+  const [items, at] = await Promise.all([
+    marketsInOrder(ids, q.summary ? 'none' : 'description', database),
+    more && last && !keys ? createdAtOf(last.id, database) : undefined,
+  ]);
   if (!more || !last) return { items, nextCursor: null };
   if (keys) return { items, nextCursor: encodeOffset(offset + q.limit) };
-  // The last row's time to the microsecond, read for it alone: formatting every row before the limit costs a third.
-  const at = await createdAtOf(last.id, database);
   return { items, nextCursor: at ? encodeCursor(at, last.id) : null };
 }
 
@@ -1085,18 +1104,21 @@ export async function findProblem(ref: string, database: Db = getDb()): Promise<
  */
 export async function presentProblem(p: Problem, database: Db = getDb()) {
   // A list: its markets carry their challenges' descriptions, never the Lean statements (`ChallengeTexts`).
-  const rows = await marketQuery(database, 'description')
-    .where(eq(markets.problemId, p.id))
-    .orderBy(asc(markets.dueAt), asc(markets.id));
-  const items = await hydrate(rows, database, 'description');
-  const [counts] = await database
-    .select({
-      followers: sql<number>`(select count(*)::int from ${follows} where ${follows.problemId} = ${p.id})`,
-      traders: sql<number>`(select count(distinct o.account_id)::int from ${orders} o join ${markets} m on m.id = o.market_id where m.problem_id = ${p.id})`,
-      creator: sql<string | null>`(select handle from ${accounts} where id = ${p.createdBy} and not is_house)`,
-      creatorOfficial: sql<boolean>`coalesce((select is_platform from ${accounts} where id = ${p.createdBy}), false)`,
-    })
-    .from(sql`(select 1) one`);
+  // The counts don't wait on the markets: both go out together.
+  const [items, [counts]] = await Promise.all([
+    marketQuery(database, 'description')
+      .where(eq(markets.problemId, p.id))
+      .orderBy(asc(markets.dueAt), asc(markets.id))
+      .then((rows) => hydrate(rows, database, 'description')),
+    database
+      .select({
+        followers: sql<number>`(select count(*)::int from ${follows} where ${follows.problemId} = ${p.id})`,
+        traders: sql<number>`(select count(distinct o.account_id)::int from ${orders} o join ${markets} m on m.id = o.market_id where m.problem_id = ${p.id})`,
+        creator: sql<string | null>`(select handle from ${accounts} where id = ${p.createdBy} and not is_house)`,
+        creatorOfficial: sql<boolean>`coalesce((select is_platform or is_admin from ${accounts} where id = ${p.createdBy}), false)`,
+      })
+      .from(sql`(select 1) one`),
+  ]);
   return {
     id: p.id,
     number: p.number,
@@ -1144,6 +1166,13 @@ export async function listTags(
   return result.rows;
 }
 
+/**
+ * Whether a fill is an agent's (#262): sent with an API key, or by an agent's own account. Says nothing about whose
+ * it is: the tape stays anonymous.
+ */
+const agentFill = sql<boolean>`(${orders.via} is not distinct from 'api'
+  or exists (select 1 from ${accounts} fa where fa.id = ${orders.accountId} and fa.is_bot))`;
+
 /** The price tape: fills after a cursor, oldest first, or newest first with `order: 'desc'`. */
 export async function marketOrders(
   marketId: string,
@@ -1154,7 +1183,7 @@ export async function marketOrders(
   const newestFirst = q.order === 'desc';
   const dir = newestFirst ? desc : asc;
   const rows = await database
-    .select({ order: orders, label: outcomes.label, createdAtText: createdAtText(orders.createdAt) })
+    .select({ order: orders, label: outcomes.label, agent: agentFill, createdAtText: createdAtText(orders.createdAt) })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .where(
@@ -1168,10 +1197,11 @@ export async function marketOrders(
     .orderBy(dir(orders.createdAt), dir(orders.id))
     .limit(q.limit + 1);
   const more = rows.length > q.limit;
-  const items = rows.slice(0, q.limit).map(({ order, label }) => ({
+  const items = rows.slice(0, q.limit).map(({ order, label, agent }) => ({
     id: order.id,
     url: pageUrl(tradePath(order.id)),
     outcome: label,
+    agent,
     sharesMicro: order.sharesMicro,
     costMicro: order.costMicro,
     priceBefore: order.priceBefore,
@@ -1189,7 +1219,7 @@ export async function marketOrders(
 export async function findTrade(id: string, database: Db = getDb()) {
   if (!UUID.test(id)) return null;
   const [row] = await database
-    .select({ order: orders, label: outcomes.label, market: markets, problem: problems })
+    .select({ order: orders, label: outcomes.label, agent: agentFill, market: markets, problem: problems })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .innerJoin(markets, eq(markets.id, orders.marketId))
@@ -1207,6 +1237,7 @@ export async function findTrade(id: string, database: Db = getDb()) {
       url: pageUrl(marketPath(p, m.slug)),
     },
     outcome: row.label as 'yes' | 'no',
+    agent: row.agent,
     sharesMicro: order.sharesMicro,
     costMicro: order.costMicro,
     priceBefore: order.priceBefore,
@@ -1227,35 +1258,14 @@ export type TradeView = NonNullable<Awaited<ReturnType<typeof findTrade>>>;
  * no such account and for the house's own accounts (treasury, market makers).
  */
 /**
- * Someone's public profile, or null when there is no such account, it is a
- * house account, or it has done nothing public. Only an account that has
- * commented, opened a market or a challenge, or submitted a proof the reader
- * may see (one that passed, or any to its submitter and admins) has one, all
- * of which show its handle anyway: handles come from real names, so a profile
- * for every account would tell anyone whether a named person has signed up
- * (the review of #24).
+ * Someone's public profile, or null when there is no such account or it is a house account. Every other account has
+ * one, as every account is on the ranking (#262), whether or not it has done anything public yet.
  */
 export async function findProfile(handle: string, reader: SubmissionReader, database: Db = getDb()) {
-  const did = (table: AnyTable, account: AnyColumn, also?: SQL) =>
-    sql`exists (select 1 from ${table} where ${account} = ${accounts.id}${also ? sql` and ${also}` : sql``})`;
-  // Only the submissions the reader may see (issue #144): a pending or failed one doesn't make a profile.
-  const own = reader.accountId === null ? undefined : eq(accounts.id, reader.accountId);
-  const seen = reader.admin ? undefined : or(eq(submissions.status, 'passed'), own);
   const [a] = await database
     .select()
     .from(accounts)
-    .where(
-      and(
-        eq(accounts.handle, handle),
-        eq(accounts.isHouse, false),
-        or(
-          did(comments, comments.accountId),
-          did(markets, markets.createdBy),
-          did(challenges, challenges.createdBy),
-          did(submissions, submissions.accountId, seen),
-        ),
-      ),
-    );
+    .where(and(eq(accounts.handle, handle), eq(accounts.isHouse, false)));
   if (!a) return null;
   const [counts] = await database
     .select({
@@ -1272,7 +1282,7 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     handle: a.handle,
     displayName: a.displayName,
     isBot: a.isBot,
-    official: a.isPlatform,
+    official: a.isPlatform || a.isAdmin,
     banned: a.bannedAt !== null,
     commentCount: counts.comments,
     submissionCount: counts.submissions,
@@ -1304,8 +1314,8 @@ export async function searchTraders(q: string, limit: number, database: Executor
       handle: accounts.handle,
       displayName: accounts.displayName,
       isBot: accounts.isBot,
-      // The platform's own account, with the official tick (#78).
-      official: accounts.isPlatform,
+      // The platform's own account and the admins, with the official tick (#78).
+      official: officialAccount,
       // Banned accounts can still receive (issue #80), so they are listed, marked.
       banned: sql<boolean>`${accounts.bannedAt} is not null`,
     })
@@ -1390,6 +1400,33 @@ export async function accountPositions(accountId: string, database: Db = getDb()
         marketPhase(market) === 'open' ? -costToMicro(costToTrade(q, outcome.ordinal, -shares, market.b)) : null,
     };
   });
+}
+
+/**
+ * An account's net worth, as the portfolio's summary counts it: cash plus what
+ * its positions in open markets would sell for now (positions awaiting a
+ * verdict are left out). `fundedMicro` is what it was given rather than earned:
+ * its grant, transfers in and out, and adjustments; the net worth's change
+ * against it is the account's return.
+ */
+export async function accountNetWorth(
+  account: { id: string; balanceMicro: bigint | string },
+  database: Db = getDb(),
+): Promise<{ netWorthMicro: bigint; fundedMicro: bigint }> {
+  const [held, [funded]] = await Promise.all([
+    accountPositions(account.id, database),
+    database
+      .select({ micro: sql<string>`coalesce(sum(${ledgerEntries.deltaMicro}), 0)` })
+      .from(ledgerEntries)
+      .where(
+        and(
+          eq(ledgerEntries.accountId, account.id),
+          inArray(ledgerEntries.reason, ['grant', 'transfer', 'adjustment']),
+        ),
+      ),
+  ]);
+  const sellsFor = held.reduce((s, p) => s + (p.saleValueMicro ?? 0n), 0n);
+  return { netWorthMicro: BigInt(account.balanceMicro) + sellsFor, fundedMicro: BigInt(funded.micro) };
 }
 
 type PublicProblem = { id: string; number: number; slug: string; title: string; url: string };
@@ -1815,10 +1852,16 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     challengeId: s.challengeId,
     verifierId: s.verifierId,
     submitter: handle,
-    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params },
+    locator:
+      s.repoUrl !== null && s.commit !== null
+        ? { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params }
+        : { export: { sha256: s.sha256, bytes: s.exportBytes ?? 0 }, source: s.exportSource },
     snapshot: snapshotOf(s),
     sources: sourcesOf('submission', s),
-    sourceUrl: linkOf(s, parametersOf(v).submission.fields, s.params),
+    sourceUrl:
+      s.repoUrl !== null && s.commit !== null
+        ? linkOf({ repoUrl: s.repoUrl, commit: s.commit }, parametersOf(v).submission.fields, s.params)
+        : null,
     status: s.status,
     reason: s.reason,
     message: s.message,
@@ -1948,141 +1991,202 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
 }
 
 /**
- * The traders' ranking (issue #77). For each account with a public profile
- * (`findProfile`'s rule, so the ranking never tells whether a named person has
- * signed up) that has traded or had a proof accepted:
+ * The traders' ranking (issues #77, #262). Every account but the house's is on it, people and agents, whatever they
+ * did; there is no opting out. For each:
  *
- * - `profit`: realised in resolved markets, what the winning shares paid minus
- *   what every order in those markets cost (sales count as negative cost);
- * - `roi`: that profit over what was spent buying in those markets;
+ * - `profit`: what it earned, realised or not: its net worth as the navbar counts it (`accountNetWorth`: cash plus
+ *   what its positions in open markets would sell for now) minus what it was given (grants, transfers, adjustments);
+ * - `roi`: that over what it was given (`null` when it was given nothing);
  * - `winRate`: the share of resolved markets traded that made a profit;
- * - `volume`: its orders in those resolved markets, by size;
+ * - `volume`: its orders in every market, by size;
  * - `proofs`: submissions that passed.
  *
- * Never a balance or an open position, and nothing about markets still
- * trading: exact counts there could be matched against the anonymous tape
- * to tie fills to a handle. For the same reason the amounts are coarsened as
- * comment stakes are (`lib/stake.ts`, two significant figures), ROI to two
- * significant figures and the win rate to tens of percent; no count of trades
- * or markets is published (the user, on #78). `agents: false` leaves out AI agents.
- * Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
- * handle; a trader without the sorted figure (no resolved market for `roi`
- * and `winRate`) comes last.
+ * The amounts are coarsened as comment stakes are (`lib/stake.ts`, two significant figures), ROI to two significant
+ * figures and the win rate to tens of percent; no count of trades or markets is published (the user, on #78).
+ * `agents: false` leaves out agents' accounts. Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
+ * handle; a trader without the sorted figure (no resolved market for `winRate`) comes last.
+ *
+ * Every account's institution is shown (#262). `institution` ranks only that institution's accounts, among
+ * themselves; the viewer's own row comes too when the viewer is from it.
  */
 export async function ranking(
   q: {
     limit: number;
     agents: boolean;
+    /** Only this institution's board (#239). */
+    institution?: string;
     sort?: RankingSort;
     order?: 'asc' | 'desc';
     /**
-     * The account looking (#78): its own row comes too, wherever it ranks and even when it isn't listed (no public
-     * activity, or an agent with agents left out), marked `listed: false`, ranked where it would be without moving
-     * anyone else's rank. Only the viewer sees it, so the rule on who is listed holds.
+     * The account looking (#78): its own row comes too, wherever it ranks and even when it isn't listed (an agent
+     * with agents left out), marked `listed: false`, ranked where it would be without moving anyone else's rank.
      */
     viewer?: string;
   },
   database: Db = getDb(),
 ) {
   const sort = q.sort ?? 'profit';
-  const dir = q.order === 'asc' ? sql`asc` : sql`desc`;
-  const column = {
-    profit: sql`profit`,
-    roi: sql`roi`,
-    winRate: sql`win_rate`,
-    volume: sql`volume`,
-    proofs: sql`proofs`,
-  }[sort];
-  // Who may be listed: anyone (not the house) who did something public, without agents when they are left out.
-  const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
-        and (exists (select 1 from ${comments} c where c.account_id = a.id)
-          or exists (select 1 from ${markets} m where m.created_by = a.id)
-          or exists (select 1 from ${challenges} ch where ch.created_by = a.id)
-          or exists (select 1 from ${submissions} s where s.account_id = a.id)))`;
+  const board = q.institution ?? null;
   const viewer = q.viewer ?? null;
+  const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
+        and ${board === null ? sql`true` : sql`a.institution = ${board}`})`;
+  const isViewer = sql`(a.id = ${viewer} ${board === null ? sql`` : sql`and a.institution = ${board}`})`;
   const result = await database.execute<{
+    id: string;
     handle: string;
     display_name: string;
     is_bot: boolean;
-    is_platform: boolean;
-    profit: string;
-    invested: string;
-    roi: number | null;
+    official: boolean;
+    institution: string | null;
+    balance: string;
+    funded: string;
     win_rate: number | null;
-    markets: number;
     volume: string;
-    trades: number;
     proofs: number;
     listed: boolean;
-    listed_pos: string;
   }>(sql`
-    with public_accounts as (
-      select a.id, a.handle, a.display_name, a.is_bot, a.is_platform, ${listed} as listed from ${accounts} a
-      where not a.is_house and (${listed} or a.id = ${viewer})
+    with ranked_accounts as (
+      select a.id, a.handle, a.display_name, a.is_bot, (a.is_platform or a.is_admin) as official,
+        a.institution, a.balance_micro as balance, ${listed} as listed
+      from ${accounts} a
+      where not a.is_house and (${listed} or ${isViewer})
+    ),
+    funded as (
+      select account_id, sum(delta_micro) as funded from ${ledgerEntries}
+      where reason in ('grant', 'transfer', 'adjustment') and account_id in (select id from ranked_accounts)
+      group by account_id
     ),
     per_market as (
       select o.account_id, o.market_id,
-        sum(case when o.outcome_id = m.resolved_outcome_id then o.shares_micro else 0 end) - sum(o.cost_micro) as profit,
-        sum(greatest(o.cost_micro, 0)) as invested
+        sum(case when o.outcome_id = m.resolved_outcome_id then o.shares_micro else 0 end) - sum(o.cost_micro) as profit
       from ${orders} o join ${markets} m on m.id = o.market_id
-      where m.status = 'resolved' and o.account_id in (select id from public_accounts)
+      where m.status = 'resolved' and o.account_id in (select id from ranked_accounts)
       group by o.account_id, o.market_id
     ),
     resolved as (
-      select account_id, sum(profit) as profit, sum(invested) as invested, count(*)::int as markets,
-        count(*) filter (where profit > 0)::int as wins
+      select account_id, count(*)::int as markets, count(*) filter (where profit > 0)::int as wins
       from per_market group by account_id
     ),
     activity as (
-      select o.account_id, sum(abs(o.cost_micro)) as volume, count(*)::int as trades
-      from ${orders} o join ${markets} m on m.id = o.market_id
-      where m.status = 'resolved' and o.account_id in (select id from public_accounts)
-      group by o.account_id
+      select account_id, sum(abs(cost_micro)) as volume from ${orders}
+      where account_id in (select id from ranked_accounts) group by account_id
     ),
     proofs as (
       select account_id, count(*)::int as proofs from ${submissions}
-      where status = 'passed' and account_id in (select id from public_accounts) group by account_id
-    ),
-    rows as (
-      select p.id, p.handle, p.display_name, p.is_bot, p.is_platform,
-        p.listed and (act.trades is not null or pr.proofs is not null) as listed,
-        coalesce(r.profit, 0) as profit,
-        coalesce(r.invested, 0) as invested,
-        case when coalesce(r.invested, 0) > 0 then r.profit::float8 / r.invested::float8 end as roi,
-        case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
-        coalesce(r.markets, 0) as markets,
-        coalesce(act.volume, 0) as volume,
-        coalesce(act.trades, 0) as trades,
-        coalesce(pr.proofs, 0) as proofs
-      from public_accounts p
-      left join resolved r on r.account_id = p.id
-      left join activity act on act.account_id = p.id
-      left join proofs pr on pr.account_id = p.id
-      where act.trades is not null or pr.proofs is not null or p.id = ${viewer}
-    ),
-    ranked as (
-      select *, row_number() over w as pos, count(*) filter (where listed) over w as listed_pos
-      from rows
-      window w as (order by ${column} ${dir} nulls last, handle asc rows between unbounded preceding and current row)
+      where status = 'passed' and account_id in (select id from ranked_accounts) group by account_id
     )
-    select * from ranked where (listed and listed_pos <= ${q.limit}) or id = ${viewer} order by pos`);
-  return result.rows.map((r) => ({
-    // Among the listed; an unlisted viewer where it would be, after the listed ones it ties with.
-    rank: Number(r.listed_pos) + (r.listed ? 0 : 1),
-    listed: r.listed,
-    handle: r.handle,
-    displayName: r.display_name,
-    isBot: r.is_bot,
-    official: r.is_platform,
-    url: pageUrl(userPath(r.handle)),
-    profitMicro: coarseSigned(BigInt(r.profit)),
-    investedMicro: coarseStakeMicro(BigInt(r.invested)),
-    roi: r.roi === null ? null : twoFigures(Number(r.roi)),
-    // In tens of percent: the exact share changes by one market's worth when a market resolves.
-    winRate: r.win_rate === null ? null : Math.round(Number(r.win_rate) * 10) / 10,
-    volumeMicro: coarseStakeMicro(BigInt(r.volume)),
-    proofs: Number(r.proofs),
-  }));
+    select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution, p.listed, p.balance,
+      coalesce(f.funded, 0) as funded,
+      case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
+      coalesce(act.volume, 0) as volume,
+      coalesce(pr.proofs, 0) as proofs
+    from ranked_accounts p
+    left join funded f on f.account_id = p.id
+    left join resolved r on r.account_id = p.id
+    left join activity act on act.account_id = p.id
+    left join proofs pr on pr.account_id = p.id`);
+  const held = await openPositionValues(
+    result.rows.map((r) => r.id),
+    database,
+  );
+  const rows = result.rows.map((r) => {
+    const funded = BigInt(r.funded);
+    const earned = BigInt(r.balance) + (held.get(r.id) ?? 0n) - funded;
+    return {
+      ...r,
+      earned,
+      funded,
+      roi: funded > 0n ? Number(earned) / Number(funded) : null,
+      volume: BigInt(r.volume),
+      proofs: Number(r.proofs),
+      winRate: r.win_rate === null ? null : Number(r.win_rate),
+    };
+  });
+  type Row = (typeof rows)[number];
+  const value = (r: Row): number | bigint | null =>
+    ({ profit: r.earned, roi: r.roi, winRate: r.winRate, volume: r.volume, proofs: r.proofs })[sort];
+  const sign = q.order === 'asc' ? 1 : -1;
+  rows.sort((a, b) => {
+    const x = value(a);
+    const y = value(b);
+    if (x === null || y === null) {
+      if (x !== y) return x === null ? 1 : -1;
+    } else if (x !== y) return (x < y ? -1 : 1) * sign;
+    return a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0;
+  });
+  const out = [];
+  let listedSoFar = 0;
+  for (const r of rows) {
+    if (r.listed) listedSoFar++;
+    if (!((r.listed && listedSoFar <= q.limit) || r.id === viewer)) continue;
+    out.push({
+      // Among the listed; an unlisted viewer where it would be, after the listed ones it ties with.
+      rank: listedSoFar + (r.listed ? 0 : 1),
+      listed: r.listed,
+      handle: r.handle,
+      displayName: r.display_name,
+      isBot: r.is_bot,
+      official: r.official,
+      institution: r.institution,
+      url: pageUrl(userPath(r.handle)),
+      profitMicro: coarseSigned(r.earned),
+      fundedMicro: coarseStakeMicro(r.funded > 0n ? r.funded : 0n),
+      roi: r.roi === null ? null : twoFigures(r.roi),
+      // In tens of percent: the exact share changes by one market's worth when a market resolves.
+      winRate: r.winRate === null ? null : Math.round(r.winRate * 10) / 10,
+      volumeMicro: coarseStakeMicro(r.volume),
+      proofs: r.proofs,
+    });
+  }
+  return out;
+}
+
+/**
+ * What these accounts' positions in open markets would sell for now, by account: `accountPositions`'
+ * `saleValueMicro`, summed, for many accounts at once. Positions in markets awaiting a verdict count nothing, as in
+ * `accountNetWorth`.
+ */
+async function openPositionValues(accountIds: string[], database: Db): Promise<Map<string, bigint>> {
+  const out = new Map<string, bigint>();
+  if (accountIds.length === 0) return out;
+  const held = await database
+    .select({ accountId: positions.accountId, sharesMicro: positions.sharesMicro, outcome: outcomes, market: markets })
+    .from(positions)
+    .innerJoin(outcomes, eq(outcomes.id, positions.outcomeId))
+    .innerJoin(markets, eq(markets.id, outcomes.marketId))
+    .where(and(inArray(positions.accountId, accountIds), gt(positions.sharesMicro, 0n), eq(markets.status, 'open')));
+  const open = held.filter((h) => marketPhase(h.market) === 'open');
+  if (open.length === 0) return out;
+  const boards = await database
+    .select()
+    .from(outcomes)
+    .where(inArray(outcomes.marketId, [...new Set(open.map((h) => h.market.id))]));
+  const q = new Map<string, number[]>();
+  for (const o of boards.sort((a, b) => a.ordinal - b.ordinal)) {
+    const list = q.get(o.marketId) ?? [];
+    list[o.ordinal] = microToFloat(o.sharesMicro);
+    q.set(o.marketId, list);
+  }
+  for (const h of open) {
+    const sale = -costToMicro(
+      costToTrade(q.get(h.market.id)!, h.outcome.ordinal, -microToFloat(h.sharesMicro), h.market.b),
+    );
+    out.set(h.accountId, (out.get(h.accountId) ?? 0n) + sale);
+  }
+  return out;
+}
+
+/**
+ * The institutions with a board on the ranking (#239, #262): every institution an account is from, with how many,
+ * the most first, then by name.
+ */
+export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
+  const result = await database.execute<{ name: string; traders: number }>(sql`
+    select a.institution as name, count(*)::int as traders from ${accounts} a
+    where not a.is_house and a.institution is not null
+    group by a.institution
+    order by traders desc, name asc`);
+  return result.rows.map((r) => ({ name: r.name, traders: Number(r.traders) }));
 }
 
 /** A point of a market's YES price history. */
@@ -2109,21 +2213,20 @@ export async function priceHistories(
   const yes = (after: boolean) =>
     sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
   // The first fill of each market: the price it opened at, and where the span starts.
-  const firsts = await database
+  const firstsRead = database
     .selectDistinctOn([orders.marketId], { marketId: orders.marketId, at: orders.createdAt, yes: yes(false) })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .where(inArray(orders.marketId, marketIds))
     .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id));
-  if (firsts.length === 0) return out;
-  const ids = firsts.map((f) => f.marketId);
+  // A market without fills has no rows in either, so both go out together, naming every market.
   const idList = sql.join(
-    ids.map((id) => sql`${id}`),
+    marketIds.map((id) => sql`${id}`),
     sql`, `,
   );
   // The last fill in each of `points` equal slices from the market's first fill to `now`. Both scans of
   // `orders` name the markets, so each reads only their fills (`orders_market_created_idx`), never the table.
-  const result = await database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
+  const bucketsRead = database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
     select market_id, at, yes from (
       select o.market_id, o.created_at as at,
         case when oc.label = 'yes' then o.price_after else 1 - o.price_after end as yes,
@@ -2138,6 +2241,7 @@ export async function priceHistories(
         on s.market_id = o.market_id
       where o.market_id in (${idList}) and o.created_at <= ${now.toISOString()}::timestamptz
     ) x where rn = 1`);
+  const [firsts, result] = await Promise.all([firstsRead, bucketsRead]);
   const rows = result.rows.map((r) => ({ marketId: r.market_id, at: new Date(r.at), yes: Number(r.yes) }));
   for (const f of firsts) out.set(f.marketId, [{ at: f.at, yes: f.yes }]);
   for (const r of rows) out.get(r.marketId)!.push({ at: r.at, yes: r.yes });

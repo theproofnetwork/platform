@@ -38,17 +38,20 @@ function originOf(url: string | undefined): string | null {
   }
 }
 
-export function contentSecurityPolicy(nonce: string, opts: { analyticsUrl?: string } = {}): string {
+export function contentSecurityPolicy(nonce: string, opts: { analyticsUrl?: string; uploadUrl?: string } = {}): string {
   if (!/^[A-Za-z0-9+/=]+$/.test(nonce)) throw new Error('a nonce is base64');
   const analytics = originOf(opts.analyticsUrl);
   const also = analytics ? ` ${analytics}` : '';
+  // Only fetched from, never a script (issue #33).
+  const upload = originOf(opts.uploadUrl);
+  const uploads = upload && upload.startsWith('https:') ? ` ${upload}` : '';
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}'${also}`,
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: ${GIF_HOSTS.map((h) => `https://${h}`).join(' ')}`,
     "font-src 'self' data:",
-    `connect-src 'self'${also}`,
+    `connect-src 'self'${also}${uploads}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

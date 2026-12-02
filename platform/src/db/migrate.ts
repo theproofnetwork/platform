@@ -17,7 +17,7 @@ async function main() {
     );
     if (!rows[0]?.available) {
       throw new Error(
-        'pgvector is unavailable on the target database. Install pgvector before migrating. For infra/postgres, build the database image and recreate the service during maintenance. See docs/ai-notes/search-rollout.md.',
+        'pgvector is unavailable on the target database. Install pgvector before migrating. For infra/postgres, build the database image and recreate the service during maintenance. See infra/postgres/Dockerfile.',
       );
     }
     await migrate(createDb(pool), { migrationsFolder: 'drizzle' });

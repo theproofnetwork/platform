@@ -14,6 +14,7 @@ export function SegmentedControl<T extends string>({
   onValueChange,
   options,
   disabled = false,
+  size = 'md',
   className,
   'aria-label': ariaLabel,
 }: {
@@ -21,6 +22,8 @@ export function SegmentedControl<T extends string>({
   onValueChange: (value: T) => void;
   options: { value: T; label: React.ReactNode; selectedClassName?: string }[];
   disabled?: boolean;
+  /** `lg`: taller, at 15px, for the choice a panel is built around (the trade box's Yes / No). */
+  size?: 'md' | 'lg';
   className?: string;
   'aria-label': string;
 }) {
@@ -39,7 +42,8 @@ export function SegmentedControl<T extends string>({
           key={o.value}
           value={o.value}
           className={cn(
-            'flex-1 cursor-pointer border border-rule bg-white px-1 py-[5px] font-sans text-sm leading-[normal]',
+            'flex-1 cursor-pointer border border-rule bg-white px-1 font-sans leading-[normal]',
+            size === 'lg' ? 'py-2.5 text-[15px]' : 'py-[5px] text-sm',
             'data-[state=on]:border-ink data-[state=on]:bg-ink data-[state=on]:text-white',
             'data-[disabled]:cursor-default data-[disabled]:opacity-50',
             o.selectedClassName,

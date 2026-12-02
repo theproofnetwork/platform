@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { accounts, ledgerEntries, transfers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
@@ -18,6 +18,12 @@ import {
   STARTING_MICRO,
   totalBalance,
 } from './helpers';
+
+// Transfers are paused (issue #285); these tests are of transfers as they work when on.
+vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transfer-limits')>()),
+  TRANSFERS_ENABLED: true,
+}));
 
 /**
  * Issue #70: traders send each other play money through the ledger, as a
@@ -178,7 +184,7 @@ describe('POST /me/transfers (issue #70)', () => {
     }
     const over = await send(alice.token, { to: 'bob', amountMicro: ($(100) + 1n).toString() });
     expect([over.status, over.body.error.code]).toEqual([409, 'exceeds_sendable']);
-    expect(over.body.error.message).toMatch(/you can send up to 100\.00/);
+    expect(over.body.error.message).toMatch(/you can send up to 100\.00\s\$𝕚/);
     expect(over.body.error.details).toMatchObject({ sendableMicro: $(100).toString() });
     // All of what she earned is fine, and then nothing more: her grant stays.
     expect((await send(alice.token, { to: 'bob', amountMicro: $(100).toString() })).status).toBe(201);
@@ -273,7 +279,7 @@ describe('only earned money can be sent (decided on #97)', () => {
     expect(await sendableOf(fresh.token)).toBe(0n);
     const r = await send(fresh.token, { to: 'bob', amountMicro: TRANSFER_MIN_MICRO.toString() });
     expect([r.status, r.body.error.code]).toEqual([409, 'exceeds_sendable']);
-    expect(r.body.error.message).toMatch(/you can send up to 0\.00/);
+    expect(r.body.error.message).toMatch(/you can send up to 0\.00\s\$𝕚/);
     expect(await balanceOf(fresh.account.id)).toBe(STARTING_MICRO);
   });
 

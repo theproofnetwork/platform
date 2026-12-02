@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SnapshotError, takeSnapshot } from '@/server/snapshots/git';
+import { setSnapshotter, snapshot, type Taken } from '@/server/snapshots';
 import { dirStore, s3Store, snapshotKey } from '@/server/snapshots/store';
 import type { S3Client } from '@aws-sdk/client-s3';
 
@@ -170,14 +171,42 @@ describe('taking a snapshot', () => {
     });
   });
 
-  it('refuses submodules: their content is not in the repository', async () => {
-    const r = repo('submodule', { a: '1' });
-    git(r.dir, 'update-index', '--add', '--cacheinfo', `160000,${r.commit},sub`);
+  it('#176: copies a submodule without its content, by its commit id, and says where it is', async () => {
+    const r = repo('submodule', {
+      'A.lean': 'theorem a : True := trivial\n',
+      '.gitmodules': '[submodule "vendor/sub"]\n',
+    });
+    git(r.dir, 'update-index', '--add', '--cacheinfo', `160000,${r.commit},vendor/sub`);
     git(r.dir, 'commit', '-q', '-m', 'gitlink');
     const commit = git(r.dir, 'rev-parse', 'HEAD');
-    await expect(takeSnapshot({ repoUrl: r.url, commit }, { allowLocal: true })).rejects.toMatchObject({
-      code: 'submodules_not_supported',
-    });
+    const taken = await takeSnapshot({ repoUrl: r.url, commit }, { allowLocal: true, keepFile: 'vendor/sub' });
+    try {
+      expect(taken.submodule).toBe('vendor/sub');
+      expect(taken.snapshot.sha256).toBe(referenceDigest(r.dir, commit));
+      // It is no file: nothing to keep, no lines, not in the browsable copy.
+      expect(taken.keptFile).toBeNull();
+      expect(taken.lineCount).toBe(2);
+      const index = JSON.parse(
+        execFileSync('tar', ['-xOf', taken.sources.path, 'qedmarket-index.json']).toString(),
+      ) as { files: { path: string }[] };
+      expect(index.files.map((f) => f.path)).toEqual(['.gitmodules', 'A.lean']);
+      // The bundle holds the commit as it is: checked out, the submodule is an empty folder.
+      const check = path.join(work, 'submodule-check');
+      execFileSync('git', ['clone', '-q', taken.bundlePath, check], { env: gitEnv });
+      expect(git(check, 'ls-tree', commit, 'vendor/sub')).toBe(`160000 commit ${r.commit}\tvendor/sub`);
+    } finally {
+      await taken.cleanup();
+    }
+  });
+
+  it('says no submodule when there is none', async () => {
+    const r = repo('no-submodule', { a: '1' });
+    const taken = await takeSnapshot({ repoUrl: r.url, commit: r.commit }, { allowLocal: true });
+    try {
+      expect(taken.submodule).toBeNull();
+    } finally {
+      await taken.cleanup();
+    }
   });
 
   it('refuses a repository over the limits', async () => {
@@ -234,5 +263,28 @@ describe('the snapshot store', () => {
     await store.put('b'.repeat(64), file);
     status = 403;
     await expect(store.put('b'.repeat(64), file)).rejects.toThrow('nope');
+  });
+});
+
+describe('a challenge’s or a submission’s snapshot (#176)', () => {
+  const taken = (submodule: string | null): Taken => ({
+    snapshot: { commit: 'a'.repeat(40), sha256: 'b'.repeat(64), bundleSha256: 'c'.repeat(64) },
+    keptFile: null,
+    lineCount: 0,
+    sources: null,
+    submodule,
+  });
+  afterAll(() => setSnapshotter(null));
+
+  it('refuses a submodule, which a dependency may have, and names it', async () => {
+    setSnapshotter({ take: async () => taken('vendor/sub') });
+    const ref = { repoUrl: 'https://github.com/a/b', commit: 'a'.repeat(40) };
+    await expect(snapshot(ref)).rejects.toMatchObject({
+      status: 422,
+      code: 'submodules_not_supported',
+      message: expect.stringContaining('"vendor/sub" is a submodule'),
+    });
+    setSnapshotter({ take: async () => taken(null) });
+    await expect(snapshot(ref)).resolves.toMatchObject({ submodule: null });
   });
 });

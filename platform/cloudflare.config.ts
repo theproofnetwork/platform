@@ -1,16 +1,52 @@
 import { bindings, defineConfig, defineWorker, triggers } from 'cf/config';
 
-// The dev Worker, at staging.qedmarket.com. Production gets its own at the cutover; until then
-// qedmarket.com is a placeholder (wrangler.placeholder.jsonc).
+// The web Worker of one environment, chosen by DEPLOY_ENV when building and deploying (deploy-dev.yml,
+// deploy-prod.yml): `prod` is production, anything else staging. Both the build and the deploy must see
+// the same value. Production is qedmarket.com; www.qedmarket.com redirects there (server/www-redirect.ts).
+const prod = process.env.DEPLOY_ENV === 'prod';
+
+const env = prod
+  ? {
+      name: 'proofexchange-web-prod',
+      domains: ['qedmarket.com', 'www.qedmarket.com'],
+      url: 'https://qedmarket.com',
+      // No Umami website of its own yet: analytics stay off.
+      umamiWebsiteId: null,
+      verify: 'proofexchange-verify-prod',
+      // proofexchange-prod-app: the role `app` on pg-prod, through the tunnel pg-prod (infra/cloudflare/prod).
+      hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
+      // At the visitor's edge until staging shows what Smart Placement does (below).
+      placement: undefined,
+    }
+  : {
+      name: 'proofexchange-web-dev',
+      domains: ['staging.qedmarket.com'],
+      url: 'https://staging.qedmarket.com',
+      // Website "qedmarket" in the Umami team "proofexchange" (ben-docker-1, `~/ops`).
+      umamiWebsiteId: 'f9334686-7b80-4881-ad60-a74ec7474d53',
+      verify: 'proofexchange-verify-dev',
+      // proofexchange-dev-app: the role `app` on pg-dev, through the tunnel pg-dev.
+      hyperdrive: 'f757f61923a647b08388096266f36a8d',
+      // Run near the database rather than at the visitor's edge: a page makes several round trips to Postgres,
+      // each one across an ocean from a far edge. Cloudflare moves the Worker once it has seen enough traffic.
+      placement: { mode: 'smart' } as const,
+    };
+
+// The account proofmarket; never whichever account the login defaults to.
+const ACCOUNT_ID = 'a5919e89cd62948d92e662cacb7f7efa';
+
 export default defineConfig({
-  // The account proofmarket; never whichever account the login defaults to.
-  accountId: 'a5919e89cd62948d92e662cacb7f7efa',
+  accountId: ACCOUNT_ID,
   worker: defineWorker({
-    name: 'proofexchange-web-dev',
+    name: env.name,
     entrypoint: './src/worker.ts',
     observability: { enabled: true },
-    // Deploying needs a token that may edit Workers routes and DNS of qedmarket.com.
-    domains: ['staging.qedmarket.com'],
+    ...(env.placement ? { placement: env.placement } : {}),
+    // Deploying to a custom domain needs a token that may edit Workers routes and DNS of qedmarket.com.
+    domains: env.domains,
+    // One host per environment: no workers.dev host, no per-version preview hosts.
+    workersDev: false,
+    previewUrls: false,
     compatibilityDate: '2026-11-23',
     assets: {
       htmlHandling: 'none',
@@ -26,24 +62,30 @@ export default defineConfig({
       // No paid inference until explicitly enabled. Build the index before switching the default.
       SEARCH_EMBEDDINGS_ENABLED: bindings.text('false'),
       SEARCH_DEFAULT_MODE: bindings.text('keyword'),
-      BETTER_AUTH_URL: bindings.text('https://staging.qedmarket.com'),
+      BETTER_AUTH_URL: bindings.text(env.url),
       // Repositories are copied by fetch nodes.
       SNAPSHOT_STORE: bindings.text('queue'),
       BETTER_AUTH_SECRET: bindings.secret(),
-      // Page analytics and browser errors: website "qedmarket" in the Umami team "proofexchange"
-      // (ben-docker-1, `~/ops`). Counts only on BETTER_AUTH_URL's host (`app/layout.tsx`).
-      UMAMI_URL: bindings.text('https://analytics.qedmarket.com'),
-      UMAMI_WEBSITE_ID: bindings.text('f9334686-7b80-4881-ad60-a74ec7474d53'),
+      // Sign-up codes, sign-in links and other mail (server/mail.ts), through Resend. qedmarket.com is
+      // verified there; its DNS records are in infra/cloudflare/mail.
+      RESEND_API_KEY: bindings.secret(),
+      MAIL_FROM: bindings.text('qedmarket <accounts@qedmarket.com>'),
+      // Page analytics and browser errors. Counts only on BETTER_AUTH_URL's host (`app/layout.tsx`).
+      ...(env.umamiWebsiteId
+        ? {
+            UMAMI_URL: bindings.text('https://analytics.qedmarket.com'),
+            UMAMI_WEBSITE_ID: bindings.text(env.umamiWebsiteId),
+          }
+        : {}),
+      // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
+      // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).
+      EXPORT_UPLOAD_URL: bindings.text(`https://${ACCOUNT_ID}.r2.cloudflarestorage.com`),
       // The shared login in front of the site (server/site-gate.ts). No password: public.
       SITE_USER: bindings.text('qed'),
       SITE_PASSWORD: bindings.secret(),
-      // Who gets the admin scope on staging (server/auth.ts). Declared here, not in the dashboard:
-      // a value set only there makes "Deploy dev" abort, as it would be overwritten. Test accounts only.
-      ADMIN_EMAILS: bindings.text('admin@proofexchange.test'),
       // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.
-      VERIFY: bindings.worker({ worker: 'proofexchange-verify-dev', exportName: 'Machines' }),
-      // proofexchange-dev-app: the role `app` on pg-dev, through the tunnel pg-dev.
-      DB: bindings.hyperdrive({ id: 'f757f61923a647b08388096266f36a8d' }),
+      VERIFY: bindings.worker({ worker: env.verify, exportName: 'Machines' }),
+      DB: bindings.hyperdrive({ id: env.hyperdrive }),
     },
   }),
 });

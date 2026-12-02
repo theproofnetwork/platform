@@ -46,10 +46,10 @@ export default async function VerifierPage({ params }: Props) {
   const trending = top.items.length > 0;
   if (!trending) top = await listMarkets({ ...filter, sort: 'active' });
   const cards = new Map((await cardsFor(top.items)).map((c) => [c.focus, c]));
-  const allMarkets = `/markets?${new URLSearchParams({ q: verifierMarketsQuery(v.name), status: 'all' })}`;
+  const allMarkets = `/?${new URLSearchParams({ q: verifierMarketsQuery(v.name), status: 'all' })}`;
 
   return (
-    <main className="mx-auto max-w-[860px]">
+    <main>
       <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
         <h1 className="flex items-center gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
           {verifierShortName(v.name)}

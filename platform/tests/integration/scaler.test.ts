@@ -2,14 +2,14 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cloudSpend, fetches, nodes, outbox } from '@/db/verify-schema';
+import { cloudSpend, fetches, nodes, outbox, pools as poolLimits } from '@/db/verify-schema';
 import { Manifest } from '@/lib/contract';
 import { askForFetch } from '@/server/compute/fetches';
 import { processOutbox } from '@/server/compute/outbox';
 import { startRun } from '@/server/compute/queue';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { ec2, sign, type Machine, type Provider } from '@/verify-worker/aws';
-import { bootScript, scale, wake, warnOfStuck, type PoolConfig } from '@/verify-worker/scaler';
+import { bootScript, MAX_MACHINES, scale, wake, warnOfStuck, type PoolConfig } from '@/verify-worker/scaler';
 import { closePool, db, resetDatabase } from './helpers';
 
 const T0 = new Date(Date.UTC(2026, 10, 24, 12));
@@ -96,6 +96,30 @@ describe('scaling', () => {
     const rows = await db.select().from(nodes);
     expect(rows.map((n) => n.pool)).toEqual(['compute', 'compute']);
     expect(rows.every((n) => n.instanceId && n.expiresAt > at(60))).toBe(true);
+  });
+
+  it('takes the limit from verify.pools on every tick, without a deploy (#255)', async () => {
+    for (let i = 0; i < 8; i++) await addWork();
+    await db.insert(poolLimits).values({ pool: 'compute', maxNodes: 3 });
+    expect((await tick(0)).started).toHaveLength(3);
+    // Raised: more start on the next tick.
+    await db.update(poolLimits).set({ maxNodes: 5 });
+    expect((await tick(1)).started).toHaveLength(2);
+    // Lowered: none start, and none of the running ones is stopped.
+    await db.update(poolLimits).set({ maxNodes: 1 });
+    const lowered = await tick(2);
+    expect(lowered.started).toHaveLength(0);
+    expect(lowered.removed).toHaveLength(0);
+    expect(cloud.machines.size).toBe(5);
+    // Without a row, the Worker's setting again.
+    await db.delete(poolLimits);
+    expect((await tick(3)).started).toHaveLength(0);
+  });
+
+  it('never starts more than the ceiling, whatever verify.pools says', async () => {
+    for (let i = 0; i < MAX_MACHINES + 5; i++) await addWork();
+    await db.insert(poolLimits).values({ pool: 'compute', maxNodes: MAX_MACHINES + 100 });
+    expect((await tick(0)).started).toHaveLength(MAX_MACHINES);
   });
 
   it('starts machines at once when it is woken, and the same ones only once', async () => {

@@ -37,8 +37,8 @@ export interface RateLimitResult {
  */
 export function rateLimitConfig(admin = false): RateLimitConfig {
   const prefix = admin ? 'API_ADMIN_RATE_LIMIT' : 'API_RATE_LIMIT';
-  const burst = Number(process.env[`${prefix}_BURST`] ?? (admin ? 600 : 60));
-  const perSecond = Number(process.env[`${prefix}_PER_SECOND`] ?? (admin ? 50 : 2));
+  const burst = Number(process.env[`${prefix}_BURST`] ?? (admin ? 3000 : 600));
+  const perSecond = Number(process.env[`${prefix}_PER_SECOND`] ?? (admin ? 200 : 20));
   if (!(burst >= 1) || !(perSecond > 0)) {
     throw new Error(`${prefix}_BURST must be >= 1 and ${prefix}_PER_SECOND > 0`);
   }

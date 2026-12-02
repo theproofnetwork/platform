@@ -1,4 +1,5 @@
 import { and, asc, count, eq, gt, inArray, lte, ne, sql } from 'drizzle-orm';
+import { accounts } from '@/db/schema';
 import { fetches, fetchUsage, runFetches, runs, type FetchResult } from '@/db/verify-schema';
 import type { FetchReport } from '@/lib/contract';
 import type { GitRef } from '@/lib/locators';
@@ -27,6 +28,18 @@ const PER_DAY_OF_RUNS = 500;
 const MS_PER_DAY_OF_RUNS = 60 * 60_000;
 
 export type Asked = { state: 'waiting' } | { state: 'ended'; result: FetchResult } | { state: 'too_many' };
+
+/**
+ * The platform account seeds thousands of markets, each from its own file of a repository, so it has no limits on
+ * its fetches (#252), as it has none on open runs (#249).
+ */
+async function isPlatform(database: Executor, accountId: string): Promise<boolean> {
+  const [row] = await database
+    .select({ platform: accounts.isPlatform })
+    .from(accounts)
+    .where(eq(accounts.id, accountId));
+  return row?.platform === true;
+}
 
 /** Asks for a repository, or how it went. Safe to repeat. */
 export async function askForFetch(
@@ -59,11 +72,13 @@ export async function askForFetch(
 }
 
 /**
- * Whether an account may ask for no new repository now. Submissions check it
+ * Whether an account may ask for no new repository now (never the platform
+ * account, #252). Submissions check it
  * also for a repository copied before, so that it doesn't tell whether one
  * was (issue #144).
  */
 export async function fetchLimitReached(database: Executor, accountId: string, now: Date): Promise<boolean> {
+  if (await isPlatform(database, accountId)) return false;
   const [open] = await database
     .select({ n: count() })
     .from(fetches)
@@ -116,6 +131,7 @@ export async function takeOver(database: Executor, id: string, accountId: string
 
 /** Whether an account's runs have asked for too much today. */
 export async function runsFetchTooMuch(tx: Executor, accountId: string, now: Date): Promise<boolean> {
+  if (await isPlatform(tx, accountId)) return false;
   const [today] = await tx
     .select({ n: count() })
     .from(runFetches)
@@ -143,6 +159,7 @@ function busyToday(now: Date) {
 
 /** Whether nodes have been busy for an account for too long today: for its runs, or for what it asked for. */
 export async function usedUp(database: Executor, accountId: string, forRun: boolean, now: Date): Promise<boolean> {
+  if (await isPlatform(database, accountId)) return false;
   const [today] = await database
     .select({ ms: sql<number>`coalesce(sum(${fetchUsage.ms}), 0)::int` })
     .from(fetchUsage)
@@ -159,7 +176,10 @@ export async function usedUp(database: Executor, accountId: string, forRun: bool
 /** The fetches nodes may do now. One whose account has used up its day waits (`takeOver`). */
 export function leasable(now: Date) {
   const most = sql.raw(`case when verify.fetches.for_run then ${MS_PER_DAY_OF_RUNS} else ${MS_PER_DAY} end`);
-  return and(eq(fetches.status, 'queued'), sql`${busyToday(now)} < ${most}`);
+  return and(
+    eq(fetches.status, 'queued'),
+    sql`(${busyToday(now)} < ${most} or exists (select 1 from public.accounts a where a.id = ${fetches.accountId} and a.is_platform))`,
+  );
 }
 
 /**
@@ -244,7 +264,7 @@ export async function endFetch(
     const leasedAt = (row.leasedUntil?.getTime() ?? now.getTime()) - FETCH_LEASE_MS;
     await wasBusy(tx, row, Math.max(0, now.getTime() - leasedAt), now);
     if (report?.kind === 'fetched') {
-      const { sha256, bundleSha256, bytes, keptFile, lineCount, sources } = report;
+      const { sha256, bundleSha256, bytes, keptFile, lineCount, sources, submodule } = report;
       // A node from before #78 sends no line count, and none is stored; from before #148, no browsable copy.
       const result = {
         sha256,
@@ -253,6 +273,7 @@ export async function endFetch(
         keptFile,
         ...(lineCount === undefined ? {} : { lineCount }),
         ...(sources === undefined ? {} : { sources }),
+        ...(submodule === undefined ? {} : { submodule }),
       };
       await tx.update(fetches).set({ status: 'done', result, endedAt: now }).where(eq(fetches.id, id));
     } else if (report) {

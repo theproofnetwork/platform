@@ -44,7 +44,7 @@ export function FileExplorer({
   const root = locator ? `${repoName(locator.repoUrl)}@${locator.commit.slice(0, 7)}` : 'repository';
   const original = locator && githubUrl(locator, node.path, node.kind === 'dir');
   return (
-    <main className="mx-auto max-w-[960px] font-sans text-sm">
+    <main className="font-sans text-sm">
       <div className="mt-1 font-mono text-[13px] text-muted">{back}</div>
       <h1 className="mt-2 font-mono text-[17px] font-normal break-all">
         Index of{' '}

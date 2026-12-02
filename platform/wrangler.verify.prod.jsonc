@@ -1,0 +1,36 @@
+{
+  // The verification Worker, production (PRODUCTION.md); staging's is wrangler.verify.jsonc. Behind Access: only
+  // the nodes reach it. Its secrets: LEASE_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (an R2 token for the bucket
+  // proofexchange-prod only), AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (the user proofexchange-node-scaler-prod, stack
+  // proofexchange-nodes-prod in infra/aws), ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET (the service token "proofexchange prod
+  // nodes", until 2027-11-30), HEARTBEAT_URL (optional: the Uptime Kuma push URL of the monitor "proofexchange
+  // verification heartbeat (prod)" on ben-docker-1; a secret because whoever has it can report the Worker alive).
+  // Machines: at most 2 compute and 1 fetch (the defaults, src/verify-worker/index.ts); production's budget is the
+  // stack proofexchange-nodes-budget-prod (infra/aws/runner-budget.yaml). Raise them in the database with `npm run pool:max` (#255), or with
+  // MAX_COMPUTE_NODES and MAX_FETCH_NODES here.
+  "name": "proofexchange-verify-prod",
+  "account_id": "a5919e89cd62948d92e662cacb7f7efa",
+  "main": "src/verify-worker/index.ts",
+  "compatibility_date": "2026-11-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  // proofexchange-prod-verify: the role `verify` on pg-prod, through the tunnel pg-prod (infra/cloudflare/prod).
+  "hyperdrive": [{ "binding": "DB", "id": "d424b6b2cddf4dfc883286143a3de76d" }],
+  // Tells the web app of verdicts at once.
+  "services": [{ "binding": "WEB", "service": "proofexchange-web-prod", "entrypoint": "Verdicts" }],
+  "triggers": { "crons": ["* * * * *"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "R2_ENDPOINT": "https://a5919e89cd62948d92e662cacb7f7efa.r2.cloudflarestorage.com",
+    "R2_BUCKET": "proofexchange-prod",
+    "WORKER_URL": "https://proofexchange-verify-prod.proofmarket.workers.dev",
+    "ENVIRONMENT": "prod",
+    // executor/bundle.sh, then scripts/publish-node-bundle.ts.
+    "NODE_BUNDLE": "nodes/6f14403f0610fbc398a760e20eea9175d2256a2aee7f4d0dd9d6ebffdd976b5a.tgz@6f14403f0610fbc398a760e20eea9175d2256a2aee7f4d0dd9d6ebffdd976b5a",
+    "AWS_REGION": "eu-north-1",
+    "AWS_SUBNET_ID": "subnet-0c6d3e52b0c3e1c0c",
+    "AWS_SECURITY_GROUP_ID": "sg-05de5d707f5b12909",
+    // Ubuntu 24.04.
+    "AWS_IMAGE_ID": "ami-08e03b36885006906",
+  },
+}
