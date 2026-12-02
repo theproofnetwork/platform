@@ -5,6 +5,7 @@ import { marketHolds, markets, outcomes, submissions, verificationEvidence } fro
 import { runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { createMarket } from '@/server/engine';
+import { askForMarket } from '@/server/pending-markets';
 import type { Mail } from '@/server/mail';
 import { copySubmission, createSubmission } from '@/server/submissions';
 import { MemoryAlarms, OperatorAlarms, type Alarm, type Alarms } from '@/server/verification/alarms';
@@ -95,6 +96,37 @@ describe('F-005-AC2: the same submission again', () => {
     expect(again.created).toBe(true);
     expect(again.submission.status).toBe('queued');
     expect(await db.select().from(runs)).toHaveLength(2);
+  });
+});
+
+describe('a solved challenge takes no new markets', () => {
+  const later = () => new Date(Date.now() + 90 * 86_400_000);
+
+  it('refuses a market, opened at once or kept pending, once a submission on its challenge has passed', async () => {
+    const { id } = (await submit(1)).submission;
+    await decide(db, id, passed);
+    const [first] = await db.select().from(markets).where(eq(markets.id, marketId));
+    const creator = await makeTrader('late-creator');
+    await expect(
+      createMarket({
+        challengeId: first.challengeId,
+        verifierId: first.verifierId,
+        creatorId: creator.id,
+        dueAt: later(),
+      }),
+    ).rejects.toMatchObject({ code: 'challenge_solved', details: { submissionId: id } });
+    const challenge = { id: first.challengeId } as Parameters<typeof askForMarket>[0]['challenge'];
+    const verifier = { id: first.verifierId } as Parameters<typeof askForMarket>[0]['verifier'];
+    await expect(askForMarket({ creatorId: creator.id, challenge, verifier, dueAt: later() })).rejects.toMatchObject({
+      code: 'challenge_solved',
+    });
+    expect(await db.select().from(markets).where(eq(markets.createdBy, creator.id))).toEqual([]);
+  });
+
+  it('still takes markets while its submissions are rejected or pending', async () => {
+    await decide(db, (await submit(1)).submission.id, rejected);
+    await submit(2);
+    await expect(secondMarket(later())).resolves.toEqual(expect.any(String));
   });
 });
 

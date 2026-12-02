@@ -16,7 +16,7 @@ import { renderMail } from '@/lib/mail-html';
 import { marketPath, pendingMarketPath } from '@/lib/paths';
 import { ApiError } from './api/errors';
 import { checkState, requireChecked } from './compute/challenge';
-import { createMarket, marketCollateralMicro } from './engine';
+import { createMarket, marketCollateralMicro, requireUnsolved } from './engine';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
@@ -48,9 +48,9 @@ export interface AskForMarket {
 
 /**
  * Keep a market to open once its challenge is checked. What can be refused
- * now is refused now: a due date in the past, a market that already exists,
- * a balance below the collateral. Asking again for the same one while it is
- * checked returns the one already kept.
+ * now is refused now: a due date in the past, a solved challenge, a market
+ * that already exists, a balance below the collateral. Asking again for the
+ * same one while it is checked returns the one already kept.
  */
 export async function askForMarket(
   input: AskForMarket,
@@ -60,6 +60,7 @@ export async function askForMarket(
   if (!(input.dueAt.getTime() > now.getTime())) {
     throw new EngineError('invalid_due_date', 'the due date must be in the future');
   }
+  await requireUnsolved(database, input.challenge.id, input.verifier.id);
   const [existing] = await database
     .select({ id: markets.id })
     .from(markets)

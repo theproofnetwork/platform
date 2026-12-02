@@ -200,6 +200,7 @@ export function buildAnotherMarket(
 export const CREATE_MESSAGES: Record<string, string> = {
   insufficient_balance: 'Your balance is below the collateral a market needs.',
   market_exists: 'A market on this statement with this due date already exists.',
+  challenge_solved: 'This statement is already proved: a submission on it passed, so it takes no new markets.',
   slug_taken: 'That slug is taken. Pick another, or leave it empty.',
   invalid_due_date: 'The due date must be in the future.',
   verifier_not_ready: 'The verifier is being prepared. Try again in a few minutes.',
@@ -220,6 +221,7 @@ export const PENDING_FAILED: Record<string, string> = {
   ...CREATE_MESSAGES,
   challenge_invalid: 'the verifier can’t use this statement',
   challenge_not_checked: 'the check ended without a verdict; try again later',
+  challenge_solved: 'a submission proving the statement passed meanwhile',
   invalid_due_date: 'the due date passed before the check ended',
   verifier_unusable: 'the verifier was blocked',
 };
