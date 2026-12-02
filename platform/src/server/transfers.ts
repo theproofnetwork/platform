@@ -32,8 +32,9 @@ import { presentTransfer, type TransferView } from './views';
  *   recipient with dust; how often is bounded by the account's rate limit.
  *
  * Paused (issue #285): while `TRANSFERS_ENABLED` is off, `sendTransfer`, the
- * only code that writes a `transfers` row, refuses every send before it reads
- * anything, an idempotent retry of an earlier one too.
+ * only code that writes a `transfers` row, refuses every new send with
+ * `403 transfers_paused`. A retry with the key of a transfer sent before the
+ * pause still answers with that transfer, so nobody is told it failed.
  */
 
 export interface SendInput {
@@ -73,7 +74,6 @@ export async function sendableMicro(
 }
 
 export async function sendTransfer(input: SendInput, database: Db = getDb()): Promise<Sent> {
-  if (!TRANSFERS_ENABLED) throw new ApiError(403, 'transfers_paused', TRANSFERS_PAUSED_MESSAGE);
   if (input.amountMicro <= 0n) throw new ApiError(400, 'validation_error', 'a transfer must be more than 0');
   if (input.amountMicro < TRANSFER_MIN_MICRO) {
     throw new ApiError(400, 'amount_too_small', `a transfer is at least ${money(TRANSFER_MIN_MICRO)}`, {
@@ -113,6 +113,8 @@ async function runTransfer(
     const replay = await findByKey(tx, input.fromAccountId, input.idempotencyKey);
     if (replay) return replayOf(tx, replay, input, input.note);
   }
+  // Paused (issue #285): no new transfer. A retry of one sent before the pause still gets it back, above.
+  if (!TRANSFERS_ENABLED) throw new ApiError(403, 'transfers_paused', TRANSFERS_PAUSED_MESSAGE);
 
   const [recipient] = await tx
     .select()

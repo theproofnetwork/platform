@@ -114,6 +114,50 @@ describe('transfers are paused (issue #285)', () => {
     expect(await count(transfers)).toBe(0);
   });
 
+  it('I285: a retry with the key of a transfer sent before the pause gets that transfer, not a refusal', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    await earn(alice.account.id, $(100));
+    await db.transaction(async (tx) => {
+      const [t] = await tx
+        .insert(transfers)
+        .values({
+          fromAccountId: alice.account.id,
+          toAccountId: bob.account.id,
+          amountMicro: $(3),
+          note: null,
+          idempotencyKey: 'k-before',
+        })
+        .returning();
+      await credit(tx, alice.account.id, -$(3), 'transfer', { transferId: t.id });
+      await credit(tx, bob.account.id, $(3), 'transfer', { transferId: t.id });
+    });
+
+    const retry = await api('POST', '/me/transfers', {
+      token: alice.token,
+      body: { to: 'bob', amountMicro: $(3).toString(), idempotencyKey: 'k-before' },
+    });
+    expect(retry.status).toBe(200);
+    expect(retry.body).toMatchObject({ direction: 'sent', amountMicro: $(3).toString() });
+    expect(await count(transfers)).toBe(1);
+
+    // A new key is a new transfer: refused.
+    const fresh = await api('POST', '/me/transfers', {
+      token: alice.token,
+      body: { to: 'bob', amountMicro: $(3).toString(), idempotencyKey: 'k-after' },
+    });
+    expect([fresh.status, fresh.body.error.code]).toEqual([403, 'transfers_paused']);
+    expect(await count(transfers)).toBe(1);
+  });
+
+  it('I285: GET /me says nothing can be sent, even with earnings', async () => {
+    const alice = await personWithToken('alice');
+    await earn(alice.account.id, $(100));
+    const me = await api('GET', '/me', { token: alice.token });
+    expect(me.status).toBe(200);
+    expect(me.body.sendableMicro).toBe('0');
+  });
+
   it('I285: past transfers still list on GET /me/transfers', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');

@@ -36,6 +36,7 @@ import {
 import { requestUpload } from '../exports';
 import { createExportSubmission, createSubmission } from '../submissions';
 import { sendableMicro, sendTransfer } from '../transfers';
+import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { abandonSubmission, retryImages, retrySubmission } from '../operators';
 import * as marketAdmin from '../market-admin';
 import { setFirstPassword, startOnboarding } from '../onboarding';
@@ -757,7 +758,8 @@ function presentTerms(account: typeof accounts.$inferSelect) {
 async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
-    sendableMicro: await sendableMicro(account),
+    // Nothing can be sent while transfers are paused (issue #285).
+    sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
