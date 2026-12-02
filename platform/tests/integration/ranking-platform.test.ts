@@ -1,0 +1,56 @@
+/**
+ * Issue #299: the platform's own account (@qedmarket) runs the site and isn't on the ranking or an institution's
+ * board. Admins, who have the official tick too, still are. Against a real Postgres.
+ */
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { accounts } from '@/db/schema';
+import { setAdmin } from '@/server/admins';
+import { setPlatformAccount } from '@/server/accounts';
+import { ranking } from '@/server/views';
+import { api, personWithToken } from './api-client';
+import { closePool, db, makeMarket, resetDatabase } from './helpers';
+
+beforeEach(async () => {
+  await resetDatabase();
+}, 60_000);
+
+afterAll(closePool);
+
+async function buy(token: string, marketId: string) {
+  const res = await api('POST', `/markets/${marketId}/orders`, {
+    token,
+    body: { outcome: 'yes', sharesMicro: '2000000', maxCostMicro: '1000000000' },
+  });
+  expect(res.status).toBe(201);
+}
+
+const handles = async (path: string) => (await api('GET', path)).body.items.map((i: { handle: string }) => i.handle);
+
+describe('the platform account on the ranking (#299)', () => {
+  it('F-299-AC1: the platform’s own account is on no ranking and no board, though it trades', async () => {
+    const alice = await personWithToken('alice');
+    const house = await personWithToken('site');
+    const platform = await setPlatformAccount(house.account, db);
+    await db.update(accounts).set({ institution: 'Site Institute' }).where(eq(accounts.id, platform.id));
+    const m = await makeMarket(alice.account.id, 'open', 'Still open');
+    await buy(house.token, m.marketId);
+
+    expect(await handles('/ranking')).not.toContain(platform.handle);
+    expect(await handles('/ranking?institution=Site%20Institute')).toEqual([]);
+    expect((await api('GET', '/ranking/institutions')).body.items.map((i: { name: string }) => i.name)).not.toContain(
+      'Site Institute',
+    );
+    // Not even its own view of the ranking has a row for it.
+    expect((await ranking({ limit: 100, agents: true, viewer: platform.id })).map((r) => r.handle)).not.toContain(
+      platform.handle,
+    );
+  });
+
+  it('F-299-AC2: an admin, who has the official tick too, is still on it', async () => {
+    const alice = await personWithToken('alice');
+    await setAdmin(alice.account, true, db);
+    const items = (await api('GET', '/ranking')).body.items as { handle: string; official: boolean }[];
+    expect(items.find((i) => i.handle === 'alice')).toMatchObject({ official: true });
+  });
+});

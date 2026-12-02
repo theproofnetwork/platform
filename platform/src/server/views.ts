@@ -2005,8 +2005,9 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
 }
 
 /**
- * The traders' ranking (issues #77, #262). Every account but the house's is on it, people and agents, whatever they
- * did; there is no opting out. For each:
+ * The traders' ranking (issues #77, #262). Every account but the house's and the platform's own (@qedmarket, #299:
+ * it runs the site, it doesn't compete; admins stay) is on it, people and agents, whatever they did; there is no
+ * opting out. For each:
  *
  * - `profit`: what it earned, realised or not: its net worth as the navbar counts it (`accountNetWorth`: cash plus
  *   what its positions in open markets would sell for now) minus what it was given (grants, transfers, adjustments);
@@ -2063,7 +2064,7 @@ export async function ranking(
       select a.id, a.handle, a.display_name, a.is_bot, (a.is_platform or a.is_admin) as official,
         a.institution, a.balance_micro as balance, ${listed} as listed
       from ${accounts} a
-      where not a.is_house and (${listed} or ${isViewer})
+      where not a.is_house and not a.is_platform and (${listed} or ${isViewer})
     ),
     funded as (
       select account_id, sum(delta_micro) as funded from ${ledgerEntries}
@@ -2197,7 +2198,7 @@ async function openPositionValues(accountIds: string[], database: Db): Promise<M
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
-    where not a.is_house and a.institution is not null
+    where not a.is_house and not a.is_platform and a.institution is not null
     group by a.institution
     order by traders desc, name asc`);
   return result.rows.map((r) => ({ name: r.name, traders: Number(r.traders) }));
