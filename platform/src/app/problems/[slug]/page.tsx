@@ -90,52 +90,71 @@ export default async function ProblemPage({ params, searchParams }: Props) {
   const query = await searchParams;
   const canonical = problemPath(found);
   if (`/problems/${(await params).slug}` !== canonical) redirect(canonical + queryString(query));
-  const problem = await presentProblem(found);
   const wanted = query.market;
-
-  const fills: Record<string, FillJson[]> = {};
-  for (const m of problem.markets) fills[m.id] = toWire(await allOrders(m.id)) as FillJson[];
-
-  const viewer = await viewerFromHeaders(await headers());
-  const account = viewer?.account ?? null;
-  const ids = new Set(problem.markets.map((m) => m.id));
-  const positions = account ? (await accountPositions(account.id)).filter((p) => ids.has(p.marketId)) : [];
-  const following = account ? await isFollowing(account.id, problem.id) : false;
-  const comments = await listComments(problem.id, {
-    limit: COMMENT_PAGE,
-    sort: 'relevant',
-    viewerAccountId: account?.id ?? null,
-  });
-  // A linked comment, if it is on this problem: anything else is ignored.
   const linkedId = typeof query.comment === 'string' ? query.comment.toLowerCase() : null;
-  const thread = linkedId && UUID.test(linkedId) ? await commentThread(linkedId, account?.id ?? null) : null;
-  const linked = thread && thread.problemId === problem.id ? thread : null;
 
-  // The Lean statement of each challenge the markets are on: usually one.
-  const statements = await highlightedStatements(problem.markets.map((m) => m.challenge.id));
-
+  // Each read starts as soon as what it needs is known, and they all run together: the database is a round trip
+  // away, and one after another they would add up to seconds.
+  const problemRead = presentProblem(found);
+  const viewerRead = headers().then(viewerFromHeaders);
+  const accountRead = viewerRead.then((v) => v?.account ?? null);
   // How the problem links to others (`server/links.ts`): one market per problem.
   const linkFilter = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
-  const [outgoing, incoming, mentionedIn] = await Promise.all([
-    listMarkets({ ...linkFilter, linkedFrom: problem.id }),
-    listMarkets({ ...linkFilter, linksTo: problem.id }),
-    listCommentFeed({ linksTo: problem.id, limit: LINKS_SHOWN }),
+  const linksRead = Promise.all([
+    listMarkets({ ...linkFilter, linkedFrom: found.id }),
+    listMarkets({ ...linkFilter, linksTo: found.id }),
+    listCommentFeed({ linksTo: found.id, limit: LINKS_SHOWN }),
   ]);
-
-  // Related problems as cards: what it links to, then what links to it, each once.
-  const seen = new Set<string>([problem.id]);
-  const relatedRows = [...outgoing.items, ...incoming.items].filter(
-    (m) => !seen.has(m.problem.id) && (seen.add(m.problem.id), true),
-  );
-  const related = await cardsFor(relatedRows);
-
-  // Solved (#78): the first proof that passed on one of its markets' challenge and verifier. Newest first, so the last.
-  const passed = await listSubmissions({ problemId: problem.id, status: 'passed', limit: 100 }, readerOf(viewer));
+  const [
+    problem,
+    viewer,
+    fills,
+    statements,
+    positions,
+    following,
+    comments,
+    thread,
+    [outgoing, incoming, mentionedIn, related],
+    passed,
+    mine,
+  ] = await Promise.all([
+    problemRead,
+    viewerRead,
+    problemRead.then(async (p) =>
+      Object.fromEntries(
+        await Promise.all(p.markets.map(async (m) => [m.id, toWire(await allOrders(m.id)) as FillJson[]] as const)),
+      ),
+    ),
+    // The Lean statement of each challenge the markets are on: usually one.
+    problemRead.then((p) => highlightedStatements(p.markets.map((m) => m.challenge.id))),
+    Promise.all([problemRead, accountRead.then((a) => (a ? accountPositions(a.id) : []))]).then(([p, held]) => {
+      const ids = new Set(p.markets.map((m) => m.id));
+      return held.filter((h) => ids.has(h.marketId));
+    }),
+    accountRead.then((a) => (a ? isFollowing(a.id, found.id) : false)),
+    accountRead.then((a) =>
+      listComments(found.id, { limit: COMMENT_PAGE, sort: 'relevant', viewerAccountId: a?.id ?? null }),
+    ),
+    // A linked comment, if it is on this problem: anything else is ignored.
+    accountRead.then((a) => (linkedId && UUID.test(linkedId) ? commentThread(linkedId, a?.id ?? null) : null)),
+    // Related problems as cards: what it links to, then what links to it, each once.
+    linksRead.then(async ([out, inc, feed]) => {
+      const seen = new Set<string>([found.id]);
+      const rows = [...out.items, ...inc.items].filter(
+        (m) => !seen.has(m.problem.id) && (seen.add(m.problem.id), true),
+      );
+      return [out, inc, feed, await cardsFor(rows)] as const;
+    }),
+    // Solved (#78): the first proof that passed on one of its markets' challenge and verifier. Newest first.
+    viewerRead.then((v) => listSubmissions({ problemId: found.id, status: 'passed', limit: 100 }, readerOf(v))),
+    // The viewer's own submissions on it (#78), for the list under their positions.
+    viewerRead.then((v) =>
+      v?.account ? listSubmissions({ problemId: found.id, accountId: v.account.id, limit: 50 }, readerOf(v)) : null,
+    ),
+  ]);
+  const account = viewer?.account ?? null;
+  const linked = thread && thread.problemId === problem.id ? thread : null;
   const proof = passed.items.at(-1) ?? null;
-  // The viewer's own submissions on it (#78), for the list under their positions.
-  const mine = account
-    ? await listSubmissions({ problemId: problem.id, accountId: account.id, limit: 50 }, readerOf(viewer))
-    : null;
 
   const initial: Initial = {
     problem: toWire(problem) as ProblemJson,
