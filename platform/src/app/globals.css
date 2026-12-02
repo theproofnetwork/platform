@@ -64,6 +64,14 @@
     }
   }
 
+  /* `InstitutionStrip`: the doubled row slides by one copy, then repeats. Its duration is set per name there. */
+  --animate-marquee: marquee 60s linear infinite;
+  @keyframes marquee {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+
   /* A `DialogContent` on a phone, rising as a bottom sheet. */
   --animate-sheet-up: sheet-up 0.2s ease-out;
   @keyframes sheet-up {

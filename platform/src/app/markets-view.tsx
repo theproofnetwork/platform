@@ -40,6 +40,7 @@ import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { HeadlineArmCookie } from '@/components/HeadlineArm';
+import { InstitutionStrip } from '@/components/InstitutionStrip';
 import { HEADLINE_COOKIE, HEADLINE_TEST_RUNNING, HEADLINES, headlineArm } from '@/lib/headline';
 import { mightBeSignedIn } from '@/server/page-viewer';
 import {
@@ -48,6 +49,7 @@ import {
   heldShares,
   listMarkets,
   listTags,
+  rankedInstitutions,
   type HeldShares,
   type MarketListFilter,
   type MarketView,
@@ -285,6 +287,10 @@ export async function MarketsView({
                   About
                 </Link>
               </p>
+              {/* Where traders are from (#239): read, so streamed in; nothing until it is. */}
+              <Suspense fallback={null}>
+                <Institutions />
+              </Suspense>
             </div>
             {/* The four steps at once, with their built-in example; the most traded market takes its place when read. */}
             <Suspense fallback={<OnboardingStepsView onboarding={onboardingGuess} />}>
@@ -754,3 +760,9 @@ function Pnl({ of }: { of?: { change: bigint; basis: bigint } }) {
 
 /** The platform's source; private until launch, so the link 404s for visitors until then. */
 const REPOSITORY_URL = 'https://github.com/theproofnetwork/proofexchange.org';
+
+/** The strip under the headline: the institutions traders are from, the ranking's boards (#239). */
+async function Institutions() {
+  const institutions = await rankedInstitutions();
+  return <InstitutionStrip names={institutions.map((i) => i.name)} />;
+}
