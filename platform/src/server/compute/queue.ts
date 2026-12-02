@@ -90,6 +90,13 @@ export function sick(now: Date) {
   return and(gte(nodes.failures, SICK_FAILURES), gt(nodes.failedAt, new Date(now.getTime() - SICK_MS)));
 }
 
+/**
+ * How long one lease request goes on ending jobs that earlier runs made, or that their runs no longer
+ * need, before it answers that there is nothing. A node gives up on a request after 30 s, and a job
+ * leased after that would wait for its lease to run out (#274).
+ */
+export const LEASE_BUDGET_MS = 15_000;
+
 /** How many waiting jobs a node looks at in one go. */
 const CANDIDATES = 50;
 
@@ -291,9 +298,10 @@ export interface Leased {
 export async function lease(
   database: Db,
   nodeId: string,
-  options: QueueOptions & { held?: Held } = {},
+  options: QueueOptions & { held?: Held; budgetMs?: number } = {},
 ): Promise<Leased | null> {
   const now = options.now ?? new Date();
+  const until = Date.now() + (options.budgetMs ?? LEASE_BUDGET_MS);
   const cap = options.platformCapMicro ?? PLATFORM_CAP_MICRO;
   // Capped again: whatever it says, it costs the queue little.
   const counts = await sayHeld(database, nodeId, heldOf(options.held), now);
@@ -383,6 +391,8 @@ export async function lease(
       return null;
     });
     if (found !== 'next') return found;
+    // What was done is kept; the node asks again in a moment, before it gives up on this request.
+    if (Date.now() > until) return null;
   }
 }
 

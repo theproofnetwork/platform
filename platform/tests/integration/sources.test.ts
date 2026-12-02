@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { archives, fetches, jobs, results, runs, staleObjects, steps, wallets } from '@/db/verify-schema';
 import { FetchLease, Lease, Manifest, type StepReport } from '@/lib/contract';
 import { archiveKey, archiveObject, cleanArchives } from '@/server/compute/archive';
-import { expire, planOf, settleFetches, settleHits, startRun } from '@/server/compute/queue';
+import { expire, lease as leaseJob, planOf, settleFetches, settleHits, startRun } from '@/server/compute/queue';
 import { handle, registerNode, type Deps } from '@/verify-worker/app';
 import { closePool, db, resetDatabase } from './helpers';
 
@@ -296,6 +296,24 @@ describe('an archive', () => {
       expect(await settleHits(db, { now })).toBe(0);
     },
   );
+
+  it('that a lease finds whole ends the job, and the lease answers in time (#274)', async () => {
+    about = { x: 1 };
+    const items = [{ source: 0, wants: ['m'] }];
+    const later = await upToArchives(items, items);
+    const first = (await lease())!;
+    // Neither after the report nor by the sweep.
+    deps.later = () => {};
+    await tell(first, { outputs: [out('lib', '7', { has: ['m'] })] });
+    // Out of time after the first job it ended: nothing now, but that job stays done.
+    expect(await leaseJob(db, 'compute', { now, budgetMs: 0 })).toBeNull();
+    const [dep] = await db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.runId, later.id), eq(jobs.group, 'c-0')));
+    expect(dep).toMatchObject({ status: 'done', nodeId: null });
+    expect((await lease())!.steps[0].name).toBe('judge');
+  });
 
   it('isn’t replaced by a job that started from an older one', async () => {
     await upToArchives([{ source: 0 }]);
