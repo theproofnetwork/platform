@@ -7,7 +7,7 @@ import { expireFetches } from '@/server/compute/fetches';
 import { cleanArchives } from '@/server/compute/archive';
 import { expireImages } from '@/server/compute/images';
 import { isolated } from '@/server/compute/isolated';
-import { expire, settleFetches } from '@/server/compute/queue';
+import { expire, settleFetches, settleHits } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
 import { ec2 } from './aws';
@@ -186,6 +186,7 @@ const worker = {
         },
         // On a connection of its own: this request's ends with it.
         queued: () => ctx.waitUntil(withDb(env, ctx, (own) => isolated('wake', () => wakeNodes(env, own)))),
+        later: (work) => ctx.waitUntil(withDb(env, ctx, work)),
       }),
     );
   },
@@ -200,6 +201,8 @@ const worker = {
       await isolated('expire fetches', () => expireFetches(db));
       await isolated('expire images', () => expireImages(db));
       await isolated('settle fetches', () => settleFetches(db));
+      // Before machines are started for jobs that need none.
+      await isolated('settle hits', () => settleHits(db));
       await isolated('scale', () => scaleNodes(env, db));
       await isolated('stuck', () => warnOfStuck(db, new Date()));
       const remove = async (object: string) => {
