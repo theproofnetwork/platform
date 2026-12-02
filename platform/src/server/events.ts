@@ -44,7 +44,10 @@ export type EventKind =
   | 'comment.mention_mailed'
   | 'onboarding.started'
   | 'token.minted'
-  | 'terms.accepted';
+  | 'terms.accepted'
+  | 'invite.created'
+  | 'invite.revoked'
+  | 'invite.used';
 
 export function log(kind: EventKind, refs: { accountId?: string | null; marketId?: string | null } = {}): void {
   const pool = getPool();

@@ -97,6 +97,9 @@ impl Runsc {
             // gVisor may cache what it reads from the inputs instead of asking the host again
             // each time (issue #19). Nothing changes them while a step runs, and they are
             // read-only either way. `/out` stays as it was (`out_hint`).
+            // This depends on nothing changing an input mid-step: with it, a file the host adds
+            // to an input during a step isn't seen in the sandbox (M1ngXU's review of #159).
+            // Whoever adds parallel writers to a step's inputs must revisit it.
             "--file-access-mounts=exclusive",
             "--ignore-cgroups",
         ]);

@@ -15,6 +15,7 @@ import {
   EmptyState,
   Field,
   Fine,
+  Hint,
   Input,
   KeyValue,
   NativeSelect,
@@ -28,7 +29,7 @@ import {
   Th,
   ScrollArea,
 } from '@/components/ui';
-import type { Fields } from '@/lib/contract/parameters';
+import { valueOf, type Fields, type Values } from '@/lib/contract/parameters';
 import { clock, day, money, pct } from '@/lib/format';
 import { submissionPath, userPath } from '@/lib/paths';
 import {
@@ -64,6 +65,8 @@ export interface SubmitInitial {
   problem: { id: string; number: number; title: string; url: string; markets: MarketJson[] };
   /** The fields each verifier wants of a submission, by verifier id. */
   fields: Record<string, Fields>;
+  /** The fields each verifier wants of a challenge, by verifier id: which of a challenge's values is its module. */
+  challengeFields: Record<string, Fields>;
   /** The Lean statement of each challenge, highlighted, by challenge id: what a proof must prove. */
   statements: Record<string, StatementJson>;
   /** Whether each verifier takes submissions now, by verifier id (issue #82). */
@@ -196,6 +199,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
             problemId={problem.id}
             target={target}
             fields={initial.fields[target.verifierId] ?? {}}
+            challengeFields={initial.challengeFields[target.verifierId] ?? {}}
             takesExports={initial.exports?.[target.verifierId] ?? false}
             signedOut={!initial.viewer.signedIn}
           />
@@ -263,13 +267,17 @@ export function SubmitForm({
   problemId,
   target,
   fields,
+  challengeFields = {},
   signedOut,
   takesExports = false,
   kept = null,
 }: {
   problemId: string;
   target: Target;
+  /** The verifier's fields of a submission. */
   fields: Fields;
+  /** The verifier's fields of a challenge, which say how the challenge's values read. */
+  challengeFields?: Fields;
   signedOut: boolean;
   /** Whether its verifier judges uploaded exports: only then is there the choice (issue #33). */
   takesExports?: boolean;
@@ -286,29 +294,26 @@ export function SubmitForm({
   // A repository, or an export built and uploaded by its submitter (issue #33).
   const [kind, setKind] = useState<'repository' | 'export'>('repository');
   const disabled = !market || busy;
-  // What the Lean module field asks for, said with this challenge's names (#158): the verifier's manifest only
-  // labels it "Module".
+  // What the Lean module field asks for, said with this challenge's names (#158): the verifier's manifest may only
+  // label it "Module". Which values are the challenge's module and theorem, its fields' formats say, not their names.
   const challenge = (target.open[0] ?? target.markets[target.markets.length - 1])?.challenge;
-  const named = (...keys: string[]) => {
-    for (const key of keys) {
-      const v = challenge?.locator.params[key];
-      if (typeof v === 'string') return v;
-    }
-    return undefined;
-  };
-  // lean-v2 names them module and theorem; older Lean verifiers lean_module and lean_name.
-  const challengeModule = named('module', 'lean_module');
-  const theorem = named('theorem', 'lean_name');
-  const describe = (field: Fields[string]): Fields[string] =>
-    field.type === 'string' && field.format === 'lean_module' && theorem
-      ? {
-          ...field,
-          description:
-            `The module in your repository that proves ${theorem}, under that exact name, e.g. Proofs.Main for the ` +
-            `file Proofs/Main.lean.` +
-            (challengeModule ? ` It can't be ${challengeModule} or a module under it.` : ''),
-        }
-      : field;
+  // Read as untrusted: `valueOf` takes strings only.
+  const params = (challenge?.locator.params ?? {}) as Values;
+  const challengeModule = valueOf(challengeFields, 'lean_module', params);
+  const theorem = valueOf(challengeFields, 'lean_name', params);
+  const hintFor = (field: Fields[string]) =>
+    field.type === 'string' && field.format === 'lean_module' && theorem ? (
+      <>
+        The module in your repository that proves <bdi>{theorem}</bdi>, under that exact name, e.g. Proofs.Main for the
+        file Proofs/Main.lean.
+        {challengeModule && (
+          <>
+            {' '}
+            It can&apos;t be <bdi>{challengeModule}</bdi> or a module under it.
+          </>
+        )}
+      </>
+    ) : undefined;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -405,7 +410,8 @@ export function SubmitForm({
       {Object.entries(fields).map(([name, field]) => (
         <VerifierInput
           key={name}
-          field={describe(field)}
+          field={field}
+          hint={hintFor(field)}
           value={inputs[name]}
           onChange={(v) => setInputs((x) => ({ ...x, [name]: v }))}
           disabled={disabled}
@@ -487,10 +493,15 @@ function SubmissionsTable({
 }) {
   return (
     <ScrollArea>
-      <Table aria-label="Submissions, newest first">
+      {/* No caption (#158): the table's name says what it lists, and the time column's hint says the zone. */}
+      <Table aria-label="Submissions, newest first, times in UTC">
         <thead>
           <tr>
-            <Th>Submitted</Th>
+            <Th>
+              <Hint hint="Times in UTC." align="start">
+                Submitted
+              </Hint>
+            </Th>
             <Th>By</Th>
             <Th>Commit or export</Th>
             <Th>Status</Th>

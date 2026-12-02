@@ -25,7 +25,7 @@ export const RESUBMIT_WINDOW_MS = 2 * 86_400_000;
  */
 export const NO_RESUBMIT_WINDOW = [
   'too_many_snapshots',
-  // An operator gave up on it (issue #109, not on `main` yet): nothing is left to wait for.
+  // An operator gave up on it (issue #109): nothing is left to wait for.
   'abandoned',
 ];
 

@@ -75,6 +75,9 @@ export const API_ERROR_CODES = [
   'exports_not_supported',
   'export_not_uploaded',
   'too_many_uploads',
+  // invites (issue #276)
+  'account_exists',
+  'invite_used',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

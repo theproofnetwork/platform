@@ -8,6 +8,7 @@ import { copySubmission } from '@/server/submissions';
 import SubmissionPage from '@/app/submissions/[id]/page';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
+import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
 
 // The page reloads itself while a submission is pending; outside Next there is no router to do it with.
 vi.mock('next/navigation', async (actual) => ({
@@ -99,6 +100,31 @@ describe('a submission’s status (issue #120)', () => {
     expect(shownStatus(html)).toBe('queued');
     expect(html).toContain('Its run waits for a machine, or is being verified. One run of the verifier decides it');
     expect(html).not.toMatch(/verifying/i);
+  });
+
+  // M1ngXU's review of #147: a 201 is `snapshotting` too, while the repository is copied.
+  it('I120: a submission whose copy takes long is stored with 201 as `snapshotting`, with no run yet', async () => {
+    setSnapshotter({
+      take: async () => {
+        throw new SnapshotError('snapshots_busy', 'wait');
+      },
+    });
+    try {
+      const sub = await submitted();
+      expect(sub.status).toBe('snapshotting');
+      expect(
+        await db
+          .select()
+          .from(runs)
+          .where(eq(runs.subject, subjectOf(sub.id))),
+      ).toEqual([]);
+      expect((await api('GET', `/submissions/${sub.id}`, { token: submitter })).body.status).toBe('snapshotting');
+      const html = await page(sub.id);
+      expect(html).toContain('Its repository is being copied.');
+      expect(html).not.toMatch(/verifying/i);
+    } finally {
+      setSnapshotter(fakeSnapshotter());
+    }
   });
 
   it('I120: while its run is on a machine, the API and the page still say `queued`', async () => {

@@ -6,7 +6,7 @@ import { credit, reconcileBalances } from '@/server/ledger';
 import { mintToken } from '@/server/tokens';
 import { sendTransfer } from '@/server/transfers';
 import { resolve, trade } from '@/server/engine';
-import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
+import { TRANSFER_DAILY_MAX_MICRO, TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { api, personWithToken } from './api-client';
 import {
   balanceOf,
@@ -29,7 +29,9 @@ vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
  * Issue #70: traders send each other play money through the ledger, as a
  * balanced pair of rows, so the total supply never moves. Decided on #97: any
  * trader can receive, only earned money can be sent (the balance less the
- * grants), and a transfer is at least 0.01.
+ * grants), and a transfer is at least 0.01. After the last review of #97: at
+ * most 100 in any 24 hours, and the recipient search draws from its own rate
+ * bucket.
  */
 
 beforeEach(async () => {
@@ -315,6 +317,59 @@ describe('only earned money can be sent (decided on #97)', () => {
   });
 });
 
+describe('at most 100 in any 24 hours (review of #97, item 1)', () => {
+  it('I70 (review of #97, item 1): an account sends at most 100 in any 24 hours, however much it earned', async () => {
+    const { alice, bob } = await pair();
+    await earn(alice.account.id, $(200)); // 300 earned
+    expect(TRANSFER_DAILY_MAX_MICRO).toBe($(100));
+    expect(await sendableOf(alice.token)).toBe($(100));
+
+    expect((await send(alice.token, { to: 'bob', amountMicro: $(60).toString() })).status).toBe(201);
+    expect(await sendableOf(alice.token)).toBe($(40));
+    const over = await send(alice.token, { to: 'bob', amountMicro: ($(40) + 1n).toString() });
+    expect([over.status, over.body.error.code]).toEqual([409, 'exceeds_sendable']);
+    expect(over.body.error.message).toMatch(/you can send up to 40\.00.*at most 100\.00.*in any 24 hours/);
+    expect(over.body.error.details).toMatchObject({
+      sendableMicro: $(40).toString(),
+      dailyMaxMicro: $(100).toString(),
+      sentLastDayMicro: $(60).toString(),
+    });
+    expect((await send(alice.token, { to: 'bob', amountMicro: $(40).toString() })).status).toBe(201);
+    const none = await send(alice.token, { to: 'bob', amountMicro: TRANSFER_MIN_MICRO.toString() });
+    expect([none.status, none.body.error.details.sendableMicro]).toEqual([409, '0']);
+
+    // A day later the window has moved on: the next 100 can go.
+    await db.update(transfers).set({ createdAt: sql`clock_timestamp() - interval '24 hours 1 second'` });
+    expect(await sendableOf(alice.token)).toBe($(100));
+    expect((await send(alice.token, { to: 'bob', amountMicro: $(100).toString() })).status).toBe(201);
+    // What bob got counts as earned, and his own cap applies when he sends it on.
+    expect(await sendableOf(bob.token)).toBe($(100));
+  });
+
+  it('I70 (review of #97, item 1): a grant turned into earnings through trades moves on at most 100 a day', async () => {
+    // Pooling through markets without resolving them (as the review did): in each, `pool` buys, a feeder buys
+    // after it and moves the price, and `pool` sells. What `pool` made came from the feeders' grants and counts
+    // as earned; the cap bounds how fast it reaches a third account.
+    const pool = await personWithToken('pool');
+    await personWithToken('third');
+    const creator = await makeTrader('creator');
+    for (const k of [1, 2]) {
+      const feeder = await personWithToken(`feeder-${k}`);
+      const market = await makeMarket(creator.id, `pooled-${k}`);
+      await trade(pool.account.id, market.marketId, market.yes, $(400), 10n ** 12n, null, db);
+      await trade(feeder.account.id, market.marketId, market.yes, $(900), 10n ** 12n, null, db);
+      await trade(pool.account.id, market.marketId, market.yes, -$(400), 10n ** 12n, null, db);
+    }
+    const earned = (await balanceOf(pool.account.id)) - STARTING_MICRO;
+    expect(earned).toBeGreaterThan($(100)); // more than a day's cap
+
+    expect(await sendableOf(pool.token)).toBe($(100));
+    expect((await send(pool.token, { to: 'third', amountMicro: $(100).toString() })).status).toBe(201);
+    const more = await send(pool.token, { to: 'third', amountMicro: TRANSFER_MIN_MICRO.toString() });
+    expect([more.status, more.body.error.code]).toEqual([409, 'exceeds_sendable']);
+  });
+});
+
 describe('transfers and bans (issues #70 and #80)', () => {
   /** Banned by an admin, through the API, as on a profile page. */
   const banAs = async (handle: string) => {
@@ -398,6 +453,46 @@ describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
     expect(handles(await find(alice.token, `q=${encodeURIComponent(`market:${market.slug}`)}`))).toEqual([]);
     expect(handles(await find(alice.token, 'q=maker'))).toEqual([]);
     expect(handles(await find(alice.token, 'q=bank'))).toEqual([]); // the house account `earn` paid alice from
+  });
+
+  it('I70 (review of #97): draws from its own, smaller bucket, so searching never uses up what a send needs', async () => {
+    const { alice } = await pair();
+    await createAccount({ handle: 'zed', displayName: 'Zed' }, db);
+    const saved = {
+      burst: process.env.API_SEARCH_RATE_LIMIT_BURST,
+      perSecond: process.env.API_SEARCH_RATE_LIMIT_PER_SECOND,
+    };
+    process.env.API_SEARCH_RATE_LIMIT_BURST = '3';
+    process.env.API_SEARCH_RATE_LIMIT_PER_SECOND = '0.01';
+    try {
+      await db.execute(sql`delete from rate_limit_buckets`);
+      for (let i = 0; i < 3; i += 1) {
+        const r = await find(alice.token, 'q=zed');
+        expect([r.status, r.headers.get('x-ratelimit-limit')]).toEqual([200, '3']);
+      }
+      const limited = await find(alice.token, 'q=zed');
+      expect([limited.status, limited.body.error.code]).toEqual([429, 'rate_limited']);
+      // The account's own bucket is untouched: a send, and any other request, still go through.
+      const sent = await send(alice.token, { to: 'zed', amountMicro: '10000' });
+      expect(sent.status).toBe(201);
+      expect(Number(sent.headers.get('x-ratelimit-remaining'))).toBe(Number(sent.headers.get('x-ratelimit-limit')) - 1);
+      expect((await api('GET', '/me', { token: alice.token })).status).toBe(200);
+    } finally {
+      for (const [name, value] of [
+        ['API_SEARCH_RATE_LIMIT_BURST', saved.burst],
+        ['API_SEARCH_RATE_LIMIT_PER_SECOND', saved.perSecond],
+      ] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    // By default the search's bucket is smaller than the account's.
+    await db.execute(sql`delete from rate_limit_buckets`);
+    const searched = await find(alice.token, 'q=zed');
+    const other = await api('GET', '/me', { token: alice.token });
+    expect(Number(searched.headers.get('x-ratelimit-limit'))).toBeLessThan(
+      Number(other.headers.get('x-ratelimit-limit')),
+    );
   });
 
   it('I70: is bounded: a short query, at most 10 results, wildcards taken literally, signed in only', async () => {

@@ -5,10 +5,11 @@ import { marketHolds, markets, outcomes, submissions, verificationEvidence } fro
 import { runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { createMarket } from '@/server/engine';
+import type { Mail } from '@/server/mail';
 import { copySubmission, createSubmission } from '@/server/submissions';
-import { MemoryAlarms } from '@/server/verification/alarms';
-import { settleDue } from '@/server/verification/outcome';
-import { EVERY_SUBMISSION, findEvidence, findMarket } from '@/server/views';
+import { MemoryAlarms, OperatorAlarms, type Alarm, type Alarms } from '@/server/verification/alarms';
+import { afterVerdict, settleDue } from '@/server/verification/outcome';
+import { ANONYMOUS, EVERY_SUBMISSION, findEvidence, findMarket, findSubmission } from '@/server/views';
 import { decide, type MadeUp } from '../../scripts/stand-in';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
 
@@ -48,6 +49,34 @@ const submit = async (n: number) => {
 const row = async (id: string) => (await db.select().from(submissions).where(eq(submissions.id, id)))[0];
 const market = async () => (await db.select().from(markets).where(eq(markets.id, marketId)))[0];
 const expire = () => db.update(markets).set({ dueAt: new Date() }).where(eq(markets.id, marketId));
+const labelOf = async (id: string) => {
+  const [m] = await db.select().from(markets).where(eq(markets.id, id));
+  const [won] = await db.select().from(outcomes).where(eq(outcomes.id, m.resolvedOutcomeId!));
+  return won.label;
+};
+
+/** Another market on the same challenge and verifier, due at `dueAt`. */
+async function secondMarket(dueAt: Date): Promise<string> {
+  const [first] = await db.select().from(markets).where(eq(markets.id, marketId));
+  const creator = await makeTrader(`creator-${dueAt.getTime()}`);
+  const { marketId: id } = await createMarket({
+    challengeId: first.challengeId,
+    verifierId: first.verifierId,
+    creatorId: creator.id,
+    dueAt,
+  });
+  return id;
+}
+
+/** Alarms whose first `failures` deliveries fail, as a mail service that is down. */
+class FailingAlarms implements Alarms {
+  readonly raised: Alarm[] = [];
+  constructor(private failures: number) {}
+  async raise(alarm: Alarm): Promise<void> {
+    if (this.failures-- > 0) throw new Error('mail is down');
+    this.raised.push(alarm);
+  }
+}
 
 describe('F-005-AC2: the same submission again', () => {
   it.each([passed, rejected])('F-005-AC2 reuses a stored $verdict verdict without a run', async (verdict) => {
@@ -247,14 +276,85 @@ describe('issue #85: admins hear when a market starts to wait', () => {
     const alarms = new MemoryAlarms();
     expect(await settleDue(null, db, new Date(), alarms)).toEqual([]);
     expect(await settleDue(null, db, new Date(), alarms)).toEqual([]);
-    expect(alarms.raised).toEqual([{ kind: 'market_held', marketId, submissionId: id, message: expect.any(String) }]);
+    // A kind of its own, not #109's `market_held` (a stalled submission holds a market).
+    expect(alarms.raised).toEqual([{ kind: 'resubmit_hold', marketId, submissionId: id, message: expect.any(String) }]);
     const { message } = alarms.raised[0];
     expect(message).toContain(`http://test.local/api/v1/markets/${marketId}`);
     expect(message).toContain(`http://test.local/submissions/${id}`);
     // Ids and links, nothing about who submitted it.
     expect(message).not.toContain('prover');
     expect(message).not.toContain('example/solution');
-    expect(await db.select().from(marketHolds)).toEqual([{ marketId, submissionId: id, createdAt: expect.any(Date) }]);
+    expect(await db.select().from(marketHolds)).toEqual([
+      { marketId, submissionId: id, createdAt: expect.any(Date), notifiedAt: expect.any(Date) },
+    ]);
+  });
+
+  it('review of PR #119 3: a mail that fails is tried again, and only one that went out counts as told', async () => {
+    const { id } = (await submit(1)).submission;
+    await decide(db, id, couldntFinish);
+    await expire();
+    const failing = new FailingAlarms(1);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await settleDue(null, db, new Date(), failing)).toEqual([]);
+    } finally {
+      logged.mockRestore();
+    }
+    expect(failing.raised).toEqual([]);
+    expect(await db.select().from(marketHolds)).toMatchObject([{ marketId, notifiedAt: null }]);
+    // The next pass (the cron's minute) tries again.
+    await settleDue(null, db, new Date(), failing);
+    expect(failing.raised).toMatchObject([{ kind: 'resubmit_hold', marketId }]);
+    const [told] = await db.select().from(marketHolds);
+    expect(told.notifiedAt).toBeInstanceOf(Date);
+    await settleDue(null, db, new Date(), failing);
+    expect(failing.raised).toHaveLength(1);
+  });
+
+  it('review of PR #119 3: one mail per pass, however many markets start to wait', async () => {
+    const second = await secondMarket(new Date(Date.now() + 60 * 86_400_000));
+    const { id } = (await submit(1)).submission;
+    await decide(db, id, couldntFinish);
+    // Both due now, after the submission was made.
+    const now = Date.now();
+    await db
+      .update(markets)
+      .set({ dueAt: new Date(now - 1) })
+      .where(eq(markets.id, marketId));
+    await db
+      .update(markets)
+      .set({ dueAt: new Date(now) })
+      .where(eq(markets.id, second));
+    const alarms = new MemoryAlarms();
+    expect(await settleDue(null, db, new Date(), alarms)).toEqual([]);
+    expect(alarms.raised).toHaveLength(1);
+    const [digest] = alarms.raised;
+    expect(digest.kind).toBe('resubmit_hold');
+    expect(digest.marketId).toBeUndefined();
+    expect(digest.message).toContain(`/api/v1/markets/${marketId}`);
+    expect(digest.message).toContain(`/api/v1/markets/${second}`);
+    expect(digest.message).toMatch(/^2 markets are past their due date/);
+    expect((await db.select().from(marketHolds)).map((h) => h.notifiedAt)).toEqual([
+      expect.any(Date),
+      expect.any(Date),
+    ]);
+  });
+
+  it('review of PR #119 3: the operators’ alarm fails only when no mail went out', async () => {
+    const send = vi.fn<(mail: Mail) => Promise<void>>();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const alarm = { kind: 'resubmit_hold' as const, message: 'm' };
+      send.mockRejectedValue(new Error('down'));
+      const both = new OperatorAlarms(['a@example.org', 'b@example.org'], 'http://test.local', send);
+      await expect(both.raise(alarm, { mustDeliver: true })).rejects.toThrow('no mail went out');
+      // Without `mustDeliver` a failed mail never stops anything.
+      await expect(both.raise(alarm)).resolves.toBeUndefined();
+      send.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(undefined);
+      await expect(both.raise(alarm, { mustDeliver: true })).resolves.toBeUndefined();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('issue #85 a result past the due date tells admins at once, from the outbox', async () => {
@@ -275,6 +375,89 @@ describe('issue #85: admins hear when a market starts to wait', () => {
     expect(await settleDue(null, db, new Date(), alarms)).toEqual([marketId]);
     expect(alarms.raised).toEqual([]);
     expect(await db.select().from(marketHolds)).toEqual([]);
+  });
+});
+
+describe('review of PR #119: a pass of code submitted in time', () => {
+  const DAY = 86_400_000;
+
+  /** The prover's submission, made in time, couldn't finish; another account then submits the same code to a later market. */
+  async function copiedLater() {
+    const first = (await submit(1)).submission;
+    await expire();
+    await decide(db, first.id, couldntFinish);
+    const later = await secondMarket(new Date(Date.now() + 30 * DAY));
+    const copycat = (await makeTrader('copycat')).id;
+    const copy = (await createSubmission({ marketId: later, accountId: copycat, locator: locator(1) })).submission;
+    expect(copy.countsAt.getTime()).toBeGreaterThan((await market()).dueAt.getTime());
+    return { first, later, copy };
+  }
+
+  it('review of PR #119 1: someone else’s later copy that passes resolves YES, recording the prover’s submission', async () => {
+    const { first, later, copy } = await copiedLater();
+    await decide(db, copy.id, passed);
+    expect(await market()).toMatchObject({ status: 'resolved', resolvedSubmissionId: first.id });
+    expect(await labelOf(marketId)).toBe('yes');
+    // The later market records the pass itself.
+    const [l] = await db.select().from(markets).where(eq(markets.id, later));
+    expect(l).toMatchObject({ status: 'resolved', resolvedSubmissionId: copy.id });
+    expect(await labelOf(later)).toBe('yes');
+    // The market's solution is public (#144 shows only passed ones otherwise): its code passed anyway.
+    expect(await findSubmission(first.id, ANONYMOUS)).toMatchObject({ id: first.id, status: 'couldnt_finish' });
+  });
+
+  it('review of PR #119 1: a couldn’t finish that solved no market stays private', async () => {
+    const { first } = await copiedLater();
+    expect(await findSubmission(first.id, ANONYMOUS)).toBeNull();
+  });
+
+  it('review of PR #119 1: settling the due market counts it too', async () => {
+    const { first, copy } = await copiedLater();
+    // The pass is stored, but nothing has acted on it yet.
+    await db
+      .update(submissions)
+      .set({ status: 'passed', reason: 'ok', decidedAt: new Date() })
+      .where(eq(submissions.id, copy.id));
+    expect(await settleDue(null, db)).toEqual([marketId]);
+    expect(await market()).toMatchObject({ status: 'resolved', resolvedSubmissionId: first.id });
+    expect(await labelOf(marketId)).toBe('yes');
+  });
+
+  it('review of PR #119 1: a later copy that is rejected still ends the wait: NO', async () => {
+    const { copy } = await copiedLater();
+    await decide(db, copy.id, rejected);
+    expect(await market()).toMatchObject({ status: 'resolved', resolvedSubmissionId: null });
+    expect(await labelOf(marketId)).toBe('no');
+  });
+
+  it('review of PR #119 4: a pass that lands while a due market settles never resolves it NO', async () => {
+    const [{ verifierId }] = await db.select().from(markets).where(eq(markets.id, marketId));
+    for (let round = 0; round < 20; round++) {
+      const challenge = await makeChallenge(`race-${round}`, verifierId);
+      const creator = await makeTrader(`race-creator-${round}`);
+      const { marketId: id } = await createMarket({
+        challengeId: challenge.id,
+        verifierId,
+        creatorId: creator.id,
+        dueAt: new Date(Date.now() + DAY),
+      });
+      const prover = await makeTrader(`race-prover-${round}`);
+      const { submission } = await createSubmission({ marketId: id, accountId: prover.id, locator: locator(round) });
+      await db.update(markets).set({ dueAt: new Date() }).where(eq(markets.id, id));
+      const settling = (async () => {
+        for (let i = 0; i < 4; i++) await settleDue(null, db);
+      })();
+      const verdict = (async () => {
+        const [row] = await db
+          .update(submissions)
+          .set({ status: 'passed', reason: 'ok', decidedAt: new Date() })
+          .where(eq(submissions.id, submission.id))
+          .returning();
+        await afterVerdict(row, db);
+      })();
+      await Promise.all([settling, verdict]);
+      expect(await labelOf(id), `round ${round}`).toBe('yes');
+    }
   });
 });
 

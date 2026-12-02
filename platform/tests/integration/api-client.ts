@@ -87,6 +87,8 @@ const ROUTES = [
   'ranking/institutions',
   'problems/[id]/forecast',
   'markets/[id]/history',
+  'admin/invites',
+  'admin/invites/[id]/revoke',
 ];
 
 export const ROUTE_FILES = ROUTES;

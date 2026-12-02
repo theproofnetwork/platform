@@ -43,6 +43,11 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   request): every account but the house's, with its institution and board, ranked by what it earned, unrealised gains
   included (net worth as the navbar counts it, minus grants and transfers). Every account therefore has a profile.
   `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
+- **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
+  the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
+  no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
+  check of who may have an account asks `server/invites.ts` (`institutionFor`). A table rather than signed links, so
+  invites can be listed, revoked and traced to who made them. Invited accounts trade like any other.
 - **Anything sent with an API key is an agent's** (#262): `orders.via` and `comments.via` record `api` for a token and
   `web` for a session; the tape and trade pages mark agent fills (still never whose), and comments carry `agent`,
   which `humans=true` leaves out.
@@ -173,7 +178,11 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - Agents trade over the API without signing anything per trade.
   - A trader can send another trader what they earned, their balance less the grants they were given
     (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one
-    transaction, like a trade. It stays off-chain and mints nothing, and grants can't be pooled into one account.
+    transaction, like a trade. It stays off-chain and mints nothing.
+  - A grant can't be sent on as it is, but grants can still be pooled through trades: one account trading against
+    another, through a market, turns the other's grant into its own earnings, even before the market resolves. So an
+    account sends at most 100 in any 24 hours (`TRANSFER_DAILY_MAX_MICRO`), which bounds how fast such money moves on.
+    The cap is a decision still to be confirmed (#97).
   - **Transfers are paused** (issue #285, decided by Ben, December 2026): `TRANSFERS_ENABLED` in
     `src/lib/transfer-limits.ts` is `false`. `sendTransfer` (`server/transfers.ts`), the only code that writes a
     `transfers` row, refuses every new transfer with `403 transfers_paused` ("Transfers are paused"), so the API, an

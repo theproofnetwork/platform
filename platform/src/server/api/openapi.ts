@@ -1,7 +1,7 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import * as S from './schemas';
-import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
+import { TRANSFER_DAILY_MAX_MICRO, TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 
 /**
  * The OpenAPI 3.1 document for `/api/v1`, generated from the same Zod schemas
@@ -553,7 +553,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored, always as `snapshotting`: its repository is copied in the background, usually within a few minutes, and then it is `queued` while its run waits for a machine or is being verified (poll `GET /submissions/{id}` with your token). A new submission is answered `snapshotting` whether or not that commit was copied before, so the answer doesn’t tell whether someone else submitted it. A repository that can’t be copied ends it `couldnt_finish`, with the reason (such as `repository_unreachable` or `commit_not_found`). The same locators again return the existing submission with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again; after `couldnt_finish` or `stalled` a new one is queued. Its submitter may do that for 2 days after the `couldnt_finish`, also past a market’s due date: the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored, always as `snapshotting`: its repository is copied in the background, usually within a few minutes, and then it is `queued` while its run waits for a machine or is being verified (poll `GET /submissions/{id}` with your token). A new submission is answered `snapshotting` whether or not that commit was copied before, so the answer doesn’t tell whether someone else submitted it. A repository that can’t be copied ends it `couldnt_finish`, with the reason (such as `repository_unreachable` or `commit_not_found`). The same locators again return your own existing submission, or anyone’s `passed` one, with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again. After `couldnt_finish` or `stalled` a new one is queued while the market is open: before its due date, or, for its submitter, within 2 days of a `couldnt_finish` also past the due date (the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over). A `stalled` submission keeps the markets it counts for from resolving NO, even after a new one of the same locators is rejected, until an admin retries it or gives it up. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
       ok: { status: 201, schema: S.Submission, description: 'The new submission, `snapshotting`.' },
@@ -828,8 +828,9 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Find a trader',
       description:
-        'Traders whose handle, or a word of whose name, starts with `q` (case-insensitive), handle matches first, at most `limit` (10). ' +
-        'Any trader, person or agent, never a house account or a market maker; only a handle, a name and whether an agent: for picking whom to send money to (`POST /me/transfers`).',
+        'Traders whose handle, or a word of whose name, starts with `q` (case-insensitive), at most `limit` (10): those with a public profile, plus the trader whose handle is exactly `q`, which comes first, then handle matches. ' +
+        'Never a house account or a market maker; only a handle, a name and whether an agent: for picking whom to send money to (`POST /me/transfers`). ' +
+        'It draws from its own, smaller rate-limit bucket than the rest of the API (20 requests, refilling one every 2 seconds).',
       scope: 'read',
       request: { query: S.AccountSearchQuery },
       ok: { status: 200, schema: S.AccountSearch, description: 'The matches.' },
@@ -1027,7 +1028,7 @@ export function buildRegistry(): OpenAPIRegistry {
           : '**Paused:** every new transfer is refused with `403 transfers_paused` for now; a retry with the `idempotencyKey` of one sent before still answers with it. ') +
         'Moves `amountMicro` of your balance to the trader `to`, at once and for good: only they can send it back. ' +
         'Any trader can receive, person or agent (find one with `GET /accounts?q=`); house accounts and market makers are not traders. ' +
-        'Only earned money can be sent: at most your balance less the grants you were given (`sendableMicro` on `GET /me`). ' +
+        `Only earned money can be sent: at most your balance less the grants you were given, and at most \`${TRANSFER_DAILY_MAX_MICRO}\` micro-units (\`100 $𝕚\`) in any 24 hours (\`sendableMicro\` on \`GET /me\` is the smaller). ` +
         'A banned account can’t send (`403 account_banned`), but can still receive. ' +
         'Send it with a new `idempotencyKey` and retry with the same one: it then goes through at most once. Only the two of you see it. ' +
         `A transfer is at least \`${TRANSFER_MIN_MICRO}\` micro-units (\`0.01 $𝕚\`).`,
@@ -1040,7 +1041,7 @@ export function buildRegistry(): OpenAPIRegistry {
           'forbidden: the credential lacks the "trade" scope. account_banned: the account is banned by an admin, and may only read.' +
           (TRANSFERS_ENABLED ? '' : ' transfers_paused: transfers are paused for now.'),
         404: 'not_found: no trader with that handle.',
-        409: 'exceeds_sendable: more than you can send (`details.sendableMicro`): your balance less your grants.',
+        409: 'exceeds_sendable: more than you can send (`details.sendableMicro`): your balance less your grants, or more than is left of the daily cap (`details.dailyMaxMicro`, `details.sentLastDayMicro`).',
         422: 'idempotency_conflict: the key was used for another transfer.',
       },
     }),
@@ -1272,6 +1273,51 @@ export function buildRegistry(): OpenAPIRegistry {
     }),
   );
 
+  // -- admin: invites (issue #276) ---------------------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/admin/invites',
+      tags: ['sign-up'],
+      summary: 'Invites',
+      description: 'Admins only. Addresses let in one by one, newest first; `state` keeps only those.',
+      scope: 'admin',
+      request: { query: S.AdminInviteQuery },
+      ok: { status: 200, schema: S.AdminInviteList, description: 'The invites.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/admin/invites',
+      tags: ['sign-up'],
+      summary: 'Invite an address',
+      description:
+        'Admins only. Lets one address make an account although its domain isn’t on the institution list (others on its domain still can’t, nor the address with a `+tag`), and mails it a sign-up link. Its account shows `institution` and trades like any other. Inviting an address again renews its invite (institution, expiry, no longer revoked) unless it was used.',
+      scope: 'admin',
+      request: { ...body(S.AdminInviteRequest) },
+      ok: { status: 201, schema: S.AdminInvite, description: 'The invite.' },
+      errors: {
+        409: 'account_exists: the address has an account already. invite_used: its invite was used.',
+        422: 'validation_error: a `+tag`, an empty or too long institution, or an expiry in the past.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/admin/invites/{id}/revoke',
+      tags: ['sign-up'],
+      summary: 'Revoke an invite',
+      description:
+        'Admins only. The invite stops admitting its address. One already used can’t be revoked: its account stays. Revoking twice changes nothing.',
+      scope: 'admin',
+      request: { params: z.object({ id: S.Id }) },
+      ok: { status: 200, schema: S.AdminInvite, description: 'The invite.' },
+      errors: { 404: 'not_found', 409: 'invite_used: an account was made with it.' },
+    }),
+  );
+
   return r;
 }
 
@@ -1288,7 +1334,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

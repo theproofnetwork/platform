@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accounts, ledgerEntries, markets } from '@/db/schema';
-import { resolve } from '@/server/engine';
+import { createMarket, resolve } from '@/server/engine';
 import { api, personWithToken } from './api-client';
 import { balanceOf, closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
@@ -205,5 +205,53 @@ describe('settlements (issue #121)', () => {
     expect(collateral).toContain('Collateral returned');
     expect(collateral).toContain(money(returned));
     expect(collateral).toContain(money(market.collateralMicro));
+  });
+
+  // M1ngXU's review of #150: the table pages on its own, instead of linking to the API's first page.
+  it('I121: the portfolio pages its settlements with their own cursor, keeping the trades’ page', async () => {
+    vi.stubEnv('MARKET_COLLATERAL_MICRO', '1000000');
+    try {
+      const alice = await personWithToken('alice');
+      await makeVerifier('lean');
+      const made = [];
+      for (let i = 0; i < 26; i++) {
+        const challenge = await makeChallenge(`paged-${i}`);
+        const m = await createMarket({
+          challengeId: challenge.id,
+          dueAt: new Date(Date.now() + 86_400_000),
+          creatorId: alice.account.id,
+        });
+        expect(await resolve(m.marketId, 'no', null, db)).toBe(true);
+        made.push(m);
+      }
+      const { default: PortfolioPage } = await import('@/app/portfolio/page');
+      const [account] = await db.select().from(accounts).where(eq(accounts.id, alice.account.id));
+      viewer = { account, isAdmin: false };
+      const render = async (params: Record<string, string>) =>
+        renderToStaticMarkup(await PortfolioPage({ searchParams: Promise.resolve(params) }));
+      const collaterals = (html: string) => [...html.matchAll(/data-settlement="collateral"/g)].length;
+      const pages = (html: string) =>
+        /<nav aria-label="Pages of settlements"[^>]*>(.*?)<\/nav>/s.exec(html)?.[1].replaceAll('&amp;', '&') ?? '';
+
+      // The trades' page (here one that isn't there) is kept in the link.
+      const first = await render({ cursor: 'trades-page' });
+      expect(collaterals(first)).toBe(25);
+      expect(first).not.toContain('/api/v1/me/settlements');
+      // The link's attributes come in any order (Button's Slot puts `rel` first).
+      const nextLink = /<a\b[^>]*\brel="next"[^>]*>/.exec(pages(first))?.[0] ?? '';
+      const older = /\bhref="([^"]*)"/.exec(nextLink)?.[1];
+      expect(older).toMatch(/^\/portfolio\?cursor=trades-page&settled=/);
+      expect(pages(first)).not.toContain('latest');
+
+      const settled = new URL(older!, 'http://x').searchParams.get('settled')!;
+      const second = await render({ cursor: 'trades-page', settled });
+      expect(collaterals(second)).toBe(1);
+      // The oldest one, which was resolved first.
+      expect(second).toContain(made[0].slug);
+      expect(pages(second)).toContain('href="/portfolio?cursor=trades-page"');
+      expect(pages(second)).not.toContain('rel="next"');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
