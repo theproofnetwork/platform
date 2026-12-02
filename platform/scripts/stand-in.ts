@@ -16,7 +16,11 @@ export const LEAN: Parameters = Parameters.parse({
       theorem: { type: 'string', label: 'Theorem', format: 'lean_name' },
     },
   },
-  submission: { fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } } },
+  submission: {
+    fields: { module: { type: 'string', label: 'Module', format: 'lean_module' } },
+    // As the Lean verifier takes one (#33): the proof's export, built elsewhere, compressed.
+    files: { export: { label: 'Export', maxBytes: 1_000_000_000, format: 'zstd' } },
+  },
 });
 
 const SMALL = { cpus: 1, memoryMb: 128, diskMb: 16 };
@@ -30,7 +34,7 @@ export const standIn: Manifest = Manifest.parse({
   groups: { check: { min: SMALL, default: SMALL } },
   entrypoints: {
     verify: {
-      inputs: ['challenge', 'submission'],
+      inputs: ['challenge', 'submission', 'export'],
       steps: [
         {
           name: 'judge',
@@ -38,6 +42,16 @@ export const standIn: Manifest = Manifest.parse({
           image: STAND_IN_IMAGE,
           command: ['x'],
           inputs: ['job.challenge', 'job.submission'],
+          limits: { pids: 10 },
+          check: true,
+        },
+        // Only when an export was uploaded.
+        {
+          name: 'judge_export',
+          group: 'check',
+          image: STAND_IN_IMAGE,
+          command: ['x'],
+          inputs: ['job.challenge', 'job.export'],
           limits: { pids: 10 },
           check: true,
         },

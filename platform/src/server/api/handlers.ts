@@ -34,6 +34,7 @@ import {
   setVerifierOfficial,
 } from '../challenges';
 import { createSubmission } from '../submissions';
+import { completeUpload, createUpload, findUpload, type Placed } from '../uploads';
 import { sendableMicro, sendTransfer } from '../transfers';
 import { abandonSubmission, retryImages, retrySubmission } from '../operators';
 import * as marketAdmin from '../market-admin';
@@ -545,6 +546,34 @@ export const listProblemSubmissions = route(async (req, params) => {
   const q = parseQuery(req, S.SubmissionListQuery);
   const page = await views.listSubmissions({ ...q, problemId: problem.id }, views.readerOf(principal));
   return respond(S.SubmissionList, page, { principal });
+});
+
+// -- uploads (#33) -------------------------------------------------------------
+
+function presentUpload({ upload, put }: Placed) {
+  const { id, sha256, bytes, status, format, windowBytes, createdAt, readyAt } = upload;
+  return { id, sha256, bytes, status, format, windowBytes, createdAt, readyAt, ...(put ? { put } : {}) };
+}
+
+/** Starts an upload of a file to submit with (a proof's export): where to PUT it, straight to the store. */
+export const postUpload = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const body = await parseBody(req, S.UploadRequest);
+  const placed = await createUpload({ accountId: principal.account.id, ...body });
+  return respond(S.Upload, presentUpload(placed), { status: placed.put ? 201 : 200, principal });
+});
+
+export const getUpload = route(async (req, params) => {
+  const principal = await requireAuth(req, 'read');
+  const upload = await findUpload(principal.account.id, parseParam(params.id, S.Id, 'id'));
+  return respond(S.Upload, presentUpload({ upload }), { principal });
+});
+
+/** The bytes are there: the platform looks at them, and the upload is ready to submit with. */
+export const postUploadComplete = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const upload = await completeUpload({ accountId: principal.account.id, id: parseParam(params.id, S.Id, 'id') });
+  return respond(S.Upload, presentUpload({ upload }), { principal });
 });
 
 /** Runs a stalled submission again (issue #109). */

@@ -12,6 +12,7 @@ import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
 import { alarmLongPauses } from '@/server/market-admin';
 import { setSourcesReader } from '@/server/sources';
+import { cleanUploads, setUploadStore } from '@/server/uploads';
 import { finishSnapshots } from '@/server/submissions';
 import { adminAddresses } from '@/server/admins';
 import { OperatorAlarms } from '@/server/verification/alarms';
@@ -33,11 +34,29 @@ function connectDatabase(): void {
     VERIFY?: {
       wake(): Promise<void>;
       readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null>;
+      placeUpload(
+        key: string,
+        file: { sha256: string; bytes: number },
+      ): Promise<{ url: string; headers: Record<string, string> }>;
+      uploadSize(key: string): Promise<number | null>;
+      readUpload(key: string, start: number, end: number): Promise<Uint8Array | null>;
+      removeUpload(key: string): Promise<void>;
     };
   };
   setWaker(VERIFY ? () => VERIFY.wake() : null);
   // Only the verification Worker may read the bucket: the browsable copies come through it (#148).
   setSourcesReader(VERIFY ? (sha256, start, end) => VERIFY.readSources(sha256, start, end) : null);
+  // Submitters' uploads (#33), likewise: the bytes go straight to the bucket, by an address it signs.
+  setUploadStore(
+    VERIFY
+      ? {
+          place: (key, file) => VERIFY.placeUpload(key, file),
+          size: (key) => VERIFY.uploadSize(key),
+          read: (key, start, end) => VERIFY.readUpload(key, start, end),
+          remove: (key) => VERIFY.removeUpload(key),
+        }
+      : null,
+  );
 }
 
 async function startWhatWasCopied(db: ReturnType<typeof createDb>): Promise<void> {
@@ -87,6 +106,7 @@ const worker = {
       await isolated('long pauses', () => alarmLongPauses(db, operators(db), new Date()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
       await isolated('held markets', () => warnOfHeld(db, operators(db)));
+      await isolated('uploads', () => cleanUploads(db));
       await isolated('search documents', () => indexSearchDocuments(db));
       await isolated('search embeddings', () => indexEmbeddings(db));
       // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved

@@ -44,6 +44,39 @@ export type Field = z.infer<typeof Field>;
 const Fields = z.record(FieldName, Field).refine((f) => Object.keys(f).length <= 20, 'at most 20 fields');
 export type Fields = z.infer<typeof Fields>;
 
+/**
+ * The most an uploaded file may be: what one request to the store takes, so that the store itself ties the
+ * bytes to their sha256 (`x-amz-checksum-sha256`, as for nodes' uploads). Larger ones would need multipart
+ * uploads, whose parts the store can't tie to the whole file's hash (#33).
+ */
+export const MAX_UPLOAD_BYTES = 5_000_000_000;
+
+/**
+ * The largest zstd window a `zstd` file may ask for: 1 GiB (`--long=30`), what the published export of the
+ * Riemann hypothesis needs (#33). A decompressor needs about that much memory.
+ */
+export const MAX_ZSTD_WINDOW_BYTES = 2 ** 30;
+
+/**
+ * A file a submitter may upload beside the repository (#33), such as a proof's export. The platform stores it,
+ * checks its size and, for `zstd`, that it is a zstd stream with a window of at most `MAX_ZSTD_WINDOW_BYTES`,
+ * and gives it to the entry point `verify` as the input of the same name. What is in it is the verifier's
+ * business, and every step must treat it as hostile bytes.
+ *
+ * Always optional for now: repositories stay the way to submit. A submission without it runs `verify` without
+ * the steps that read it, and without those that read what they made.
+ */
+const File = z.strictObject({
+  label: base.label,
+  description: base.description,
+  maxBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
+  format: z.enum(['bytes', 'zstd']).default('bytes'),
+});
+export type FileField = z.infer<typeof File>;
+
+const Files = z.record(FieldName, File).refine((f) => Object.keys(f).length <= 4, 'at most 4 files');
+export type Files = z.infer<typeof Files>;
+
 export const Parameters = z.strictObject({
   challenge: z
     .strictObject({
@@ -52,7 +85,9 @@ export const Parameters = z.strictObject({
       fields: Fields.default({}),
     })
     .default({ source: 'required', fields: {} }),
-  submission: z.strictObject({ fields: Fields.default({}) }).default({ fields: {} }),
+  submission: z
+    .strictObject({ fields: Fields.default({}), files: Files.default({}) })
+    .default({ fields: {}, files: {} }),
 });
 export type Parameters = z.infer<typeof Parameters>;
 

@@ -1846,7 +1846,13 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     challengeId: s.challengeId,
     verifierId: s.verifierId,
     submitter: handle,
-    locator: { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params },
+    locator: {
+      git: { repoUrl: s.repoUrl, commit: s.commit },
+      params: s.params,
+      ...(Object.keys(s.files).length > 0
+        ? { files: Object.fromEntries(Object.entries(s.files).map(([n, f]) => [n, f.sha256])) }
+        : {}),
+    },
     snapshot: snapshotOf(s),
     sources: sourcesOf('submission', s),
     sourceUrl: linkOf(s, parametersOf(v).submission.fields, s.params),

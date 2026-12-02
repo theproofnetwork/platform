@@ -67,7 +67,7 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 ## Verifiers
 
 - **Challenge:** belongs to one verifier and has the values of the fields that verifier declares. Whether it has a repository depends on the verifier.
-- **Submission:** a repository at a commit, and the values of the verifier's fields for submissions.
+- **Submission:** a repository at a commit, the values of the verifier's fields for submissions, and optionally files it uploaded that the verifier declares (#33). An uploaded file only adds checks: the commit is still built and checked.
 - **Run:** one use of a verifier on a submission. Its steps run in sandboxes without network; trusted checks accept or reject, and only `src/lib/contract/verdict.ts` makes a verdict of that.
 
 The platform stores repositories as git bundles, copied when the challenge or the submission is made.

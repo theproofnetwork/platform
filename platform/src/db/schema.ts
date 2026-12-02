@@ -756,6 +756,47 @@ export const submissionStatus = pgEnum('submission_status', [
  * `passed` and `rejected` are final and reused for the same locators; after
  * `couldnt_finish` or `stalled` the same locator may be submitted again.
  */
+/** A submission's files: name to the file's sha256 and size. */
+export type SubmissionFiles = Record<string, { sha256: string; bytes: number }>;
+
+export const uploadStatus = pgEnum('upload_status', ['pending', 'ready']);
+
+/**
+ * Files a submitter uploads beside a repository (#33), such as a proof's export: straight to the store, under
+ * `uploads/<account>/<sha256>`, through an address the verification Worker signs for exactly these bytes
+ * (`server/uploads.ts`). One per account and content. `pending` until the account says it is there and the
+ * platform has looked (its size, and for zstd its header); then `ready`, for its account's submissions only. The
+ * bytes are hostile: nothing but a verifier's steps reads them, in their sandboxes.
+ *
+ * Not kept for good (as a submission's export isn't, BACKEND.md): `cleanUploads` deletes pending ones after a day,
+ * ready ones a day after they were last given to a submission that has its verdict (or made, if never given).
+ */
+export const uploads = pgTable(
+  'uploads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    sha256: text('sha256').notNull(),
+    bytes: bigint('bytes', { mode: 'number' }).notNull(),
+    status: uploadStatus('status').notNull().default('pending'),
+    /** What the platform found it to be when it was ready: `zstd` (a zstd stream it may decompress) or `bytes`. */
+    format: text('format'),
+    /** For zstd, the window its first frame asks for. */
+    windowBytes: bigint('window_bytes', { mode: 'number' }),
+    createdAt: createdAt(),
+    readyAt: timestamp('ready_at', { withTimezone: true, mode: 'date' }),
+    /** When a submission last named it. */
+    usedAt: timestamp('used_at', { withTimezone: true, mode: 'date' }),
+  },
+  (t) => [
+    uniqueIndex('uploads_account_sha256_key').on(t.accountId, t.sha256),
+    index('uploads_created_idx').on(t.createdAt),
+  ],
+);
+export type Upload = typeof uploads.$inferSelect;
+
 export const submissions = pgTable(
   'submissions',
   {
@@ -776,6 +817,12 @@ export const submissions = pgTable(
     sourcesSha256: text('sources_sha256'),
     /** The values of the verifier's fields for a submission. */
     params: jsonb('params').$type<Values>().notNull(),
+    /**
+     * Files uploaded with it (#33), by the name the verifier declares (`parameters.submission.files`): the
+     * sha256 of one of its account's uploads (`uploads`). Part of what it is: the same commit with another file,
+     * or without one, is another submission.
+     */
+    files: jsonb('files').$type<SubmissionFiles>().notNull().default({}),
     status: submissionStatus('status').notNull().default('queued'),
     /** A stable reason code from the verifier or runner, such as `disallowed_axiom`. */
     reason: text('reason'),
@@ -815,7 +862,15 @@ export const submissions = pgTable(
     index('submissions_account_id_idx').on(t.accountId),
     // One live submission per account, locator and pair: whose quota a run needs must not matter to others. One without a verdict may be tried again.
     uniqueIndex('submissions_locator_key')
-      .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
+      .on(
+        t.challengeId,
+        t.verifierId,
+        t.accountId,
+        t.repoUrl,
+        t.commit,
+        sql`md5(${t.params}::text)`,
+        sql`md5(${t.files}::text)`,
+      )
       .where(sql`status not in ('couldnt_finish', 'stalled')`),
   ],
 );

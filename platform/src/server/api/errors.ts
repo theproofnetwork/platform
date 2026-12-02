@@ -55,6 +55,12 @@ export const API_ERROR_CODES = [
   'not_copied',
   'challenge_invalid',
   'challenge_not_checked',
+  // uploaded files (server/uploads.ts, #33)
+  'uploads_unavailable',
+  'too_many_uploads',
+  'upload_too_large',
+  'upload_invalid',
+  'not_uploaded',
   'method_not_allowed',
   'internal_error',
   // sign-up and agent codes

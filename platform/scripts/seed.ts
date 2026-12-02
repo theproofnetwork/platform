@@ -35,6 +35,7 @@ import {
   problems,
   outcomes,
   submissions,
+  uploads,
   type Account,
   type Challenge,
   type Verifier,
@@ -294,7 +295,7 @@ async function reset() {
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
       verify.nodes, verify.archives, verify.images, verify.cloud_spend,
-      events, rate_limit_buckets, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
+      events, rate_limit_buckets, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions, uploads,
       ledger_entries, transfers, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       apikey, session, account, verification, "user"
     restart identity cascade
@@ -673,12 +674,33 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     const made = await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
     await decide(db, made.submission.id, outcome);
   }
+  // One with an uploaded export beside its repository (#33): it would pass only if both did. The upload is made up
+  // like the snapshots (no bucket here), so it is written as the platform would have left it once ready.
+  const exportSha256 = createHash('sha256').update('seed export of Proofs.Main').digest('hex');
+  await db.insert(uploads).values({
+    accountId: dev.id,
+    sha256: exportSha256,
+    bytes: 435_000,
+    status: 'ready',
+    format: 'zstd',
+    windowBytes: 2 ** 21,
+    readyAt: new Date(),
+  });
+  // Left in the queue: a pass would resolve the market, which later steps trade on.
+  await createSubmission(
+    {
+      marketId: bySlug('collatz').id,
+      accountId: dev.id,
+      locator: { ...solution(dev.handle, 3), files: { export: exportSha256 } },
+    },
+    db,
+  );
   // Stays in the queue.
   for (const [market, by, n, outcome] of plan) {
     if (outcome === 'queued')
       await createSubmission({ marketId: market.id, accountId: by.id, locator: solution(by.handle, n) }, db);
   }
-  return plan.length;
+  return plan.length + 1;
 }
 
 /**

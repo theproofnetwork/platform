@@ -36,7 +36,12 @@ export interface SubmissionJson {
   challengeId: string;
   verifierId: string;
   submitter: string;
-  locator: { git: { repoUrl: string; commit: string }; params: Record<string, unknown> };
+  locator: {
+    git: { repoUrl: string; commit: string };
+    params: Record<string, unknown>;
+    /** Uploaded files (#33), by name: their sha256. */
+    files?: Record<string, string>;
+  };
   snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
   /** The browsable copy of its repository's text files (#148); null when none was kept. */
   sources: { sha256: string; page: string; url: string } | null;

@@ -14,6 +14,7 @@ import { ec2 } from './aws';
 import { diskGbFor, MACHINE } from './machine';
 import { presign, type StoreCredentials } from './presign';
 import { readSources } from './sources';
+import { placeUpload, readUpload, removeUpload, uploadSize } from './uploads';
 import { bootScript, MAX_MACHINES, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
@@ -133,6 +134,23 @@ export class Machines extends WorkerEntrypoint<Env> {
    */
   async readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null> {
     return readSources(storeOf(this.env), sha256, start, end);
+  }
+
+  /** Submitters' uploads (#33): only `uploads/<account>/<sha256>`, which the web Worker can't reach itself. */
+  async placeUpload(key: string, file: { sha256: string; bytes: number }) {
+    return placeUpload(storeOf(this.env), key, file);
+  }
+
+  async uploadSize(key: string): Promise<number | null> {
+    return uploadSize(storeOf(this.env), key);
+  }
+
+  async readUpload(key: string, start: number, end: number): Promise<Uint8Array | null> {
+    return readUpload(storeOf(this.env), key, start, end);
+  }
+
+  async removeUpload(key: string): Promise<void> {
+    return removeUpload(storeOf(this.env), key);
   }
 }
 

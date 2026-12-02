@@ -1,6 +1,7 @@
 import { SEARCH_MODES } from '@/lib/search-ranking';
 import { z } from 'zod';
 import { Manifest, Sha256 as Sha256Hex } from '@/lib/contract';
+import { MAX_UPLOAD_BYTES } from '@/lib/contract/parameters';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
 import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
@@ -931,6 +932,52 @@ export const Submission = z
     }),
   })
   .meta({ id: 'Submission' });
+
+// Uploaded files (#33): a proof's export, built and compressed on the submitter's machine.
+
+export const UploadRequest = z
+  .object({
+    sha256: Sha256Hex.meta({ description: 'sha256 over the whole file, hex.' }),
+    bytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_UPLOAD_BYTES)
+      .meta({ description: `Its length in bytes: at most ${MAX_UPLOAD_BYTES}, what one PUT takes.` }),
+  })
+  .strict()
+  .meta({ id: 'UploadRequest' });
+
+export const Upload = z
+  .object({
+    id: Id,
+    sha256: Sha256Hex,
+    bytes: z.number().int(),
+    status: z.enum(['pending', 'ready']).meta({
+      description:
+        '`pending`: PUT the bytes to `put.url`, then `POST /uploads/{id}/complete`. `ready`: name it by its sha256 in a submission’s `locator.files`.',
+    }),
+    format: z.enum(['zstd', 'bytes']).nullable().meta({
+      description:
+        'What it was found to be once ready: `zstd` when it starts with a zstd frame (its window is in `windowBytes`), else `bytes`. A verifier that takes zstd takes nothing else.',
+    }),
+    windowBytes: z.number().int().nullable(),
+    createdAt: Timestamp,
+    readyAt: TimestampOrNull,
+    put: z
+      .object({
+        url: z.string().meta({ description: 'Where to PUT the bytes, straight to the store.' }),
+        method: z.literal('PUT'),
+        headers: z.record(z.string(), z.string()).meta({
+          description:
+            'Send exactly these headers. The store refuses any other bytes than those of this sha256 and length, and never replaces a file that is there.',
+        }),
+        expiresAt: Timestamp,
+      })
+      .optional()
+      .meta({ description: 'Only while pending, and only in the answer to `POST /uploads`.' }),
+  })
+  .meta({ id: 'Upload' });
 
 export const SubmissionList = z
   .object({ items: z.array(Submission), nextCursor: Cursor })

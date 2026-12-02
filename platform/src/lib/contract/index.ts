@@ -168,8 +168,14 @@ export const Manifest = z
     for (const [name, entry] of Object.entries(m.entrypoints)) checkEntrypoint(name, entry, m.groups, fail);
     const check = m.entrypoints[CHECK_CHALLENGE];
     const source = m.parameters.challenge.source === 'required' ? ['challenge'] : [];
+    const files = Object.keys(m.parameters.submission.files);
+    const results = Object.keys(check?.results ?? {});
+    for (const f of files) {
+      if (f === 'challenge' || f === 'submission' || results.includes(f))
+        fail(`the file "${f}" has the name of another input of "${VERIFY}"`);
+    }
     const given: Record<string, string[]> = {
-      [VERIFY]: [...source, 'submission', ...Object.keys(check?.results ?? {})],
+      [VERIFY]: [...source, 'submission', ...results, ...files],
       [CHECK_CHALLENGE]: source,
     };
     for (const [name, inputs] of Object.entries(given)) {
@@ -178,8 +184,14 @@ export const Manifest = z
     }
     const verify = m.entrypoints[VERIFY];
     if (!verify) fail('a manifest needs the entry point "verify"');
-    else if (!verify.steps.some((s) => s.check && !s.untrusted))
-      fail('"verify" needs a check that runs no submitted code');
+    // Also when no file was uploaded: files are optional, and what reads them is left out then.
+    else if (
+      !withInputs(
+        verify,
+        verify.inputs.filter((i) => !files.includes(i)),
+      ).steps.some((s) => s.check && !s.untrusted)
+    )
+      fail('"verify" needs a check that runs no submitted code and reads no uploaded file');
   });
 export type Manifest = z.infer<typeof Manifest>;
 
@@ -272,6 +284,37 @@ function checkEntrypoint(
     for (const g of waiting) if (![...upstream(entry, g)].some((u) => waiting.has(u))) waiting.delete(g);
   }
   if (waiting.size > 0) fail('groups wait for each other in a circle');
+}
+
+/**
+ * The entry point as it runs when only these of its inputs are given (an uploaded file is optional, #33): without
+ * the steps that read one that isn't, nor those that read what they made, and without the fetches, evidence and
+ * results that came of them. With every input given, it is the entry point itself.
+ */
+export function withInputs(entry: Entrypoint, given: string[]): Entrypoint {
+  const missing = entry.inputs.filter((i) => !given.includes(i));
+  if (missing.length === 0) return entry;
+  const gone = new Set(missing.map((i) => `job.${i}`));
+  const reads = (ref: string) => gone.has(ref) || gone.has(ref.split('.')[0]);
+  const steps: Step[] = [];
+  for (const step of entry.steps) {
+    const refs = [...step.inputs, ...(step.forEach ? [step.forEach.list] : [])];
+    const fetch = step.forEach?.sources;
+    if (refs.some(reads) || (fetch && gone.has(fetch))) {
+      gone.add(step.name);
+      // A fetch over a list of a step that is left out is left out too.
+      for (const f of entry.fetches) if (f.list.split('.')[0] === step.name) gone.add(f.name);
+      continue;
+    }
+    steps.push(step);
+  }
+  return {
+    inputs: entry.inputs.filter((i) => given.includes(i)),
+    steps,
+    fetches: entry.fetches.filter((f) => !gone.has(f.name)),
+    evidence: entry.evidence.filter((ref) => !reads(ref)),
+    results: Object.fromEntries(Object.entries(entry.results).filter(([, ref]) => !reads(ref))),
+  };
 }
 
 /** A fetch takes its turn like a group, under a name no group can have. */

@@ -561,8 +561,62 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         404: 'not_found',
         409: 'market_not_open, or market_closed (past its due date, and not the same code again within 2 days of a `couldnt_finish`).',
-        422: 'invalid_job: the job doesn’t match what the verifier takes; or verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions. Nothing was queued.',
+        422: 'invalid_job: the job doesn’t match what the verifier takes; or verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions; or, for `locator.files`, not_uploaded (none of your ready uploads has that sha256), upload_too_large or upload_invalid (not the format the verifier takes). Nothing was queued.',
         503: 'verifier_not_ready: the market’s verifier’s images are being copied; try again in a few minutes. Nothing was queued.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/uploads',
+      tags: ['submissions'],
+      summary: 'Upload a file to submit with',
+      description:
+        'Optional, beside a repository (#33): for Lean, the proof’s export from lean4export with the verifier’s pinned versions, compressed with zstd (a window of at most 1 GiB, `--long=30`). ' +
+        'Give its sha256 and length; the answer says where to PUT the bytes, straight to the store, with exactly the headers given (`put`). Then `POST /uploads/{id}/complete`, and name it by its sha256 in `locator.files` of `POST /markets/{id}/submissions`. ' +
+        'The same sha256 again returns your upload of it: 200 without `put` when it is ready already. Only you can submit with your uploads. ' +
+        'At most 5 GB a file, 10 uploads and 20 GB at once; pending ones go after a day, ready ones a week after a submission last named them. ' +
+        'Nothing of the file runs: a verifier’s checks read it as bytes, in a sandbox. It adds checks to the submission and replaces none: the commit is still built and checked, and both must pass.',
+      scope: 'trade',
+      request: body(S.UploadRequest),
+      ok: { status: 201, schema: S.Upload, description: 'Pending, with where to PUT it; or 200 and ready.' },
+      errors: {
+        422: 'validation_error, or upload_too_large (more than 5 GB).',
+        429: 'too_many_uploads: 10 uploads or 20 GB at once.',
+        503: 'uploads_unavailable: not on this deployment.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/uploads/{id}',
+      tags: ['submissions'],
+      summary: 'One of your uploads',
+      description: 'Its status, and once ready what it was found to be. Only your own.',
+      scope: 'read',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Upload, description: 'The upload, without `put`.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/uploads/{id}/complete',
+      tags: ['submissions'],
+      summary: 'Finish an upload',
+      description:
+        'After the PUT: the platform checks that the file is there with its length (the store already checked its sha256) and reads its first bytes to see whether it is a zstd stream, and with which window. Then it is `ready`.',
+      scope: 'trade',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.Upload, description: 'Ready.' },
+      errors: {
+        404: 'not_found',
+        409: 'not_uploaded: the bytes are not there yet.',
+        422: 'upload_invalid: the stored file has another length; it was deleted.',
+        503: 'uploads_unavailable',
       },
     }),
   );

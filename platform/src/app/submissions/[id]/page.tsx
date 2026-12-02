@@ -137,6 +137,13 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
             <span className="font-mono text-[13px] break-all">{typeof v === 'string' ? v : JSON.stringify(v)}</span>
           </KeyValue>
         ))}
+        {Object.entries(s.locator.files ?? {}).map(([name, sha256]) => (
+          <KeyValue key={`file-${name}`} label={`Uploaded ${name}`}>
+            <span className="font-mono text-[12px] break-all" title={`sha256 ${sha256}: checked as well as the commit`}>
+              {sha256.slice(0, 16)}…
+            </span>
+          </KeyValue>
+        ))}
         {s.sources && (
           <KeyValue label="Files">
             <Link href={submissionSourcePath(s.id)} className="underline">

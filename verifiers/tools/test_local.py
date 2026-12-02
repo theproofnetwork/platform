@@ -27,6 +27,21 @@ MANIFEST = {"version": 1, "name": "x", "groups": {}, "entrypoints": {"verify": {
     ]}}}
 
 
+class WithInputs(unittest.TestCase):
+    """As the platform's `withInputs`: an optional file that wasn't uploaded leaves out what reads it."""
+
+    def test_leaves_out_what_reads_a_missing_input(self):
+        sys.path.insert(0, str(HERE))
+        from local import with_inputs
+        entry = {**MANIFEST["entrypoints"]["verify"], "inputs": ["submission", "export"]}
+        entry["steps"] = [*entry["steps"],
+                          step("unpack", "true", ["job.export"], outputs=[{"name": "e", "maxBytes": 10}], check=True),
+                          step("again", "true", ["unpack.e", "make.d"], check=True)]
+        self.assertEqual([s["name"] for s in with_inputs(entry, ["submission"])["steps"]], ["make", "judge"])
+        self.assertEqual(with_inputs(entry, ["submission"])["inputs"], ["submission"])
+        self.assertIs(with_inputs(entry, ["submission", "export"]), entry)
+
+
 class Local(unittest.TestCase):
     def test_verdicts(self):
         for text, want in (("good", "passed: ok"), ("bad", "rejected: r"), ("broken", "rejected: broken")):

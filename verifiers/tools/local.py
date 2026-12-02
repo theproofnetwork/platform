@@ -48,10 +48,32 @@ def count(folder):
     return sum(len(files) for _, _, files in os.walk(folder))
 
 
+def with_inputs(entry, given):
+    """As on the platform (`withInputs`): without an optional input, such as an uploaded file, the entry point
+    runs without the steps that read it, those that read what they made, and the fetches over their lists."""
+    gone = {f"job.{i}" for i in entry.get("inputs", []) if i not in given}
+    if not gone:
+        return entry
+    names = {g.split(".", 1)[1] for g in gone}
+    reads = lambda ref: ref in gone or ref.split(".")[0] in names  # noqa: E731
+    steps = []
+    for step in entry["steps"]:
+        over = step.get("forEach") or {}
+        if any(reads(r) for r in [*step.get("inputs", []), *([over["list"]] if over else [])]) or over.get("sources") in names:
+            names.add(step["name"])
+            names.update(f["name"] for f in entry.get("fetches", []) if f["list"].split(".")[0] == step["name"])
+            continue
+        steps.append(step)
+    return {**entry, "inputs": [i for i in entry.get("inputs", []) if i in given], "steps": steps,
+            "fetches": [f for f in entry.get("fetches", []) if f["name"] not in names],
+            "evidence": [r for r in entry.get("evidence", []) if not reads(r)],
+            "results": {k: r for k, r in entry.get("results", {}).items() if not reads(r)}}
+
+
 class Run:
     def __init__(self, manifest, entry, rootfs, work, cache, inputs, params, fetch, binds=None):
         """rootfs: image → directory. inputs: name → file. fetch: source → bundle file."""
-        self.entry = manifest["entrypoints"][entry]
+        self.entry = with_inputs(manifest["entrypoints"][entry], list(inputs))
         for step in self.entry["steps"]:
             for n in (step["name"], *(o["name"] for o in step["outputs"])):
                 if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", n):

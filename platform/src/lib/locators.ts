@@ -93,9 +93,26 @@ export const ChallengeLocator = z
   .meta({ id: 'ChallengeLocator' });
 export type ChallengeLocator = z.infer<typeof ChallengeLocator>;
 
-/** A submission as a user names it: a repository at a commit, and the verifier's fields. */
+/**
+ * Files uploaded with a submission (#33), by the name its verifier declares: the sha256 of one of the
+ * submitter's own finished uploads (`POST /uploads`).
+ */
+export const SubmissionFileRefs = z
+  .record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), Sha256)
+  .refine((f) => Object.keys(f).length <= 4, 'at most 4 files')
+  .meta({
+    description:
+      'Optional files beside the repository, by the name the verifier declares (`parameters.submission.files`): the sha256 of one of your own finished uploads (`POST /uploads`). For Lean: `export`, the zstd-compressed lean4export of the proof. A submission with one passes only if its commit compiles and passes and the uploaded file passes too.',
+    example: { export: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' },
+  });
+
+/** A submission as a user names it: a repository at a commit, the verifier's fields, and uploaded files. */
 export const SubmissionLocator = z
-  .object({ git: GitRef, params: AnyValues.meta({ example: { module: 'Solution' } }) })
+  .object({
+    git: GitRef,
+    params: AnyValues.meta({ example: { module: 'Solution' } }),
+    files: SubmissionFileRefs.optional(),
+  })
   .strict()
   .meta({ id: 'SubmissionLocator' });
 export type SubmissionLocator = z.infer<typeof SubmissionLocator>;

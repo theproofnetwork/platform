@@ -31,6 +31,7 @@ import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
 import { snapshot } from './snapshots';
+import { markUsed, submissionFiles } from './uploads';
 import type { Alarms } from './verification/alarms';
 import { afterVerdict } from './verification/outcome';
 
@@ -78,6 +79,13 @@ export async function createSubmission(
   const checked = checkValues(parametersOf(pair.verifier).submission.fields, parsed.data.params);
   if ('problem' in checked) throw new ApiError(422, 'invalid_job', `params.${checked.problem}`);
   const params = checked.values;
+  // Uploaded files (#33): the submitter's own, as the verifier declares them. Before anything is stored.
+  const files = await submissionFiles(
+    input.accountId,
+    parametersOf(pair.verifier).submission.files,
+    parsed.data.files ?? {},
+    database,
+  );
 
   const live = async () => {
     const [row] = await database
@@ -90,6 +98,7 @@ export async function createSubmission(
           eq(submissions.repoUrl, git.repoUrl),
           eq(submissions.commit, git.commit),
           eq(submissions.params, params),
+          eq(submissions.files, files),
           // A pass is everybody's: it is public. Anything else is only its own account's: a rejection
           // is private to its submitter (issue #144), and another account's run may end because that
           // account can't pay for it.
@@ -124,6 +133,7 @@ export async function createSubmission(
         eq(submissions.repoUrl, git.repoUrl),
         eq(submissions.commit, git.commit),
         eq(submissions.params, params),
+        eq(submissions.files, files),
         eq(submissions.status, 'couldnt_finish'),
         gt(submissions.decidedAt, new Date(now.getTime() - RESUBMIT_WINDOW_MS)),
         notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
@@ -167,6 +177,7 @@ export async function createSubmission(
       }
       // Its run needs a place once the copy is there, so it takes one now.
       await requireRoom(accountId, tx, open.n + held.n);
+      await markUsed(accountId, files, now, tx);
       const [row] = await tx
         .insert(submissions)
         .values({
@@ -177,6 +188,7 @@ export async function createSubmission(
           commit: git.commit,
           sha256: '',
           params,
+          files,
           status: 'snapshotting',
           createdAt: now,
           countsAt,

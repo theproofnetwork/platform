@@ -125,6 +125,16 @@ resource "cloudflare_r2_bucket_lifecycle" "files" {
       }
     },
     {
+      # Submitters' uploads (#33). The platform deletes them itself (`cleanUploads`): a week after a submission last
+      # named one. This is only the backstop, for a file the platform lost track of.
+      id         = "uploads"
+      enabled    = true
+      conditions = { prefix = "uploads/" }
+      delete_objects_transition = {
+        condition = { type = "Age", max_age = 7776000 }
+      }
+    },
+    {
       # Files between the groups of a run.
       id         = "work-files"
       enabled    = true

@@ -53,6 +53,20 @@ It accepts a submission whose program prints the same as the challenge's file `e
 
 Types: `string`, `integer`, `boolean`, `choice`, `choices`. `"source": "none"` is for challenges without a repository. A challenge belongs to one verifier; another value is another challenge.
 
+## Files
+
+A submitter may upload a file beside the repository (#33), such as a proof's export built on their own machine. A verifier declares the files it takes under `parameters.submission.files`:
+
+```json
+"submission": {"fields": {…}, "files": {
+  "export": {"label": "Export", "description": "lean4export's output, zstd", "maxBytes": 1000000000, "format": "zstd"}}}
+```
+
+- **Optional, and an addition.** A file never replaces the repository. `verify` lists it as an input (`"inputs": ["submission", "export"]`) and its steps read it as `job.export`. When a submission has none, the steps that read it are left out of its run, and so are the steps that read what they made. The run is then the same as for a verifier without files. So `verify` needs a trusted check that reads no file.
+- **Hostile bytes.** The platform checks only the length (at most `maxBytes`, and never more than 5 GB) and the sha256. For `"format": "zstd"` it also checks that the file starts with a zstd frame whose window is at most 1 GiB (`--long=30`). Decompress it in a step of your own with a memory limit (`zstd -d --memory=1024MB`), and give the output a `maxBytes`, which the node enforces. Never run anything from the file. A file you can't read is `decline`, not `reject`.
+- `/in/job.json` has `submission.files`: `{"export": {"sha256", "bytes"}}`.
+- The upload is not kept for good: the platform deletes it a week after a submission last named it.
+
 ## Verdicts
 
 A step with `"check": true` writes `/out/verdict.json`: `{"status": "accept", "reason": "ok", "message": ""}`.
