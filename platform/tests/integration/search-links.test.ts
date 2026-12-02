@@ -1007,25 +1007,42 @@ describe('typed parameters', () => {
     expect((await api('GET', '/markets?creator=nobody')).status).toBe(404);
   });
 
-  it('I18-AC11: a filter that cannot be read comes back in ignored, and the rest still applies', async () => {
+  it('I18-AC11, F-275-AC1: a filter that cannot be read is searched as text; one with no value is left out', async () => {
     const alice = await personWithToken('alice');
     await open(alice.token, { title: 'Twin primes' });
     await open(alice.token, { title: 'Goldbach' });
+    await open(alice.token, { title: 'P=NP' });
 
-    const page = await get(`/markets?q=${encodeURIComponent('twin yes>=abc')}`);
-    expect(titlesOf(page)).toEqual(['Twin primes']);
-    expect(page.ignored).toHaveLength(1);
-    expect(page.ignored[0]).toContain('yes>=abc');
-    expect((await get('/markets?q=twin')).ignored).toEqual([]);
+    // `p` is `yes`, which takes a number: the words are what was meant.
+    const pnp = await get(`/markets?q=${encodeURIComponent('p=np')}`);
+    expect(titlesOf(pnp)).toEqual(['P=NP']);
+    expect(pnp.ignored).toEqual([]);
+
+    const empty = await get(`/markets?q=${encodeURIComponent('twin by:')}`);
+    expect(titlesOf(empty)).toEqual(['Twin primes']);
+    expect(empty.ignored).toHaveLength(1);
+    expect(empty.asText).toEqual([]);
   });
 
-  it('I18-AC11: a year Postgres can’t read back is ignored like any unreadable filter, in every sort', async () => {
+  it('F-275-AC2: each filter searched as text comes back in asText with why, not in ignored', async () => {
+    const alice = await personWithToken('alice');
+    await open(alice.token, { title: 'Twin primes' });
+
+    const page = await get(`/markets?q=${encodeURIComponent('twin p=np')}`);
+    expect(titlesOf(page)).toEqual([]);
+    expect(page.asText).toEqual(['“p=np”: p, short for yes, takes a number']);
+    expect(page.ignored).toEqual([]);
+    expect((await get('/markets?q=twin')).asText).toEqual([]);
+  });
+
+  it('I18-AC11: a year Postgres can’t read back is searched as text like any unreadable filter, in every sort', async () => {
     const alice = await personWithToken('alice');
     await open(alice.token, { title: 'Twin primes' });
     for (const sort of ['new', 'participants', 'ending', 'active', 'relevance']) {
       const page = await get(`/markets?sort=${sort}&q=${encodeURIComponent('due>9999 due<0099')}`);
-      expect(titlesOf(page)).toEqual(['Twin primes']);
-      expect(page.ignored).toHaveLength(2);
+      expect(titlesOf(page)).toEqual([]);
+      expect(page.asText).toHaveLength(2);
+      expect(page.ignored).toEqual([]);
     }
   });
 
