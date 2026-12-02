@@ -15,8 +15,8 @@ const env = prod
       verify: 'proofexchange-verify-prod',
       // proofexchange-prod-app: the role `app` on pg-prod, through the tunnel pg-prod (infra/cloudflare/prod).
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
-      // At the visitor's edge until staging shows what Smart Placement does (below).
-      placement: undefined,
+      // Near the database, as staging (below), where it cut page times by three to five (#280).
+      placement: { mode: 'smart' } as const,
     }
   : {
       name: 'proofexchange-web-dev',
@@ -39,7 +39,7 @@ export default defineConfig({
     name: env.name,
     entrypoint: './src/worker.ts',
     observability: { enabled: true },
-    ...(env.placement ? { placement: env.placement } : {}),
+    placement: env.placement,
     // Deploying to a custom domain needs a token that may edit Workers routes and DNS of qedmarket.com.
     domains: env.domains,
     // One host per environment: no workers.dev host, no per-version preview hosts.
