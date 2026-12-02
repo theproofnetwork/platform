@@ -56,6 +56,7 @@ export default async function SubmitPage({ params, searchParams }: Props) {
 
   // The fields each verifier wants of a submission, beside its repository, and whether it takes one now.
   const fields: SubmitInitial['fields'] = {};
+  const challengeFields: SubmitInitial['challengeFields'] = {};
   const verifiers: SubmitInitial['verifiers'] = {};
   const exports: NonNullable<SubmitInitial['exports']> = {};
   for (const id of new Set(problem.markets.map((m) => m.verifier.id))) {
@@ -63,6 +64,7 @@ export default async function SubmitPage({ params, searchParams }: Props) {
     if (!verifier) continue;
     const detail = await presentVerifierDetail(verifier);
     fields[id] = detail.parameters.submission.fields;
+    challengeFields[id] = detail.parameters.challenge.fields;
     verifiers[id] = { state: detail.state, reason: detail.stateReason };
     exports[id] = VERIFY_EXPORT in verifier.manifest.entrypoints;
   }
@@ -84,6 +86,7 @@ export default async function SubmitPage({ params, searchParams }: Props) {
       markets: toWire(problem.markets) as MarketJson[],
     },
     fields,
+    challengeFields,
     statements,
     verifiers,
     exports,
