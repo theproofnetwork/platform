@@ -21,8 +21,8 @@ export interface MarketJson {
   label: string;
   /** The market as a question on its own. */
   question: string;
-  /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. */
-  status: 'open' | 'closed' | 'resolved';
+  /** `open` past its due date is shown as closed: trading stopped, verdicts still coming. `voided`: ended by an admin. */
+  status: 'open' | 'closed' | 'resolved' | 'voided';
   /** Whoever opened it is banned (issue #80). */
   creatorBanned: boolean;
   /** `description` is left out of summaries (`view=summary`). */
@@ -64,6 +64,12 @@ export interface MarketJson {
   resolvedOutcome: OutcomeLabel | null;
   resolvedAt: string | null;
   solution: { submissionId: string; handle: string } | null;
+  /** Past its due date, held by a submission that couldn't finish: it may be submitted again until then (issue #85). */
+  resubmitUntil: string | null;
+  /** Paused by an admin, and why (issue #16): no trading, submissions held, no verdict until resumed. */
+  pause?: { since: string; reason: string } | null;
+  /** Voided by an admin, and why: ended without an outcome, traders refunded. */
+  voided?: { at: string; reason: string } | null;
   createdAt: string;
 }
 
@@ -84,6 +90,8 @@ export interface CommentEntryJson {
   body: string;
   createdAt: string;
   problem: { id: string; number: number; slug: string; title: string; url: string };
+  /** Written by an AI agent: an agent's account, or sent with an API key (#262). */
+  agent: boolean;
   author: { handle: string; displayName: string; isBot: boolean; official: boolean; url: string };
 }
 
@@ -123,6 +131,8 @@ export interface QuoteJson {
 export interface FillJson {
   id: string;
   outcome: OutcomeLabel;
+  /** An AI agent's trade: sent with an API key, or by an agent's account (#262). Absent on a fill made in the page. */
+  agent?: boolean;
   sharesMicro: string;
   costMicro: string;
   priceBefore: number;
@@ -176,9 +186,11 @@ export function dueDateHistory(series: { market: MarketJson; fills: FillJson[] }
     const end =
       market.status === 'resolved' && market.resolvedAt
         ? Date.parse(market.resolvedAt)
-        : market.status === 'closed'
-          ? Date.parse(market.dueAt)
-          : null;
+        : market.status === 'voided' && market.voided
+          ? Date.parse(market.voided.at)
+          : market.status === 'closed'
+            ? Date.parse(market.dueAt)
+            : null;
     if (end !== null)
       events.push([end, market.status === 'resolved' ? (market.resolvedOutcome === 'yes' ? 1 : 0) : last]);
     return { events, start: events[0][0], end };

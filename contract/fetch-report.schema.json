@@ -55,6 +55,11 @@
             "bytes"
           ],
           "additionalProperties": false
+        },
+        "submodule": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
         }
       },
       "required": [

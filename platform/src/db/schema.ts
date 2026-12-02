@@ -5,6 +5,7 @@ import {
   bigserial,
   boolean,
   customType,
+  halfvec,
   doublePrecision,
   type AnyPgColumn,
   index,
@@ -63,12 +64,39 @@ export const accounts = pgTable(
      */
     isPlatform: boolean('is_platform').notNull().default(false),
     /**
+     * An admin: a signed-in session of this account gets the `admin` scope, and the account shows the official tick
+     * as the platform account does. Set by operators against the database (`npm run account:admin`), never through
+     * the API, so making someone an admin needs no deploy.
+     */
+    isAdmin: boolean('is_admin').notNull().default(false),
+    /**
      * The institution of the confirmed address this account signed up with
      * (`server/institution-domains.ts`), as the allowlist named it then; `null` for bots.
      */
     institution: text('institution'),
     /** Whether a `@` mention in a comment may be mailed (`server/mentions.ts`). On by default. */
     mentionMailOptIn: boolean('mention_mail_opt_in').notNull().default(true),
+    /**
+     * Whether the resolution of a market it held or whose problem it follows may be mailed
+     * (`server/market-mails.ts`, issue #94). On by default; every such mail has a link that turns it off.
+     */
+    marketMailOptIn: boolean('market_mail_opt_in').notNull().default(true),
+    /**
+     * The problem page's pro layout (#211): the trading widget under the charts, every trade in a tab beside them,
+     * as before #171. Off by default; a display setting only, set on `/account`.
+     */
+    proLayout: boolean('pro_layout').notNull().default(false),
+    /**
+     * Whether `institution` is public (#239): shown next to the handle on the ranking, and the account listed on its
+     * institution's board. Off by default: until the person turns it on, the institution is used only to check
+     * sign-up (`/privacy`).
+     */
+    showInstitution: boolean('show_institution').notNull().default(false),
+    /**
+     * How many of its runs may wait or run at once (`server/compute/quota.ts`, #249). `null`: no limit, as for
+     * `qedmarket`, which seeds many markets. Set by an operator in the database.
+     */
+    maxOpenRuns: integer('max_open_runs').default(10),
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),
@@ -102,6 +130,7 @@ export const accounts = pgTable(
       .on(t.isPlatform)
       .where(sql`is_platform`),
     check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
+    check('accounts_max_open_runs_not_negative', sql`${t.maxOpenRuns} >= 0`),
   ],
 );
 
@@ -270,6 +299,11 @@ export const challenges = pgTable(
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /**
+     * Blocked by an admin, and why (issue #16): it takes no new markets, and its markets are paused until it is
+     * unblocked (`market-admin.ts`), as a blocked verifier's are.
+     */
+    blockedReason: text('blocked_reason'),
+    /**
      * What the home page's search matches: the title (A), then the slug and the
      * values (B), then the description and the statement (C). Values and the
      * statement are split on `.`, `_` and `-`, so `Nat.twin_prime` is found by
@@ -379,7 +413,8 @@ export const problems = pgTable(
   ],
 );
 
-export const marketStatus = pgEnum('market_status', ['open', 'resolved']);
+/** `voided`: ended by an admin without an outcome, its traders refunded (issue #16, `engine.voidMarket`). */
+export const marketStatus = pgEnum('market_status', ['open', 'resolved', 'voided']);
 
 /**
  * A market: one question about a problem, of a kind (`lib/market-kinds.ts`).
@@ -433,6 +468,24 @@ export const markets = pgTable(
     createdBy: uuid('created_by')
       .notNull()
       .references(() => accounts.id),
+    /**
+     * Paused by an admin (issue #16, `engine.pauseMarket`): no quotes or orders, submissions are held
+     * (`submissions.held_at`) and it doesn't resolve until it is resumed. Set together with `pause_reason`,
+     * cleared together. The reason is public: the market shows it.
+     */
+    pausedAt: timestamp('paused_at', { withTimezone: true, mode: 'date' }),
+    /** The admin's account. */
+    pausedBy: uuid('paused_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    pauseReason: text('pause_reason'),
+    /**
+     * Why it is paused: `admin`, by hand; `verifier` or `challenge`, because that was blocked. Unblocking resumes
+     * only the markets its block paused.
+     */
+    pausedFor: text('paused_for', { enum: ['admin', 'verifier', 'challenge'] }),
+    /** Voided by an admin (issue #16, `engine.voidMarket`), with status `voided`. The reason is public. */
+    voidedAt: timestamp('voided_at', { withTimezone: true, mode: 'date' }),
+    voidedBy: uuid('voided_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    voidReason: text('void_reason'),
     /** Caches of the fills, for sorting lists: written in the fill's own transaction. */
     volumeMicro: money('volume_micro')
       .notNull()
@@ -452,6 +505,10 @@ export const markets = pgTable(
     index('markets_created_idx').on(t.createdAt, t.id),
     // A user's page lists the markets they created.
     index('markets_created_by_idx').on(t.createdBy),
+    check('markets_pause_has_reason', sql`(${t.pausedAt} is null) = (${t.pauseReason} is null)`),
+    check('markets_pause_has_cause', sql`(${t.pausedAt} is null) = (${t.pausedFor} is null)`),
+    check('markets_paused_for', sql`${t.pausedFor} in ('admin', 'verifier', 'challenge')`),
+    check('markets_void_has_reason', sql`(${t.voidedAt} is null) = (${t.voidReason} is null)`),
   ],
 );
 
@@ -599,7 +656,55 @@ export const positions = pgTable(
   (t) => [primaryKey({ columns: [t.accountId, t.outcomeId] }), index('positions_outcome_id_idx').on(t.outcomeId)],
 );
 
-export const ledgerReason = pgEnum('ledger_reason', ['grant', 'trade', 'collateral', 'settlement', 'adjustment']);
+/** `refund`: what a voided market gives back, to its traders and its creator (issue #16). */
+export const ledgerReason = pgEnum('ledger_reason', [
+  'grant',
+  'trade',
+  'collateral',
+  'settlement',
+  'adjustment',
+  'refund',
+  'transfer',
+]);
+
+/**
+ * Play money one trader sent another (issue #70): to pool it, lend it, pay it
+ * back. Each is one balanced pair of `transfer` ledger rows, the sender's
+ * negative and the recipient's positive, written in the same transaction as
+ * this row (`server/transfers.ts`). Private to the two of them: no page or
+ * endpoint shows it to anyone else.
+ */
+export const transfers = pgTable(
+  'transfers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    fromAccountId: uuid('from_account_id')
+      .notNull()
+      .references(() => accounts.id),
+    toAccountId: uuid('to_account_id')
+      .notNull()
+      .references(() => accounts.id),
+    amountMicro: money('amount_micro').notNull(),
+    /** The sender's words to the recipient, as plain text; untrusted. At most `TRANSFER_NOTE_MAX` (`lib/transfer-note.ts`). */
+    note: text('note'),
+    idempotencyKey: text('idempotency_key'),
+    /** `clock_timestamp()`, like an order's: the moment it was written, under the accounts' locks. */
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    check('transfers_amount_positive', sql`${t.amountMicro} > 0`),
+    check('transfers_not_to_self', sql`${t.fromAccountId} <> ${t.toAccountId}`),
+    check('transfers_note_length', sql`char_length(${t.note}) <= 200`),
+    index('transfers_from_created_idx').on(t.fromAccountId, t.createdAt),
+    index('transfers_to_created_idx').on(t.toAccountId, t.createdAt),
+    // A retried send returns the first one rather than sending twice.
+    uniqueIndex('transfers_from_idempotency_key')
+      .on(t.fromAccountId, t.idempotencyKey)
+      .where(sql`idempotency_key is not null`),
+  ],
+);
 
 /**
  * The ledger, the source of truth; `accounts.balance_micro` caches its sum per
@@ -617,10 +722,13 @@ export const ledgerEntries = pgTable(
     reason: ledgerReason('reason').notNull(),
     orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
     marketId: uuid('market_id').references(() => markets.id, { onDelete: 'set null' }),
+    /** The transfer a `transfer` row is half of. */
+    transferId: uuid('transfer_id').references(() => transfers.id),
     createdAt: createdAt(),
   },
   (t) => [
     index('ledger_entries_account_id_idx').on(t.accountId),
+    index('ledger_entries_transfer_id_idx').on(t.transferId),
     index('ledger_entries_order_id_idx').on(t.orderId),
     index('ledger_entries_market_id_idx').on(t.marketId),
   ],
@@ -661,11 +769,19 @@ export const submissions = pgTable(
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id),
-    ...gitCommit(),
-    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
+    /** The repository at a commit, or null for an uploaded export (issue #33). */
+    repoUrl: text('repo_url'),
+    commit: text('commit'),
+    /** The commit's tree digest; of an uploaded export, the sha256 of the file as uploaded. */
+    sha256: text('sha256').notNull(),
+    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots, and for exports. */
     bundleSha256: text('bundle_sha256'),
     /** The browsable copy of its text files, as on `challenges`. */
     sourcesSha256: text('sources_sha256'),
+    /** An uploaded export (issue #33): its size as uploaded, zstd-compressed. Null for a repository. */
+    exportBytes: bigint('export_bytes', { mode: 'number' }),
+    /** Where its submitter says the export's source is. Never checked, and shown as such. */
+    exportSource: text('export_source'),
     /** The values of the verifier's fields for a submission. */
     params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),
@@ -674,16 +790,33 @@ export const submissions = pgTable(
     message: text('message'),
     /** The verdict's permanent evidence (F-005-AC6): `GET /api/v1/submissions/{id}/evidence`. */
     evidenceUrl: text('evidence_url'),
-    /** The submission time that counts against a market's due date. */
+    /** When it was made. */
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    /**
+     * The submission time that counts against a market's due date: its `createdAt`, except for the
+     * same code submitted again after a `couldnt_finish`, within 7 days of that result, which keeps
+     * the earlier one's (issue #85, `server/verification/outcome.ts`).
+     */
+    countsAt: timestamp('counts_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
     /** Why it stalled: `retries_exhausted`. */
     stalledReason: text('stalled_reason'),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }),
+    /**
+     * Held (issue #16): stored, its repository copied, but its run not started, because every open market it
+     * counts for is paused. Cleared when its run starts, or when it ends without one (`server/submissions.ts`,
+     * `releaseHeld`). Status `queued` meanwhile, so the markets it counts for wait for it.
+     */
+    heldAt: timestamp('held_at', { withTimezone: true, mode: 'date' }),
   },
   (t) => [
     index('submissions_pair_created_idx').on(t.challengeId, t.verifierId, t.createdAt),
+    index('submissions_held_idx')
+      .on(t.challengeId, t.verifierId)
+      .where(sql`held_at is not null`),
     index('submissions_queue_idx')
       .on(t.createdAt, t.id)
       .where(sql`status in ('queued', 'verifying')`),
@@ -692,7 +825,126 @@ export const submissions = pgTable(
     uniqueIndex('submissions_locator_key')
       .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
       .where(sql`status not in ('couldnt_finish', 'stalled')`),
+    // The same for exports, which have no repository: one live submission per account, file and pair.
+    uniqueIndex('submissions_export_key')
+      .on(t.challengeId, t.verifierId, t.accountId, t.sha256)
+      .where(sql`export_bytes is not null and status not in ('couldnt_finish', 'stalled')`),
+    check(
+      'submissions_repository_or_export',
+      sql`(${t.repoUrl} is not null and ${t.commit} is not null and ${t.exportBytes} is null) or (${t.repoUrl} is null and ${t.commit} is null and ${t.exportBytes} is not null)`,
+    ),
   ],
+);
+
+/**
+ * The resolutions to mail to the holders and followers of a problem (`server/market-mails.ts`,
+ * issue #94): one row per resolved market, written in the transaction that resolved it, so a
+ * rollback leaves nothing to send. At most one per market, so a market mails an account once.
+ *
+ * `holders` are the accounts that held shares of the market when it resolved: resolving zeroes the
+ * positions, so who held them is only known in that transaction. Followers are read when the rows
+ * are grouped into a mail: the rows of one problem queued together get one `mail_id`, the id of
+ * the first of them, and a row in {@link marketMailDeliveries} per recipient.
+ */
+export const marketMails = pgTable(
+  'market_mails',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    holders: uuid('holders')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    /** Set when grouped into a mail; null while waiting. */
+    mailId: bigint('mail_id', { mode: 'bigint' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('market_mails_market_key').on(t.marketId),
+    index('market_mails_waiting_idx')
+      .on(t.id)
+      .where(sql`mail_id is null`),
+    index('market_mails_mail_idx').on(t.mailId),
+  ],
+);
+
+/**
+ * One mail to one account: the unique (mail, recipient) row is written before anything is sent,
+ * so two senders can never mail it twice. `pending` until sent, `failed` after three tries
+ * (`MARKET_MAIL_TRIES`), `skipped` when its recipient could no longer be mailed or was
+ * over its budget. A sender claims a row (`claimed_at`, counting a try) before sending; a claim
+ * older than ten minutes is taken to have crashed.
+ */
+export const marketMailDeliveries = pgTable(
+  'market_mail_deliveries',
+  {
+    mailId: bigint('mail_id', { mode: 'bigint' })
+      .notNull()
+      .references(() => marketMails.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** What the mail is, for its budget. Only `resolution` so far. */
+    kind: text('kind', { enum: ['resolution'] })
+      .notNull()
+      .default('resolution'),
+    status: text('status', { enum: ['pending', 'sent', 'failed', 'skipped'] })
+      .notNull()
+      .default('pending'),
+    tries: integer('tries').notNull().default(0),
+    claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }),
+    sentAt: timestamp('sent_at', { withTimezone: true, mode: 'date' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.mailId, t.accountId] }),
+    index('market_mail_deliveries_pending_idx')
+      .on(t.mailId, t.accountId)
+      .where(sql`status = 'pending'`),
+    index('market_mail_deliveries_account_idx').on(t.accountId),
+    check('market_mail_deliveries_kind', sql`${t.kind} in ('resolution')`),
+    check('market_mail_deliveries_status', sql`${t.status} in ('pending', 'sent', 'failed', 'skipped')`),
+  ],
+);
+
+/**
+ * A market that waited past its due date for a `couldnt_finish` to be submitted again (issue #85), from
+ * the moment it started to: admins are told once per market and can look it over. Written by
+ * `verification/outcome.ts` (`settleDue`), never changed. Whether it still waits is
+ * `Market.resubmitUntil`, worked out from the submissions.
+ */
+export const marketHolds = pgTable('market_holds', {
+  marketId: uuid('market_id')
+    .primaryKey()
+    .references(() => markets.id),
+  /** The submission that couldn't finish and made the market wait. */
+  submissionId: uuid('submission_id')
+    .notNull()
+    .references(() => submissions.id),
+  createdAt: createdAt(),
+});
+
+/**
+ * Uploads of exports an account asked for (issue #33): what its quota counts. The file itself is in the store
+ * (`server/exports.ts`), under its hash, for a few days.
+ */
+export const exportUploads = pgTable(
+  'export_uploads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    sha256: text('sha256').notNull(),
+    bytes: bigint('bytes', { mode: 'number' }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('export_uploads_account_created_idx').on(t.accountId, t.createdAt)],
 );
 
 /**
@@ -709,6 +961,31 @@ export const events = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('events_kind_created_idx').on(t.kind, t.createdAt)],
+);
+
+/**
+ * Every pause, resume and void of a market, for the record (issue #16, `engine.ts`): who did it and why.
+ * `markets.pause_reason` holds only the pause in force; this keeps all of them. A table of its own, not
+ * `events`, which never carries a payload. Written in the action's own transaction, never changed.
+ */
+export const marketAdminEvents = pgTable(
+  'market_admin_events',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id),
+    /** `void_refused`: an admin with a stake in the market tried to void it, flagged for the other admins. */
+    action: text('action', { enum: ['paused', 'resumed', 'voided', 'void_refused'] }).notNull(),
+    /** The admin's account. */
+    actorId: uuid('actor_id').references(() => accounts.id, { onDelete: 'set null' }),
+    reason: text('reason').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('market_admin_events_market_idx').on(t.marketId, t.createdAt),
+    check('market_admin_events_action', sql`${t.action} in ('paused', 'resumed', 'voided', 'void_refused')`),
+  ],
 );
 
 /**
@@ -765,6 +1042,11 @@ export const comments = pgTable(
     parentId: uuid('parent_id').references((): AnyPgColumn => comments.id, { onDelete: 'cascade' }),
     /** Markdown with TeX math, as written. Rendered by the client. */
     body: text('body').notNull(),
+    /**
+     * How it was posted: `web` for a session, `api` for an API key. A comment sent with an API key is an agent's
+     * (#262), shown as one whoever's account it is on. `null` for comments from before it was recorded.
+     */
+    via: text('via', { enum: ['web', 'api'] }),
     /** `clock_timestamp()`: two comments in one transaction still order. */
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
@@ -908,6 +1190,56 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
 });
 
 export type Account = typeof accounts.$inferSelect;
+/** Derived search data, never used by verification or settlement. */
+export const searchDocuments = pgTable(
+  'search_documents',
+  {
+    challengeId: uuid('challenge_id')
+      .primaryKey()
+      .references(() => challenges.id, { onDelete: 'cascade' }),
+    version: text('version').notNull(),
+    contentHash: text('content_hash').notNull(),
+    document: text('document').notNull(),
+    names: text('names')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    terms: jsonb('terms').$type<Record<string, number>>().notNull(),
+    length: integer('length').notNull(),
+    embedding: halfvec('embedding', { dimensions: 1024 }),
+    embeddingStatus: text('embedding_status').notNull().default('pending'),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    lease: uuid('lease'),
+  },
+  (t) => [
+    index('search_documents_version_idx').on(t.version, t.challengeId, t.length),
+    index('search_documents_names_idx').using('gin', t.names),
+    index('search_documents_pending_idx')
+      .on(t.nextAttemptAt)
+      .where(sql`embedding_status = 'pending'`),
+  ],
+);
+
+export const searchTerms = pgTable(
+  'search_terms',
+  {
+    term: text('term').notNull(),
+    challengeId: uuid('challenge_id')
+      .notNull()
+      .references(() => searchDocuments.challengeId, { onDelete: 'cascade' }),
+    frequency: integer('frequency').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.term, t.challengeId] }), index('search_terms_challenge_idx').on(t.challengeId)],
+);
+
+export const searchDirty = pgTable('search_dirty', {
+  challengeId: uuid('challenge_id')
+    .primaryKey()
+    .references(() => challenges.id, { onDelete: 'cascade' }),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type Transfer = typeof transfers.$inferSelect;
 export type Challenge = typeof challenges.$inferSelect;
 export type Verifier = typeof verifiers.$inferSelect;
 export type Problem = typeof problems.$inferSelect;

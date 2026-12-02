@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { viewerFromHeaders } from '@/server/auth';
 import { AccountSummary } from './AccountSummary';
 import { AgentCode } from './AgentCode';
-import { MentionMail } from './MentionMail';
+import { AccountSetting } from './AccountSetting';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
 
@@ -26,7 +26,26 @@ export default async function AccountPage() {
 
       <section>
         <h2 className="text-xl">Email</h2>
-        <MentionMail initial={account.mentionMailOptIn} />
+        <AccountSetting
+          field="mentionMailOptIn"
+          initial={account.mentionMailOptIn}
+          label="Email me when someone mentions @me in a comment"
+        />
+        <AccountSetting
+          field="marketMailOptIn"
+          initial={account.marketMailOptIn}
+          label="Mail me when markets I hold or follow resolve"
+        />
+      </section>
+
+      <section>
+        <h2 className="text-xl">Layout</h2>
+        <AccountSetting
+          field="proLayout"
+          initial={account.proLayout}
+          label="Pro layout"
+          hint="On a problem's page: the trading widget, which stages trades on every due date at once, under the charts, and every trade in a tab beside them."
+        />
       </section>
 
       <section>

@@ -43,6 +43,7 @@ for env in "${ENVS[@]}"; do
       echo "MIGRATOR_PASSWORD=$(openssl rand -hex 24)"
       echo "APP_PASSWORD=$(openssl rand -hex 24)"
       echo "VERIFY_PASSWORD=$(openssl rand -hex 24)"
+      echo "DASHBOARD_PASSWORD=$(openssl rand -hex 24)"
     } > "secrets/$env.env"
     echo "created the passwords for $env"
   fi

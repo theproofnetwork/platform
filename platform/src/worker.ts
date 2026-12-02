@@ -1,50 +1,65 @@
+import { indexSearchDocuments, indexEmbeddings } from '@/server/search-index';
+import { setSearchAI, type SearchAI } from '@/server/embeddings';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import handler from 'vinext/server/fetch-handler';
 import { createDb, createPool } from '@/db';
 import { isolated } from '@/server/compute/isolated';
+import { setExportStore, type ExportStore } from '@/server/exports';
 import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
+import { sendMarketMails } from '@/server/market-mails';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
+import { alarmLongPauses } from '@/server/market-admin';
 import { setSourcesReader } from '@/server/sources';
 import { finishSnapshots } from '@/server/submissions';
+import { adminAddresses } from '@/server/admins';
 import { OperatorAlarms } from '@/server/verification/alarms';
 import { settleDue } from '@/server/verification/outcome';
 import { contentSecurityPolicy, newNonce, withPolicyOnRequest, withSecurityHeaders } from '@/server/security-headers';
 import { siteGate, withCookie } from '@/server/site-gate';
+import { wwwRedirect } from '@/server/www-redirect';
 
 /** The web app Worker: the pages and API, and what runs on a schedule. */
 const DAILY = '17 3 * * *';
 
 /** `db/index.ts` reads it, as in Node. Not while modules load: Workers forbids that. */
 function connectDatabase(): void {
+  const search = env as { AI?: SearchAI; SEARCH_EMBEDDINGS_ENABLED?: string };
+  setSearchAI(search.SEARCH_EMBEDDINGS_ENABLED === 'true' ? (search.AI ?? null) : null);
   const { DB } = env as { DB?: { connectionString: string } };
   if (DB) process.env.DATABASE_URL = DB.connectionString;
   const { VERIFY } = env as {
     VERIFY?: {
       wake(): Promise<void>;
       readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null>;
-    };
+    } & ExportStore;
   };
   setWaker(VERIFY ? () => VERIFY.wake() : null);
   // Only the verification Worker may read the bucket: the browsable copies come through it (#148).
   setSourcesReader(VERIFY ? (sha256, start, end) => VERIFY.readSources(sha256, start, end) : null);
+  // Only the verification Worker can sign for the store (issue #33).
+  setExportStore(
+    VERIFY
+      ? {
+          placeExport: (accountId, sha256, bytes) => VERIFY.placeExport(accountId, sha256, bytes),
+          exportStored: (accountId, sha256) => VERIFY.exportStored(accountId, sha256),
+        }
+      : null,
+  );
 }
 
 async function startWhatWasCopied(db: ReturnType<typeof createDb>): Promise<void> {
-  const started = await isolated('snapshots', () => finishSnapshots(db, new Date(), operators()));
+  const started = await isolated('snapshots', () => finishSnapshots(db, new Date(), operators(db)));
   // Here nothing may outlast the call, so it isn't left to the background.
   const { VERIFY } = env as { VERIFY?: { wake(): Promise<void> } };
   if (started && VERIFY) await isolated('wake', () => VERIFY.wake());
 }
 
-function operators(): OperatorAlarms {
-  const admins = (process.env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return new OperatorAlarms(admins, process.env.BETTER_AUTH_URL ?? '');
+/** Alarms by mail to the admins (`accounts.is_admin`), read from the database when one is raised. */
+function operators(db: ReturnType<typeof createDb>): OperatorAlarms {
+  return new OperatorAlarms(() => adminAddresses(db), process.env.BETTER_AUTH_URL ?? '');
 }
 
 type Fetch = (req: Request, env: unknown, ctx: unknown) => Promise<Response>;
@@ -52,6 +67,8 @@ type Fetch = (req: Request, env: unknown, ctx: unknown) => Promise<Response>;
 const worker = {
   ...handler,
   async fetch(req: Request, bindings: unknown, ctx: unknown): Promise<Response> {
+    const www = wwwRedirect(req);
+    if (www) return www;
     const { SITE_PASSWORD, SITE_USER } = bindings as { SITE_PASSWORD?: string; SITE_USER?: string };
     const gate = await siteGate(req, SITE_PASSWORD, SITE_USER);
     if ('refuse' in gate) return gate.refuse;
@@ -60,8 +77,8 @@ const worker = {
     if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
       return withCookie(await (handler.fetch as unknown as Fetch)(gate.pass, bindings, ctx), gate.setCookie);
     }
-    const { UMAMI_URL } = bindings as { UMAMI_URL?: string };
-    const csp = contentSecurityPolicy(newNonce(), { analyticsUrl: UMAMI_URL });
+    const { UMAMI_URL, EXPORT_UPLOAD_URL } = bindings as { UMAMI_URL?: string; EXPORT_UPLOAD_URL?: string };
+    const csp = contentSecurityPolicy(newNonce(), { analyticsUrl: UMAMI_URL, uploadUrl: EXPORT_UPLOAD_URL });
     const res = await (handler.fetch as unknown as Fetch)(withPolicyOnRequest(gate.pass, csp), bindings, ctx);
     return withSecurityHeaders(withCookie(res, gate.setCookie), csp);
   },
@@ -74,11 +91,17 @@ const worker = {
         await pruneUnconfirmedUsers({}, db);
         return;
       }
-      await isolated('outbox', () => processOutbox(db, operators()));
+      await isolated('outbox', () => processOutbox(db, operators(db)));
       await startWhatWasCopied(db);
-      await isolated('due markets', () => settleDue(null, db, new Date(), operators()));
+      await isolated('due markets', () => settleDue(null, db, new Date(), operators(db)));
+      await isolated('long pauses', () => alarmLongPauses(db, operators(db), new Date()));
       await isolated('pending markets', () => settlePendingMarkets(null, db));
-      await isolated('held markets', () => warnOfHeld(db, operators()));
+      await isolated('held markets', () => warnOfHeld(db, operators(db)));
+      await isolated('search documents', () => indexSearchDocuments(db));
+      await isolated('search embeddings', () => indexEmbeddings(db));
+      // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
+      // together go in one mail.
+      await isolated('market mail', () => sendMarketMails(db));
     } finally {
       await pool.end();
     }
@@ -95,9 +118,11 @@ export class Verdicts extends WorkerEntrypoint {
     const pool = createPool();
     try {
       const db = createDb(pool);
-      await isolated('outbox', () => processOutbox(db, operators()));
+      await isolated('outbox', () => processOutbox(db, operators(db)));
       // A copy may have arrived, too.
       await startWhatWasCopied(db);
+      // What the verdicts resolved, to who held or follows it (issue #94).
+      await isolated('market mail', () => sendMarketMails(db));
     } finally {
       await pool.end();
     }

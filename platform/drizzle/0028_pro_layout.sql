@@ -1,0 +1,1 @@
+ALTER TABLE "accounts" ADD COLUMN "pro_layout" boolean DEFAULT false NOT NULL;

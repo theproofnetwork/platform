@@ -1,7 +1,7 @@
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@/db/schema';
-import { accounts, ledgerEntries } from '@/db/schema';
+import { accounts, ledgerEntries, type Account } from '@/db/schema';
 
 export type Db = NodePgDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -23,7 +23,7 @@ export async function credit(
   accountId: string,
   deltaMicro: bigint,
   reason: LedgerReason,
-  refs: { orderId?: string | null; marketId?: string | null } = {},
+  refs: { orderId?: string | null; marketId?: string | null; transferId?: string | null } = {},
 ): Promise<bigint> {
   const [row] = await tx
     .update(accounts)
@@ -38,9 +38,25 @@ export async function credit(
       reason,
       orderId: refs.orderId ?? null,
       marketId: refs.marketId ?? null,
+      transferId: refs.transferId ?? null,
     });
   }
   return row.balanceMicro;
+}
+
+/**
+ * Lock several accounts' rows, **always in id order**, and return them in that
+ * order. Anything that moves money between more than two accounts in one
+ * transaction, or between two that another such transaction may also lock,
+ * takes its account locks through here first: two transactions that lock the
+ * same accounts in the same order can't deadlock (a transfer against a
+ * settlement did, review of #97). Postgres locks the rows as the sorted scan
+ * returns them, so one statement keeps the order.
+ */
+export async function lockAccounts(tx: Executor, accountIds: Iterable<string>): Promise<Account[]> {
+  const ids = [...new Set(accountIds)];
+  if (ids.length === 0) return [];
+  return tx.select().from(accounts).where(inArray(accounts.id, ids)).orderBy(asc(accounts.id)).for('update');
 }
 
 /**

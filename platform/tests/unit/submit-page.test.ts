@@ -53,6 +53,7 @@ const market: MarketJson = {
   resolvedOutcome: null,
   resolvedAt: null,
   solution: null,
+  resubmitUntil: null,
   createdAt: '2026-11-01T10:00:00.000Z',
 };
 
@@ -155,6 +156,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
       message: null,
       evidenceUrl: null,
       createdAt: '2026-11-02T10:00:00.000Z',
+      countsAt: '2026-11-02T10:00:00.000Z',
       decidedAt: '2026-11-02T10:05:00.000Z',
     };
     const html = renderToStaticMarkup(
@@ -185,6 +187,7 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
       message: null,
       evidenceUrl: null,
       createdAt: '2026-11-02T10:00:00.000Z',
+      countsAt: '2026-11-02T10:00:00.000Z',
       decidedAt: null,
     };
     const html = renderToStaticMarkup(

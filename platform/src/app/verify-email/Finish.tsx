@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { track } from '@/lib/track';
 import { useState } from 'react';
 import { OnboardingCard } from '@/components/OnboardingCard';
-import { Button, Input, Note } from '@/components/ui';
+import { Button, Input, Note, UsernameField } from '@/components/ui';
 
 /**
  * What a signed-in account still owes after confirming its address, a view
@@ -81,7 +81,7 @@ export function Finish({
         {/* The account's username, for password managers. Without it Safari
             takes the text field before a new password (the name) for the
             username and offers an email address there. */}
-        <input type="email" value={email} readOnly hidden autoComplete="username" />
+        <UsernameField email={email} />
         <p className="mb-3 text-muted">
           Signed in as <b className="text-ink">{email}</b>.
         </p>
@@ -113,6 +113,7 @@ export function Finish({
               required
               minLength={12}
               autoFocus
+              name="password"
               autoComplete="new-password"
               placeholder="Choose a password (12+ characters)"
               aria-label="Password"

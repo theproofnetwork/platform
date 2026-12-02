@@ -98,8 +98,7 @@ describe('banning accounts (issue #80)', () => {
       expect(res.body.error.code).toBe('forbidden');
     }
     expect((await api('POST', '/accounts/mallory/ban', { body: { reason: 'x' } })).status).toBe(401);
-    // A signed-in person who isn't an admin: a session has no admin scope without ADMIN_EMAILS.
-    process.env.ADMIN_EMAILS = '';
+    // A signed-in person who isn't an admin: a session has no admin scope unless the account is one.
     const { cookie } = await sessionOf('dev');
     expect((await api('POST', '/accounts/mallory/ban', { cookie, body: { reason: 'x' } })).status).toBe(403);
     const [row] = await db.select().from(accounts).where(eq(accounts.id, mallory.account.id));
@@ -206,7 +205,6 @@ describe('banning accounts (issue #80)', () => {
   });
 
   it('I80: a banned person’s session is refused for writes, minting keys included', async () => {
-    process.env.ADMIN_EMAILS = SEED_ACCOUNTS.admin.email;
     const { account, cookie } = await sessionOf('dev');
     const market = await makeMarket(account.id, 'two-plus-two');
     const { cookie: adminCookie } = await sessionOf('admin');
@@ -315,7 +313,6 @@ describe('banning accounts, after the review of #96 (issue #80)', () => {
   });
 
   it('I80: a ban that would leave no admin who isn’t banned is refused', async () => {
-    process.env.ADMIN_EMAILS = '';
     const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
     const bob = await personWithToken('bob');
     // Only reachable from a caller that isn't an admin itself: through the API the caller is one.
@@ -372,7 +369,6 @@ describe('banning accounts, after the review of #96 (issue #80)', () => {
   });
 
   it('I80: a banned session can’t change its password or revoke sessions through Better Auth, but can sign out', async () => {
-    process.env.ADMIN_EMAILS = '';
     const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
     const { account, cookie } = await sessionOf('dev');
     await makeMarket(account.id, 'two-plus-two');
@@ -403,7 +399,6 @@ describe('banning accounts, after the review of #96 (issue #80)', () => {
   });
 
   it('I80: a refused agent code or agent link is not used up, and works once the ban is lifted', async () => {
-    process.env.ADMIN_EMAILS = '';
     const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
     const { account, cookie } = await sessionOf('dev');
     await makeMarket(account.id, 'two-plus-two');

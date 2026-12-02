@@ -74,10 +74,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
 
-/// The reference digest, as `verifiers/lean/scripts/tree-digest.sh` defines it.
+/// The reference digest, as `contract/tree-digest.sh` defines it. A submodule's record has its commit id.
 fn digest(repo: &Path) -> String {
     let script = r#"git ls-tree -r -z snapshot | while IFS= read -r -d "" e; do t=$(printf "\t"); m="${e%%"$t"*}"; p="${e#*"$t"}"; set -- $m;
-        s=$(git cat-file blob "$3" | sha256sum | cut -d" " -f1); printf "%s %s %s\0" "$1" "$s" "$p"; done | sha256sum | cut -d" " -f1"#;
+        if [ "$1" = 160000 ]; then s=$3; else s=$(git cat-file blob "$3" | sha256sum | cut -d" " -f1); fi;
+        printf "%s %s %s\0" "$1" "$s" "$p"; done | sha256sum | cut -d" " -f1"#;
     let out = Command::new("bash")
         .arg("-c")
         .arg(script)
@@ -411,20 +412,46 @@ fn keeps_no_link_and_nothing_that_is_not_there() {
     }
 }
 
+/// #176: a submodule is copied as it is, without its content. It is in the digest by its commit id, counts no
+/// lines, isn't in the browsable copy, and its path is reported, as challenges and submissions refuse them.
 #[test]
-fn refuses_submodules() {
+fn copies_submodules_without_their_content() {
     let s = setup!();
     let other = s.dir.path().join("other");
     fs::create_dir(&other).unwrap();
     git(&other, &["init", "--quiet"]);
     git(&other, &["commit", "--quiet", "--allow-empty", "-m", "x"]);
+    let inner = git(&other, &["rev-parse", "HEAD"]);
     let repo = s.repo(|r| {
-        git(r, &["submodule", "--quiet", "add", other.to_str().unwrap(), "sub"]);
+        fs::write(r.join("A.lean"), "theorem x : True := trivial\n").unwrap();
+        git(
+            r,
+            &["submodule", "--quiet", "add", other.to_str().unwrap(), "vendor/sub"],
+        );
     });
     let commit = git(&repo, &["rev-parse", "HEAD"]);
-    let (report, bundle) = s.fetch(&s.sandbox(&repo, None), &commit, None);
-    assert_eq!(report.unwrap()["error"], "submodules_not_supported");
-    assert!(bundle.is_none());
+    let (report, bundle, sources) = s.fetch_all(&s.sandbox(&repo, None), &commit, None);
+    let (report, sources) = (report.unwrap(), sources.unwrap());
+    assert_eq!(report["kind"], "fetched");
+    assert!(bundle.is_some());
+    assert_eq!(report["sha256"], digest(&repo));
+    assert_eq!(report["submodule"], "vendor/sub");
+    // A.lean and .gitmodules (three lines).
+    assert_eq!(report["lineCount"], 4);
+    let text = String::from_utf8_lossy(&sources);
+    assert!(text.contains(r#""path":".gitmodules""#), "{text}");
+    assert!(!text.contains(r#"{"path":"vendor/sub""#), "{text}");
+    assert!(!text.contains(&inner), "{text}");
+}
+
+/// Without a submodule, the report says none.
+#[test]
+fn reports_no_submodule_when_there_is_none() {
+    let s = setup!();
+    let repo = s.repo(|r| fs::write(r.join("a"), "a").unwrap());
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let (report, _) = s.fetch(&s.sandbox(&repo, None), &commit, None);
+    assert!(report.unwrap().get("submodule").is_none());
 }
 
 #[test]

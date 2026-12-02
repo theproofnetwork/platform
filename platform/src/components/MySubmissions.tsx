@@ -5,7 +5,16 @@ import { day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { submissionPath } from '@/lib/paths';
 import { shortId } from '@/lib/problem-numbers';
-import { isPending, repoName, shortCommit, STATUS_LABEL, statusClass, type SubmissionJson } from '@/lib/submissions';
+import {
+  isExport,
+  isPending,
+  locatorName,
+  repoName,
+  shortCommit,
+  STATUS_LABEL,
+  statusClass,
+  type SubmissionJson,
+} from '@/lib/submissions';
 
 /** A submission with the problem it is for, where a list spans problems (the portfolio). */
 export type MySubmission = SubmissionJson & { problem?: { number: number; slug: string; title: string } };
@@ -29,7 +38,7 @@ export function MySubmissions({ items, showProblem = false }: { items: MySubmiss
         </thead>
         <TableBody>
           {items.map((s) => {
-            const git = s.locator.git;
+            const git = isExport(s.locator) ? null : s.locator.git;
             const status = (
               <span className={statusClass(s.status)}>
                 {STATUS_LABEL[s.status]}
@@ -58,14 +67,18 @@ export function MySubmissions({ items, showProblem = false }: { items: MySubmiss
                   </Td>
                 )}
                 <Td className="pl-4 font-mono text-[13px]">
-                  <a
-                    href={`${git.repoUrl}/commit/${git.commit}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:underline"
-                  >
-                    {repoName(git.repoUrl)}@{shortCommit(git.commit)}
-                  </a>
+                  {git ? (
+                    <a
+                      href={`${git.repoUrl}/commit/${git.commit}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:underline"
+                    >
+                      {repoName(git.repoUrl)}@{shortCommit(git.commit)}
+                    </a>
+                  ) : (
+                    locatorName(s.locator)
+                  )}
                 </Td>
                 <Td className="pl-4">
                   {s.message && !isPending(s.status) ? (

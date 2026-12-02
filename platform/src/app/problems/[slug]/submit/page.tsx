@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import type { MarketJson, PositionJson } from '@/components/market-types';
+import { VERIFY_EXPORT } from '@/lib/contract';
 import { queryString, submitPath } from '@/lib/paths';
 import { SUBMISSIONS_PAGE, type SubmissionJson } from '@/lib/submissions';
 import { toWire } from '@/server/api/http';
@@ -57,6 +58,7 @@ export default async function SubmitPage({ params, searchParams }: Props) {
   const fields: SubmitInitial['fields'] = {};
   const challengeFields: SubmitInitial['challengeFields'] = {};
   const verifiers: SubmitInitial['verifiers'] = {};
+  const exports: NonNullable<SubmitInitial['exports']> = {};
   for (const id of new Set(problem.markets.map((m) => m.verifier.id))) {
     const verifier = await findVerifier(id);
     if (!verifier) continue;
@@ -64,6 +66,7 @@ export default async function SubmitPage({ params, searchParams }: Props) {
     fields[id] = detail.parameters.submission.fields;
     challengeFields[id] = detail.parameters.challenge.fields;
     verifiers[id] = { state: detail.state, reason: detail.stateReason };
+    exports[id] = VERIFY_EXPORT in verifier.manifest.entrypoints;
   }
 
   const viewer = await viewerFromHeaders(await headers());
@@ -86,6 +89,7 @@ export default async function SubmitPage({ params, searchParams }: Props) {
     challengeFields,
     statements,
     verifiers,
+    exports,
     submissions: toWire(submissions) as { items: SubmissionJson[]; nextCursor: string | null },
     viewer: { signedIn: account !== null, positions: toWire(positions) as PositionJson[] },
   };

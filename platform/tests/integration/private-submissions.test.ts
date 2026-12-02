@@ -17,6 +17,11 @@ import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './hel
 // The pages read their viewer from the request's cookie; here the test says who it is.
 const page = vi.hoisted(() => ({ viewer: null as Viewer | null }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+// The profile's send form (issue #70) asks for a router; outside Next there is none.
+vi.mock('next/navigation', async (actual) => ({
+  ...(await actual<typeof import('next/navigation')>()),
+  useRouter: () => ({ refresh() {}, push() {} }),
+}));
 vi.mock('@/server/auth', async (original) => ({
   ...(await original<typeof import('@/server/auth')>()),
   viewerFromHeaders: async () => page.viewer,
@@ -237,23 +242,19 @@ describe('the profile (issue #144)', () => {
     expect(html).toContain(`${n} proof${n === 1 ? '' : 's'} submitted`);
   });
 
-  it.each(READERS)('issue #144: a profile made only by hidden submissions is a 404 to the %s', async (reader) => {
-    // Bob's pass makes his profile; Dave has only a submission being checked.
+  it.each(READERS)('issue #144: a profile never counts hidden submissions for the %s', async (reader) => {
+    // Dave has only a submission being checked; every account has a profile since #262.
     const dave = await personWithToken('dave');
     await submit(dave.token, '3', await otherMarket());
     const visible = reader === 'admin';
     const res = await api('GET', '/accounts/dave', { token: tokenOf(reader) });
-    expect(res.status).toBe(visible ? 200 : 404);
+    expect([res.status, res.body.submissionCount]).toEqual([200, visible ? 1 : 0]);
     const own = await api('GET', '/accounts/dave', { token: dave.token });
     expect([own.status, own.body.submissionCount]).toEqual([200, 1]);
-    for (const path of ['/accounts/dave/positions', '/accounts/dave/comments']) {
-      expect((await api('GET', path, { token: tokenOf(reader) })).status).toBe(visible ? 200 : 404);
-    }
 
     page.viewer = viewerOf(reader);
     const rendered = ProfilePage({ params: Promise.resolve({ handle: 'dave' }), searchParams: Promise.resolve({}) });
-    if (visible) await expect(rendered).resolves.toBeTruthy();
-    else await expect(rendered).rejects.toMatchObject({ digest: expect.stringMatching(/;404$/) });
+    await expect(rendered).resolves.toBeTruthy();
   });
 });
 

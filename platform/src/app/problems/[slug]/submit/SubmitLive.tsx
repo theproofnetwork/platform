@@ -22,6 +22,7 @@ import {
   Note,
   Panel,
   SectionHeading,
+  SegmentedControl,
   Table,
   TableBody,
   Td,
@@ -37,6 +38,9 @@ import {
   isPending,
   repoName,
   shortCommit,
+  HELD_TEXT,
+  isExport,
+  locatorName,
   STATUS_LABEL,
   statusClass,
   SUBMIT_MESSAGES,
@@ -54,6 +58,7 @@ import type { Statement as StatementJson } from '@/lib/statement';
 import { useDraft } from '@/components/useDraft';
 import { saveDraft, submitDraft, submitKey } from '@/lib/drafts';
 import { track } from '@/lib/track';
+import { ExportForm } from './ExportForm';
 
 export interface SubmitInitial {
   problem: { id: string; number: number; title: string; url: string; markets: MarketJson[] };
@@ -65,6 +70,8 @@ export interface SubmitInitial {
   statements: Record<string, StatementJson>;
   /** Whether each verifier takes submissions now, by verifier id (issue #82). */
   verifiers: Record<string, VerifierStatus>;
+  /** The verifiers that judge uploaded exports (`verify_export`, issue #33), by id. */
+  exports?: Record<string, boolean>;
   submissions: { items: SubmissionJson[]; nextCursor: string | null };
   viewer: { signedIn: boolean; positions: PositionJson[] };
 }
@@ -189,6 +196,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
             target={target}
             fields={initial.fields[target.verifierId] ?? {}}
             challengeFields={initial.challengeFields[target.verifierId] ?? {}}
+            takesExports={initial.exports?.[target.verifierId] ?? false}
             signedOut={!initial.viewer.signedIn}
           />
           <div>
@@ -257,6 +265,7 @@ export function SubmitForm({
   fields,
   challengeFields = {},
   signedOut,
+  takesExports = false,
   kept = null,
 }: {
   problemId: string;
@@ -266,6 +275,8 @@ export function SubmitForm({
   /** The verifier's fields of a challenge, which say how the challenge's values read. */
   challengeFields?: Fields;
   signedOut: boolean;
+  /** Whether its verifier judges uploaded exports: only then is there the choice (issue #33). */
+  takesExports?: boolean;
   /** The repository and commit typed before signing in (`useDraft`). */
   kept?: { repo: string; commit: string } | null;
 }) {
@@ -276,6 +287,8 @@ export function SubmitForm({
   const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  // A repository, or an export built and uploaded by its submitter (issue #33).
+  const [kind, setKind] = useState<'repository' | 'export'>('repository');
   const disabled = !market || busy;
   // What the Lean module field asks for, said with this challenge's names (#158): the verifier's manifest may only
   // label it "Module". Which values are the challenge's module and theorem, its fields' formats say, not their names.
@@ -330,9 +343,42 @@ export function SubmitForm({
     setBusy(false);
   }
 
+  const kindSwitch = takesExports && (
+    <SegmentedControl
+      aria-label="What you submit"
+      value={kind}
+      onValueChange={(k) => {
+        setKind(k);
+        setNote(null);
+      }}
+      options={[
+        { value: 'repository', label: 'A repository' },
+        { value: 'export', label: 'An export you built' },
+      ]}
+      disabled={busy}
+      className="mb-3"
+    />
+  );
+  if (kind === 'export' && takesExports) {
+    return (
+      <div className="font-sans text-sm">
+        <SectionHeading className="mb-1">Your proof</SectionHeading>
+        {kindSwitch}
+        <ExportForm marketId={market?.id ?? null} signedOut={signedOut} onNote={setNote} />
+        {!market && (
+          <Note ok={false}>
+            Every market on this statement is past its due date or resolved: it takes no new submissions.
+          </Note>
+        )}
+        {note && <Note ok={note.ok}>{note.text}</Note>}
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={submit} aria-label="Submit a proof" className="font-sans text-sm">
       <SectionHeading className="mb-1">Your proof</SectionHeading>
+      {kindSwitch}
       <Field label="Repository">
         <Input
           name="repository"
@@ -453,14 +499,14 @@ function SubmissionsTable({
               </Hint>
             </Th>
             <Th>By</Th>
-            <Th>Commit</Th>
+            <Th>Commit or export</Th>
             <Th>Status</Th>
             {several && <Th>Counts for</Th>}
           </tr>
         </thead>
         <TableBody>
           {items.map((s) => {
-            const git = s.locator.git;
+            const git = isExport(s.locator) ? null : s.locator.git;
             return (
               <tr key={s.id}>
                 <Td>
@@ -474,14 +520,26 @@ function SubmissionsTable({
                   </Link>
                 </Td>
                 <Td>
-                  {repoName(git.repoUrl)}@{shortCommit(git.commit)}{' '}
-                  <OriginalLink
-                    href={`${git.repoUrl}/commit/${git.commit}`}
-                    className="text-faint no-underline hover:text-ink"
-                  />
+                  {git ? (
+                    <>
+                      {repoName(git.repoUrl)}@{shortCommit(git.commit)}{' '}
+                      <OriginalLink
+                        href={`${git.repoUrl}/commit/${git.commit}`}
+                        className="text-faint no-underline hover:text-ink"
+                      />
+                    </>
+                  ) : (
+                    <span className="font-mono">{locatorName(s.locator)}</span>
+                  )}
                 </Td>
                 <Td className={statusClass(s.status)} title={s.message ?? undefined}>
                   {STATUS_LABEL[s.status]}
+                  {s.held && (
+                    <span className="text-faint" title={HELD_TEXT}>
+                      {' '}
+                      (held)
+                    </span>
+                  )}
                   {s.reason && !isPending(s.status) && <span className="text-faint"> ({s.reason})</span>}
                 </Td>
                 {several && (

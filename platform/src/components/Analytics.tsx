@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { analyticsUrl } from '@/lib/analytics';
+import { headlineFromDocument, headlineTag } from '@/lib/headline';
 import { reportError } from '@/lib/report-error';
 
 const BEFORE_SEND = 'proofexchangeBeforeSend';
@@ -54,6 +55,9 @@ export function Analytics({ src, websiteId, domain }: { src: string; websiteId: 
     // loads the script and records nothing.
     script.dataset.domains = domain;
     script.dataset.excludeHash = 'true';
+    // The home page's headline arm (#171): every hit tagged with it, to compare bounce rates by tag.
+    const arm = headlineFromDocument(document.cookie);
+    if (arm) script.dataset.tag = headlineTag(arm);
     // Core Web Vitals, one hit per page view, through the same before-send
     // hook. Needs Umami 3.1 or later.
     script.dataset.performance = 'true';

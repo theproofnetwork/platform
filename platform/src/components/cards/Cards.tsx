@@ -16,7 +16,6 @@ import {
 import { expectedShiftDays } from '@/lib/forecast';
 import { day, money, pct } from '@/lib/format';
 import { problemPath } from '@/lib/links';
-import { shortId } from '@/lib/problem-numbers';
 import { cn, Tip } from '@/components/ui';
 import { PredictionPlot } from './PredictionPlot';
 import { Sparkline } from './Sparkline';
@@ -57,6 +56,12 @@ function CardTip({ content, children }: { content: ReactNode; children: ReactNod
   );
 }
 
+/**
+ * Whether a card names its market's verifier ("Lean 4"). Not while every market has the same one (#171): it
+ * only takes room. The problem's page still shows it; turn this on when a second verifier is in use.
+ */
+export const SHOW_VERIFIER = false;
+
 /** The frame every card shares: a box that links to the problem as a whole, with room for links of its own above it. */
 function Frame({
   href,
@@ -87,8 +92,8 @@ function Frame({
   );
 }
 
-/** The title, after the problem's short id (issue #38), which people write to link it. */
-function Title({ href, title, size, number }: { href: string; title: string; size: CardSize; number: number }) {
+/** The title. Cards show no short id (`P123`), not even on hover: the problem's page shows it. */
+function Title({ href, title, size }: { href: string; title: string; size: CardSize }) {
   const ref = useRef<HTMLHeadingElement>(null);
   // Whether the title is cut off, checked as the pointer enters the card: only then does hovering show it in full, in
   // a tooltip (`[data-title-full]`, app/globals.css; issue #77).
@@ -108,15 +113,7 @@ function Title({ href, title, size, number }: { href: string; title: string; siz
     >
       {/* The full title, shown above the card on hover when this one is cut off. */}
       <span data-title-full aria-hidden="true">
-        <span className="mr-2 font-mono text-xs">{shortId(number)}</span>
         {title}
-      </span>
-      {/* The short id shows only while the card is hovered or focused (issue #77). */}
-      <span
-        data-short-id
-        className="mr-2 hidden font-mono text-xs text-faint group-focus-within:inline group-hover:inline"
-      >
-        {shortId(number)}
       </span>
       <Link href={href} className="relative z-10 hover:underline">
         {title}
@@ -169,6 +166,7 @@ function Price({ m, className }: { m: CardMarket; className?: string }) {
 function dueLine(m: CardMarket): string {
   if (m.status === 'open') return `due ${day(m.dueAt)}`;
   if (m.status === 'closed') return `closed ${day(m.dueAt)}, verifying`;
+  if (m.status === 'voided') return 'voided';
   return `resolved ${m.resolvedOutcome?.toUpperCase() ?? ''}`;
 }
 
@@ -181,7 +179,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
   const m = card.markets.find((x) => x.id === card.focus) ?? card.markets[0];
   const href = problemPath(card.problem, m.slug);
   const due = <span className="whitespace-nowrap text-subtle">{dueLine(m)}</span>;
-  const verifier = <VerifierMark verifier={card.verifier} className="text-subtle" />;
+  const verifier = SHOW_VERIFIER ? <VerifierMark verifier={card.verifier} className="text-subtle" /> : null;
   const volume = <Volume micro={BigInt(m.volumeMicro)} />;
   const price = <Price m={m} />;
   const plot = <Sparkline points={m.history} now={card.now} height={size === 'large' ? 120 : 66} />;
@@ -189,7 +187,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
     <Frame href={href} title={card.problem.title} size={size} extra={children}>
       <Layout
         size={size}
-        title={<Title href={href} title={card.problem.title} size={size} number={card.problem.number} />}
+        title={<Title href={href} title={card.problem.title} size={size} />}
         a={due}
         b={verifier}
         volume={volume}
@@ -254,9 +252,9 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
     <Frame href={href} title={card.problem.title} size={size} extra={children}>
       <Layout
         size={size}
-        title={<Title href={href} title={card.problem.title} size={size} number={card.problem.number} />}
+        title={<Title href={href} title={card.problem.title} size={size} />}
         a={a}
-        b={<VerifierMark verifier={card.verifier} className="text-subtle" />}
+        b={SHOW_VERIFIER ? <VerifierMark verifier={card.verifier} className="text-subtle" /> : null}
         volume={<Volume micro={totalVolumeMicro(card)} />}
         value={value}
         plot={plot}
@@ -267,7 +265,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
 
 /**
  * Where each part goes in each size, as in the mockups. `wide` falls back to
- * `narrow`'s arrangement in a narrow container, so one list works on a phone.
+ * `narrow`'s arrangement in a narrow container, so one list works on a phone, keeping its chart.
  */
 function Layout({
   size,
@@ -301,36 +299,40 @@ function Layout({
         </div>
       </div>
     );
-  const narrow = (
+  /** With `chart`, the plot sits between the volume and the value (a wide card on a phone, #171). */
+  const stacked = (chart: ReactNode) => (
     <div className="space-y-1.5">
       {title}
       <div className={meta}>
         {a}
         {b}
       </div>
-      <div className="flex items-baseline justify-between gap-3">
+      <div className={cn('flex justify-between gap-3', chart ? 'items-center' : 'items-baseline')}>
         {volume}
+        {chart && <div className="min-w-0 flex-1">{chart}</div>}
         {value}
       </div>
     </div>
   );
+  const narrow = stacked(null);
   if (size === 'narrow') return narrow;
   if (size === 'wide')
     return (
       <div className="@container">
         {/* Side by side from 28rem, so it keeps its chart in a half-width column (the home page's grid, issue #77). */}
-        <div className="@md:hidden">{narrow}</div>
-        <div className="hidden items-center gap-5 @md:flex">
-          {/* Without a plot (no trades yet), the left block takes its room. */}
-          <div className={cn('min-w-0 space-y-1.5', plot ? 'w-[38%]' : 'flex-1')}>
+        <div className="@md:hidden">{stacked(plot)}</div>
+        <div className="hidden items-center gap-4 @md:flex">
+          {/* The title takes what the chart and the numbers leave; without a plot (no trades yet), that too (#171). */}
+          <div className="min-w-0 flex-1 space-y-1.5">
             {title}
             <div className={meta}>
               {a}
               {b}
             </div>
           </div>
-          {plot && <div className="min-w-0 flex-1">{plot}</div>}
-          <div className="flex w-20 shrink-0 flex-col items-end gap-1.5">
+          {plot && <div className="w-[30%] shrink-0">{plot}</div>}
+          {/* As wide as its numbers, so no gap opens between them and the chart (#171). */}
+          <div className="flex min-w-12 shrink-0 flex-col items-end gap-1.5">
             {volume}
             {value}
           </div>

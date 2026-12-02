@@ -4,14 +4,13 @@ import { useId } from 'react';
 import { shortDate, useWidth } from './useWidth';
 
 /**
- * A market's YES price over time (the market card's price history, issue #77):
- * green above 50%, red below, a dashed line at 50%, a dot at the latest
- * price, the first date and "now" underneath (as in every chart, #78). A price
- * holds until the next fill, so it is drawn in steps.
+ * A market's YES price, trade by trade (the market card's price history, issue #77; by trade, not by
+ * time, since #171, as the problem page's chart does by default: a market quiet for weeks doesn't
+ * flatten into one step): green above 50%, red below, a dashed line at 50%, a dot at the latest
+ * price, the first date and "now" underneath (as in every chart, #78).
  */
 export function Sparkline({
   points,
-  now,
   height = 56,
   className,
 }: {
@@ -24,14 +23,12 @@ export function Sparkline({
   const id = useId();
   if (points.length === 0) return <div ref={ref} className={className} />;
   const t0 = Date.parse(points[0].at);
-  const t1 = Math.max(Date.parse(now), t0 + 1);
   const pad = { t: 4, b: 16 };
   const h = height - pad.t - pad.b;
-  const x = (t: number) => ((t - t0) / (t1 - t0)) * (width - 4);
+  // Evenly spaced trades, the last at the right edge.
+  const x = (i: number) => (points.length > 1 ? (i / (points.length - 1)) * (width - 4) : width - 4);
   const y = (p: number) => pad.t + (1 - p) * h;
-  let d = `M${x(t0)},${y(points[0].yes)}`;
-  for (const p of points.slice(1)) d += `H${x(Date.parse(p.at))}V${y(p.yes)}`;
-  d += `H${width - 4}`;
+  const d = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i)},${y(p.yes)}`).join('');
   const last = points[points.length - 1].yes;
   return (
     <div ref={ref} className={className}>

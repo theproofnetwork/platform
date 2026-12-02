@@ -56,7 +56,7 @@ function amountText(micro: number): string {
  * (+ buys, − sells) with Yes or No. "Bet" places every staged trade, the
  * sales first, each bounded by its amount staged.
  *
- * Signed out, "Sign in to bet" and "Sign up" return to the page with what is
+ * Signed out, "Sign in" and "Sign up" return to the page with what is
  * staged in its address (`lib/carry-stake.ts`, issue #92), and the box opens
  * with it again: filled in, never placed.
  */
@@ -88,7 +88,8 @@ export function TradingWidget({
   carried?: string | null;
 }) {
   const router = useRouter();
-  const open = markets.filter((m) => m.status === 'open');
+  // A market an admin paused (issue #16) trades no more until it is resumed.
+  const open = markets.filter((m) => m.status === 'open' && !m.pause);
   const [stages, setStages] = useState<Stage[]>(() => carriedStakes(carried, markets, positions));
   // Read once: off the address again, so a reload or a shared link after betting doesn't stage it twice.
   useEffect(() => {
@@ -421,7 +422,7 @@ export function TradingWidget({
                 .flatMap((s) => legsOf(s).map((leg, i) => ({ s, leg, i })))
                 .map(({ s, leg, i }) => {
                   const m = markets.find((x) => x.id === s.marketId)!;
-                  const closed = m.status !== 'open';
+                  const closed = m.status !== 'open' || !!m.pause;
                   return (
                     <li
                       key={`${s.marketId}:${i}`}
@@ -511,7 +512,7 @@ export function TradingWidget({
                 <Button
                   type="button"
                   size="md"
-                  className="bg-accent px-6"
+                  className="px-6"
                   disabled={busy || staged.length === 0}
                   aria-describedby={blocked ? 'bet-blocked' : undefined}
                   onClick={place}
@@ -519,8 +520,8 @@ export function TradingWidget({
                   {busy ? 'Placing…' : 'Bet'}
                 </Button>
               ) : (
-                <Button asChild size="md" className="bg-accent px-4">
-                  <SignInLink params={carry}>Sign in to bet</SignInLink>
+                <Button asChild size="md" className="px-4">
+                  <SignInLink params={carry}>Sign in</SignInLink>
                 </Button>
               )}
             </div>

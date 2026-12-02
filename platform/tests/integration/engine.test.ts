@@ -1,8 +1,9 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { accounts, markets, outcomes } from '@/db/schema';
 import { createMarket, makerValueMicro, marketCollateralMicro, quote, resolve, trade } from '@/server/engine';
 import { reconcileBalances } from '@/server/ledger';
+import { sendTransfer } from '@/server/transfers';
 import { prices } from '@/lib/lmsr';
 import { unitsToMicro } from '@/lib/money';
 import {
@@ -17,6 +18,12 @@ import {
   STARTING_MICRO,
   totalBalance,
 } from './helpers';
+
+// Transfers are paused (issue #285); these tests are of transfers as they work when on.
+vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transfer-limits')>()),
+  TRANSFERS_ENABLED: true,
+}));
 
 const MAX = 10n ** 15n;
 
@@ -142,7 +149,7 @@ describe('trade', () => {
 });
 
 describe('resolve', () => {
-  it('pays winners 1 per share, returns the maker’s rest to the creator, and conserves credits', async () => {
+  it('pays winners 1 per share, returns the maker’s rest to the creator, and conserves credits, transfers after it included (I70)', async () => {
     const { creator, market } = await openMarket();
     const alice = await makeTrader('alice');
     const bob = await makeTrader('bob');
@@ -166,5 +173,16 @@ describe('resolve', () => {
     expect(await reconcileBalances(db)).toEqual([]);
     const [house] = await db.select().from(accounts).where(eq(accounts.id, maker));
     expect(house.isHouse).toBe(true);
+
+    // Money sent between traders afterwards moves balances, never the total (issue #70): the winner
+    // sends from her profit; the loser, below his grant, can send nothing.
+    const creatorAfter = await balanceOf(creator.id);
+    await sendTransfer({ fromAccountId: alice.id, to: 'creator', amountMicro: 5_000_000n }, db);
+    await expect(
+      sendTransfer({ fromAccountId: bob.id, to: 'creator', amountMicro: 2_000_000n }, db),
+    ).rejects.toMatchObject({ code: 'exceeds_sendable' });
+    expect(await balanceOf(creator.id)).toBe(creatorAfter + 5_000_000n);
+    expect(await totalBalance()).toBe(3n * STARTING_MICRO);
+    expect(await reconcileBalances(db)).toEqual([]);
   });
 });

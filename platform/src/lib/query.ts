@@ -15,7 +15,10 @@
  * into a single `websearch_to_tsquery` string, so a stop word among them is
  * dropped rather than matching nothing, and the last word still matches as a
  * prefix (`lib/search.ts`). A `key:` that is not a field below is just text.
- * A known field with a bad value is dropped with an error the page shows.
+ * A known field whose value can't be read (`p=np`: `p` is `yes`, which takes
+ * a number) is searched as text instead, as if quoted, and listed in `asText`
+ * for the page to say so (#275): people search before reading the syntax. One
+ * with no value is dropped with an error.
  */
 
 import { prefixTsquery } from './search';
@@ -83,12 +86,12 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
   },
   { field: 'due', aliases: ['deadline'], example: 'due<2027-06', means: 'the due date: a year, month or day, UTC' },
   { field: 'yes', aliases: ['p', 'chance'], example: 'yes>=70', means: 'the YES price, in %' },
-  { field: 'volume', aliases: ['vol'], example: 'volume>100', means: '𝕚 traded' },
+  { field: 'volume', aliases: ['vol'], example: 'volume>100', means: '$𝕚 traded' },
   { field: 'trades', aliases: ['fills'], example: 'trades>=5', means: 'number of fills' },
 ];
 
 /**
- * A market list's orders (issue #18, `docs/ai-notes/search.md`), most useful
+ * A market list's orders (issue #18), most useful
  * first:
  *
  * - `relevance`: how well the challenge matches the search's words ({@link rankTerms});
@@ -105,7 +108,7 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
 export const MARKET_SORTS = ['relevance', 'new', 'participants', 'ending', 'active', 'trending'] as const;
 export type MarketSort = (typeof MARKET_SORTS)[number];
 
-export const STATUS_VALUES = ['open', 'closed', 'resolved'] as const;
+export const STATUS_VALUES = ['open', 'closed', 'resolved', 'voided'] as const;
 export type StatusValue = (typeof STATUS_VALUES)[number];
 
 export type CompareOp = '=' | '!=' | '>' | '<' | '>=' | '<=';
@@ -134,6 +137,11 @@ export interface ParsedSearch {
   node: SearchNode | null;
   /** One line per term that was dropped, for the page to show. */
   errors: string[];
+  /**
+   * Filters whose value couldn't be read, searched as text instead (#275):
+   * each as typed (`raw`) and one line on why (`line`).
+   */
+  asText: { raw: string; line: string }[];
   /** Fields the query filters on, so the page can step its own filters aside. */
   fields: Set<SearchField>;
 }
@@ -257,8 +265,15 @@ function isTextField(f: SearchField): f is (typeof TEXT_FIELDS)[number] {
   return (TEXT_FIELDS as readonly string[]).includes(f);
 }
 
-function fieldNode(tok: Extract<Token, { t: 'field' }>, errors: string[]): SearchNode | null {
+/**
+ * A filter's node, or `null` with why: in `empty` when it has no value (it is
+ * dropped), in `unreadable` when its value can't be read (it is searched as
+ * text instead).
+ */
+function fieldNode(tok: Extract<Token, { t: 'field' }>, empty: string[], unreadable: string[]): SearchNode | null {
   const field = ALIASES[tok.key];
+  // `p` alone doesn't tell the reader it is `yes`.
+  const name = tok.key === field ? field : `${tok.key}, short for ${field},`;
   let op = (tok.op === ':' ? '=' : tok.op) as CompareOp;
   let value = tok.value.trim();
   // `volume:>0`, as GitHub writes it, means `volume>0`. Number and date fields
@@ -269,12 +284,12 @@ function fieldNode(tok: Extract<Token, { t: 'field' }>, errors: string[]): Searc
     value = value.slice(colonOp[1].length).trim();
   }
   if (value === '') {
-    errors.push(`“${tok.raw}”: no value`);
+    empty.push(`“${tok.raw}”: no value`);
     return null;
   }
   if (isTextField(field)) {
     if (op !== '=' && op !== '!=') {
-      errors.push(`“${tok.raw}”: ${field} takes : or !=`);
+      unreadable.push(`“${tok.raw}”: ${name} takes : or !=`);
       return null;
     }
     return { kind: 'match', field, op, value };
@@ -282,11 +297,11 @@ function fieldNode(tok: Extract<Token, { t: 'field' }>, errors: string[]): Searc
   if (field === 'tag') {
     const tag = normalizeTag(value);
     if (tag === null) {
-      errors.push(`“${tok.raw}”: not a tag`);
+      unreadable.push(`“${tok.raw}”: not a tag`);
       return null;
     }
     if (op !== '=' && op !== '!=') {
-      errors.push(`“${tok.raw}”: tag takes : or !=`);
+      unreadable.push(`“${tok.raw}”: ${name} takes : or !=`);
       return null;
     }
     return { kind: 'tag', op, value: tag };
@@ -294,11 +309,11 @@ function fieldNode(tok: Extract<Token, { t: 'field' }>, errors: string[]): Searc
   if (field === 'status') {
     const v = value.toLowerCase();
     if (!(STATUS_VALUES as readonly string[]).includes(v)) {
-      errors.push(`“${tok.raw}”: status is ${STATUS_VALUES.join(', ')}`);
+      unreadable.push(`“${tok.raw}”: ${name} is ${STATUS_VALUES.join(', ')}`);
       return null;
     }
     if (op !== '=' && op !== '!=') {
-      errors.push(`“${tok.raw}”: status takes : or !=`);
+      unreadable.push(`“${tok.raw}”: ${name} takes : or !=`);
       return null;
     }
     return { kind: 'status', op, value: v as StatusValue };
@@ -306,18 +321,18 @@ function fieldNode(tok: Extract<Token, { t: 'field' }>, errors: string[]): Searc
   if (field === 'due') {
     const range = dateRange(value);
     if (!range) {
-      errors.push(`“${tok.raw}”: due takes a date: 2027, 2027-06 or 2027-06-30`);
+      unreadable.push(`“${tok.raw}”: ${name} takes a date: 2027, 2027-06 or 2027-06-30`);
       return null;
     }
     return { kind: 'due', op, ...range };
   }
   const number = field === 'yes' ? value.replace(/%$/, '') : value;
   if (!NUMBER.test(number) || (field === 'trades' && number.includes('.'))) {
-    errors.push(`“${tok.raw}”: ${field} takes ${field === 'trades' ? 'a whole number' : 'a number'}`);
+    unreadable.push(`“${tok.raw}”: ${name} takes ${field === 'trades' ? 'a whole number' : 'a number'}`);
     return null;
   }
   if (field === 'yes' && Number(number) > 100) {
-    errors.push(`“${tok.raw}”: yes is a percentage, 0–100`);
+    unreadable.push(`“${tok.raw}”: ${name} is a percentage, 0–100`);
     return null;
   }
   return { kind: 'compare', field, op, value: number };
@@ -399,13 +414,15 @@ function capTerms(node: SearchNode | null, max: number): { node: SearchNode | nu
 
 /**
  * The query as a tree. Forgiving: an unmatched `)` is ignored, a missing one
- * is implied at the end, a dangling `OR` is dropped, a bad filter is
- * dropped with an error, and so is every term past {@link MAX_SEARCH_TERMS}.
+ * is implied at the end, a dangling `OR` is dropped, a filter with a bad
+ * value is searched as text, one with none is dropped with an error, and so
+ * is every term past {@link MAX_SEARCH_TERMS}.
  * Never throws.
  */
 export function parseSearch(input: string): ParsedSearch {
   const tokens = tokenize(input);
   const errors: string[] = [];
+  const asText: { raw: string; line: string }[] = [];
   const fields = new Set<SearchField>();
   let pos = 0;
 
@@ -435,8 +452,15 @@ export function parseSearch(input: string): ParsedSearch {
         node = parseOr(depth + 1);
         if (tokens[pos]?.t === ')') pos += 1;
       } else if (tok.t === 'field') {
-        node = fieldNode(tok, errors);
+        const unreadable: string[] = [];
+        node = fieldNode(tok, errors, unreadable);
         if (node) fields.add(ALIASES[tok.key]);
+        else if (unreadable.length > 0) {
+          // Not a filter after all: the text as typed, as a phrase (#275).
+          const f = fragment(tok.raw, true);
+          node = f === null ? null : { kind: 'text', include: [f], exclude: [] };
+          asText.push(...unreadable.map((line) => ({ raw: tok.raw, line })));
+        }
       } else {
         const f = fragment(tok.text, tok.t === 'phrase');
         node = f === null ? null : { kind: 'text', include: [f], exclude: [] };
@@ -462,7 +486,20 @@ export function parseSearch(input: string): ParsedSearch {
     };
     if (capped.node) collect(capped.node);
   }
-  return { node: capped.node, errors, fields };
+  return { node: capped.node, errors, asText, fields };
+}
+
+/**
+ * The home page's note on filters searched as text (#275), or `null`: what was
+ * searched and why, then the quoted form, which always searches text as typed.
+ */
+export function asTextNote(asText: ParsedSearch['asText']): { text: string; quoted: string } | null {
+  if (asText.length === 0) return null;
+  const why = asText.map((a) => `“${a.raw}” (${a.line.replace(`“${a.raw}”: `, '')})`).join(', ');
+  return {
+    text: `Searched as text, not as ${asText.length === 1 ? 'a filter' : 'filters'}: ${why}. Quotes always search what you type:`,
+    quoted: `"${asText[0].raw}"`,
+  };
 }
 
 // ---------------------------------------------------------------------------

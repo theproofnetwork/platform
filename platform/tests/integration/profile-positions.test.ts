@@ -85,15 +85,15 @@ describe('a profile’s positions', () => {
     for (const key of ['balanceMicro', 'costBasisMicro', 'saleValueMicro', 'email']) expect(text).not.toContain(key);
   });
 
-  it('I47: are the same for an agent, and need a public profile', async () => {
+  it('I47: are the same for an agent, whose profile needs nothing public (#262)', async () => {
     const alice = await personWithToken('alice');
     const agent = await personWithToken('helper-bot');
     await db.update(accounts).set({ isBot: true }).where(eq(accounts.id, agent.account.id));
     const market = await makeMarket(alice.account.id, 'twin', 'Twin primes');
     await buy(agent.token, market.marketId, 'no', '4000000');
 
-    // Trading alone makes no profile (the review of #24): handles come from real names.
-    expect((await api('GET', '/accounts/helper-bot/positions')).status).toBe(404);
+    // Trading alone makes a profile since #262: every account is on the ranking.
+    expect((await api('GET', '/accounts/helper-bot/positions')).status).toBe(200);
 
     await comment(agent.token, await problemOf(market.marketId));
     const res = await api('GET', '/accounts/helper-bot/positions');

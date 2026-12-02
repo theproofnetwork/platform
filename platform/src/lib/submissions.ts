@@ -12,6 +12,45 @@ import type { SubmissionStatus } from './submission-summary';
 /** Submissions per page of a problem's table. */
 export const SUBMISSIONS_PAGE = 50;
 
+/**
+ * How long after a `couldnt_finish` its author may submit the same code again, also past the due
+ * date, and a market it was made in time for waits for it instead of resolving NO (issue #85).
+ * Two days, decided on PR #119; admins are told when a market starts to wait.
+ */
+export const RESUBMIT_WINDOW_MS = 2 * 86_400_000;
+
+/**
+ * Reasons of a `couldnt_finish` that give no such wait: its own account's day of copies was used up, so it
+ * was never started (pen-test RP8-1: that must not hold a market past its due date).
+ */
+export const NO_RESUBMIT_WINDOW = [
+  'too_many_snapshots',
+  // An operator gave up on it (issue #109, not on `main` yet): nothing is left to wait for.
+  'abandoned',
+];
+
+export interface RepositoryLocator {
+  git: { repoUrl: string; commit: string };
+  params: Record<string, unknown>;
+}
+
+/** An export its submitter uploaded (issue #33). `source` is their word only. */
+export interface ExportLocatorJson {
+  export: { sha256: string; bytes: number };
+  source: string | null;
+}
+
+export function isExport(locator: SubmissionJson['locator']): locator is ExportLocatorJson {
+  return 'export' in locator;
+}
+
+/** A submission in a few words: its repository at a commit, or its export by hash. */
+export function locatorName(locator: SubmissionJson['locator']): string {
+  if (isExport(locator)) return `export ${locator.export.sha256.slice(0, 12)}`;
+  const m = /github\.com\/([^/]+\/[^/]+)$/.exec(locator.git.repoUrl);
+  return `${m ? m[1] : locator.git.repoUrl}@${locator.git.commit.slice(0, 7)}`;
+}
+
 /** The wire form of `S.Submission` (`GET /submissions/{id}`). */
 export interface SubmissionJson {
   id: string;
@@ -19,7 +58,7 @@ export interface SubmissionJson {
   challengeId: string;
   verifierId: string;
   submitter: string;
-  locator: { git: { repoUrl: string; commit: string }; params: Record<string, unknown> };
+  locator: RepositoryLocator | ExportLocatorJson;
   snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
   /** The browsable copy of its repository's text files (#148); null when none was kept. */
   sources: { sha256: string; page: string; url: string } | null;
@@ -29,18 +68,24 @@ export interface SubmissionJson {
   message: string | null;
   evidenceUrl: string | null;
   createdAt: string;
+  countsAt: string;
   decidedAt: string | null;
+  /** Not run yet: every open market it counts for is paused by an admin (issue #16). */
+  held?: boolean;
 }
+
+/** What a held submission waits for, to a person. */
+export const HELD_TEXT = 'Held: the markets it counts for are paused by an admin. It is verified once one is resumed.';
 
 type Pair = { challengeId: string; verifierId: string };
 const onPair = (m: MarketJson, p: Pair) => m.challenge.id === p.challengeId && m.verifier.id === p.verifierId;
 
 /**
  * The markets a submission counts for: those on its challenge and verifier
- * whose due date is not before it was made. A pass resolves the open ones YES.
+ * whose due date is not before it counts as made (`countsAt`). A pass resolves the open ones YES.
  */
-export function countsFor(submission: Pair & { createdAt: string }, markets: MarketJson[]): MarketJson[] {
-  const made = Date.parse(submission.createdAt);
+export function countsFor(submission: Pair & { countsAt: string }, markets: MarketJson[]): MarketJson[] {
+  const made = Date.parse(submission.countsAt);
   return markets.filter((m) => onPair(m, submission) && Date.parse(m.dueAt) >= made);
 }
 
@@ -118,7 +163,7 @@ export const STATUS_TEXT: Record<SubmissionStatus, string> = {
   passed: 'The verifier accepted the proof. Every open market it counts for resolves YES.',
   rejected: 'The verifier rejected the proof.',
   couldnt_finish:
-    'The check could not finish (a limit was hit, or something failed), so there is no verdict on the proof. The same commit may be submitted again.',
+    'The check could not finish (a limit was hit, or something failed), so there is no verdict on the proof. Its submitter may submit the same commit again, also past the due date for 2 days after this result; until then the markets it counts for don’t resolve NO.',
   stalled: 'Something failed on our side; the operators are looking. This is never a verdict on the proof.',
 };
 
@@ -210,6 +255,10 @@ export const SUBMIT_MESSAGES: Record<string, string> = {
   rate_limited: 'Too many requests. Wait a moment.',
   verifier_not_ready: 'The verifier is being prepared. Try again in a few minutes.',
   verifier_unusable: 'The verifier can’t run right now, so it takes no submissions.',
+  exports_not_supported: 'This statement’s verifier judges repositories only: submit a repository instead.',
+  export_not_uploaded: 'The file isn’t in the store, or the upload is too old. Upload it again.',
+  too_many_uploads: 'You have uploaded too much today. Try again tomorrow.',
+  exports_unavailable: 'Uploads of exports aren’t available on this server.',
 };
 
 /** What `GET /verifiers/{id}` says of a verifier: whether it can take markets and submissions. */
