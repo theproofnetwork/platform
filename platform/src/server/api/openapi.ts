@@ -560,8 +560,28 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         404: 'not_found',
         409: 'market_not_open, or market_closed (past its due date, and not the same code again within 2 days of a `couldnt_finish`).',
-        422: 'invalid_job: the job doesn’t match what the verifier takes; or verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions. Nothing was queued.',
+        422: 'invalid_job: the job doesn’t match what the verifier takes; verifier_unusable: the market’s verifier is blocked or its images could not be copied, so it takes no submissions; exports_not_supported: the verifier takes no exports; export_not_uploaded: no upload of that file by you, or it is gone or older than 3 days. Nothing was queued.',
         503: 'verifier_not_ready: the market’s verifier’s images are being copied; try again in a few minutes. Nothing was queued.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/exports',
+      tags: ['submissions'],
+      summary: 'Upload an export',
+      description:
+        'Instead of a repository, a proof can be submitted as an export you built yourself (issue #33): for Lean, lean4export’s NDJSON of your module, compressed with zstd, made with the verifier’s pinned versions. Run `make_export.py` in the verifier’s build image to make one. This answers where to upload it: one PUT straight to the store, which checks its size and sha256. Then submit it to a market. The file is kept for a few days, and only its hash after a verdict. At most 20 uploads and 5 GB a day.',
+      scope: 'trade',
+      request: { ...body(S.ExportUploadRequest) },
+      ok: { status: 200, schema: S.ExportUpload, description: 'Where to upload it.' },
+      errors: {
+        404: 'not_found: no market `marketId`.',
+        409: 'market_not_open, or market_closed: market `marketId` would refuse it. Nothing was counted.',
+        422: 'exports_not_supported: the verifier of market `marketId` takes no exports. Nothing was counted.',
+        429: 'too_many_uploads: your uploads of the last 24 hours.',
+        503: 'exports_unavailable',
       },
     }),
   );
@@ -592,7 +612,7 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         402: 'quota_exhausted: its author’s verification quota is used up.',
         404: 'not_found',
-        409: 'not_stalled; not_copied (its repository was never copied: give up instead); market_not_open (no unresolved market counts for it); or locator_conflict (its author submitted the same again).',
+        409: 'not_stalled; not_copied (its repository was never copied: give up instead); export_not_uploaded (its uploaded export is no longer kept: give up instead); market_not_open (no unresolved market counts for it); or locator_conflict (its author submitted the same again).',
         422: 'verifier_unusable: the verifier is blocked or its images could not be copied.',
         429: 'rate_limited, or too_many_runs for its author.',
         503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',

@@ -206,9 +206,13 @@ export async function resubmitWindows(
         eq(submissions.status, 'couldnt_finish'),
         gt(submissions.decidedAt, since),
         notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
+        // The same code judged since: the same repository, commit and values, or the same uploaded export (issue #33).
         sql`not exists (select 1 from ${submissions} later where later.challenge_id = ${submissions.challengeId}
-          and later.verifier_id = ${submissions.verifierId} and later.repo_url = ${submissions.repoUrl}
-          and later.commit = ${submissions.commit} and later.params = ${submissions.params}
+          and later.verifier_id = ${submissions.verifierId}
+          and ((later.repo_url = ${submissions.repoUrl} and later.commit = ${submissions.commit}
+                and later.params = ${submissions.params})
+            or (${submissions.exportBytes} is not null and later.export_bytes is not null
+                and later.sha256 = ${submissions.sha256}))
           and later.status in ('passed', 'rejected'))`,
       ),
     )
