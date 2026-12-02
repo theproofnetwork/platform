@@ -419,7 +419,10 @@ describe('the pages (issue #144)', () => {
       params: Promise.resolve({ slug: String(market.problem.number) }),
       searchParams: Promise.resolve({}),
     });
-    const items: { id: string }[] = el.props.children.props.initial.submissions.items;
+    // The page streams its form (#289): what the boundary renders once read.
+    const form = el.props.children.props.children;
+    const live = await form.type(form.props);
+    const items: { id: string }[] = live.props.initial.submissions.items;
     expect(items.map((s) => s.id).toSorted()).toEqual(visibleIds(reader).toSorted());
   });
 });

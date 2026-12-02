@@ -29,40 +29,16 @@ function CardSkeleton() {
   );
 }
 
-/**
- * The home page: "How it works" while it is left open (`intro`), so the list doesn't jump down when it arrives; then
- * the search bar, the tags row and two columns of cards.
- */
-export function MarketsSkeleton({ intro }: { intro: boolean }) {
+/** A list of markets, two columns of cards, while it is read. */
+export function ListSkeleton() {
   return (
-    <main>
-      <Loading>
-        {intro ? (
-          <div className="mb-6">
-            <Bar className="mx-auto h-10 w-2/3 max-w-md" />
-            <Bar className="mx-auto mt-2 h-5 w-1/2 max-w-sm" />
-            <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {Array.from({ length: 4 }, (_, i) => (
-                <Bar key={i} className="h-52" />
-              ))}
-            </div>
-            <Bar className="mx-auto mt-4 h-4 w-28" />
-          </div>
-        ) : (
-          <Bar className="mx-auto mb-6 h-5 w-28" />
-        )}
-        <div className="flex gap-2">
-          <Bar className="h-10 flex-1" />
-          <Bar className="h-10 w-20" />
-        </div>
-        <Bar className="mt-3 mb-4 h-4 w-48" />
-        <ul className="grid gap-3 md:grid-cols-2">
-          {Array.from({ length: 6 }, (_, i) => (
-            <CardSkeleton key={i} />
-          ))}
-        </ul>
-      </Loading>
-    </main>
+    <Loading>
+      <ul className="grid gap-3 md:grid-cols-2">
+        {Array.from({ length: 6 }, (_, i) => (
+          <CardSkeleton key={i} />
+        ))}
+      </ul>
+    </Loading>
   );
 }
 
@@ -78,6 +54,38 @@ export function ProblemSkeleton() {
       </div>
       <Bar className="mt-8 h-5 w-40" />
       <Bar className="mt-3 h-24 w-full" />
+    </Loading>
+  );
+}
+
+/** Lines of text, while they are read: a paragraph, a list's rows. */
+export function LinesSkeleton({ lines = 3, className = '' }: { lines?: number; className?: string }) {
+  return (
+    <Loading className={className}>
+      {Array.from({ length: lines }, (_, i) => (
+        <Bar key={i} className={`h-4 ${i === lines - 1 ? 'w-2/3' : 'w-full'} ${i ? 'mt-2.5' : ''}`} />
+      ))}
+    </Loading>
+  );
+}
+
+/** A table, while it is read: its heading row and rows of the same height. */
+export function TableSkeleton({ rows = 10, className = '' }: { rows?: number; className?: string }) {
+  return (
+    <Loading className={className}>
+      <Bar className="h-5 w-full" />
+      {Array.from({ length: rows }, (_, i) => (
+        <Bar key={i} className="mt-3 h-6 w-full" />
+      ))}
+    </Loading>
+  );
+}
+
+/** One block of the given size, while it is read: a chart, a form, a box. */
+export function BlockSkeleton({ className }: { className: string }) {
+  return (
+    <Loading>
+      <Bar className={className} />
     </Loading>
   );
 }

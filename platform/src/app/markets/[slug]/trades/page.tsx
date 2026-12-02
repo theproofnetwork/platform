@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+import { TableSkeleton } from '@/components/Skeleton';
 import type { FillJson } from '@/components/market-types';
 import { Button, SectionHeading, ScrollArea } from '@/components/ui';
 import { problemPath } from '@/lib/links';
@@ -34,8 +36,6 @@ export default async function TradesPage({ params, searchParams }: Props) {
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
 
-  const page = await marketOrders(market.id, { after: cursor, limit: PAGE, order: 'desc' });
-  const fills = toWire(page.items) as FillJson[];
   const base = `/markets/${market.slug}`;
   const total = market.orderCount;
 
@@ -52,38 +52,61 @@ export default async function TradesPage({ params, searchParams }: Props) {
         <SectionHeading className="mb-3">
           Trades <span className="font-normal">({total.toLocaleString('en')})</span>
         </SectionHeading>
-        <ScrollArea>
-          <TapeTable
-            fills={fills}
-            n={1}
-            absolute
-            caption={
-              <>
-                {!cursor && !page.nextCursor
-                  ? `All ${total.toLocaleString('en')} ${total === 1 ? 'fill' : 'fills'}`
-                  : `${fills.length} of ${total.toLocaleString('en')} fills`}
-                , newest first.
-              </>
-            }
-          />
-        </ScrollArea>
-        {(cursor || page.nextCursor) && (
-          <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
-            {cursor && (
-              <Button asChild variant="quiet">
-                <Link href={`${base}/trades`}>← newest</Link>
-              </Button>
-            )}
-            {page.nextCursor && (
-              <Button asChild variant="quiet">
-                <Link href={`${base}/trades?cursor=${encodeURIComponent(page.nextCursor)}`} rel="next">
-                  older →
-                </Link>
-              </Button>
-            )}
-          </nav>
-        )}
+        {/* The market's heading shows once it is found (which decides a 404); its fills stream in (#289). */}
+        <Suspense key={cursor ?? ''} fallback={<TableSkeleton rows={15} />}>
+          <Fills marketId={market.id} cursor={cursor} base={base} total={total} />
+        </Suspense>
       </div>
     </main>
+  );
+}
+
+async function Fills({
+  marketId,
+  cursor,
+  base,
+  total,
+}: {
+  marketId: string;
+  cursor: string | undefined;
+  base: string;
+  total: number;
+}) {
+  const page = await marketOrders(marketId, { after: cursor, limit: PAGE, order: 'desc' });
+  const fills = toWire(page.items) as FillJson[];
+  return (
+    <>
+      <ScrollArea>
+        <TapeTable
+          fills={fills}
+          n={1}
+          absolute
+          caption={
+            <>
+              {!cursor && !page.nextCursor
+                ? `All ${total.toLocaleString('en')} ${total === 1 ? 'fill' : 'fills'}`
+                : `${fills.length} of ${total.toLocaleString('en')} fills`}
+              , newest first.
+            </>
+          }
+        />
+      </ScrollArea>
+      {(cursor || page.nextCursor) && (
+        <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
+          {cursor && (
+            <Button asChild variant="quiet">
+              <Link href={`${base}/trades`}>← newest</Link>
+            </Button>
+          )}
+          {page.nextCursor && (
+            <Button asChild variant="quiet">
+              <Link href={`${base}/trades?cursor=${encodeURIComponent(page.nextCursor)}`} rel="next">
+                older →
+              </Link>
+            </Button>
+          )}
+        </nav>
+      )}
+    </>
   );
 }

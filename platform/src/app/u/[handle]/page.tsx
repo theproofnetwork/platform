@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+import { BlockSkeleton, LinesSkeleton } from '@/components/Skeleton';
 import { AccountTick } from '@/components/AccountHandle';
 import { Markdown } from '@/components/Markdown';
 import { Badge, Button, RuledList, SectionHeading } from '@/components/ui';
@@ -51,17 +53,10 @@ export default async function ProfilePage({ params, searchParams }: Props) {
   if (!profile) notFound();
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
-  const [page, held] = await Promise.all([
-    listAccountComments(profile.id, { cursor, limit: PAGE }),
-    profilePositions(profile.id),
-  ]);
-  // What the viewer may send: only earned money (issue #70, decided on #97).
-  // None while transfers are paused (issue #285): no form, so no send from here.
-  const sendable =
-    TRANSFERS_ENABLED && viewer && viewer.account.id !== profile.id ? await sendableMicro(viewer.account) : null;
-  // Admins only, and never on their own profile: they can't ban themselves (issue #80).
-  const ban = viewer?.isAdmin && viewer.account.id !== profile.id ? await findBan(profile.handle) : null;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
+  const other = viewer !== null && viewer.account.id !== profile.id;
+
+  // Who it is shows once the profile is found, which decides a 404; the rest streams in, each part when read (#289).
 
   return (
     <main>
@@ -82,59 +77,102 @@ export default async function ProfilePage({ params, searchParams }: Props) {
         </div>
       </div>
 
-      {/* A signed-in trader can send this one money (issue #70); never themselves. */}
-      {!cursor && sendable !== null && (
-        <SendMoney to={profile.handle} sendableMicro={sendable.toString()} className="mx-auto mt-6 max-w-sm" />
+      {/* A signed-in trader can send this one money (issue #70); never themselves, and not while transfers are
+          paused (issue #285). */}
+      {!cursor && other && TRANSFERS_ENABLED && (
+        <Suspense fallback={<BlockSkeleton className="mx-auto mt-6 h-10 max-w-sm" />}>
+          <Send viewer={viewer} handle={profile.handle} />
+        </Suspense>
       )}
-      {ban && <BanControl ban={{ ...ban, bannedAt: ban.bannedAt?.toISOString() ?? null }} maxReason={BAN_REASON_MAX} />}
+      {/* Admins only, and never on their own profile: they can't ban themselves (issue #80). */}
+      {other && viewer.isAdmin && (
+        <Suspense fallback={null}>
+          <Ban handle={profile.handle} />
+        </Suspense>
+      )}
 
       {/* On the first page of comments only: the later pages are for reading back. */}
-      {!cursor && <ProfilePositions open={held.open} resolved={held.resolved} />}
+      {!cursor && (
+        <Suspense fallback={<BlockSkeleton className="mt-10 h-40 w-full" />}>
+          <Positions id={profile.id} />
+        </Suspense>
+      )}
 
       <section className="mt-10">
         <SectionHeading className="mb-2">Comments</SectionHeading>
-        {page.items.length === 0 ? (
-          <div className="py-6 text-muted italic">No comments yet.</div>
-        ) : (
-          <RuledList>
-            {page.items.map((c) => (
-              <li key={c.commentId} className="py-3">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-4 font-sans text-[13px] text-muted">
-                  <span>
-                    {c.parentId ? 'replied on ' : 'on '}
-                    <Link href={problemPath(c.problem)} className="text-ink hover:underline">
-                      {c.problem.title}
-                    </Link>
-                  </span>
-                  <time dateTime={c.createdAt.toISOString()} className="text-xs" suppressHydrationWarning>
-                    {ago(c.createdAt)} ago
-                  </time>
-                </div>
-                <Markdown className="mt-1.5 pl-3" mentions={new Set(c.mentions)}>
-                  {c.body}
-                </Markdown>
-              </li>
-            ))}
-          </RuledList>
-        )}
-        {(cursor || page.nextCursor) && (
-          <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
-            {cursor && (
-              <Button asChild variant="quiet">
-                <Link href={base}>← newest</Link>
-              </Button>
-            )}
-            {page.nextCursor && (
-              <Button asChild variant="quiet">
-                <Link href={`${base}?cursor=${encodeURIComponent(page.nextCursor)}`} rel="next">
-                  older →
-                </Link>
-              </Button>
-            )}
-          </nav>
-        )}
+        <Suspense key={cursor ?? ''} fallback={<LinesSkeleton lines={6} className="mt-3" />}>
+          <Comments id={profile.id} cursor={cursor} base={base} />
+        </Suspense>
       </section>
     </main>
+  );
+}
+
+type FoundViewer = NonNullable<Awaited<ReturnType<typeof find>>['viewer']>;
+
+async function Send({ viewer, handle }: { viewer: FoundViewer; handle: string }) {
+  // What the viewer may send: only earned money (issue #70, decided on #97).
+  const sendable = await sendableMicro(viewer.account);
+  return <SendMoney to={handle} sendableMicro={sendable.toString()} className="mx-auto mt-6 max-w-sm" />;
+}
+
+async function Ban({ handle }: { handle: string }) {
+  const ban = await findBan(handle);
+  return (
+    ban && <BanControl ban={{ ...ban, bannedAt: ban.bannedAt?.toISOString() ?? null }} maxReason={BAN_REASON_MAX} />
+  );
+}
+
+async function Positions({ id }: { id: string }) {
+  const held = await profilePositions(id);
+  return <ProfilePositions open={held.open} resolved={held.resolved} />;
+}
+
+async function Comments({ id, cursor, base }: { id: string; cursor: string | undefined; base: string }) {
+  const page = await listAccountComments(id, { cursor, limit: PAGE });
+  return (
+    <>
+      {page.items.length === 0 ? (
+        <div className="py-6 text-muted italic">No comments yet.</div>
+      ) : (
+        <RuledList>
+          {page.items.map((c) => (
+            <li key={c.commentId} className="py-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 font-sans text-[13px] text-muted">
+                <span>
+                  {c.parentId ? 'replied on ' : 'on '}
+                  <Link href={problemPath(c.problem)} className="text-ink hover:underline">
+                    {c.problem.title}
+                  </Link>
+                </span>
+                <time dateTime={c.createdAt.toISOString()} className="text-xs" suppressHydrationWarning>
+                  {ago(c.createdAt)} ago
+                </time>
+              </div>
+              <Markdown className="mt-1.5 pl-3" mentions={new Set(c.mentions)}>
+                {c.body}
+              </Markdown>
+            </li>
+          ))}
+        </RuledList>
+      )}
+      {(cursor || page.nextCursor) && (
+        <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
+          {cursor && (
+            <Button asChild variant="quiet">
+              <Link href={base}>← newest</Link>
+            </Button>
+          )}
+          {page.nextCursor && (
+            <Button asChild variant="quiet">
+              <Link href={`${base}?cursor=${encodeURIComponent(page.nextCursor)}`} rel="next">
+                older →
+              </Link>
+            </Button>
+          )}
+        </nav>
+      )}
+    </>
   );
 }
 

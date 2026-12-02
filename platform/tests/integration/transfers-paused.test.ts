@@ -6,7 +6,8 @@
  * transfers still list, so balances still add up.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { prerender } from 'react-dom/static';
+import type { ReactNode } from 'react';
 import { eq, sql } from 'drizzle-orm';
 import { accounts, ledgerEntries, transfers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
@@ -19,7 +20,17 @@ import { balanceOf, closePool, db, resetDatabase, STARTING_MICRO, totalBalance }
 
 // The pages read their viewer from the request; here it is whoever `viewer` names.
 let viewer: { account: typeof accounts.$inferSelect; isAdmin: boolean } | null = null;
-vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+// Signed in: a session cookie, which the portfolio checks for before it streams (#289).
+vi.mock('next/headers', () => ({
+  headers: async () => new Headers(),
+  cookies: async () => ({ get: () => undefined, getAll: () => [{ name: 'better-auth.session_token', value: 'x' }] }),
+}));
+
+/** The page once every boundary has resolved, as the browser ends up with it (#289). */
+async function streamed(node: ReactNode): Promise<string> {
+  const { prelude } = await prerender(node);
+  return (await new Response(prelude).text()).replaceAll('<!-- -->', '');
+}
 vi.mock('@/server/auth', async (actual) => ({
   ...(await actual<typeof import('@/server/auth')>()),
   viewerFromHeaders: async () => viewer,
@@ -182,7 +193,7 @@ describe('transfers are paused (issue #285)', () => {
     // The portfolio lists it too, but offers no way to send.
     const { default: PortfolioPage } = await import('@/app/portfolio/page');
     viewer = { account: (await db.select().from(accounts).where(eq(accounts.id, bob.account.id)))[0], isAdmin: false };
-    const portfolio = renderToStaticMarkup(await PortfolioPage({ searchParams: Promise.resolve({}) }));
+    const portfolio = await streamed(await PortfolioPage({ searchParams: Promise.resolve({}) }));
     expect(portfolio).toContain('Transfers');
     expect(portfolio).toContain('before');
     expect(portfolio).toContain('Transfers are paused');
@@ -199,7 +210,7 @@ describe('transfers are paused (issue #285)', () => {
       account: (await db.select().from(accounts).where(eq(accounts.id, alice.account.id)))[0],
       isAdmin: false,
     };
-    const profile = renderToStaticMarkup(
+    const profile = await streamed(
       await ProfilePage({ params: Promise.resolve({ handle: 'bob' }), searchParams: Promise.resolve({}) }),
     );
     expect(profile).toContain('@bob');

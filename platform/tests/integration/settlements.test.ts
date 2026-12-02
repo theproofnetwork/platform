@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { prerender } from 'react-dom/static';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accounts, ledgerEntries, markets } from '@/db/schema';
 import { createMarket, resolve } from '@/server/engine';
@@ -15,7 +15,11 @@ import { balanceOf, closePool, db, makeChallenge, makeVerifier, resetDatabase } 
 
 // The portfolio page reads its viewer from the request; here it is whoever `viewer` names.
 let viewer: { account: typeof accounts.$inferSelect; isAdmin: boolean } | null = null;
-vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+// Signed in: a session cookie, which the portfolio checks for before it streams (#289).
+vi.mock('next/headers', () => ({
+  headers: async () => new Headers(),
+  cookies: async () => ({ get: () => undefined, getAll: () => [{ name: 'better-auth.session_token', value: 'x' }] }),
+}));
 vi.mock('@/server/auth', async (actual) => ({
   ...(await actual<typeof import('@/server/auth')>()),
   viewerFromHeaders: async () => viewer,
@@ -186,7 +190,9 @@ describe('settlements (issue #121)', () => {
     const render = async (accountId: string) => {
       const [account] = await db.select().from(accounts).where(eq(accounts.id, accountId));
       viewer = { account, isAdmin: false };
-      return renderToStaticMarkup(await PortfolioPage({ searchParams: Promise.resolve({}) }));
+      // Every boundary resolved, as the browser ends up with the page.
+      const { prelude } = await prerender(await PortfolioPage({ searchParams: Promise.resolve({}) }));
+      return (await new Response(prelude).text()).replaceAll('<!-- -->', '');
     };
     const rowsOf = (html: string, kind: string) =>
       [...html.matchAll(new RegExp(`<tr[^>]*data-settlement="${kind}"[^>]*>(.*?)</tr>`, 'gs'))].map((m) => m[1]);
@@ -227,8 +233,11 @@ describe('settlements (issue #121)', () => {
       const { default: PortfolioPage } = await import('@/app/portfolio/page');
       const [account] = await db.select().from(accounts).where(eq(accounts.id, alice.account.id));
       viewer = { account, isAdmin: false };
-      const render = async (params: Record<string, string>) =>
-        renderToStaticMarkup(await PortfolioPage({ searchParams: Promise.resolve(params) }));
+      // Every boundary resolved, as the browser ends up with the page (#289).
+      const render = async (params: Record<string, string>) => {
+        const { prelude } = await prerender(await PortfolioPage({ searchParams: Promise.resolve(params) }));
+        return (await new Response(prelude).text()).replaceAll('<!-- -->', '');
+      };
       const collaterals = (html: string) => [...html.matchAll(/data-settlement="collateral"/g)].length;
       const pages = (html: string) =>
         /<nav aria-label="Pages of settlements"[^>]*>(.*?)<\/nav>/s.exec(html)?.[1].replaceAll('&amp;', '&') ?? '';
