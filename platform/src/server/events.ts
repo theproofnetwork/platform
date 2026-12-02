@@ -37,6 +37,7 @@ export type EventKind =
   | 'problem.created'
   | 'verifier.created'
   | 'verifier.official'
+  | 'verifier.replaced'
   | 'submission.created'
   | 'submission.decided'
   | 'comment.posted'

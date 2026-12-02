@@ -1,5 +1,5 @@
 {
-  "id": "96763c3e-20e8-4466-abb8-dc8d5e2befeb",
+  "id": "614742ae-5f16-460f-a95f-d8f27ed355a3",
   "prevId": "360a52da-e055-4e4c-85cb-6315ae05e7ef",
   "version": "7",
   "dialect": "postgresql",
@@ -1334,6 +1334,87 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.export_uploads": {
+      "name": "export_uploads",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "export_uploads_account_created_idx": {
+          "name": "export_uploads_account_created_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "export_uploads_account_id_accounts_id_fk": {
+          "name": "export_uploads_account_id_accounts_id_fk",
+          "tableFrom": "export_uploads",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.follows": {
       "name": "follows",
       "schema": "",
@@ -1415,146 +1496,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.invites": {
-      "name": "invites",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "institution": {
-          "name": "institution",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "invited_by": {
-          "name": "invited_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "used_at": {
-          "name": "used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "used_by": {
-          "name": "used_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revoked_by": {
-          "name": "revoked_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "invites_email_key": {
-          "name": "invites_email_key",
-          "columns": [
-            {
-              "expression": "email",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "invites_invited_by_accounts_id_fk": {
-          "name": "invites_invited_by_accounts_id_fk",
-          "tableFrom": "invites",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "invited_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "invites_used_by_accounts_id_fk": {
-          "name": "invites_used_by_accounts_id_fk",
-          "tableFrom": "invites",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "used_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "invites_revoked_by_accounts_id_fk": {
-          "name": "invites_revoked_by_accounts_id_fk",
-          "tableFrom": "invites",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "revoked_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "invites_email_normal": {
-          "name": "invites_email_normal",
-          "value": "\"invites\".\"email\" = lower(trim(\"invites\".\"email\"))"
-        },
-        "invites_institution_length": {
-          "name": "invites_institution_length",
-          "value": "char_length(\"invites\".\"institution\") between 1 and 200"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.ledger_entries": {
@@ -3762,13 +3703,13 @@
           "name": "repo_url",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "commit": {
           "name": "commit",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "sha256": {
           "name": "sha256",
@@ -3784,6 +3725,18 @@
         },
         "sources_sha256": {
           "name": "sources_sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "export_bytes": {
+          "name": "export_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "export_source": {
+          "name": "export_source",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -3985,6 +3938,40 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "submissions_export_key": {
+          "name": "submissions_export_key",
+          "columns": [
+            {
+              "expression": "challenge_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "verifier_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sha256",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "export_bytes is not null and status not in ('couldnt_finish', 'stalled')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -4031,7 +4018,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "submissions_repository_or_export": {
+          "name": "submissions_repository_or_export",
+          "value": "(\"submissions\".\"repo_url\" is not null and \"submissions\".\"commit\" is not null and \"submissions\".\"export_bytes\" is null) or (\"submissions\".\"repo_url\" is null and \"submissions\".\"commit\" is null and \"submissions\".\"export_bytes\" is not null)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.terms_acceptances": {

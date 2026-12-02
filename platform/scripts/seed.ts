@@ -36,12 +36,14 @@ import {
   problems,
   outcomes,
   submissions,
+  transfers,
   type Account,
   type Challenge,
   type Verifier,
   verifiers,
 } from '@/db/schema';
 import { runs } from '@/db/verify-schema';
+import { credit } from '@/server/ledger';
 import type { SubmissionLocator } from '@/lib/locators';
 import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
@@ -63,15 +65,16 @@ import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/ser
 import { storeFromSpec } from '@/server/snapshots/store';
 import { subjectOf } from '@/server/compute/submission';
 import { pause, voidIt } from '@/server/market-admin';
-import { createSubmission } from '@/server/submissions';
+import { requestUpload, setExportStore } from '@/server/exports';
+import { createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
-import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
+import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
 import { digestOf, imagesOf } from '@/server/compute/images';
 import { lease, monthOf, recordCloudSpend } from '@/server/compute/queue';
 import { settleDue } from '@/server/verification/outcome';
-import { decide, standIn, type MadeUp } from './stand-in';
+import { decide, standIn, standInWithExports, type MadeUp } from './stand-in';
 
 const db = getDb();
 const DAY = 86_400_000;
@@ -380,7 +383,11 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     .update(verifiers)
     .set({ createdAt: new Date(Date.now() - 120 * DAY), blockedReason: 'Replaced by a newer version.' })
     .where(eq(verifiers.id, earlier.id));
-  return createVerifier({ ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), slug: 'lean' }, db);
+  // The current one also takes uploaded exports (issue #33), as the Lean verifier does.
+  return createVerifier(
+    { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest: standInWithExports, slug: 'lean' },
+    db,
+  );
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
@@ -683,6 +690,42 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
 }
 
 /**
+ * Proofs submitted as exports their provers built and uploaded (issue #33): the dev trader's, one judged and
+ * one waiting. Nothing is uploaded: a store that only remembers what it was told stands in for R2.
+ */
+async function seedExports(open: SeededMarket[], dev: Account) {
+  const stored = new Map<string, number>();
+  const at = new Date().toISOString();
+  setExportStore({
+    async placeExport(accountId, sha256, bytes) {
+      stored.set(`${accountId}/${sha256}`, bytes);
+      const url = `https://store.invalid/uploads/exports/${accountId}/${sha256}.zst`;
+      return { url, method: 'PUT', headers: {}, expiresAt: at };
+    },
+    async exportStored(accountId, sha256) {
+      const bytes = stored.get(`${accountId}/${sha256}`);
+      return bytes === undefined ? null : { bytes, uploadedAt: at };
+    },
+  });
+  const plan: Array<[slug: string, n: number, outcome: MadeUp | 'queued', source: string | null]> = [
+    ['collatz', 1, { verdict: 'rejected', reason: 'statement_mismatch' }, 'https://github.com/dev/proofs'],
+    ['goldbach-small', 1, 'queued', null],
+  ];
+  for (const [slug, n, outcome, source] of plan) {
+    const market = open.find((m) => m.challengeSlug === slug)!;
+    const sha = sha256(`export:${dev.handle}:${slug}:${n}`);
+    await requestUpload(dev.id, { sha256: sha, bytes: 40_000_000 + n }, db);
+    const { submission } = await createExportSubmission(
+      { marketId: market.id, accountId: dev.id, locator: { export: { sha256: sha }, source } },
+      db,
+    );
+    if (outcome !== 'queued') await decide(db, submission.id, outcome);
+  }
+  setExportStore(null);
+  return plan.length;
+}
+
+/**
  * An admin's remedies (issue #16): one market paused, with a proof submitted since that is held until it is
  * resumed, and one voided, its traders refunded. Each shows the admin's reason.
  */
@@ -755,7 +798,10 @@ async function seedWinnings(open: SeededMarket[], dev: Account, admin: Account) 
  * sends it, after the markets have settled: out of `seedWinnings`, the admin
  * pays the dev account back and lends a trader some, and the dev account pools
  * with two traders, so its portfolio lists transfers both ways. Never more
- * than the sender earned. No random draws.
+ * than the sender earned. No random draws. While transfers are paused (issue
+ * #285) `sendTransfer` refuses them, so they are written as it wrote them
+ * before the pause, standing for transfers made then: the portfolio still
+ * lists past transfers.
  */
 async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
   const [emmy, sophie, kurt] = people;
@@ -771,10 +817,23 @@ async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
     const sendable = await sendableMicro(now, db);
     const amountMicro = unitsToMicro(units) < sendable ? unitsToMicro(units) : (sendable / 10_000n) * 10_000n;
     if (amountMicro < TRANSFER_MIN_MICRO) continue;
-    await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro, note }, db);
+    if (TRANSFERS_ENABLED) await sendTransfer({ fromAccountId: from.id, to: to.handle, amountMicro, note }, db);
+    else await pastTransfer(from, to, amountMicro, note);
     sent += 1;
   }
   return sent;
+}
+
+/** A transfer from before the pause (issue #285): its row and balanced pair of ledger rows, in one transaction. */
+async function pastTransfer(from: Account, to: Account, amountMicro: bigint, note: string | null) {
+  await db.transaction(async (tx) => {
+    const [t] = await tx
+      .insert(transfers)
+      .values({ fromAccountId: from.id, toAccountId: to.id, amountMicro, note })
+      .returning();
+    await credit(tx, from.id, -amountMicro, 'transfer', { transferId: t.id });
+    await credit(tx, to.id, amountMicro, 'transfer', { transferId: t.id });
+  });
 }
 
 /**
@@ -827,7 +886,7 @@ async function seedBan(open: SeededMarket[], admin: Account) {
 }
 
 /**
- * Something on every part of the admin board (issue #81): a compute node
+ * Something on every part of the operators' dashboard (#293), which reads the database directly: a compute node
  * working on the queued submission, an idle fetch node, a benched one and one
  * that ended; an archive that job adds to; an image that couldn't be copied;
  * this month's cloud spend past half the cap, with its alarm, and a stalled
@@ -1503,7 +1562,7 @@ async function main() {
   const trades = await seedTrades(open, traders);
   await seedSettlements(open, dev.dev);
   const crowdTrades = await seedRankingCrowd(open, dev.dev);
-  const submissions = await seedSubmissions(open, people, bots, dev.dev);
+  const submissions = (await seedSubmissions(open, people, bots, dev.dev)) + (await seedExports(open, dev.dev));
   const followCount = await seedFollows(open, dev.dev, traders);
   const comments = await seedComments(all, traders);
   const links = await seedLinks(all, verifier, people);

@@ -1456,7 +1456,7 @@ describe('database roles', () => {
   };
 
   beforeEach(async () => {
-    for (const role of ['app', 'verify']) {
+    for (const role of ['app', 'verify', 'dashboard']) {
       await db.execute(
         sql.raw(`do $$ begin create role ${role} nologin; exception when duplicate_object then null; end $$`),
       );
@@ -1483,6 +1483,8 @@ describe('database roles', () => {
     'update verify.outbox set kind = null',
     'update verify.usage_entries set free_micro = 0',
     'delete from verify.wallets',
+    'select 1 from verify.archives',
+    'select id from verify.nodes',
     'create table public.x (y int)',
   ])('app may not: %s', async (statement) => {
     // Postgres 14 and older let everyone create in `public`; ours is newer.
@@ -1493,6 +1495,37 @@ describe('database roles', () => {
     'app may: %s',
     async (statement) => expect(await as('app', statement)).toBe('allowed'),
   );
+
+  it.each([
+    'select token from session',
+    'select ip_address from session',
+    'select password from account',
+    'select access_token from account',
+    'select value from verification',
+    'select key from apikey',
+    'select code_hash from agent_codes',
+    'select secret_hash from agent_links',
+    'select token_sha256 from verify.nodes',
+    'update markets set b = b',
+    'insert into ledger_entries default values',
+    'delete from comments',
+    "update verify.jobs set status = 'done'",
+    'create table public.x (y int)',
+  ])('dashboard may not: %s', async (statement) => expect(await as('dashboard', statement)).toBe('denied'));
+
+  it.each([
+    'select 1 from markets',
+    'select email from "user"',
+    'select 1 from accounts',
+    'select 1 from ledger_entries',
+    'select 1 from events',
+    'select user_id, updated_at from session',
+    'select name, reference_id, last_request from apikey',
+    'select id, last_seen_at from verify.nodes',
+    'select 1 from verify.jobs',
+    'select 1 from verify.outbox',
+    'select created_at from drizzle.__drizzle_migrations',
+  ])('dashboard may: %s', async (statement) => expect(await as('dashboard', statement)).toBe('allowed'));
 
   it('lets verify do its whole job', async () => {
     const account = randomUUID();

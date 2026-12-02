@@ -15,6 +15,8 @@ const env = prod
       verify: 'proofexchange-verify-prod',
       // proofexchange-prod-app: the role `app` on pg-prod, through the tunnel pg-prod (infra/cloudflare/prod).
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
+      // At the visitor's edge until staging shows what Smart Placement does (below).
+      placement: undefined,
     }
   : {
       name: 'proofexchange-web-dev',
@@ -25,15 +27,21 @@ const env = prod
       verify: 'proofexchange-verify-dev',
       // proofexchange-dev-app: the role `app` on pg-dev, through the tunnel pg-dev.
       hyperdrive: 'f757f61923a647b08388096266f36a8d',
+      // Run near the database rather than at the visitor's edge: a page makes several round trips to Postgres,
+      // each one across an ocean from a far edge. Cloudflare moves the Worker once it has seen enough traffic.
+      placement: { mode: 'smart' } as const,
     };
 
+// The account proofmarket; never whichever account the login defaults to.
+const ACCOUNT_ID = 'a5919e89cd62948d92e662cacb7f7efa';
+
 export default defineConfig({
-  // The account proofmarket; never whichever account the login defaults to.
-  accountId: 'a5919e89cd62948d92e662cacb7f7efa',
+  accountId: ACCOUNT_ID,
   worker: defineWorker({
     name: env.name,
     entrypoint: './src/worker.ts',
     observability: { enabled: true },
+    ...(env.placement ? { placement: env.placement } : {}),
     // Deploying to a custom domain needs a token that may edit Workers routes and DNS of qedmarket.com.
     domains: env.domains,
     // One host per environment: no workers.dev host, no per-version preview hosts.
@@ -69,6 +77,9 @@ export default defineConfig({
             UMAMI_WEBSITE_ID: bindings.text(env.umamiWebsiteId),
           }
         : {}),
+      // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
+      // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).
+      EXPORT_UPLOAD_URL: bindings.text(`https://${ACCOUNT_ID}.r2.cloudflarestorage.com`),
       // The shared login in front of the site (server/site-gate.ts). No password: public.
       SITE_USER: bindings.text('qed'),
       SITE_PASSWORD: bindings.secret(),

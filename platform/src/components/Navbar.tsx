@@ -1,5 +1,6 @@
 import { Menu } from 'lucide-react';
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { headers } from 'next/headers';
 import { money, signedPctShort } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
@@ -16,63 +17,72 @@ import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger } from '.
  * return in percent, green or red (to their portfolio) and their handle (to their settings). On a phone the tabs fold
  * into a menu.
  */
-export async function Navbar() {
-  const viewer = await viewerFromHeaders(await headers());
-  const links = navLinks(viewer !== null, viewer?.isAdmin === true);
-  const worth = viewer ? await accountNetWorth(viewer.account) : null;
-  const change = worth ? signedPctShort(worth.netWorthMicro - worth.fundedMicro, worth.fundedMicro) : null;
-  const changeClass =
-    change === null || change === '0%' ? 'text-muted' : change.startsWith('−') ? 'text-down' : 'text-up';
+export function Navbar() {
   return (
     <header>
       <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6 sm:py-5">
         <Link href="/" aria-label="qedmarket home" className="shrink-0">
           <Logo className="block h-5 w-auto sm:h-7" />
         </Link>
-        <NavTabs
-          links={links}
-          className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden"
-        />
-        <div className="flex items-center gap-3 sm:gap-5">
-          {viewer ? (
-            <>
-              <Link
-                href={portfolioPath}
-                title="Your net worth (cash and what your positions would sell for) and its change against what you were given: open your portfolio"
-                className="font-mono text-sm whitespace-nowrap text-ink hover:underline"
-              >
-                {/* To the cent, as on /portfolio; whole units on a phone. */}
-                <span className="max-sm:hidden">{money(worth!.netWorthMicro)}</span>
-                <span className="sm:hidden">{money(worth!.netWorthMicro, 0)}</span>
-                {change !== null && <span className={`ml-1.5 text-xs ${changeClass}`}>{change}</span>}
-              </Link>
-              <Link
-                href={accountPath}
-                title="Your settings"
-                className="font-sans text-[15px] text-ink/80 hover:text-ink"
-              >
-                <span className="inline-block max-w-[7rem] truncate align-bottom">@{viewer.account.handle}</span>
-              </Link>
-            </>
-          ) : (
-            <Button asChild variant="primary" size="sm" className="shrink-0 px-3 py-1.5 font-medium">
-              <SignInLink>Sign in</SignInLink>
-            </Button>
-          )}
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button type="button" variant="ghost" size="sm" aria-label="Menu" className="px-1 md:hidden">
-                <Menu aria-hidden="true" strokeWidth={1.5} className="size-5" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-48 p-1.5 font-sans text-[15px]">
-              <PopoverClose asChild>
-                <NavTabs links={links} className="flex flex-col" itemClassName="px-2.5 py-2 hover:bg-highlight" />
-              </PopoverClose>
-            </PopoverContent>
-          </Popover>
-        </div>
+        {/* Who is signed in takes a read of the database: the bar shows at once with the wordmark, and the tabs and
+            the viewer follow (#289) rather than hold back the whole page. Room for them at the same height meanwhile. */}
+        <Suspense fallback={<span aria-hidden="true" className="h-[30px]" />}>
+          <ViewerNavbar />
+        </Suspense>
       </nav>
     </header>
+  );
+}
+
+/** The tabs and the right side of the bar, for the viewer: their net worth and handle, or "Sign in". */
+async function ViewerNavbar() {
+  const viewer = await viewerFromHeaders(await headers());
+  const links = navLinks(viewer !== null);
+  const worth = viewer ? await accountNetWorth(viewer.account) : null;
+  const change = worth ? signedPctShort(worth.netWorthMicro - worth.fundedMicro, worth.fundedMicro) : null;
+  const changeClass =
+    change === null || change === '0%' ? 'text-muted' : change.startsWith('−') ? 'text-down' : 'text-up';
+  return (
+    <>
+      <NavTabs
+        links={links}
+        className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden"
+      />
+      <div className="flex items-center gap-3 sm:gap-5">
+        {viewer ? (
+          <>
+            <Link
+              href={portfolioPath}
+              title="Your net worth (cash and what your positions would sell for) and its change against what you were given: open your portfolio"
+              className="font-mono text-sm whitespace-nowrap text-ink hover:underline"
+            >
+              {/* To the cent, as on /portfolio; whole units on a phone. */}
+              <span className="max-sm:hidden">{money(worth!.netWorthMicro)}</span>
+              <span className="sm:hidden">{money(worth!.netWorthMicro, 0)}</span>
+              {change !== null && <span className={`ml-1.5 text-xs ${changeClass}`}>{change}</span>}
+            </Link>
+            <Link href={accountPath} title="Your settings" className="font-sans text-[15px] text-ink/80 hover:text-ink">
+              <span className="inline-block max-w-[7rem] truncate align-bottom">@{viewer.account.handle}</span>
+            </Link>
+          </>
+        ) : (
+          <Button asChild variant="primary" size="sm" className="shrink-0 px-3 py-1.5 font-medium">
+            <SignInLink>Sign in</SignInLink>
+          </Button>
+        )}
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" aria-label="Menu" className="px-1 md:hidden">
+              <Menu aria-hidden="true" strokeWidth={1.5} className="size-5" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-48 p-1.5 font-sans text-[15px]">
+            <PopoverClose asChild>
+              <NavTabs links={links} className="flex flex-col" itemClassName="px-2.5 py-2 hover:bg-highlight" />
+            </PopoverClose>
+          </PopoverContent>
+        </Popover>
+      </div>
+    </>
   );
 }

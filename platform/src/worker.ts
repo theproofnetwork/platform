@@ -4,6 +4,7 @@ import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import handler from 'vinext/server/fetch-handler';
 import { createDb, createPool } from '@/db';
 import { isolated } from '@/server/compute/isolated';
+import { setExportStore, type ExportStore } from '@/server/exports';
 import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
 import { sendMarketMails } from '@/server/market-mails';
@@ -33,11 +34,20 @@ function connectDatabase(): void {
     VERIFY?: {
       wake(): Promise<void>;
       readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null>;
-    };
+    } & ExportStore;
   };
   setWaker(VERIFY ? () => VERIFY.wake() : null);
   // Only the verification Worker may read the bucket: the browsable copies come through it (#148).
   setSourcesReader(VERIFY ? (sha256, start, end) => VERIFY.readSources(sha256, start, end) : null);
+  // Only the verification Worker can sign for the store (issue #33).
+  setExportStore(
+    VERIFY
+      ? {
+          placeExport: (accountId, sha256, bytes) => VERIFY.placeExport(accountId, sha256, bytes),
+          exportStored: (accountId, sha256) => VERIFY.exportStored(accountId, sha256),
+        }
+      : null,
+  );
 }
 
 async function startWhatWasCopied(db: ReturnType<typeof createDb>): Promise<void> {
@@ -67,8 +77,8 @@ const worker = {
     if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
       return withCookie(await (handler.fetch as unknown as Fetch)(gate.pass, bindings, ctx), gate.setCookie);
     }
-    const { UMAMI_URL } = bindings as { UMAMI_URL?: string };
-    const csp = contentSecurityPolicy(newNonce(), { analyticsUrl: UMAMI_URL });
+    const { UMAMI_URL, EXPORT_UPLOAD_URL } = bindings as { UMAMI_URL?: string; EXPORT_UPLOAD_URL?: string };
+    const csp = contentSecurityPolicy(newNonce(), { analyticsUrl: UMAMI_URL, uploadUrl: EXPORT_UPLOAD_URL });
     const res = await (handler.fetch as unknown as Fetch)(withPolicyOnRequest(gate.pass, csp), bindings, ctx);
     return withSecurityHeaders(withCookie(res, gate.setCookie), csp);
   },

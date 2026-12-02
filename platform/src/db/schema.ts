@@ -801,11 +801,19 @@ export const submissions = pgTable(
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id),
-    ...gitCommit(),
-    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
+    /** The repository at a commit, or null for an uploaded export (issue #33). */
+    repoUrl: text('repo_url'),
+    commit: text('commit'),
+    /** The commit's tree digest; of an uploaded export, the sha256 of the file as uploaded. */
+    sha256: text('sha256').notNull(),
+    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots, and for exports. */
     bundleSha256: text('bundle_sha256'),
     /** The browsable copy of its text files, as on `challenges`. */
     sourcesSha256: text('sources_sha256'),
+    /** An uploaded export (issue #33): its size as uploaded, zstd-compressed. Null for a repository. */
+    exportBytes: bigint('export_bytes', { mode: 'number' }),
+    /** Where its submitter says the export's source is. Never checked, and shown as such. */
+    exportSource: text('export_source'),
     /** The values of the verifier's fields for a submission. */
     params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),
@@ -849,6 +857,14 @@ export const submissions = pgTable(
     uniqueIndex('submissions_locator_key')
       .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
       .where(sql`status not in ('couldnt_finish', 'stalled')`),
+    // The same for exports, which have no repository: one live submission per account, file and pair.
+    uniqueIndex('submissions_export_key')
+      .on(t.challengeId, t.verifierId, t.accountId, t.sha256)
+      .where(sql`export_bytes is not null and status not in ('couldnt_finish', 'stalled')`),
+    check(
+      'submissions_repository_or_export',
+      sql`(${t.repoUrl} is not null and ${t.commit} is not null and ${t.exportBytes} is null) or (${t.repoUrl} is null and ${t.commit} is null and ${t.exportBytes} is not null)`,
+    ),
   ],
 );
 
@@ -944,6 +960,24 @@ export const marketHolds = pgTable('market_holds', {
     .references(() => submissions.id),
   createdAt: createdAt(),
 });
+
+/**
+ * Uploads of exports an account asked for (issue #33): what its quota counts. The file itself is in the store
+ * (`server/exports.ts`), under its hash, for a few days.
+ */
+export const exportUploads = pgTable(
+  'export_uploads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    sha256: text('sha256').notNull(),
+    bytes: bigint('bytes', { mode: 'number' }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('export_uploads_account_created_idx').on(t.accountId, t.createdAt)],
+);
 
 /**
  * The global log, never a source of truth. No payload and no foreign keys, as

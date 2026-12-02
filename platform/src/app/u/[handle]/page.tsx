@@ -9,6 +9,7 @@ import { ago, day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { viewerFromHeaders } from '@/server/auth';
 import { sendableMicro } from '@/server/transfers';
+import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
 import { findProfile, profilePositions, readerOf } from '@/server/views';
@@ -42,7 +43,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * positions grouped by problem with the resolved ones apart (issue #47), and
  * what they have written, newest first. What `GET /api/v1/accounts/{handle}`,
  * its `/positions` and its `/comments` return; never a balance. A signed-in
- * viewer can send them money from here (`POST /api/v1/me/transfers`, issue #70). Comments are
+ * viewer can send them money from here (`POST /api/v1/me/transfers`, issue #70), unless transfers are paused (#285). Comments are
  * paged with plain links, so it works without JavaScript.
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
@@ -55,7 +56,9 @@ export default async function ProfilePage({ params, searchParams }: Props) {
     profilePositions(profile.id),
   ]);
   // What the viewer may send: only earned money (issue #70, decided on #97).
-  const sendable = viewer && viewer.account.id !== profile.id ? await sendableMicro(viewer.account) : null;
+  // None while transfers are paused (issue #285): no form, so no send from here.
+  const sendable =
+    TRANSFERS_ENABLED && viewer && viewer.account.id !== profile.id ? await sendableMicro(viewer.account) : null;
   // Admins only, and never on their own profile: they can't ban themselves (issue #80).
   const ban = viewer?.isAdmin && viewer.account.id !== profile.id ? await findBan(profile.handle) : null;
   const base = `/u/${encodeURIComponent(profile.handle)}`;

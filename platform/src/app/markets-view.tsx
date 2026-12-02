@@ -33,7 +33,7 @@ import {
 import { shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { createPath } from '@/lib/paths';
-import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
+import { MARKET_SORTS, asTextNote, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
 import { hasAgentKey } from '@/server/agent-codes';
@@ -88,7 +88,7 @@ const TAGS_MORE = 50;
 /** Cookies remembering whether a section was left collapsed. */
 const POSITIONS_COOKIE = 'home_positions_open';
 /** Whether the dashboard's four onboarding steps were left open (#78): folded away, they stay folded on a reload. */
-const ONBOARDING_COOKIE = 'home_onboarding_open';
+export const ONBOARDING_COOKIE = 'home_onboarding_open';
 const FOLLOWING_COOKIE = 'home_following_open';
 
 function one(v: string | string[] | undefined): string | undefined {
@@ -135,6 +135,7 @@ export async function MarketsView({
   // look, so the page's own status filter steps aside.
   const q = normalizeSearch(one(sp.q)) ?? undefined;
   const parsed = q ? parseSearch(q) : null;
+  const asTextHint = parsed ? asTextNote(parsed.asText) : null;
   const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
   // Without a `sort`, a search with words ranks by relevance, and anything else is newest first.
   // The menu offers the default as "" (no `sort`), so a new search goes back to best match.
@@ -160,7 +161,14 @@ export async function MarketsView({
   const shown = shownOf(one(sp.shown));
   const except = { exceptHeldBy: pins ? me : undefined, exceptFollowedBy: pins ? me : undefined };
 
-  const [held, followed, all, tags] = await Promise.all([
+  // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
+  // then onboarding an AI agent, until they have one. Read alongside the lists, which it doesn't wait on.
+  const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
+  const onboarding = (async () => {
+    const tutorial = account && (await hasAgentKey(account)) ? null : explored ? 'agent' : 'start';
+    return { tutorial, example: tutorial === 'start' ? await tutorialExample() : undefined };
+  })();
+  const [held, followed, all, tags, { tutorial, example }] = await Promise.all([
     // One row per problem, like the other lists; the row lists every market held on it.
     pins ? section({ status, heldBy: me, grouped: true }, one(sp.hcursor), SECTION_PAGE) : null,
     // Grouped, `exceptHeldBy` leaves out every problem with a market in "My positions".
@@ -180,29 +188,23 @@ export async function MarketsView({
       shown,
     ),
     listTags({ limit: TAGS_MORE }),
+    onboarding,
   ]);
-  const cardList = await cardsFor([...(held?.items ?? []), ...(followed?.items ?? []), ...all.items]);
+  // The cards, the viewer's holdings and their positions need only the lists, so they are read together.
+  const heldOn = held && me && held.items.length > 0 ? held.items.map((m) => m.problem.id) : null;
+  const [cardList, holdings, positions] = await Promise.all([
+    cardsFor([...(held?.items ?? []), ...(followed?.items ?? []), ...all.items]),
+    heldOn && me ? heldShares(me, heldOn, status) : undefined,
+    heldOn && me ? accountPositions(me) : [],
+  ]);
   const cards = new Map(cardList.map((c) => [c.focus, c]));
-  const holdings =
-    held && me
-      ? await heldShares(
-          me,
-          held.items.map((m) => m.problem.id),
-          status,
-        )
-      : undefined;
   // Each holding's P/L, as the portfolio works it out (`positionChange`), by market and outcome:
   // only while the market trades, what selling it all would pay against what it cost.
   const pnl = new Map<string, { change: bigint; basis: bigint }>();
-  if (holdings && holdings.size > 0 && me)
-    for (const p of await accountPositions(me))
+  if (holdings && holdings.size > 0)
+    for (const p of positions)
       if (p.saleValueMicro !== null)
         pnl.set(`${p.marketId}:${p.outcome}`, { change: p.saleValueMicro - p.costBasisMicro, basis: p.costBasisMicro });
-  // Getting started until the viewer finishes the tutorial, illustrated with the most traded open market;
-  // then onboarding an AI agent, until they have one.
-  const explored = (await cookies()).get(EXPLORED_COOKIE)?.value === '1';
-  const tutorial = account && (await hasAgentKey(account)) ? null : explored ? 'agent' : 'start';
-  const example = tutorial === 'start' ? await tutorialExample() : undefined;
   const cookieJar = await cookies();
   const positionsOpen = cookieJar.get(POSITIONS_COOKIE)?.value !== '0';
   const followingOpen = cookieJar.get(FOLLOWING_COOKIE)?.value !== '0';
@@ -315,6 +317,12 @@ export async function MarketsView({
         {search}
 
         {parsed && parsed.errors.length > 0 && <Note ok={false}>Ignored: {parsed.errors.join('; ')}</Note>}
+        {/* Not an error: the search went ahead with the text. Most people search before reading the syntax (#275). */}
+        {asTextHint && (
+          <p role="status" className="mt-2 font-sans text-[13px] text-muted">
+            {asTextHint.text} <code className="font-mono text-ink">{asTextHint.quoted}</code>
+          </p>
+        )}
 
         <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
           {q && (

@@ -104,7 +104,7 @@ class Run:
         return found
 
     def do_fetches(self):
-        for f in self.entry["fetches"]:
+        for f in self.entry.get("fetches", []):
             if f["name"] in self.items or f["list"] not in self.files:
                 continue
             lock = json.loads(self.files[f["list"]].read_text())
