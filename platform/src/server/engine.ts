@@ -191,6 +191,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
   if (input.verifierId && input.verifierId !== challenge.verifierId) {
     throw new EngineError('invalid_market', 'the challenge is for another verifier');
   }
+  await requireUnsolved(database, challenge.id, challenge.verifierId);
 
   const problemId = input.problemId ?? (await problemForChallenge(challenge, input.creatorId, database)).id;
 
@@ -217,6 +218,30 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
     }
   }
   throw new EngineError('slug_taken', 'could not find a free slug');
+}
+
+/**
+ * A solved challenge takes no new markets: once a submission on it has passed, by any due date, the answer is
+ * known and public (issue #144), and a market on it could only resolve YES. Its open markets resolve YES by
+ * themselves (`verification/outcome.ts`) and stop trading (`requireUndecided`).
+ */
+export async function requireUnsolved(database: Executor, challengeId: string, verifierId: string): Promise<void> {
+  const [passed] = await database
+    .select({ id: submissions.id })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, challengeId),
+        eq(submissions.verifierId, verifierId),
+        eq(submissions.status, 'passed'),
+      ),
+    )
+    .limit(1);
+  if (passed) {
+    throw new EngineError('challenge_solved', 'this challenge is already solved: a submission on it has passed', {
+      submissionId: passed.id,
+    });
+  }
 }
 
 async function insertMarket(
