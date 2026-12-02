@@ -134,6 +134,15 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - A trader can send another trader what they earned, their balance less the grants they were given
     (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one
     transaction, like a trade. It stays off-chain and mints nothing, and grants can't be pooled into one account.
+  - **Transfers are paused** (issue #285, decided by Ben, December 2026): `TRANSFERS_ENABLED` in
+    `src/lib/transfer-limits.ts` is `false`. `sendTransfer` (`server/transfers.ts`), the only code that writes a
+    `transfers` row, checks it first and refuses with `403 transfers_paused` ("Transfers are paused"), so the API,
+    an agent's key, the site's form and the seed all stop there. The portfolio and profiles show no send form; the
+    portfolio still lists past transfers and `GET /me/transfers` still answers, so balances still add up. The OpenAPI
+    spec and `/agent.md` say transfers are paused. The table, its rows and the code stay. To turn transfers back on,
+    set the flag to `true`: the form, the seed's transfers and the docs follow it, and `tests/integration/transfers-paused.test.ts`
+    (written for the pause) is then deleted. Grants, admin adjustments, market collateral, crowdfunding and payouts
+    are not transfers between traders and are not gated.
 - **The chain is where the tokens live, and deposits and withdrawals move them.**
   - A deposit to the platform's address credits the ledger after enough confirmations.
   - A withdrawal debits the ledger and sends the tokens.

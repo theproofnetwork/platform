@@ -6,8 +6,10 @@ import {
   RECIPIENT_QUERY_MAX,
   sendableOf,
   TRANSFER_MIN_MICRO,
+  TRANSFERS_ENABLED,
   transferAmount,
 } from '@/lib/transfer-limits';
+import { agentGuide } from '@/lib/agent-prompt';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }) }));
 const { SendMoney } = await import('@/components/SendMoney');
@@ -56,5 +58,15 @@ describe('the send form (issue #70)', () => {
     expect(onPortfolio).toContain('Note for them (optional)');
     // Nothing to send yet: the button that opens the confirmation is disabled.
     expect(onPortfolio).toMatch(/<button[^>]*disabled=""[^>]*>Send<\/button>/);
+  });
+});
+
+describe('transfers are paused (issue #285)', () => {
+  it('I285: ships off, and the agent guide says so instead of offering to send', () => {
+    expect(TRANSFERS_ENABLED).toBe(false);
+    const guide = agentGuide('https://qedmarket.test');
+    expect(guide).toContain('Transfers to other traders are paused');
+    expect(guide).toContain('403 transfers_paused');
+    expect(guide).not.toContain('Never send their money to anyone');
   });
 });

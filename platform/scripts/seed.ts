@@ -64,7 +64,7 @@ import { subjectOf } from '@/server/compute/submission';
 import { pause, voidIt } from '@/server/market-admin';
 import { createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
-import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
+import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
 import { digestOf, imagesOf } from '@/server/compute/images';
@@ -754,9 +754,11 @@ async function seedWinnings(open: SeededMarket[], dev: Account, admin: Account) 
  * sends it, after the markets have settled: out of `seedWinnings`, the admin
  * pays the dev account back and lends a trader some, and the dev account pools
  * with two traders, so its portfolio lists transfers both ways. Never more
- * than the sender earned. No random draws.
+ * than the sender earned. No random draws. None while transfers are paused
+ * (issue #285): `sendTransfer` refuses them.
  */
 async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
+  if (!TRANSFERS_ENABLED) return 0;
   const [emmy, sophie, kurt] = people;
   const sends: [Account, Account, number, string | null][] = [
     [admin, dev, 15, 'Paying you back for the Collatz pool'],

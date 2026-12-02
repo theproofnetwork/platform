@@ -3,7 +3,7 @@ import { getDb } from '@/db';
 import { isUniqueViolation, pgErrorCode } from '@/db/errors';
 import { accounts, ledgerEntries, transfers, type Transfer } from '@/db/schema';
 import { money } from '@/lib/format';
-import { sendableOf, TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
+import { sendableOf, TRANSFER_MIN_MICRO, TRANSFERS_ENABLED, TRANSFERS_PAUSED_MESSAGE } from '@/lib/transfer-limits';
 import { cleanTransferNote, TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { ApiError } from './api/errors';
 import { requireNotBanned } from './bans';
@@ -30,6 +30,10 @@ import { presentTransfer, type TransferView } from './views';
  * - A banned account (issue #80) can't send, but can still receive.
  * - A transfer is at least `TRANSFER_MIN_MICRO` (0.01), against flooding a
  *   recipient with dust; how often is bounded by the account's rate limit.
+ *
+ * Paused (issue #285): while `TRANSFERS_ENABLED` is off, `sendTransfer`, the
+ * only code that writes a `transfers` row, refuses every send before it reads
+ * anything, an idempotent retry of an earlier one too.
  */
 
 export interface SendInput {
@@ -69,6 +73,7 @@ export async function sendableMicro(
 }
 
 export async function sendTransfer(input: SendInput, database: Db = getDb()): Promise<Sent> {
+  if (!TRANSFERS_ENABLED) throw new ApiError(403, 'transfers_paused', TRANSFERS_PAUSED_MESSAGE);
   if (input.amountMicro <= 0n) throw new ApiError(400, 'validation_error', 'a transfer must be more than 0');
   if (input.amountMicro < TRANSFER_MIN_MICRO) {
     throw new ApiError(400, 'amount_too_small', `a transfer is at least ${money(TRANSFER_MIN_MICRO)}`, {
