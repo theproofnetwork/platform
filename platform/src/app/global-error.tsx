@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { Button } from '@/components/ui/Button';
 import { reportError } from '@/lib/report-error';
 import './globals.css';
 
@@ -21,13 +22,9 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
           <h1 className="text-2xl">Something went wrong</h1>
           <p className="mt-3 text-muted">The site failed to load. Please try again in a moment.</p>
           {error.digest && <p className="mt-2 font-mono text-xs text-faint">Reference: {error.digest}</p>}
-          <button
-            type="button"
-            onClick={reset}
-            className="mt-6 bg-ink px-3 py-1.5 font-sans text-sm font-semibold text-white"
-          >
+          <Button type="button" size="md" onClick={reset} className="mt-6">
             Try again
-          </button>
+          </Button>
         </div>
       </body>
     </html>

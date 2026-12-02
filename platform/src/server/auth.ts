@@ -17,7 +17,8 @@ import { verifyToken, type TokenScope } from './tokens';
  *    This is how agents use the API;
  *  - the Better Auth session cookie: a signed-in person whose institutional
  *    address is confirmed, who may `read` and `trade`, and `admin` only if
- *    their email is in `ADMIN_EMAILS`.
+ *    their account is an admin (`accounts.is_admin`, set by operators against
+ *    the database with `npm run account:admin`).
  *
  * A bearer token wins if both are sent. Routes ask for a principal and a
  * scope; they never read `Authorization` or a cookie themselves.
@@ -36,12 +37,9 @@ export interface Principal {
 
 export const SESSION_SCOPES: readonly TokenScope[] = ['read', 'trade'];
 
-export function isAdminEmail(email: string): boolean {
-  const list = (process.env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return list.includes(email.trim().toLowerCase());
+/** The scopes of a signed-in session of `account`: `admin` too when the account is an admin. */
+export function sessionScopes(account: Pick<Account, 'isAdmin'>): readonly TokenScope[] {
+  return account.isAdmin ? [...SESSION_SCOPES, 'admin'] : SESSION_SCOPES;
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -140,9 +138,7 @@ async function authenticateSession(req: Request, bucket: RateBucket): Promise<Pr
   if (!session || !usable(session.user)) return null;
   assertSameOrigin(req);
   const account = await ensureAccountForUser(session.user);
-  const scopes: readonly TokenScope[] = isAdminEmail(session.user.email)
-    ? [...SESSION_SCOPES, 'admin']
-    : SESSION_SCOPES;
+  const scopes = sessionScopes(account);
   const rateLimit = await limit(account.id, scopes, bucket);
   return { account, method: 'session', scopes, credentialId: session.session.id, rateLimit };
 }
@@ -209,10 +205,11 @@ export async function viewerFromHeaders(headers: Headers): Promise<Viewer | null
 const viewerForCookie = cache(async (cookie: string): Promise<Viewer | null> => {
   const session = await getAuth().api.getSession({ headers: new Headers({ cookie }) });
   if (!session || !usable(session.user)) return null;
+  const account = await ensureAccountForUser(session.user);
   return {
-    account: await ensureAccountForUser(session.user),
+    account,
     email: session.user.email,
-    isAdmin: isAdminEmail(session.user.email),
+    isAdmin: account.isAdmin,
     needsName: !session.user.name.trim(),
   };
 });

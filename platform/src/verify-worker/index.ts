@@ -7,14 +7,15 @@ import { expireFetches } from '@/server/compute/fetches';
 import { cleanArchives } from '@/server/compute/archive';
 import { expireImages } from '@/server/compute/images';
 import { isolated } from '@/server/compute/isolated';
-import { expire, settleFetches } from '@/server/compute/queue';
+import { expire, settleFetches, settleHits } from '@/server/compute/queue';
 import type { Db } from '@/server/ledger';
 import { handle } from './app';
+import { exportStored, placeExport, type PlacedExport, type StoredExport } from './exports';
 import { ec2 } from './aws';
 import { diskGbFor, MACHINE } from './machine';
 import { presign, type StoreCredentials } from './presign';
 import { readSources } from './sources';
-import { bootScript, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
+import { bootScript, MAX_MACHINES, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
 interface Env {
@@ -46,7 +47,7 @@ interface Env {
    * Postgres raises an alarm (it can't raise one itself). Off when unset.
    */
   HEARTBEAT_URL?: string;
-  /** Machines at once. */
+  /** Machines at once, unless `verify.pools` says otherwise (`npm run pool:max`, #255). */
   MAX_COMPUTE_NODES?: string;
   MAX_FETCH_NODES?: string;
 }
@@ -54,10 +55,9 @@ interface Env {
 /** A machine without work ends after this long. */
 const IDLE_SECONDS = { fetch: 180, compute: 300 };
 
-/** Never many, whatever is configured. */
 function machines(value: string | undefined, standard: number): number {
   const n = Number(value ?? standard);
-  return Number.isInteger(n) && n >= 0 ? Math.min(n, 10) : standard;
+  return Number.isInteger(n) && n >= 0 ? Math.min(n, MAX_MACHINES) : standard;
 }
 
 /** The scaler's settings, or null where there are no machines to start. */
@@ -135,6 +135,16 @@ export class Machines extends WorkerEntrypoint<Env> {
   async readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null> {
     return readSources(storeOf(this.env), sha256, start, end);
   }
+
+  /** Where a submitter puts an export (issue #33). The web app checks who may, and how much. */
+  placeExport(accountId: string, sha256: string, bytes: number): PlacedExport {
+    return placeExport(storeOf(this.env), accountId, sha256, bytes, new Date());
+  }
+
+  /** The uploaded export as the store has it, or null. */
+  exportStored(accountId: string, sha256: string): Promise<StoredExport | null> {
+    return exportStored(storeOf(this.env), accountId, sha256, new Date());
+  }
 }
 
 function storeOf(env: Env): StoreCredentials {
@@ -187,6 +197,7 @@ const worker = {
         },
         // On a connection of its own: this request's ends with it.
         queued: () => ctx.waitUntil(withDb(env, ctx, (own) => isolated('wake', () => wakeNodes(env, own)))),
+        later: (work) => ctx.waitUntil(withDb(env, ctx, work)),
       }),
     );
   },
@@ -201,6 +212,8 @@ const worker = {
       await isolated('expire fetches', () => expireFetches(db));
       await isolated('expire images', () => expireImages(db));
       await isolated('settle fetches', () => settleFetches(db));
+      // Before machines are started for jobs that need none.
+      await isolated('settle hits', () => settleHits(db));
       await isolated('scale', () => scaleNodes(env, db));
       await isolated('stuck', () => warnOfStuck(db, new Date()));
       const remove = async (object: string) => {

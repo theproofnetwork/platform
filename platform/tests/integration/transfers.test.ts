@@ -1,6 +1,6 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { accounts, challenges, ledgerEntries, transfers } from '@/db/schema';
+import { accounts, ledgerEntries, transfers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
 import { credit, reconcileBalances } from '@/server/ledger';
 import { mintToken } from '@/server/tokens';
@@ -12,7 +12,6 @@ import {
   balanceOf,
   closePool,
   db,
-  makeChallenge,
   makeMarket,
   makeTrader,
   resetDatabase,
@@ -20,13 +19,19 @@ import {
   totalBalance,
 } from './helpers';
 
+// Transfers are paused (issue #285); these tests are of transfers as they work when on.
+vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transfer-limits')>()),
+  TRANSFERS_ENABLED: true,
+}));
+
 /**
  * Issue #70: traders send each other play money through the ledger, as a
  * balanced pair of rows, so the total supply never moves. Decided on #97: any
  * trader can receive, only earned money can be sent (the balance less the
  * grants), and a transfer is at least 0.01. After the last review of #97: at
- * most 100 in any 24 hours, and the recipient search lists only public
- * profiles or an exact handle, without bans, from its own rate bucket.
+ * most 100 in any 24 hours, and the recipient search draws from its own rate
+ * bucket.
  */
 
 beforeEach(async () => {
@@ -53,14 +58,6 @@ async function earn(accountId: string, micro: bigint) {
     await credit(tx, bank.id, -micro, 'settlement');
     await credit(tx, accountId, micro, 'settlement');
   });
-}
-
-let profiles = 0;
-/** A public profile for the account (`views.hasProfile`): it opened a challenge. */
-async function giveProfile(accountId: string) {
-  profiles += 1;
-  const challenge = await makeChallenge(`opened-${profiles}`);
-  await db.update(challenges).set({ createdBy: accountId }).where(eq(challenges.id, challenge.id));
 }
 
 /** Alice, who earned 100 and so can send up to that, and Bob, who has only his grant. */
@@ -189,7 +186,7 @@ describe('POST /me/transfers (issue #70)', () => {
     }
     const over = await send(alice.token, { to: 'bob', amountMicro: ($(100) + 1n).toString() });
     expect([over.status, over.body.error.code]).toEqual([409, 'exceeds_sendable']);
-    expect(over.body.error.message).toMatch(/you can send up to 100\.00/);
+    expect(over.body.error.message).toMatch(/you can send up to 100\.00\s\$𝕚/);
     expect(over.body.error.details).toMatchObject({ sendableMicro: $(100).toString() });
     // All of what she earned is fine, and then nothing more: her grant stays.
     expect((await send(alice.token, { to: 'bob', amountMicro: $(100).toString() })).status).toBe(201);
@@ -284,7 +281,7 @@ describe('only earned money can be sent (decided on #97)', () => {
     expect(await sendableOf(fresh.token)).toBe(0n);
     const r = await send(fresh.token, { to: 'bob', amountMicro: TRANSFER_MIN_MICRO.toString() });
     expect([r.status, r.body.error.code]).toEqual([409, 'exceeds_sendable']);
-    expect(r.body.error.message).toMatch(/you can send up to 0\.00/);
+    expect(r.body.error.message).toMatch(/you can send up to 0\.00\s\$𝕚/);
     expect(await balanceOf(fresh.account.id)).toBe(STARTING_MICRO);
   });
 
@@ -403,11 +400,9 @@ describe('transfers and bans (issues #70 and #80)', () => {
     const { alice, bob, bobStart } = await pair();
     await personWithToken('carol');
     await banAs('bob');
-    // Still found by its handle, since it can still receive; whether it is banned, the search doesn't say.
+    // Still found, marked, since it can still receive.
     const found = await api('GET', '/accounts?q=bob', { token: alice.token });
-    expect(found.body.items).toEqual([
-      { handle: 'bob', displayName: 'bob', isBot: false, official: false, url: expect.any(String) },
-    ]);
+    expect(found.body.items).toEqual([expect.objectContaining({ handle: 'bob', banned: true })]);
 
     expect((await send(alice.token, { to: 'bob', amountMicro: $(5).toString() })).status).toBe(201);
     expect(await balanceOf(bob.account.id)).toBe(bobStart + $(5));
@@ -425,17 +420,23 @@ describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
   const handles = (r: { body: { items: { handle: string }[] } }) => r.body.items.map((i) => i.handle);
 
   it('I70: finds traders by the start of their handle or of a word of their name, with nothing private', async () => {
-    const { alice, bob } = await pair();
-    const ada = await createAccount({ handle: 'ada-l', displayName: 'Ada Lovelace' }, db);
-    const boris = await createAccount({ handle: 'boris', displayName: 'Boris Bot', isBot: true }, db);
-    for (const a of [bob.account, ada, boris]) await giveProfile(a.id);
+    const { alice } = await pair();
+    await createAccount({ handle: 'ada-l', displayName: 'Ada Lovelace' }, db);
+    await createAccount({ handle: 'boris', displayName: 'Boris Bot', isBot: true }, db);
 
     const byHandle = await find(alice.token, 'q=bo');
     expect(byHandle.status).toBe(200);
     expect(handles(byHandle)).toEqual(['bob', 'boris']);
     expect(byHandle.body.items[1]).toMatchObject({ displayName: 'Boris Bot', isBot: true });
-    // A handle, a name, agent or official or not, and the profile link: never an email, an institution or a ban.
-    expect(Object.keys(byHandle.body.items[0]).sort()).toEqual(['displayName', 'handle', 'isBot', 'official', 'url']);
+    // A handle, a name, agent, official or banned or not, and the profile link: never an email or an institution.
+    expect(Object.keys(byHandle.body.items[0]).sort()).toEqual([
+      'banned',
+      'displayName',
+      'handle',
+      'isBot',
+      'official',
+      'url',
+    ]);
     expect(handles(await find(alice.token, 'q=BOB'))).toEqual(['bob']);
     // A word of the name, not the middle of one.
     expect(handles(await find(alice.token, 'q=love'))).toEqual(['ada-l']);
@@ -443,55 +444,20 @@ describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
     expect(byHandle.headers.get('x-ratelimit-limit')).toBeTruthy();
   });
 
-  it('I70 (review of #97, item 2): lists only traders with a public profile, and anyone else by their exact handle only', async () => {
-    const { alice, bob } = await pair();
-    await giveProfile(bob.account.id);
-    await personWithToken('bobby'); // signed up, nothing public: no profile
-    await createAccount({ handle: 'dora', displayName: 'Dora Bobson' }, db); // no profile either
-    expect(handles(await find(alice.token, 'q=bob'))).toEqual(['bob']);
-    expect(handles(await find(alice.token, 'q=dor'))).toEqual([]);
-    expect(handles(await find(alice.token, 'q=bobson'))).toEqual([]);
-    // Typed out in full, the handle is found, profile or not: anyone can receive, and a send would tell as much.
-    expect(handles(await find(alice.token, 'q=bobby'))).toEqual(['bobby']);
-    expect(handles(await find(alice.token, 'q=DORA'))).toEqual(['dora']);
-    // The exact handle comes first, then the profiles that start with it.
-    await giveProfile((await createAccount({ handle: 'bobby-b', displayName: 'Bobby B' }, db)).id);
-    expect(handles(await find(alice.token, 'q=bobby'))).toEqual(['bobby', 'bobby-b']);
-  });
-
-  it('I70 (review of #97, item 2): never lists a house account or a market maker, even by exact handle', async () => {
+  it('I70: shows any trader, profile or not, but never a house account or a market maker', async () => {
     const { alice } = await pair();
+    await personWithToken('bobby'); // signed up, nothing public
     const market = await makeMarket((await makeTrader('carol')).id, 'm');
-    expect(handles(await find(alice.token, 'q=carol'))).toEqual(['carol']); // she opened the market: a profile
+    expect(handles(await find(alice.token, 'q=bob'))).toEqual(['bob', 'bobby']);
     expect(handles(await find(alice.token, 'q=market'))).toEqual([]);
     expect(handles(await find(alice.token, `q=${encodeURIComponent(`market:${market.slug}`)}`))).toEqual([]);
     expect(handles(await find(alice.token, 'q=maker'))).toEqual([]);
-    expect(handles(await find(alice.token, 'q=bank-1'))).toEqual([]); // the house account `earn` paid alice from
+    expect(handles(await find(alice.token, 'q=bank'))).toEqual([]); // the house account `earn` paid alice from
   });
 
-  it('I70 (review of #97, item 3): never shows a ban, for an account with a profile or without one', async () => {
-    const { alice, bob } = await pair();
-    await giveProfile(bob.account.id);
-    await personWithToken('dora'); // no profile
-    const admin = await personWithToken('admin', ['read', 'trade', 'admin']);
-    for (const handle of ['bob', 'dora']) {
-      const r = await api('POST', `/accounts/${handle}/ban`, { token: admin.token, body: { reason: 'Spam.' } });
-      expect(r.status).toBe(200);
-    }
-    for (const q of ['bob', 'dora']) {
-      const r = await find(alice.token, `q=${q}`);
-      expect(r.body.items).toEqual([
-        { handle: q, displayName: q, isBot: false, official: false, url: expect.any(String) },
-      ]);
-      expect(JSON.stringify(r.body)).not.toContain('banned');
-    }
-    // dora has no profile, so nothing else shows her either.
-    expect((await api('GET', '/accounts/dora', { token: alice.token })).status).toBe(404);
-  });
-
-  it('I70 (review of #97, item 2): draws from its own, smaller bucket, so searching never uses up what a send needs', async () => {
+  it('I70 (review of #97): draws from its own, smaller bucket, so searching never uses up what a send needs', async () => {
     const { alice } = await pair();
-    await giveProfile((await createAccount({ handle: 'zed', displayName: 'Zed' }, db)).id);
+    await createAccount({ handle: 'zed', displayName: 'Zed' }, db);
     const saved = {
       burst: process.env.API_SEARCH_RATE_LIMIT_BURST,
       perSecond: process.env.API_SEARCH_RATE_LIMIT_PER_SECOND,
@@ -532,9 +498,7 @@ describe('GET /accounts?q=, finding whom to send money to (issue #70)', () => {
   it('I70: is bounded: a short query, at most 10 results, wildcards taken literally, signed in only', async () => {
     const { alice } = await pair();
     for (let i = 0; i < 12; i += 1) {
-      await giveProfile(
-        (await createAccount({ handle: `twin-${String(i).padStart(2, '0')}`, displayName: `Twin ${i}` }, db)).id,
-      );
+      await createAccount({ handle: `twin-${String(i).padStart(2, '0')}`, displayName: `Twin ${i}` }, db);
     }
     expect(handles(await find(alice.token, 'q=twin'))).toHaveLength(8);
     expect(handles(await find(alice.token, 'q=twin&limit=10'))).toHaveLength(10);

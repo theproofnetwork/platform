@@ -8,7 +8,7 @@ import { ExactTime } from '@/components/ExactTime';
 import { HoverPopover } from '@/components/ui';
 import { day } from '@/lib/format';
 import { userPath, verifierPath } from '@/lib/paths';
-import { isPlainHttps, repoName, type SubmissionJson } from '@/lib/submissions';
+import { isExport, isPlainHttps, locatorName, repoName, type SubmissionJson } from '@/lib/submissions';
 
 /**
  * A solved problem's mark beside its title (#78), in place of "Submit proof": "Proved", in the colour of YES.
@@ -25,10 +25,15 @@ export function SolvedMark({
   /** The problem's submissions page. */
   submissions: string;
 }) {
-  const git = proof.locator.git;
-  // The proof file at its commit when the verifier says where it is, else the commit.
+  const git = isExport(proof.locator) ? null : proof.locator.git;
+  // The proof file at its commit when the verifier says where it is, else the commit; an uploaded export
+  // (issue #33) has its own page only, as its source is only its submitter's word.
   const source =
-    proof.sourceUrl && isPlainHttps(proof.sourceUrl) ? proof.sourceUrl : `${git.repoUrl}/commit/${git.commit}`;
+    proof.sourceUrl && isPlainHttps(proof.sourceUrl)
+      ? proof.sourceUrl
+      : git
+        ? `${git.repoUrl}/commit/${git.commit}`
+        : proof.url;
   return (
     <HoverPopover
       align="end"
@@ -74,9 +79,15 @@ export function SolvedMark({
         )}
         <dt className="text-muted">Source</dt>
         <dd className="min-w-0 truncate">
-          <a href={source} target="_blank" rel="noopener noreferrer" className="font-mono text-xs hover:underline">
-            {repoName(git.repoUrl)}@{git.commit.slice(0, 7)} ↗
-          </a>
+          {git ? (
+            <a href={source} target="_blank" rel="noopener noreferrer" className="font-mono text-xs hover:underline">
+              {repoName(git.repoUrl)}@{git.commit.slice(0, 7)} ↗
+            </a>
+          ) : (
+            <Link href={source} className="font-mono text-xs hover:underline">
+              {locatorName(proof.locator)}
+            </Link>
+          )}
         </dd>
       </dl>
       <div className="mt-3 flex justify-between gap-3 border-t border-rule-soft pt-2">

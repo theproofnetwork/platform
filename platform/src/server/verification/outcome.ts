@@ -17,8 +17,8 @@ import type { Alarms } from './alarms';
  *     yet, so it holds the market open until operators act.
  *
  * A `couldnt_finish` says nothing about the proof (often our limits did it), so
- * it is no verdict for NO either (issue #85; `docs/ai-notes/market-lifecycle.md`,
- * problem 2): one made by the due date holds the market for `RESUBMIT_WINDOW_MS`
+ * it is no verdict for NO either (issue #85):
+ * one made by the due date holds the market for `RESUBMIT_WINDOW_MS`
  * after its result, and its author may submit the same code again meanwhile,
  * also past the due date. That submission counts as made when the first one was
  * (`countsAt`). After the window it counts as not verified.
@@ -206,9 +206,13 @@ export async function resubmitWindows(
         eq(submissions.status, 'couldnt_finish'),
         gt(submissions.decidedAt, since),
         notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
+        // The same code judged since: the same repository, commit and values, or the same uploaded export (issue #33).
         sql`not exists (select 1 from ${submissions} later where later.challenge_id = ${submissions.challengeId}
-          and later.verifier_id = ${submissions.verifierId} and later.repo_url = ${submissions.repoUrl}
-          and later.commit = ${submissions.commit} and later.params = ${submissions.params}
+          and later.verifier_id = ${submissions.verifierId}
+          and ((later.repo_url = ${submissions.repoUrl} and later.commit = ${submissions.commit}
+                and later.params = ${submissions.params})
+            or (${submissions.exportBytes} is not null and later.export_bytes is not null
+                and later.sha256 = ${submissions.sha256}))
           and later.status in ('passed', 'rejected'))`,
       ),
     )

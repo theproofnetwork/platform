@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { accounts } from '@/db/schema';
 import { clearDevOutbox, devOutbox } from '@/server/mail';
 import { mailMentions, MENTION_MAIL_BUDGET } from '@/server/mentions';
+import { postComment } from '@/server/comments';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers';
 
@@ -188,21 +189,31 @@ describe('a linked comment', () => {
 });
 
 describe('people only', () => {
-  it('leave out bots’ comments and their threads, and count what is left', async () => {
+  it('leave out agents’ comments (an agent’s account, or sent with an API key) and their threads, and count what is left', async () => {
     const alice = await personWithToken('alice');
     const robot = await personWithToken('robot');
     await db.update(accounts).set({ isBot: true }).where(eq(accounts.id, robot.account.id));
     const market = await openMarket(alice.token);
+    // Alice in her browser: a session, not an API key.
+    const web = async (body: string, parentId?: string) =>
+      postComment({ problemId: market.problemId, accountId: alice.account.id, body, parentId, via: 'web' });
 
-    const human = await post(alice.token, market.problemId, 'a person');
+    const human = await web('a person');
     const botReply = await post(robot.token, market.problemId, 'a bot reply', human.id);
-    await post(alice.token, market.problemId, 'a person under a bot', botReply.id);
-    const humanReply = await post(alice.token, market.problemId, 'a person reply', human.id);
+    await web('a person under a bot', botReply.id);
+    const humanReply = await web('a person reply', human.id);
     await post(robot.token, market.problemId, 'a bot');
+    // Alice's agent, with her API key: an agent's comment on a person's account (#262).
+    const viaApi = await post(alice.token, market.problemId, 'her agent');
+    expect(viaApi.agent).toBe(true);
 
     const all = await api('GET', `/problems/${market.problemId}/comments`);
-    expect(all.body.total).toBe(5);
-    expect(all.body.comments).toHaveLength(2);
+    expect(all.body.total).toBe(6);
+    expect(all.body.comments).toHaveLength(3);
+    const agentOf = Object.fromEntries(
+      [...all.body.comments, ...all.body.replies].map((c: { body: string; agent: boolean }) => [c.body, c.agent]),
+    );
+    expect(agentOf).toMatchObject({ 'a person': false, 'a bot': true, 'her agent': true, 'a bot reply': true });
 
     const people = await api('GET', `/problems/${market.problemId}/comments?humans=true`);
     expect(people.body.total).toBe(2);
@@ -212,6 +223,7 @@ describe('people only', () => {
 
     const replies = await api('GET', `/comments/${human.id}/replies?humans=true`);
     expect(replies.body.replies.map((c: { id: string }) => c.id)).toEqual([humanReply.id]);
+    expect((await api('GET', `/comments/${viaApi.id}`)).body.agent).toBe(true);
   });
 });
 

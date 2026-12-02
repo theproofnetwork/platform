@@ -9,6 +9,8 @@ import {
   TRANSFER_DAILY_MAX_MICRO,
   TRANSFER_MIN_MICRO,
   TRANSFER_WINDOW_HOURS,
+  TRANSFERS_ENABLED,
+  TRANSFERS_PAUSED_MESSAGE,
 } from '@/lib/transfer-limits';
 import { cleanTransferNote, TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { ApiError } from './api/errors';
@@ -41,6 +43,11 @@ import { presentTransfer, type TransferView } from './views';
  * - A banned account (issue #80) can't send, but can still receive.
  * - A transfer is at least `TRANSFER_MIN_MICRO` (0.01), against flooding a
  *   recipient with dust; how often is bounded by the account's rate limit.
+ *
+ * Paused (issue #285): while `TRANSFERS_ENABLED` is off, `sendTransfer`, the
+ * only code that writes a `transfers` row, refuses every new send with
+ * `403 transfers_paused`. A retry with the key of a transfer sent before the
+ * pause still answers with that transfer, so nobody is told it failed.
  */
 
 export interface SendInput {
@@ -152,6 +159,8 @@ async function runTransfer(
     const replay = await findByKey(tx, input.fromAccountId, input.idempotencyKey);
     if (replay) return replayOf(tx, replay, input, input.note);
   }
+  // Paused (issue #285): no new transfer. A retry of one sent before the pause still gets it back, above.
+  if (!TRANSFERS_ENABLED) throw new ApiError(403, 'transfers_paused', TRANSFERS_PAUSED_MESSAGE);
 
   const [recipient] = await tx
     .select()

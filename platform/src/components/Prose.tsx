@@ -2,7 +2,8 @@ import { cn, SectionHeading } from './ui';
 
 /*
  * The building blocks of a page of running text (`/about`, `/privacy`): a
- * narrow column, section headings, paragraphs, lists and inline links.
+ * column as wide as every other page (#243) whose text keeps a readable line length, section headings, paragraphs,
+ * lists and inline links.
  */
 
 export function ProsePage({
@@ -15,8 +16,8 @@ export function ProsePage({
   children: React.ReactNode;
 }) {
   return (
-    <main className="mx-auto max-w-[640px]">
-      <h1 className="mt-2 text-center font-serif text-[26px] leading-tight font-normal">{title}</h1>
+    <main className="max-w-[75ch]">
+      <h1 className="mt-2 font-serif text-[26px] leading-tight font-normal">{title}</h1>
       {intro && <p className="mt-4 leading-relaxed">{intro}</p>}
       {children}
     </main>

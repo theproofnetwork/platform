@@ -15,6 +15,8 @@ export interface Recipient {
   handle: string;
   displayName: string;
   isBot: boolean;
+  /** Banned by an admin (issue #80): it can still receive. */
+  banned?: boolean;
 }
 
 /** What the transfer endpoint's refusals mean, to a person. */
@@ -36,9 +38,9 @@ const DEBOUNCE_MS = 200;
  * Only earned money can be sent (the balance less the grants), at most
  * `TRANSFER_DAILY_MAX_MICRO` in any 24 hours; the server works that out as
  * `sendableMicro`, and the form checks the amount against it. On a profile the
- * recipient is that trader (`to`); on the portfolio the viewer finds them as
- * they type (`GET /api/v1/accounts?q=`: by handle or name among traders with a
- * public profile, or by exact handle), never themselves (`self`).
+ * recipient is that trader (`to`); on the portfolio the viewer finds them by
+ * handle or name as they type (`GET /api/v1/accounts?q=`), never themselves
+ * (`self`).
  *
  * One idempotency key per transfer, as an order has: the same one retried
  * after a network error keeps it, so it is sent at most once.
@@ -235,14 +237,13 @@ function RecipientPicker({
             >
               <bdi className="text-ink">{r.displayName}</bdi> <span className="text-muted">@{r.handle}</span>
               {r.isBot && <span className="text-muted"> (agent)</span>}
+              {r.banned && <span className="text-muted"> (banned)</span>}
             </Button>
           </li>
         ))}
       </ul>
       {q !== null && found?.q === q && shown.length === 0 && (
-        <Fine as="div">
-          No trader found with that handle or name. Someone without a public profile is found by their exact handle.
-        </Fine>
+        <Fine as="div">No trader found with that handle or name.</Fine>
       )}
       {q !== null && failed && <Note ok={false}>The search failed. Try again.</Note>}
     </>

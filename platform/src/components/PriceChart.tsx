@@ -43,6 +43,7 @@ export function PriceChart({
   colors,
   linear: linearProp,
   onFocusLine,
+  onPickLine,
   legend = true,
 }: {
   points: ChartPoint[];
@@ -61,6 +62,11 @@ export function PriceChart({
   linear?: boolean;
   /** Told when a legend entry is focused (`null` when left), so the page can bring the same market forward elsewhere. */
   onFocusLine?: (i: number | null) => void;
+  /**
+   * Given, a click with a mouse or pen on a line (within a few pixels of it, where the pointer is) picks it, and
+   * hovering near one brings it forward. Not by touch: there a tap reads the prices, and a line is too thin to aim at.
+   */
+  onPickLine?: (i: number) => void;
   /** The legend under the chart; leave it out where the page lists the lines itself (the challenge page's "Solved by"). */
   legend?: boolean;
 }) {
@@ -168,10 +174,13 @@ export function PriceChart({
 
   // Even: the pointer snaps to the nearest fill. Linear: it reads the price in force.
   const [hoverPx, setHoverPx] = useState<number | null>(null);
+  // The pointer's height, for picking a line: only for a mouse or pen, and only when the chart picks.
+  const [hoverPy, setHoverPy] = useState<number | null>(null);
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const vx = ((e.clientX - r.left) / r.width) * width;
     setHoverPx(Math.min(Math.max(vx, pad.l), width - pad.r));
+    setHoverPy(onPickLine && e.pointerType !== 'touch' ? ((e.clientY - r.top) / r.height) * height : null);
   };
   const frac = hoverPx === null ? null : (hoverPx - pad.l) / span;
   const hoverK =
@@ -183,6 +192,22 @@ export function PriceChart({
   const hoverX = hoverK === null ? null : linear ? hoverPx : xk(hoverK);
   const hoverMs = hoverK === null || frac === null ? null : linear ? t0 + frac * (t1 - t0) : times[hoverK];
   const at = hoverK === null ? null : points[hoverK];
+  // The line under the pointer: the nearest at the pointer's fill, if within a few pixels of it.
+  let near: number | null = null;
+  if (at && hoverPy !== null && lines.length > 1) {
+    let best = 8;
+    for (const i of lines) {
+      const v = at.prices[i];
+      const d = v === null ? Infinity : Math.abs(y(v) - hoverPy);
+      if (d < best) [best, near] = [d, i];
+    }
+  }
+  const nearRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!onPickLine || nearRef.current === near) return;
+    nearRef.current = near;
+    onFocusLine?.(near);
+  }, [near, onPickLine, onFocusLine]);
   // Best first in the readout, the way the outcomes are listed.
   const readout = [...lines].reverse();
   const faded = (i: number) => lead !== null && lead !== i;
@@ -196,10 +221,11 @@ export function PriceChart({
           width="100%"
           role="img"
           aria-label="price history"
-          className="touch-pan-y"
+          className={`touch-pan-y ${near !== null ? 'cursor-pointer' : ''}`}
           onPointerMove={onMove}
           onPointerDown={onMove}
-          onPointerLeave={() => setHoverPx(null)}
+          onPointerLeave={() => (setHoverPx(null), setHoverPy(null))}
+          onClick={() => near !== null && onPickLine?.(near)}
         >
           {ticks.map((v) => (
             <g key={v}>

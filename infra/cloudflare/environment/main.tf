@@ -133,14 +133,47 @@ resource "cloudflare_r2_bucket_lifecycle" "files" {
         condition = { type = "Age", max_age = 604800 }
       }
     },
+    {
+      # Exports their submitters uploaded (issue #33): a submission takes one up to 3 days old, and a verdict
+      # keeps only its hash. Not locked, so junk goes too.
+      id         = "uploads"
+      enabled    = true
+      conditions = { prefix = "uploads/" }
+      delete_objects_transition = {
+        condition = { type = "Age", max_age = 604800 }
+      }
+      abort_multipart_uploads_transition = {
+        condition = { type = "Age", max_age = 86400 }
+      }
+    },
   ]
+}
+
+# Browsers upload exports straight to the bucket on a presigned URL (issue #33). Only a PUT, only from the
+# site, and the ETag is what a page may read back. Only the main host: the web Worker has no preview hosts
+# (`previewUrls: false` in platform/cloudflare.config.ts), and a local `dev:workers` signs for no store.
+# The URL's signature, not the origin, is what guards the bucket.
+resource "cloudflare_r2_bucket_cors" "files" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.files.name
+  rules = [{
+    id      = "export-uploads"
+    allowed = {
+      methods = ["PUT"]
+      origins = ["https://${var.web_host.name}"]
+      headers = ["content-type", "x-amz-checksum-sha256"]
+    }
+    expose_headers  = ["ETag"]
+    max_age_seconds = 3600
+  }]
 }
 
 resource "cloudflare_r2_bucket_lock" "files" {
   count       = var.keep_forever ? 1 : 0
   account_id  = var.account_id
   bucket_name = cloudflare_r2_bucket.files.name
-  rules = [for prefix in ["snapshots/", "evidence/"] : {
+  # In the order Cloudflare returns them, or every plan would swap them.
+  rules = [for prefix in ["evidence/", "snapshots/"] : {
     id        = trimsuffix(prefix, "/")
     enabled   = true
     prefix    = prefix

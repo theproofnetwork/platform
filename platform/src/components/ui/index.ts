@@ -39,3 +39,4 @@ export { Select, type SelectOption } from './Select';
 export { Table, TableBody, TableCaption, Td, Th } from './Table';
 export { Tabs, TabsContent, TabsList, TabsTrigger } from './Tabs';
 export { BoxHeading, Caption, EmptyState, Fine, SectionHeading } from './Text';
+export { UsernameField } from './UsernameField';

@@ -3,7 +3,7 @@ import { linkTargets, parseMarkdown, problemRefs } from './markdown-tree';
 import { pageOfPath } from './paths';
 
 /**
- * The pages a text links to (issue #18, `docs/ai-notes/search.md`): what a
+ * The pages a text links to (issue #18): what a
  * comment or a challenge's description says it builds on. Pure and client-safe;
  * `server/links.ts` resolves them to problems and records the links.
  *

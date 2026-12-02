@@ -309,8 +309,11 @@ describe('I92: the forms come back filled in, to send or not (#140)', () => {
         },
       }),
     );
-    for (const v of ['Twin primes', 'https://github.com/me/stmts', SHA, 'Stmts', '2030-01-31T23:59', 'twin-2030'])
+    for (const v of ['Twin primes', 'https://github.com/me/stmts', SHA, 'Stmts', '2030-01-31T23:59'])
       expect(html).toContain(`value="${v}"`);
+    // F-171-AC9: no custom URL any more; a slug kept in an old draft is not offered.
+    expect(html).not.toContain('twin-2030');
+    expect(html).not.toContain('Custom URL');
     expect(html).toContain('Why it matters</textarea>');
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*>Open market<\/button>/);
   });
@@ -321,7 +324,7 @@ describe('I92: the forms come back filled in, to send or not (#140)', () => {
     expect(html).not.toContain('>Open market<');
   });
 
-  it('another due date, with the statement, due date and slug kept', () => {
+  it('another due date, with the statement and due date kept, and no custom slug (#171)', () => {
     const targets = [
       { challengeId: 'c1', title: 'One', verifier: 'Lean', ready: true, checks: false, dues: [] },
       { challengeId: 'c2', title: 'Two', verifier: 'Lean', ready: true, checks: false, dues: [] },
@@ -337,7 +340,7 @@ describe('I92: the forms come back filled in, to send or not (#140)', () => {
     );
     expect(html).toMatch(/<option value="1" selected="">Two/);
     expect(html).toContain('value="2031-01-01T00:00"');
-    expect(html).toContain('value="two-2031"');
+    expect(html).not.toContain('two-2031');
   });
 });
 
