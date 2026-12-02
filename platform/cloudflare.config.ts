@@ -17,6 +17,8 @@ const env = prod
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
       // Near the database, as staging (below), where it cut page times by three to five (#280).
       placement: { mode: 'smart' } as const,
+      // Public since 2026-12-02: no site password, and no secret for one (a declared secret must be set to deploy).
+      siteGate: false,
     }
   : {
       name: 'proofexchange-web-dev',
@@ -30,6 +32,8 @@ const env = prod
       // Run near the database rather than at the visitor's edge: a page makes several round trips to Postgres,
       // each one across an ocean from a far edge. Cloudflare moves the Worker once it has seen enough traffic.
       placement: { mode: 'smart' } as const,
+      // Behind the shared login (server/site-gate.ts) until it opens.
+      siteGate: true,
     };
 
 // The account proofmarket; never whichever account the login defaults to.
@@ -81,8 +85,7 @@ export default defineConfig({
       // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).
       EXPORT_UPLOAD_URL: bindings.text(`https://${ACCOUNT_ID}.r2.cloudflarestorage.com`),
       // The shared login in front of the site (server/site-gate.ts). No password: public.
-      SITE_USER: bindings.text('qed'),
-      SITE_PASSWORD: bindings.secret(),
+      ...(env.siteGate ? { SITE_USER: bindings.text('qed'), SITE_PASSWORD: bindings.secret() } : {}),
       // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.
       VERIFY: bindings.worker({ worker: env.verify, exportName: 'Machines' }),
       DB: bindings.hyperdrive({ id: env.hyperdrive }),
