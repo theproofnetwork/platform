@@ -629,7 +629,7 @@ export async function resolveIf(
         headline: verdict === 'yes' ? 1 : 0,
       })
       .where(eq(markets.id, marketId));
-    await queueResolutionMail(tx, market.problemId, marketId, holders);
+    await queueResolutionMail(tx, market.problemId, marketId, holders, verdict === 'yes' && submissionId !== null);
     return true;
   });
 
