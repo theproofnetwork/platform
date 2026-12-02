@@ -12,7 +12,7 @@ import { ApiError } from './api/errors';
 import { clientIp } from './api/http';
 import { isUserBanned, requireUserNotBanned } from './bans';
 import { browserSignInUrl, revokeUnprovenAccess } from './better-auth';
-import { institutionForEmail } from './institution-domains';
+import { institutionFor } from './invites';
 import { sendMail } from './mail';
 import { userForEmail } from './onboarding';
 import { consume, rateLimitHeaders, type RateLimitConfig } from './ratelimit';
@@ -135,11 +135,11 @@ function hashCode(code: string): string {
  */
 export async function requestAgentCode(rawEmail: string, database: Database = getDb()): Promise<void> {
   const email = normalizeEmail(rawEmail);
-  if (!institutionForEmail(email)) {
+  if (!(await institutionFor(email, database))) {
     throw new ApiError(
       422,
       'email_domain_not_allowed',
-      'accounts are open to approved institutional email domains only, without a +tag',
+      'accounts are open to approved institutional email domains and invited addresses only, without a +tag',
     );
   }
   const budget = await consume(`agent-code-mail:${email}`, MAIL_BUDGET);

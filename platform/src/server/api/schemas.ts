@@ -1731,3 +1731,47 @@ export const AgentLinkAnswerRequest = z
   })
   .strict()
   .meta({ id: 'AgentLinkAnswerRequest' });
+
+// -- invites (issue #276) -------------------------------------------------------
+
+export const InviteState = z.enum(['open', 'used', 'revoked', 'expired']).meta({
+  description:
+    '`open`: admits its address now. `used`: an account was made with it, and it admits that address for good. `revoked` or `expired`: admits nobody.',
+});
+
+export const AdminInviteRequest = z
+  .object({
+    email: z.email().max(254).meta({
+      description: 'The address to let in, whatever its domain. Without a `+tag`.',
+      example: 'ada@gmail.com',
+    }),
+    institution: z.string().trim().min(1).max(200).meta({
+      description: 'What the account shows as its institution, as on the ranking.',
+      example: 'Independent researcher',
+    }),
+    expiresAt: TimestampOrNull.optional().meta({
+      description: 'When the invite stops admitting the address if it isn’t used by then. Null or absent: never.',
+    }),
+  })
+  .meta({ id: 'AdminInviteRequest' });
+
+export const AdminInvite = z
+  .object({
+    id: Id,
+    email: z.string(),
+    institution: z.string(),
+    state: InviteState,
+    invitedBy: z.string().nullable().meta({ description: 'The handle of the admin who invited, or renewed it last.' }),
+    createdAt: Timestamp,
+    expiresAt: TimestampOrNull,
+    usedAt: TimestampOrNull,
+    usedBy: z.string().nullable().meta({ description: 'The handle of the account made with it.' }),
+    revokedAt: TimestampOrNull,
+  })
+  .meta({ id: 'AdminInvite' });
+
+export const AdminInviteList = z
+  .object({ items: z.array(AdminInvite).meta({ description: 'The newest 200, newest first.' }) })
+  .meta({ id: 'AdminInviteList' });
+
+export const AdminInviteQuery = z.object({ state: InviteState.optional() });

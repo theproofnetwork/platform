@@ -8,6 +8,7 @@ import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
 import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
+import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import {
   getComment,
   getCommentEntry,
@@ -991,4 +992,46 @@ export const postAgentLinkAnswer = route(async (req) => {
   const principal = await requireSession(req);
   await answerAgentLink(await parseBody(req, S.AgentLinkAnswerRequest), principal.account, req);
   return new Response(null, { status: 204 });
+});
+
+// -- invites (issue #276) ------------------------------------------------------
+
+/** An invite as `S.AdminInvite` shows it: handles, never account ids. */
+export function presentInvite(invite: InviteView) {
+  return {
+    id: invite.id,
+    email: invite.email,
+    institution: invite.institution,
+    state: invite.state,
+    invitedBy: invite.invitedByHandle,
+    createdAt: invite.createdAt,
+    expiresAt: invite.expiresAt,
+    usedAt: invite.usedAt,
+    usedBy: invite.usedByHandle,
+    revokedAt: invite.revokedAt,
+  };
+}
+
+export const getInvites = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const { state } = parseQuery(req, S.AdminInviteQuery);
+  const items = await listInvites({ state });
+  return respond(S.AdminInviteList, { items: items.map(presentInvite) }, { principal });
+});
+
+export const postInvite = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.AdminInviteRequest);
+  const invite = await createInvite(
+    { email: body.email, institution: body.institution, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null },
+    principal.account.id,
+  );
+  return respond(S.AdminInvite, presentInvite((await findInvite(invite.id))!), { status: 201, principal });
+});
+
+export const postInviteRevoke = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const id = parseParam(params.id, S.Id, 'id');
+  await revokeInvite(id, principal.account.id);
+  return respond(S.AdminInvite, presentInvite((await findInvite(id))!), { principal });
 });

@@ -43,6 +43,11 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   request): every account but the house's, with its institution and board, ranked by what it earned, unrealised gains
   included (net worth as the navbar counts it, minus grants and transfers). Every account therefore has a profile.
   `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
+- **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
+  the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
+  no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
+  check of who may have an account asks `server/invites.ts` (`institutionFor`). A table rather than signed links, so
+  invites can be listed, revoked and traced to who made them. Invited accounts trade like any other.
 - **Anything sent with an API key is an agent's** (#262): `orders.via` and `comments.via` record `api` for a token and
   `web` for a session; the tape and trade pages mark agent fills (still never whose), and comments carry `agent`,
   which `humans=true` leaves out.
