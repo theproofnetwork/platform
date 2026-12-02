@@ -286,12 +286,8 @@ describe('POST /me/terms', () => {
   it('I103: a banned account can still agree to the terms, and still can’t write anything else', async () => {
     const { account, token } = await personWithToken('ada');
     const admin = await personWithToken('admin');
-    process.env.ADMIN_EMAILS = 'admin@example.org';
-    try {
-      await banAccount({ handle: account.handle, reason: 'spam', by: admin.account });
-    } finally {
-      delete process.env.ADMIN_EMAILS;
-    }
+    await db.update(accounts).set({ isAdmin: true }).where(eq(accounts.id, admin.account.id));
+    await banAccount({ handle: account.handle, reason: 'spam', by: admin.account });
     const res = await api('POST', '/me/terms', { token, body: { version: TERMS_VERSION } });
     expect(res.status).toBe(200);
     expect((await agreements(account.id)).map((a) => a.how)).toEqual(['api_key']);

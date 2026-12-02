@@ -1,6 +1,5 @@
 'use client';
 
-import { X } from 'lucide-react';
 import { useRef } from 'react';
 import { cn } from './cn';
 
@@ -19,7 +18,7 @@ export function rememberOpen(cookie: string, open: boolean) {
  * API. From acceptodds.
  *
  * With `dismiss`, the heading shows only while folded: open, the section
- * folds away by a × in its top right corner instead, labelled `dismiss`.
+ * folds away by a quiet text button below its content, reading `dismiss`.
  */
 export function Collapsible({
   cookie,
@@ -39,7 +38,7 @@ export function Collapsible({
   /** Merged into the heading's classes, e.g. to change its margins. */
   summaryClassName?: string;
   id?: string;
-  /** The × button's label: fold by it, the heading hidden while open. */
+  /** The text of the button below the content that folds it; the heading is hidden while open. */
   dismiss?: string;
   children: React.ReactNode;
 }) {
@@ -96,18 +95,19 @@ export function Collapsible({
           ›
         </span>
       </summary>
-      <div ref={body} className={cn(dismiss && 'relative')}>
+      <div ref={body}>
         {children}
         {dismiss && (
-          <button
-            type="button"
-            aria-label={dismiss}
-            title={dismiss}
-            className="absolute top-0 right-0 flex size-9 cursor-pointer items-center justify-center border border-rule bg-card text-subtle hover:border-ink hover:text-ink"
-            onClick={() => toggle(false)}
-          >
-            <X aria-hidden="true" strokeWidth={2} className="size-5" />
-          </button>
+          <div className="mt-2 text-center">
+            <button
+              type="button"
+              data-dismiss
+              className="cursor-pointer font-sans text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline"
+              onClick={() => toggle(false)}
+            >
+              {dismiss}
+            </button>
+          </div>
         )}
       </div>
     </details>

@@ -11,7 +11,7 @@ docker compose -f docker-compose.dev.yml up -d --wait   # Postgres on 127.0.0.1:
 cp .env.example .env                                     # then set BETTER_AUTH_SECRET
 npm run db:migrate
 npm run db:seed -- --reset                               # fake data and the dev admin (prints its password and a token)
-npm run dev                                              # sign in at /sign-in as dev@ or admin@proofexchange.test
+npm run dev                                              # sign in at /sign-in as dev@ or admin@proofexchange.test, or pro@example.com
 npm run lint && npm run typecheck && npm test            # unit tests
 npm run test:integration                                 # against TEST_DATABASE_URL
 npm run db:generate                                      # after changing src/db/schema.ts or verify-schema.ts
@@ -27,7 +27,9 @@ npm run institutions:build                               # regenerate config/ins
 ## Sign-up and sign-in
 
 Ported from acceptodds (`server/better-auth.ts`, `server/onboarding.ts`). Sign-up is an institutional email and nothing
-else: the domain must be on `config/institution-domains.json` (generated; edit `institution-domains.curated.json`).
+else: the domain must be on `config/institution-domains.json` (generated; edit `institution-domains.curated.json`),
+or the exact address invited by an admin (`server/invites.ts`, `POST /admin/invites`, #276),
+with the institution the admin set. Ask `institutionFor`, never the domain list alone.
 It mails a 6-digit code and a link. Confirming makes the account and its grant, and `/verify-email` then asks for a
 name and an optional password. People sign in with a mailed link or that password.
 
@@ -50,9 +52,9 @@ comments. It goes through the same server functions as the API, so the data obey
 **When you add a feature, extend the seed** with a step that gives the feature data, so a fresh `db:seed` always shows
 the whole platform.
 
-The seed makes two ordinary accounts to test with (`scripts/seed-accounts.ts`): `dev@proofexchange.test`, a trader,
-and `admin@proofexchange.test`, an admin through `ADMIN_EMAILS` (set in `.env.example`). Both sign in at `/sign-in`
-with the password `1234`, or `SEED_DEV_PASSWORD`. Never seed a database with real users.
+The seed makes three ordinary accounts to test with (`scripts/seed-accounts.ts`): `dev@proofexchange.test`, a trader,
+`admin@proofexchange.test`, an admin (`accounts.is_admin`, which `npm run account:admin` sets elsewhere), and `pro@example.com`, a trader
+with the problem page's pro layout on (#211). All sign in at `/sign-in` with the password `1234`, or `SEED_DEV_PASSWORD`. Never seed a database with real users.
 
 ## UI components
 

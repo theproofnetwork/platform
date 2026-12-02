@@ -780,7 +780,7 @@ describe('quota', () => {
       await createSubmission({ marketId, accountId, locator, now: new Date(Date.now() - 60_000) });
     }
     const result = { sha256: sha, bundleSha256: 'b'.repeat(64), bytes: 5, keptFile: null };
-    await db.update(fetches).set({ status: 'done', result }).where(eq(fetches.commit, mine.commit));
+    await db.update(fetches).set({ status: 'done', result }).where(eq(fetches.commit, mine.commit!));
     expect(await finishSnapshots(db)).toBe(1);
     expect((await db.select().from(submissions).where(eq(submissions.id, mine.id)))[0].status).toBe('queued');
   });

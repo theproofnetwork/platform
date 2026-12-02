@@ -1,9 +1,15 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   A monthly budget that stops proofexchange from starting new verification machines. Create it
-  in us-east-1, after runner-nodes.yaml: it needs the user made there.
+  in us-east-1, after runner-nodes.yaml: it needs the user made there. One per environment, with
+  the same Suffix as its runner-nodes stack. The budget counts the whole account's cost.
 
 Parameters:
+  Suffix:
+    Type: String
+    Default: ''
+    AllowedValues: ['', '-prod']
+    Description: As in runner-nodes.yaml.
   AlertEmail:
     Type: String
     Description: Gets the budget alerts.
@@ -38,14 +44,14 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: [iam:AttachUserPolicy, iam:DetachUserPolicy]
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/proofexchange-node-scaler
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/proofexchange-node-scaler${Suffix}
                 Condition: { ArnEquals: { 'iam:PolicyARN': !Ref NoNewMachines } }
 
   Budget:
     Type: AWS::Budgets::Budget
     Properties:
       Budget:
-        BudgetName: proofexchange-nodes
+        BudgetName: !Sub 'proofexchange-nodes${Suffix}'
         BudgetType: COST
         TimeUnit: MONTHLY
         BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
@@ -68,5 +74,5 @@ Resources:
       Definition:
         IamActionDefinition:
           PolicyArn: !Ref NoNewMachines
-          Users: [proofexchange-node-scaler]
+          Users: [!Sub 'proofexchange-node-scaler${Suffix}']
       Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]

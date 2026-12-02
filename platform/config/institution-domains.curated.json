@@ -103,7 +103,8 @@
     "aist.go.jp": "AIST",
     "nii.ac.jp": "National Institute of Informatics",
     "baai.ac.cn": "Beijing Academy of Artificial Intelligence",
-    "pjlab.org.cn": "Shanghai AI Laboratory"
+    "pjlab.org.cn": "Shanghai AI Laboratory",
+    "qedmarket.com": "qedmarket"
   },
   "exclude": ["docomo.ne.jp", "cox.com", "yahoo.co.jp", "sapo.pt", "zoho.com"]
 }

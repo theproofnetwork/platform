@@ -1,6 +1,6 @@
 # Postgres on the VPS
 
-The proofexchange databases for the Cloudflare backend ([backend-redesign.md](../../docs/ai-notes/backend-redesign.md)): two Postgres 19 instances, **dev** and **prod**, on Benedict's VPS (`ben-docker-1`), each reached by Cloudflare through its own Tunnel. No public port.
+The proofexchange databases for the Cloudflare backend ([platform/BACKEND.md](../../platform/BACKEND.md)): two Postgres 19 instances, **dev** and **prod**, on Benedict's VPS (`ben-docker-1`), each reached by Cloudflare through its own Tunnel. No public port.
 
 | | dev | prod |
 |---|---|---|
@@ -9,7 +9,15 @@ The proofexchange databases for the Cloudflare backend ([backend-redesign.md](..
 | Compose services | `pg-dev`, `cloudflared-dev` | `pg-prod`, `cloudflared-prod` |
 
 - **Image:** `postgres:19.0`, `max_connections` 200. The data lives in the volumes `proofexchange-db_pgdata-<env>`.
-- **Database `proofexchange`** with three logins, none a superuser: `migrator` (owns the database), `app` and `verify` (may connect; the migrations grant their table rights). Each instance has its own passwords.
+- **Database `proofexchange`** with four logins, none a superuser: `migrator` (owns the database), `app`, `verify` and `dashboard` (may connect; the migrations grant their table rights, `platform/src/db/grants.ts`). Each instance has its own passwords.
+- **`dashboard`** is the admin dashboard's (dashboard.qedmarket.com, private repo `theproofnetwork/qedmarket-dashboard`). It reads everything but secrets and writes nothing: its transactions are read-only and time out after 10 s. On an instance made before it existed, add it once as `postgres`, with a new `DASHBOARD_PASSWORD` in `secrets/<env>.env`, then run the migrations (they apply its grants):
+
+  ```sql
+  CREATE ROLE dashboard LOGIN PASSWORD '...';
+  ALTER ROLE dashboard SET default_transaction_read_only = on;
+  ALTER ROLE dashboard SET statement_timeout = '10s';
+  GRANT CONNECT ON DATABASE proofexchange TO dashboard;
+  ```
 - **TLS:** required for every network connection, TLS 1.3 only. The certificates come from our own CA. Clients should use `sslmode=verify-full` with [`ca.crt`](ca.crt) (in this directory, public) as the root. Its private key stays on the VPS.
 - **Who can connect:** the instance's tunnel (cloudflared shares a Docker network with its Postgres only) and the VPS itself through the loopback port. The superuser `postgres` can't log in over the network at all; it is for `docker exec -u postgres <container> psql`.
 

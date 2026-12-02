@@ -285,7 +285,7 @@ function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: 
   const costMicro = costToMicro(costToTrade(board.q, index, delta, board.b));
   // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
   if (costMicro === 0n) {
-    throw new EngineError('invalid_size', 'too small a trade: it would cost 0 𝕚', {
+    throw new EngineError('invalid_size', 'too small a trade: it would cost 0 $𝕚', {
       sharesMicro: sharesMicro.toString(),
     });
   }
@@ -560,10 +560,32 @@ export async function resolve(
   submissionId: string | null,
   database: Db = getDb(),
 ): Promise<boolean> {
+  return resolveIf(marketId, async () => ({ verdict, submissionId }), database);
+}
+
+/** How a market resolves: the verdict, and on YES the submission that solved it. */
+export interface Resolution {
+  verdict: Verdict;
+  submissionId: string | null;
+}
+
+/**
+ * Resolve a market as `decide` says, or leave it open when it says `null`. `decide` runs inside
+ * the transaction, after the market's lock and only on an open, unpaused market, so what it reads is
+ * what the market resolves on (`verification/outcome.ts`). Idempotent as `resolve`.
+ */
+export async function resolveIf(
+  marketId: string,
+  decide: (tx: Executor, market: schema.Market) => Promise<Resolution | null>,
+  database: Db = getDb(),
+): Promise<boolean> {
   const resolved = await database.transaction(async (tx) => {
     const market = await lockMarket(tx, marketId);
     // Checked under the lock: a pause or void that committed first wins.
     if (market.status !== 'open' || market.pausedAt) return false;
+    const decided = await decide(tx, market);
+    if (!decided) return false;
+    const { verdict, submissionId } = decided;
 
     const board = await readBoard(tx, market);
     const winner = board.rows.find((r) => r.label === verdict);

@@ -1,15 +1,13 @@
-import { redirect } from 'next/navigation';
-import { queryString } from '@/lib/paths';
-import { MarketsView } from './markets-view';
+import { Suspense } from 'react';
+import { MarketsSkeleton } from '@/components/Skeleton';
+import { cookies } from 'next/headers';
+import { MarketsView, ONBOARDING_COOKIE } from './markets-view';
 
 export const dynamic = 'force-dynamic';
 
-/** What the markets page takes: an old link to the home page's list with one of these goes there. */
-const LIST_PARAMS = ['q', 'status', 'sort', 'list', 'cursor'];
-
 /**
- * The dashboard (#76, #78): what qedmarket is, how it works in four steps, and the viewer's positions, the problems
- * they follow and the trending ones. Every market, searched and filtered, is on `/markets`.
+ * The home page (#76, #78, #171): what qedmarket is, how it works in four steps, then every market, searched,
+ * filtered and sorted, with the viewer's positions and the problems they follow first.
  */
 export default async function Dashboard({
   searchParams,
@@ -17,6 +15,14 @@ export default async function Dashboard({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  if (LIST_PARAMS.some((k) => sp[k] !== undefined)) redirect(`/markets${queryString(sp)}`);
-  return <MarketsView searchParams={Promise.resolve(sp)} mode="dashboard" />;
+  // The frame shows at once and the markets stream in when read (#289). Keyed by the query, so a new search shows
+  // the placeholder again rather than the old results.
+  return (
+    <Suspense
+      key={JSON.stringify(sp)}
+      fallback={<MarketsSkeleton intro={(await cookies()).get(ONBOARDING_COOKIE)?.value !== '0'} />}
+    >
+      <MarketsView searchParams={Promise.resolve(sp)} mode="dashboard" />
+    </Suspense>
+  );
 }

@@ -8,13 +8,14 @@ import { requireReady } from './challenges';
 import { imagesOf, wantImages } from './compute/images';
 import { runSubmission, subjectOf } from './compute/submission';
 import { wakeMachines } from './compute/wake';
+import { uploadedExport } from './exports';
 import type { Db } from './ledger';
 import type { Alarms } from './verification/alarms';
 import { afterVerdict } from './verification/outcome';
 
 /**
- * What operators do about work the platform can't finish alone (issue #109;
- * `docs/ai-notes/market-lifecycle.md`, problem 3). A `stalled` submission
+ * What operators do about work the platform can't finish alone (issue #109).
+ * A `stalled` submission
  * holds every market it counts for open, past its due date: an admin retries
  * it or gives up on it. All of it is admin-only API.
  */
@@ -29,14 +30,18 @@ async function stalledOr409(id: string, database: Db): Promise<Submission> {
 /**
  * Runs a stalled submission again: it goes back to `queued` with a new run,
  * paid by its author as the first was. Only while it still counts for an
- * unresolved market (it was made by that market's due date), only once it
+ * unresolved market (it counts as made by that market's due date, `countsAt`:
+ * a resubmission after a `couldnt_finish` keeps the first one's time), only once it
  * was copied, and only while its verifier can run.
  */
 export async function retrySubmission(id: string, database: Db = getDb()): Promise<Submission> {
   const stalled = await stalledOr409(id, database);
-  if (!stalled.bundleSha256) {
+  // An uploaded export (issue #33) has nothing to copy: its file is in the store, if it is still kept.
+  if (!stalled.bundleSha256 && stalled.exportBytes === null) {
     throw new ApiError(409, 'not_copied', 'its repository was never copied, so there is nothing to run; give up on it');
   }
+  // The store deletes uploads after a few days: a run of one that is gone could only stall again.
+  if (stalled.exportBytes !== null) await uploadedExport(stalled.accountId, stalled.sha256, database, new Date(), 409);
   const [counted] = await database
     .select({ id: markets.id })
     .from(markets)
@@ -45,7 +50,7 @@ export async function retrySubmission(id: string, database: Db = getDb()): Promi
         eq(markets.challengeId, stalled.challengeId),
         eq(markets.verifierId, stalled.verifierId),
         eq(markets.status, 'open'),
-        gte(markets.dueAt, stalled.createdAt),
+        gte(markets.dueAt, stalled.countsAt),
       ),
     )
     .limit(1);
@@ -134,7 +139,7 @@ export async function warnOfHeld(database: Db, alarms: Alarms, now: Date = new D
       and(
         eq(submissions.challengeId, markets.challengeId),
         eq(submissions.verifierId, markets.verifierId),
-        lte(submissions.createdAt, markets.dueAt),
+        lte(submissions.countsAt, markets.dueAt),
         eq(submissions.status, 'stalled'),
       ),
     )

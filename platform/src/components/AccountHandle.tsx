@@ -3,18 +3,20 @@
 import { BadgeCheck } from 'lucide-react';
 import { cn, Tip } from '@/components/ui';
 
-/** What the tick beside the platform's own account means, shown at once on hover or focus (#78). */
-export const OFFICIAL_ACCOUNT_TITLE = 'Official: the platform’s own account, run by the qedmarket team';
+/** What the official tick means, shown at once on hover or focus (#78, #244). */
+export const OFFICIAL_ACCOUNT_TITLE = 'Official: the platform’s own account or an admin, on the qedmarket team';
 
 /**
- * The official tick beside an account: only for the platform's own account, @qedmarket (`official`, from its
- * `is_platform` flag, never from its handle or name; #78). Nothing for anyone else.
+ * The official tick beside an account: only for the platform's own account, @qedmarket, and the admins (`official`,
+ * from `is_platform or is_admin`, never from a handle or name; #78, #244). Nothing for anyone else.
  */
 export function AccountTick({ official, className }: { official: boolean; className?: string }) {
   if (!official) return null;
+  // `align-middle`: in running text (the ranking, link lists) the tick's centre sits on the middle of the lowercase
+  // letters, as the eye expects; it was 2.5px high at 15px with `align-[-0.15em]` (#269). In a flex row it is ignored.
   return (
     <Tip content={OFFICIAL_ACCOUNT_TITLE}>
-      <span tabIndex={0} className={cn('inline-flex self-center align-[-0.15em]', className)}>
+      <span tabIndex={0} className={cn('inline-flex self-center align-middle', className)}>
         <BadgeCheck aria-label="official account" strokeWidth={1.75} className="size-[1.1em] text-accent" />
       </span>
     </Tip>

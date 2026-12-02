@@ -1,6 +1,6 @@
 {
-  "id": "96e243a0-d6d2-4ec8-89eb-4faeaf92f322",
-  "prevId": "8f618018-ad11-42a9-9946-ab891534f163",
+  "id": "a044be02-58c6-491e-b9b2-d86e3c9a1b92",
+  "prevId": "6fe7cb25-3d5b-4e2e-81e9-24bfff423035",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -187,6 +187,20 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "pro_layout": {
+          "name": "pro_layout",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "show_institution": {
+          "name": "show_institution",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "balance_micro": {
           "name": "balance_micro",
@@ -1724,20 +1738,14 @@
       "name": "market_mail_deliveries",
       "schema": "",
       "columns": {
-        "id": {
-          "name": "id",
-          "type": "bigserial",
-          "primaryKey": true,
+        "mail_id": {
+          "name": "mail_id",
+          "type": "bigint",
+          "primaryKey": false,
           "notNull": true
         },
         "account_id": {
           "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "problem_id": {
-          "name": "problem_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1762,20 +1770,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "budgeted": {
-          "name": "budgeted",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "next_try_at": {
-          "name": "next_try_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
         },
         "claimed_at": {
           "name": "claimed_at",
@@ -1802,13 +1796,13 @@
           "name": "market_mail_deliveries_pending_idx",
           "columns": [
             {
-              "expression": "problem_id",
+              "expression": "mail_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             },
             {
-              "expression": "id",
+              "expression": "account_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1828,12 +1822,6 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "problem_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
           "isUnique": false,
@@ -1843,6 +1831,19 @@
         }
       },
       "foreignKeys": {
+        "market_mail_deliveries_mail_id_market_mails_id_fk": {
+          "name": "market_mail_deliveries_mail_id_market_mails_id_fk",
+          "tableFrom": "market_mail_deliveries",
+          "tableTo": "market_mails",
+          "columnsFrom": [
+            "mail_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "market_mail_deliveries_account_id_accounts_id_fk": {
           "name": "market_mail_deliveries_account_id_accounts_id_fk",
           "tableFrom": "market_mail_deliveries",
@@ -1855,22 +1856,17 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "market_mail_deliveries_problem_id_problems_id_fk": {
-          "name": "market_mail_deliveries_problem_id_problems_id_fk",
-          "tableFrom": "market_mail_deliveries",
-          "tableTo": "problems",
-          "columnsFrom": [
-            "problem_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "market_mail_deliveries_mail_id_account_id_pk": {
+          "name": "market_mail_deliveries_mail_id_account_id_pk",
+          "columns": [
+            "mail_id",
+            "account_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
@@ -1883,101 +1879,6 @@
           "value": "\"market_mail_deliveries\".\"status\" in ('pending', 'sent', 'failed', 'skipped')"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.market_mail_items": {
-      "name": "market_mail_items",
-      "schema": "",
-      "columns": {
-        "market_id": {
-          "name": "market_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "delivery_id": {
-          "name": "delivery_id",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "market_mail_items_delivery_idx": {
-          "name": "market_mail_items_delivery_idx",
-          "columns": [
-            {
-              "expression": "delivery_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "market_mail_items_market_id_markets_id_fk": {
-          "name": "market_mail_items_market_id_markets_id_fk",
-          "tableFrom": "market_mail_items",
-          "tableTo": "markets",
-          "columnsFrom": [
-            "market_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "market_mail_items_account_id_accounts_id_fk": {
-          "name": "market_mail_items_account_id_accounts_id_fk",
-          "tableFrom": "market_mail_items",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "market_mail_items_delivery_id_market_mail_deliveries_id_fk": {
-          "name": "market_mail_items_delivery_id_market_mail_deliveries_id_fk",
-          "tableFrom": "market_mail_items",
-          "tableTo": "market_mail_deliveries",
-          "columnsFrom": [
-            "delivery_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "market_mail_items_market_id_account_id_pk": {
-          "name": "market_mail_items_market_id_account_id_pk",
-          "columns": [
-            "market_id",
-            "account_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.market_mails": {
@@ -2009,16 +1910,9 @@
           "notNull": true,
           "default": "'{}'::uuid[]"
         },
-        "by_proof": {
-          "name": "by_proof",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "grouped_at": {
-          "name": "grouped_at",
-          "type": "timestamp with time zone",
+        "mail_id": {
+          "name": "mail_id",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },
@@ -2050,20 +1944,29 @@
           "name": "market_mails_waiting_idx",
           "columns": [
             {
-              "expression": "problem_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "grouped_at is null",
+          "where": "mail_id is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "market_mails_mail_idx": {
+          "name": "market_mails_mail_idx",
+          "columns": [
+            {
+              "expression": "mail_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -4,6 +4,7 @@
  */
 import { eq } from 'drizzle-orm';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { prerender } from 'react-dom/static';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/navigation', () => ({
@@ -17,7 +18,10 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect ${to}`);
   },
 }));
-vi.mock('next/headers', () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => undefined }) }));
+vi.mock('next/headers', () => ({
+  headers: async () => new Headers(),
+  cookies: async () => ({ get: () => undefined }),
+}));
 
 import ProblemPage from '@/app/problems/[slug]/page';
 import ProblemSourcePage from '@/app/problems/[slug]/source/[[...path]]/page';
@@ -49,9 +53,11 @@ describe('#148: with GitHub unreachable', () => {
     const [problem] = await db.select().from(problems).where(eq(problems.id, market.problemId));
     const slug = String(problem.number);
 
-    const page = renderToStaticMarkup(
+    // The page streams its content in after a placeholder (#289): read it all, as a browser ends up with it.
+    const { prelude } = await prerender(
       await ProblemPage({ params: Promise.resolve({ slug }), searchParams: Promise.resolve({}) }),
     );
+    const page = await new Response(prelude).text();
     expect(page).toContain('theorem');
     expect(page).toContain('collatz');
     expect(page).toContain(`href="/problems/${slug}/source/Challenges.lean#L3"`);

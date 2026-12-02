@@ -3,8 +3,8 @@ import { parseArgs } from 'node:util';
 import { sql } from 'drizzle-orm';
 
 /**
- * How fast search, sorting and links are at the size issue #18 aims for
- * (`docs/ai-notes/search.md`): by default 100,000 challenges with a problem
+ * How fast search, sorting and links are at the size issue #18 aims for:
+ * by default 100,000 challenges with a problem
  * and a market each, 1,000,000 trades and 200,000 comments. It fills a scratch database
  * with made-up rows by SQL (only the reads are measured, so the engine isn't
  * needed), then times each listing the home page and the API make, through the

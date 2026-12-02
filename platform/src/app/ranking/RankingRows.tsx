@@ -3,9 +3,10 @@
 import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
-import { Badge, Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
+import { Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
 import { money, pct, signedMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
+import { institutionBoardPath } from '@/lib/nav';
 
 /** A ranking row as the page hands it over: amounts as strings of micro-units. */
 export interface RankRow {
@@ -16,6 +17,8 @@ export interface RankRow {
   isBot: boolean;
   /** The platform's own account: the official tick (#78). */
   official: boolean;
+  /** The institution it signed up from (#239, #262); `null` for an agent's account. */
+  institution: string | null;
   profitMicro: string;
   roi: number | null;
   winRate: number | null;
@@ -66,11 +69,14 @@ function tone(v: number): string {
 export function RankingTable({
   rows,
   me,
+  withInstitution = false,
   columns,
   head,
 }: {
   rows: RankRow[];
   me: string | null;
+  /** An institution column, each name linking to its board (#239). */
+  withInstitution?: boolean;
   columns: number;
   head: React.ReactNode;
 }) {
@@ -129,13 +135,12 @@ export function RankingTable({
                       @{r.handle}
                     </Link>
                     <AccountTick official={r.official} className="ml-1" />
-                    {r.isBot && <Badge className="ml-2 align-middle">agent</Badge>}
                     {you && (
                       <span className="ml-2 font-sans text-xs font-normal text-muted">
                         {r.listed ? (
                           'you'
                         ) : (
-                          <Tip content="You're listed once you comment, open a market or submit a proof. Until then only you see this row.">
+                          <Tip content="This list leaves out agents' accounts. Only you see this row.">
                             <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
                               you, not listed
                             </span>
@@ -144,6 +149,15 @@ export function RankingTable({
                       </span>
                     )}
                   </Td>
+                  {withInstitution && (
+                    <Td className="pl-4 font-sans text-[13px] text-muted">
+                      {r.institution && (
+                        <Link href={institutionBoardPath(r.institution)} className="hover:underline">
+                          {r.institution}
+                        </Link>
+                      )}
+                    </Td>
+                  )}
                   <Td numeric className={`pl-5 ${tone(Number(r.profitMicro))}`}>
                     {signedMoney(BigInt(r.profitMicro), 0)}
                   </Td>

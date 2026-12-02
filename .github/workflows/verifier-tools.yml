@@ -1,0 +1,29 @@
+name: Verifier tools
+
+# The local tool that runs a verifier's manifest as the platform would. The Lean verifier, which tests with it too,
+# is in theproofnetwork/lean-verifier (#167).
+on:
+  pull_request:
+    paths: ["verifiers/**", ".github/workflows/verifier-tools.yml"]
+  push:
+    branches: [main]
+    paths: ["verifiers/**", ".github/workflows/verifier-tools.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+      - name: An image with a shell
+        run: |
+          image=ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
+          sudo mkdir -p /srv/root
+          docker export "$(docker create "$image" true)" | sudo tar -x -C /srv/root --exclude='dev/*'
+          sudo mkdir -p /srv/root/in /srv/root/out
+      - name: The local tool
+        run: sudo env ROOTFS=/srv/root python3 verifiers/tools/test_local.py

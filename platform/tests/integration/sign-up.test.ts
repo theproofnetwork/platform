@@ -4,7 +4,7 @@
  * from acceptodds' onboarding, magic-link and agent-code tests.
  */
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,9 +23,6 @@ beforeEach(async () => {
   await resetDatabase();
   clearDevOutbox();
   process.env.STARTING_BALANCE_MICRO = STARTING_MICRO.toString();
-});
-afterEach(() => {
-  delete process.env.ADMIN_EMAILS;
 });
 afterAll(closePool);
 
@@ -572,8 +569,7 @@ describe("the seed's accounts", () => {
     return cookieFrom(res);
   }
 
-  it('sign in with a password like anyone, and the admin is one through ADMIN_EMAILS', async () => {
-    process.env.ADMIN_EMAILS = SEED_ACCOUNTS.admin.email;
+  it('sign in with a password like anyone, and the admin is one through its account (is_admin)', async () => {
     const first = await upsertSeedAccount('dev', 'first-password-long', db);
     const again = await upsertSeedAccount('dev', 'seed-password-long', db);
     expect(again.id).toBe(first.id);

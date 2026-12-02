@@ -69,6 +69,15 @@ export const API_ERROR_CODES = [
   'invalid_recipient',
   'amount_too_small',
   'exceeds_sendable',
+  'transfers_paused',
+  // uploaded exports (issue #33)
+  'exports_unavailable',
+  'exports_not_supported',
+  'export_not_uploaded',
+  'too_many_uploads',
+  // invites (issue #276)
+  'account_exists',
+  'invite_used',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

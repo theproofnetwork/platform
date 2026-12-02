@@ -6,7 +6,7 @@ import { recordExistingLinks } from '@/server/links';
 import { recordParticipants } from '@/server/participants';
 
 /**
- * Brings what search and links need (issue #18, `docs/ai-notes/search.md`) up
+ * Brings what search and links need (issue #18) up
  * to date for the data from before migration 0013. Run it once after deploying
  * it, when the new app is up:
  *
