@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
-import { headers } from 'next/headers';
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
+import { Suspense } from 'react';
 import { OUTCOME } from '@/components/outcome';
 import { positionChange, type OutcomeLabel, type PositionJson } from '@/components/market-types';
 import { PositionsTable } from '@/components/PositionsTable';
@@ -9,7 +8,8 @@ import { SendMoney } from '@/components/SendMoney';
 import { Button, EmptyState, Hint, SectionHeading, Table, TableBody, Td, Th, ScrollArea } from '@/components/ui';
 import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
-import { viewerFromHeaders } from '@/server/auth';
+import { requireSessionCookie, signedInViewer } from '@/server/page-viewer';
+import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
 import { sendableMicro } from '@/server/transfers';
 import { MySubmissions, type MySubmission } from '@/components/MySubmissions';
 import { toWire } from '@/server/api/http';
@@ -51,10 +51,48 @@ export default async function PortfolioPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const viewer = await viewerFromHeaders(await headers());
-  if (!viewer) redirect('/sign-in?next=%2Fportfolio');
+  await requireSessionCookie(SIGN_IN);
+  // The heading shows at once (#289); everything else is the viewer's, read from the database, and streams in.
+  return (
+    <main>
+      <div className="mt-2 text-center">
+        <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">Portfolio</h1>
+        <Suspense fallback={<BlockSkeleton className="mx-auto h-4 w-48" />}>
+          <Owner />
+        </Suspense>
+      </div>
+      <Suspense fallback={<PortfolioSkeleton />}>
+        <PortfolioContent query={await searchParams} />
+      </Suspense>
+    </main>
+  );
+}
+
+const SIGN_IN = '/sign-in?next=%2Fportfolio';
+
+/** Whose portfolio, under the heading. */
+async function Owner() {
+  const { account } = await signedInViewer(SIGN_IN);
+  return (
+    <div className="font-mono text-[13px] text-muted">
+      <bdi>{account.displayName}</bdi>, @{account.handle}
+    </div>
+  );
+}
+
+/** The summary's row, then the positions' table, while they are read. */
+function PortfolioSkeleton() {
+  return (
+    <div className="mt-10">
+      <BlockSkeleton className="h-16 w-full" />
+      <TableSkeleton rows={6} className="mt-10" />
+    </div>
+  );
+}
+
+async function PortfolioContent({ query }: { query: Record<string, string | string[] | undefined> }) {
+  const viewer = await signedInViewer(SIGN_IN);
   const { account } = viewer;
-  const query = await searchParams;
   const param = (name: string) => {
     const raw = query[name];
     return (Array.isArray(raw) ? raw[0] : raw) || undefined;
@@ -104,14 +142,7 @@ export default async function PortfolioPage({
   }`;
 
   return (
-    <main>
-      <div className="mt-2 text-center">
-        <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">Portfolio</h1>
-        <div className="font-mono text-[13px] text-muted">
-          <bdi>{account.displayName}</bdi>, @{account.handle}
-        </div>
-      </div>
-
+    <>
       <section className="mt-10">
         <SectionHeading className="mb-1">Summary</SectionHeading>
         <>
@@ -434,6 +465,6 @@ export default async function PortfolioPage({
           </>
         )}
       </section>
-    </main>
+    </>
   );
 }

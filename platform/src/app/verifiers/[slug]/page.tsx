@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+import { ListSkeleton } from '@/components/Skeleton';
 import { AccountHandle } from '@/components/AccountHandle';
 import { ProblemCard } from '@/components/cards/Cards';
 import { OfficialVerifierTick } from '@/components/cards/VerifierMark';
@@ -40,12 +42,6 @@ export default async function VerifierPage({ params }: Props) {
   const official = v.official;
   const tree = `${v.locator.git.repoUrl}/tree/${v.locator.git.commit}/${v.locator.folder}`;
 
-  // Its trending markets, one per problem; when none trends, the busiest lately.
-  const filter = { status: 'open', verifier: v.id, grouped: true, summary: true, limit: MARKETS_SHOWN } as const;
-  let top = await listMarkets({ ...filter, sort: 'trending' });
-  const trending = top.items.length > 0;
-  if (!trending) top = await listMarkets({ ...filter, sort: 'active' });
-  const cards = new Map((await cardsFor(top.items)).map((c) => [c.focus, c]));
   const allMarkets = `/?${new URLSearchParams({ q: verifierMarketsQuery(v.name), status: 'all' })}`;
 
   return (
@@ -168,33 +164,61 @@ export default async function VerifierPage({ params }: Props) {
         </section>
       )}
 
-      <section aria-labelledby="markets" className="mt-8">
-        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
-          <SectionHeading as="h2" id="markets">
-            {trending ? 'Trending markets' : 'Markets'}
-          </SectionHeading>
-          <Button asChild variant="quiet" className="font-serif text-sm">
-            <Link href={allMarkets}>All its markets ({v.marketCount.toLocaleString('en')}) →</Link>
-          </Button>
-        </div>
-        {top.items.length === 0 ? (
-          <EmptyState>No open market uses it.</EmptyState>
-        ) : (
-          <ul className="grid gap-3 md:grid-cols-2">
-            {top.items.map((m) => {
-              const card = cards.get(m.id);
-              return (
-                card && (
-                  <li key={m.id} className="[&>article]:h-full">
-                    <ProblemCard card={card} size="wide" />
-                  </li>
-                )
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      {/* Its markets stream in when read (#289); the rest of the page is the verifier's own, already found. */}
+      <Suspense
+        fallback={
+          <section aria-labelledby="markets" className="mt-8">
+            <MarketsHeading trending={false} allMarkets={allMarkets} count={v.marketCount} />
+            <ListSkeleton />
+          </section>
+        }
+      >
+        <Markets id={v.id} allMarkets={allMarkets} count={v.marketCount} />
+      </Suspense>
     </main>
+  );
+}
+
+function MarketsHeading({ trending, allMarkets, count }: { trending: boolean; allMarkets: string; count: number }) {
+  return (
+    <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+      <SectionHeading as="h2" id="markets">
+        {trending ? 'Trending markets' : 'Markets'}
+      </SectionHeading>
+      <Button asChild variant="quiet" className="font-serif text-sm">
+        <Link href={allMarkets}>All its markets ({count.toLocaleString('en')}) →</Link>
+      </Button>
+    </div>
+  );
+}
+
+/** Its trending markets, one per problem; when none trends, the busiest lately. */
+async function Markets({ id, allMarkets, count }: { id: string; allMarkets: string; count: number }) {
+  const filter = { status: 'open', verifier: id, grouped: true, summary: true, limit: MARKETS_SHOWN } as const;
+  let top = await listMarkets({ ...filter, sort: 'trending' });
+  const trending = top.items.length > 0;
+  if (!trending) top = await listMarkets({ ...filter, sort: 'active' });
+  const cards = new Map((await cardsFor(top.items)).map((c) => [c.focus, c]));
+  return (
+    <section aria-labelledby="markets" className="mt-8">
+      <MarketsHeading trending={trending} allMarkets={allMarkets} count={count} />
+      {top.items.length === 0 ? (
+        <EmptyState>No open market uses it.</EmptyState>
+      ) : (
+        <ul className="grid gap-3 md:grid-cols-2">
+          {top.items.map((m) => {
+            const card = cards.get(m.id);
+            return (
+              card && (
+                <li key={m.id} className="[&>article]:h-full">
+                  <ProblemCard card={card} size="wide" />
+                </li>
+              )
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 

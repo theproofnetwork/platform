@@ -1,6 +1,10 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
+import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
+import { Suspense } from 'react';
+import { BlockSkeleton } from '@/components/Skeleton';
+import { shortId } from '@/lib/problem-numbers';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { queryString, submitPath } from '@/lib/paths';
 import { SUBMISSIONS_PAGE, type SubmissionJson } from '@/lib/submissions';
@@ -51,6 +55,31 @@ export default async function SubmitPage({ params, searchParams }: Props) {
   if (!found) notFound();
   const canonical = submitPath(found);
   if (`/problems/${(await params).slug}/submit` !== canonical) redirect(canonical + queryString(await searchParams));
+  // The lookup decides the 404 and the redirect; the problem's title is then known and goes out at once, and the form
+  // streams in when its reads are done (#289).
+  return (
+    <main>
+      <Suspense
+        fallback={
+          <>
+            <div className="mt-1 font-mono text-[13px] text-muted">
+              <Link href={canonical.replace(/\/submit$/, '')} className="hover:underline" title="Back to the problem">
+                ← {shortId(found.number)}
+              </Link>{' '}
+              · Submit a proof
+            </div>
+            <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{found.title}</h1>
+            <BlockSkeleton className="mt-6 h-96 w-full" />
+          </>
+        }
+      >
+        <Submit found={found} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Submit({ found }: { found: NonNullable<Awaited<ReturnType<typeof find>>> }) {
   const problem = await presentProblem(found);
 
   // The fields each verifier wants of a submission, beside its repository, and whether it takes one now.
@@ -86,9 +115,5 @@ export default async function SubmitPage({ params, searchParams }: Props) {
     submissions: toWire(submissions) as { items: SubmissionJson[]; nextCursor: string | null },
     viewer: { signedIn: account !== null, positions: toWire(positions) as PositionJson[] },
   };
-  return (
-    <main>
-      <SubmitLive initial={initial} />
-    </main>
-  );
+  return <SubmitLive initial={initial} />;
 }

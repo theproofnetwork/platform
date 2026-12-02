@@ -1,7 +1,4 @@
-import { Suspense } from 'react';
-import { MarketsSkeleton } from '@/components/Skeleton';
-import { cookies } from 'next/headers';
-import { MarketsView, ONBOARDING_COOKIE } from './markets-view';
+import { MarketsView } from './markets-view';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,14 +12,6 @@ export default async function Dashboard({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  // The frame shows at once and the markets stream in when read (#289). Keyed by the query, so a new search shows
-  // the placeholder again rather than the old results.
-  return (
-    <Suspense
-      key={JSON.stringify(sp)}
-      fallback={<MarketsSkeleton intro={(await cookies()).get(ONBOARDING_COOKIE)?.value !== '0'} />}
-    >
-      <MarketsView searchParams={Promise.resolve(sp)} mode="dashboard" />
-    </Suspense>
-  );
+  // The page sends what needs no database at once and streams the rest in, part by part (#289).
+  return <MarketsView searchParams={Promise.resolve(sp)} mode="dashboard" />;
 }

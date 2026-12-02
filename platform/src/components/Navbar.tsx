@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { headers } from 'next/headers';
 import { money, signedPctShort } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
+import type { Account } from '@/db/schema';
 import { accountNetWorth } from '@/server/views';
 import { accountPath, navLinks, portfolioPath } from '@/lib/nav';
 import { Logo } from './Logo';
@@ -38,10 +39,6 @@ export function Navbar() {
 async function ViewerNavbar() {
   const viewer = await viewerFromHeaders(await headers());
   const links = navLinks(viewer !== null, viewer?.isAdmin === true);
-  const worth = viewer ? await accountNetWorth(viewer.account) : null;
-  const change = worth ? signedPctShort(worth.netWorthMicro - worth.fundedMicro, worth.fundedMicro) : null;
-  const changeClass =
-    change === null || change === '0%' ? 'text-muted' : change.startsWith('−') ? 'text-down' : 'text-up';
   return (
     <>
       <NavTabs
@@ -51,16 +48,12 @@ async function ViewerNavbar() {
       <div className="flex items-center gap-3 sm:gap-5">
         {viewer ? (
           <>
-            <Link
-              href={portfolioPath}
-              title="Your net worth (cash and what your positions would sell for) and its change against what you were given: open your portfolio"
-              className="font-mono text-sm whitespace-nowrap text-ink hover:underline"
+            {/* Net worth reads the viewer's positions: their handle and the tabs don't wait for it (#289). */}
+            <Suspense
+              fallback={<span aria-hidden="true" className="inline-block h-4 w-20 animate-pulse bg-highlight" />}
             >
-              {/* To the cent, as on /portfolio; whole units on a phone. */}
-              <span className="max-sm:hidden">{money(worth!.netWorthMicro)}</span>
-              <span className="sm:hidden">{money(worth!.netWorthMicro, 0)}</span>
-              {change !== null && <span className={`ml-1.5 text-xs ${changeClass}`}>{change}</span>}
-            </Link>
+              <NetWorth account={viewer.account} />
+            </Suspense>
             <Link href={accountPath} title="Your settings" className="font-sans text-[15px] text-ink/80 hover:text-ink">
               <span className="inline-block max-w-[7rem] truncate align-bottom">@{viewer.account.handle}</span>
             </Link>
@@ -84,5 +77,25 @@ async function ViewerNavbar() {
         </Popover>
       </div>
     </>
+  );
+}
+
+/** The viewer's net worth and its return in percent, green or red, to their portfolio. */
+async function NetWorth({ account }: { account: Account }) {
+  const worth = await accountNetWorth(account);
+  const change = signedPctShort(worth.netWorthMicro - worth.fundedMicro, worth.fundedMicro);
+  const changeClass =
+    change === null || change === '0%' ? 'text-muted' : change.startsWith('−') ? 'text-down' : 'text-up';
+  return (
+    <Link
+      href={portfolioPath}
+      title="Your net worth (cash and what your positions would sell for) and its change against what you were given: open your portfolio"
+      className="font-mono text-sm whitespace-nowrap text-ink hover:underline"
+    >
+      {/* To the cent, as on /portfolio; whole units on a phone. */}
+      <span className="max-sm:hidden">{money(worth.netWorthMicro)}</span>
+      <span className="sm:hidden">{money(worth.netWorthMicro, 0)}</span>
+      {change !== null && <span className={`ml-1.5 text-xs ${changeClass}`}>{change}</span>}
+    </Link>
   );
 }
