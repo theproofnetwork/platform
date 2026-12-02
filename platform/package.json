@@ -23,6 +23,7 @@
     "account:admin": "tsx scripts/set-admin.ts",
     "pool:max": "tsx scripts/set-pool-max.ts",
     "verifier:register": "tsx scripts/register-verifier.ts",
+    "verifier:replace": "tsx scripts/replace-verifier.ts",
     "db:seed": "tsx scripts/seed.ts",
     "e2e:staging": "tsx scripts/e2e-staging.ts",
     "users:prune": "tsx scripts/prune-unconfirmed-users.ts",
