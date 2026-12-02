@@ -358,36 +358,42 @@ export type MarketView = ReturnType<typeof presentMarket>;
 
 type MarketRow = { market: Market; problem: Problem; challenge: ChallengeFields; verifier: Verifier };
 
-async function hydrate(rows: MarketRow[], database: Db, texts: ChallengeTexts): Promise<MarketView[]> {
+async function hydrate(
+  rows: MarketRow[],
+  database: Db,
+  texts: ChallengeTexts,
+  /** Their outcomes, when the caller already read them (`marketsInOrder`). */
+  read?: Outcome[],
+): Promise<MarketView[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.market.id);
-  const outcomeRows = await database.select().from(outcomes).where(inArray(outcomes.marketId, ids));
   const solutionIds = rows.map((r) => r.market.resolvedSubmissionId).filter((x): x is string => !!x);
-  const solvers = solutionIds.length
-    ? await database
-        .select({ id: submissions.id, handle: accounts.handle })
-        .from(submissions)
-        .innerJoin(accounts, eq(accounts.id, submissions.accountId))
-        .where(inArray(submissions.id, solutionIds))
-    : [];
-  const solverBy = new Map(solvers.map((s) => [s.id, s.handle]));
   // Whose markets and challenges these are, among them the banned accounts (issue #80).
   const creatorIds = [
     ...new Set(rows.flatMap((r) => [r.market.createdBy, r.challenge.createdBy]).filter((x): x is string => !!x)),
   ];
-  const banned = new Set(
-    creatorIds.length
-      ? (
-          await database
-            .select({ id: accounts.id })
-            .from(accounts)
-            .where(and(inArray(accounts.id, creatorIds), isNotNull(accounts.bannedAt)))
-        ).map((a) => a.id)
-      : [],
-  );
   const now = new Date();
   const due = rows.filter((r) => marketPhase(r.market, now) === 'closed').map((r) => r.market.id);
-  const windows = await resubmitWindows(due, database, now);
+  // Each read needs only the rows, so they go out together: one round trip to the database, not four.
+  const [outcomeRows, solvers, bannedRows, windows] = await Promise.all([
+    read ?? database.select().from(outcomes).where(inArray(outcomes.marketId, ids)),
+    solutionIds.length
+      ? database
+          .select({ id: submissions.id, handle: accounts.handle })
+          .from(submissions)
+          .innerJoin(accounts, eq(accounts.id, submissions.accountId))
+          .where(inArray(submissions.id, solutionIds))
+      : [],
+    creatorIds.length
+      ? database
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(and(inArray(accounts.id, creatorIds), isNotNull(accounts.bannedAt)))
+      : [],
+    resubmitWindows(due, database, now),
+  ]);
+  const solverBy = new Map(solvers.map((s) => [s.id, s.handle]));
+  const banned = new Set(bannedRows.map((a) => a.id));
   return rows.map((r) => {
     const sid = r.market.resolvedSubmissionId;
     return presentMarket(
@@ -942,12 +948,17 @@ async function rankedSearchPage(
 /** The markets with these ids, in this order. */
 async function marketsInOrder(ids: string[], texts: ChallengeTexts, database: Db): Promise<MarketView[]> {
   if (ids.length === 0) return [];
-  const rows = await marketQuery(database, texts).where(inArray(markets.id, ids));
+  // The outcomes need only the ids, so they are read alongside the rows rather than after them.
+  const [rows, outcomeRows] = await Promise.all([
+    marketQuery(database, texts).where(inArray(markets.id, ids)),
+    database.select().from(outcomes).where(inArray(outcomes.marketId, ids)),
+  ]);
   const byId = new Map(rows.map((r) => [r.market.id, r]));
   return hydrate(
     ids.flatMap((id) => byId.get(id) ?? []),
     database,
     texts,
+    outcomeRows,
   );
 }
 
@@ -998,13 +1009,16 @@ async function groupedPage(
     )}
     limit ${q.limit + 1} offset ${offset}`);
   const ids = result.rows.map((r) => r.id).slice(0, q.limit);
-  const items = await marketsInOrder(ids, q.summary ? 'none' : 'description', database);
   const more = result.rows.length > q.limit;
   const last = result.rows[q.limit - 1];
+  // The last row's time to the microsecond, read for it alone: formatting every row before the limit costs a third.
+  // Read alongside the page's rows, which it doesn't wait on.
+  const [items, at] = await Promise.all([
+    marketsInOrder(ids, q.summary ? 'none' : 'description', database),
+    more && last && !keys ? createdAtOf(last.id, database) : undefined,
+  ]);
   if (!more || !last) return { items, nextCursor: null };
   if (keys) return { items, nextCursor: encodeOffset(offset + q.limit) };
-  // The last row's time to the microsecond, read for it alone: formatting every row before the limit costs a third.
-  const at = await createdAtOf(last.id, database);
   return { items, nextCursor: at ? encodeCursor(at, last.id) : null };
 }
 
@@ -1084,18 +1098,21 @@ export async function findProblem(ref: string, database: Db = getDb()): Promise<
  */
 export async function presentProblem(p: Problem, database: Db = getDb()) {
   // A list: its markets carry their challenges' descriptions, never the Lean statements (`ChallengeTexts`).
-  const rows = await marketQuery(database, 'description')
-    .where(eq(markets.problemId, p.id))
-    .orderBy(asc(markets.dueAt), asc(markets.id));
-  const items = await hydrate(rows, database, 'description');
-  const [counts] = await database
-    .select({
-      followers: sql<number>`(select count(*)::int from ${follows} where ${follows.problemId} = ${p.id})`,
-      traders: sql<number>`(select count(distinct o.account_id)::int from ${orders} o join ${markets} m on m.id = o.market_id where m.problem_id = ${p.id})`,
-      creator: sql<string | null>`(select handle from ${accounts} where id = ${p.createdBy} and not is_house)`,
-      creatorOfficial: sql<boolean>`coalesce((select is_platform or is_admin from ${accounts} where id = ${p.createdBy}), false)`,
-    })
-    .from(sql`(select 1) one`);
+  // The counts don't wait on the markets: both go out together.
+  const [items, [counts]] = await Promise.all([
+    marketQuery(database, 'description')
+      .where(eq(markets.problemId, p.id))
+      .orderBy(asc(markets.dueAt), asc(markets.id))
+      .then((rows) => hydrate(rows, database, 'description')),
+    database
+      .select({
+        followers: sql<number>`(select count(*)::int from ${follows} where ${follows.problemId} = ${p.id})`,
+        traders: sql<number>`(select count(distinct o.account_id)::int from ${orders} o join ${markets} m on m.id = o.market_id where m.problem_id = ${p.id})`,
+        creator: sql<string | null>`(select handle from ${accounts} where id = ${p.createdBy} and not is_house)`,
+        creatorOfficial: sql<boolean>`coalesce((select is_platform or is_admin from ${accounts} where id = ${p.createdBy}), false)`,
+      })
+      .from(sql`(select 1) one`),
+  ]);
   return {
     id: p.id,
     number: p.number,
@@ -2190,21 +2207,20 @@ export async function priceHistories(
   const yes = (after: boolean) =>
     sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
   // The first fill of each market: the price it opened at, and where the span starts.
-  const firsts = await database
+  const firstsRead = database
     .selectDistinctOn([orders.marketId], { marketId: orders.marketId, at: orders.createdAt, yes: yes(false) })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .where(inArray(orders.marketId, marketIds))
     .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id));
-  if (firsts.length === 0) return out;
-  const ids = firsts.map((f) => f.marketId);
+  // A market without fills has no rows in either, so both go out together, naming every market.
   const idList = sql.join(
-    ids.map((id) => sql`${id}`),
+    marketIds.map((id) => sql`${id}`),
     sql`, `,
   );
   // The last fill in each of `points` equal slices from the market's first fill to `now`. Both scans of
   // `orders` name the markets, so each reads only their fills (`orders_market_created_idx`), never the table.
-  const result = await database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
+  const bucketsRead = database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
     select market_id, at, yes from (
       select o.market_id, o.created_at as at,
         case when oc.label = 'yes' then o.price_after else 1 - o.price_after end as yes,
@@ -2219,6 +2235,7 @@ export async function priceHistories(
         on s.market_id = o.market_id
       where o.market_id in (${idList}) and o.created_at <= ${now.toISOString()}::timestamptz
     ) x where rn = 1`);
+  const [firsts, result] = await Promise.all([firstsRead, bucketsRead]);
   const rows = result.rows.map((r) => ({ marketId: r.market_id, at: new Date(r.at), yes: Number(r.yes) }));
   for (const f of firsts) out.set(f.marketId, [{ at: f.at, yes: f.yes }]);
   for (const r of rows) out.get(r.marketId)!.push({ at: r.at, yes: r.yes });
