@@ -1,5 +1,5 @@
 {
-  "id": "a6af6ae2-6dea-4115-9d62-588642d56e9d",
+  "id": "9edeb281-8725-48b1-82ff-c088ecaf4d81",
   "prevId": "f35d0275-487d-4ae5-9ae0-326d9e5bba60",
   "version": "7",
   "dialect": "postgresql",
@@ -1133,24 +1133,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "clock_timestamp()"
-        },
-        "removed_at": {
-          "name": "removed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "removed_by": {
-          "name": "removed_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "removed_reason": {
-          "name": "removed_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -1278,30 +1260,12 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "comments_removed_by_accounts_id_fk": {
-          "name": "comments_removed_by_accounts_id_fk",
-          "tableFrom": "comments",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "removed_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "comments_removed_has_reason": {
-          "name": "comments_removed_has_reason",
-          "value": "(\"comments\".\"removed_at\" is null) = (\"comments\".\"removed_reason\" is null)"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.events": {
@@ -4722,6 +4686,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::jsonb"
+        },
+        "reuses_archives_of": {
+          "name": "reuses_archives_of",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4781,12 +4751,29 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "verifiers_reuses_archives_of_verifiers_id_fk": {
+          "name": "verifiers_reuses_archives_of_verifiers_id_fk",
+          "tableFrom": "verifiers",
+          "tableTo": "verifiers",
+          "columnsFrom": [
+            "reuses_archives_of"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "verifiers_reuses_other": {
+          "name": "verifiers_reuses_other",
+          "value": "\"verifiers\".\"reuses_archives_of\" <> \"verifiers\".\"id\""
+        },
         "verifiers_manifest_object": {
           "name": "verifiers_manifest_object",
           "value": "jsonb_typeof(\"verifiers\".\"manifest\") = 'object'"
@@ -5397,6 +5384,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "base": {
+          "name": "base",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -5943,6 +5936,12 @@
         },
         "archive_from": {
           "name": "archive_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archive_base": {
+          "name": "archive_base",
           "type": "text",
           "primaryKey": false,
           "notNull": false
