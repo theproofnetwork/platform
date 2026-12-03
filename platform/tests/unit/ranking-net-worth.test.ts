@@ -13,7 +13,8 @@ describe('the ranking page by net worth (#268)', () => {
     expect(RANKING_SORTS[0]).toBe('netWorth');
     const page = readFileSync('src/app/ranking/page.tsx', 'utf8');
     expect(page).toContain("isRankingSort(sortParam) ? sortParam : 'netWorth'");
-    expect(page).toContain("if (s !== 'netWorth') p.set('sort', s);");
+    // Left out of the address when it is the one the page starts with (`hrefWith` skips a default).
+    expect(page).toContain("const DEFAULTS = { sort: 'netWorth', order: 'desc' };");
     expect(page).toMatch(/sort: 'netWorth',\s*phrase: 'net worth',\s*label: 'Net worth'/);
 
     const html = renderToStaticMarkup(

@@ -1,3 +1,4 @@
+import { nameMatches } from '@/lib/filters';
 import { semanticParts } from '@/lib/semantic-search';
 import type { SearchMode } from '@/lib/search-ranking';
 import { SEARCH_VERSION, defaultSearchMode } from '@/lib/search-ranking';
@@ -2071,6 +2072,11 @@ export async function ranking(
     agents: boolean;
     /** Only this institution's board (#239). */
     institution?: string;
+    /**
+     * Only the traders whose handle or name has every one of these words (#336). Ranks stay what they are without
+     * it: a trader found is still where it ranks among everyone (on the board), not first of those found.
+     */
+    trader?: string;
     sort?: RankingSort;
     order?: 'asc' | 'desc';
     /**
@@ -2179,10 +2185,15 @@ export async function ranking(
     return a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0;
   });
   const out = [];
+  const trader = q.trader?.trim() ?? '';
   let listedSoFar = 0;
+  let found = 0;
   for (const r of rows) {
     if (r.listed) listedSoFar++;
-    if (!((r.listed && listedSoFar <= q.limit) || r.id === viewer)) continue;
+    // Rows are ranked before they are searched, so a trader found keeps its rank.
+    if (trader && !nameMatches(trader, r.handle, r.display_name)) continue;
+    if (r.listed) found++;
+    if (!((r.listed && found <= q.limit) || r.id === viewer)) continue;
     out.push({
       // Among the listed; an unlisted viewer where it would be, after the listed ones it ties with.
       rank: listedSoFar + (r.listed ? 0 : 1),
