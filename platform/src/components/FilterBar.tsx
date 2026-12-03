@@ -50,6 +50,12 @@ export type FilterField = FieldBase &
         combine?: Combine;
         /** Values that can't go with another ("all"): choosing one drops the rest, choosing another drops it. */
         exclusive?: string[];
+        /**
+         * The options, and the counts after them, follow the other filters (the page counts them under what is chosen).
+         * After a click they are the old ones until the page has answered, so the list fades then, and is not mistaken
+         * for the answer.
+         */
+        refines?: boolean;
       }
     | { kind: 'text'; value: string | null; placeholder?: string }
   );
@@ -151,6 +157,14 @@ export function FilterBar({
     f.kind === 'text'
       ? f.value !== null
       : valuesOf(f).length > 0 && !(f.defaultValues && sameValues(valuesOf(f), f.defaultValues));
+  /** Whether a click is still waiting for the page's answer: what the bar shows is not yet what the page has. */
+  const waiting = fields.some(
+    (f) =>
+      f.kind === 'choice' &&
+      ((local.values[f.key] !== undefined && !sameValues(local.values[f.key], f.values)) ||
+        // The way is the address's only with two values or more.
+        (local.match[f.key] !== undefined && valuesOf(f).length > 1 && local.match[f.key] !== f.combine?.value)),
+  );
   const labelOf = (f: ChoiceField, value: string) => f.options.find((o) => o.value === value)?.label ?? value;
   const summary = (f: FilterField) =>
     f.kind === 'text'
@@ -352,8 +366,13 @@ export function FilterBar({
                     role="listbox"
                     aria-label={field.label}
                     aria-multiselectable="true"
+                    aria-busy={field.refines && waiting ? true : undefined}
                     onKeyDown={(e) => moveFocus(e, list.current, search.current)}
-                    className="max-h-64 overflow-y-auto py-1"
+                    // Faded only if the answer is slow (the delay), and at once back to full when it comes.
+                    className={cn(
+                      'max-h-64 overflow-y-auto py-1',
+                      field.refines && waiting && 'opacity-50 transition-opacity delay-200 duration-200',
+                    )}
                   >
                     {groups.map((g) => (
                       <div key={g}>
