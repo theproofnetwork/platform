@@ -495,7 +495,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Institutions with a board on the ranking',
       description:
-        'Each institution more than 5 confirmed accounts are from (#343), with how many. `GET /ranking?institution=` ranks one among itself; an institution with fewer has no board.',
+        'Each institution an account shows (#370: `showInstitution`, on unless the person turned it off), with how many show it. `GET /ranking?institution=` ranks one among itself.',
       ok: { status: 200, schema: S.RankedInstitutions, description: 'The institutions.' },
     }),
   );

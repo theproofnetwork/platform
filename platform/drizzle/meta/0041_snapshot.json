@@ -1,5 +1,5 @@
 {
-  "id": "dac550d3-815e-4a87-ac0c-56a25748537c",
+  "id": "2943b67c-6c7d-485b-a331-0976ad14e1d3",
   "prevId": "a6af6ae2-6dea-4115-9d62-588642d56e9d",
   "version": "7",
   "dialect": "postgresql",
@@ -207,7 +207,7 @@
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "default": true
         },
         "max_open_runs": {
           "name": "max_open_runs",
@@ -4728,30 +4728,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
-        },
-        "deprecated_at": {
-          "name": "deprecated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deprecated_by": {
-          "name": "deprecated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deprecated_reason": {
-          "name": "deprecated_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "successor_id": {
-          "name": "successor_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -4824,32 +4800,6 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
-        },
-        "verifiers_deprecated_by_accounts_id_fk": {
-          "name": "verifiers_deprecated_by_accounts_id_fk",
-          "tableFrom": "verifiers",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "deprecated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "verifiers_successor_id_verifiers_id_fk": {
-          "name": "verifiers_successor_id_verifiers_id_fk",
-          "tableFrom": "verifiers",
-          "tableTo": "verifiers",
-          "columnsFrom": [
-            "successor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4867,14 +4817,6 @@
         "verifiers_versions_object": {
           "name": "verifiers_versions_object",
           "value": "jsonb_typeof(\"verifiers\".\"versions\") = 'object'"
-        },
-        "verifiers_deprecation": {
-          "name": "verifiers_deprecation",
-          "value": "\"verifiers\".\"deprecated_at\" is not null or (\"verifiers\".\"deprecated_by\" is null and \"verifiers\".\"deprecated_reason\" is null and \"verifiers\".\"successor_id\" is null)"
-        },
-        "verifiers_successor_not_self": {
-          "name": "verifiers_successor_not_self",
-          "value": "\"verifiers\".\"successor_id\" <> \"verifiers\".\"id\""
         }
       },
       "isRLSEnabled": false

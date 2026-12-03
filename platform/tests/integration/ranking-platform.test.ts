@@ -57,4 +57,22 @@ describe('the platform account on the ranking (#299)', () => {
     const own = await ranking({ limit: 100, agents: true, viewer: alice.account.id });
     expect(own.map((r) => r.handle)).toEqual(['bob']);
   });
+
+  it('F-299-AC3: the team’s accounts (institution qedmarket) aren’t listed, nor their institution; each sees its own row', async () => {
+    const robin = await personWithToken('robin');
+    const others = [];
+    for (let i = 0; i < 6; i++) others.push(await personWithToken(`team${i}`));
+    for (const p of [robin, ...others]) {
+      await db.update(accounts).set({ institution: 'qedmarket' }).where(eq(accounts.id, p.account.id));
+    }
+    const alice = await personWithToken('alice');
+    expect(await handles('/ranking')).toEqual([alice.account.handle]);
+    expect(await handles('/ranking?institution=qedmarket')).toEqual([]);
+    expect((await api('GET', '/ranking/institutions')).body.items.map((i: { name: string }) => i.name)).not.toContain(
+      'qedmarket',
+    );
+    // Robin still sees his own row, not listed.
+    const own = await ranking({ limit: 100, agents: true, viewer: robin.account.id });
+    expect(own.find((r) => r.handle === 'robin')).toMatchObject({ listed: false });
+  });
 });
