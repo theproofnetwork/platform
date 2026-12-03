@@ -67,7 +67,7 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { Db, Executor } from './ledger';
-import type { RankingSort } from '@/lib/ranking';
+import { type RankingSort, TEAM_INSTITUTION } from '@/lib/ranking';
 import { coarseNearestMicro, coarseStakeMicro } from '@/lib/stake';
 import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
@@ -2096,7 +2096,9 @@ export async function ranking(
     boards.map((b) => sql`${b}`),
     sql`, `,
   )}) and a.show_institution)`;
+  // The team's own accounts aren't listed (#299); each still sees its own row, as the viewer.
   const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
+        and a.institution is distinct from ${TEAM_INSTITUTION}
         and ${boards.length === 0 ? sql`true` : onBoard})`;
   const isViewer = sql`(a.id = ${viewer} ${boards.length === 0 ? sql`` : sql`and ${onBoard}`})`;
   const result = await database.execute<{
@@ -2282,6 +2284,7 @@ export async function rankedInstitutions(database: Db = getDb()): Promise<{ name
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
     where not a.is_house and not a.is_platform and not a.is_admin and a.institution is not null and a.show_institution
+      and a.institution <> ${TEAM_INSTITUTION}
     group by a.institution
     order by traders desc, name asc`);
   return result.rows.map((r) => ({ name: r.name, traders: Number(r.traders) }));
