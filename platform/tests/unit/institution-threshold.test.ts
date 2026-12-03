@@ -19,7 +19,7 @@ describe('the institution threshold (#343)', () => {
   });
 
   it('F-343-AC5: a hidden institution shows as a greyed placeholder that says why, never its name', () => {
-    expect(INSTITUTION_HIDDEN_TEXT).toBe('Hidden until more than 5 people from this institution have signed up.');
+    expect(INSTITUTION_HIDDEN_TEXT).toBe('Hidden until more than 5 people from it sign up');
     const row = {
       rank: 1,
       listed: true,
@@ -33,6 +33,7 @@ describe('the institution threshold (#343)', () => {
       realisedMicro: null,
       winRate: null,
       volumeMicro: '0',
+      openedMarkets: 0,
       proofs: 0,
     };
     const render = (r: typeof row) =>
@@ -60,7 +61,9 @@ describe('the institution threshold (#343)', () => {
     };
     const hidden = renderToStaticMarkup(createElement(AccountSummary, { ...props, institutionPublic: false }));
     expect(hidden).toContain('data-institution-hidden');
-    expect(hidden).toContain(`aria-label="Small College. Others don&#x27;t see it yet. ${INSTITUTION_HIDDEN_TEXT}"`);
+    expect(hidden).toContain(
+      `aria-label="Small College. Others don&#x27;t see it yet: ${INSTITUTION_HIDDEN_TEXT.toLowerCase()}"`,
+    );
     const shown = renderToStaticMarkup(createElement(AccountSummary, { ...props, institutionPublic: true }));
     expect(shown).not.toContain('data-institution-hidden');
     expect(shown).toContain('>Small College</dd>');

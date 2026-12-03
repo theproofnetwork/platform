@@ -45,11 +45,11 @@ export function AccountSummary({
               {institutionPublic ? (
                 institution
               ) : (
-                <Tip content={`Others don't see it yet. ${INSTITUTION_HIDDEN_TEXT}`}>
+                <Tip content={`Others don't see it yet: ${INSTITUTION_HIDDEN_TEXT.toLowerCase()}`}>
                   <span
                     tabIndex={0}
                     data-institution-hidden
-                    aria-label={`${institution}. Others don't see it yet. ${INSTITUTION_HIDDEN_TEXT}`}
+                    aria-label={`${institution}. Others don't see it yet: ${INSTITUTION_HIDDEN_TEXT.toLowerCase()}`}
                     className="cursor-help underline decoration-dotted underline-offset-2"
                   >
                     {institution}

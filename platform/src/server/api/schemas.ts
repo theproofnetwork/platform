@@ -623,7 +623,7 @@ export const RankingQuery = z.object({
   agents: QueryFlag.meta({ description: '`false`: leave out AI agents’ accounts. Default: included.' }),
   sort: z.enum(RANKING_SORTS).default('netWorth').meta({
     description:
-      'What to rank by: `netWorth` (the default: cash plus what its positions in open markets would sell for now, as the navbar counts it), `realised` (what it made in resolved markets: winning shares paid minus what its orders in them cost, #356), `winRate` (the share of resolved markets traded that made a profit), `volume` (its orders in every market, by size), `proofs` (submissions that passed). There is no count of trades or markets.',
+      'What to rank by: `netWorth` (the default: cash plus what its positions in open markets would sell for now, as the navbar counts it), `realised` (what it made in resolved markets: winning shares paid minus what its orders in them cost, #356), `winRate` (the share of resolved markets traded that made a profit), `volume` (its orders in every market, by size), `opened` (the markets it opened, #357), `proofs` (submissions that passed). There is no count of trades or markets.',
   }),
   order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
   institution: z.string().trim().min(1).max(200).optional().meta({
@@ -668,6 +668,9 @@ export const Ranking = z
         realisedMicro: Micro.nullable().meta({
           description:
             'What it made in resolved markets (#356): what its winning shares paid minus what its orders in them cost, sales counting as negative cost, to two significant figures. Negative is a loss; null without a resolved market traded in.',
+        }),
+        openedMarkets: z.number().int().meta({
+          description: 'How many markets it opened, in any status (#357). Who opened a market is public on its page.',
         }),
         winRate: z.number().min(0).max(1).nullable().meta({
           description: 'The share of resolved markets traded that made a profit, in tens of percent; null without any.',

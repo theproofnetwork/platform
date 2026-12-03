@@ -36,6 +36,7 @@ describe('the ranking page by net worth (#268)', () => {
             realisedMicro: '230000000',
             winRate: 1,
             volumeMicro: '7000000',
+            openedMarkets: 0,
             proofs: 0,
           },
         ],

@@ -29,6 +29,8 @@ export interface RankRow {
   realisedMicro: string | null;
   winRate: number | null;
   volumeMicro: string;
+  /** How many markets it opened (#357). */
+  openedMarkets: number;
   proofs: number;
 }
 
@@ -167,7 +169,7 @@ export function RankingTable({
                     </Td>
                   )}
                   <Td numeric className="pl-5">
-                    <Tip content={`Earned ${signedCompactMoney(r.profitMicro)}: net worth minus what was given`}>
+                    <Tip content={`Earned ${signedCompactMoney(r.profitMicro)} (net worth minus the grant)`}>
                       <span tabIndex={0} data-earned={r.profitMicro} className="cursor-help">
                         {compactMoney(r.netWorthMicro)}
                       </span>
@@ -184,6 +186,9 @@ export function RankingTable({
                   </Td>
                   <Td numeric className="pl-5">
                     {compactMoney(r.volumeMicro)}
+                  </Td>
+                  <Td numeric className="pl-5">
+                    {r.openedMarkets}
                   </Td>
                   <Td numeric className="pl-5">
                     {r.proofs}

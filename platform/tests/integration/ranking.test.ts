@@ -67,6 +67,7 @@ describe('the ranking', () => {
       'isBot',
       'netWorthMicro',
       'official',
+      'openedMarkets',
       'profitMicro',
       'proofs',
       'rank',
@@ -113,6 +114,24 @@ describe('the ranking', () => {
     const fewest = (await api('GET', '/ranking?sort=winRate&order=asc')).body.items;
     expect(fewest.map((i: { handle: string }) => i.handle)).toEqual(['carol', 'bob', 'alice']);
     expect((await api('GET', '/ranking?sort=balance')).status).toBe(400);
+  });
+
+  it('F-357-AC1: each row says how many markets the account opened, and sort=opened orders by it', async () => {
+    const alice = await personWithToken('alice');
+    const bob = await personWithToken('bob');
+    await personWithToken('carol');
+    await makeMarket(alice.account.id, 'one', 'One');
+    await makeMarket(alice.account.id, 'two', 'Two');
+    await makeMarket(bob.account.id, 'three', 'Three');
+    const res = await api('GET', '/ranking?sort=opened');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ sort: 'opened', order: 'desc' });
+    const items = res.body.items as { handle: string; openedMarkets: number }[];
+    expect(items.map((i) => [i.handle, i.openedMarkets])).toEqual([
+      ['alice', 2],
+      ['bob', 1],
+      ['carol', 0],
+    ]);
   });
 
   it('#78: the viewer sees its own row past the cut, and unlisted only where agents are left out', async () => {

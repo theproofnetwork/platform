@@ -36,6 +36,7 @@ const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string
   },
   { sort: 'winRate', phrase: 'win rate', label: 'Win rate', title: 'Share of resolved markets with a profit' },
   { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Total traded, rounded' },
+  { sort: 'opened', phrase: 'markets opened', label: 'Opened', title: 'Markets they opened' },
   { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Proofs that passed' },
 ];
 
@@ -231,6 +232,7 @@ async function Board({
             realisedMicro: r.realisedMicro === null ? null : r.realisedMicro.toString(),
             winRate: r.winRate,
             volumeMicro: r.volumeMicro.toString(),
+            openedMarkets: r.openedMarkets,
             proofs: r.proofs,
           }))}
           head={

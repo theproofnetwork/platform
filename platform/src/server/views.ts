@@ -2070,6 +2070,7 @@ export async function institutionIsPublic(institution: string | null, database: 
  *   restates net worth. Its return was dropped.
  * - `winRate`: the share of resolved markets traded that made a profit;
  * - `volume`: its orders in every market, by size;
+ * - `opened` (#357): the markets it opened, any status;
  * - `proofs`: submissions that passed.
  *
  * The amounts are coarsened as comment stakes are (`lib/stake.ts`, two significant figures), ROI to two significant
@@ -2127,6 +2128,7 @@ export async function ranking(
     realised: string | null;
     win_rate: number | null;
     volume: string;
+    opened: number;
     proofs: number;
     listed: boolean;
   }>(sql`
@@ -2159,6 +2161,11 @@ export async function ranking(
       select account_id, sum(abs(cost_micro)) as volume from ${orders}
       where account_id in (select id from ranked_accounts) group by account_id
     ),
+    opened as (
+      -- The markets it opened (#357): public on each market's page anyway.
+      select created_by as account_id, count(*)::int as opened from ${markets}
+      where created_by in (select id from ranked_accounts) group by created_by
+    ),
     proofs as (
       select account_id, count(*)::int as proofs from ${submissions}
       where status = 'passed' and account_id in (select id from ranked_accounts) group by account_id
@@ -2168,11 +2175,13 @@ export async function ranking(
       r.realised,
       case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
       coalesce(act.volume, 0) as volume,
+      coalesce(op.opened, 0) as opened,
       coalesce(pr.proofs, 0) as proofs
     from ranked_accounts p
     left join funded f on f.account_id = p.id
     left join resolved r on r.account_id = p.id
     left join activity act on act.account_id = p.id
+    left join opened op on op.account_id = p.id
     left join proofs pr on pr.account_id = p.id`);
   const held = await openPositionValues(
     result.rows.map((r) => r.id),
@@ -2188,13 +2197,21 @@ export async function ranking(
       // Only with a resolved market traded in (#356); otherwise there is nothing realised to rank.
       realised: r.realised === null ? null : BigInt(r.realised),
       volume: BigInt(r.volume),
+      opened: Number(r.opened),
       proofs: Number(r.proofs),
       winRate: r.win_rate === null ? null : Number(r.win_rate),
     };
   });
   type Row = (typeof rows)[number];
   const value = (r: Row): number | bigint | null =>
-    ({ netWorth: r.netWorth, realised: r.realised, winRate: r.winRate, volume: r.volume, proofs: r.proofs })[sort];
+    ({
+      netWorth: r.netWorth,
+      realised: r.realised,
+      winRate: r.winRate,
+      volume: r.volume,
+      opened: r.opened,
+      proofs: r.proofs,
+    })[sort];
   const sign = q.order === 'asc' ? 1 : -1;
   rows.sort((a, b) => {
     const x = value(a);
@@ -2231,6 +2248,7 @@ export async function ranking(
       // In tens of percent: the exact share changes by one market's worth when a market resolves.
       winRate: r.winRate === null ? null : Math.round(r.winRate * 10) / 10,
       volumeMicro: coarseStakeMicro(r.volume),
+      openedMarkets: r.opened,
       proofs: r.proofs,
     });
   }

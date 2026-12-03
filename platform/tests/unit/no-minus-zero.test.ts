@@ -63,6 +63,7 @@ describe('no −0 (#349)', () => {
       realisedMicro: '-2',
       winRate: null,
       volumeMicro: '10000000',
+      openedMarkets: 0,
       proofs: 0,
     };
     const render = (r: typeof row) =>
@@ -130,6 +131,7 @@ describe('no −0 (#349)', () => {
       realisedMicro: null as string | null,
       winRate: 0.8 as number | null,
       volumeMicro: '10000000',
+      openedMarkets: 0,
       proofs: 0,
     };
     const cell = (winRate: number | null) => {

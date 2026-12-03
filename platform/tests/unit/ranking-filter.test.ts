@@ -20,6 +20,7 @@ const row = (rank: number): RankRow => ({
   realisedMicro: null,
   winRate: null,
   volumeMicro: '0',
+  openedMarkets: 0,
   proofs: 0,
 });
 
