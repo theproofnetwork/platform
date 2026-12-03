@@ -74,9 +74,10 @@ async function field() {
 }
 
 describe('institution boards (#239)', () => {
-  it('F-239-AC1: showInstitution is off for a new account, and set through PATCH /me', async () => {
+  it('F-239-AC1, #370: showInstitution is on for a new account, and set through PATCH /me', async () => {
     const alice = await personWithToken('alice');
-    expect((await api('GET', '/me', { token: alice.token })).body.showInstitution).toBe(false);
+    expect((await api('GET', '/me', { token: alice.token })).body.showInstitution).toBe(true);
+    await api('PATCH', '/me', { token: alice.token, body: { showInstitution: false } });
     const on = await api('PATCH', '/me', { token: alice.token, body: { showInstitution: true } });
     expect(on.status).toBe(200);
     expect(on.body.showInstitution).toBe(true);
@@ -142,9 +143,10 @@ describe('institution boards (#239)', () => {
     expect(await ranking({ limit: 100, agents: true, institution: ['ETH Zurich'] })).toEqual(
       await ranking({ limit: 100, agents: true, institution: 'ETH Zurich' }),
     );
-    // An institution that isn't shown (#343), or isn't one, adds nobody, and an empty list is everyone.
+    // An institution only hidden accounts are from (#370), or that isn't one, adds nobody; an empty list is everyone.
     const zed = await personWithToken('zed');
     await at(zed, 'Hidden College');
+    await db.update(accounts).set({ showInstitution: false }).where(eq(accounts.id, zed.account.id));
     const withHidden = await ranking({
       limit: 100,
       agents: true,
@@ -174,10 +176,11 @@ describe('institution boards (#239)', () => {
     ).toContain('bob');
   });
 
-  it('F-239-AC4, #262, #343: GET /ranking/institutions lists every institution more than 5 accounts are from', async () => {
+  it('F-239-AC4, #262, #370: GET /ranking/institutions lists every institution an account shows', async () => {
     await field();
     const zed = await personWithToken('zed');
     await at(zed, 'Hidden College');
+    await db.update(accounts).set({ showInstitution: false }).where(eq(accounts.id, zed.account.id));
     const res = await api('GET', '/ranking/institutions');
     expect(res.status).toBe(200);
     expect(res.body.items).toEqual([
