@@ -9,7 +9,7 @@ import { SignInLink } from '@/components/SignInLink';
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
-import { parseUnits } from '@/lib/money';
+import { parseAmount } from '@/lib/money';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
 
@@ -27,6 +27,28 @@ function typed(micro: bigint): string {
   const whole = micro / 1_000_000n;
   const cents = (micro % 1_000_000n) / 10_000n;
   return cents === 0n ? whole.toString() : `${whole}.${cents.toString().padStart(2, '0').replace(/0$/, '')}`;
+}
+
+/**
+ * What the amount field holds (#214): its micro-units, or what is wrong with the text, in words. Nothing typed
+ * is neither.
+ */
+export function readAmount(text: string): { value: bigint | null; problem: string | null } {
+  const t = text.replace(/[$,\s]/g, '');
+  if (t === '') return { value: null, problem: null };
+  const parsed = parseAmount(t);
+  return 'micro' in parsed ? { value: parsed.micro, problem: null } : { value: null, problem: parsed.problem };
+}
+
+/**
+ * A minus sign in front of the amount means the other tab (#214, as asked in the review of #231): the sign is
+ * taken out, what follows stays, and Buy becomes Sell or Sell becomes Buy. A second sign is left in the text,
+ * where `readAmount` says that an amount can't be negative.
+ */
+export function flipOnMinus(text: string, mode: 'buy' | 'sell'): { text: string; mode: 'buy' | 'sell' } {
+  const t = text.replace(/[$,\s]/g, '');
+  if (!/^[-−–]/.test(t)) return { text, mode };
+  return { text: t.slice(1), mode: mode === 'buy' ? 'sell' : 'buy' };
 }
 
 /**
@@ -74,7 +96,7 @@ export function TradeBox({
 
   const open = market.status === 'open' && !market.pause;
   const held = BigInt(positions.find((p) => p.marketId === market.id && p.outcome === side)?.sharesMicro ?? '0');
-  const value = parseUnits(amount.replace(/[$,\s]/g, ''));
+  const { value, problem: typedProblem } = readAmount(amount);
   const idx = market.outcomes.findIndex((o) => o.label === side);
 
   // Buying: the amount is money staked; selling: it is shares, never more than held.
@@ -178,7 +200,11 @@ export function TradeBox({
                 value={amount}
                 disabled={!open || busy}
                 aria-label={mode === 'buy' ? 'Amount to stake' : 'Shares to sell'}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  const next = flipOnMinus(e.target.value, mode);
+                  if (next.mode !== mode) setMode(next.mode);
+                  setAmount(next.text);
+                }}
                 style={{ width: `${Math.max(1, amount.length || 1)}ch` }}
                 className="min-w-0 bg-transparent text-right placeholder:text-faint focus:outline-none"
               />
@@ -225,6 +251,8 @@ export function TradeBox({
           <div className="mt-4 min-h-5 text-[13px] text-subtle">
             {!open ? (
               <p>This market isn&apos;t trading{market.pause ? ': an admin has paused it.' : '.'}</p>
+            ) : typedProblem ? (
+              <p className="text-down">{typedProblem}</p>
             ) : tooSmall ? (
               <p className="text-down">The smallest stake is {money(BigInt(MIN_STAKE_MICRO))}.</p>
             ) : tooMany ? (

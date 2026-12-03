@@ -122,6 +122,7 @@ export type ParsedAmount = { micro: bigint } | { problem: string };
 export function parseAmount(input: string): ParsedAmount {
   const s = input.trim().replace(/[_\s]/g, '');
   if (s === '') return { problem: 'Enter an amount.' };
+  if (/^[-−–]/.test(s)) return { problem: "An amount can't be negative." };
   if (s.includes(',')) {
     if (!/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) return { problem: 'Use a dot for decimals, e.g. 1.5.' };
   }
