@@ -1363,6 +1363,10 @@ export const Me = z
       .string()
       .nullable()
       .meta({ description: 'The institution of the confirmed address you signed up with; `null` for a bot.' }),
+    institutionPublic: z.boolean().meta({
+      description:
+        'Whether others see your `institution` yet (#343): only once more than 5 confirmed accounts are from it. Until then the ranking shows only your name and handle.',
+    }),
     mentionMailOptIn: z
       .boolean()
       .meta({ description: 'Whether an `@` mention of you in a comment is emailed to you.' }),

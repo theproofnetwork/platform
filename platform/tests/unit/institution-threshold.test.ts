@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { RankingTable } from '@/app/ranking/RankingRows';
+import { AccountSummary } from '@/app/account/AccountSummary';
 import PrivacyPage from '@/app/privacy/page';
 import { INSTITUTION_HIDDEN_TEXT, INSTITUTION_SHOWN_ABOVE } from '@/lib/ranking';
 
@@ -47,5 +48,21 @@ describe('the institution threshold (#343)', () => {
     const shown = render({ ...row, institution: 'ETH Zurich', institutionHidden: false });
     expect(shown).toContain('>ETH Zurich</a>');
     expect(shown).not.toContain('data-institution-hidden');
+  });
+
+  it('F-343-AC3: on your account page, a hidden institution says on hover that others do not see it yet', () => {
+    const props = {
+      displayName: 'Ada',
+      handle: 'ada',
+      balanceMicro: 0n,
+      email: 'ada@small.edu',
+      institution: 'Small College',
+    };
+    const hidden = renderToStaticMarkup(createElement(AccountSummary, { ...props, institutionPublic: false }));
+    expect(hidden).toContain('data-institution-hidden');
+    expect(hidden).toContain(`aria-label="Small College. Others don&#x27;t see it yet. ${INSTITUTION_HIDDEN_TEXT}"`);
+    const shown = renderToStaticMarkup(createElement(AccountSummary, { ...props, institutionPublic: true }));
+    expect(shown).not.toContain('data-institution-hidden');
+    expect(shown).toContain('>Small College</dd>');
   });
 });

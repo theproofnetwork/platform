@@ -72,6 +72,7 @@ describe('an institution shown only once more than 5 people are from it (#343)',
     expect(items.every((i) => !i.institutionHidden)).toBe(true);
     expect((await api('GET', '/ranking?institution=Small%20College')).body.items).toHaveLength(6);
     expect((await api('GET', '/ranking/institutions')).body.items).toEqual([{ name: 'Small College', traders: 6 }]);
+    expect((await api('GET', '/me', { token: sixth.token })).body.institutionPublic).toBe(true);
   });
 
   it('F-343-AC2: only confirmed accounts count, and never the house’s or the platform’s', async () => {
@@ -92,6 +93,8 @@ describe('an institution shown only once more than 5 people are from it (#343)',
     const [alone] = await people('alone', 1, 'Tiny Institute');
     const me = await api('GET', '/me', { token: alone.token });
     expect(me.body.institution).toBe('Tiny Institute');
+    // And that others don't see it yet.
+    expect(me.body.institutionPublic).toBe(false);
     expect((await institutionsOn())[alone.account.handle]).toBeNull();
   });
 });

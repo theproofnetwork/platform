@@ -2032,6 +2032,15 @@ const PUBLIC_INSTITUTIONS = sql`(select pa.institution from ${accounts} pa join 
   where pu.email_verified and not pa.is_house and not pa.is_platform and pa.institution is not null
   group by pa.institution having count(*) > ${INSTITUTION_SHOWN_ABOVE})`;
 
+/** Whether `institution` is shown to others yet (#343): more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from it. */
+export async function institutionIsPublic(institution: string | null, database: Db = getDb()): Promise<boolean> {
+  if (institution === null) return false;
+  const result = await database.execute<{ shown: boolean }>(
+    sql`select ${institution} in ${PUBLIC_INSTITUTIONS} as shown`,
+  );
+  return result.rows[0]?.shown === true;
+}
+
 /**
  * The traders' ranking (issues #77, #262). Every account but the house's and the platform's own (@qedmarket, #299:
  * it runs the site, it doesn't compete; admins stay) is on it, people and agents, whatever they did; there is no

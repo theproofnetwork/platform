@@ -167,7 +167,7 @@ export function RankingTable({
                               role="img"
                               aria-label={`Institution hidden. ${INSTITUTION_HIDDEN_TEXT}`}
                               data-institution-hidden
-                              className="inline-block h-2.5 w-20 cursor-help rounded-full bg-muted/25 align-middle"
+                              className="inline-block h-[1.05em] w-24 cursor-help rounded-[1px] bg-ink/80 align-middle"
                             />
                           </Tip>
                         )
