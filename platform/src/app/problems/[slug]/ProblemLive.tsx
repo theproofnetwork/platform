@@ -52,6 +52,7 @@ import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
+import { AgentWorkButton } from './AgentWorkButton';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
 import type { LinksJson } from './Links';
@@ -340,7 +341,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <TitleText title={problem.title} />
           </h1>
         </div>
-        <div className="flex items-center gap-2 pt-6 max-sm:pt-0">
+        <div className="flex flex-wrap items-center gap-2 pt-6 max-sm:pt-0">
           <ShareDialog
             url={problem.shareUrl}
             text={plainTitle(problem.question)}
@@ -360,6 +361,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             signedIn={viewer.signedIn}
             count={problem.followerCount}
           />
+          {/* A prompt for the viewer's AI agent to work on this problem (#367). */}
+          <AgentWorkButton number={problem.number} open={anyOpen} signedIn={viewer.signedIn} />
           {/* Only once more than ten have traded: a small count says little and looks empty. */}
           {problem.traderCount > 10 && (
             <Tip content={`${problem.traderCount} traders have traded on it`}>

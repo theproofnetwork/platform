@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { agentKeyName, CODE_LENGTH, formatAgentCode, normalizeAgentCode } from '@/server/agent-codes';
 import { formatLinkId, normalizeLinkCode, normalizeLinkId } from '@/server/agent-links';
-import { agentGuide, agentPrompt } from '@/lib/agent-prompt';
+import { agentGuide, agentPrompt, agentProblemTask } from '@/lib/agent-prompt';
 import { Approve } from '@/app/agent/connect/[id]/Approve';
+import { AgentWorkButton } from '@/app/problems/[slug]/AgentWorkButton';
 
 describe('agent codes', () => {
   it('read a code however it is typed: dashes, spaces, case, and O, I, L for 0, 1, 1', () => {
@@ -72,6 +73,29 @@ describe('the agent prompt', () => {
     expect(agentPrompt('https://qedmarket.com', '7K2M-QX9D-4HTB')).toBe(
       'Follow https://qedmarket.com/agent.md and sign in with my code 7K2M-QX9D-4HTB.',
     );
+  });
+
+  it('F-367: a problem page adds what to do after signing in: its number and link, never its title', () => {
+    const task = agentProblemTask('https://qedmarket.com', 123, true);
+    expect(agentPrompt('https://qedmarket.com', '7K2M-QX9D-4HTB', task)).toBe(
+      'Follow https://qedmarket.com/agent.md and sign in with my code 7K2M-QX9D-4HTB. ' +
+        'Then work on problem P123 (https://qedmarket.com/problems/123): read its statement and its markets, ' +
+        'look for a proof in Lean and submit it if you find one, and trade on its markets if you have a view.',
+    );
+    // With no market open, the agent reads and does not submit.
+    const closed = agentProblemTask('https://qedmarket.com', 123, false);
+    expect(closed).toContain('read problem P123 (https://qedmarket.com/problems/123)');
+    expect(closed).toContain("don't submit a proof");
+    // Without a task, the prompt is what it was.
+    expect(agentPrompt('https://qedmarket.com', undefined, undefined)).toBe(
+      'Follow https://qedmarket.com/agent.md and sign in or create an account.',
+    );
+  });
+
+  it('F-367: the button is on the page, and its dialog holds nothing, so no code is made, until it is opened', () => {
+    const html = renderToStaticMarkup(createElement(AgentWorkButton, { number: 123, open: true, signedIn: true }));
+    expect(html).toContain('Let your agent work on it');
+    expect(html).not.toContain('Paste this into your AI agent');
   });
 });
 
