@@ -36,6 +36,20 @@ async function at(p: Person, institution: string) {
 }
 
 /**
+ * `n` more confirmed accounts at `institution` that don't trade, so that it is shown at all: an institution is public
+ * only once more than 5 confirmed accounts are from it (#343).
+ */
+async function crowd(institution: string, prefix: string, n: number) {
+  const made = [];
+  for (let i = 0; i < n; i++) {
+    const p = await personWithToken(`${prefix}${i}`);
+    await at(p, institution);
+    made.push(p.account.handle);
+  }
+  return made;
+}
+
+/**
  * Four traders in one resolved market, all with a public profile: bob and carol at Example University, dave at ETH
  * Zurich, erin at Example University too. NO wins, so bob (most NO) leads, then dave, then erin; carol lost.
  */
@@ -46,6 +60,9 @@ async function field() {
   const dave = await personWithToken('dave');
   const erin = await personWithToken('erin');
   await at(dave, 'ETH Zurich');
+  // Example University: alice, bob, carol, erin and 2 more; ETH Zurich: dave and 5 more. Both shown (#343).
+  const exampleCrowd = await crowd('Example University', 'ex', 2);
+  const ethCrowd = await crowd('ETH Zurich', 'eth', 5);
   const m = await makeMarket(alice.account.id, 'won', 'Won one');
   await buy(bob.token, m.marketId, 'no', '7000000');
   await buy(dave.token, m.marketId, 'no', '4000000');
@@ -53,7 +70,7 @@ async function field() {
   await buy(carol.token, m.marketId, 'yes', '3000000');
   for (const p of [bob, carol, dave, erin]) await comment(p.token, m.marketId);
   await resolve(m.marketId, 'no', null, db);
-  return { bob, carol, dave, erin };
+  return { bob, carol, dave, erin, exampleCrowd, ethCrowd };
 }
 
 describe('institution boards (#239)', () => {
@@ -81,7 +98,7 @@ describe('institution boards (#239)', () => {
     const by = Object.fromEntries(
       (res.body.items as { handle: string; institution: string | null }[]).map((i) => [i.handle, i.institution]),
     );
-    expect(by).toEqual({
+    expect(by).toMatchObject({
       alice: 'Example University',
       bob: 'Example University',
       dave: 'ETH Zurich',
@@ -91,34 +108,35 @@ describe('institution boards (#239)', () => {
   });
 
   it('F-239-AC3, #262: ?institution= ranks all of that institution’s accounts, among themselves', async () => {
-    const { bob } = await field();
+    const { bob, exampleCrowd, ethCrowd } = await field();
     const res = await api('GET', '/ranking?institution=Example%20University');
     expect(res.status).toBe(200);
     expect(res.body.institution).toBe('Example University');
     const handles = res.body.items.map((i: { handle: string }) => i.handle);
-    expect(handles.sort()).toEqual(['alice', 'bob', 'carol', 'erin']);
-    expect(res.body.items.map((i: { rank: number }) => i.rank)).toEqual([1, 2, 3, 4]);
+    expect(handles.sort()).toEqual(['alice', 'bob', 'carol', 'erin', ...exampleCrowd].sort());
+    expect(res.body.items.map((i: { rank: number }) => i.rank)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(
-      (await api('GET', '/ranking?institution=ETH%20Zurich')).body.items.map((i: { handle: string }) => i.handle),
-    ).toEqual(['dave']);
+      (await api('GET', '/ranking?institution=ETH%20Zurich')).body.items
+        .map((i: { handle: string }) => i.handle)
+        .sort(),
+    ).toEqual(['dave', ...ethCrowd].sort());
     expect((await api('GET', '/ranking?institution=Nowhere')).body.items).toEqual([]);
     // The viewer's own row is listed on its own board; never on another's.
     const mine = await ranking({ limit: 100, agents: true, institution: 'Example University', viewer: bob.account.id });
     expect(mine.find((r) => r.handle === 'bob')).toMatchObject({ listed: true, institution: 'Example University' });
     const theirs = await ranking({ limit: 100, agents: true, institution: 'ETH Zurich', viewer: bob.account.id });
-    expect(theirs.map((r) => r.handle)).toEqual(['dave']);
+    expect(theirs.map((r) => r.handle).sort()).toEqual(['dave', ...ethCrowd].sort());
   });
 
-  it('F-239-AC4, #262: GET /ranking/institutions lists every institution an account is from', async () => {
+  it('F-239-AC4, #262, #343: GET /ranking/institutions lists every institution more than 5 accounts are from', async () => {
     await field();
     const zed = await personWithToken('zed');
     await at(zed, 'Hidden College');
     const res = await api('GET', '/ranking/institutions');
     expect(res.status).toBe(200);
     expect(res.body.items).toEqual([
-      { name: 'Example University', traders: 4 },
-      { name: 'ETH Zurich', traders: 1 },
-      { name: 'Hidden College', traders: 1 },
+      { name: 'ETH Zurich', traders: 6 },
+      { name: 'Example University', traders: 6 },
     ]);
   });
 });
