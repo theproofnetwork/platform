@@ -84,6 +84,7 @@ const SORT_TITLES: Partial<Record<MarketSort, string>> = {
   likely: 'The highest YES price first: statements believed true',
   unlikely: 'The lowest YES price first: statements believed false',
   resolved: 'The latest resolution first',
+  volume: 'The most traded first: the size of the orders in it',
 };
 
 /** Markets per page in the main list, and in each section pinned above it. */

@@ -43,12 +43,16 @@ describe('the home page’s tag filter (#336)', () => {
 
   it('F-28: the order menu offers the default, then the other orders, the new ones among them', () => {
     const browsing = homeQuery({});
-    expect(browsing.defaultSort).toBe('active');
-    expect(browsing.sorts).toEqual(['new', 'participants', 'ending', 'uncertain', 'likely', 'unlikely', 'resolved']);
+    // The menu offers the default first, so the others leave it out; the default itself is the page's to choose (#354).
+    expect(browsing.sorts).not.toContain(browsing.defaultSort);
+    expect(browsing.sorts).not.toContain('relevance');
+    expect(browsing.sorts).not.toContain('trending');
+    for (const s of ['new', 'participants', 'ending', 'uncertain', 'likely', 'unlikely', 'resolved'])
+      expect([browsing.defaultSort, ...browsing.sorts]).toContain(s);
     const searching = homeQuery({ q: 'riemann', sort: 'uncertain' });
     expect(searching.defaultSort).toBe('relevance');
     expect(searching.sort).toBe('uncertain');
-    expect(searching.sorts).toContain('active');
+    expect(searching.sorts).toContain(browsing.defaultSort);
     // An order the menu doesn't have falls back to the default.
     expect(homeQuery({ sort: 'trending' }).sort).toBeUndefined();
     expect(homeQuery({ sort: 'relevance' }).sort).toBeUndefined();
