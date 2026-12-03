@@ -40,7 +40,11 @@ async function people(prefix: string, n: number, institution: string) {
 
 /** An admin changes N through the API, as the dashboard does. The admin is an account too, with no institution. */
 async function setMin(n: number) {
-  root ??= await personWithToken('root', ['read', 'trade', 'admin']);
+  if (!root) {
+    root = await personWithToken('root', ['read', 'trade', 'admin']);
+    // Its address would give it the institution of example.org, which would then count among the ones tested.
+    await db.update(accounts).set({ institution: null }).where(eq(accounts.id, root.account.id));
+  }
   const res = await api('PATCH', '/admin/settings', { token: root.token, body: { institutionMinAccounts: n } });
   expect(res.status).toBe(200);
 }

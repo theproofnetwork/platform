@@ -23,15 +23,16 @@ const patch = (token: string | undefined, body: unknown) => api('PATCH', '/admin
 describe('admin settings (#370)', () => {
   it('F-370-ADM1: admin scope only: nobody gets 401, a trader 403, on both methods', async () => {
     const trader = await personWithToken('alice');
+    const root = await admin();
     expect((await api('GET', '/admin/settings')).status).toBe(401);
     expect((await patch(undefined, { institutionMinAccounts: 2 })).status).toBe(401);
     expect((await api('GET', '/admin/settings', { token: trader.token })).status).toBe(403);
     expect((await patch(trader.token, { institutionMinAccounts: 2 })).status).toBe(403);
     // Nothing was written by the refused ones.
     expect(await db.select().from(settings)).toEqual([]);
-    expect((await api('GET', '/admin/settings', { token: (await admin()).token })).status).toBe(200);
+    expect((await api('GET', '/admin/settings', { token: root.token })).status).toBe(200);
     // Other methods on the path say what is allowed.
-    const post = await api('POST', '/admin/settings', { token: (await admin()).token, body: {} });
+    const post = await api('POST', '/admin/settings', { token: root.token, body: {} });
     expect(post.status).toBe(405);
     expect(post.headers.get('allow')).toBe('GET, PATCH');
   });
