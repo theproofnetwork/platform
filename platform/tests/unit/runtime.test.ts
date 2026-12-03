@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { background, onWorkers, scoped } from '@/server/runtime';
+import { background, invocation, onWorkers, scoped } from '@/server/runtime';
 
 describe('scoped', () => {
   it('makes one value per process in Node', () => {
@@ -51,5 +51,35 @@ describe('background', () => {
     await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(2));
     expect(ran).toHaveBeenCalledTimes(1);
     error.mockRestore();
+  });
+});
+
+describe('an invocation without a request (#305)', () => {
+  it('F-305-AC4 keeps what it leaves to the background alive: the work goes to its waitUntil', async () => {
+    const kept: Promise<unknown>[] = [];
+    let finish = () => {};
+    const ran = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    await invocation({ waitUntil: (p) => kept.push(p) }, async () => {
+      await Promise.resolve();
+      background('wake', ran);
+    });
+    // The invocation has returned; its work is still running, and Workers waits for it.
+    expect(kept).toHaveLength(1);
+    let settled = false;
+    void kept[0].then(() => (settled = true));
+    await vi.waitFor(() => expect(ran).toHaveBeenCalledTimes(1));
+    expect(settled).toBe(false);
+    finish();
+    await kept[0];
+    expect(settled).toBe(true);
+  });
+
+  it('F-305-AC4 hands nothing to an invocation that has ended, nor outside one', async () => {
+    const kept: Promise<unknown>[] = [];
+    await invocation({ waitUntil: (p) => kept.push(p) }, async () => {});
+    const ran = vi.fn(async () => {});
+    background('later', ran);
+    await vi.waitFor(() => expect(ran).toHaveBeenCalledTimes(1));
+    expect(kept).toEqual([]);
   });
 });

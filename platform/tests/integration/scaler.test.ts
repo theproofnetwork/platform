@@ -25,12 +25,19 @@ class Cloud implements Provider {
   scripts: string[] = [];
   fail = false;
   loseAnswer = false;
+  /**
+   * The call never finishes, as when Workers cancels the invocation that made it (#305): `before` the cloud
+   * got it, so no machine is made, or `after`, so one is.
+   */
+  hang: 'before' | 'after' | null = null;
   list = async () => [...this.machines.values()];
   start = async (_type: string, nodeId: string, userData: string) => {
     if (this.fail) throw new Error('no capacity');
+    if (this.hang === 'before') return new Promise<string>(() => {});
     const instanceId = `i-${this.machines.size}-${randomUUID()}`;
     this.machines.set(instanceId, { instanceId, nodeId });
     this.scripts.push(userData);
+    if (this.hang === 'after') return new Promise<string>(() => {});
     if (this.loseAnswer) throw new Error('connection lost');
     return instanceId;
   };
@@ -317,6 +324,77 @@ describe('when the cloud fails', () => {
     const said = JSON.stringify(log.mock.calls);
     expect(said).toContain('Nope');
     expect(said).not.toMatch(/pxn_|SECRET/);
+  });
+});
+
+describe('a start that never finishes (#305)', () => {
+  const fetchWaits = () => askForFetch(db, { repoUrl: 'https://github.com/a/b', commit: 'a'.repeat(40) }, '', null, T0);
+  /** A wake whose call to start the machine is cancelled: it never returns, and nothing after it runs. */
+  async function lostWake(minutes: number) {
+    void wake({ db, provider: cloud, pools, userData: (pool, token) => `${pool} ${token}`, now: at(minutes) });
+    await vi.waitFor(async () => expect(await db.select().from(nodes)).toHaveLength(1));
+  }
+
+  it('F-305-AC1 when it made no machine, the next node starts once the lost one is ended, without waiting 10 minutes', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await fetchWaits();
+    cloud.hang = 'before';
+    await lostWake(0);
+    cloud.hang = null;
+    // Until it is ended, it counts as starting: nothing else starts for the same fetch.
+    expect((await tick(1)).started).toEqual([]);
+    const next = await tick(3);
+    expect(next.started).toHaveLength(1);
+    const rows = await db.select().from(nodes);
+    expect(rows.map((n) => [n.instanceId !== null, n.endedAt?.getTime() ?? null])).toEqual(
+      expect.arrayContaining([
+        [false, at(3).getTime()],
+        [true, null],
+      ]),
+    );
+  });
+
+  it('F-305-AC2 when it made a machine that never asks for work, the next one still waits', async () => {
+    await fetchWaits();
+    cloud.hang = 'after';
+    await lostWake(0);
+    cloud.hang = null;
+    // Found by its node's name, so it is a machine, and is known by its instance from now on.
+    expect((await tick(1)).removed).toEqual([]);
+    expect((await db.select().from(nodes))[0].instanceId).not.toBeNull();
+    expect((await tick(11)).removed).toHaveLength(1);
+    expect((await tick(12)).started).toEqual([]);
+    expect((await tick(20)).started).toEqual([]);
+    expect((await tick(21)).started).toHaveLength(1);
+  });
+
+  it('F-305-AC2 a start the cloud refused still makes the next one wait', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await fetchWaits();
+    cloud.fail = true;
+    expect((await tick(0)).started).toEqual([]);
+    cloud.fail = false;
+    expect((await tick(3)).started).toEqual([]);
+    expect((await tick(10)).started).toHaveLength(1);
+  });
+
+  it('F-305-AC3 is logged when its node is ended, with the node and its pool', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await fetchWaits();
+    cloud.hang = 'before';
+    await lostWake(0);
+    cloud.hang = null;
+    const [lost] = await db.select().from(nodes);
+    await tick(1);
+    expect(log).not.toHaveBeenCalled();
+    await tick(3);
+    const lines = log.mock.calls.map(([line]) => JSON.parse(String(line)));
+    expect(lines).toContainEqual({
+      level: 'error',
+      msg: 'a node’s start never finished',
+      nodeId: lost.id,
+      pool: 'fetch',
+    });
   });
 });
 
