@@ -89,11 +89,11 @@ export const accounts = pgTable(
      */
     proLayout: boolean('pro_layout').notNull().default(false),
     /**
-     * Whether `institution` is public (#239): shown next to the handle on the ranking, and the account listed on its
-     * institution's board. Off by default: until the person turns it on, the institution is used only to check
-     * sign-up (`/privacy`).
+     * Whether `institution` is public (#239, #370): shown next to the handle on the ranking, and the account listed on
+     * its institution's board. On by default; the person can turn it off on their account page, and is then shown
+     * with the institution hidden.
      */
-    showInstitution: boolean('show_institution').notNull().default(false),
+    showInstitution: boolean('show_institution').notNull().default(true),
     /**
      * How many of its runs may wait or run at once (`server/compute/quota.ts`, #249). `null`: no limit, as for
      * `qedmarket`, which seeds many markets. Set by an operator in the database.
