@@ -145,16 +145,20 @@ describe('an admin’s account doesn’t trade or open markets (#335)', () => {
 
 describe('an admin on the ranking (#335)', () => {
   it('F-335-AC7: no ranking, no board and no institution count has an admin', async () => {
-    const alice = await personWithToken('alice');
+    // An institution is shown once more than 5 accounts are from it (#343): six people, and the admin from there too.
+    const six: Awaited<ReturnType<typeof personWithToken>>[] = [];
+    for (let i = 0; i < 6; i++) six.push(await personWithToken(`trader${i}`));
     const root = await admin('root');
-    await db.update(accounts).set({ institution: 'Qed Lab' }).where(eq(accounts.id, root.account.id));
-    await db.update(accounts).set({ institution: 'Other Lab' }).where(eq(accounts.id, alice.account.id));
+    for (const p of six)
+      await db.update(accounts).set({ institution: 'Other Lab' }).where(eq(accounts.id, p.account.id));
+    await db.update(accounts).set({ institution: 'Other Lab' }).where(eq(accounts.id, root.account.id));
 
     const items = (await api('GET', '/ranking')).body.items as { handle: string }[];
-    expect(items.map((i) => i.handle)).toEqual(['alice']);
-    expect((await api('GET', '/ranking?institution=Qed%20Lab')).body.items).toEqual([]);
-    const boards = (await api('GET', '/ranking/institutions')).body.items as { name: string }[];
-    expect(boards.map((b) => b.name)).toEqual(['Other Lab']);
+    expect(items.map((i) => i.handle).sort()).toEqual(six.map((p) => p.account.handle).sort());
+    const board = (await api('GET', '/ranking?institution=Other%20Lab')).body.items as { handle: string }[];
+    expect(board.map((i) => i.handle)).not.toContain('root');
+    const boards = (await api('GET', '/ranking/institutions')).body.items as { name: string; traders: number }[];
+    expect(boards).toEqual([{ name: 'Other Lab', traders: 6 }]);
   });
 
   it('F-335-AC8: it is back once it is no longer an admin', async () => {
