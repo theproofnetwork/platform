@@ -751,6 +751,25 @@ function sortKeys(sort: MarketSort, terms: string[], hours: number = TRENDING_DA
         },
         { value: () => sql`trending.moved`, direction: 'desc', perQuestion: 'max' },
       ];
+    // #28: from the price and the resolution, no new data. Resolved markets last for the price sorts; in a grouped
+    // list a problem ranks by its market that fits best (the largest value, so the least likely negates).
+    case 'uncertain':
+      return [
+        { value: (m) => sql`(${column('status')(m)} = 'resolved')`, direction: 'asc' },
+        { value: () => sql`-abs(${YES_PERCENT} - 50)`, direction: 'desc', perQuestion: 'max' },
+      ];
+    case 'likely':
+      return [
+        { value: (m) => sql`(${column('status')(m)} = 'resolved')`, direction: 'asc' },
+        { value: () => YES_PERCENT, direction: 'desc', perQuestion: 'max' },
+      ];
+    case 'unlikely':
+      return [
+        { value: (m) => sql`(${column('status')(m)} = 'resolved')`, direction: 'asc' },
+        { value: () => sql`-${YES_PERCENT}`, direction: 'desc', perQuestion: 'max' },
+      ];
+    case 'resolved':
+      return [{ value: column('resolved_at'), direction: 'desc', perQuestion: 'max' }];
     case 'new':
       return null;
   }
