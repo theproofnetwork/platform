@@ -1,5 +1,6 @@
 import { indexSearchDocuments, indexEmbeddings } from '@/server/search-index';
 import { setSearchAI, type SearchAI } from '@/server/embeddings';
+import { pruneSearchQuotas, warnOfSearchSpend } from '@/server/search-quota';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import handler from 'vinext/server/fetch-handler';
 import { createDb, createPool } from '@/db';
@@ -89,6 +90,7 @@ const worker = {
     try {
       if (event.cron === DAILY) {
         await pruneUnconfirmedUsers({}, db);
+        await isolated('search quotas', () => pruneSearchQuotas(db));
         return;
       }
       await isolated('outbox', () => processOutbox(db, operators(db)));
@@ -99,6 +101,7 @@ const worker = {
       await isolated('held markets', () => warnOfHeld(db, operators(db)));
       await isolated('search documents', () => indexSearchDocuments(db));
       await isolated('search embeddings', () => indexEmbeddings(db));
+      await isolated('search spend', () => warnOfSearchSpend(operators(db), db));
       // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
       // together go in one mail.
       await isolated('market mail', () => sendMarketMails(db));

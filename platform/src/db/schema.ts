@@ -5,6 +5,7 @@ import {
   bigserial,
   boolean,
   customType,
+  date,
   halfvec,
   doublePrecision,
   type AnyPgColumn,
@@ -1295,6 +1296,36 @@ export const searchDirty = pgTable('search_dirty', {
     .primaryKey()
     .references(() => challenges.id, { onDelete: 'cascade' }),
   changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Paid search inference (#26, `server/search-quota.ts`): attempts per UTC day, per identity (`identity:…`) and
+ * site-wide (`site:query`, `site:document`). Bookkeeping, no foreign keys; the daily cron drops past days.
+ */
+export const searchInferenceDays = pgTable(
+  'search_inference_days',
+  {
+    key: text('key').notNull(),
+    day: date('day', { mode: 'string' }).notNull(),
+    attempts: integer('attempts').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.day] })],
+);
+
+/** A paid inference call under way, to count concurrent ones. A crashed request's slot runs out at `expires_at`. */
+export const searchInferenceSlots = pgTable('search_inference_slots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** Null for a document embedding of the indexing cron. */
+  identity: text('identity'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+});
+
+/** Estimated tokens sent to the embedding model per UTC month (`2026-12`), against the monthly budget. */
+export const searchInferenceSpend = pgTable('search_inference_spend', {
+  month: text('month').primaryKey(),
+  tokens: bigint('tokens', { mode: 'number' }).notNull().default(0),
+  /** Operators were told that half of the budget is spent. */
+  alarmedAt: timestamp('alarmed_at', { withTimezone: true }),
 });
 
 export type Transfer = typeof transfers.$inferSelect;

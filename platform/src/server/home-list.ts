@@ -2,7 +2,7 @@ import type { MarketListFilter } from '@/server/views';
 import { defaultSearchMode } from '@/lib/search-ranking';
 import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { normalizeSearch } from '@/lib/search';
-import { rankedSearchBudget, searchBudget } from '@/server/search-budget';
+import { rankedSearchBudget, searchBudget, searchIdentity } from '@/server/search-budget';
 
 /**
  * The home page's main list (`app/markets-view.tsx`): what its query string asks for, and its filter for a viewer.
@@ -56,9 +56,10 @@ export async function mainListFilter(h: HomeQuery, me: string | undefined, dashb
     searchMode === 'keyword' ||
     (h.sort !== undefined && h.sort !== 'relevance') ||
     (await rankedSearchBudget());
+  const searcher = new Request('https://search.local', { headers: reqHeaders });
   const semanticAllowed =
     rankedAllowed && h.words && (searchMode === 'embedding' || searchMode === 'hybrid')
-      ? await searchBudget(new Request('https://search.local', { headers: reqHeaders }), me)
+      ? await searchBudget(searcher, me)
       : false;
   const pins = dashboard && me !== undefined && !h.q;
   const filter: Omit<MarketListFilter, 'cursor' | 'limit'> = {
@@ -66,6 +67,7 @@ export async function mainListFilter(h: HomeQuery, me: string | undefined, dashb
     q: h.q,
     search: rankedAllowed ? searchMode : 'keyword',
     semanticAllowed,
+    searchIdentity: searchIdentity(searcher, me),
     exceptHeldBy: pins ? me : undefined,
     exceptFollowedBy: pins ? me : undefined,
     grouped: true,

@@ -57,11 +57,23 @@ export async function embed(text: string, query = false): Promise<number[]> {
 }
 const cache = new Map<string, { until: number; value: number[] }>();
 let unavailableUntil = 0;
-/** Bounded isolate cache of completed vectors (no cross-request I/O). Failures trip a brief circuit breaker. */
+/** A query's vector from this isolate's cache: no inference, so no quota (`search-quota.ts`). */
+export function cachedQueryEmbedding(text: string): number[] | null {
+  const existing = cache.get(text);
+  return existing && existing.until > Date.now() ? existing.value : null;
+}
+/** Bound, and the circuit breaker closed: worth asking the quotas for a call. */
+export function searchAIUsable(): boolean {
+  return binding !== null && Date.now() >= unavailableUntil;
+}
+/**
+ * Bounded isolate cache of completed vectors (no cross-request I/O). Failures trip a brief circuit breaker.
+ * Callers go through `embedQuery` (`search-quota.ts`), which admits the call against the shared quotas first.
+ */
 export async function queryEmbedding(text: string): Promise<number[] | null> {
   if (!binding || Date.now() < unavailableUntil) return null;
-  const existing = cache.get(text);
-  if (existing && existing.until > Date.now()) return existing.value;
+  const cached = cachedQueryEmbedding(text);
+  if (cached) return cached;
   if (cache.size >= 256) cache.delete(cache.keys().next().value!);
   try {
     const value = await embed(text, true);

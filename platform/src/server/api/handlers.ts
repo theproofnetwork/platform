@@ -1,5 +1,5 @@
 import { defaultSearchMode } from '@/lib/search-ranking';
-import { rankedSearchBudget, searchBudget } from '../search-budget';
+import { rankedSearchBudget, searchBudget, searchIdentity } from '../search-budget';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { accounts } from '@/db/schema';
@@ -229,6 +229,7 @@ export const listMarkets = route(async (req) => {
     rankedAllowed && q && (mode === 'embedding' || mode === 'hybrid') ? await searchBudget(req, me) : false;
   const page = await views.listMarkets({
     semanticAllowed,
+    searchIdentity: searchIdentity(req, me),
     ...rest,
     q: normalizeSearch(q) ?? undefined,
     search: rankedAllowed ? mode : 'keyword',
