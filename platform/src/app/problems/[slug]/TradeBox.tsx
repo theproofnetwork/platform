@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { MarketJson, OutcomeLabel, PositionJson } from '@/components/market-types';
 import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
@@ -9,9 +9,11 @@ import { SignInLink } from '@/components/SignInLink';
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
+import { largeTrade, tradeStep } from '@/lib/large-trade';
 import { parseUnits } from '@/lib/money';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
+import { LargeTradeWarning } from './LargeTradeWarning';
 
 /** The quick amounts under the amount: each adds to it. */
 export const QUICK_ADD = [10, 100, 500, 1000] as const;
@@ -34,7 +36,8 @@ function typed(micro: bigint): string {
  * with quick adds, and one Trade button. Buying stakes an amount and shows what it wins; selling sells
  * shares held. The market is the one picked on the page (a due date in the chart or in "Solved by"), or
  * the first open one. Placing goes through the same quote and order as everywhere (`useQuote`,
- * `useOrder`): the order is bounded by the quote shown, so it never costs more than it said.
+ * `useOrder`): the order is bounded by the quote shown, so it never costs more than it said. A large trade
+ * (`lib/large-trade.ts`, #93) warns on the first press of Trade and places on the second.
  *
  * Signed out, the button is "Sign in", back to this page. "Estimate timeline" opens the belief plot, for
  * trading several due dates at once.
@@ -45,6 +48,7 @@ export function TradeBox({
   onPick,
   signedIn,
   positions,
+  balanceMicro = null,
   onFilled,
   onTimeline,
   problemTitle,
@@ -59,6 +63,8 @@ export function TradeBox({
   onPick: (id: string) => void;
   signedIn: boolean;
   positions: PositionJson[];
+  /** The viewer's balance, for the warning on a trade that spends a large share of it (#93); `null` signed out. */
+  balanceMicro?: string | null;
   onFilled: () => void;
   /** Opens the timeline estimator; left out when there is only one market to estimate. */
   onTimeline?: () => void;
@@ -67,6 +73,9 @@ export function TradeBox({
   const [side, setSide] = useState<OutcomeLabel>('yes');
   const [amount, setAmount] = useState('');
   const [first, setFirst] = useState<{ side: OutcomeLabel; title: string; due: string; url: string } | null>(null);
+  // The order the large-trade warning is showing for (#93): the next press of Trade places it.
+  const [warnedFor, setWarnedFor] = useState<string | null>(null);
+  const warningId = useId();
   const { send, busy, note } = useOrder(market.id, () => {
     setAmount('');
     onFilled();
@@ -88,6 +97,19 @@ export function TradeBox({
         : -value;
   const quote = useQuote(market.id, side, order !== null && order !== 0n ? order : null, market.outcomes);
   const cost = quote ? BigInt(quote.costMicro) : null;
+  // Large when the quote moves the price by 30 points or more, or spends over half the balance (#93).
+  const large =
+    quote && cost !== null
+      ? largeTrade(
+          [{ marketId: market.id, outcome: side, from: quote.priceBefore, to: quote.priceAfter }],
+          cost,
+          balanceMicro,
+        )
+      : null;
+  // Any change to what is asked for takes the warning away, so it is never confirmed for another trade. Keyed by
+  // the amount typed, not the shares it buys, which a poll re-sizes: the order stays bounded by the quote shown.
+  const orderKey = `${market.id}:${mode}:${side}:${value}`;
+  const warned = large !== null && order !== null && warnedFor === orderKey;
 
   function add(units: number) {
     const now = value !== null && value > 0n ? value : 0n;
@@ -96,9 +118,15 @@ export function TradeBox({
 
   async function trade() {
     if (!quote || order === null) return;
+    if (tradeStep(large, warned) === 'warn') {
+      setWarnedFor(orderKey);
+      return;
+    }
     // A first buy, as far as this browser knows: no shares held here, and the screen never shown.
     const firstBuy = mode === 'buy' && positions.length === 0 && firstTradeDue();
     const r = await send(side, order.toString(), quote.costMicro);
+    // Placed: the same order typed again is a new trade, and warns again. A failed one stays confirmed.
+    if (r.ok) setWarnedFor(null);
     if (r.ok && firstBuy) {
       markFirstTradeShown();
       setFirst({ side, title: problemTitle, due: market.label.replace(/^by /, ''), url: shareUrl });
@@ -258,16 +286,19 @@ export function TradeBox({
               type="button"
               size="lg"
               disabled={!quote || order === null || busy}
+              aria-describedby={warned ? warningId : undefined}
               onClick={trade}
               className="mt-2"
             >
-              {busy ? 'Trading…' : 'Trade'}
+              {busy ? 'Trading…' : warned ? 'Trade anyway' : 'Trade'}
             </Button>
           ) : (
             <Button asChild size="lg" className="mt-2">
               <SignInLink>Sign in</SignInLink>
             </Button>
           )}
+
+          {warned && <LargeTradeWarning id={warningId} trade={large} confirm="Trade anyway" />}
 
           {onTimeline && (
             <Button

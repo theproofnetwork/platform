@@ -11,6 +11,7 @@ import { Button, cn, Input, Note, SegmentedControl, Tip } from '@/components/ui'
 import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
+import { largeTrade, tradeStep, type PriceMove } from '@/lib/large-trade';
 import {
   afterPlacing,
   beliefOf,
@@ -32,6 +33,7 @@ import {
   type Stage,
 } from '@/lib/staging';
 import { track } from '@/lib/track';
+import { LargeTradeWarning } from './LargeTradeWarning';
 import { MarketContract } from './MarketContract';
 
 function yesOf(m: MarketJson): number {
@@ -54,7 +56,8 @@ function amountText(micro: number): string {
  * against shares held sells those first, then buys the other side with the
  * rest (`lib/staging.ts`). A click picks a market, and its amount can be typed
  * (+ buys, − sells) with Yes or No. "Bet" places every staged trade, the
- * sales first, each bounded by its amount staged.
+ * sales first, each bounded by its amount staged. Large staged trades (`lib/large-trade.ts`, #93) warn on
+ * the first press of Bet and place on the second.
  *
  * Signed out, "Sign in" and "Sign up" return to the page with what is
  * staged in its address (`lib/carry-stake.ts`, issue #92), and the box opens
@@ -69,6 +72,7 @@ export function TradingWidget({
   onHover,
   signedIn,
   positions,
+  balanceMicro = null,
   onFilled,
   range,
   carried = null,
@@ -81,6 +85,8 @@ export function TradingWidget({
   onHover: (id: string | null) => void;
   signedIn: boolean;
   positions: PositionJson[];
+  /** The viewer's balance, for the warning on trades that spend a large share of it (#93); `null` signed out. */
+  balanceMicro?: string | null;
   onFilled: () => void;
   /** The part of the timeline shown, as zoomed on the Prediction tab (#77); all of it when left out. */
   range?: [number, number] | null;
@@ -107,6 +113,8 @@ export function TradingWidget({
   const [notes, setNotes] = useState<{ ok: boolean; text: string }[]>([]);
   // What is typed in the amount box for the picked market, while it is being typed.
   const [draft, setDraft] = useState<string | null>(null);
+  // The staged trades the large-trade warning is showing for (#93): the next press of Bet places them.
+  const [warnedFor, setWarnedFor] = useState<string | null>(null);
 
   const selected = open.find((m) => m.id === pickedId) ?? null;
   const stageOf = (id: string) => stages.find((s) => s.marketId === id);
@@ -152,7 +160,26 @@ export function TradingWidget({
   const held = (m: MarketJson, side: 'yes' | 'no') =>
     BigInt(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
 
+  // Large staged trades warn before they place (#93): a move of 30 points or more on any market, or over half
+  // the balance spent net of sales. A "?" stage was sent already, so it is left out: Bet only resolves it.
+  const fresh = staged.filter((s) => !unresolved.has(s.marketId));
+  const moves = fresh.flatMap((s): PriceMove[] => {
+    const m = markets.find((x) => x.id === s.marketId)!;
+    const to = stagedPrice(yesOf(m), m.b, s);
+    return to === null ? [] : [{ marketId: m.id, outcome: 'yes', from: yesOf(m), to }];
+  });
+  const freshTotals = stageTotals(fresh);
+  const large = largeTrade(moves, BigInt(Math.round(freshTotals.buysMicro - freshTotals.salesMicro)), balanceMicro);
+  // Any change to what is staged takes the warning away, so it is never confirmed for other trades.
+  const stagedKey = JSON.stringify(fresh.map((s) => [s.marketId, legsOf(s)]));
+  const warned = large !== null && warnedFor === stagedKey;
+
   async function place() {
+    if (tradeStep(large, warned) === 'warn') {
+      setWarnedFor(stagedKey);
+      return;
+    }
+    setWarnedFor(null);
     setBusy(true);
     setNotes([]);
     const out: { ok: boolean; text: string }[] = [];
@@ -514,10 +541,10 @@ export function TradingWidget({
                   size="md"
                   className="px-6"
                   disabled={busy || staged.length === 0}
-                  aria-describedby={blocked ? 'bet-blocked' : undefined}
+                  aria-describedby={blocked ? 'bet-blocked' : warned ? 'large-trade' : undefined}
                   onClick={place}
                 >
-                  {busy ? 'Placing…' : 'Bet'}
+                  {busy ? 'Placing…' : warned ? 'Bet anyway' : 'Bet'}
                 </Button>
               ) : (
                 <Button asChild size="md" className="px-4">
@@ -532,6 +559,15 @@ export function TradingWidget({
             )}
             {staged.length > 1 && (
               <p className="mt-1.5 text-right text-[11px] text-faint">{boundNote(staged.flatMap(legsOf))}</p>
+            )}
+            {warned && (
+              <LargeTradeWarning
+                id="large-trade"
+                trade={large}
+                confirm="Bet anyway"
+                labelOf={(id) => shortDate(markets.find((m) => m.id === id)!.dueAt)}
+                className="text-right"
+              />
             )}
             {notes.map((n, i) => (
               <Note key={i} ok={n.ok}>

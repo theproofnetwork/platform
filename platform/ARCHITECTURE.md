@@ -52,6 +52,15 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 - **Anything sent with an API key is an agent's** (#262): `orders.via` and `comments.via` record `api` for a token and
   `web` for a session; the tape and trade pages mark agent fills (still never whose), and comments carry `agent`,
   which `humans=true` leaves out.
+- **Only large trades ask for a confirm** (#93, replacing #149): the trade box and the timeline widget place an
+  ordinary trade on the first press, as before. A trade that moves a market's price by at least 30 percentage
+  points (`LARGE_PRICE_MOVE`), or spends more than half the balance net of its sales (`LARGE_BALANCE_SHARE`), shows
+  a warning saying by how much under the button, which then reads "Trade anyway" ("Bet anyway"), and the next
+  press places it. Both thresholds are in `src/lib/large-trade.ts`, the values #149 took from Manifold. A warning
+  only where it matters, rather than a confirm on every trade, follows the sites studied in the UX case study
+  (recommendation 7): a confirm on every trade only teaches people to click through it. It is computed in the
+  browser from the quote the box already has (price before and after, cost) or the widget's staged prices, with no
+  new API, and the order stays bounded by the quote shown, as before.
 
 ## Overview
 

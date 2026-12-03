@@ -294,6 +294,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       onHover={setHoveredId}
       signedIn={viewer.signedIn}
       positions={viewer.positions}
+      balanceMicro={viewer.balanceMicro}
       onFilled={onFilled}
       range={ahead}
       carried={initial.stake}
@@ -466,6 +467,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   onPick={(id) => select(id)}
                   signedIn={viewer.signedIn}
                   positions={viewer.positions}
+                  balanceMicro={viewer.balanceMicro}
                   onFilled={onFilled}
                   onTimeline={() => setTimeline(true)}
                   problemTitle={problem.title}

@@ -120,6 +120,16 @@ describe('the trade box (#171)', () => {
   });
 });
 
+describe('large trades in the trade box (#93)', () => {
+  it('F-93-AC1: with a balance, the box shows one plain Trade button and no warning until a large trade is pressed', () => {
+    const html = render({ balanceMicro: '1000000000' });
+    expect(html.match(/>Trade</g)).toHaveLength(1);
+    expect(html).not.toContain('Trade anyway');
+    expect(html).not.toContain('Large trade');
+    expect(html).not.toContain('aria-describedby');
+  });
+});
+
 describe('the first-trade screen (#171)', () => {
   it('F-171-AC13: says what was bet as a sentence to post, and posts it on X with the link', async () => {
     const { firstTradeStatement } = await import('@/app/problems/[slug]/FirstTrade');
