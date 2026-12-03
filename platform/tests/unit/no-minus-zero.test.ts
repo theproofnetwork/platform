@@ -11,6 +11,7 @@ import {
   signedMoney,
   signedPctOf,
   signedPctShort,
+  signedPctTwoFigures,
   signedQed,
 } from '@/lib/format';
 import { coarseNearestMicro } from '@/lib/stake';
@@ -69,11 +70,12 @@ describe('no −0 (#349)', () => {
     const tiny = render(row);
     expect(tiny).not.toContain('−0');
     expect(tiny).not.toContain('-0.0%');
+    expect(tiny).toContain('>0%<');
     expect(tiny).not.toContain('text-down');
     expect(tiny).not.toContain('text-up');
     const loss = render({ ...row, profitMicro: '-110000000', roi: -0.11 });
     expect(loss).toContain('−110');
-    expect(loss).toContain('-11.0%');
+    expect(loss).toContain('−11%');
     expect(loss).toContain('text-down');
   });
 
@@ -104,5 +106,15 @@ describe('no −0 (#349)', () => {
     expect(signedCompactMoney(51_000_000n)).toMatch(/^\+51\b/);
     expect(signedCompactMoney(-1_200_000_000n)).toMatch(/^−1\.2k\b/);
     expect(signedCompactMoney(-2n)).toMatch(/^0\b/);
+  });
+
+  it('F-355-AC1: the ranking writes its two-figure return as exactly those figures', () => {
+    expect(signedPctTwoFigures(-0.12)).toBe('−12%');
+    expect(signedPctTwoFigures(-0.25)).toBe('−25%');
+    expect(signedPctTwoFigures(0.052)).toBe('+5.2%');
+    expect(signedPctTwoFigures(-0.0022)).toBe('−0.22%');
+    expect(signedPctTwoFigures(1.5)).toBe('+150%');
+    expect(signedPctTwoFigures(0)).toBe('0%');
+    expect(signedPctTwoFigures(-0.000000002)).toBe('−0.0000002%');
   });
 });

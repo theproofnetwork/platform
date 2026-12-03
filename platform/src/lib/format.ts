@@ -166,6 +166,17 @@ export function signedPctShort(changeMicro: bigint, baseMicro: bigint): string |
   return `${v < 0 ? '−' : '+'}${rounded.toLocaleString('en-US', { maximumFractionDigits: 20 })}%`;
 }
 
+/**
+ * A ratio already rounded to two significant figures (the ranking's return), as a percentage of exactly those
+ * figures (#355): -0.12 -> "−12%", 0.052 -> "+5.2%", -0.0022 -> "−0.22%", 0 -> "0%". One decimal for all would read
+ * "−12.0%", a precision it doesn't have, and lose a figure of small ones.
+ */
+export function signedPctTwoFigures(ratio: number): string {
+  const v = Number((ratio * 100).toPrecision(2));
+  if (v === 0) return '0%';
+  return `${v < 0 ? '−' : '+'}${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 20 })}%`;
+}
+
 /** 0.6213 -> "62%"; `precise` -> "62.1%". */
 export function pct(p: number, precise = false): string {
   // Below what one decimal shows, 0.0%: never "-0.0%".
