@@ -180,6 +180,20 @@ export function buildRegistry(): OpenAPIRegistry {
   );
   r.registerPath(
     op({
+      method: 'put',
+      path: '/verifiers/{id}/deprecate',
+      tags: ['verifiers'],
+      summary: 'Deprecate a verifier',
+      description:
+        'Admins only (issue #154). A deprecated verifier takes no new challenges and no new markets (`verifier_deprecated`), and a pending market on it fails instead of opening; usually because a newer version replaces it (`successor`). Unlike a block, its markets go on as before: they trade, take submissions and resolve. Deprecating it again changes only the reason and the successor; `deprecated: false` undoes it.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.DeprecateVerifierRequest) },
+      ok: { status: 200, schema: S.VerifierDetail, description: 'The verifier.' },
+      errors: { 404: 'not_found: no such verifier or successor.' },
+    }),
+  );
+  r.registerPath(
+    op({
       method: 'post',
       path: '/verifiers/{id}/images/retry',
       tags: ['verifiers'],
@@ -246,7 +260,7 @@ export function buildRegistry(): OpenAPIRegistry {
         403: 'admin_cannot_trade: admin accounts run the platform and don’t open markets (the platform’s own account excepted).',
         404: 'not_found: no such challenge, verifier or problem.',
         409: 'insufficient_balance, market_exists or slug_taken.',
-        422: 'challenge_invalid: the verifier can’t use the challenge; challenge_solved: a submission on the challenge has passed, so it takes no new markets; or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
+        422: 'challenge_invalid: the verifier can’t use the challenge; challenge_solved: a submission on the challenge has passed, so it takes no new markets; verifier_deprecated: the verifier is deprecated, so it takes no new challenges or markets (use its `successorId`); or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
         503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
       },
     }),
@@ -1353,7 +1367,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

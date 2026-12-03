@@ -326,8 +326,8 @@ describe('I92: the forms come back filled in, to send or not (#140)', () => {
 
   it('another due date, with the statement and due date kept, and no custom slug (#171)', () => {
     const targets = [
-      { challengeId: 'c1', title: 'One', verifier: 'Lean', ready: true, checks: false, dues: [] },
-      { challengeId: 'c2', title: 'Two', verifier: 'Lean', ready: true, checks: false, dues: [] },
+      { challengeId: 'c1', title: 'One', verifier: 'Lean', ready: true, deprecated: false, checks: false, dues: [] },
+      { challengeId: 'c2', title: 'Two', verifier: 'Lean', ready: true, deprecated: false, checks: false, dues: [] },
     ];
     const html = renderToStaticMarkup(
       createElement(AnotherForm, {

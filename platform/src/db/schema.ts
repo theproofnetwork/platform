@@ -421,6 +421,15 @@ export const verifiers = pgTable(
      */
     versions: jsonb('versions').$type<Record<string, string>>().notNull().default({}),
     /**
+     * Deprecated by an admin, when, by whom and why (issue #154), usually because a newer version replaces it
+     * (`successor_id`): it takes no new challenges and no new markets, but unlike a block, its markets go on as
+     * before, trading, taking submissions and resolving (`challenges.ts`, `setDeprecated`).
+     */
+    deprecatedAt: timestamp('deprecated_at', { withTimezone: true, mode: 'date' }),
+    deprecatedBy: uuid('deprecated_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    deprecatedReason: text('deprecated_reason'),
+    successorId: uuid('successor_id').references((): AnyPgColumn => verifiers.id, { onDelete: 'set null' }),
+    /**
      * An earlier verifier whose archives its jobs may start from, read-only (issue #41): set by an admin at
      * registration, never changed after. Only sensible for the same repository and toolchain, which the admin decides.
      */
@@ -431,6 +440,12 @@ export const verifiers = pgTable(
     check('verifiers_reuses_other', sql`${t.reusesArchivesOf} <> ${t.id}`),
     check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
     check('verifiers_versions_object', sql`jsonb_typeof(${t.versions}) = 'object'`),
+    // Who, why and the successor belong to a deprecation.
+    check(
+      'verifiers_deprecation',
+      sql`${t.deprecatedAt} is not null or (${t.deprecatedBy} is null and ${t.deprecatedReason} is null and ${t.successorId} is null)`,
+    ),
+    check('verifiers_successor_not_self', sql`${t.successorId} <> ${t.id}`),
     uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),
   ],
 );

@@ -299,8 +299,15 @@
     {
       "idx": 42,
       "version": "7",
-      "when": 1796318903944,
-      "tag": "0042_account_links",
+      "when": 1796316828513,
+      "tag": "0042_verifier_deprecated",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796336382328,
+      "tag": "0043_account_links",
       "breakpoints": true
     }
   ]
