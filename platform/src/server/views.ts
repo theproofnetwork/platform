@@ -2067,6 +2067,7 @@ export async function ranking(
     is_bot: boolean;
     official: boolean;
     institution: string | null;
+    institution_hidden: boolean;
     balance: string;
     funded: string;
     win_rate: number | null;
@@ -2077,6 +2078,7 @@ export async function ranking(
     with ranked_accounts as (
       select a.id, a.handle, a.display_name, a.is_bot, (a.is_platform or a.is_admin) as official,
         case when a.institution in ${PUBLIC_INSTITUTIONS} then a.institution end as institution,
+        (a.institution is not null and a.institution not in ${PUBLIC_INSTITUTIONS}) as institution_hidden,
         a.balance_micro as balance, ${listed} as listed
       from ${accounts} a
       where not a.is_house and not a.is_platform and (${listed} or ${isViewer})
@@ -2105,7 +2107,7 @@ export async function ranking(
       select account_id, count(*)::int as proofs from ${submissions}
       where status = 'passed' and account_id in (select id from ranked_accounts) group by account_id
     )
-    select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution, p.listed, p.balance,
+    select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution, p.institution_hidden, p.listed, p.balance,
       coalesce(f.funded, 0) as funded,
       case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
       coalesce(act.volume, 0) as volume,
@@ -2162,6 +2164,7 @@ export async function ranking(
       isBot: r.is_bot,
       official: r.official,
       institution: r.institution,
+      institutionHidden: r.institution_hidden,
       url: pageUrl(userPath(r.handle)),
       netWorthMicro: coarseSigned(r.netWorth),
       profitMicro: coarseSigned(r.earned),

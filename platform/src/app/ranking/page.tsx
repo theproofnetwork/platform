@@ -176,6 +176,7 @@ async function Board({
             isBot: r.isBot,
             official: r.official,
             institution: r.institution,
+            institutionHidden: r.institutionHidden,
             netWorthMicro: r.netWorthMicro.toString(),
             profitMicro: r.profitMicro.toString(),
             roi: r.roi,

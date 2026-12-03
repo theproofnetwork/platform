@@ -12,6 +12,9 @@ export type RankingSort = (typeof RANKING_SORTS)[number];
  */
 export const INSTITUTION_SHOWN_ABOVE = 5;
 
+/** What a hidden institution's placeholder says on hover (#343). */
+export const INSTITUTION_HIDDEN_TEXT = `Hidden until more than ${INSTITUTION_SHOWN_ABOVE} people from this institution have signed up.`;
+
 export function isRankingSort(v: unknown): v is RankingSort {
   return typeof v === 'string' && (RANKING_SORTS as readonly string[]).includes(v);
 }

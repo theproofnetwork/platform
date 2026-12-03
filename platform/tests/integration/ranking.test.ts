@@ -65,6 +65,7 @@ describe('the ranking', () => {
       'fundedMicro',
       'handle',
       'institution',
+      'institutionHidden',
       'isBot',
       'netWorthMicro',
       'official',

@@ -53,6 +53,11 @@ describe('an institution shown only once more than 5 people are from it (#343)',
     expect(
       await ranking({ limit: 100, agents: true, institution: 'Small College', viewer: few[0].account.id }),
     ).toEqual([]);
+    // The API says an institution is hidden, never which one.
+    const items = (await api('GET', '/ranking')).body.items as (Row & { institutionHidden: boolean })[];
+    const row = items.find((i) => i.handle === few[0].account.handle)!;
+    expect(row).toMatchObject({ institution: null, institutionHidden: true });
+    expect(JSON.stringify(items)).not.toContain('Small College');
     const own = await ranking({ limit: 100, agents: true, viewer: few[0].account.id });
     expect(own.find((r) => r.handle === few[0].account.handle)?.institution).toBeNull();
   });
@@ -63,6 +68,8 @@ describe('an institution shown only once more than 5 people are from it (#343)',
     await at(sixth, 'Small College');
     const by = await institutionsOn();
     for (const p of [...five, sixth]) expect(by[p.account.handle]).toBe('Small College');
+    const items = (await api('GET', '/ranking')).body.items as { institutionHidden: boolean }[];
+    expect(items.every((i) => !i.institutionHidden)).toBe(true);
     expect((await api('GET', '/ranking?institution=Small%20College')).body.items).toHaveLength(6);
     expect((await api('GET', '/ranking/institutions')).body.items).toEqual([{ name: 'Small College', traders: 6 }]);
   });
