@@ -6,6 +6,9 @@
  * A signed-in session of an admin gets the `admin` scope (it registers verifiers, pauses and voids markets, bans
  * accounts), and the account shows the official tick. API keys never get the admin scope
  * from this: a key carries only the scopes it was minted with.
+ *
+ * Only an account with a confirmed address at qedmarket.com can be made an admin (#335). An admin's account doesn't
+ * trade or open markets and isn't on the ranking, so an admin who wants to trade needs a second account of their own.
  */
 import 'dotenv/config';
 import { eq } from 'drizzle-orm';
