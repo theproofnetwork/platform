@@ -259,6 +259,17 @@ export const Verifier = z
       description:
         'What it checks with at its pinned commit, by tool, e.g. `{"lean": "v4.34.0-rc2"}`, as its registrant declared it. Never changes. Empty when none was declared.',
     }),
+    deprecated: z
+      .object({
+        at: Timestamp,
+        reason: z.string().nullable(),
+        successorId: Id.nullable().meta({ description: 'The verifier to use instead (`GET /verifiers/{id}`).' }),
+      })
+      .nullable()
+      .meta({
+        description:
+          'Added 2026-12-03 (issue #154). Deprecated by an admin, usually for a newer version: it takes no new challenges and no new markets (`verifier_deprecated`), but its markets go on as before, trading, taking submissions and resolving. `null` when not deprecated.',
+      }),
     reusesArchivesOf: Id.nullable().meta({
       description:
         'The earlier verifier whose archives (dependencies it compiled) its jobs start from, read-only, when they have none of their own yet: what they add is kept apart. Chosen by an admin at registration; null for none.',
@@ -269,7 +280,8 @@ export const Verifier = z
 
 export const VerifierDetail = Verifier.extend({
   state: z.enum(['ready', 'preparing', 'failed', 'blocked']).meta({
-    description: 'Only a `ready` verifier takes new markets. `preparing`: its images are being copied.',
+    description:
+      'Only a `ready` verifier takes new markets, and only while it isn’t `deprecated`. `preparing`: its images are being copied.',
   }),
   stateReason: z.string().nullable(),
   parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
@@ -320,6 +332,26 @@ export const BlockVerifierRequest = z
       }),
   })
   .meta({ id: 'BlockVerifierRequest' });
+
+export const DeprecateVerifierRequest = z
+  .object({
+    deprecated: z.boolean().meta({ description: '`true` deprecates it; `false` undoes a deprecation.' }),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .regex(/^[^\u0000]*$/)
+      .nullable()
+      .optional()
+      .meta({ description: 'Why, shown with it. Only with `deprecated: true`.' }),
+    successor: Ref.nullable().optional().meta({
+      description:
+        'The verifier to use instead, by id or slug: usually its newer version. Not itself, nor a deprecated one. Only with `deprecated: true`.',
+    }),
+  })
+  .strict()
+  .meta({ id: 'DeprecateVerifierRequest' });
 
 export const ChallengeBlock = z
   .object({
@@ -663,11 +695,11 @@ export const Ranking = z
         official: OfficialAccount,
         institution: z.string().nullable().meta({
           description:
-            'The institution of the address it signed up with, once more than 5 confirmed accounts are from it (#343); `null` until then, and for an agent’s account.',
+            'The institution of the address it signed up with; `null` when the person hid it (#370, `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
           description:
-            'Whether the account has an institution that isn’t shown yet, because 5 or fewer confirmed accounts are from it (#343). Never which one.',
+            'Whether the account has an institution its person chose to hide (#370). Never which one.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -713,7 +745,7 @@ export const RankedInstitutions = z
   .meta({
     id: 'RankedInstitutions',
     description:
-      'The institutions with a board on the ranking: those more than 5 confirmed accounts are from (#343), the most accounts first. An institution with fewer has no board and isn’t listed.',
+      'The institutions with a board on the ranking: those an account shows (#370), with how many show it, the most first. One only hidden accounts are from has no board and isn’t listed.',
   });
 
 export const HistoryQuery = z.object({
@@ -1418,7 +1450,7 @@ export const Me = z
       .meta({ description: 'The institution of the confirmed address you signed up with; `null` for a bot.' }),
     institutionPublic: z.boolean().meta({
       description:
-        'Whether others see your `institution` yet (#343): only once more than 5 confirmed accounts are from it. Until then the ranking shows only your name and handle.',
+        'Whether others see your `institution` (#370): `showInstitution`, which you can turn off. Off, the ranking shows your handle with the institution hidden.',
     }),
     mentionMailOptIn: z
       .boolean()
@@ -1433,7 +1465,7 @@ export const Me = z
     }),
     showInstitution: z.boolean().meta({
       description:
-        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). Off by default.',
+        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370); turned off, the ranking shows your handle with the institution hidden.',
     }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,

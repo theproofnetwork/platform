@@ -37,6 +37,7 @@ import {
   setVerifierOfficial,
 } from '../challenges';
 import { requestUpload } from '../exports';
+import { requireCurrent, setDeprecated } from '../verifier-deprecation';
 import { createExportSubmission, createSubmission } from '../submissions';
 import { sendableMicro, sendTransfer } from '../transfers';
 import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
@@ -190,6 +191,32 @@ export const putVerifierBlock = route(async (req, params) => {
   return respond(S.VerifierDetail, await views.presentVerifierDetail(blocked), { principal });
 });
 
+/**
+ * Deprecates a verifier, or undoes it; admins only (issue #154). It then takes no new challenges and no new
+ * markets, but unlike a block, its markets go on: nothing is paused.
+ */
+export const putVerifierDeprecation = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.DeprecateVerifierRequest);
+  const verifier = await views.findVerifier(ref(params));
+  if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  if (!body.deprecated && (body.reason != null || body.successor != null)) {
+    throw new ApiError(400, 'validation_error', 'reason and successor go with `deprecated: true`');
+  }
+  let successorId: string | null = null;
+  if (body.successor != null) {
+    const successor = await views.findVerifier(body.successor);
+    if (!successor) throw new ApiError(404, 'not_found', `no verifier ${body.successor}`);
+    successorId = successor.id;
+  }
+  const updated = await setDeprecated(
+    verifier.id,
+    body.deprecated ? { reason: body.reason ?? null, successorId } : null,
+    principal.account.id,
+  );
+  return respond(S.VerifierDetail, await views.presentVerifierDetail(updated), { principal });
+});
+
 /** Blocks a challenge for new markets and pauses its markets, or allows it again and resumes them (issue #16). */
 export const putChallengeBlock = route(async (req, params) => {
   const principal = await requireAuth(req, 'admin');
@@ -270,6 +297,8 @@ export const postMarket = route(async (req) => {
   if (!verifier)
     throw new ApiError(404, 'not_found', wanted ? `no verifier ${wanted}` : 'a new challenge needs a verifier');
   await requireReady(verifier);
+  // A deprecated verifier takes no new challenges and no new markets, pending ones included (issue #154).
+  await requireCurrent(getDb(), verifier.id);
   if (body.newChallenge) {
     const input = { ...body.newChallenge, verifierId: verifier.id, createdBy: principal.account.id };
     challenge = (await createChallenge(input)).challenge;
@@ -783,7 +812,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,
-    institutionPublic: await views.institutionIsPublic(account.institution),
+    institutionPublic: account.institution !== null && account.showInstitution,
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
     proLayout: account.proLayout,

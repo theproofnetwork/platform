@@ -1,6 +1,5 @@
 import { Tip } from '@/components/ui';
 import { balance } from '@/lib/format';
-import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
 
 /**
  * The settings page's head (#78): the account's name and handle, and beside them, in a column of their own, its
@@ -19,7 +18,7 @@ export function AccountSummary({
   balanceMicro: bigint;
   email: string;
   institution: string | null;
-  /** Whether others see it yet (#343); when not, hovering it says why. */
+  /** Whether others see it (#370, the person's own choice); when not, hovering it says so. */
   institutionPublic?: boolean;
 }) {
   return (
@@ -45,11 +44,11 @@ export function AccountSummary({
               {institutionPublic ? (
                 institution
               ) : (
-                <Tip content={`Others don't see it yet: ${INSTITUTION_HIDDEN_TEXT.toLowerCase()}`}>
+                <Tip content="Hidden from others: you turned it off below">
                   <span
                     tabIndex={0}
                     data-institution-hidden
-                    aria-label={`${institution}. Others don't see it yet: ${INSTITUTION_HIDDEN_TEXT.toLowerCase()}`}
+                    aria-label={`${institution}. Hidden from others: you turned it off below`}
                     className="cursor-help underline decoration-dotted underline-offset-2"
                   >
                     {institution}

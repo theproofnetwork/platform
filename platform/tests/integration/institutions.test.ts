@@ -1,8 +1,8 @@
 /**
  * Issue #362: a page for each institution, a comparison and a ranking of institutions. Against a real Postgres.
  *
- * The institutions are made big enough to be shown under any threshold (#343 asked for more than 5 accounts, #370
- * for a setting that starts at 1): six accounts each, so these tests don't depend on which rule is in force.
+ * The institutions have six accounts each, so these tests don't depend on how many an institution needs to be shown
+ * (#370 makes that a setting).
  */
 import { eq } from 'drizzle-orm';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -49,6 +49,12 @@ beforeEach(async () => {
 afterAll(closePool);
 
 type Person = Awaited<ReturnType<typeof personWithToken>>;
+
+/** Everything the page streams, once every boundary has resolved. */
+async function streamed(node: ReactNode): Promise<string> {
+  const { prelude } = await prerender(node);
+  return (await new Response(prelude).text()).replaceAll('<!-- -->', '');
+}
 
 async function buy(token: string, marketId: string, outcome: 'yes' | 'no', sharesMicro: string) {
   const res = await api('POST', `/markets/${marketId}/orders`, {
@@ -148,6 +154,41 @@ describe('the numbers of institutions (#362)', () => {
     expect(totals.traders).toBe(6);
     expect(totals.gainMicro).toBe(await gained(eth.map((p) => p.account.handle)));
     expect(totals.gainMicro).not.toBe(await gained([...eth.map((p) => p.account.handle), staff.account.handle]));
+  });
+
+  it('F-362-AC1, #370: a person who hides their institution is counted in its numbers and left out of its list of traders', async () => {
+    const { eth } = await field();
+    const before = (await institutionTotals(db)).find((t) => t.name === 'ETH Zurich')!;
+    expect((await bestTrader('ETH Zurich', db))?.handle).toBe(eth[0].account.handle);
+
+    await db.update(accounts).set({ showInstitution: false }).where(eq(accounts.id, eth[0].account.id));
+    const after = (await institutionTotals(db)).find((t) => t.name === 'ETH Zurich')!;
+    expect(after).toEqual(before);
+    expect(after.traders).toBe(6);
+    // The best trader is now another one; the hiding one is nowhere in the page.
+    const best = await bestTrader('ETH Zurich', db);
+    expect(best).not.toBeNull();
+    expect(best?.handle).not.toBe(eth[0].account.handle);
+    const page = await InstitutionPage({ params: Promise.resolve({ name: 'ETH Zurich' }) });
+    const html = await streamed(page as ReactElement);
+    expect(html).not.toContain(`@${eth[0].account.handle}`);
+    expect(html).toContain('still count in these numbers');
+    expect((await api('GET', '/institutions/ETH%20Zurich')).body.traders).toBe(6);
+  });
+
+  it('F-362-AC1, #370: an institution only people who hide it are from has no page, as an unknown one', async () => {
+    await field();
+    const shy = await personWithToken('shy');
+    await at(shy, 'Secret Lab');
+    await db.update(accounts).set({ showInstitution: false }).where(eq(accounts.id, shy.account.id));
+    expect((await institutionTotals(db)).map((t) => t.name)).not.toContain('Secret Lab');
+    const hidden = await api('GET', '/institutions/Secret%20Lab');
+    const unknown = await api('GET', '/institutions/Nowhere');
+    expect(hidden.status).toBe(404);
+    expect(hidden.body).toEqual(unknown.body);
+    expect((await api('GET', '/institutions')).body.items.map((i: { name: string }) => i.name)).not.toContain(
+      'Secret Lab',
+    );
   });
 
   it('F-362-AC1: the best trader is the one with the most gain among those listed on the board, the sum is not a trader’s own', async () => {
@@ -262,12 +303,6 @@ describe('the API of institutions (#362)', () => {
 });
 
 describe('the pages of institutions (#362)', () => {
-  /** Everything the page streams, once every boundary has resolved. */
-  async function streamed(node: ReactNode): Promise<string> {
-    const { prelude } = await prerender(node);
-    return (await new Response(prelude).text()).replaceAll('<!-- -->', '');
-  }
-
   /** What goes out before any read finishes, as `streaming.test.ts` does. */
   async function frame(node: ReactNode): Promise<string> {
     while (isValidElement(node) && typeof node.type === 'function' && node.type.constructor.name === 'AsyncFunction') {

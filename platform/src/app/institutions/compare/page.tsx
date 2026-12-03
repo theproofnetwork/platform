@@ -26,7 +26,7 @@ type Search = Record<string, string | string[] | undefined>;
 /**
  * Institutions side by side (#362): up to four, named in `?a=`, `?b=`, `?c=` and `?d=`, each by its name as the ranking of
  * institutions gives it. The numbers are the institution page's, in columns. A name that isn't an institution the
- * ranking shows is told as "no such institution", whether it is unknown or hidden (#343, #370), and is left out.
+ * ranking shows is told as "no such institution", whether it is unknown or hidden (#370), and is left out.
  *
  * A gain over time is not drawn: nothing stores a trader's net worth by day, and working it out from the orders and
  * the prices of each day is not cheap. The heading and the sentence need no read and show at once (#289).

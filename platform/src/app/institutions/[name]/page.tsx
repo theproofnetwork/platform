@@ -22,7 +22,7 @@ export const dynamic = 'force-dynamic';
 type Props = { params: Promise<{ name: string }> };
 
 /**
- * The institution the address names, if the traders' ranking shows it: an institution that is not shown (#343, #370)
+ * The institution the address names, if the traders' ranking shows it: an institution that is not shown (#370)
  * is told apart from one that doesn't exist by nothing, so both are 404. Read once for the title and the page.
  */
 const shown = cache(async (segment: string) => {
@@ -46,7 +46,7 @@ const SHOWN = 500;
  * One institution's page (#362): its numbers, where it ranks among the institutions, and the traders from it who show
  * it, as on its board. What `GET /api/v1/institutions/{name}` returns.
  *
- * Which institutions have a page is the traders' ranking's rule (`rankedInstitutions`, #343, #370); another name is a
+ * Which institutions have a page is the traders' ranking's rule (`rankedInstitutions`, #370); another name is a
  * 404 whether it is unknown or hidden. The name is read first, the one cheap read that decides the 404; the numbers and
  * the traders stream in each when read (#289).
  *

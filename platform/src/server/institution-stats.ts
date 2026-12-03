@@ -17,7 +17,7 @@ import { openPositionValues, ranking, rankedInstitutions } from './views';
  * What an institution's accounts add up to (#362): the pages of institutions, their comparison and their ranking, and
  * `GET /institutions`.
  *
- * - **Which institutions.** Those the ranking shows, `rankedInstitutions()`: whatever rule decides that (#343, #370)
+ * - **Which institutions.** Those the ranking shows, `rankedInstitutions()`: whatever rule decides that (#370)
  *   decides it here, and an institution it leaves out is answered as one that doesn't exist, never as one that is
  *   hidden.
  * - **Which accounts.** The ones the ranking counts: not the house's, the platform's or an admin's. An agent trades on
@@ -118,7 +118,7 @@ export async function bestTrader(name: string, database: Db = getDb()): Promise<
 
 /**
  * One institution's numbers and its place among the others, or `null` when the ranking doesn't show it: an
- * institution that is unknown and one that isn't shown are told apart by nothing (#343, #370).
+ * institution that is unknown and one that isn't shown are told apart by nothing (#370).
  */
 export async function findInstitution(name: string, database: Db = getDb()): Promise<InstitutionView | null> {
   const totals = await institutionTotals(database);

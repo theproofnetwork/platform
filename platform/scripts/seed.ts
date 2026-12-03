@@ -24,10 +24,9 @@ import { indexSearchDocuments } from '@/server/search-index';
  * Refuses to run with NODE_ENV=production unless `--allow-production` is given.
  */
 import 'dotenv/config';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
-import { user as authUser } from '@/db/auth-schema';
 import {
   accounts,
   invites,
@@ -55,6 +54,7 @@ import { banAccount } from '@/server/bans';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
+import { setDeprecated } from '@/server/verifier-deprecation';
 import { postComment, react, removeComment } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
@@ -377,18 +377,27 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     // What it checks with at its commit, as the admin declares it (issue #79).
     versions,
   });
-  // An earlier version of it, from the same folder at an older commit, now closed to new markets: the verifier's
-  // page lists it under "Other versions" (#78).
+  // An earlier version of it, from the same folder at an older commit: the verifier's page lists it under "Other
+  // versions" (#78).
   const earlier = await createVerifier({ ...lean('verifier:lean:v4.21', { lean: 'v4.21.0' }), slug: 'lean-v4-21' }, db);
   await db
     .update(verifiers)
-    .set({ createdAt: new Date(Date.now() - 120 * DAY), blockedReason: 'Replaced by a newer version.' })
+    .set({ createdAt: new Date(Date.now() - 120 * DAY) })
     .where(eq(verifiers.id, earlier.id));
   // The current one also takes uploaded exports (issue #33), as the Lean verifier does.
-  return createVerifier(
+  const current = await createVerifier(
     { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest: standInWithExports, slug: 'lean' },
     db,
   );
+  // The earlier one is deprecated for it (issue #154): no new challenges or markets on it.
+  await setDeprecated(
+    earlier.id,
+    { reason: 'Replaced by a newer version.', successorId: current.id },
+    admin.id,
+    db,
+    new Date(Date.now() - 30 * DAY),
+  );
+  return current;
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
@@ -872,9 +881,9 @@ async function pastTransfer(from: Account, to: Account, amountMicro: bigint, not
  */
 /**
  * Institutions (#362): the made-up traders and the crowd are from three made-up institutions (about one in six from
- * none), so `/institutions`, an institution's page and the comparison have something to show. An institution is shown
- * for confirmed accounts (#343), so each gets a confirmed sign-in, as an account made by signing up has. Done last,
- * after the mail the resolutions queued was dropped, and with their mail off: none of them is a person.
+ * none, and one in nine of the rest hides theirs, #370), so `/institutions`, an institution's page and the comparison
+ * have something to show: the hiding ones are counted in the totals and left out of the lists of traders. Done after
+ * the mail the resolutions queued was dropped, and with their mail off: none of them is a person.
  */
 const SEED_INSTITUTIONS = ['Example University', 'Sample Institute of Technology', 'Demo College'] as const;
 
@@ -887,15 +896,11 @@ async function seedInstitutions() {
   let n = 0;
   for (const [i, a] of rows.entries()) {
     if (i % 6 === 5) continue;
-    const id = randomUUID();
-    await db
-      .insert(authUser)
-      .values({ id, name: a.displayName, email: `${a.handle}@seed.example`, emailVerified: true });
     await db
       .update(accounts)
       .set({
-        userId: id,
         institution: SEED_INSTITUTIONS[i % SEED_INSTITUTIONS.length],
+        showInstitution: i % 9 !== 4,
         mentionMailOptIn: false,
         marketMailOptIn: false,
       })
