@@ -18,7 +18,8 @@ import { GIF_HOSTS } from '@/lib/markdown';
  * - **Styles** from the site, plus inline: React's `style` attributes and
  *   KaTeX's layout need them, and a style can't run code.
  * - **Images** from the site, `data:` and the GIF hosts.
- * - Nothing may frame a page, set a `<base>`, or post a form elsewhere.
+ * - Nothing may frame a page, set a `<base>`, or post a form elsewhere. The one exception is a response whose
+ *   own policy says `frame-ancestors *`: the embed page (`/embed`, #220), which is made to sit in other sites.
  */
 
 /** 128 random bits, base64. */
@@ -81,11 +82,24 @@ export function withPolicyOnRequest(req: Request, csp: string): Request {
   return new Request(req, { headers });
 }
 
-/** The response with the headers set. A route's own policy (`/docs`) is kept: it knows what it loads. */
+/**
+ * Whether a route's own policy lets any page frame it (`frame-ancestors *`): the embed (#220). Only that exact
+ * wording; a policy that says nothing of framing, as `/docs` does, stays unframable.
+ */
+function framableByAnyone(policy: string | null): boolean {
+  return policy !== null && /(^|;)\s*frame-ancestors\s+\*\s*(;|$)/.test(policy);
+}
+
+/**
+ * The response with the headers set. A route's own policy (`/docs`) is kept: it knows what it loads. One that lets
+ * any page frame it (`/embed`, #220) is not sent `X-Frame-Options: DENY` either, which would override it.
+ */
 export function withSecurityHeaders(res: Response, csp: string): Response {
   const out = new Response(res.body, res);
   if (!out.headers.has('content-security-policy')) out.headers.set('Content-Security-Policy', csp);
+  const framable = framableByAnyone(out.headers.get('content-security-policy'));
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    if (name === 'X-Frame-Options' && framable) continue;
     if (!out.headers.has(name)) out.headers.set(name, value);
   }
   return out;
