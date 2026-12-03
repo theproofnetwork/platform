@@ -122,8 +122,12 @@ export function signedPctOf(changeMicro: bigint, baseMicro: bigint): string {
  */
 export function signedPctShort(changeMicro: bigint, baseMicro: bigint): string | null {
   if (baseMicro <= 0n) return null;
+  // A change that shows as 0.00 in the currency is no change (#349): a trade's micro-units of rounding read
+  // "−0.00000079%" in the navbar.
+  if (showsAsZero(changeMicro)) return '0%';
   const v = Number((Number(changeMicro) / Number(baseMicro)) * 100);
-  const rounded = Number(Math.abs(v).toPrecision(2));
+  // Two significant figures, and at most three decimals: below 0.0005% it is 0%.
+  const rounded = Number(Number(Math.abs(v).toPrecision(2)).toFixed(3));
   if (rounded === 0) return '0%';
   return `${v < 0 ? '−' : '+'}${rounded.toLocaleString('en-US', { maximumFractionDigits: 20 })}%`;
 }

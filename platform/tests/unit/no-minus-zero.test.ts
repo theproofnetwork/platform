@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { RankingTable } from '@/app/ranking/RankingRows';
-import { pct, qed, showsAsZero, signedMoney, signedPctOf, signedQed } from '@/lib/format';
+import { pct, qed, showsAsZero, signedMoney, signedPctOf, signedPctShort, signedQed } from '@/lib/format';
 import { coarseNearestMicro } from '@/lib/stake';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), usePathname: () => '/ranking' }));
@@ -28,6 +28,11 @@ describe('no −0 (#349)', () => {
     expect(signedMoney(-1_000_000n, 0)).toMatch(/^−1\b/);
     expect(signedPctOf(-2n, 1_000_000_000n)).toBe('0.0%');
     expect(signedPctOf(-50_000_000n, 1_000_000_000n)).toBe('−5.0%');
+    // The navbar's change of net worth against what was given: 10,000 less two micro-units.
+    expect(signedPctShort(-79n, 10_000_000_000n)).toBe('0%');
+    expect(signedPctShort(-4_000n, 10_000_000_000n)).toBe('0%');
+    expect(signedPctShort(1_200_000n, 10_000_000_000n)).toBe('+0.012%');
+    expect(signedPctShort(-230_000_000n, 1_000_000_000n)).toBe('−23%');
     expect(pct(-0.000002, true)).toBe('0.0%');
     expect(pct(0.0004, true)).toBe('0.0%');
     expect(pct(-0.001, true)).toBe('-0.1%');
