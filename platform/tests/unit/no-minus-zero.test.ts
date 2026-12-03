@@ -2,7 +2,18 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { RankingTable } from '@/app/ranking/RankingRows';
-import { pct, qed, showsAsZero, signedMoney, signedPctOf, signedQed } from '@/lib/format';
+import {
+  compactQed,
+  pct,
+  qed,
+  showsAsZero,
+  signedCompactMoney,
+  signedMoney,
+  signedPctOf,
+  signedPctShort,
+  signedPctTwoFigures,
+  signedQed,
+} from '@/lib/format';
 import { coarseNearestMicro } from '@/lib/stake';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), usePathname: () => '/ranking' }));
@@ -28,6 +39,11 @@ describe('no −0 (#349)', () => {
     expect(signedMoney(-1_000_000n, 0)).toMatch(/^−1\b/);
     expect(signedPctOf(-2n, 1_000_000_000n)).toBe('0.0%');
     expect(signedPctOf(-50_000_000n, 1_000_000_000n)).toBe('−5.0%');
+    // The navbar's change of net worth against what was given: 10,000 less two micro-units.
+    expect(signedPctShort(-79n, 10_000_000_000n)).toBe('0%');
+    expect(signedPctShort(-4_000n, 10_000_000_000n)).toBe('0%');
+    expect(signedPctShort(1_200_000n, 10_000_000_000n)).toBe('+0.012%');
+    expect(signedPctShort(-230_000_000n, 1_000_000_000n)).toBe('−23%');
     expect(pct(-0.000002, true)).toBe('0.0%');
     expect(pct(0.0004, true)).toBe('0.0%');
     expect(pct(-0.001, true)).toBe('-0.1%');
@@ -54,11 +70,12 @@ describe('no −0 (#349)', () => {
     const tiny = render(row);
     expect(tiny).not.toContain('−0');
     expect(tiny).not.toContain('-0.0%');
+    expect(tiny).toContain('>0%<');
     expect(tiny).not.toContain('text-down');
     expect(tiny).not.toContain('text-up');
     const loss = render({ ...row, profitMicro: '-110000000', roi: -0.11 });
     expect(loss).toContain('−110');
-    expect(loss).toContain('-11.0%');
+    expect(loss).toContain('−11%');
     expect(loss).toContain('text-down');
   });
 
@@ -73,5 +90,31 @@ describe('no −0 (#349)', () => {
     expect(coarseNearestMicro(9_940_000_000n)).toBe(9_900_000_000n);
     expect(coarseNearestMicro(-109_000_000n)).toBe(-110_000_000n);
     expect(coarseNearestMicro(-2n)).toBe(-2n);
+  });
+
+  it('F-355-AC1: the ranking writes its two-figure amounts as short as they are: 10k, not 10,000', () => {
+    expect(compactQed(10_000_000_000n)).toBe('10k');
+    expect(compactQed(9_900_000_000n)).toBe('9.9k');
+    expect(compactQed(1_200_000_000n)).toBe('1.2k');
+    expect(compactQed(990_000_000n)).toBe('990');
+    expect(compactQed(51_000_000n)).toBe('51');
+    expect(compactQed(5_200_000n)).toBe('5.2');
+    expect(compactQed(430_000n)).toBe('0.43');
+    expect(compactQed(1_200_000_000_000n)).toBe('1.2M');
+    expect(compactQed(-110_000_000n)).toBe('−110');
+    expect(compactQed(-2n)).toBe('0');
+    expect(signedCompactMoney(51_000_000n)).toMatch(/^\+51\b/);
+    expect(signedCompactMoney(-1_200_000_000n)).toMatch(/^−1\.2k\b/);
+    expect(signedCompactMoney(-2n)).toMatch(/^0\b/);
+  });
+
+  it('F-355-AC1: the ranking writes its two-figure return as exactly those figures', () => {
+    expect(signedPctTwoFigures(-0.12)).toBe('−12%');
+    expect(signedPctTwoFigures(-0.25)).toBe('−25%');
+    expect(signedPctTwoFigures(0.052)).toBe('+5.2%');
+    expect(signedPctTwoFigures(-0.0022)).toBe('−0.22%');
+    expect(signedPctTwoFigures(1.5)).toBe('+150%');
+    expect(signedPctTwoFigures(0)).toBe('0%');
+    expect(signedPctTwoFigures(-0.000000002)).toBe('−0.0000002%');
   });
 });

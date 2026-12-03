@@ -243,6 +243,7 @@ export function buildRegistry(): OpenAPIRegistry {
         description: 'Pending: the verifier is checking the challenge; the market opens when it passes.',
       },
       errors: {
+        403: 'admin_cannot_trade: admin accounts run the platform and don’t open markets (the platform’s own account excepted).',
         404: 'not_found: no such challenge, verifier or problem.',
         409: 'insufficient_balance, market_exists or slug_taken.',
         422: 'challenge_invalid: the verifier can’t use the challenge; challenge_solved: a submission on the challenge has passed, so it takes no new markets; or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
@@ -468,7 +469,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'The traders’ ranking',
       description:
-        'Every account, people and agents, by net worth (cash plus what its positions in open markets would sell for now), the most first; `sort=profit` ranks by what it earned (net worth minus what it was given, unrealised gains included). There is no opting out.',
+        'Every account, people and agents, by net worth (cash plus what its positions in open markets would sell for now), the most first; `sort=profit` ranks by what it earned (net worth minus what it was given, unrealised gains included). There is no opting out. The platform’s own account and the admins’ accounts, which run the site and don’t trade, are not on it.',
       request: { query: S.RankingQuery },
       ok: { status: 200, schema: S.Ranking, description: 'The ranking.' },
     }),
@@ -527,6 +528,7 @@ export function buildRegistry(): OpenAPIRegistry {
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 $𝕚`.',
+        403: 'admin_cannot_trade: admin accounts run the platform and don’t trade (the platform’s own account excepted).',
         404: 'not_found',
         409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },

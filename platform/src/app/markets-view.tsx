@@ -72,6 +72,7 @@ const SORT_LABELS: Record<MarketSort, string> = {
   likely: 'Most likely',
   unlikely: 'Least likely',
   resolved: 'Recently resolved',
+  volume: 'Most volume',
 };
 
 /** What each order means, shown beside it in the "Order by" menu. */

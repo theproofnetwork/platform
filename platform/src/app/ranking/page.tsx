@@ -26,14 +26,15 @@ const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string
     sort: 'netWorth',
     phrase: 'net worth',
     label: 'Net worth',
-    title: 'Cash plus what open positions would sell for now, as the navbar counts it',
+    title:
+      'Cash plus what open positions would sell for now, as the navbar counts it. Rounded to two significant figures.',
   },
   {
     sort: 'profit',
     phrase: 'what they earned',
     label: 'Earned',
     title:
-      'Net worth (cash plus what open positions would sell for now) minus what the account was given: unrealised gains count',
+      'Net worth (cash plus what open positions would sell for now) minus what the account was given: unrealised gains count. Rounded to two significant figures.',
   },
   { sort: 'roi', phrase: 'return', label: 'Return', title: 'What it earned over what it was given' },
   {
@@ -42,7 +43,12 @@ const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string
     label: 'Win rate',
     title: 'The share of resolved markets traded that made a profit',
   },
-  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Orders in every market, by size' },
+  {
+    sort: 'volume',
+    phrase: 'volume',
+    label: 'Volume',
+    title: 'Orders in every market, by size. Rounded to two significant figures.',
+  },
   { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Submitted proofs that passed' },
 ];
 

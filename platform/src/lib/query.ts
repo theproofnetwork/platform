@@ -106,7 +106,10 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
  *   which shows it as its own section (issue #76);
  * - `uncertain`: the YES price nearest 50% first, where traders disagree most (#28);
  * - `likely` / `unlikely`: the highest / lowest YES price first, statements believed true or not (#28);
- * - `resolved`: the latest resolved first (#28).
+ * - `resolved`: the latest resolved first (#28);
+ * - `volume`: the most traded first, by size; in a grouped list a problem by all its markets together. The home
+ *   page's default order. Trading back and forth adds to it (#24's review): it says where money moved, not how many
+ *   people believe something.
  *
  * The price sorts put resolved markets last: their 0% or 100% says what happened, not what traders believe.
  */
@@ -121,6 +124,7 @@ export const MARKET_SORTS = [
   'likely',
   'unlikely',
   'resolved',
+  'volume',
 ] as const;
 export type MarketSort = (typeof MARKET_SORTS)[number];
 

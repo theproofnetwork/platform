@@ -1,6 +1,6 @@
 /**
  * Issue #299: the platform's own account (@qedmarket) runs the site and isn't on the ranking or an institution's
- * board. Admins, who have the official tick too, still are. Against a real Postgres.
+ * board. Neither are admins, who have the official tick too (#335). Against a real Postgres.
  */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -9,7 +9,7 @@ import { setAdmin } from '@/server/admins';
 import { setPlatformAccount } from '@/server/accounts';
 import { ranking } from '@/server/views';
 import { api, personWithToken } from './api-client';
-import { closePool, db, makeMarket, resetDatabase } from './helpers';
+import { asStaff, closePool, db, makeMarket, resetDatabase } from './helpers';
 
 beforeEach(async () => {
   await resetDatabase();
@@ -47,10 +47,14 @@ describe('the platform account on the ranking (#299)', () => {
     );
   });
 
-  it('F-299-AC2: an admin, who has the official tick too, is still on it', async () => {
+  it('F-299-AC2 (changed by #335): an admin, who has the official tick too, is on no ranking either', async () => {
     const alice = await personWithToken('alice');
+    await personWithToken('bob');
+    await asStaff(alice.account);
     await setAdmin(alice.account, true, db);
-    const items = (await api('GET', '/ranking')).body.items as { handle: string; official: boolean }[];
-    expect(items.find((i) => i.handle === 'alice')).toMatchObject({ official: true });
+    expect(await handles('/ranking')).toEqual(['bob']);
+    // Nor in its own view of it.
+    const own = await ranking({ limit: 100, agents: true, viewer: alice.account.id });
+    expect(own.map((r) => r.handle)).toEqual(['bob']);
   });
 });

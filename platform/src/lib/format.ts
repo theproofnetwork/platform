@@ -91,6 +91,40 @@ export function signedQed(micro: string | bigint, decimals = 2): string {
 }
 
 /**
+ * An amount already rounded to two significant figures (the ranking's, `coarseNearestMicro`), written as short as
+ * that: "10k", "9.9k", "990", "51", "1.2M", "0.43" (#355). "10,000" would claim a precision the number doesn't have.
+ */
+export function compactQed(micro: string | bigint): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  if (showsAsZero(v, 2)) return '0';
+  const units = Number(v < 0n ? -v : v) / 1e6;
+  const sign = v < 0n ? '−' : '';
+  const scaled: [number, string] =
+    units >= 1e9
+      ? [units / 1e9, 'B']
+      : units >= 1e6
+        ? [units / 1e6, 'M']
+        : units >= 1e3
+          ? [units / 1e3, 'k']
+          : [units, ''];
+  const [n, suffix] = scaled;
+  const digits = n >= 100 ? 0 : n >= 10 ? 0 : n >= 1 ? 1 : 2;
+  const text = Number(n.toFixed(digits)).toString();
+  return `${sign}${text}${suffix}`;
+}
+
+/** `compactQed` in the currency: "10k $𝕚" (#355). */
+export function compactMoney(micro: string | bigint): string {
+  return withCurrency(compactQed(micro));
+}
+
+/** `compactMoney` with a sign for a gain: "+51 $𝕚", "−1.2k $𝕚", "0 $𝕚" (#355). */
+export function signedCompactMoney(micro: string | bigint): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return `${v > 0n && !showsAsZero(v, 2) ? '+' : ''}${compactMoney(v)}`;
+}
+
+/**
  * Share counts: "40000000" -> "40", "12500000" -> "12.5". With `maxDecimals`,
  * truncated, never rounded up: a holding is never shown as more than it is.
  */
@@ -122,10 +156,25 @@ export function signedPctOf(changeMicro: bigint, baseMicro: bigint): string {
  */
 export function signedPctShort(changeMicro: bigint, baseMicro: bigint): string | null {
   if (baseMicro <= 0n) return null;
+  // A change that shows as 0.00 in the currency is no change (#349): a trade's micro-units of rounding read
+  // "−0.00000079%" in the navbar.
+  if (showsAsZero(changeMicro)) return '0%';
   const v = Number((Number(changeMicro) / Number(baseMicro)) * 100);
-  const rounded = Number(Math.abs(v).toPrecision(2));
+  // Two significant figures, and at most three decimals: below 0.0005% it is 0%.
+  const rounded = Number(Number(Math.abs(v).toPrecision(2)).toFixed(3));
   if (rounded === 0) return '0%';
   return `${v < 0 ? '−' : '+'}${rounded.toLocaleString('en-US', { maximumFractionDigits: 20 })}%`;
+}
+
+/**
+ * A ratio already rounded to two significant figures (the ranking's return), as a percentage of exactly those
+ * figures (#355): -0.12 -> "−12%", 0.052 -> "+5.2%", -0.0022 -> "−0.22%", 0 -> "0%". One decimal for all would read
+ * "−12.0%", a precision it doesn't have, and lose a figure of small ones.
+ */
+export function signedPctTwoFigures(ratio: number): string {
+  const v = Number((ratio * 100).toPrecision(2));
+  if (v === 0) return '0%';
+  return `${v < 0 ? '−' : '+'}${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 20 })}%`;
 }
 
 /** 0.6213 -> "62%"; `precise` -> "62.1%". */
