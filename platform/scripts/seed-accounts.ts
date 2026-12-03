@@ -11,8 +11,8 @@ import type { Db } from '@/server/ledger';
  * The seed's people for testing: a plain trader, an admin, and a trader with
  * the problem page's pro layout on (#211). They are
  * ordinary accounts with a password, signed in at `/sign-in` like anyone
- * else; the admin is an admin through its account's `is_admin`, set here (as
- * `npm run account:admin` does on a real site). Their addresses are not on the institution allowlist, so
+ * else; the admin is an admin through its account's `is_admin`, set here straight in the database (`npm run
+ * account:admin` does it on a real site, but only for an address at qedmarket.com, #335). Their addresses are not on the institution allowlist, so
  * nobody can sign up as them or mail them a link: they exist only in a
  * database the seed filled.
  */

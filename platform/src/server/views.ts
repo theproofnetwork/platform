@@ -1,3 +1,4 @@
+import { nameMatches } from '@/lib/filters';
 import { semanticParts } from '@/lib/semantic-search';
 import type { SearchMode } from '@/lib/search-ranking';
 import { SEARCH_VERSION, defaultSearchMode } from '@/lib/search-ranking';
@@ -66,8 +67,9 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { Db, Executor } from './ledger';
-import type { RankingSort } from '@/lib/ranking';
-import { coarseStakeMicro } from '@/lib/stake';
+import { INSTITUTION_SHOWN_ABOVE, type RankingSort } from '@/lib/ranking';
+import { user as authUser } from '@/db/auth-schema';
+import { coarseNearestMicro, coarseStakeMicro } from '@/lib/stake';
 import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
 import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
@@ -75,6 +77,8 @@ import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
+import { progressOf } from './progress';
+import type { RunProgress } from '@/lib/run-progress';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -751,6 +755,27 @@ function sortKeys(sort: MarketSort, terms: string[], hours: number = TRENDING_DA
         },
         { value: () => sql`trending.moved`, direction: 'desc', perQuestion: 'max' },
       ];
+    // #28: from the price and the resolution, no new data. Resolved markets last for the price sorts; in a grouped
+    // list a problem ranks by its market that fits best (the largest value, so the least likely negates).
+    case 'uncertain':
+      return [
+        { value: (m) => sql`(${column('status')(m)} = 'resolved')`, direction: 'asc' },
+        { value: () => sql`-abs(${YES_PERCENT} - 50)`, direction: 'desc', perQuestion: 'max' },
+      ];
+    case 'likely':
+      return [
+        { value: (m) => sql`(${column('status')(m)} = 'resolved')`, direction: 'asc' },
+        { value: () => YES_PERCENT, direction: 'desc', perQuestion: 'max' },
+      ];
+    case 'unlikely':
+      return [
+        { value: (m) => sql`(${column('status')(m)} = 'resolved')`, direction: 'asc' },
+        { value: () => sql`-${YES_PERCENT}`, direction: 'desc', perQuestion: 'max' },
+      ];
+    case 'resolved':
+      return [{ value: column('resolved_at'), direction: 'desc', perQuestion: 'max' }];
+    case 'volume':
+      return [{ value: column('volume_micro'), direction: 'desc', perQuestion: 'sum' }];
     case 'new':
       return null;
   }
@@ -1859,8 +1884,11 @@ function publicSubmission(): SQL {
     where solved.resolved_submission_id = ${submissions.id}))`;
 }
 
-/** A submission as `GET /submissions/{id}` shows it, to a reader allowed to see it (`visibleSubmissions`). */
-export function presentSubmission(s: Submission, handle: string, v: Verifier) {
+/**
+ * A submission as `GET /submissions/{id}` shows it, to a reader allowed to see it (`visibleSubmissions`), with the
+ * progress of its run while it waits for a verdict (`progressOf`, #301).
+ */
+export function presentSubmission(s: Submission, handle: string, v: Verifier, progress: RunProgress | null = null) {
   return {
     id: s.id,
     url: pageUrl(submissionPath(s.id)),
@@ -1885,6 +1913,7 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     countsAt: s.countsAt,
     decidedAt: s.decidedAt,
     held: s.heldAt !== null,
+    progress,
   };
 }
 
@@ -1903,7 +1932,9 @@ export async function findSubmission(
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
     .where(and(eq(submissions.id, id), visibleSubmissions(reader)));
-  return row ? presentSubmission(row.submission, row.handle, row.verifier) : null;
+  if (!row) return null;
+  const progress = await progressOf([row.submission], database);
+  return presentSubmission(row.submission, row.handle, row.verifier, progress.get(row.submission.id) ?? null);
 }
 
 /**
@@ -1972,10 +2003,14 @@ export async function listSubmissions(
     )
     .orderBy(desc(submissions.createdAt), desc(submissions.id))
     .limit(q.limit + 1);
+  const progress = await progressOf(
+    rows.slice(0, q.limit).map((r) => r.submission),
+    database,
+  );
   return page(
     rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.submission.id })),
     q.limit,
-    (r) => presentSubmission(r.submission, r.handle, r.verifier),
+    (r) => presentSubmission(r.submission, r.handle, r.verifier, progress.get(r.submission.id) ?? null),
   );
 }
 
@@ -2006,17 +2041,37 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
 }
 
 /**
- * The traders' ranking (issues #77, #262). Every account but the house's and the platform's own (@qedmarket, #299:
- * it runs the site, it doesn't compete; admins stay) is on it, people and agents, whatever they did; there is no
- * opting out. For each:
+ * The institutions that may be shown (#343): those more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from,
+ * the house's and the platform's own not counted. A subquery, so a hidden institution never leaves the database.
+ */
+const PUBLIC_INSTITUTIONS = sql`(select pa.institution from ${accounts} pa join ${authUser} pu on pu.id = pa.user_id
+  where pu.email_verified and not pa.is_house and not pa.is_platform and pa.institution is not null
+  group by pa.institution having count(*) > ${INSTITUTION_SHOWN_ABOVE})`;
+
+/** Whether `institution` is shown to others yet (#343): more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from it. */
+export async function institutionIsPublic(institution: string | null, database: Db = getDb()): Promise<boolean> {
+  if (institution === null) return false;
+  const result = await database.execute<{ shown: boolean }>(
+    sql`select ${institution} in ${PUBLIC_INSTITUTIONS} as shown`,
+  );
+  return result.rows[0]?.shown === true;
+}
+
+/**
+ * The traders' ranking (issues #77, #262). Every account but the house's, the platform's own (@qedmarket, #299) and
+ * the admins' (#335) is on it: they run the site, they don't compete. People and agents, whatever they did; there is
+ * no opting out. For each:
  *
  * - `netWorth` (#268), the default order: its net worth as the navbar counts it (`accountNetWorth`): cash plus what
  *   its positions in open markets would sell for now;
- * - `profit`: what it earned, realised or not: its net worth as the navbar counts it (`accountNetWorth`: cash plus
- *   what its positions in open markets would sell for now) minus what it was given (grants, transfers, adjustments);
- * - `roi`: that over what it was given (`null` when it was given nothing);
+ * - `realised` (#356): what it made in resolved markets, what its winning shares paid minus what its orders in them
+ *   cost (sales counting as negative cost); `null` without a resolved market traded in. Unlike net worth, no price
+ *   of a market still trading counts, so trading against the market maker can't raise it. What it earned (net
+ *   worth minus what it was given) is `profitMicro`, not an order of its own: with everyone given the same, it only
+ *   restates net worth. Its return was dropped.
  * - `winRate`: the share of resolved markets traded that made a profit;
  * - `volume`: its orders in every market, by size;
+ * - `opened` (#357): the markets it opened, any status;
  * - `proofs`: submissions that passed.
  *
  * The amounts are coarsened as comment stakes are (`lib/stake.ts`, two significant figures), ROI to two significant
@@ -2024,15 +2079,23 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
  * `agents: false` leaves out agents' accounts. Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
  * handle; a trader without the sorted figure (no resolved market for `winRate`) comes last.
  *
- * Every account's institution is shown (#262). `institution` ranks only that institution's accounts, among
- * themselves; the viewer's own row comes too when the viewer is from it.
+ * An account's institution is shown (#262) only once more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from it
+ * (#343). Until then the row has `institution: null`, and the institution has no board: its board is empty, as for
+ * one that doesn't exist. `institution` ranks only that institution's accounts, among
+ * themselves; given several, the accounts from any of them, among themselves. The viewer's own row comes too when the
+ * viewer is from one.
  */
 export async function ranking(
   q: {
     limit: number;
     agents: boolean;
-    /** Only this institution's board (#239). */
-    institution?: string;
+    /** Only this institution's board (#239), or the boards of any of these (#336): the accounts from one of them. */
+    institution?: string | readonly string[];
+    /**
+     * Only the traders whose handle or name has every one of these words (#336). Ranks stay what they are without
+     * it: a trader found is still where it ranks among everyone (on the board), not first of those found.
+     */
+    trader?: string;
     sort?: RankingSort;
     order?: 'asc' | 'desc';
     /**
@@ -2044,11 +2107,15 @@ export async function ranking(
   database: Db = getDb(),
 ) {
   const sort = q.sort ?? 'netWorth';
-  const board = q.institution ?? null;
+  const boards = q.institution === undefined ? [] : typeof q.institution === 'string' ? [q.institution] : q.institution;
   const viewer = q.viewer ?? null;
+  const onBoard = sql`(a.institution in (${sql.join(
+    boards.map((b) => sql`${b}`),
+    sql`, `,
+  )}) and a.institution in ${PUBLIC_INSTITUTIONS})`;
   const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
-        and ${board === null ? sql`true` : sql`a.institution = ${board}`})`;
-  const isViewer = sql`(a.id = ${viewer} ${board === null ? sql`` : sql`and a.institution = ${board}`})`;
+        and ${boards.length === 0 ? sql`true` : onBoard})`;
+  const isViewer = sql`(a.id = ${viewer} ${boards.length === 0 ? sql`` : sql`and ${onBoard}`})`;
   const result = await database.execute<{
     id: string;
     handle: string;
@@ -2056,18 +2123,23 @@ export async function ranking(
     is_bot: boolean;
     official: boolean;
     institution: string | null;
+    institution_hidden: boolean;
     balance: string;
     funded: string;
+    realised: string | null;
     win_rate: number | null;
     volume: string;
+    opened: number;
     proofs: number;
     listed: boolean;
   }>(sql`
     with ranked_accounts as (
       select a.id, a.handle, a.display_name, a.is_bot, (a.is_platform or a.is_admin) as official,
-        a.institution, a.balance_micro as balance, ${listed} as listed
+        case when a.institution in ${PUBLIC_INSTITUTIONS} then a.institution end as institution,
+        (a.institution is not null and a.institution not in ${PUBLIC_INSTITUTIONS}) as institution_hidden,
+        a.balance_micro as balance, ${listed} as listed
       from ${accounts} a
-      where not a.is_house and not a.is_platform and (${listed} or ${isViewer})
+      where not a.is_house and not a.is_platform and not a.is_admin and (${listed} or ${isViewer})
     ),
     funded as (
       select account_id, sum(delta_micro) as funded from ${ledgerEntries}
@@ -2082,51 +2154,65 @@ export async function ranking(
       group by o.account_id, o.market_id
     ),
     resolved as (
-      select account_id, count(*)::int as markets, count(*) filter (where profit > 0)::int as wins
+      select account_id, count(*)::int as markets, count(*) filter (where profit > 0)::int as wins,
+        sum(profit) as realised
       from per_market group by account_id
     ),
     activity as (
       select account_id, sum(abs(cost_micro)) as volume from ${orders}
       where account_id in (select id from ranked_accounts) group by account_id
     ),
+    opened as (
+      -- The markets it opened (#357): public on each market's page anyway.
+      select created_by as account_id, count(*)::int as opened from ${markets}
+      where created_by in (select id from ranked_accounts) group by created_by
+    ),
     proofs as (
       select account_id, count(*)::int as proofs from ${submissions}
       where status = 'passed' and account_id in (select id from ranked_accounts) group by account_id
     )
-    select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution, p.listed, p.balance,
+    select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution, p.institution_hidden, p.listed, p.balance,
       coalesce(f.funded, 0) as funded,
+      r.realised,
       case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
       coalesce(act.volume, 0) as volume,
+      coalesce(op.opened, 0) as opened,
       coalesce(pr.proofs, 0) as proofs
     from ranked_accounts p
     left join funded f on f.account_id = p.id
     left join resolved r on r.account_id = p.id
     left join activity act on act.account_id = p.id
+    left join opened op on op.account_id = p.id
     left join proofs pr on pr.account_id = p.id`);
   const held = await openPositionValues(
     result.rows.map((r) => r.id),
     database,
   );
   const rows = result.rows.map((r) => {
-    const funded = BigInt(r.funded);
     const netWorth = BigInt(r.balance) + (held.get(r.id) ?? 0n);
-    const earned = netWorth - funded;
     return {
       ...r,
       netWorth,
-      earned,
-      funded,
-      roi: funded > 0n ? Number(earned) / Number(funded) : null,
+      // Net worth minus what it was given: no column of its own (#356), shown with net worth.
+      earned: netWorth - BigInt(r.funded),
+      // Only with a resolved market traded in (#356); otherwise there is nothing realised to rank.
+      realised: r.realised === null ? null : BigInt(r.realised),
       volume: BigInt(r.volume),
+      opened: Number(r.opened),
       proofs: Number(r.proofs),
       winRate: r.win_rate === null ? null : Number(r.win_rate),
     };
   });
   type Row = (typeof rows)[number];
   const value = (r: Row): number | bigint | null =>
-    ({ netWorth: r.netWorth, profit: r.earned, roi: r.roi, winRate: r.winRate, volume: r.volume, proofs: r.proofs })[
-      sort
-    ];
+    ({
+      netWorth: r.netWorth,
+      realised: r.realised,
+      winRate: r.winRate,
+      volume: r.volume,
+      opened: r.opened,
+      proofs: r.proofs,
+    })[sort];
   const sign = q.order === 'asc' ? 1 : -1;
   rows.sort((a, b) => {
     const x = value(a);
@@ -2137,10 +2223,15 @@ export async function ranking(
     return a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0;
   });
   const out = [];
+  const trader = q.trader?.trim() ?? '';
   let listedSoFar = 0;
+  let found = 0;
   for (const r of rows) {
     if (r.listed) listedSoFar++;
-    if (!((r.listed && listedSoFar <= q.limit) || r.id === viewer)) continue;
+    // Rows are ranked before they are searched, so a trader found keeps its rank.
+    if (trader && !nameMatches(trader, r.handle, r.display_name)) continue;
+    if (r.listed) found++;
+    if (!((r.listed && found <= q.limit) || r.id === viewer)) continue;
     out.push({
       // Among the listed; an unlisted viewer where it would be, after the listed ones it ties with.
       rank: listedSoFar + (r.listed ? 0 : 1),
@@ -2150,14 +2241,15 @@ export async function ranking(
       isBot: r.is_bot,
       official: r.official,
       institution: r.institution,
+      institutionHidden: r.institution_hidden,
       url: pageUrl(userPath(r.handle)),
-      netWorthMicro: coarseSigned(r.netWorth),
-      profitMicro: coarseSigned(r.earned),
-      fundedMicro: coarseStakeMicro(r.funded > 0n ? r.funded : 0n),
-      roi: r.roi === null ? null : twoFigures(r.roi),
+      netWorthMicro: coarseNearestMicro(r.netWorth),
+      profitMicro: coarseNearestMicro(r.earned),
+      realisedMicro: r.realised === null ? null : coarseNearestMicro(r.realised),
       // In tens of percent: the exact share changes by one market's worth when a market resolves.
       winRate: r.winRate === null ? null : Math.round(r.winRate * 10) / 10,
       volumeMicro: coarseStakeMicro(r.volume),
+      openedMarkets: r.opened,
       proofs: r.proofs,
     });
   }
@@ -2200,13 +2292,13 @@ async function openPositionValues(accountIds: string[], database: Db): Promise<M
 }
 
 /**
- * The institutions with a board on the ranking (#239, #262): every institution an account is from, with how many,
- * the most first, then by name.
+ * The institutions with a board on the ranking (#239, #262): every institution more than `INSTITUTION_SHOWN_ABOVE`
+ * confirmed accounts are from (#343), with how many accounts, the most first, then by name.
  */
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
-    where not a.is_house and not a.is_platform and a.institution is not null
+    where not a.is_house and not a.is_platform and not a.is_admin and a.institution in ${PUBLIC_INSTITUTIONS}
     group by a.institution
     order by traders desc, name asc`);
   return result.rows.map((r) => ({ name: r.name, traders: Number(r.traders) }));
@@ -2318,15 +2410,4 @@ export async function marketsOfProblems(
     .orderBy(asc(markets.dueAt), asc(markets.id));
   for (const m of await hydrate(rows, database, 'none')) out.get(m.problem.id)!.push(m);
   return out;
-}
-
-/** `coarseStakeMicro` for an amount that may be negative: two significant figures, toward zero. */
-function coarseSigned(v: bigint): bigint {
-  return v < 0n ? -coarseStakeMicro(-v) : coarseStakeMicro(v);
-}
-
-/** Two significant figures: 0.3521 → 0.35, −1.234 → −1.2. */
-function twoFigures(v: number): number {
-  if (v === 0 || !Number.isFinite(v)) return v;
-  return Number(v.toPrecision(2));
 }

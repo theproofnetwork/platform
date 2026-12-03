@@ -9,24 +9,23 @@ import { TERMS_VERSION } from '@/lib/terms';
 
 /**
  * Approve or decline an agent's sign-in link (`POST /api/v1/agent/link/answer`).
- * With `needsCode` (this browser is on another network than the agent), a
- * warning, and approving takes the code the agent shows. Approving also
- * agrees to the terms of use, as the page says beside the button (#103): the
- * agent will act in the person's name under them.
+ * Approving always takes the code the agent shows, from any network (#191),
+ * under a warning: what the agent's key can do, and that a link someone else
+ * sent has no code the person could know. Approving also agrees to the terms
+ * of use, as the page says beside the button (#103): the agent will act in
+ * the person's name under them.
  */
 export function Approve({
   id,
   agent,
   handle,
   approved,
-  needsCode,
 }: {
   id: string;
   /** What the agent says it is: its own words, so shown as a quote, never as the site's. */
   agent: string;
   handle: string;
   approved: boolean;
-  needsCode: boolean;
 }) {
   const [state, setState] = useState<'ask' | 'busy' | 'approved' | 'declined' | 'closed'>(
     approved ? 'approved' : 'ask',
@@ -46,9 +45,7 @@ export function Approve({
     const res = await fetch('/api/v1/agent/link/answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(
-        approve ? { id, approve, termsVersion: TERMS_VERSION, ...(needsCode ? { code: typed } : {}) } : { id, approve },
-      ),
+      body: JSON.stringify(approve ? { id, approve, termsVersion: TERMS_VERSION, code: typed } : { id, approve }),
     }).catch(() => null);
     if (res?.ok) return setState(approve ? 'approved' : 'declined');
     const body = await res?.json().catch(() => null);
@@ -87,11 +84,11 @@ export function Approve({
         </>
       }
     >
-      {needsCode && (
-        <Note ok={false}>
-          This page is on a different network from your agent. Only approve if you asked your agent to connect.
-        </Note>
-      )}
+      <Note ok={false}>
+        Only allow this if you just asked your own agent to connect and it gave you this code. It will see your account
+        and bet, comment and submit in your name until you revoke its key on your account page. If someone else sent you
+        this link, decline.
+      </Note>
       <form
         className="mt-4"
         onSubmit={(e) => {
@@ -99,27 +96,23 @@ export function Approve({
           void answer(true);
         }}
       >
-        {needsCode && (
-          <>
-            <div className="mt-6 text-center font-sans text-[13px] text-muted">Code from your agent</div>
-            <div className="mt-2 mb-6">
-              <CodeInput
-                value={code}
-                ref={codeInput}
-                onChange={setCode}
-                onComplete={(full) => void answer(true, full)}
-                disabled={state === 'busy'}
-                length={6}
-                groups={[3, 3]}
-                charset="letters"
-                autoFocus
-                aria-label="Code from your agent"
-              />
-            </div>
-          </>
-        )}
+        <div className="mt-6 text-center font-sans text-[13px] text-muted">Code from your agent</div>
+        <div className="mt-2 mb-6">
+          <CodeInput
+            value={code}
+            ref={codeInput}
+            onChange={setCode}
+            onComplete={(full) => void answer(true, full)}
+            disabled={state === 'busy'}
+            length={6}
+            groups={[3, 3]}
+            charset="letters"
+            autoFocus
+            aria-label="Code from your agent"
+          />
+        </div>
         <TermsNotice lead="Your agent will act in your name. By allowing it" className="mb-1" />
-        <Button type="submit" disabled={state === 'busy' || (needsCode && code.length < 6)}>
+        <Button type="submit" disabled={state === 'busy' || code.length < 6}>
           Allow
         </Button>
         <Button type="button" variant="secondary" disabled={state === 'busy'} onClick={() => void answer(false)}>

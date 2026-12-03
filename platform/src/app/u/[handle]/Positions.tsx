@@ -5,6 +5,7 @@ import { Badge, RuledList, SectionHeading, Tip } from '@/components/ui';
 import { money, pct, shares } from '@/lib/format';
 import { marketPath, problemPath, type ProblemRef } from '@/lib/paths';
 import type { ProfileOpenPosition, ProfilePositionGroup, ProfileResolvedPosition } from '@/server/views';
+import { TitleText } from '@/components/TitleText';
 
 type Holding = Pick<ProfileOpenPosition, 'marketSlug' | 'marketLabel' | 'outcome' | 'sharesMicro'>;
 
@@ -31,7 +32,7 @@ function Group<T extends Holding & { marketId: string }>({
   return (
     <li className="py-2.5">
       <Link href={problemPath(group.problem)} className="hover:underline">
-        {group.problem.title}
+        <TitleText title={group.problem.title} />
       </Link>
       <ul className="mt-1 space-y-0.5 pl-3 font-sans text-[13px] text-muted">
         {group.positions.map((p) => (

@@ -1,6 +1,7 @@
 /** Issue #33: a proof submitted as an export its submitter built and uploaded, instead of a repository. */
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { getPool } from '@/db';
 import { challenges, exportUploads, markets, submissions, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { nodes, runs } from '@/db/verify-schema';
 import { Manifest, type StepReport } from '@/lib/contract';
@@ -9,9 +10,10 @@ import { requireChecked } from '@/server/compute/challenge';
 import { lease, report } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
 import { pause, resume } from '@/server/market-admin';
-import { resubmitWindows } from '@/server/verification/outcome';
+import { resubmitWindows, settleDue } from '@/server/verification/outcome';
 import { setExportStore, type ExportStore } from '@/server/exports';
 import { retrySubmission } from '@/server/operators';
+import { createExportSubmission } from '@/server/submissions';
 import { api, personWithToken } from './api-client';
 import { closePool, db, imagesCopied, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
 
@@ -383,6 +385,52 @@ describe('exports and the markets they wait for (issue #33)', () => {
       .returning();
     expect(again.status).toBe('rejected');
     expect((await resubmitWindows([marketId], db, now)).has(marketId)).toBe(false);
+  });
+
+  it('F-205-AC2: an export that reaches the market while it settles is refused once it is settled, not dropped', async () => {
+    const { token, account } = await personWithToken('prover');
+    await ask(token, sha('d'), 10);
+    store.upload(account.id, sha('d'), 10);
+    const dueAt = new Date(Date.now() + 60_000);
+    await db.update(markets).set({ dueAt }).where(eq(markets.id, marketId));
+    const waiters = async (n: number) => {
+      for (let i = 0; i < 250; i += 1) {
+        const { rows } = await getPool().query<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        );
+        if (rows[0].n >= n) return;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error(`fewer than ${n} waiting for a lock`);
+    };
+    // Settlement stops after it decided NO under the market's lock: it waits for the creator's account.
+    const client = await getPool().connect();
+    await client.query('begin');
+    await client.query('select 1 from accounts where id = $1 for update', [creatorId]);
+    let released = false;
+    const release = async () => {
+      if (released) return;
+      released = true;
+      await client.query('commit').finally(() => client.release());
+    };
+    let submitting: Promise<unknown> | undefined;
+    try {
+      const settling = settleDue(null, db, new Date(dueAt.getTime() + 1_000));
+      await waiters(1);
+      const locator = { export: { sha256: sha('d') } };
+      submitting = createExportSubmission({ marketId, accountId: account.id, locator }, db).catch(
+        (err: unknown) => err,
+      );
+      await waiters(2);
+      await release();
+      expect(await settling).toEqual([marketId]);
+      expect(await submitting).toMatchObject({ code: 'market_not_open' });
+    } finally {
+      await release();
+      await submitting;
+    }
+    expect(await db.select().from(submissions)).toEqual([]);
+    expect(await db.select().from(runs).where(eq(runs.entrypoint, 'verify_export'))).toEqual([]);
   });
 });
 

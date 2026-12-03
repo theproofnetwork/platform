@@ -1,5 +1,6 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
+import { user as authUser } from '@/db/auth-schema';
 import { accounts, challenges, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
 import { images } from '@/db/verify-schema';
@@ -9,6 +10,16 @@ import { digestOf, imagesOf } from '@/server/compute/images';
 import { standIn, STAND_IN_IMAGE } from '../../scripts/stand-in';
 
 export const db = getDb();
+
+/**
+ * Gives the account's user a confirmed address at qedmarket.com, `<handle>@qedmarket.com`, which `setAdmin` asks
+ * for (#335). Returns the address.
+ */
+export async function asStaff(account: { handle: string; userId: string | null }): Promise<string> {
+  const email = `${account.handle}@qedmarket.com`;
+  await db.update(authUser).set({ email, emailVerified: true }).where(eq(authUser.id, account.userId!));
+  return email;
+}
 
 export const STARTING_MICRO = 1_000_000_000n; // 1000 credits
 

@@ -591,15 +591,19 @@ export async function affordableMs(database: Db, jobId: string, now: Date = new 
  * The job ran to its end. Refunds the time it didn't use, then starts the
  * groups that waited for it, or ends the run. `again`: the reports made no
  * sense, so it is run again. `lost`: the lease isn't this node's any more.
+ * `tails`: the end of the logs of steps that ran submitted code and failed, by step, read by the caller (#313).
  */
 export async function report(
   database: Db,
   jobId: string,
   leaseNo: number,
   reports: StepReport[],
-  options: QueueOptions = {},
+  options: QueueOptions & { tails?: Record<string, string> } = {},
 ): Promise<'done' | 'again' | 'lost'> {
   const now = options.now ?? new Date();
+  const tails = options.tails ?? {};
+  // What the node said, and what the platform read of its logs: the verdict tells it (`decide`).
+  const told: StoredReport[] = reports.map((r) => (Object.hasOwn(tails, r.step) ? { ...r, tail: tails[r.step] } : r));
   return database.transaction(async (tx) => {
     const run = await lockRunOf(tx, jobId);
     const job = run && (await toReport(tx, jobId, leaseNo));
@@ -673,7 +677,7 @@ export async function report(
       .update(jobs)
       .set({ status: 'done', ...ended })
       .where(eq(jobs.id, job.id));
-    for (const r of reports) {
+    for (const r of told) {
       const grown = r.outputs.find((o) => o.has);
       const step = entry.steps.find((s) => s.name === r.step);
       if (grown && step && job.archiveKey) {
@@ -691,7 +695,7 @@ export async function report(
     await countFailures(tx, job, ran, now);
     const key = ran ? groupKey(run, entry, job.group, earlier) : null;
     if (key) await keepResults(tx, key, run.id, reports, now);
-    await advance(tx, run, [...earlier, ...reports], now);
+    await advance(tx, run, [...earlier, ...told], now);
     return 'done';
   });
 }

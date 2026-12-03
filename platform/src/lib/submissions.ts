@@ -1,5 +1,6 @@
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import type { Fields, Values } from './contract/parameters';
+import type { RunProgress } from './run-progress';
 import type { SubmissionStatus } from './submission-summary';
 
 /**
@@ -11,6 +12,9 @@ import type { SubmissionStatus } from './submission-summary';
 
 /** Submissions per page of a problem's table. */
 export const SUBMISSIONS_PAGE = 50;
+
+/** The viewer's own submissions a problem's page lists (#78), and reads again while one waits (#301). */
+export const MY_SUBMISSIONS_SHOWN = 50;
 
 /**
  * How long after a `couldnt_finish` its author may submit the same code again, also past the due
@@ -72,6 +76,8 @@ export interface SubmissionJson {
   decidedAt: string | null;
   /** Not run yet: every open market it counts for is paused by an admin (issue #16). */
   held?: boolean;
+  /** Its run's steps while it waits for a verdict (#301); null before it has a run and once it is decided. */
+  progress?: RunProgress | null;
 }
 
 /** What a held submission waits for, to a person. */
@@ -177,6 +183,16 @@ export const STATUS_TEXT: Record<SubmissionStatus, string> = {
     'The check could not finish (a limit was hit, or something failed), so there is no verdict on the proof. Its submitter may submit the same commit again, also past the due date for 2 days after this result; until then the markets it counts for don’t resolve NO.',
   stalled: 'Something failed on our side; the operators are looking. This is never a verdict on the proof.',
 };
+
+/**
+ * A verdict's message as words and what follows them on lines of their own, such as the end of a failed step's
+ * log (#313). Both are plain text from a run of submitted code: shown as text, never as Markdown or HTML.
+ */
+export function messageParts(message: string): { words: string; log: string | null } {
+  const at = message.indexOf('\n');
+  if (at < 0) return { words: message, log: null };
+  return { words: message.slice(0, at), log: message.slice(at + 1) || null };
+}
 
 /** The first 7 characters of a commit, as GitHub shows it. */
 export const shortCommit = (commit: string) => commit.slice(0, 7);

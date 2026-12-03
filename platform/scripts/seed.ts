@@ -681,6 +681,21 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     [bySlug('collatz'), dev, 2, { verdict: 'rejected', reason: 'sorry' }],
     [bySlug('lonely-runner-8'), dev, 1, { verdict: 'couldnt_finish', reason: 'timeout' }],
     [bySlug('goldbach-small'), dev, 1, 'queued'],
+    // A run that couldn't finish because of the submission, with the end of the failed step's log (#313).
+    [
+      bySlug('goldbach-small'),
+      dev,
+      2,
+      {
+        verdict: 'couldnt_finish',
+        reason: 'verifier_error',
+        message: [
+          'Step "plan" failed. The end of its log:',
+          '+ /opt/px/plan /tmp/ws /tmp/overrides.json Proofs.Main /tmp/plan.json',
+          'no module Proofs.Main',
+        ].join('\n'),
+      },
+    ],
   ];
 
   for (const [market, by, n, outcome] of plan) {

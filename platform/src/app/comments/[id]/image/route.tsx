@@ -5,6 +5,7 @@ import { COMMENT_IMAGE, UUID } from '@/lib/paths';
 import { shortId } from '@/lib/problem-numbers';
 import { getComment, getCommentEntry, isRemoved } from '@/server/comments';
 import { cachedPreview, trackUnfurl } from '@/server/og';
+import { plainTitle } from '@/lib/title-math';
 
 export const dynamic = 'force-dynamic';
 
@@ -65,7 +66,7 @@ async function draw(id: string): Promise<Response> {
       <div style={{ display: 'flex', alignItems: 'baseline', color: C.muted, fontSize: 26 }}>
         <span style={{ color: C.faint, marginRight: 18 }}>{shortId(entry.problem.number)}</span>
         <span style={{ display: 'flex', flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-          {entry.problem.title}
+          {plainTitle(entry.problem.title)}
         </span>
       </div>
 

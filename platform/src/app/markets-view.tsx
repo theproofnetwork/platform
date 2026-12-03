@@ -1,6 +1,7 @@
 import { Funnel } from 'lucide-react';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
+import { FilterBar, type FilterField } from '@/components/FilterBar';
 import { OUTCOME } from '@/components/outcome';
 import { GettingStarted, OnboardingStrip } from '@/components/GettingStarted';
 import { HoldingPnl } from '@/components/HoldingPnl';
@@ -28,8 +29,9 @@ import {
   ScrollArea,
   SearchInput,
   SectionHeading,
-  SortSelect,
+  cn,
 } from '@/components/ui';
+import { hrefWith, joinWords } from '@/lib/filters';
 import { shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { createPath } from '@/lib/paths';
@@ -66,6 +68,23 @@ const SORT_LABELS: Record<MarketSort, string> = {
   ending: 'Ending soon',
   active: 'Recently active',
   trending: 'Trending',
+  uncertain: 'Most uncertain',
+  likely: 'Most likely',
+  unlikely: 'Least likely',
+  resolved: 'Recently resolved',
+  volume: 'Most volume',
+};
+
+/** What each order means, shown beside it in the "Order by" menu. */
+const SORT_TITLES: Partial<Record<MarketSort, string>> = {
+  relevance: 'How well the market matches the words searched',
+  active: 'The latest trade or comment first',
+  participants: 'Accounts that traded or commented in the last 7 days',
+  uncertain: 'The YES price nearest 50%: where traders disagree most',
+  likely: 'The highest YES price first: statements believed true',
+  unlikely: 'The lowest YES price first: statements believed false',
+  resolved: 'The latest resolution first',
+  volume: 'The most traded first: the size of the orders in it',
 };
 
 /** Markets per page in the main list, and in each section pinned above it. */
@@ -85,6 +104,8 @@ function shownOf(v: string | undefined): number {
 /** The most used tags shown above the list, and how many "more" opens; `GET /api/v1/tags` has them all. */
 const TAGS_SHOWN = 3;
 const TAGS_MORE = 50;
+/** The tags the filter bar can search: `GET /api/v1/tags` has them all. */
+const TAGS_ALL = 500;
 /** Cookies remembering whether a section was left collapsed. */
 const POSITIONS_COOKIE = 'home_positions_open';
 /** Whether the dashboard's four onboarding steps were left open (#78): folded away, they stay folded on a reload. */
@@ -179,6 +200,8 @@ export async function MarketsView({
   const base = '/';
   const h = homeQuery(sp);
   const { status, q, parsed, defaultSort, sorts, sort } = h;
+  // Several tags are "or" only when asked: `?match=any`.
+  const anyTag = h.tags.length > 1 && h.match === 'or';
   // A filter that can't be read was searched as text: say so, with how to quote it (#275).
   const asTextHint = parsed ? asTextNote(parsed.asText) : null;
   const shown = shownOf(one(sp.shown));
@@ -201,15 +224,11 @@ export async function MarketsView({
 
   // Filter links keep the search and go back to the first page of every list;
   // a section's "more" link keeps the others' pages.
-  const href = (patch: Record<string, string | undefined>) => {
-    const params = new URLSearchParams();
-    for (const [k, v] of Object.entries({ status, q, sort, ...patch })) if (v) params.set(k, v);
-    if (params.get('status') === 'open') params.delete('status');
-    if (params.get('sort') === defaultSort) params.delete('sort');
-    params.delete('list');
-    const s = params.toString();
-    return s ? `${base}?${s}` : base;
-  };
+  const href = (patch: Record<string, string | undefined>) =>
+    hrefWith(base, { status: h.statuses, q: h.typed, tag: h.tags, match: anyTag ? 'any' : undefined, sort }, patch, {
+      status: ['open'],
+      sort: defaultSort,
+    });
   const cursors = {
     shown: shown > PAGE ? String(shown) : undefined,
     hcursor: one(sp.hcursor),
@@ -225,11 +244,20 @@ export async function MarketsView({
       <SearchInput
         live="navigate"
         name="q"
-        defaultValue={q ?? ''}
+        defaultValue={h.typed ?? ''}
         maxLength={SEARCH_MAX_LENGTH}
         aria-label="Search markets"
         placeholder="Search markets"
       />
+      {/* What the filter bar set (#336) goes with a new search, so it keeps them. */}
+      {h.tags.map((t) => (
+        <input key={t} type="hidden" name="tag" value={t} />
+      ))}
+      {anyTag && <input type="hidden" name="match" value="any" />}
+      {h.statuses.map((s) => (
+        <input key={s} type="hidden" name="status" value={s} />
+      ))}
+      {sort && <input type="hidden" name="sort" value={sort} />}
       <Button type="submit" variant="secondary" size="md">
         Search
       </Button>
@@ -242,8 +270,12 @@ export async function MarketsView({
             href: href({ sort: s }),
             current: s === sort,
           }))}
-          statuses={STATUSES.map((s) => ({ label: s, href: href({ status: s }), current: s === status }))}
-          active={status !== 'open' || sort !== undefined}
+          statuses={STATUSES.map((s) => ({
+            label: s,
+            href: href({ status: s }),
+            current: h.statuses.length === 0 ? s === 'open' : h.statuses.includes(s),
+          }))}
+          active={h.statuses.length > 0 || sort !== undefined}
         />
       }
     </form>
@@ -315,52 +347,31 @@ export async function MarketsView({
           </p>
         )}
 
-        <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
+        <div
+          className={cn(
+            'mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted',
+            // Without a search a wide screen has nothing here: the filter bar below has the tags.
+            !q && 'hidden narrow:flex',
+          )}
+        >
           {q && (
             <Suspense fallback={<Bar className="h-4 w-56 self-center" />}>
               <ResultCount lists={lists} h={h} />
             </Suspense>
           )}
-          {/* The most used tags on the left; Sort and Filter on the right. */}
-          <Suspense fallback={<Bar className="h-5 w-64 self-center" />}>
-            <Tags current={h.tagFilter} />
-          </Suspense>
-          <span className="flex-1" />
-          {/* Sort and Filter side by side, the same menu each (#158). Part of the search form: changing either
-                searches again, keeping the words. Keyed by their value: Next keeps a page's client state when only
-                the query changes. */}
-          <div className="flex items-center gap-4 narrow:hidden">
-            <SortSelect
-              key={`sort-${sort ?? ''}`}
-              name="sort"
-              form="search"
-              defaultValue={sort ?? ''}
-              autoComplete="off"
-              submitOnChange
-            >
-              <option value="">{SORT_LABELS[defaultSort]}</option>
-              {sorts.map((s) => (
-                <option key={s} value={s}>
-                  {SORT_LABELS[s]}
-                </option>
-              ))}
-            </SortSelect>
-            <SortSelect
-              label="Filter"
-              key={`status-${status}`}
-              name="status"
-              form="search"
-              defaultValue={status === 'open' ? '' : status}
-              autoComplete="off"
-              submitOnChange
-            >
-              {STATUSES.map((s) => (
-                <option key={s} value={s === 'open' ? '' : s}>
-                  {STATUS_LABELS[s]}
-                </option>
-              ))}
-            </SortSelect>
+          {/* The most used tags, on a phone: the filter bar's Tag filter has them all, but the bar isn't there. */}
+          <div className="hidden narrow:block">
+            <Suspense fallback={<Bar className="h-5 w-64 self-center" />}>
+              <Tags current={[...h.tags, ...(h.tagFilter ? [h.tagFilter] : [])]} />
+            </Suspense>
           </div>
+        </div>
+        {/* Status and tag as filters, and the order (#336), in place of the tags above. On a phone the funnel beside
+            Search has the sort and the status instead. */}
+        <div className={cn('mb-4 narrow:hidden', q ? '-mt-2' : 'mt-2')}>
+          <Suspense fallback={<Bar className="h-8 w-72" />}>
+            <HomeBar h={h} />
+          </Suspense>
         </div>
       </>
 
@@ -375,6 +386,55 @@ export async function MarketsView({
         />
       </Suspense>
     </main>
+  );
+}
+
+/**
+ * The filter bar of the list (#336): the status and the tag as filters, each a chip once set, and "Order by" with the
+ * orders the list has (#28). Its tags are read, so it streams in behind a placeholder of its size. The search words
+ * stay in the address (`keep`); the page's own `shown` and cursors don't, so a new filter starts at the first page.
+ */
+async function HomeBar({ h }: { h: HomeQuery }) {
+  const tags = await listTags({ limit: TAGS_ALL });
+  const fields: FilterField[] = [
+    {
+      kind: 'choice',
+      key: 'status',
+      label: 'Status',
+      // None is the page's own, open. Several are "or": the markets in any of them. "All" goes with no other.
+      values: h.statuses,
+      defaultValues: ['open'],
+      combine: { value: 'or' },
+      exclusive: ['all'],
+      options: STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s] })),
+    },
+    {
+      kind: 'choice',
+      key: 'tag',
+      label: 'Tag',
+      values: h.tags,
+      // Several tags are "and" until the viewer asks for any of them.
+      combine: { value: h.match, key: 'match' },
+      options: [
+        // A tag that isn't among those listed (an old link) stays chosen, so the bar never hides what it filters by.
+        ...h.tags.filter((c) => !tags.some((t) => t.tag === c)).map((c) => ({ value: c, label: c })),
+        ...tags.map((t) => ({ value: t.tag, label: t.tag, hint: String(t.problems) })),
+      ],
+    },
+  ];
+  return (
+    <FilterBar
+      path="/"
+      label="Filter and order the markets"
+      fields={fields}
+      keep={h.typed ? { q: h.typed } : {}}
+      order={{
+        sortKey: 'sort',
+        value: h.sort ?? h.defaultSort,
+        defaultValue: h.defaultSort,
+        options: [h.defaultSort, ...h.sorts].map((s) => ({ value: s, label: SORT_LABELS[s], title: SORT_TITLES[s] })),
+      }}
+    />
   );
 }
 
@@ -416,21 +476,38 @@ async function ResultCount({ lists, h }: { lists: Promise<Lists>; h: HomeQuery }
   return (
     <span>
       {all.semantic ? 'Top matches: ' : all.candidateCount !== undefined ? 'Top keyword matches: ' : ''}
-      {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'} for “{h.q}”
-      {h.statusFilter !== 'all' && `, ${h.statusFilter}`}.
+      {all.total.toLocaleString('en')} {all.total === 1 ? 'result' : 'results'}
+      {h.typed || h.tags.length > 0 ? ' for' : ''}
+      {h.typed ? <> “{h.typed}”</> : ''}
+      {h.tags.length > 0 ? (
+        <>
+          {' '}
+          {h.tags.length === 1 ? 'tag' : 'tags'} “{joinWords(h.tags, h.match)}”
+        </>
+      ) : (
+        ''
+      )}
+      {/* Several statuses are in the search, so the list has none of its own: say them. */}
+      {h.statuses.length > 1
+        ? `, ${joinWords(
+            h.statuses.map((s) => s.toLowerCase()),
+            'or',
+          )}`
+        : h.statusFilter !== 'all' && `, ${h.statusFilter}`}
+      .
     </span>
   );
 }
 
 /** The most used tags, and "more". */
-async function Tags({ current }: { current: string | undefined }) {
+async function Tags({ current }: { current: string[] }) {
   const tags = await listTags({ limit: TAGS_MORE });
   if (tags.length === 0) return null;
   return (
     <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
       <span className="mr-0.5">Tags:</span>
       {tags.slice(0, TAGS_SHOWN).map((t) => (
-        <TagLink key={t.tag} tag={t.tag} current={current === t.tag} count={t.problems} />
+        <TagLink key={t.tag} tag={t.tag} current={current.includes(t.tag)} count={t.problems} />
       ))}
       {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={current} />}
     </nav>
@@ -510,8 +587,8 @@ async function ListSections({
       )}
       {all.total > 0 && (
         <section id="all">
-          {/* The rows read here, then each next page appended in the browser as the end comes into view (#243): only
-              the new rows are read, never the ones already shown. */}
+          {/* The rows read here, then each next page appended in the browser by "Load more" (#243, #330): only the
+              new rows are read, never the ones already shown. */}
           <ScrollingList
             ids={all.items.map((m) => m.id)}
             query={moreQuery(h)}
@@ -628,7 +705,7 @@ function Filters({ sorts, statuses, active }: { sorts: FilterChoice[]; statuses:
 }
 
 /** "more" beside the top tags: the top {@link TAGS_MORE}, most used first, in a popover. */
-function MoreTags({ tags, current }: { tags: { tag: string; problems: number }[]; current: string | undefined }) {
+function MoreTags({ tags, current }: { tags: { tag: string; problems: number }[]; current: string[] }) {
   return (
     // Opens at once on hover, as well as on a click (#78).
     <HoverPopover
@@ -646,7 +723,7 @@ function MoreTags({ tags, current }: { tags: { tag: string; problems: number }[]
       </p>
       <ScrollArea axis="y" scrollClassName="flex max-h-[60vh] flex-wrap gap-1.5 font-sans text-xs">
         {tags.map((t) => (
-          <TagLink key={t.tag} tag={t.tag} current={current === t.tag} count={t.problems} />
+          <TagLink key={t.tag} tag={t.tag} current={current.includes(t.tag)} count={t.problems} />
         ))}
       </ScrollArea>
     </HoverPopover>

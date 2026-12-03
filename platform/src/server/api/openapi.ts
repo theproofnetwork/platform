@@ -243,6 +243,7 @@ export function buildRegistry(): OpenAPIRegistry {
         description: 'Pending: the verifier is checking the challenge; the market opens when it passes.',
       },
       errors: {
+        403: 'admin_cannot_trade: admin accounts run the platform and don’t open markets (the platform’s own account excepted).',
         404: 'not_found: no such challenge, verifier or problem.',
         409: 'insufficient_balance, market_exists or slug_taken.',
         422: 'challenge_invalid: the verifier can’t use the challenge; challenge_solved: a submission on the challenge has passed, so it takes no new markets; or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
@@ -468,7 +469,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'The traders’ ranking',
       description:
-        'Every account, people and agents, by net worth (cash plus what its positions in open markets would sell for now), the most first; `sort=profit` ranks by what it earned (net worth minus what it was given, unrealised gains included). There is no opting out.',
+        'Every account, people and agents, by net worth (cash plus what its positions in open markets would sell for now), the most first; `sort=realised` ranks by what it made in resolved markets (#356). There is no opting out. The platform’s own account and the admins’ accounts, which run the site and don’t trade, are not on it.',
       request: { query: S.RankingQuery },
       ok: { status: 200, schema: S.Ranking, description: 'The ranking.' },
     }),
@@ -480,7 +481,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Institutions with a board on the ranking',
       description:
-        'Each institution an account is from, with how many. `GET /ranking?institution=` ranks one among itself.',
+        'Each institution more than 5 confirmed accounts are from (#343), with how many. `GET /ranking?institution=` ranks one among itself; an institution with fewer has no board.',
       ok: { status: 200, schema: S.RankedInstitutions, description: 'The institutions.' },
     }),
   );
@@ -527,6 +528,7 @@ export function buildRegistry(): OpenAPIRegistry {
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
         400: 'validation_error, or invalid_size: zero shares, or so few that the trade would cost `0 $𝕚`.',
+        403: 'admin_cannot_trade: admin accounts run the platform and don’t trade (the platform’s own account excepted).',
         404: 'not_found',
         409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
@@ -643,7 +645,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A submission',
       description:
-        'Public once it has `passed`. Until then, and if it ends otherwise, only its submitter and admins see it; to anyone else it is a 404, as if it didn’t exist.',
+        'Public once it has `passed`. Until then, and if it ends otherwise, only its submitter and admins see it; to anyone else it is a 404, as if it didn’t exist. While it waits for a verdict, `progress` shows its run’s steps: which are done, running, queued or still to come. Its page reloads every 10 seconds meanwhile; poll no more often than that.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Submission, description: 'The submission.' },
       errors: { 404: 'not_found' },
@@ -1077,8 +1079,10 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/me/submissions',
       tags: ['me'],
       summary: 'Your submissions',
+      description:
+        'Every submission of yours, in any status, with the progress of the run of each that waits for a verdict (`progress`). `problemId` keeps those on one problem’s markets, as its page lists them.',
       scope: 'read',
-      request: { query: S.PageQuery },
+      request: { query: S.MySubmissionsQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
     }),
   );
@@ -1231,7 +1235,7 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Sign in through the person’s browser',
       description:
         'The other way an AI agent signs in for a person. Open the answer’s `url` in their browser (or give it to them); they sign in or sign up there and approve. ' +
-        'Show them `code` too: a browser on another network than yours approves only with it typed in. ' +
+        'Show them `code` too: the page approves only with it typed in. ' +
         'Meanwhile poll `POST /agent/link/token` with `secret` every few seconds. The link works for 15 minutes and gives one token.',
       request: body(S.AgentLinkRequest),
       ok: { status: 201, schema: S.AgentLinkStarted, description: 'The link, and your secret.' },
@@ -1260,7 +1264,7 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Approve or decline an agent’s sign-in link',
       description:
         'For the person, on `/agent/connect/<id>`. Signed-in session only, never with a token. ' +
-        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link. ' +
+        'Approving takes the agent’s `code`, from any network; the fifth wrong or missing one ends the link. ' +
         'Approving with `termsVersion` is agreeing to the terms of use the page showed.',
       sessionOnly: true,
       request: body(S.AgentLinkAnswerRequest),

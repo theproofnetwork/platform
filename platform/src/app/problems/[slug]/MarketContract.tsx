@@ -6,6 +6,8 @@ import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
 import { problemSourcePath } from '@/lib/source-view';
+import { TitleText } from '@/components/TitleText';
+import { plainTitle } from '@/lib/title-math';
 
 /**
  * A market's contract (issue #62): its terms and everything it is pinned to,
@@ -20,7 +22,9 @@ export function MarketContract({ market }: { market: MarketJson }) {
       </DialogTrigger>
       <DialogContent className="w-[min(640px,calc(100vw-32px))]">
         <DialogTitle className="mb-1 pr-8 text-base font-semibold">Contract</DialogTitle>
-        <p className="mb-4 text-muted">{market.question}</p>
+        <p className="mb-4 text-muted">
+          <TitleText title={market.question} />
+        </p>
         <ContractBody market={market} />
       </DialogContent>
     </Dialog>
@@ -166,7 +170,7 @@ export const CONTRACTS_EMAIL = 'contracts@qedmarket.com';
  */
 export function reportHref(market: MarketJson): string {
   const { challenge, verifier } = market;
-  const subject = `Contract problem: ${market.question}`;
+  const subject = `Contract problem: ${plainTitle(market.question)}`;
   const body = [
     'What is wrong with this contract?',
     '',
@@ -175,7 +179,7 @@ export function reportHref(market: MarketJson): string {
     '---',
     `Market: ${market.id}`,
     `Page: ${market.url}`,
-    `Question: ${market.question}`,
+    `Question: ${plainTitle(market.question)}`,
     `Due: ${utc(market.dueAt)}`,
     `Challenge: ${challenge.slug}${challenge.locator.git ? ` @ ${challenge.locator.git.commit}` : ''}`,
     `Verifier: ${verifier.slug} @ ${verifier.locator.git.commit}`,

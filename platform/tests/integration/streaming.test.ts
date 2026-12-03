@@ -85,10 +85,11 @@ describe('#289: the page shows at once and fills in as it loads', () => {
     const problem = await aProblem();
     const home = await frame(await Dashboard({ searchParams: Promise.resolve({}) }));
     expect(home).toContain(LOADING);
-    // What needs no read is there at once: the headline, the search and the sort.
+    // What needs no read is there at once: the headline and the search. The filter bar reads the tags, so it comes
+    // in behind a placeholder of its size (#336).
     expect(home).toContain('Search markets');
-    expect(home).toContain('Recently active');
     expect(home).not.toContain(problem.title);
+    expect(home).not.toContain('Filter by');
 
     const page = renderToStaticMarkup(
       await ProblemPage({
@@ -109,6 +110,9 @@ describe('#289: the page shows at once and fills in as it loads', () => {
     const home = await streamed(await Dashboard({ searchParams: Promise.resolve({}) }));
     expect(home).toContain(problem.title);
     expect(home).toContain('Search markets');
+    // The filter bar, with the order the list starts with.
+    expect(home).toContain('Filter by');
+    expect(home).toContain('Order by');
 
     const page = await streamed(
       await ProblemPage({

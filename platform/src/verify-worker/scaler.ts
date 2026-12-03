@@ -62,6 +62,15 @@ const REMOVE_AFTER_MS = 12 * 3_600_000;
 /** After a machine that never came up, wait this long before the next. */
 const BACKOFF_MS = 10 * 60_000;
 
+/**
+ * A start that never finished (#305): its node has no instance and was ended by `reconcile`, which found no machine
+ * for it, not at once by `grow` because the cloud refused it. The call itself was lost (on Workers, cancelled with
+ * the invocation that made it), so no machine was made, and waiting before the next protects nothing.
+ */
+function lostStart(node: typeof nodes.$inferSelect): boolean {
+  return node.instanceId === null && node.endedAt?.getTime() !== node.startedAt?.getTime();
+}
+
 export interface Scaled {
   started: string[];
   removed: string[];
@@ -174,6 +183,12 @@ async function reconcile(options: ScalerOptions, machines: Awaited<ReturnType<Pr
         .update(nodes)
         .set({ instanceId, accountedUntil: now, ...(ended ? { endedAt: now, revokedAt: row.revokedAt ?? now } : {}) })
         .where(eq(nodes.id, node.id));
+      // Nothing else tells of it: the call died before `grow` could log or end it (#305).
+      if (gone && instanceId === null) {
+        console.error(
+          JSON.stringify({ level: 'error', msg: 'a node’s start never finished', nodeId: node.id, pool: node.pool }),
+        );
+      }
     });
   }
   for (const machine of machines) {
@@ -234,8 +249,10 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
       .select()
       .from(nodes)
       .where(and(eq(nodes.pool, pool.pool), isNotNull(nodes.startedAt)));
+    // A machine made that never asked for work, or a start the cloud refused. Not a start that never finished: it
+    // made no machine, and the node it left counted as working until `reconcile` ended it (#305).
     const broken = mine.some(
-      (n) => n.endedAt && n.lastSeenAt === null && now.getTime() - n.endedAt.getTime() < BACKOFF_MS,
+      (n) => n.endedAt && n.lastSeenAt === null && now.getTime() - n.endedAt.getTime() < BACKOFF_MS && !lostStart(n),
     );
     if (broken) return [];
     const open = mine.filter((n) => !n.endedAt);
@@ -281,7 +298,8 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
       console.error(
         JSON.stringify({ level: 'error', msg: 'a node could not be started', pool: pool.pool, error: String(err) }),
       );
-      // Counts as broken, so the next one waits.
+      // Counts as broken, so the next one waits. Ended when it was started: that is how a refusal is told from a
+      // start that never finished (`lostStart`).
       await db.update(nodes).set({ endedAt: now, revokedAt: now }).where(eq(nodes.id, id));
     }
   }

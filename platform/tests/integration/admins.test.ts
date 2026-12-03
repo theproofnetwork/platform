@@ -1,7 +1,8 @@
 /**
  * Issue #244: admins are accounts with `is_admin`, set against the database, not a list of addresses in a setting.
  * A signed-in session of one gets the `admin` scope and the account shows the official tick; alarms go to their
- * confirmed addresses. Against a real Postgres.
+ * confirmed addresses. Against a real Postgres. Only an address at qedmarket.com can belong to one (#335), which
+ * `asStaff` gives them.
  */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +14,7 @@ import { clearDevOutbox, devOutbox } from '@/server/mail';
 import { OperatorAlarms } from '@/server/verification/alarms';
 import { SEED_ACCOUNTS, upsertSeedAccount } from '../../scripts/seed-accounts';
 import { api, authCall, cookieFrom, personWithToken } from './api-client';
-import { closePool, db, makeMarket, resetDatabase } from './helpers';
+import { asStaff, closePool, db, makeMarket, resetDatabase } from './helpers';
 
 beforeEach(async () => {
   await resetDatabase();
@@ -46,6 +47,7 @@ describe('admins in the database (#244)', () => {
     expect(await tickOf(account.handle)).toBe(false);
     expect((await api('GET', `/accounts/${account.handle}/ban`, { cookie })).status).toBe(403);
 
+    await asStaff(account);
     await setAdmin(account, true, db);
     expect(await scopesOf(cookie)).toContain('admin');
     expect(await tickOf(account.handle)).toBe(true);
@@ -54,6 +56,7 @@ describe('admins in the database (#244)', () => {
 
   it('F-244-AC2: revoking takes both away, on the session already signed in', async () => {
     const { account, cookie } = await devSession();
+    await asStaff(account);
     await setAdmin(account, true, db);
     expect(await scopesOf(cookie)).toContain('admin');
     await setAdmin(account, false, db);
@@ -64,6 +67,7 @@ describe('admins in the database (#244)', () => {
 
   it('F-244-AC3: an admin’s API key never gets the admin scope from it', async () => {
     const alice = await personWithToken('alice', ['read', 'trade']);
+    await asStaff(alice.account);
     await setAdmin(alice.account, true, db);
     const me = await api('GET', '/me', { token: alice.token });
     expect(me.body.scopes).not.toContain('admin');
@@ -78,22 +82,27 @@ describe('admins in the database (#244)', () => {
     await alarms.raise({ kind: 'node_failing', message: 'nobody yet' });
     expect(devOutbox()).toHaveLength(0);
 
-    for (const p of [alice, bob, carol]) await setAdmin(p.account, true, db);
+    for (const p of [alice, bob, carol]) {
+      await asStaff(p.account);
+      await setAdmin(p.account, true, db);
+    }
     // Bob is banned, carol's address isn't confirmed: neither gets alarms.
     await db
       .update(accounts)
       .set({ bannedAt: new Date(), banReason: 'x', bannedBy: alice.account.id })
       .where(eq(accounts.id, bob.account.id));
     await db.update(authUser).set({ emailVerified: false }).where(eq(authUser.id, carol.account.userId!));
-    expect(await adminAddresses(db)).toEqual(['alice@example.org']);
+    expect(await adminAddresses(db)).toEqual(['alice@qedmarket.com']);
 
     await alarms.raise({ kind: 'node_failing', message: 'now alice' });
-    expect(devOutbox().map((m) => m.to)).toEqual(['alice@example.org']);
+    expect(devOutbox().map((m) => m.to)).toEqual(['alice@qedmarket.com']);
   });
 
   it('F-244-AC5: a ban that would leave no admin who isn’t banned is refused', async () => {
     const alice = await personWithToken('alice');
     const bob = await personWithToken('bob');
+    await asStaff(alice.account);
+    await asStaff(bob.account);
     await setAdmin(alice.account, true, db);
     await expect(banAccount({ handle: 'alice', reason: 'x', by: bob.account }, db)).rejects.toMatchObject({
       status: 409,

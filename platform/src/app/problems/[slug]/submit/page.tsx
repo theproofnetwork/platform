@@ -22,6 +22,7 @@ import {
   readerOf,
 } from '@/server/views';
 import { SubmitLive, type SubmitInitial } from './SubmitLive';
+import { TitleText } from '@/components/TitleText';
 
 export const dynamic = 'force-dynamic';
 
@@ -69,7 +70,9 @@ export default async function SubmitPage({ params, searchParams }: Props) {
               </Link>{' '}
               · Submit a proof
             </div>
-            <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{found.title}</h1>
+            <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">
+              <TitleText title={found.title} />
+            </h1>
             <BlockSkeleton className="mt-6 h-96 w-full" />
           </>
         }

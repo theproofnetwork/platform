@@ -7,6 +7,7 @@ import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
+import { institutionIsPublic } from '@/server/views';
 
 export const metadata: Metadata = { title: 'Account · qedmarket' };
 
@@ -64,6 +65,7 @@ async function Summary() {
       balanceMicro={account.balanceMicro}
       email={email}
       institution={account.institution}
+      institutionPublic={await institutionIsPublic(account.institution)}
     />
   );
 }
