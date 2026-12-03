@@ -2151,7 +2151,7 @@ export async function ranking(
     with ranked_accounts as (
       select a.id, a.handle, a.display_name, a.is_bot, (a.is_platform or a.is_admin) as official,
         case when a.show_institution and a.institution in ${PUBLIC_INSTITUTIONS} then a.institution end as institution,
-        -- Why it isn't shown, never which institution it is (#370): the person's choice first.
+        -- Why it is not shown, never which institution it is (#370): the persons own choice comes first.
         case when a.institution is null then null
           when not a.show_institution then 'person'
           when a.institution not in ${PUBLIC_INSTITUTIONS} then 'too_few' end as institution_hidden_reason,
