@@ -9,5 +9,6 @@ Start with `README.md`; commands and invariants for the code are in `platform/AG
   - Link related issues and pull requests to each other. When your change affects another issue or pull request, say so there.
   - Fewer, fuller threads beat many small ones. Don't leave clutter behind.
   - Need someone's input? Assign them.
+- **Public repository:** no planning notes or security findings here. They go to the private `theproofnetwork/proofexchange-notes`, an unfixed vulnerability as an issue there.
 - **Releases:** never create a release tag (`vX.Y.Z`) or a GitHub release without asking the user first. After a big pull request (a new feature, a change users will notice, a migration), ask the user whether it should be released. Don't tag on your own, and don't read a merge as a yes.
 - Never commit secrets. Treat all user input as untrusted.
