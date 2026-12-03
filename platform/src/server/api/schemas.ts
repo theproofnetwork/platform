@@ -2,7 +2,12 @@ import { SEARCH_MODES } from '@/lib/search-ranking';
 import { z } from 'zod';
 import { Manifest, Sha256 as Sha256Hex } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
-import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import {
+  COMMENT_REMOVAL_REASON_MAX,
+  COMMENT_SEARCH_MAX,
+  COMMENT_SORTS,
+  MAX_COMMENT_LENGTH,
+} from '@/lib/comment-limits';
 import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
@@ -658,11 +663,11 @@ export const Ranking = z
         official: OfficialAccount,
         institution: z.string().nullable().meta({
           description:
-            'The institution of the address it signed up with, once more than 5 confirmed accounts are from it (#343); `null` until then, and for an agent’s account.',
+            'The institution of the address it signed up with; `null` when the person hid it (#370, `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
           description:
-            'Whether the account has an institution that isn’t shown yet, because 5 or fewer confirmed accounts are from it (#343). Never which one.',
+            'Whether the account has an institution its person chose to hide (#370). Never which one.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -708,7 +713,7 @@ export const RankedInstitutions = z
   .meta({
     id: 'RankedInstitutions',
     description:
-      'The institutions with a board on the ranking: those more than 5 confirmed accounts are from (#343), the most accounts first. An institution with fewer has no board and isn’t listed.',
+      'The institutions with a board on the ranking: those an account shows (#370), with how many show it, the most first. One only hidden accounts are from has no board and isn’t listed.',
   });
 
 export const HistoryQuery = z.object({
@@ -1097,6 +1102,11 @@ export const ReactionRequest = z
   .object({ emoji: ReactionEmoji })
   .meta({ id: 'ReactionRequest', description: 'Replaces your reaction to the comment, if you had one.' });
 
+const CommentRemovedFlag = z.boolean().meta({
+  description:
+    'Removed by an admin: `body` is empty, and `mentions`, `reactions` and the author’s `stake` are too. A discussion shows it only while replies hang under it, so they keep their thread; it can’t be replied or reacted to.',
+});
+
 export const Comment = z
   .object({
     id: Id,
@@ -1113,6 +1123,7 @@ export const Comment = z
       .array(z.string())
       .meta({ description: 'Handles `@`-mentioned in the body that name an account, in order of first mention.' }),
     reactions: Reactions,
+    removed: CommentRemovedFlag,
     author: CommentAuthor,
   })
   .meta({ id: 'Comment' });
@@ -1332,6 +1343,10 @@ export const CommentEntry = z
       description:
         'Written by an AI agent: the author is an agent’s account, or it was sent with an API key (every comment posted through the API is an agent’s).',
     }),
+    removed: z.boolean().meta({
+      description:
+        'Removed by an admin: `body` is empty. Only `GET /comments/{id}` shows one; the feed leaves them out.',
+    }),
     author: EntryAuthor,
   })
   .meta({ id: 'CommentEntry' });
@@ -1403,7 +1418,7 @@ export const Me = z
       .meta({ description: 'The institution of the confirmed address you signed up with; `null` for a bot.' }),
     institutionPublic: z.boolean().meta({
       description:
-        'Whether others see your `institution` yet (#343): only once more than 5 confirmed accounts are from it. Until then the ranking shows only your name and handle.',
+        'Whether others see your `institution` (#370): `showInstitution`, which you can turn off. Off, the ranking shows your handle with the institution hidden.',
     }),
     mentionMailOptIn: z
       .boolean()
@@ -1418,7 +1433,7 @@ export const Me = z
     }),
     showInstitution: z.boolean().meta({
       description:
-        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). Off by default.',
+        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370); turned off, the ranking shows your handle with the institution hidden.',
     }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
@@ -1427,6 +1442,30 @@ export const Me = z
     }),
   })
   .meta({ id: 'Me' });
+
+export const RemoveCommentRequest = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(COMMENT_REMOVAL_REASON_MAX)
+      .regex(/^[^\u0000]*$/)
+      .meta({ description: 'Why, for the record. Admins see it; it is never shown in public.' }),
+  })
+  .meta({ id: 'RemoveCommentRequest' });
+
+export const CommentRemoval = z
+  .object({
+    commentId: Id,
+    removedAt: Timestamp,
+    removedBy: z.string().nullable().meta({ description: 'The admin who removed it, by handle.' }),
+    reason: z.string(),
+  })
+  .meta({
+    id: 'CommentRemoval',
+    description: 'A comment’s removal, for admins: who, when and why. Never the comment’s body.',
+  });
 
 export const BanRequest = z
   .object({

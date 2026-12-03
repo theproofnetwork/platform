@@ -89,11 +89,11 @@ export const accounts = pgTable(
      */
     proLayout: boolean('pro_layout').notNull().default(false),
     /**
-     * Whether `institution` is public (#239): shown next to the handle on the ranking, and the account listed on its
-     * institution's board. Off by default: until the person turns it on, the institution is used only to check
-     * sign-up (`/privacy`).
+     * Whether `institution` is public (#239, #370): shown next to the handle on the ranking, and the account listed on
+     * its institution's board. On by default; the person can turn it off on their account page, and is then shown
+     * with the institution hidden.
      */
-    showInstitution: boolean('show_institution').notNull().default(false),
+    showInstitution: boolean('show_institution').notNull().default(true),
     /**
      * How many of its runs may wait or run at once (`server/compute/quota.ts`, #249). `null`: no limit, as for
      * `qedmarket`, which seeds many markets. Set by an operator in the database.
@@ -1118,6 +1118,14 @@ export const comments = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
+    /**
+     * Removed by an admin (#314, `removeComment`): when, by whom and why. A soft delete: the row stays, so its
+     * replies keep their thread, and `body` stays for the record, but it is never served again. Set once, never
+     * cleared.
+     */
+    removedAt: timestamp('removed_at', { withTimezone: true, mode: 'date' }),
+    removedBy: uuid('removed_by').references(() => accounts.id, { onDelete: 'set null' }),
+    removedReason: text('removed_reason'),
   },
   (t) => [
     index('comments_problem_created_idx').on(t.problemId, t.createdAt),
@@ -1125,6 +1133,7 @@ export const comments = pgTable(
     index('comments_account_id_idx').on(t.accountId),
     // The feed across markets, newest first (`GET /comments`).
     index('comments_created_idx').on(t.createdAt, t.id),
+    check('comments_removed_has_reason', sql`(${t.removedAt} is null) = (${t.removedReason} is null)`),
   ],
 );
 

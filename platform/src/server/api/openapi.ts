@@ -481,7 +481,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Institutions with a board on the ranking',
       description:
-        'Each institution more than 5 confirmed accounts are from (#343), with how many. `GET /ranking?institution=` ranks one among itself; an institution with fewer has no board.',
+        'Each institution an account shows (#370: `showInstitution`, on unless the person turned it off), with how many show it. `GET /ranking?institution=` ranks one among itself.',
       ok: { status: 200, schema: S.RankedInstitutions, description: 'The institutions.' },
     }),
   );
@@ -1322,6 +1322,20 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: { 404: 'not_found', 409: 'invite_used: an account was made with it.' },
     }),
   );
+  r.registerPath(
+    op({
+      method: 'delete',
+      path: '/admin/comments/{id}',
+      tags: ['comments'],
+      summary: 'Remove a comment',
+      description:
+        'Admins only, for a comment that has to go (spam, abuse, a leaked secret), with a reason for the record. Its body is kept for the record but never served again: the feed, mentions, an account’s comments and search leave it out, and a discussion shows it as removed (`removed: true`, empty `body`) only while replies hang under it, so they keep their thread. It can no longer be replied or reacted to. Mentions already mailed stay sent. Removing a removed comment changes nothing and returns the first removal.',
+      scope: 'admin',
+      request: { params: z.object({ id: S.Id }), ...body(S.RemoveCommentRequest) },
+      ok: { status: 200, schema: S.CommentRemoval, description: 'The removal.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
 
   return r;
 }
@@ -1339,7 +1353,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

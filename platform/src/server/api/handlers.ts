@@ -21,6 +21,7 @@ import {
   commentThread,
   postComment,
   react,
+  removeComment,
 } from '../comments';
 import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
@@ -689,6 +690,17 @@ export const deleteReaction = route(async (req, params) => {
   return respond(S.Reactions, reactions, { principal });
 });
 
+/**
+ * Remove a comment (#314): admins only, with a reason for the record. A soft delete: its replies
+ * keep their thread under a stub, and its body is never served again. Idempotent.
+ */
+export const deleteAdminComment = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const commentId = parseParam(params.id, S.Id, 'id');
+  const { reason } = await parseBody(req, S.RemoveCommentRequest);
+  return respond(S.CommentRemoval, await removeComment({ commentId, reason, by: principal.account }), { principal });
+});
+
 // -- accounts -------------------------------------------------------------------
 
 async function profileOr404(handle: string, principal: Principal | null) {
@@ -771,7 +783,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,
-    institutionPublic: await views.institutionIsPublic(account.institution),
+    institutionPublic: account.institution !== null && account.showInstitution,
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
     proLayout: account.proLayout,

@@ -40,7 +40,8 @@ export async function mailMentions(commentId: string, database: Database = getDb
     .from(comments)
     .innerJoin(accounts, eq(accounts.id, comments.accountId))
     .innerJoin(problems, eq(problems.id, comments.problemId))
-    .where(eq(comments.id, commentId));
+    // Not once an admin removed it (#314), should that come first.
+    .where(and(eq(comments.id, commentId), isNull(comments.removedAt)));
   if (!c) return 0;
 
   const recipients = await database

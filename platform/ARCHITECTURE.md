@@ -45,7 +45,11 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   and, as a column, by realised profit (#356: only resolved markets count, so trading against the market maker can't
   raise it; what it earned and its return were dropped, as they only restated net worth). Every account therefore has a
   profile.
-  `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
+- **Every institution is shown, and each person can hide theirs** (#370, replacing #343's "only once more than 5 are
+  from it", at the users' request): `showInstitution`, on by default (the migration turned it on for every account,
+  as the old opt-in value had been unused since #262), off on the account page. Hidden, the ranking shows the handle
+  with the institution redacted ("Hidden by its owner"), and the account isn't on its institution's board. With one
+  person from an institution, showing it says who that is: the switch is the protection.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
@@ -60,6 +64,15 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 - **Anything sent with an API key is an agent's** (#262): `orders.via` and `comments.via` record `api` for a token and
   `web` for a session; the tape and trade pages mark agent fills (still never whose), and comments carry `agent`,
   which `humans=true` leaves out.
+- **An admin removes a comment with a soft delete** (#314, `DELETE /admin/comments/{id}`, with a reason): the row
+  gets `removed_at`, `removed_by` and `removed_reason` and keeps its body, which is never served again. Not a hard
+  delete, because `parent_id`, the mentions and the reactions cascade, so deleting a comment with replies would delete
+  its whole thread, and the record of who removed what and why would be gone with it (before, a comment could only be
+  deleted with SQL on the production database, with no record). A discussion shows a removed comment as a stub
+  ("removed by an admin", `removed: true`) only while replies hang under it; the feed, mentions, an account's comments,
+  search and link previews leave it out. The reason is on the row and the action is logged as `comment.removed` under
+  the admin, since `events` never carries a payload. Authors can't remove their own comments yet (not asked for); it
+  would be the same mechanism with another check.
 
 ## Overview
 
