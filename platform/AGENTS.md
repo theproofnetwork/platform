@@ -101,6 +101,7 @@ These come from acceptodds, where each one was once got wrong.
 7. **The core knows nothing about Lean.**
    Challenges and submissions are repositories and the values of fields that their verifier declares.
    Only a verifier's images interpret them (`ARCHITECTURE.md`, "Verifiers").
+   One exception: a challenge from one Lean file, whose package the platform writes (`lib/single-file.ts`, #137).
 8. **Migrations run as their own step,** never when the app starts.
 9. **Verification can't touch markets or play money.** Its Worker's database role writes only the schema `verify`
    (`src/db/grants.ts`), and a node never sends a verdict (`src/lib/contract/verdict.ts` decides it).

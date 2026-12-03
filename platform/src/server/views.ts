@@ -1,4 +1,5 @@
 import { semanticParts } from '@/lib/semantic-search';
+import { singleFileOptions } from '@/lib/single-file';
 import type { SearchMode } from '@/lib/search-ranking';
 import { SEARCH_VERSION, defaultSearchMode } from '@/lib/search-ranking';
 import { queryEmbedding, searchAIAvailable } from './embeddings';
@@ -220,7 +221,10 @@ export function presentVerifier(v: Verifier) {
 /** With whether it takes new markets. */
 export async function presentVerifierDetail(v: Verifier, database: Db = getDb()) {
   const { state, reason } = await verifierState(v, database);
-  return { ...presentVerifier(v), state, stateReason: reason, parameters: parametersOf(v) };
+  const parameters = parametersOf(v);
+  const { source, fields } = parameters.challenge;
+  const singleFile = singleFileOptions({ source, fields, versions: v.versions ?? {} });
+  return { ...presentVerifier(v), state, stateReason: reason, parameters, singleFile };
 }
 
 /**

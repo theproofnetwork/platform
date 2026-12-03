@@ -13,6 +13,7 @@ import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
 import { alarmLongPauses } from '@/server/market-admin';
 import { setSourcesReader } from '@/server/sources';
+import { setSnapshotWriter, type SnapshotWriter } from '@/server/snapshots/single-file';
 import { finishSnapshots } from '@/server/submissions';
 import { adminAddresses } from '@/server/admins';
 import { OperatorAlarms } from '@/server/verification/alarms';
@@ -34,11 +35,14 @@ function connectDatabase(): void {
     VERIFY?: {
       wake(): Promise<void>;
       readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null>;
+      storeSnapshot: SnapshotWriter;
     } & ExportStore;
   };
   setWaker(VERIFY ? () => VERIFY.wake() : null);
   // Only the verification Worker may read the bucket: the browsable copies come through it (#148).
   setSourcesReader(VERIFY ? (sha256, start, end) => VERIFY.readSources(sha256, start, end) : null);
+  // And only it may write it: a snapshot the web app made of a single file (#137) is stored through it too.
+  setSnapshotWriter(VERIFY ? (bundle, sources) => VERIFY.storeSnapshot(bundle, sources) : null);
   // Only the verification Worker can sign for the store (issue #33).
   setExportStore(
     VERIFY

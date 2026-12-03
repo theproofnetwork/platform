@@ -1,6 +1,7 @@
 import { FORMATS, type Fields, type Values } from './contract/parameters';
 import { buildLocator, paramsFromInputs, splitRepoLink, type FieldInput } from './submissions';
 import type { CardVerifier } from './cards';
+import { importsProblem, mathlibOption, readLeanFile, type SingleFileOptions } from './single-file';
 
 /**
  * The create page's rules (issue #72), pure and client-safe: the request
@@ -23,6 +24,8 @@ export interface CreateVerifier {
   state: 'ready' | 'preparing';
   /** What its card shows, for picking it (#78). */
   card: CardVerifier;
+  /** Whether a statement can be one Lean file instead of a repository, and on what (#137). */
+  singleFile?: SingleFileOptions | null;
 }
 
 /**
@@ -42,6 +45,8 @@ export interface NewStatementForm {
   repo: string;
   commit: string;
   inputs: Record<string, FieldInput>;
+  /** One Lean file instead of the repository (#137): its text, and a Mathlib commit or `''` for none. */
+  file?: { text: string; mathlib: string } | null;
 }
 
 export interface CreateRequest {
@@ -50,6 +55,7 @@ export interface CreateRequest {
     title: string;
     description?: string;
     locator: { git?: { repoUrl: string; commit: string }; params: Values };
+    file?: { text: string; mathlib: string | null };
   };
   verifier?: string;
   problem?: string;
@@ -152,7 +158,20 @@ export function buildNewMarket(form: NewStatementForm, dueLocal: string, slug: s
   if (title.length > 300) return { problem: 'The title is at most 300 characters.' };
   if (form.description.length > 20_000) return { problem: 'The description is at most 20,000 characters.' };
   let locator: NonNullable<CreateRequest['newChallenge']>['locator'];
-  if (form.verifier.source === 'required') {
+  let file: NonNullable<CreateRequest['newChallenge']>['file'];
+  const single = form.file && form.verifier.singleFile;
+  if (form.file && single) {
+    const read = readLeanFile(form.file.text);
+    if ('problem' in read) return { problem: read.problem.message };
+    const mathlib = form.file.mathlib ? mathlibOption(single.lean, form.file.mathlib) : null;
+    if (mathlib === undefined) return { problem: 'Choose a Mathlib version the verifier offers, or none.' };
+    const imports = importsProblem(read.text, mathlib);
+    if (imports) return { problem: imports.message };
+    const built = paramsFromInputs(form.verifier.fields, form.inputs);
+    if ('problem' in built) return built;
+    locator = { params: built.params };
+    file = { text: read.text, mathlib: mathlib?.commit ?? null };
+  } else if (form.verifier.source === 'required') {
     const source = marketSource(form.repo);
     const built = buildLocator(
       source.repoUrl,
@@ -174,7 +193,7 @@ export function buildNewMarket(form: NewStatementForm, dueLocal: string, slug: s
   const description = form.description.trim();
   return {
     body: {
-      newChallenge: { title, ...(description ? { description } : {}), locator },
+      newChallenge: { title, ...(description ? { description } : {}), locator, ...(file ? { file } : {}) },
       verifier: form.verifier.slug,
       dueAt: due.dueAt,
       ...s,
@@ -214,6 +233,7 @@ export const CREATE_MESSAGES: Record<string, string> = {
   quota_exhausted: 'Your verification quota is used up, and the verifier must check the statement first.',
   unauthorized: 'You are signed out: your session has ended.',
   rate_limited: 'Too many requests. Wait a moment.',
+  single_file_unsupported: 'This verifier takes no statement from a single file. Give a repository.',
 };
 
 /** Why a pending market was not opened, to a person: its `reason`. Others show only the message. */

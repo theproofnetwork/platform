@@ -15,6 +15,7 @@ import { ec2 } from './aws';
 import { diskGbFor, MACHINE } from './machine';
 import { presign, type StoreCredentials } from './presign';
 import { readSources } from './sources';
+import { storeSnapshot } from './snapshots';
 import { bootScript, MAX_MACHINES, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
@@ -134,6 +135,17 @@ export class Machines extends WorkerEntrypoint<Env> {
    */
   async readSources(sha256: string, start: number, end: number): Promise<Uint8Array | null> {
     return readSources(storeOf(this.env), sha256, start, end);
+  }
+
+  /**
+   * Stores a snapshot the web app made itself (#137, a challenge from one Lean file): the bundle and its browsable
+   * copy, each named by the sha256 of its bytes, which this Worker checks. Nothing else is written this way.
+   */
+  async storeSnapshot(
+    bundle: { sha256: string; bytes: Uint8Array },
+    sources: { sha256: string; bytes: Uint8Array },
+  ): Promise<void> {
+    await storeSnapshot(storeOf(this.env), bundle, sources);
   }
 
   /** Where a submitter puts an export (issue #33). The web app checks who may, and how much. */

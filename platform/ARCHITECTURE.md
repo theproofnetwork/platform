@@ -105,6 +105,35 @@ terms. The choices, and why:
   and `export_source` set (a check constraint keeps it one or the other). The source link is the prover's word,
   shown as unverified. The rest (reuse, due dates, paused markets, quotas) is as for a repository.
 
+### A challenge from one Lean file (issue #137)
+
+A shortcut for creators without a repository: `newChallenge.file` (`{text, mathlib}`) instead of `locator.git`. The
+platform writes the package around the file and stores it as an ordinary challenge snapshot, so `check_challenge` and
+everything after it see a repository at a commit, as for any other challenge. The choices, and why (open to change):
+
+- **The Worker writes the snapshot, no fetch node.** `server/snapshots/single-file.ts` builds the git objects, one
+  pack and the bundle itself (one commit without parents, by a fixed author at a fixed time, so the same file and
+  Mathlib give the same commit and the same challenge), with the tree digest and the browsable copy as a fetched
+  snapshot has them; a test checks all three against git and against a snapshot of the same files in a real
+  repository. Nothing in the executor, the verifier or the infrastructure changed. On Workers it is stored through the
+  verification Worker (`storeSnapshot`, the only one that may write the bucket), which names each file by the sha256
+  it computes itself.
+- **A download only, no Git endpoint.** `challenges.repo_url` is null and `commit` the generated one; the repository
+  is the challenge's browsable copy, downloadable as a tar from its source page (`GET /challenges/{id}/source/archive`,
+  #148). A read-only Git endpoint would be a service of its own for little gain: the copy has every file, so a
+  submission can copy the definitions or put the files into a repository of its own.
+- **Mathlib: only what the verifier's archives already hold.** The platform can't read that off the archives, so
+  `lib/single-file.ts` keeps it by hand, by the Lean version the verifier declares (`versions.lean`): Mathlib
+  `85e3a25e` for `v4.34.0-rc2` (#14), with the packages its own manifest pins, or none. A verifier without
+  `versions.lean`, or without a `lean_module` and a `lean_name` field, takes no single file (`singleFile: null`).
+- **Limits:** at most 256 KB of UTF-8 (`file_too_large`, `file_not_utf8`), one module: its header may import only
+  Lean's own modules and the chosen Mathlib's (`file_not_one_module`). The module and the theorem are the verifier's
+  fields as for a repository; the form suggests `Challenge` and the first theorem in the file. 20 such challenges per
+  account a day, as each is a snapshot kept for good. The file is untrusted: the platform only reads its header and
+  stores it as it is; the verifier compiles it in its sandbox as any challenge.
+- **Invariant 7's one exception:** this module knows how a Lean package is laid out. It only writes files, and only
+  for a verifier that asks for Lean fields; what they mean stays the verifier's business.
+
 How to write one: [verifiers/README.md](../verifiers/README.md).
 The Lean verifier: [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier) (folder `src`).
 

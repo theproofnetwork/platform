@@ -80,6 +80,7 @@ async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>
       checks: await checks(v.id),
       state: v.state,
       card: cardVerifier(v),
+      singleFile: v.singleFile,
     })),
   );
 
