@@ -68,7 +68,7 @@ import {
 import type { Db, Executor } from './ledger';
 import { INSTITUTION_SHOWN_ABOVE, type RankingSort } from '@/lib/ranking';
 import { user as authUser } from '@/db/auth-schema';
-import { coarseStakeMicro } from '@/lib/stake';
+import { coarseNearestMicro, coarseStakeMicro } from '@/lib/stake';
 import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
 import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
@@ -2194,8 +2194,8 @@ export async function ranking(
       institution: r.institution,
       institutionHidden: r.institution_hidden,
       url: pageUrl(userPath(r.handle)),
-      netWorthMicro: coarseSigned(r.netWorth),
-      profitMicro: coarseSigned(r.earned),
+      netWorthMicro: coarseNearestMicro(r.netWorth),
+      profitMicro: coarseNearestMicro(r.earned),
       fundedMicro: coarseStakeMicro(r.funded > 0n ? r.funded : 0n),
       roi: r.roi === null ? null : twoFigures(r.roi),
       // In tens of percent: the exact share changes by one market's worth when a market resolves.
@@ -2361,11 +2361,6 @@ export async function marketsOfProblems(
     .orderBy(asc(markets.dueAt), asc(markets.id));
   for (const m of await hydrate(rows, database, 'none')) out.get(m.problem.id)!.push(m);
   return out;
-}
-
-/** `coarseStakeMicro` for an amount that may be negative: two significant figures, toward zero. */
-function coarseSigned(v: bigint): bigint {
-  return v < 0n ? -coarseStakeMicro(-v) : coarseStakeMicro(v);
 }
 
 /** Two significant figures: 0.3521 → 0.35, −1.234 → −1.2. */

@@ -4,7 +4,7 @@ import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
-import { money, pct, signedMoney } from '@/lib/format';
+import { money, pct, showsAsZero, signedMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 import { institutionBoardPath } from '@/lib/nav';
 import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
@@ -64,6 +64,9 @@ export function shownRows(
 function tone(v: number): string {
   return v > 0 ? 'text-up' : v < 0 ? 'text-down' : '';
 }
+
+/** A return as the column shows it, to one decimal of a percent: what is below that is 0, with no sign or colour. */
+const shownRoi = (roi: number) => (Math.abs(roi * 100) < 0.05 ? 0 : roi);
 
 /**
  * The ranking's table (#78): every trader, those after the top ten folded except around the viewer, whose row is
@@ -177,11 +180,11 @@ export function RankingTable({
                   <Td numeric className="pl-5">
                     {money(BigInt(r.netWorthMicro), 0)}
                   </Td>
-                  <Td numeric className={`pl-5 ${tone(Number(r.profitMicro))}`}>
+                  <Td numeric className={`pl-5 ${showsAsZero(r.profitMicro, 0) ? '' : tone(Number(r.profitMicro))}`}>
                     {signedMoney(BigInt(r.profitMicro), 0)}
                   </Td>
-                  <Td numeric className={`pl-5 ${r.roi === null ? 'text-faint' : tone(r.roi)}`}>
-                    {r.roi === null ? '—' : `${r.roi > 0 ? '+' : ''}${pct(r.roi, true)}`}
+                  <Td numeric className={`pl-5 ${r.roi === null ? 'text-faint' : tone(shownRoi(r.roi))}`}>
+                    {r.roi === null ? '—' : `${shownRoi(r.roi) > 0 ? '+' : ''}${pct(r.roi, true)}`}
                   </Td>
                   <Td numeric className={`pl-5 ${r.winRate === null ? 'text-faint' : ''}`}>
                     {r.winRate === null ? '—' : pct(r.winRate)}

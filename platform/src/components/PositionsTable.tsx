@@ -7,7 +7,7 @@ import { useOrder, type OrderResult } from './orders';
 import { OUTCOME } from './outcome';
 import { SellDialog } from './SellDialog';
 import { Badge, cn, Hint, Note, Table, TableBody, TableCaption, Td, Th, ScrollArea, Tip } from './ui';
-import { CURRENCY, money, pct, signedMoney, signedPctOf } from '@/lib/format';
+import { CURRENCY, money, pct, showsAsZero, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath } from '@/lib/paths';
 
 /** The payout as a multiple of the stake, "(7.9×)"; nothing without a cost basis. */
@@ -19,7 +19,8 @@ function payoutMultiple(p: PositionJson): string | null {
 /** Why a position has no value (issue #48): it can't be sold any more. */
 const NO_SALE_VALUE = 'Its market has stopped trading; it pays out when it resolves.';
 
-const pnlClass = (v: bigint | null) => (v === null || v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
+/** Red or green, unless the amount shows as zero (#349). */
+const pnlClass = (v: bigint | null) => (v === null || showsAsZero(v) ? '' : v < 0n ? 'text-down' : 'text-up');
 
 /**
  * Ported from acceptodds' `PositionsTable`. The viewer's positions, one row

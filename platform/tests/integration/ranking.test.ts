@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { accounts } from '@/db/schema';
-import { coarseStakeMicro } from '@/lib/stake';
+import { coarseNearestMicro, coarseStakeMicro } from '@/lib/stake';
 import { resolve, trade } from '@/server/engine';
 import { accountNetWorth, ranking } from '@/server/views';
 import { api, personWithToken } from './api-client';
@@ -32,7 +32,7 @@ async function earned(handle: string): Promise<bigint> {
   return netWorthMicro - fundedMicro;
 }
 
-const signed = (v: bigint) => (v < 0n ? -coarseStakeMicro(-v) : coarseStakeMicro(v));
+const signed = coarseNearestMicro;
 
 describe('the ranking', () => {
   it('#262: ranks every account by what it earned, unrealised gains included, with no public activity needed', async () => {
