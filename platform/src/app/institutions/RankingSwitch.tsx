@@ -3,8 +3,19 @@ import { cn } from '@/components/ui';
 import { institutionsPath } from '@/lib/institutions';
 import { rankingPath } from '@/lib/nav';
 
-/** The two rankings, traders and institutions (#362): links, so it works without JavaScript. */
-export function RankingSwitch({ current, className }: { current: 'traders' | 'institutions'; className?: string }) {
+/**
+ * The two rankings, traders and institutions (#362): links, so it works without JavaScript. `children` come after them
+ * in the row: the share button (#361).
+ */
+export function RankingSwitch({
+  current,
+  className,
+  children,
+}: {
+  current: 'traders' | 'institutions';
+  className?: string;
+  children?: React.ReactNode;
+}) {
   const tab = (key: typeof current, href: string, label: string) => (
     <Link
       href={href}
@@ -18,9 +29,13 @@ export function RankingSwitch({ current, className }: { current: 'traders' | 'in
     </Link>
   );
   return (
-    <nav aria-label="Rankings" className={cn('mb-4 flex justify-center gap-5 font-serif text-[15px]', className)}>
+    <nav
+      aria-label="Rankings"
+      className={cn('mb-4 flex items-center justify-center gap-5 font-serif text-[15px]', className)}
+    >
       {tab('traders', rankingPath, 'Traders')}
       {tab('institutions', institutionsPath, 'Institutions')}
+      {children}
     </nav>
   );
 }

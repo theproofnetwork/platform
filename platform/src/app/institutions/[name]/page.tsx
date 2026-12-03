@@ -3,14 +3,18 @@ import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache, Suspense } from 'react';
-import { TableSkeleton } from '@/components/Skeleton';
+import { ShareDialog } from '@/components/ShareDialog';
+import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
 import { EmptyState, SectionHeading, Table, TableBody, Td, Th } from '@/components/ui';
 import { compactMoney } from '@/lib/format';
-import { comparePath, institutionOfSegment, institutionsPath } from '@/lib/institutions';
+import { comparePath, institutionOfSegment, institutionPath, institutionsPath } from '@/lib/institutions';
+import { institutionImagePath, institutionShareText } from '@/lib/ranking-share';
 import { institutionBoardPath } from '@/lib/nav';
 import { userPath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
 import { findInstitution } from '@/server/institution-stats';
+import { shareMetadata } from '@/server/share-metadata';
+import { pageUrl } from '@/server/site';
 import { ranking, rankedInstitutions } from '@/server/views';
 import { rankRows } from '../board-rows';
 import { Gain } from '../Gain';
@@ -36,8 +40,22 @@ const shown = cache(async (segment: string) => {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const found = await shown((await params).name);
-  return found ? { title: `${found.name} · qedmarket` } : {};
+  if (!found) return {};
+  // What its preview shows, in words: the numbers are on the image and the page, not in the tags.
+  return shareMetadata({
+    title: `${found.name} · qedmarket`,
+    description: `Where ${found.name} stands among the institutions on qedmarket, and how its traders are doing.`,
+    path: institutionPath(found.name),
+    imagePath: institutionImagePath(found.name),
+    alt: `${found.name}: its place among the institutions on qedmarket, its traders and their gain`,
+  });
 }
+
+/**
+ * The institution with its numbers and places, read once for the page's two parts that need them: the numbers and the
+ * share button (#361), which says the place and the total.
+ */
+const loaded = cache((name: string) => findInstitution(name));
 
 /** Rows of an institution's traders listed at once: the table folds the rest, as the ranking does. */
 const SHOWN = 500;
@@ -70,6 +88,12 @@ export default async function InstitutionPage({ params }: Props) {
           </Link>
         </p>
       </div>
+      {/* The place and the total go in the text, so it comes when they are read (#361). */}
+      <div className="mb-4 flex justify-center">
+        <Suspense fallback={<BlockSkeleton className="h-[30px] w-9" />}>
+          <Share name={name} />
+        </Suspense>
+      </div>
       <Suspense fallback={<TableSkeleton rows={6} />}>
         <Numbers name={name} />
       </Suspense>
@@ -98,8 +122,27 @@ export default async function InstitutionPage({ params }: Props) {
   );
 }
 
+/** Sharing the page: its place, its traders and its total gain, and its picture. */
+async function Share({ name }: { name: string }) {
+  const institution = await loaded(name);
+  if (!institution) return null;
+  return (
+    <ShareDialog
+      url={pageUrl(institutionPath(name))}
+      text={institutionShareText({
+        name,
+        rank: institution.ranks.average,
+        traders: institution.traders,
+        gainMicro: institution.gainMicro,
+      })}
+      title="Share this institution"
+      boxed
+    />
+  );
+}
+
 async function Numbers({ name }: { name: string }) {
-  const institution = await findInstitution(name);
+  const institution = await loaded(name);
   if (!institution) return <EmptyState>No numbers yet.</EmptyState>;
   const { ranks, best } = institution;
   const place = (n: number) => `${n} of ${ranks.of}`;

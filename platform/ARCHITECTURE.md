@@ -224,6 +224,13 @@ fetched from Google Fonts once per isolate: the site's own faces are the reader'
 sans), which can't be bundled; Gelasio is metric-compatible with Georgia. Without them the renderer's built-in sans
 draws the image.
 
+The rankings have previews too (#361): `/ranking/image` (the top five by the order and the one board in the address),
+`/institutions/image` and `/institutions/<name>/image`, each with the date, since a ranking is only true on a day. Each
+state has one address (`lib/ranking-share.ts`: a default is left out, anything else is dropped, two boards are everyone's,
+a search for a trader is not followed), so a query can't make a new copy; a board or an institution the ranking doesn't
+show is a 404 before the cache is asked. Their share buttons are the plain `ShareDialog`: the link keeps the page's whole
+address, the text names the order and the boards and never a trader searched for.
+
 A preview fetched by a service showing a link (X, Slack, WhatsApp, … by User-Agent: `lib/link-preview.ts`
 `unfurler`) is sent to Umami from the server as a `link_unfurled` event (`target` the service, `page` which preview),
 since no browser of ours is there to send it. It is the only server-side Umami event, sent after the response.

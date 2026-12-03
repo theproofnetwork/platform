@@ -12,12 +12,35 @@ import { isRankingSort, type RankingSort } from '@/lib/ranking';
 import { viewerFromHeaders } from '@/server/auth';
 import { rankedInstitutions, ranking } from '@/server/views';
 import { RankingSwitch } from '@/app/institutions/RankingSwitch';
+import { ShareDialog } from '@/components/ShareDialog';
+import { rankingShare } from '@/lib/ranking-share';
+import { shareMetadata } from '@/server/share-metadata';
+import { pageUrl } from '@/server/site';
 import { RankingTable } from './RankingRows';
 import { RANKING_COLUMNS } from './rank-columns';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = { title: 'Ranking · qedmarket' };
+/**
+ * What a pasted link to the ranking shows (#361): the order and the boards in its address, and its image
+ * (`./image`). Read from the address as the page reads it; a sort or order it doesn't have is the default.
+ */
+export async function generateMetadata({ searchParams }: { searchParams: Promise<Search> }): Promise<Metadata> {
+  const sp = await searchParams;
+  const sortParam = one(sp.sort);
+  const sort: RankingSort = isRankingSort(sortParam) ? sortParam : 'netWorth';
+  const order = one(sp.order) === 'asc' ? 'asc' : 'desc';
+  const institutions = many(sp.institution).map((i) => i.slice(0, 200));
+  const trader = one(sp.trader)?.trim().slice(0, 100) || null;
+  const share = rankingShare({ sort, order, institutions, trader }, COLUMNS.find((c) => c.sort === sort)!.phrase);
+  return shareMetadata({
+    title: 'Ranking · qedmarket',
+    description: `${share.text}. Who is ahead on qedmarket.`,
+    path: share.path,
+    imagePath: share.imagePath,
+    alt: `${share.text}: the top five`,
+  });
+}
 
 /** Rows shown; the API gives up to 500. */
 const SHOWN = 500;
@@ -68,6 +91,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
   )
     redirect(href({}));
   const current = COLUMNS.find((c) => c.sort === sort)!;
+  const share = rankingShare({ sort, order, institutions, trader }, current.phrase);
 
   // The heading needs no read and shows at once (#289); the picker and the table stream in, each when read.
   return (
@@ -83,7 +107,10 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
         {institutions.length > 0 ? `, at ${joinWords(institutions, 'or')}` : ''}
         {trader ? `, matching “${trader}”` : ''}.
       </p>
-      <RankingSwitch current="traders" />
+      <RankingSwitch current="traders">
+        {/* The link keeps the order, the boards and the search the address has (#361). */}
+        <ShareDialog url={pageUrl(share.path)} text={share.text} title="Share this ranking" boxed />
+      </RankingSwitch>
       <Suspense fallback={<BlockSkeleton className="mb-4 h-8 w-full" />}>
         <Bar institutions={institutions} trader={trader} sort={sort} order={order} />
       </Suspense>

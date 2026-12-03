@@ -11,17 +11,37 @@ import {
   compareInstitutionsPath,
   institutionPath,
   institutionsPath,
+  INSTITUTION_SORT_PHRASES,
   isInstitutionSort,
   type InstitutionSort,
 } from '@/lib/institutions';
+import { ShareDialog } from '@/components/ShareDialog';
+import { institutionsShare } from '@/lib/ranking-share';
 import { viewerFromHeaders } from '@/server/auth';
+import { shareMetadata } from '@/server/share-metadata';
+import { pageUrl } from '@/server/site';
 import { institutionRanking } from '@/server/institution-stats';
 import { Gain } from './Gain';
 import { RankingSwitch } from './RankingSwitch';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = { title: 'Institutions · qedmarket' };
+/** What a pasted link to the ranking of institutions shows (#361): its order, and its image (`./image`). */
+export async function generateMetadata({ searchParams }: { searchParams: Promise<Search> }): Promise<Metadata> {
+  const sp = await searchParams;
+  const sortParam = one(sp.sort);
+  const sort: InstitutionSort = isInstitutionSort(sortParam) ? sortParam : 'average';
+  const order = one(sp.order) === 'asc' ? 'asc' : 'desc';
+  const find = one(sp.institution)?.trim().slice(0, 100) || null;
+  const share = institutionsShare({ sort, order, find }, INSTITUTION_SORT_PHRASES[sort]);
+  return shareMetadata({
+    title: 'Institutions · qedmarket',
+    description: `${share.text}.`,
+    path: share.path,
+    imagePath: share.imagePath,
+    alt: `${share.text}: the top five`,
+  });
+}
 
 /** The columns that rank, in order, with what each heading says and means. */
 const COLUMNS: { sort: InstitutionSort; phrase: string; label: string; title: string }[] = [
@@ -78,6 +98,7 @@ export default async function InstitutionsPage({ searchParams }: { searchParams:
   )
     redirect(href({}));
   const current = COLUMNS.find((c) => c.sort === sort)!;
+  const share = institutionsShare({ sort, order, find }, current.phrase);
 
   const fields: FilterField[] = [
     { kind: 'text', key: 'institution', label: 'Institution', value: find, placeholder: 'Name' },
@@ -90,7 +111,9 @@ export default async function InstitutionsPage({ searchParams }: { searchParams:
         By {current.phrase}
         {find ? `, matching “${find}”` : ''}.
       </p>
-      <RankingSwitch current="institutions" />
+      <RankingSwitch current="institutions">
+        <ShareDialog url={pageUrl(share.path)} text={share.text} title="Share the ranking of institutions" boxed />
+      </RankingSwitch>
       <FilterBar
         className="mb-4"
         path={institutionsPath}

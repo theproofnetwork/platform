@@ -34,6 +34,13 @@ export function comparePath(names: readonly string[]): string {
 export const INSTITUTION_SORTS = ['average', 'total', 'proofs'] as const;
 export type InstitutionSort = (typeof INSTITUTION_SORTS)[number];
 
+/** What each order is called in a sentence: "by average gain per trader". */
+export const INSTITUTION_SORT_PHRASES: Record<InstitutionSort, string> = {
+  average: 'average gain per trader',
+  total: 'total gain',
+  proofs: 'accepted proofs',
+};
+
 export function isInstitutionSort(v: unknown): v is InstitutionSort {
   return typeof v === 'string' && (INSTITUTION_SORTS as readonly string[]).includes(v);
 }
