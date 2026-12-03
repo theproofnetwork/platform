@@ -154,20 +154,25 @@ describe('the site’s numbers (#372)', () => {
   });
 
   it('F-372-AC2: the institutions are the ones the ranking shows', async () => {
-    const { alice, bigU } = await aSite();
-    // Every institution an account shows is on the ranking (#370), however few: here, Big U.
-    expect((await computeSiteStats('7d', db)).institutions).toEqual({ shown: 1 });
-    // One that only hidden accounts are from is not, and the team's own is never counted.
+    const { alice, bob, bigU } = await aSite();
+    const shown = async () => (await computeSiteStats('7d', db)).institutions;
+    // Every institution an account shows is on the ranking (#370), however few: Big U, and Example University,
+    // which the addresses of alice and bob (@example.org) give them.
+    expect(await shown()).toEqual({ shown: 2 });
+    // One that only hidden accounts are from is not: alice moves to another institution and hides it, bob hides his.
     await db
       .update(accounts)
       .set({ institution: 'Small College', showInstitution: false })
       .where(eq(accounts.id, alice.account.id));
-    expect((await computeSiteStats('7d', db)).institutions).toEqual({ shown: 1 });
+    expect(await shown()).toEqual({ shown: 2 });
+    await db.update(accounts).set({ showInstitution: false }).where(eq(accounts.id, bob.account.id));
+    expect(await shown()).toEqual({ shown: 1 });
+    // The team's own is never counted.
     await db.update(accounts).set({ institution: 'qedmarket' }).where(eq(accounts.id, bigU[1].account.id));
-    expect((await computeSiteStats('7d', db)).institutions).toEqual({ shown: 1 });
+    expect(await shown()).toEqual({ shown: 1 });
     // One account showing its institution is enough for it to count.
     await db.update(accounts).set({ showInstitution: true }).where(eq(accounts.id, alice.account.id));
-    expect((await computeSiteStats('7d', db)).institutions).toEqual({ shown: 2 });
+    expect(await shown()).toEqual({ shown: 2 });
   });
 
   it('F-372-AC3: volume, trades and active traders in each period, from the fills', async () => {
@@ -267,7 +272,7 @@ describe('GET /stats (#372)', () => {
     expect(typeof res.body.trading.volumeMicro).toBe('string');
     expect(typeof res.body.trading.allTimeVolumeMicro).toBe('string');
     expect(res.body.accounts.total).toBe(9);
-    expect(res.body.institutions.shown).toBe(1);
+    expect(res.body.institutions.shown).toBe(2);
     // A token that is wrong changes nothing: no credential is read.
     expect((await api('GET', '/stats?period=7d', { token: 'not-a-token' })).status).toBe(200);
   });
@@ -290,7 +295,17 @@ describe('GET /stats (#372)', () => {
     const { alice, bob } = await aSite();
     resetSiteStatsCache();
     const text = JSON.stringify((await api('GET', '/stats?period=all')).body);
-    for (const secret of ['alice', 'bob', 'uni0', 'robot', 'example.org', alice.account.id, bob.account.id, 'Big U']) {
+    for (const secret of [
+      'alice',
+      'bob',
+      'uni0',
+      'robot',
+      'example.org',
+      alice.account.id,
+      bob.account.id,
+      'Big U',
+      'Example University',
+    ]) {
       expect(text).not.toContain(secret);
     }
   });
