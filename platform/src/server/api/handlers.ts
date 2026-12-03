@@ -37,6 +37,7 @@ import {
   setVerifierOfficial,
 } from '../challenges';
 import { requestUpload } from '../exports';
+import { SITE_STATS_TTL_MS, siteStats } from '../site-stats';
 import { createExportSubmission, createSubmission } from '../submissions';
 import { sendableMicro, sendTransfer } from '../transfers';
 import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
@@ -133,6 +134,18 @@ function idempotencyKeyOf(req: Request, fromBody: string | undefined): string | 
 export const getVersion = route(async () => respond(S.Version, runningVersion()));
 
 export const getOpenApi = route(async () => Response.json(openApiDocument()));
+
+/**
+ * The site's numbers in a period (#372). Public: no credential is read, so there is no per-account answer to cache
+ * wrongly, and the answer is the same for everyone. `siteStats` keeps it a minute per isolate; the header lets a
+ * client or a shared cache keep it a minute too.
+ */
+export const getSiteStats = route(async (req) => {
+  const q = parseQuery(req, S.SiteStatsQuery);
+  return respond(S.SiteStats, await siteStats(q.period), {
+    headers: { 'Cache-Control': `public, max-age=${SITE_STATS_TTL_MS / 1000}` },
+  });
+});
 
 // -- challenges and verifiers -------------------------------------------------
 

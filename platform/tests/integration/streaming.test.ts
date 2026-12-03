@@ -6,7 +6,7 @@
 import { eq } from 'drizzle-orm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { prerender } from 'react-dom/static';
-import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/navigation', () => ({
@@ -20,10 +20,23 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect ${to}`);
   },
 }));
+// The cookies the request carries, as a test sets them: none unless it says otherwise.
+const jar = vi.hoisted(() => ({ values: {} as Record<string, string> }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers(),
-  cookies: async () => ({ get: () => undefined, getAll: () => [] }),
+  cookies: async () => ({
+    get: (name: string) => (name in jar.values ? { name, value: jar.values[name] } : undefined),
+    getAll: () => [],
+  }),
 }));
+// The root layout waits for the request before it renders; there is none here.
+vi.mock('next/server', async (original) => ({
+  ...(await original<typeof import('next/server')>()),
+  connection: async () => {},
+}));
+// The root layout imports the site's stylesheets, which the tests can't load and need not.
+vi.mock('@/app/globals.css', () => ({}));
+vi.mock('katex/dist/katex.min.css', () => ({}));
 // Onboarding imports its stylesheet, which the tests can't load; it plays no part here.
 vi.mock('@/components/GettingStarted', () => ({ GettingStarted: () => null, OnboardingStrip: () => null }));
 // The viewer, as a test sets it: signed out unless it says otherwise.
@@ -33,6 +46,7 @@ vi.mock('@/server/auth', async (original) => ({
   viewerFromHeaders: async () => viewer.current,
 }));
 
+import RootLayout from '@/app/layout';
 import Dashboard from '@/app/page';
 import AccountPage from '@/app/account/page';
 import CreatePage from '@/app/create/page';
@@ -45,6 +59,8 @@ import { listMarkets } from '@/server/views';
 import ProblemPage from '@/app/problems/[slug]/page';
 import { Navbar } from '@/components/Navbar';
 import { accounts, problems } from '@/db/schema';
+import { STATS_BANNER_COOKIE } from '@/lib/stats-banner';
+import { resetSiteStatsCache } from '@/server/site-stats';
 import { closePool, db, makeMarket, makeTrader, resetDatabase, STARTING_MICRO } from './helpers';
 
 const LOADING = 'aria-label="Loading"';
@@ -69,6 +85,8 @@ async function streamed(node: ReactNode): Promise<string> {
 
 beforeEach(async () => {
   viewer.current = null;
+  jar.values = {};
+  resetSiteStatsCache();
   await resetDatabase();
 }, 60_000);
 afterAll(closePool);
@@ -195,5 +213,52 @@ describe('#289: the page shows at once and fills in as it loads', () => {
     // Without a cursor there is no next page to send.
     const empty = await (await moreMarkets(new Request('http://test/markets/more'))).json();
     expect(empty).toEqual({ items: [], nextCursor: null });
+  });
+});
+
+describe('#372: the bar with the site numbers follows the frame', () => {
+  const BAR = 'aria-label="The site in numbers"';
+
+  /** Enough accounts for the total to reach its floor (25), so there is something to say. */
+  async function aSiteWorthShowing() {
+    for (let i = 0; i < 25; i++) await makeTrader(`member-${i}`);
+  }
+
+  const page = async () => RootLayout({ children: createElement('main', null, 'The page') });
+  const plain = (html: string) => html.replaceAll('<!-- -->', '');
+
+  it('I372-AC1: the frame goes out without the bar and without room for it; the bar follows, above the header', async () => {
+    await aSiteWorthShowing();
+    const layout = await page();
+    const first = renderToStaticMarkup(layout);
+    expect(first).toContain('The page');
+    expect(first).toContain('aria-label="qedmarket home"');
+    expect(first).not.toContain(BAR);
+    expect(first).not.toContain('accounts in total');
+
+    const loaded = plain(await streamed(layout));
+    expect(loaded).toContain(BAR);
+    expect(loaded).toContain('25 accounts in total');
+    // At the very top, before the header, with a way to close it.
+    expect(loaded.indexOf(BAR)).toBeLessThan(loaded.indexOf('aria-label="qedmarket home"'));
+    expect(loaded).toContain('aria-label="Close this bar for a week"');
+    // Counts of nothing are not said.
+    expect(loaded).not.toMatch(/(^|[^0-9,])0 (new accounts|traders|proofs|problems)/);
+  });
+
+  it('I372-AC2: no bar at all when no number reaches a floor', async () => {
+    await makeTrader('lonely');
+    const loaded = plain(await streamed(await page()));
+    expect(loaded).toContain('The page');
+    expect(loaded).not.toContain(BAR);
+  });
+
+  it('I372-AC3: a bar closed within the week is not rendered, and the numbers are not even counted', async () => {
+    await aSiteWorthShowing();
+    jar.values[STATS_BANNER_COOKIE] = '1';
+    const loaded = plain(await streamed(await page()));
+    expect(loaded).toContain('The page');
+    expect(loaded).not.toContain(BAR);
+    expect(loaded).not.toContain('accounts in total');
   });
 });

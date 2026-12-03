@@ -69,6 +69,23 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   search and link previews leave it out. The reason is on the row and the action is logged as `comment.removed` under
   the admin, since `events` never carries a payload. Authors can't remove their own comments yet (not asked for); it
   would be the same mechanism with another check.
+- **Site-wide numbers come from one function, kept a minute per isolate** (#372): `siteStats(period)`
+  (`server/site-stats.ts`) counts accounts (people and agents apart; not the house, the platform or admins, as the
+  ranking), the institutions shown (it asks `rankedInstitutions`, so the rule of #343 and #370 stays in one place),
+  volume, trades, active traders, markets, proofs and comments, for the last 24 hours, 7 days, 30 days or all time, and
+  serves `GET /api/v1/stats` (public, no credential read, `Cache-Control: public, max-age=60`) and the bar at the top
+  of every page. The cache is a `Map` in the isolate's memory: a Worker request may land on any isolate, so this holds
+  each one to one count per period a minute, which is what a bar on every page view needs, and costs no binding or
+  table. The numbers are not worth a shared store, and a minute's difference between two visitors does no harm.
+  Volume is `abs(cost_micro)` of the fills, the figure markets and the ranking already use (invariant 2: bigint, sent
+  as strings); no money is moved or derived anew. No count belongs to a person (#78). Fills in a period are found by
+  `orders_created_idx`, comments and markets by their `created_at` indexes; accounts and submissions have none and need
+  none (tables of thousands of rows). The bar's rules are `lib/stat-highlights.ts`: a floor per number and period in
+  one table, the shortest period that reaches it, ordered by how many times over the floor, three at a time, nothing
+  at all when no number reaches one. It reads the database, so it streams in behind `<Suspense>` with no placeholder
+  (#289): no room is held for a bar that may not come, and it takes one line when it does. Closing it sets a cookie for
+  7 days that the server reads, so a closed bar never flashes back. Live visitors and page views (Umami or
+  Cloudflare) are not part of it: they need an API token as a secret and wait for a decision.
 
 ## Overview
 
