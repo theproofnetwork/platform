@@ -96,21 +96,22 @@ async function proof(p: Person, slug: string) {
 }
 
 /**
- * Two institutions of six, an admin and a platform-less outsider, a market resolved NO (eth0 wins big, eth1 loses,
- * ex0 wins a little) and another still open with positions. Returns who is who.
+ * Two institutions of six, and an admin from the first who traded before becoming one (an admin can't trade, #335), a
+ * market resolved NO (eth0 wins big, eth1 loses, ex0 wins a little) and another still open with positions. Returns who
+ * is who.
  */
 async function field() {
   const eth = await people('ETH Zurich', 'eth', 6);
   const ex = await people('Example University', 'ex', 6);
   const staff = await personWithToken('staff');
   await at(staff, 'ETH Zurich');
-  await asStaff(staff.account);
-  await setAdmin(staff.account, true, db);
   const m = await makeMarket(ex[5].account.id, 'won', 'Won one');
   await buy(eth[0].token, m.marketId, 'no', '9000000');
   await buy(eth[1].token, m.marketId, 'yes', '5000000');
   await buy(ex[0].token, m.marketId, 'no', '2000000');
   await buy(staff.token, m.marketId, 'no', '4000000');
+  await asStaff(staff.account);
+  await setAdmin(staff.account, true, db);
   await resolve(m.marketId, 'no', null, db);
   const open = await makeMarket(ex[5].account.id, 'still-open', 'Still open');
   await buy(ex[1].token, open.marketId, 'yes', '3000000');
