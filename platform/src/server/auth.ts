@@ -133,8 +133,15 @@ function usable(user: { emailVerified: boolean }): boolean {
   return user.emailVerified;
 }
 
+/**
+ * Always from Postgres, never from the session's copy in the cookie (#308):
+ * `/api/v1` is where everything is written, so a session ended elsewhere or
+ * revoked by an admin can't trade, comment or use the `admin` scope for the
+ * cookie's minute. The account, with its ban and admin flag, is read afresh
+ * too (`ensureAccountForUser`).
+ */
 async function authenticateSession(req: Request, bucket: RateBucket): Promise<Principal | null> {
-  const session = await getAuth().api.getSession({ headers: req.headers });
+  const session = await getAuth().api.getSession({ headers: req.headers, query: { disableCookieCache: true } });
   if (!session || !usable(session.user)) return null;
   assertSameOrigin(req);
   const account = await ensureAccountForUser(session.user);
@@ -196,7 +203,13 @@ export interface Viewer {
   needsName: boolean;
 }
 
-/** The signed-in viewer of a server-rendered page, or `null`. Read-only: anything that writes goes through the API. */
+/**
+ * The signed-in viewer of a server-rendered page, or `null`. Read-only: anything that writes goes through the API.
+ *
+ * The session comes from its signed copy in the cookie while that is fresh (a minute, #308), so a page asks Postgres
+ * only for the account; `server/session-cache.ts` renews the copy. The account is read from the database every time,
+ * so a ban or a change of `is_admin` shows at once; a session ended elsewhere, within the minute.
+ */
 export async function viewerFromHeaders(headers: Headers): Promise<Viewer | null> {
   const cookie = headers.get('cookie');
   return cookie ? viewerForCookie(cookie) : null;

@@ -65,6 +65,15 @@ export const EMAIL_DOMAIN_NOT_ALLOWED = 'EMAIL_DOMAIN_NOT_ALLOWED';
 /** How long a session lasts. */
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 
+/**
+ * How long a page may trust the signed copy of the session in the browser's
+ * cookie (Better Auth's `session_data`) without asking Postgres (issue #308).
+ * Ending a session elsewhere, or an admin revoking one, reaches pages within
+ * this; `/api/v1` never uses the copy (`server/auth.ts`), and the account
+ * (its ban, its admin flag) is always read from the database.
+ */
+export const SESSION_COOKIE_CACHE_SECONDS = 60;
+
 /** How long a confirmation link and code stay valid. */
 const CONFIRMATION_TTL_SECONDS = 60 * 60;
 
@@ -270,7 +279,11 @@ export function createAuth(database: Database) {
     database: drizzleAdapter(database, { provider: 'pg', schema: authSchema }),
 
     // A sign-in lasts 30 days (F-001-AC9), extended at most once a day while it is used.
-    session: { expiresIn: SESSION_TTL_SECONDS },
+    // Pages read it from a signed cookie for a minute at a time (#308, `server/session-cache.ts`).
+    session: {
+      expiresIn: SESSION_TTL_SECONDS,
+      cookieCache: { enabled: true, maxAge: SESSION_COOKIE_CACHE_SECONDS, strategy: 'compact' },
+    },
 
     emailAndPassword: {
       enabled: true,

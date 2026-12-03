@@ -98,9 +98,10 @@ export default function PrivacyPage() {
             address. The evidence from checking proofs is stored with Cloudflare R2.
           </li>
           <li>
-            <b>Cookies and browser storage</b> are only functional: the sign-in session, a sign-up waiting for its
-            confirmation code, and what you typed into a form before signing in (kept in your browser for a day, and
-            never sent until you send the form). None of it tracks you elsewhere.
+            <b>Cookies and browser storage</b> are only functional: the sign-in session (and a signed copy of it, with
+            your name and email address, that lasts a minute, so pages need not look the session up), a sign-up waiting
+            for its confirmation code, and what you typed into a form before signing in (kept in your browser for a day,
+            and never sent until you send the form). None of it tracks you elsewhere.
           </li>
         </ProseList>
         <p>
