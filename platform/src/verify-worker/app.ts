@@ -20,7 +20,7 @@ import {
   type Upload as UploadFile,
 } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
-import { archiveKey, archiveObject, archiveOf, kept } from '@/server/compute/archive';
+import { archiveKey, archiveObject, archivesElsewhere, homeOf, kept, type Archive } from '@/server/compute/archive';
 import { evidenceKey } from '@/server/compute/evidence';
 import { copiesOf, endImage, holdsImage, IMAGE_LEASE_MS, imageKey, leaseImage } from '@/server/compute/images';
 import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch, storedBundle } from '@/server/compute/fetches';
@@ -138,19 +138,19 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const asked = req.body ? await readJson(req, MAX_LEASE_BODY_BYTES).catch(unlessTooLarge) : null;
   const leased = await lease(deps.db, nodeId, { ...deps.queue, now, held: heldOf(asked) });
   if (!leased) return new Response(null, { status: 204 });
-  const { job, run, reports } = leased;
+  const { job, run, reports, archive } = leased;
   const entry = planOf(run, reports);
   const steps = entry.steps.filter((s) => s.group === job.group);
   const own = new Set(steps.map((s) => s.name));
   const url = (key: string) => presign(deps.store, 'GET', key, URL_SECONDS, {}, now);
   const inputs: Lease['inputs'] = {};
+  const elsewhere = await archivesElsewhere(deps.db, run.id);
   for (const ref of new Set(steps.flatMap((s) => s.inputs))) {
-    const source = own.has(ref.split('.')[0]) ? null : sourceOf(ref, run, entry, reports);
+    const source = own.has(ref.split('.')[0]) ? null : sourceOf(ref, run, entry, reports, elsewhere);
     if (source) {
       inputs[ref] = 'key' in source ? { url: url(source.key), sha256: source.sha256, tree: source.tree } : source;
     }
   }
-  const archive = job.archiveKey ? await archiveOf(deps.db, job.archiveKey) : undefined;
   const body: Lease = {
     jobId: job.id,
     leaseNo: job.leaseNo,
@@ -186,29 +186,33 @@ function unlessTooLarge(err: unknown): null {
   return null;
 }
 
-/** The archive as it was when the job was leased; a later one isn't taken. */
+/**
+ * The archive as it was when the job was leased; a later one isn't taken. An earlier verifier's (issue #41) is
+ * never complete: the step runs on it, so this verifier checks the files it reuses.
+ */
 function leasedArchive(
   job: Job,
-  archive: Awaited<ReturnType<typeof archiveOf>>,
+  archive: Archive | undefined,
   wants: string[],
   url: (key: string) => string,
 ): NonNullable<Lease['steps'][number]['archive']> | null {
   if (!archive || archive.sha256 !== job.archiveFrom) return null;
   const has = new Set(archive.has);
   return {
-    url: url(archiveObject(archive.key, archive.sha256)),
+    url: url(archiveObject(homeOf(archive), archive.sha256)),
     sha256: archive.sha256,
     bytes: Number(archive.bytes),
-    complete: wants.length > 0 && wants.every((w) => has.has(w)),
+    complete: archive.key === job.archiveKey && wants.length > 0 && wants.every((w) => has.has(w)),
   };
 }
 
-/** Where an input from outside the group is stored, or what it is. */
+/** Where an input from outside the group is stored, or what it is. `elsewhere`: of archives, `archivesElsewhere`. */
 function sourceOf(
   ref: string,
   run: Run,
   entry: Plan,
   reports: StoredReport[],
+  elsewhere: Map<string, string>,
 ): { key: string; sha256: string; tree: boolean } | { value: z.core.util.JSONType } | null {
   const [from, name] = ref.split('.');
   if (from === 'job') {
@@ -220,11 +224,14 @@ function sourceOf(
   const made = reports.find((r) => r.step === from)?.outputs.find((o) => o.name === name);
   if (!step || !output || !made) return null;
   if (step.fetch && name === 'lock') return { value: made.value ?? null };
-  const key = outputKey(run, entry, step, name, made.sha256, reports);
+  const key = outputKey(run, entry, step, name, made.sha256, reports, elsewhere);
   return key ? { key, sha256: made.sha256, tree: output.tree || output.grows } : null;
 }
 
-/** Named by its content, so a later upload can't replace what was reported. */
+/**
+ * Named by its content, so a later upload can't replace what was reported. An archive is read where it is kept
+ * (`elsewhere`), and always uploaded under its own key.
+ */
 function outputKey(
   run: Run,
   entry: Plan,
@@ -232,11 +239,12 @@ function outputKey(
   name: string,
   sha256: string,
   reports: StoredReport[],
+  elsewhere = new Map<string, string>(),
 ): string | null {
   if (step.fetch) return snapshotKey(sha256);
   if (step.outputs.some((o) => o.name === name && o.grows)) {
     const key = archiveKey(run, entry, step, reports);
-    return key && archiveObject(key, sha256);
+    return key && archiveObject(elsewhere.get(`${key}/${sha256}`) ?? key, sha256);
   }
   const ref = `${step.name}.${name}`;
   // A result that was reused is stored where it was made.

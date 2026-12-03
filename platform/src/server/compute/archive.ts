@@ -1,8 +1,17 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, gt, lt, lte, or, sql } from 'drizzle-orm';
-import { archives, jobs, results, staleObjects, type Run, type StoredReport } from '@/db/verify-schema';
+import { aliasedTable, and, asc, eq, gt, isNotNull, lt, lte, or, sql } from 'drizzle-orm';
+import { verifiers } from '@/db/schema';
+import {
+  archives,
+  jobs,
+  results,
+  staleObjects,
+  type Run,
+  type RunPayload,
+  type StoredReport,
+} from '@/db/verify-schema';
 import type { StepReport } from '@/lib/contract';
-import { baseGroup, type Plan, type PlannedStep } from '@/lib/contract/expand';
+import { baseGroup, plan as expand, type Plan, type PlannedStep } from '@/lib/contract/expand';
 import type { Db, Executor, Tx } from '../ledger';
 import { isolated } from './isolated';
 
@@ -37,6 +46,39 @@ export function archiveKey(run: Run, plan: Plan, step: PlannedStep, reports: Ste
   const own = disk !== undefined && disk !== run.payload.manifest.groups[group]?.default.diskMb ? [{ disk }] : [];
   const about = step.item ? [sorted(step.item.key ?? null)] : [null, { params: sorted(run.payload.params) }];
   return hash([...parts, ...own, ...about, inputs]);
+}
+
+/**
+ * Reuse (issue #41): a verifier may start from an earlier one's archives, which an admin named when registering it
+ * (`verifiers.reuses_archives_of`). A run carries that verifier's manifest (`RunPayload.reuses`). A job whose key
+ * has no archive yet starts from the archive the same job has under the earlier verifier, read-only: what it adds
+ * is stored under its own key, and the earlier archive, its row and its object stay as they are. Its own key is
+ * computed as always.
+ */
+
+/** The earlier verifier's archives that a run of this one may start from, for its payload. One level: its own link isn't followed. */
+export async function reusedArchives(tx: Executor, verifierId: string): Promise<RunPayload['reuses']> {
+  const earlier = aliasedTable(verifiers, 'earlier');
+  const [row] = await tx
+    .select({ verifierId: earlier.id, manifest: earlier.manifest })
+    .from(verifiers)
+    .innerJoin(earlier, eq(earlier.id, verifiers.reusesArchivesOf))
+    .where(eq(verifiers.id, verifierId));
+  return row;
+}
+
+/**
+ * The key the same step has under the earlier verifier whose archives the run reuses: the same plan, with that
+ * verifier's manifest. Null without one, or when it has no such step.
+ */
+export function reusedKey(run: Run, step: PlannedStep, reports: StepReport[]): string | null {
+  const reuses = run.payload.reuses;
+  const entry = reuses?.manifest.entrypoints[run.entrypoint];
+  if (!reuses || !entry) return null;
+  const earlier: Run = { ...run, payload: { ...run.payload, manifest: reuses.manifest, reuses: undefined } };
+  const planned = expand(entry, reports);
+  const same = planned.steps.find((s) => s.name === step.name);
+  return same ? archiveKey(earlier, planned, same, reports) : null;
 }
 
 /** Whether an archive can be of use to other runs than those of one challenge or submission. */
@@ -151,7 +193,29 @@ export async function archiveOf(tx: Executor, key: string) {
   return row as typeof row | undefined;
 }
 
-/** Makes the archive a step reported the current one, if it grew out of the current one. */
+export type Archive = NonNullable<Awaited<ReturnType<typeof archiveOf>>>;
+
+/** The archive a job starts from: its key's, or else the same job's under the earlier verifier (issue #41). */
+export async function startOf(tx: Executor, key: string, reused: string | null): Promise<Archive | undefined> {
+  return (await archiveOf(tx, key)) ?? (reused && reused !== key ? await archiveOf(tx, reused) : undefined);
+}
+
+/** The key an archive's object is kept under: its own, or the earlier verifier's archive it started from (`base`). */
+export function homeOf(archive: Pick<Archive, 'key' | 'base'>): string {
+  return archive.base ?? archive.key;
+}
+
+/** How a job started from another key's archive (`jobs.archive_base`), and whether its step then ran to its end. */
+export interface Reused {
+  base: string;
+  checked: boolean;
+}
+
+/**
+ * Makes the archive a step reported the current one, if it grew out of the current one. A job that started from
+ * an earlier verifier's archive (`reused`) makes its key's first archive: of the files it added, stored under its
+ * key; or, when it added none and its step ran to its end, which checked them, that same object, read where it is.
+ */
 export async function growArchive(
   tx: Tx,
   key: string,
@@ -160,19 +224,25 @@ export async function growArchive(
   now: Date,
   /** It is of use to other runs, and what was wanted is all in it. */
   complete: boolean,
+  reused?: Reused,
 ): Promise<void> {
   const has = made.has ?? [];
-  if (!from) {
-    await tx.delete(staleObjects).where(eq(staleObjects.key, archiveObject(key, made.sha256)));
+  const row = from ? (await tx.select().from(archives).where(eq(archives.key, key)).for('update'))[0] : undefined;
+  if (!from || (!row && reused)) {
+    const same = made.sha256 === from;
+    if (same && !reused?.checked) return;
+    if (!same) await tx.delete(staleObjects).where(eq(staleObjects.key, archiveObject(key, made.sha256)));
+    const base = same ? reused!.base : null;
     await tx
       .insert(archives)
-      .values({ key, sha256: made.sha256, bytes: BigInt(made.bytes), has, usedAt: now, madeAt: now, complete })
+      .values({ key, sha256: made.sha256, bytes: BigInt(made.bytes), has, usedAt: now, madeAt: now, complete, base })
       .onConflictDoNothing();
     return;
   }
-  const [row] = await tx.select().from(archives).where(eq(archives.key, key)).for('update');
   if (!row || row.sha256 !== from) return;
-  if (made.sha256 !== from) await retire(tx, archiveObject(key, from), now);
+  // Another's object stays: it is that archive's, or on its way out already (`retire`, `cleanArchives`).
+  if (made.sha256 !== from)
+    await (row.base ? keepAWhile(tx, archiveObject(row.base, from), now) : retire(tx, archiveObject(key, from), now));
   // The same files make the same object, so one that was on its way out may be back.
   await tx.delete(staleObjects).where(eq(staleObjects.key, archiveObject(key, made.sha256)));
   await tx
@@ -182,7 +252,7 @@ export async function growArchive(
       bytes: BigInt(made.bytes),
       has: [...new Set([...row.has, ...has])].sort(),
       usedAt: now,
-      ...(made.sha256 === from ? {} : { madeAt: now }),
+      ...(made.sha256 === from ? {} : { madeAt: now, base: null }),
       complete: row.complete || complete,
     })
     .where(and(eq(archives.key, key), eq(archives.sha256, from)));
@@ -191,6 +261,18 @@ export async function growArchive(
 /** Named by its content: an archive a run uses stays what it was. */
 export function archiveObject(key: string, sha256: string): string {
   return `cache/${key}/${sha256}.tar.zst`;
+}
+
+/**
+ * Of a run's archives, those whose object is kept under another key (issue #41), by `<key>/<sha256>`: what its
+ * jobs started from and left as it was. Later steps read them there.
+ */
+export async function archivesElsewhere(tx: Executor, runId: string): Promise<Map<string, string>> {
+  const rows = await tx
+    .select({ key: jobs.archiveKey, from: jobs.archiveFrom, base: jobs.archiveBase })
+    .from(jobs)
+    .where(and(eq(jobs.runId, runId), isNotNull(jobs.archiveBase)));
+  return new Map(rows.map((r) => [`${r.key}/${r.from}`, r.base!]));
 }
 
 /** A run that uses an archive has read it by then. */
@@ -210,6 +292,24 @@ async function retire(tx: Tx, object: string, now: Date): Promise<void> {
     .insert(staleObjects)
     .values({ key: object, deleteAfter })
     .onConflictDoUpdate({ target: staleObjects.key, set: { deleteAfter } });
+}
+
+/**
+ * Of another key's object that an archive stops reading (issue #41): runs that read it may still do so for a
+ * while, if it is on its way out. One that isn't stays, as it is that archive's.
+ */
+async function keepAWhile(tx: Tx, object: string, now: Date): Promise<void> {
+  const deleteAfter = new Date(now.getTime() + KEEP_STALE_MS);
+  await tx
+    .update(staleObjects)
+    .set({ deleteAfter: sql`greatest(${staleObjects.deleteAfter}, ${deleteAfter})` })
+    .where(eq(staleObjects.key, object));
+}
+
+/** Gone from an archive: its object, or another key's that it read. */
+async function letGo(tx: Tx, a: { key: string; sha256: string; base: string | null }, now: Date): Promise<void> {
+  if (a.base) await keepAWhile(tx, archiveObject(a.base, a.sha256), now);
+  else await retire(tx, archiveObject(a.key, a.sha256), now);
 }
 
 /**
@@ -237,11 +337,17 @@ export async function cleanArchives(
         ),
       )
       .returning();
-    for (const a of gone) await retire(tx, archiveObject(a.key, a.sha256), now);
+    for (const a of gone) await letGo(tx, a, now);
     // Their objects are below `work/`, which the store clears itself, later.
     await tx.delete(results).where(tooOld(results));
     const all = await tx
-      .select({ key: archives.key, sha256: archives.sha256, bytes: archives.bytes, usedAt: archives.usedAt })
+      .select({
+        key: archives.key,
+        sha256: archives.sha256,
+        bytes: archives.bytes,
+        usedAt: archives.usedAt,
+        base: archives.base,
+      })
       .from(archives)
       .orderBy(asc(archives.usedAt))
       .for('update');
@@ -250,10 +356,16 @@ export async function cleanArchives(
       if (total <= maxBytes || now.getTime() - a.usedAt.getTime() < IDLE_MS) break;
       total -= a.bytes;
       await tx.delete(archives).where(eq(archives.key, a.key));
-      await retire(tx, archiveObject(a.key, a.sha256), now);
+      await letGo(tx, a, now);
     }
   });
-  const due = await database.select().from(staleObjects).where(lte(staleObjects.deleteAfter, now)).limit(20);
+  // Not while a later verifier's archive reads it (issue #41).
+  const read = sql`exists (select 1 from ${archives} a where a.base is not null and ${staleObjects.key} = 'cache/' || a.base || '/' || a.sha256 || '.tar.zst')`;
+  const due = await database
+    .select()
+    .from(staleObjects)
+    .where(and(lte(staleObjects.deleteAfter, now), sql`not ${read}`))
+    .limit(20);
   for (const { key } of due) {
     // One that can't be deleted holds up no other.
     await isolated(key, async () => {

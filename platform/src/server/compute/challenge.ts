@@ -5,6 +5,7 @@ import { CHECK_CHALLENGE, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
 import type { Db, Executor } from '../ledger';
 import { snapshotKey } from '../snapshots/key';
+import { reusedArchives } from './archive';
 import { evidenceKey } from './evidence';
 import { reportsOf, startRun } from './queue';
 import { requireQuota, reserveSlice } from './quota';
@@ -92,6 +93,7 @@ export async function requireChecked(
       params: { challenge: describeChallenge(challenge) },
       inputs: challengeInput(challenge),
       resources: {},
+      reuses: await reusedArchives(database, verifier.id),
     },
   };
   await database.transaction(async (tx) => {

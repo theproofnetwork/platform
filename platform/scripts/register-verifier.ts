@@ -10,6 +10,8 @@
  * `{ "lean": "v4.34.0-rc2" }` (issue #79). For the Lean verifier, the Lean
  * verifier workflow (theproofnetwork/lean-verifier) prints them from
  * `toolchain/toolchain.lock` at the commit it built. They can't be changed after, so take them from that commit.
+ * A new release of the same verifier may set `reusesArchivesOf` to the previous release's id (issue #41): its
+ * jobs then start from that one's archives, read-only, instead of compiling Mathlib again.
  */
 import 'dotenv/config';
 import { readFileSync } from 'node:fs';

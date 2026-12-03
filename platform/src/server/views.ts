@@ -213,6 +213,7 @@ export function presentVerifier(v: Verifier) {
     },
     official: v.official,
     versions: cleanVersions(v.versions),
+    reusesArchivesOf: v.reusesArchivesOf,
     createdAt: v.createdAt,
   };
 }

@@ -153,6 +153,10 @@ export const postVerifier = route(async (req) => {
   const body = await parseBody(req, S.CreateVerifierRequest);
   // Official means checked and maintained by the platform: only an admin can say so (#78's review).
   if (body.official && !isAdmin) throw new ApiError(403, 'forbidden', 'only admins mark a verifier official');
+  // Reusing archives trusts what another verifier compiled (#41): an admin's choice.
+  if (body.reusesArchivesOf && !isAdmin) {
+    throw new ApiError(403, 'forbidden', "only admins let a verifier reuse another's archives");
+  }
   // The platform's own slugs, `lean` among them, are an admin's to give (#95's review), also when made from the name.
   const slug = body.slug ?? slugify(body.name, 'verifier');
   if (!isAdmin && isReservedVerifierSlug(slug)) {
