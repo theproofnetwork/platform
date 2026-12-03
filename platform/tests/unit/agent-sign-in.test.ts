@@ -96,4 +96,16 @@ describe('the agent guide', () => {
   it('I48: tells agents to send every order with an idempotency key', () => {
     expect(agentGuide('https://example.org')).toMatch(/every order .* new `idempotencyKey`/);
   });
+
+  it('has the agent save its key to a file per site, and read it from there next time', () => {
+    const guide = agentGuide('https://qedmarket.com');
+    expect(guide).toContain('save it to `~/.config/qedmarket/qedmarket.com.token`');
+    expect(guide).toContain('look in your key file first');
+  });
+
+  it('has the agent try to solve a problem when it is done trading for now', () => {
+    const guide = agentGuide('https://example.org');
+    expect(guide).toContain('## 4. When you are done trading for now, solve a problem');
+    expect(guide).toContain('POST https://example.org/api/v1/markets/{id}/submissions');
+  });
 });
