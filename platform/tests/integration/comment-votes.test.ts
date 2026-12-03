@@ -271,11 +271,12 @@ describe('voting on a comment (#365)', () => {
     const r = [];
     for (let i = 0; i < 5; i++) r.push(await post(alice, problemId, `r${i}`, top.id));
     const body = (c: { body: string }) => c.body;
+    // Which three the preview holds: the list is flat and the page orders each parent's replies, so only the set shows.
     const previewOf = async (sort: string) =>
-      (await api('GET', `/problems/${problemId}/comments?sort=${sort}`)).body.replies.map(body);
+      (await api('GET', `/problems/${problemId}/comments?sort=${sort}`)).body.replies.map(body).sort();
 
     // Newest first: the newest three, as the top level is newest first.
-    expect(await previewOf('new')).toEqual(['r4', 'r3', 'r2']);
+    expect(await previewOf('new')).toEqual(['r2', 'r3', 'r4']);
     expect(await previewOf('old')).toEqual(['r0', 'r1', 'r2']);
     expect((await api('GET', `/comments/${top.id}/replies`)).body.replies.map(body)).toEqual([
       'r0',
