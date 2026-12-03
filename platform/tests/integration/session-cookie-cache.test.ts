@@ -14,7 +14,7 @@ import { SESSION_COOKIE_CACHE_SECONDS } from '@/server/better-auth';
 import { renewSessionCookies, renewsOn } from '@/server/session-cache';
 import { SEED_ACCOUNTS, upsertSeedAccount } from '../../scripts/seed-accounts';
 import { api, authCall, cookieFrom, personWithToken } from './api-client';
-import { closePool, db, makeMarket, resetDatabase } from './helpers';
+import { asStaff, closePool, db, makeMarket, resetDatabase } from './helpers';
 
 beforeEach(async () => {
   await resetDatabase();
@@ -71,6 +71,8 @@ const order = { outcome: 'yes', sharesMicro: '1000000', maxCostMicro: '10000000'
 
 async function banned(handle: string) {
   const admin = await personWithToken('admin');
+  // Only an address at qedmarket.com can be an admin's (#335).
+  await asStaff(admin.account);
   const by = await setAdmin(admin.account, true, db);
   await banAccount({ handle, reason: 'Malicious markets.', by }, db);
 }
@@ -166,8 +168,11 @@ describe('the session cookie cache (#308)', () => {
 
   it('I308: a session revoked within the minute can’t write or use the admin scope', async () => {
     const { account, cookie } = await devSession();
+    await asStaff(account);
     const admin = await setAdmin(account, true, db);
-    const market = await makeMarket(admin.id, 'two-plus-two');
+    // Admins don't open markets (#335): someone else does.
+    const creator = await personWithToken('creator');
+    const market = await makeMarket(creator.account.id, 'two-plus-two');
     expect((await api('GET', `/accounts/${admin.handle}/ban`, { cookie })).status).toBe(200);
 
     await db.delete(session).where(eq(session.userId, account.userId!));
@@ -177,6 +182,7 @@ describe('the session cookie cache (#308)', () => {
 
   it('I308: taking the admin flag away shows on pages at once, within the minute', async () => {
     const { account, cookie } = await devSession();
+    await asStaff(account);
     await setAdmin(account, true, db);
     expect((await viewerFromHeaders(new Headers({ cookie })))?.isAdmin).toBe(true);
     await setAdmin(account, false, db);
