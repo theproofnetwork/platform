@@ -497,6 +497,19 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: { 404: 'not_found' },
     }),
   );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/markets/{id}/holders',
+      tags: ['markets'],
+      summary: 'Who holds the market',
+      description:
+        'The accounts that hold it, with exact shares on each side: the same positions as `GET /accounts/{handle}/positions`, seen from the market (#217). Once it is resolved, every account that traded in it, with what it held when it resolved and its profit in it, to two significant figures, the most first. The tape stays anonymous: no fills, no times.',
+      request: { params: idParam, query: S.HoldersQuery },
+      ok: { status: 200, schema: S.MarketHolders, description: 'The holders, the first `limit` of them.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
 
   // -- trading ----------------------------------------------------------------
   r.registerPath(
@@ -1353,7 +1366,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #217): `GET /markets/{id}/holders` lists who holds a market and, once it is resolved, what each account made in it.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

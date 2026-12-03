@@ -73,6 +73,16 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   search and link previews leave it out. The reason is on the row and the action is logged as `comment.removed` under
   the admin, since `events` never carries a payload. Authors can't remove their own comments yet (not asked for); it
   would be the same mechanism with another check.
+- **A market lists its holders, with exact shares and a rounded profit** (#217, `GET /markets/{id}/holders`,
+  `server/holders.ts`). Every account's exact positions are public already (#47, #262), so the list adds nothing that
+  isn't: it shows them from the market's side, for everyone, with no opt-out and not only after resolution. The tape
+  stays anonymous: no fills, no times. Once resolved, each account's profit in the market (winning shares paid minus
+  what its orders cost, the ranking's `realised` per market) is shown to two significant figures like there, because
+  a profile never gives a cost basis and an exact profit next to exact shares would. For an LMSR that profit is the
+  account's contribution to the winning outcome's price, `b·(ln p′ − ln p)`, so the profits of all accounts add up to
+  what the market maker lost, `b·ln(2·p_final)` less the rounding of each order's cost (exactly: the collateral less
+  what the creator got back). A resolved market lists every account that traded in it, also one that sold out,
+  because the engine zeroes `positions` at resolution and that profit is part of the sum.
 
 ## Overview
 

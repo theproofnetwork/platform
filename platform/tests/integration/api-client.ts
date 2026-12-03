@@ -28,6 +28,7 @@ const ROUTES = [
   'markets/[id]',
   'markets/[id]/quote',
   'markets/[id]/orders',
+  'markets/[id]/holders',
   'markets/[id]/submissions',
   'markets/[id]/pause',
   'markets/[id]/resume',

@@ -59,6 +59,7 @@ import { Comments, type CommentListJson, type CommentThreadJson } from './Commen
 import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
+import { Holders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
@@ -597,6 +598,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           <MySubmissions items={viewer.submissions} />
         </section>
       )}
+
+      {/* Who holds the market in focus, and once resolved what each made (#217). */}
+      <Holders market={market} several={several} />
 
       <Related cards={initial.related} mentionedIn={initial.links.mentionedIn} />
 

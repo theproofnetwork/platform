@@ -48,6 +48,7 @@ import { pageUrl } from '../site';
 import { tradePath, userPath } from '@/lib/paths';
 import { runningVersion } from '../version';
 import { problemForecast } from '../cards';
+import { marketHolders, presentHolders } from '../holders';
 import * as views from '../views';
 import { ApiError } from './errors';
 import { parseBody, parseParam, parseQuery, respond, route, toIso, toIsoOrNull } from './http';
@@ -444,6 +445,16 @@ export const getMarketHistory = route(async (req, params) => {
   const q = parseQuery(req, S.HistoryQuery);
   const history = (await views.priceHistories([market.id], q.points)).get(market.id) ?? [];
   return respond(S.PriceHistory, { items: history }, { principal });
+});
+
+/** Who holds a market, and once it is resolved what each account made in it (issue #217). */
+export const getMarketHolders = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const q = parseQuery(req, S.HoldersQuery);
+  const holders = await marketHolders(market.id);
+  if (!holders) throw new ApiError(404, 'not_found', `no market ${market.id}`);
+  return respond(S.MarketHolders, presentHolders(holders, q.limit), { principal });
 });
 
 export const getFollow = route(async (req, params) => {
