@@ -160,16 +160,16 @@ describe('agreeing where a person lets an agent in', () => {
     async function start() {
       const res = await api('POST', '/agent/link', { body: { agent: 'Claude Code' }, headers: home });
       expect(res.status).toBe(201);
-      return new URL(res.body.url).pathname.split('/').pop()!;
+      return { id: new URL(res.body.url).pathname.split('/').pop()!, code: res.body.code as string };
     }
 
     it('I103: with the version shown, records `agent_link`', async () => {
       const { account, cookie } = await withoutAgreement('bob');
-      const id = await start();
+      const { id, code } = await start();
       const res = await api('POST', '/agent/link/answer', {
         cookie,
         headers: home,
-        body: { id, approve: true, termsVersion: TERMS_VERSION },
+        body: { id, approve: true, code, termsVersion: TERMS_VERSION },
       });
       expect(res.status).toBe(204);
       expect((await agreements(account.id)).map((a) => [a.version, a.how])).toEqual([[TERMS_VERSION, 'agent_link']]);
@@ -177,11 +177,11 @@ describe('agreeing where a person lets an agent in', () => {
 
     it('I103: with an old version, answers 409 and approves nothing', async () => {
       const { account, cookie } = await withoutAgreement('bob');
-      const id = await start();
+      const { id, code } = await start();
       const res = await api('POST', '/agent/link/answer', {
         cookie,
         headers: home,
-        body: { id, approve: true, termsVersion: OLD },
+        body: { id, approve: true, code, termsVersion: OLD },
       });
       expect(res.status).toBe(409);
       expect(res.body.error.code).toBe('terms_outdated');
@@ -190,16 +190,16 @@ describe('agreeing where a person lets an agent in', () => {
       const again = await api('POST', '/agent/link/answer', {
         cookie,
         headers: home,
-        body: { id, approve: true, termsVersion: TERMS_VERSION },
+        body: { id, approve: true, code, termsVersion: TERMS_VERSION },
       });
       expect(again.status).toBe(204);
     });
 
     it('I103: without a version (another client), approves and records nothing', async () => {
       const { account, cookie } = await withoutAgreement('bob');
-      const id = await start();
+      const { id, code } = await start();
       expect(
-        (await api('POST', '/agent/link/answer', { cookie, headers: home, body: { id, approve: true } })).status,
+        (await api('POST', '/agent/link/answer', { cookie, headers: home, body: { id, approve: true, code } })).status,
       ).toBe(204);
       expect(await agreements(account.id)).toEqual([]);
     });

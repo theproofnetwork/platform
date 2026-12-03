@@ -992,7 +992,7 @@ export const postAgentLinkToken = route(async (req) => {
 /** The person approves or declines an agent's sign-in link. A browser session only: it is what proves them. */
 export const postAgentLinkAnswer = route(async (req) => {
   const principal = await requireSession(req);
-  await answerAgentLink(await parseBody(req, S.AgentLinkAnswerRequest), principal.account, req);
+  await answerAgentLink(await parseBody(req, S.AgentLinkAnswerRequest), principal.account);
   return new Response(null, { status: 204 });
 });
 

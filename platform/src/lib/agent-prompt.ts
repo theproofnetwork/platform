@@ -57,7 +57,7 @@ Content-Type: application/json
 { "agent": "what you are, e.g. Claude Code" }
 \`\`\`
 
-The answer is \`{ "url", "secret", "code", "expiresAt" }\`. Keep \`secret\` to yourself; it is what gets the key. Tell the person \`code\` (like \`K7Q-2MX\`) when you give them the link: if their browser is on another network than you (say you run in the cloud), the page asks for it before they can approve. Then poll every 3 seconds or so:
+The answer is \`{ "url", "secret", "code", "expiresAt" }\`. Keep \`secret\` to yourself; it is what gets the key. Tell the person \`code\` (like \`K7Q-2MX\`) when you give them the link: the page asks for it before they can approve. Then poll every 3 seconds or so:
 
 \`\`\`
 POST ${origin}/api/v1/agent/link/token

@@ -49,6 +49,12 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
   check of who may have an account asks `server/invites.ts` (`institutionFor`). A table rather than signed links, so
   invites can be listed, revoked and traced to who made them. Invited accounts trade like any other.
+- **Approving an agent's browser sign-in always takes its code** (#191). The agent shows the person a 6-character
+  code with the link, and `/agent/connect/<id>` approves only with it typed in, from any network. Before, a browser
+  on the agent's IPv4 address or IPv6 /64 approved with one click; behind a shared NAT (an office, a university) that
+  address says little about who started the link, so a signed-in person could be led to approve someone else's agent,
+  which then gets a `read` + `trade` key. Typing six characters costs little next to that; the page still warns what
+  the key can do and to decline a link someone else sent. `agent_links.network` is no longer written or read.
 - **Anything sent with an API key is an agent's** (#262): `orders.via` and `comments.via` record `api` for a token and
   `web` for a session; the tape and trade pages mark agent fills (still never whose), and comments carry `agent`,
   which `humans=true` leaves out.

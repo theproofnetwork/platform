@@ -1703,7 +1703,7 @@ export const AgentLinkStarted = z
     secret: z.string().meta({ description: 'Yours only: poll `POST /agent/link/token` with it. Never show it.' }),
     code: z.string().meta({
       description:
-        'Show this to the person, and say it is only for the page that asks for it: approving from a browser on another network than yours takes it.',
+        'Show this to the person, and say it is only for the page that asks for it: they type it there to approve.',
       example: 'K7Q-2MX',
     }),
     expiresAt: Timestamp,
@@ -1724,7 +1724,7 @@ export const AgentLinkAnswerRequest = z
     id: z.string().trim().min(1).max(20).meta({ description: 'The code in the link’s address.', example: 'ABCD-EFGH' }),
     approve: z.boolean(),
     code: z.string().trim().max(20).optional().meta({
-      description: 'The code the agent shows; needed to approve from another network than the agent’s.',
+      description: 'The code the agent shows; needed to approve.',
       example: 'K7Q-2MX',
     }),
     termsVersion: z.string().min(1).max(64).optional().meta({

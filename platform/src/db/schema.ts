@@ -245,9 +245,10 @@ export const agentLinks = pgTable('agent_links', {
   /** What the agent says it is, shown to the person. */
   agent: text('agent').notNull().default(''),
   /**
-   * The network the agent asked from (`networkKey`: an IPv4 address, or an
-   * IPv6 /64), or null when unknown. A browser on another one must type
-   * {@link codeHash}'s code to approve. Kept for the link's life only.
+   * Unused, always null since #191: was the network the agent asked from,
+   * which let a browser on it approve without {@link codeHash}'s code. Left
+   * for a later migration to drop, so a Worker still writing it keeps working
+   * until the deploy.
    */
   network: text('network'),
   /** SHA-256 of the short code the agent shows the person, hex. */
