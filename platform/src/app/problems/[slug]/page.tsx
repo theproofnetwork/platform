@@ -57,7 +57,8 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const linked = (await searchParams).comment;
   const comment =
     typeof linked === 'string' && UUID.test(linked.toLowerCase()) ? await getCommentEntry(linked.toLowerCase()) : null;
-  if (!comment || comment.problem.id !== problem.id) {
+  // A comment an admin removed (#314) previews as the problem: its text is never served.
+  if (!comment || comment.removed || comment.problem.id !== problem.id) {
     // The problem's own preview: its question, the price and a chart of every market on it (`./image`).
     const description =
       plainPreview(problem.description ?? '', 200) || 'A prediction market on a math problem, settled by Lean.';

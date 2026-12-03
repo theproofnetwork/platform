@@ -97,7 +97,7 @@ export interface Initial {
     canTag: boolean;
     /** Their own submissions on it, newest first (#78). */
     submissions: SubmissionJson[];
-    /** Sees the admin's controls: pause, resume and void a market (issue #16). The API checks again. */
+    /** Sees the admin's controls: pause, resume and void a market (issue #16), remove a comment (#314). The API checks again. */
     isAdmin: boolean;
     /** Wants the pro layout (#211): the trading widget under the charts and the trades in their tabs, as before #171. */
     proLayout: boolean;
@@ -604,7 +604,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         problemId={problemId}
         initial={initial.comments}
         linked={initial.linked}
-        viewer={{ signedIn: viewer.signedIn, handle: viewer.handle }}
+        viewer={{ signedIn: viewer.signedIn, handle: viewer.handle, isAdmin: viewer.isAdmin }}
         version={version}
         // In the pro layout the trades are a tab beside the charts instead (#211).
         activity={pro ? undefined : activity}

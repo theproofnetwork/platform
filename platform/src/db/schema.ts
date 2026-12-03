@@ -1118,6 +1118,14 @@ export const comments = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
+    /**
+     * Removed by an admin (#314, `removeComment`): when, by whom and why. A soft delete: the row stays, so its
+     * replies keep their thread, and `body` stays for the record, but it is never served again. Set once, never
+     * cleared.
+     */
+    removedAt: timestamp('removed_at', { withTimezone: true, mode: 'date' }),
+    removedBy: uuid('removed_by').references(() => accounts.id, { onDelete: 'set null' }),
+    removedReason: text('removed_reason'),
   },
   (t) => [
     index('comments_problem_created_idx').on(t.problemId, t.createdAt),
@@ -1125,6 +1133,7 @@ export const comments = pgTable(
     index('comments_account_id_idx').on(t.accountId),
     // The feed across markets, newest first (`GET /comments`).
     index('comments_created_idx').on(t.createdAt, t.id),
+    check('comments_removed_has_reason', sql`(${t.removedAt} is null) = (${t.removedReason} is null)`),
   ],
 );
 

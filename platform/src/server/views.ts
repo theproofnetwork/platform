@@ -1295,7 +1295,8 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
   if (!a) return null;
   const [counts] = await database
     .select({
-      comments: sql<number>`(select count(*)::int from comments c where c.account_id = ${a.id})`,
+      // Not those an admin removed (#314), which their list leaves out too.
+      comments: sql<number>`(select count(*)::int from comments c where c.account_id = ${a.id} and c.removed_at is null)`,
       // As many as the reader may see (issue #144).
       submissions:
         reader.admin || reader.accountId === a.id
