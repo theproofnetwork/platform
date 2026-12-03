@@ -4,7 +4,7 @@ import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
-import { money, pct, showsAsZero, signedMoney } from '@/lib/format';
+import { compactMoney, pct, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 import { institutionBoardPath } from '@/lib/nav';
 import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
@@ -178,10 +178,10 @@ export function RankingTable({
                     </Td>
                   )}
                   <Td numeric className="pl-5">
-                    {money(BigInt(r.netWorthMicro), 0)}
+                    {compactMoney(r.netWorthMicro)}
                   </Td>
-                  <Td numeric className={`pl-5 ${showsAsZero(r.profitMicro, 0) ? '' : tone(Number(r.profitMicro))}`}>
-                    {signedMoney(BigInt(r.profitMicro), 0)}
+                  <Td numeric className={`pl-5 ${showsAsZero(r.profitMicro) ? '' : tone(Number(r.profitMicro))}`}>
+                    {signedCompactMoney(r.profitMicro)}
                   </Td>
                   <Td numeric className={`pl-5 ${r.roi === null ? 'text-faint' : tone(shownRoi(r.roi))}`}>
                     {r.roi === null ? '—' : `${shownRoi(r.roi) > 0 ? '+' : ''}${pct(r.roi, true)}`}
@@ -190,7 +190,7 @@ export function RankingTable({
                     {r.winRate === null ? '—' : pct(r.winRate)}
                   </Td>
                   <Td numeric className="pl-5">
-                    {money(BigInt(r.volumeMicro), 0)}
+                    {compactMoney(r.volumeMicro)}
                   </Td>
                   <Td numeric className="pl-5">
                     {r.proofs}

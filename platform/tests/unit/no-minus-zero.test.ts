@@ -2,7 +2,17 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { RankingTable } from '@/app/ranking/RankingRows';
-import { pct, qed, showsAsZero, signedMoney, signedPctOf, signedPctShort, signedQed } from '@/lib/format';
+import {
+  compactQed,
+  pct,
+  qed,
+  showsAsZero,
+  signedCompactMoney,
+  signedMoney,
+  signedPctOf,
+  signedPctShort,
+  signedQed,
+} from '@/lib/format';
 import { coarseNearestMicro } from '@/lib/stake';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), usePathname: () => '/ranking' }));
@@ -78,5 +88,21 @@ describe('no −0 (#349)', () => {
     expect(coarseNearestMicro(9_940_000_000n)).toBe(9_900_000_000n);
     expect(coarseNearestMicro(-109_000_000n)).toBe(-110_000_000n);
     expect(coarseNearestMicro(-2n)).toBe(-2n);
+  });
+
+  it('F-355-AC1: the ranking writes its two-figure amounts as short as they are: 10k, not 10,000', () => {
+    expect(compactQed(10_000_000_000n)).toBe('10k');
+    expect(compactQed(9_900_000_000n)).toBe('9.9k');
+    expect(compactQed(1_200_000_000n)).toBe('1.2k');
+    expect(compactQed(990_000_000n)).toBe('990');
+    expect(compactQed(51_000_000n)).toBe('51');
+    expect(compactQed(5_200_000n)).toBe('5.2');
+    expect(compactQed(430_000n)).toBe('0.43');
+    expect(compactQed(1_200_000_000_000n)).toBe('1.2M');
+    expect(compactQed(-110_000_000n)).toBe('−110');
+    expect(compactQed(-2n)).toBe('0');
+    expect(signedCompactMoney(51_000_000n)).toMatch(/^\+51\b/);
+    expect(signedCompactMoney(-1_200_000_000n)).toMatch(/^−1\.2k\b/);
+    expect(signedCompactMoney(-2n)).toMatch(/^0\b/);
   });
 });

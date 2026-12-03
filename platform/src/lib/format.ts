@@ -91,6 +91,40 @@ export function signedQed(micro: string | bigint, decimals = 2): string {
 }
 
 /**
+ * An amount already rounded to two significant figures (the ranking's, `coarseNearestMicro`), written as short as
+ * that: "10k", "9.9k", "990", "51", "1.2M", "0.43" (#355). "10,000" would claim a precision the number doesn't have.
+ */
+export function compactQed(micro: string | bigint): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  if (showsAsZero(v, 2)) return '0';
+  const units = Number(v < 0n ? -v : v) / 1e6;
+  const sign = v < 0n ? '−' : '';
+  const scaled: [number, string] =
+    units >= 1e9
+      ? [units / 1e9, 'B']
+      : units >= 1e6
+        ? [units / 1e6, 'M']
+        : units >= 1e3
+          ? [units / 1e3, 'k']
+          : [units, ''];
+  const [n, suffix] = scaled;
+  const digits = n >= 100 ? 0 : n >= 10 ? 0 : n >= 1 ? 1 : 2;
+  const text = Number(n.toFixed(digits)).toString();
+  return `${sign}${text}${suffix}`;
+}
+
+/** `compactQed` in the currency: "10k $𝕚" (#355). */
+export function compactMoney(micro: string | bigint): string {
+  return withCurrency(compactQed(micro));
+}
+
+/** `compactMoney` with a sign for a gain: "+51 $𝕚", "−1.2k $𝕚", "0 $𝕚" (#355). */
+export function signedCompactMoney(micro: string | bigint): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return `${v > 0n && !showsAsZero(v, 2) ? '+' : ''}${compactMoney(v)}`;
+}
+
+/**
  * Share counts: "40000000" -> "40", "12500000" -> "12.5". With `maxDecimals`,
  * truncated, never rounded up: a holding is never shown as more than it is.
  */
