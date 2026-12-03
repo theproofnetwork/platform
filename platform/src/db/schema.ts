@@ -91,8 +91,7 @@ export const accounts = pgTable(
     /**
      * Whether `institution` is public (#239, #370): shown next to the handle on the ranking, and the account listed on
      * its institution's board. On by default; the person can turn it off on their account page, and is then shown
-     * with the institution hidden. Off, the account still counts in the institution's totals and in the number of
-     * accounts that decides whether the institution is shown at all (`settings`, `institution_min_accounts`).
+     * with the institution hidden.
      */
     showInstitution: boolean('show_institution').notNull().default(true),
     /**
@@ -1070,21 +1069,6 @@ export const marketAdminEvents = pgTable(
     check('market_admin_events_action', sql`${t.action} in ('paused', 'resumed', 'voided', 'void_refused')`),
   ],
 );
-
-/**
- * Settings an admin changes without a deploy (#370): one row per key, the value as JSON. Read by
- * `server/settings.ts`, which alone knows the keys, their types and their defaults; a key without a row has its
- * default. The first is `institution_min_accounts`, read inside the queries that decide whether an institution is
- * shown, on every request, so a change applies at once. Every change is also in the `events` log
- * (`settings.changed`), under the admin; the row keeps only who made the last one and when.
- */
-export const settings = pgTable('settings', {
-  key: text('key').primaryKey(),
-  value: jsonb('value').notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
-  /** The admin's account. */
-  updatedBy: uuid('updated_by').references(() => accounts.id, { onDelete: 'set null' }),
-});
 
 /**
  * Every ban and every lifted ban, for the record (issue #80, `server/bans.ts`):

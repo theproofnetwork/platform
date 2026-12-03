@@ -45,22 +45,15 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   and, as a column, by realised profit (#356: only resolved markets count, so trading against the market maker can't
   raise it; what it earned and its return were dropped, as they only restated net worth). Every account therefore has a
   profile.
-- **An institution is shown once enough confirmed accounts are from it, and each person can hide theirs** (#370,
-  replacing #343's fixed "more than 5", at the users' request). The minimum is a setting in the database, not a
-  constant: the `settings` table (key, jsonb value, who and when), read by `server/settings.ts`, which alone knows
-  the keys and defaults (`institution_min_accounts`, 1 until an admin changes it at `PATCH /api/v1/admin/settings`,
-  from the dashboard). The rule is a subquery that reads the setting in the same statement as the ranking
-  (`PUBLIC_INSTITUTIONS` in `views.ts`), so a change applies at once, on every Worker, with no cache and no deploy,
-  and an institution with too few still never leaves the database. Changes are in the `events` log
-  (`settings.changed`, under the admin; no payload, as for every event), and the row keeps who and when.
-  `showInstitution` is on by default (the migration turned it on for every account, as the old opt-in value had been
-  unused since #262) and off on the account page. Hidden, the ranking shows the handle with the institution redacted
-  (the hover says "This person hides their institution", or "Hidden until N people from it sign up" when too few are
-  from it), and the account isn't on its institution's board; an institution only hidden accounts are from has none.
-  A person who hides **still counts** in every institution total and in the minimum: hiding is theirs, it must not
-  shrink an institution's numbers or make it fall under the minimum. With the minimum at 1 an institution with one
-  account shows who that is: the switch is the protection for those who find it, and the minimum can be raised when
-  that is not enough.
+- **Every institution is shown, and each person can hide theirs** (#370, replacing #343's "only once more than 5 are
+  from it", at the users' request): `showInstitution`, on by default (the migration turned it on for every account,
+  as the old opt-in value had been unused since #262), off on the account page. Hidden, the ranking shows the handle
+  with the institution redacted (the hover says "This person hides their institution"), and the account isn't on its
+  institution's board. A person who hides **still counts** in every institution total (the `traders` of the institutions
+  list): hiding is theirs, it must not shrink an institution's numbers. An institution only hidden
+  accounts are from has no board and isn't listed, as its name would give away what they hid. There is no minimum
+  number of accounts (considered in #370, and dropped): with one person from an institution, showing it says who that
+  is, and the switch is the protection.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every

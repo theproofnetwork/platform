@@ -11,7 +11,6 @@ import {
 import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
-import { INSTITUTION_MIN_ACCOUNTS } from '@/lib/settings';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
@@ -687,10 +686,6 @@ export const Ranking = z
       .string()
       .nullable()
       .meta({ description: 'The institution whose board this is; `null` for everyone.' }),
-    institutionMinAccounts: z.number().int().meta({
-      description:
-        'How many confirmed accounts an institution needs to be shown (#370, set by the admins; 1 at the start). With fewer, its accounts have `institutionHiddenReason: "too_few"`.',
-    }),
     items: z.array(
       z.object({
         rank: z.number().int().meta({ description: 'Its place under `sort` and `order`, from 1.' }),
@@ -700,15 +695,11 @@ export const Ranking = z
         official: OfficialAccount,
         institution: z.string().nullable().meta({
           description:
-            'The institution of the address it signed up with, when at least `institutionMinAccounts` confirmed accounts are from it (#343, #370) and the person shows it (`showInstitution` in `GET /me`, on by default); `null` otherwise (see `institutionHidden`), and for an agent’s account.',
+            'The institution of the address it signed up with; `null` when the person hid it (#370, `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
           description:
-            'Whether the account has an institution that isn’t shown: see `institutionHiddenReason`. Never which institution.',
-        }),
-        institutionHiddenReason: z.enum(['person', 'too_few']).nullable().meta({
-          description:
-            'Why the account’s institution isn’t shown (#370): `person` hides it (their choice comes first when both hold), or `too_few` confirmed accounts are from it (fewer than `institutionMinAccounts`). `null` when it is shown, and for an agent’s account. Never which institution.',
+            'Whether the account has an institution its person chose to hide (#370). Never which one.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -756,7 +747,7 @@ export const RankedInstitutions = z
   .meta({
     id: 'RankedInstitutions',
     description:
-      'The institutions with a board on the ranking: those at least `institutionMinAccounts` (#370, the admins’ setting, 1 at the start) confirmed accounts are from (#343), the most accounts first. `traders` counts every confirmed account from it, those who hide their institution too. An institution with fewer has no board and isn’t listed; nor is one only hidden accounts are from.',
+      'The institutions with a board on the ranking: those an account shows (#370), with how many accounts are from it, the most first. `traders` counts every account from it, those who hide their institution too. One only hidden accounts are from has no board and isn’t listed.',
   });
 
 export const HistoryQuery = z.object({
@@ -1461,7 +1452,7 @@ export const Me = z
       .meta({ description: 'The institution of the confirmed address you signed up with; `null` for a bot.' }),
     institutionPublic: z.boolean().meta({
       description:
-        'Whether others see your `institution` (#343, #370): `showInstitution` is on, and at least as many confirmed accounts as the admins’ minimum (1 at the start) are from it. Otherwise the ranking shows your handle with the institution hidden.',
+        'Whether others see your `institution` (#370): `showInstitution`, which you can turn off. Off, the ranking shows your handle with the institution hidden.',
     }),
     mentionMailOptIn: z
       .boolean()
@@ -1875,33 +1866,6 @@ export const InviteState = z.enum(['open', 'used', 'revoked', 'expired']).meta({
   description:
     '`open`: admits its address now. `used`: an account was made with it, and it admits that address for good. `revoked` or `expired`: admits nobody.',
 });
-
-const InstitutionMinAccounts = z
-  .number()
-  .int()
-  .min(INSTITUTION_MIN_ACCOUNTS.min)
-  .max(INSTITUTION_MIN_ACCOUNTS.max)
-  .meta({
-    description:
-      'How many confirmed accounts an institution needs for its accounts to be shown with it, and for it to have a board (#370). 1 at the start, so every institution shows. Counts every confirmed account from it, those who hide their institution too. A change applies at once.',
-    example: 3,
-  });
-
-export const AdminSettingsRequest = z
-  .object({ institutionMinAccounts: InstitutionMinAccounts.optional() })
-  .strict()
-  .meta({
-    id: 'AdminSettingsRequest',
-    description: 'The settings to change; the ones left out stay as they are.',
-  });
-
-export const AdminSettings = z
-  .object({
-    institutionMinAccounts: InstitutionMinAccounts,
-    updatedAt: TimestampOrNull.meta({ description: 'When a setting last changed; null while none ever has.' }),
-    updatedBy: z.string().nullable().meta({ description: 'The handle of the admin who last changed one.' }),
-  })
-  .meta({ id: 'AdminSettings', description: 'The settings the admins change without a deploy, as they are now.' });
 
 export const AdminInviteRequest = z
   .object({

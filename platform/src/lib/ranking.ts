@@ -12,7 +12,8 @@ export type RankingSort = (typeof RANKING_SORTS)[number];
  */
 export const TEAM_INSTITUTION = 'qedmarket';
 
-// Whether an institution is shown is a setting and the person's own switch (#370): `lib/settings.ts`, `server/settings.ts`.
+/** What a hidden institution's placeholder says on hover (#370): the person chose not to show it. */
+export const INSTITUTION_HIDDEN_TEXT = 'This person hides their institution';
 
 export function isRankingSort(v: unknown): v is RankingSort {
   return typeof v === 'string' && (RANKING_SORTS as readonly string[]).includes(v);

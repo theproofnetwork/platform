@@ -5,14 +5,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { AccountSummary } from '@/app/account/AccountSummary';
 import PrivacyPage from '@/app/privacy/page';
 import { RankingTable } from '@/app/ranking/RankingRows';
-import { INSTITUTION_HIDDEN_BY_PERSON_TEXT } from '@/lib/settings';
+import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), usePathname: () => '/ranking' }));
 
 /** Issue #370: the switch, what hiding looks like, and what the privacy page says. */
 describe('hiding one’s institution (#370)', () => {
   it('F-370-AC4: a hidden institution is redacted on the ranking, "This person hides their institution", never its name', () => {
-    expect(INSTITUTION_HIDDEN_BY_PERSON_TEXT).toBe('This person hides their institution');
+    expect(INSTITUTION_HIDDEN_TEXT).toBe('This person hides their institution');
     const row = {
       rank: 1,
       listed: true,
@@ -50,11 +50,11 @@ describe('hiding one’s institution (#370)', () => {
       email: 'ada@small.edu',
       institution: 'Small College',
     };
-    const off = renderToStaticMarkup(createElement(AccountSummary, { ...props, institutionHiddenReason: 'person' }));
-    expect(off).toContain('Others don’t see it: you hide it');
-    expect(
-      renderToStaticMarkup(createElement(AccountSummary, { ...props, institutionHiddenReason: null })),
-    ).not.toContain('data-institution-hidden');
+    const off = renderToStaticMarkup(createElement(AccountSummary, { ...props, institutionPublic: false }));
+    expect(off).toContain('Hidden from others: you turned it off below');
+    expect(renderToStaticMarkup(createElement(AccountSummary, { ...props, institutionPublic: true }))).not.toContain(
+      'data-institution-hidden',
+    );
   });
 
   it('F-370-AC6: the privacy page says the institution is shown unless turned off', () => {

@@ -10,7 +10,6 @@ import { hrefWith, joinWords, many } from '@/lib/filters';
 import { rankingPath } from '@/lib/nav';
 import { isRankingSort, type RankingSort } from '@/lib/ranking';
 import { viewerFromHeaders } from '@/server/auth';
-import { getInstitutionMinAccounts } from '@/server/settings';
 import { rankedInstitutions, ranking } from '@/server/views';
 import { RankingTable } from './RankingRows';
 
@@ -189,19 +188,15 @@ async function Board({
 }) {
   const viewer = (await viewerFromHeaders(await headers()))?.account;
   // The viewer's own row comes too, listed or not, which only the viewer sees (#78).
-  const [rows, institutionMinAccounts] = await Promise.all([
-    ranking({
-      limit: SHOWN,
-      agents: true,
-      sort,
-      order,
-      viewer: viewer?.id,
-      institution: institutions.length > 0 ? institutions : undefined,
-      trader: trader ?? undefined,
-    }),
-    // What a placeholder says on hover (#370); read on every request, as the rule itself is.
-    getInstitutionMinAccounts(),
-  ]);
+  const rows = await ranking({
+    limit: SHOWN,
+    agents: true,
+    sort,
+    order,
+    viewer: viewer?.id,
+    institution: institutions.length > 0 ? institutions : undefined,
+    trader: trader ?? undefined,
+  });
   const me = viewer?.handle ?? null;
   // A column of institutions on everyone's board, or on several; on one institution's own, every row would say the same.
   const withInstitution = institutions.length !== 1;
@@ -221,7 +216,6 @@ async function Board({
         <RankingTable
           me={me}
           withInstitution={withInstitution}
-          institutionMinAccounts={institutionMinAccounts}
           // A search shows what it found, none folded under a button.
           all={trader !== null}
           columns={COLUMNS.length + (withInstitution ? 3 : 2)}
@@ -233,7 +227,6 @@ async function Board({
             official: r.official,
             institution: r.institution,
             institutionHidden: r.institutionHidden,
-            institutionHiddenReason: r.institutionHiddenReason,
             netWorthMicro: r.netWorthMicro.toString(),
             profitMicro: r.profitMicro.toString(),
             realisedMicro: r.realisedMicro === null ? null : r.realisedMicro.toString(),

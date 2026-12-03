@@ -7,7 +7,7 @@ import { Button, cn, ScrollArea, Table, TableBody, Td, Tip } from '@/components/
 import { compactMoney, pct, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 import { institutionBoardPath } from '@/lib/nav';
-import { INSTITUTION_MIN_ACCOUNTS, institutionHiddenReasonText, type InstitutionHiddenReason } from '@/lib/settings';
+import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
 
 /** A ranking row as the page hands it over: amounts as strings of micro-units. */
 export interface RankRow {
@@ -20,10 +20,8 @@ export interface RankRow {
   official: boolean;
   /** The institution it signed up from (#239, #262); `null` for an agent's account. */
   institution: string | null;
-  /** It has an institution that isn't shown (#343, #370): a greyed placeholder that says why on hover. */
+  /** It has an institution that isn't shown yet (#343): a greyed placeholder that says why on hover. */
   institutionHidden: boolean;
-  /** Why it isn't shown (#370): the person hides it, or too few are from it. Without it, the person hides it. */
-  institutionHiddenReason?: InstitutionHiddenReason | null;
   netWorthMicro: string;
   /** What it earned, net worth minus what it was given: shown on hovering the net worth (#356). */
   profitMicro: string;
@@ -84,21 +82,16 @@ export function RankingTable({
   all = false,
   columns,
   head,
-  institutionMinAccounts = INSTITUTION_MIN_ACCOUNTS.default,
 }: {
   rows: RankRow[];
   me: string | null;
   /** An institution column, each name linking to its board (#239). */
   withInstitution?: boolean;
-  /** The setting a placeholder names when too few are from the institution (#370). */
-  institutionMinAccounts?: number;
   all?: boolean;
   columns: number;
   head: React.ReactNode;
 }) {
   const [opened, setOpened] = useState<Set<number>>(new Set());
-  const hiddenText = (r: RankRow) =>
-    institutionHiddenReasonText(r.institutionHiddenReason ?? 'person', institutionMinAccounts);
   const mine = all ? -1 : rows.findIndex((r) => r.handle === me);
   const parts = all ? rows.map((_, i) => ({ i })) : shownRows(rows.length, mine, opened);
 
@@ -162,12 +155,12 @@ export function RankingTable({
                         </Link>
                       ) : (
                         r.institutionHidden && (
-                          <Tip content={hiddenText(r)}>
+                          <Tip content={INSTITUTION_HIDDEN_TEXT}>
                             <span
                               tabIndex={0}
                               role="img"
-                              aria-label={`Institution hidden. ${hiddenText(r)}`}
-                              data-institution-hidden={r.institutionHiddenReason ?? 'person'}
+                              aria-label={`Institution hidden. ${INSTITUTION_HIDDEN_TEXT}`}
+                              data-institution-hidden
                               className="inline-block h-[1.05em] w-24 cursor-help rounded-[1px] bg-ink/80 align-middle"
                             />
                           </Tip>

@@ -145,7 +145,7 @@ describe('an admin’s account doesn’t trade or open markets (#335)', () => {
 
 describe('an admin on the ranking (#335)', () => {
   it('F-335-AC7: no ranking, no board and no institution count has an admin', async () => {
-    // Six people, and the admin from there too: the admin is not counted (#370: an institution is shown from 1 account).
+    // An institution is shown once more than 5 accounts are from it (#343): six people, and the admin from there too.
     const six: Awaited<ReturnType<typeof personWithToken>>[] = [];
     for (let i = 0; i < 6; i++) six.push(await personWithToken(`trader${i}`));
     const root = await admin('root');

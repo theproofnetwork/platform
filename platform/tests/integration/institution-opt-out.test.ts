@@ -1,6 +1,7 @@
 /**
  * Issue #370: every account's institution is shown, from the first sign-up (no threshold any more, #343's), unless
- * its person hides it on the account page. Against a real Postgres.
+ * its person hides it on the account page. Hiding takes the person off the listing and the board, not out of the
+ * institution's totals. Against a real Postgres.
  */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -53,7 +54,7 @@ describe('every institution shown, each person can hide theirs (#370)', () => {
     // Never which institution.
     expect(JSON.stringify(all.ada)).not.toContain('Small College');
     expect(Object.keys(await rows('/ranking?institution=Small%20College'))).toEqual(['bob']);
-    // She still counts in its total (#370): hiding takes her off the board, not out of the institution.
+    // She still counts in its total: hiding takes her off the board, not out of the institution.
     expect((await api('GET', '/ranking/institutions')).body.items).toEqual([{ name: 'Small College', traders: 2 }]);
     // She still sees her own row on its board's view, not listed.
     const own = await ranking({ limit: 100, agents: true, institution: 'Small College', viewer: ada.account.id });
@@ -69,5 +70,28 @@ describe('every institution shown, each person can hide theirs (#370)', () => {
     await api('PATCH', '/me', { token: ada.token, body: { showInstitution: false } });
     expect((await api('GET', '/ranking/institutions')).body.items).toEqual([]);
     expect(await rows('/ranking?institution=Tiny%20Institute')).toEqual({});
+  });
+
+  it('F-370-AC4: people who hide still count in the institution’s total, though its board lists only those who show it', async () => {
+    const people = await Promise.all(['ada', 'bob', 'cy'].map((name) => personWithToken(name)));
+    for (const p of people) await at(p, 'Small College');
+    const hide = (p: Person, on: boolean) => api('PATCH', '/me', { token: p.token, body: { showInstitution: on } });
+    await hide(people[0], false);
+    await hide(people[1], false);
+    // Two of three hide: the institution still has three accounts, and a board with the one who shows it.
+    expect((await api('GET', '/ranking/institutions')).body.items).toEqual([{ name: 'Small College', traders: 3 }]);
+    expect(Object.keys(await rows('/ranking?institution=Small%20College'))).toEqual(['cy']);
+    // The two are still ranked among everyone: it is their institution that is left out.
+    const all = await rows();
+    expect(Object.keys(all).sort()).toEqual(['ada', 'bob', 'cy']);
+    expect(all.ada).toMatchObject({ institution: null, institutionHidden: true });
+    expect(all.cy).toMatchObject({ institution: 'Small College', institutionHidden: false });
+    // All three hide: nobody shows it, so it has no board and is not listed, as before.
+    await hide(people[2], false);
+    expect((await api('GET', '/ranking/institutions')).body.items).toEqual([]);
+    expect(await rows('/ranking?institution=Small%20College')).toEqual({});
+    // Back on for one: the total is three again, not one.
+    await hide(people[1], true);
+    expect((await api('GET', '/ranking/institutions')).body.items).toEqual([{ name: 'Small College', traders: 3 }]);
   });
 });

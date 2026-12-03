@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Checkbox, Note } from '@/components/ui';
 
@@ -19,7 +18,6 @@ export function AccountSetting({
   /** A line under the checkbox, saying what it changes. */
   hint?: string;
 }) {
-  const router = useRouter();
   const [on, setOn] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,11 +31,8 @@ export function AccountSetting({
       body: JSON.stringify({ [field]: next }),
     });
     setBusy(false);
-    if (res.ok) {
-      setOn(((await res.json()) as Record<SettingField, boolean>)[field]);
-      // The account's head says on hover whether others see its institution (#370).
-      if (field === 'showInstitution') router.refresh();
-    } else setError('Could not save.');
+    if (res.ok) setOn(((await res.json()) as Record<SettingField, boolean>)[field]);
+    else setError('Could not save.');
   }
 
   return (

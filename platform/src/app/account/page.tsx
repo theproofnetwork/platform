@@ -7,8 +7,6 @@ import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
-import { getInstitutionMinAccounts } from '@/server/settings';
-import { institutionIsPublic } from '@/server/views';
 
 export const metadata: Metadata = { title: 'Account · qedmarket' };
 
@@ -70,11 +68,7 @@ async function Summary() {
       balanceMicro={account.balanceMicro}
       email={email}
       institution={account.institution}
-      institutionHiddenReason={
-        // The person's choice first, as on the ranking (#370).
-        !account.showInstitution ? 'person' : (await institutionIsPublic(account.institution)) ? null : 'too_few'
-      }
-      institutionMinAccounts={await getInstitutionMinAccounts()}
+      institutionPublic={account.showInstitution}
     />
   );
 }

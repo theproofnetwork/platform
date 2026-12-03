@@ -10,7 +10,6 @@ import { requireCanTrade } from '../admins';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
-import { getInstitutionMinAccounts, getSettings, updateSettings, type SettingsView } from '../settings';
 import {
   getComment,
   getCommentEntry,
@@ -522,27 +521,20 @@ export const listTags = route(async (req) => {
 export const getRanking = route(async (req) => {
   const principal = await authenticate(req);
   const q = parseQuery(req, S.RankingQuery);
-  const [rows, institutionMinAccounts] = await Promise.all([
-    views.ranking({
-      limit: q.limit,
-      agents: q.agents !== false,
-      sort: q.sort,
-      order: q.order,
-      institution: q.institution,
-    }),
-    getInstitutionMinAccounts(),
-  ]);
+  const rows = await views.ranking({
+    limit: q.limit,
+    agents: q.agents !== false,
+    sort: q.sort,
+    order: q.order,
+    institution: q.institution,
+  });
   // Without a viewer every row is listed: the field is the page's.
   const items = rows.map((row) => {
     const { listed, ...rest } = row;
     void listed;
     return rest;
   });
-  return respond(
-    S.Ranking,
-    { sort: q.sort, order: q.order, institution: q.institution ?? null, institutionMinAccounts, items },
-    { principal },
-  );
+  return respond(S.Ranking, { sort: q.sort, order: q.order, institution: q.institution ?? null, items }, { principal });
 });
 
 /** The institutions with a board on the ranking: every one an account is from (#239, #262). */
@@ -820,9 +812,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,
-    // Others see it when the person shows it and enough are from it (#343, #370).
-    institutionPublic:
-      account.institution !== null && account.showInstitution && (await views.institutionIsPublic(account.institution)),
+    institutionPublic: account.institution !== null && account.showInstitution,
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
     proLayout: account.proLayout,
@@ -1053,29 +1043,6 @@ export const postAgentLinkAnswer = route(async (req) => {
   const principal = await requireSession(req);
   await answerAgentLink(await parseBody(req, S.AgentLinkAnswerRequest), principal.account);
   return new Response(null, { status: 204 });
-});
-
-// -- settings (issue #370) -----------------------------------------------------
-
-function presentSettings(view: SettingsView) {
-  return {
-    institutionMinAccounts: view.institutionMinAccounts,
-    updatedAt: toIsoOrNull(view.updatedAt),
-    updatedBy: view.updatedBy,
-  };
-}
-
-/** The settings the admins change without a deploy, as they are now. */
-export const getAdminSettings = route(async (req) => {
-  const principal = await requireAuth(req, 'admin');
-  return respond(S.AdminSettings, presentSettings(await getSettings()), { principal });
-});
-
-/** Change settings (#370): admins only; the one given changes, the others stay. Applies at once, and is logged. */
-export const patchAdminSettings = route(async (req) => {
-  const principal = await requireAuth(req, 'admin');
-  const body = await parseBody(req, S.AdminSettingsRequest);
-  return respond(S.AdminSettings, presentSettings(await updateSettings(body, principal.account)), { principal });
 });
 
 // -- invites (issue #276) ------------------------------------------------------

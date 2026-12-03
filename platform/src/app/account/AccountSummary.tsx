@@ -1,6 +1,5 @@
 import { Tip } from '@/components/ui';
 import { balance } from '@/lib/format';
-import { INSTITUTION_MIN_ACCOUNTS, ownInstitutionHiddenText, type InstitutionHiddenReason } from '@/lib/settings';
 
 /**
  * The settings page's head (#78): the account's name and handle, and beside them, in a column of their own, its
@@ -12,22 +11,16 @@ export function AccountSummary({
   balanceMicro,
   email,
   institution,
-  institutionHiddenReason = null,
-  institutionMinAccounts = INSTITUTION_MIN_ACCOUNTS.default,
+  institutionPublic = true,
 }: {
   displayName: string;
   handle: string;
   balanceMicro: bigint;
   email: string;
   institution: string | null;
-  /** Why others don't see it (#343, #370): you hide it, or too few are from it. Hovering it says so. `null`: they do. */
-  institutionHiddenReason?: InstitutionHiddenReason | null;
-  /** The setting a hover text names when too few are from it. */
-  institutionMinAccounts?: number;
+  /** Whether others see it (#370, the person's own choice); when not, hovering it says so. */
+  institutionPublic?: boolean;
 }) {
-  const hidden = institutionHiddenReason
-    ? ownInstitutionHiddenText(institutionHiddenReason, institutionMinAccounts)
-    : null;
   return (
     <section className="flex flex-wrap items-start gap-x-10 gap-y-5">
       <div className="min-w-0">
@@ -48,14 +41,14 @@ export function AccountSummary({
           <>
             <dt className="text-muted">Institution</dt>
             <dd>
-              {hidden === null ? (
+              {institutionPublic ? (
                 institution
               ) : (
-                <Tip content={hidden}>
+                <Tip content="Hidden from others: you turned it off below">
                   <span
                     tabIndex={0}
-                    data-institution-hidden={institutionHiddenReason}
-                    aria-label={`${institution}. ${hidden}`}
+                    data-institution-hidden
+                    aria-label={`${institution}. Hidden from others: you turned it off below`}
                     className="cursor-help underline decoration-dotted underline-offset-2"
                   >
                     {institution}
