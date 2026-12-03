@@ -2,7 +2,7 @@ import { Funnel } from 'lucide-react';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { OUTCOME } from '@/components/outcome';
-import { GettingStarted, OnboardingStrip } from '@/components/GettingStarted';
+import { GettingStarted, HomeTour } from '@/components/GettingStarted';
 import { HoldingPnl } from '@/components/HoldingPnl';
 import { CreatorBanned, ScrollingList } from '@/components/ScrollingList';
 import { Bar, ListSkeleton } from '@/components/Skeleton';
@@ -17,6 +17,7 @@ import { cardsFor } from '@/server/cards';
 import {
   BoxHeading,
   Button,
+  cn,
   Collapsible,
   EmptyState,
   Note,
@@ -34,12 +35,13 @@ import { shares } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { createPath } from '@/lib/paths';
 import { asTextNote, type MarketSort } from '@/lib/query';
-import { EXPLORED_COOKIE } from '@/lib/tutorial';
+import { EXPLORED_COOKIE, TOUR_COOKIE, tourArm, type TourArm } from '@/lib/tutorial';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { hasAgentKey } from '@/server/agent-codes';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
 import { HeadlineArmCookie } from '@/components/HeadlineArm';
+import { TourArmCookie } from '@/components/TourArm';
 import { InstitutionStrip } from '@/components/InstitutionStrip';
 import { HEADLINE_COOKIE, HEADLINE_TEST_RUNNING, HEADLINES, headlineArm } from '@/lib/headline';
 import { mightBeSignedIn } from '@/server/page-viewer';
@@ -190,6 +192,13 @@ export async function MarketsView({
   // The headline's A/B arm (#171), kept in a cookie once shown; the default while the test is paused.
   const headline = headlineArm(cookieJar.get(HEADLINE_COOKIE)?.value);
   const signedInGuess = mightBeSignedIn(cookieJar.getAll().map((c) => c.name));
+  // The tour's A/B arm (#194), kept in a cookie: none for a visitor who already has the tour's state.
+  const tour = dashboard
+    ? tourArm(
+        cookieJar.get(TOUR_COOKIE)?.value,
+        explored || cookieJar.get(ONBOARDING_COOKIE) !== undefined || signedInGuess,
+      )
+    : undefined;
 
   // Started here, awaited by the boundaries that show them: the lists by the count beside the tags and by the lists
   // themselves, the onboarding by the tutorial and the agent's box. Each is read once.
@@ -278,6 +287,7 @@ export async function MarketsView({
               </h1>
               <p className="mt-1.5 text-[16px] text-subtle">{HEADLINES[headline].subtitle}</p>
               {HEADLINE_TEST_RUNNING && <HeadlineArmCookie arm={headline} />}
+              {tour && <TourArmCookie arm={tour} />}
               <p className="mt-1 font-sans text-[13px] text-muted">
                 <a href={REPOSITORY_URL} className="hover:underline">
                   Source on GitHub
@@ -293,14 +303,15 @@ export async function MarketsView({
               </Suspense>
             </div>
             {/* The four steps at once, with their built-in example; the most traded market takes its place when read. */}
-            <Suspense fallback={<OnboardingStepsView onboarding={onboardingGuess} />}>
-              <OnboardingSteps onboarding={onboarding} />
+            <Suspense fallback={<OnboardingStepsView onboarding={onboardingGuess} tour={tour} />}>
+              <OnboardingSteps onboarding={onboarding} tour={tour} />
             </Suspense>
           </Collapsible>
           {/* Folded, the tutorial is gone but the agent's onboarding stays until the account has an agent (#262):
-              shown only while the box above is closed, by CSS, so it follows the fold without a reload. */}
-          <Suspense fallback={<AgentBoxView onboarding={onboardingGuess} />}>
-            <AgentBox onboarding={onboarding} />
+              shown only while the box above is closed, by CSS, so it follows the fold without a reload. In the tour
+              test's `no-tour` arm (#194), always: the four steps, with their agent's box, aren't shown. */}
+          <Suspense fallback={<AgentBoxView onboarding={onboardingGuess} tour={tour} />}>
+            <AgentBox onboarding={onboarding} tour={tour} />
           </Suspense>
         </>
       ) : null}
@@ -380,23 +391,45 @@ export async function MarketsView({
 
 /** The four steps of "How it works", once the tutorial's state is known. */
 /** The tutorial once the viewer is read; `OnboardingStepsView` is the same, synchronously, for the placeholder. */
-async function OnboardingSteps({ onboarding }: { onboarding: Promise<Onboarding> }) {
-  return <OnboardingStepsView onboarding={await onboarding} />;
+async function OnboardingSteps({ onboarding, tour }: { onboarding: Promise<Onboarding>; tour?: TourArm }) {
+  return <OnboardingStepsView onboarding={await onboarding} tour={tour} />;
 }
 
-function OnboardingStepsView({ onboarding: { tutorial, example, signedIn } }: { onboarding: Onboarding }) {
-  return tutorial ? <OnboardingStrip example={example} signedIn={signedIn} /> : null;
+function OnboardingStepsView({
+  onboarding: { tutorial, example, signedIn },
+  tour,
+}: {
+  onboarding: Onboarding;
+  tour?: TourArm;
+}) {
+  // In `no-tour`, the link to the tour goes once it is finished: the agent's box below is what is left of it.
+  if (!tutorial || (tour === 'no-tour' && tutorial !== 'start')) return null;
+  return <HomeTour arm={tour} example={example} signedIn={signedIn} />;
 }
 
-/** Under the folded "How it works": onboarding an AI agent, until the account has one. */
-async function AgentBox({ onboarding }: { onboarding: Promise<Onboarding> }) {
-  return <AgentBoxView onboarding={await onboarding} />;
+/**
+ * Under the folded "How it works" (always, in the tour test's `no-tour` arm, #194): onboarding an AI agent, until the
+ * account has one.
+ */
+async function AgentBox({ onboarding, tour }: { onboarding: Promise<Onboarding>; tour?: TourArm }) {
+  return <AgentBoxView onboarding={await onboarding} tour={tour} />;
 }
 
-function AgentBoxView({ onboarding: { tutorial, example, signedIn } }: { onboarding: Onboarding }) {
+function AgentBoxView({
+  onboarding: { tutorial, example, signedIn },
+  tour,
+}: {
+  onboarding: Onboarding;
+  tour?: TourArm;
+}) {
   if (!tutorial) return null;
   return (
-    <div className="-mt-4 mb-6 flex flex-wrap items-center justify-between gap-3 border border-rule bg-card px-4 py-3 peer-open:hidden">
+    <div
+      className={cn(
+        '-mt-4 mb-6 flex flex-wrap items-center justify-between gap-3 border border-rule bg-card px-4 py-3',
+        tour !== 'no-tour' && 'peer-open:hidden',
+      )}
+    >
       <div>
         <h2 className="font-serif text-[17px] leading-snug font-normal text-ink">Let your agent trade</h2>
         <p className="mt-0.5 text-[14px] leading-snug text-subtle">

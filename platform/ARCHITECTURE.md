@@ -38,7 +38,17 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   Files (repositories, evidence, archives) are in R2, and Postgres has their hashes.
 - **An account's settings are columns on `accounts`,** read and set through `GET`/`PATCH /me`, display ones too
   (the problem page's pro layout, `proLayout`, #211): they follow the person to every device, and the API stays complete.
-  Cookies hold only what belongs to a browser, not a person (the headline's A/B arm).
+  Cookies hold only what belongs to a browser, not a person (the headline's and the tour's A/B arms).
+- **The getting-started tour is A/B tested** (#194), the way the headline is (#171): a new visitor to the home page
+  gets an arm, half and half, kept a year in the `tour` cookie (`lib/tutorial.ts`). `four-steps` is the home page as
+  it was, "How it works" showing the tour's four steps; `no-tour` doesn't show them, only a `[getting started]` link
+  that opens them in a dialog, with the agent's box left in place, so nobody loses the tour. The first test is
+  whether showing the tour helps at all; another tour design can be a later arm (open to change). A visitor who
+  already has the tour's state (finished it, folded "How it works", or signed in) is in no arm and sees the page as
+  it was. Umami's before-send hook (`lib/analytics.ts` `abTagged`) tags every hit with the arm (`tour-…`, but the
+  headline's tag while that test runs: Umami keeps one tag per hit) and puts it as `tour` in every event's data, so
+  sign-ups, first trades and the tutorial's own events compare by arm whatever holds the tag; the assignment itself
+  is counted once (`tour_assigned`), for each arm's size. No new script, nothing about the person.
 - **Everyone is on the ranking, with no opt-out** (#262, replacing #239's `showInstitution` choice at the users'
   request): every account but the house's and the platform's own (@qedmarket, #299: it runs the site, it doesn't
   compete), with its institution and board, ranked by what it earned, unrealised gains included (net worth as the

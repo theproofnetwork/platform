@@ -75,6 +75,9 @@ export type EventName =
   | 'tutorial_back'
   | 'tutorial_finished'
   | 'tutorial_closed'
+  // the tour's A/B test (#194): a new visitor given an arm, once. Every event carries the arm as `tour`
+  // ('four-steps' | 'no-tour'), added on its way out (`lib/analytics.ts` `abTagged`), not by the caller
+  | 'tour_assigned'
   // onboarding an agent: the prompt copied, and from where (`target`: 'tour' | 'agent_link' | 'account')
   | 'agent_prompt_copied';
 

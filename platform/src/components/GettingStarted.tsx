@@ -7,7 +7,7 @@ import { OnboardAgent, prepareAgentPrompt, type PreparedPrompt } from '@/compone
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui';
 import { AGENT_GUIDE_PATH } from '@/lib/agent-prompt';
-import { EXPLORED_COOKIE, TOUR_VARIANT, elapsedSeconds, type TourStep } from '@/lib/tutorial';
+import { EXPLORED_COOKIE, TOUR_VARIANT, elapsedSeconds, type TourArm, type TourStep } from '@/lib/tutorial';
 import { pct } from '@/lib/format';
 import './onboarding.css';
 
@@ -482,6 +482,29 @@ function AgentSketch({ example }: { example: Example }) {
       </div>
     </div>
   );
+}
+
+/**
+ * The tour on the home page, by the visitor's A/B arm (#194, `lib/tutorial.ts`): the four steps side by side
+ * (`four-steps`, and a visitor in no arm), or, in `no-tour`, only the `[getting started]` link, which opens the same
+ * four steps in a dialog. The agent's own box stays in both (`AgentBox` in `app/markets-view.tsx`).
+ */
+export function HomeTour({
+  arm,
+  example,
+  signedIn,
+}: {
+  arm: TourArm | undefined;
+  example?: MarketJson;
+  signedIn: boolean;
+}) {
+  if (arm === 'no-tour')
+    return (
+      <div className="mb-6 text-center">
+        <GettingStarted example={example} signedIn={signedIn} />
+      </div>
+    );
+  return <OnboardingStrip example={example} signedIn={signedIn} />;
 }
 
 /**

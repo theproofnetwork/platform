@@ -1,13 +1,12 @@
 'use client';
 
 import { useEffect } from 'react';
-import { analyticsUrl } from '@/lib/analytics';
-import { headlineFromDocument, headlineTag } from '@/lib/headline';
+import { abTagged, analyticsUrl, type HitPayload } from '@/lib/analytics';
 import { reportError } from '@/lib/report-error';
 
 const BEFORE_SEND = 'proofexchangeBeforeSend';
 
-type Payload = { url?: string; referrer?: string; [key: string]: unknown };
+type Payload = HitPayload & { [key: string]: unknown };
 
 /**
  * The Umami tracker (the host-wide instance in `~/ops` on ben-docker-1, served
@@ -19,6 +18,9 @@ type Payload = { url?: string; referrer?: string; [key: string]: unknown };
  * has to exist before the tracker's first page view or that one goes out raw,
  * so it is installed here, and only then is the script added: never as a
  * plain <script> tag in the layout, which could run first.
+ *
+ * Every hit is also tagged with the visitor's A/B arms (`abTagged`): the
+ * headline's (#171) and the getting-started tour's (#194).
  *
  * Uncaught errors and unhandled promise rejections in the browser go to the
  * same website as `error` events (`lib/report-error.ts`).
@@ -39,11 +41,14 @@ export function Analytics({ src, websiteId, domain }: { src: string; websiteId: 
     const w = window as unknown as Record<string, unknown>;
     w[BEFORE_SEND] = (_type: string, payload: Payload) => {
       const origin = window.location.origin;
-      return {
-        ...payload,
-        url: payload.url && analyticsUrl(payload.url, origin),
-        referrer: payload.referrer && analyticsUrl(payload.referrer, origin),
-      };
+      return abTagged(
+        {
+          ...payload,
+          url: payload.url && analyticsUrl(payload.url, origin),
+          referrer: payload.referrer && analyticsUrl(payload.referrer, origin),
+        },
+        document.cookie,
+      );
     };
     if (document.querySelector('script[data-website-id]')) return;
     const script = document.createElement('script');
@@ -55,9 +60,6 @@ export function Analytics({ src, websiteId, domain }: { src: string; websiteId: 
     // loads the script and records nothing.
     script.dataset.domains = domain;
     script.dataset.excludeHash = 'true';
-    // The home page's headline arm (#171): every hit tagged with it, to compare bounce rates by tag.
-    const arm = headlineFromDocument(document.cookie);
-    if (arm) script.dataset.tag = headlineTag(arm);
     // Core Web Vitals, one hit per page view, through the same before-send
     // hook. Needs Umami 3.1 or later.
     script.dataset.performance = 'true';

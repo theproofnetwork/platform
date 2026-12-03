@@ -1,3 +1,6 @@
+import { headlineFromDocument, headlineTag } from '@/lib/headline';
+import { tourFromDocument, tourTag } from '@/lib/tutorial';
+
 /**
  * What page analytics may learn about a URL. Umami records the full page URL
  * and referrer of every hit, and a URL can carry things that are not ours to
@@ -57,4 +60,27 @@ export function analyticsErrorMessage(message: string, origin: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned.length > ERROR_MESSAGE_MAX ? `${cleaned.slice(0, ERROR_MESSAGE_MAX - 1)}…` : cleaned;
+}
+
+/** A hit as the Umami tracker sends it: a page view, or an event (`name`, with its `data`). */
+export type HitPayload = { url?: string; referrer?: string; tag?: string; name?: unknown; data?: unknown };
+
+/**
+ * A hit with the A/B arms kept in this browser's cookies (the headline's, `lib/headline.ts`, #171; the tour's,
+ * `lib/tutorial.ts`, #194). Its `tag` is read from the cookies when it is sent, not when the tracker loaded, so a
+ * first visit's first page view has it too. Umami keeps one tag per hit: the headline's while that test runs, else
+ * the tour's. An event also carries the tour's arm in its data (`tour`), so the tour's arms can be compared by any
+ * event (sign-up, the first trade, the tutorial's own) even while the headline test holds the tag.
+ */
+export function abTagged<P extends HitPayload>(payload: P, cookie: string): P & HitPayload {
+  const headline = headlineFromDocument(cookie);
+  const tour = tourFromDocument(cookie);
+  const tag = headline ? headlineTag(headline) : tour ? tourTag(tour) : undefined;
+  const out: P & HitPayload = { ...payload };
+  if (tag) out.tag = tag;
+  if (tour && typeof payload.name === 'string') {
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+    out.data = { ...data, tour };
+  }
+  return out;
 }

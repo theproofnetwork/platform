@@ -25,7 +25,11 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: () => undefined, getAll: () => [] }),
 }));
 // Onboarding imports its stylesheet, which the tests can't load; it plays no part here.
-vi.mock('@/components/GettingStarted', () => ({ GettingStarted: () => null, OnboardingStrip: () => null }));
+vi.mock('@/components/GettingStarted', () => ({
+  GettingStarted: () => null,
+  OnboardingStrip: () => null,
+  HomeTour: () => null,
+}));
 // The viewer, as a test sets it: signed out unless it says otherwise.
 const viewer = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@/server/auth', async (original) => ({
