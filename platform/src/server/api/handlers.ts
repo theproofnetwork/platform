@@ -20,6 +20,7 @@ import {
   commentThread,
   postComment,
   react,
+  removeComment,
 } from '../comments';
 import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
@@ -680,6 +681,17 @@ export const deleteReaction = route(async (req, params) => {
   const commentId = parseParam(params.id, S.Id, 'id');
   const reactions = await react({ commentId, accountId: principal.account.id, emoji: null });
   return respond(S.Reactions, reactions, { principal });
+});
+
+/**
+ * Remove a comment (#314): admins only, with a reason for the record. A soft delete: its replies
+ * keep their thread under a stub, and its body is never served again. Idempotent.
+ */
+export const deleteAdminComment = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const commentId = parseParam(params.id, S.Id, 'id');
+  const { reason } = await parseBody(req, S.RemoveCommentRequest);
+  return respond(S.CommentRemoval, await removeComment({ commentId, reason, by: principal.account }), { principal });
 });
 
 // -- accounts -------------------------------------------------------------------

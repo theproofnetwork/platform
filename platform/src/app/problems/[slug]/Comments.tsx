@@ -18,6 +18,12 @@ import {
   Checkbox,
   CopyButton,
   cn,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+  Field,
   Fine,
   HoverPopover,
   Note,
@@ -27,8 +33,15 @@ import {
   TabsList,
   TabsTrigger,
   SortSelect,
+  Textarea,
 } from '@/components/ui';
-import { COMMENT_PAGE, COMMENT_SEARCH_MAX, REPLY_PAGE, type CommentSort } from '@/lib/comment-limits';
+import {
+  COMMENT_PAGE,
+  COMMENT_REMOVAL_REASON_MAX,
+  COMMENT_SEARCH_MAX,
+  REPLY_PAGE,
+  type CommentSort,
+} from '@/lib/comment-limits';
 import { byOrder } from '@/lib/comment-order';
 import { Reactions, type ReactionsJson } from './Reactions';
 import { ago, shares } from '@/lib/format';
@@ -48,6 +61,8 @@ export interface CommentJson {
   agent: boolean;
   mentions: string[];
   reactions: ReactionsJson;
+  /** Removed by an admin (#314): a stub kept for its replies, with an empty body. */
+  removed: boolean;
   author: {
     handle: string;
     displayName: string;
@@ -132,7 +147,8 @@ export function Comments({
   problemId: string;
   initial: CommentListJson;
   linked?: CommentThreadJson | null;
-  viewer: { signedIn: boolean; handle: string | null };
+  /** `isAdmin`: sees the button that removes a comment (#314). The API checks again. */
+  viewer: { signedIn: boolean; handle: string | null; isAdmin?: boolean };
   /** Bumped by the page after a fill: the viewer's stake changed. */
   version: number;
 }) {
@@ -174,6 +190,8 @@ export function Comments({
   }, [focus]);
   // Replies posted here, which can land past a gap: "more replies" must not continue after one.
   const [posted, setPosted] = useState<Set<string>>(new Set());
+  // Comments an admin removed here (#314): shown removed at once, until the next poll leaves them out.
+  const [removedHere, setRemovedHere] = useState<Set<string>>(new Set());
   const [loadingMore, setLoadingMore] = useState(false);
   const listUrl = useCallback(
     (order: CommentSort, people: boolean, cursor?: string) =>
@@ -320,6 +338,12 @@ export function Comments({
       add([c]);
     },
     isPosted: (id) => posted.has(id),
+    isAdmin: viewer.isAdmin === true,
+    wasRemoved: (id) => removedHere.has(id),
+    removed: (id) => {
+      setRemovedHere((xs) => new Set(xs).add(id));
+      void refresh();
+    },
   };
 
   return (
@@ -484,6 +508,12 @@ interface Tree {
   /** A reply posted here. */
   posted: (c: CommentJson) => void;
   isPosted: (id: string) => boolean;
+  /** Sees the button that removes a comment (#314). */
+  isAdmin: boolean;
+  /** Removed here by the viewer, an admin, since the last poll. */
+  wasRemoved: (id: string) => boolean;
+  /** A comment the viewer, an admin, just removed. */
+  removed: (id: string) => void;
 }
 
 /**
@@ -499,6 +529,7 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
 
   const replies = tree.children(c.id);
   const remaining = Math.max(0, c.replyCount - replies.length);
+  const removed = c.removed || tree.wasRemoved(c.id);
 
   async function more() {
     setBusy(true);
@@ -525,8 +556,10 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
         anchor={tree.focus === c.id && tree.anchored}
         you={tree.you}
         canReact={tree.canReply}
+        removed={removed}
+        onRemoved={tree.isAdmin ? () => tree.removed(c.id) : undefined}
         onReply={
-          tree.canReply
+          tree.canReply && !removed
             ? () => {
                 track('reply_opened');
                 setReplying(true);
@@ -720,7 +753,13 @@ function LinkedThread({ linked, tree }: { linked: CommentThreadJson; tree: Tree 
       <Thread c={linked.comment} tree={tree} />
     ) : (
       <>
-        <CommentItem c={linked.ancestors[i]} you={tree.you} canReact={tree.canReply} />
+        <CommentItem
+          c={linked.ancestors[i]}
+          you={tree.you}
+          canReact={tree.canReply}
+          removed={linked.ancestors[i].removed || tree.wasRemoved(linked.ancestors[i].id)}
+          onRemoved={tree.isAdmin ? () => tree.removed(linked.ancestors[i].id) : undefined}
+        />
         <div className="mb-2 ml-1.5 border-l-2 border-rule-strong pl-5 max-sm:pl-3">{level(i + 1)}</div>
       </>
     );
@@ -738,6 +777,8 @@ function CommentItem({
   anchor = false,
   you,
   canReact,
+  removed = c.removed,
+  onRemoved,
   onReply,
 }: {
   c: CommentJson;
@@ -747,6 +788,10 @@ function CommentItem({
   anchor?: boolean;
   you: string | null;
   canReact: boolean;
+  /** Removed by an admin (#314): only a stub shows, so its replies keep their place. */
+  removed?: boolean;
+  /** The viewer is an admin: a button removes the comment, and this runs once it is. */
+  onRemoved?: () => void;
   onReply?: () => void;
 }) {
   return (
@@ -766,13 +811,17 @@ function CommentItem({
           </Link>
           {c.author.banned && <Badge tone="down">banned</Badge>}
           {c.author.isYou && <span>(you)</span>}
-          <Stake stake={c.author.stake} />
+          {!removed && <Stake stake={c.author.stake} />}
         </div>
-        <Markdown className="my-2 pl-3" mentions={new Set(c.mentions)} you={you}>
-          {c.body}
-        </Markdown>
+        {removed ? (
+          <p className="my-2 pl-3 font-sans text-sm text-muted italic">Removed by an admin.</p>
+        ) : (
+          <Markdown className="my-2 pl-3" mentions={new Set(c.mentions)} you={you}>
+            {c.body}
+          </Markdown>
+        )}
         <div className="mt-1 mb-0.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-3 font-sans text-xs text-muted">
-          <Reactions commentId={c.id} reactions={c.reactions} canReact={canReact} />
+          {!removed && <Reactions commentId={c.id} reactions={c.reactions} canReact={canReact} />}
           {onReply && (
             <Button variant="quiet" className="underline" onClick={onReply}>
               reply
@@ -791,6 +840,7 @@ function CommentItem({
             title="Copy a link to this comment"
             onCopied={() => track('comment_link_copied')}
           />
+          {onRemoved && !removed && <RemoveComment c={c} onRemoved={onRemoved} />}
         </div>
       </div>
       <Link
@@ -802,6 +852,77 @@ function CommentItem({
         </ExactTime>
       </Link>
     </div>
+  );
+}
+
+/**
+ * An admin's button that removes a comment (#314), asking for the reason first:
+ * `DELETE /api/v1/admin/comments/{id}`. Shown to admins only; the API checks again.
+ */
+function RemoveComment({ c, onRemoved }: { c: CommentJson; onRemoved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    const res = await fetch(`/api/v1/admin/comments/${c.id}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }).catch(() => null);
+    setBusy(false);
+    if (!res) return setError('Could not reach the server.');
+    if (!res.ok) return setError(await errorText(res, 'Could not remove the comment.'));
+    setOpen(false);
+    setReason('');
+    onRemoved();
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="quiet" className="text-down underline">
+          remove
+        </Button>
+      </DialogTrigger>
+      <DialogContent closedby="closerequest" sheet={false}>
+        <DialogTitle className="mb-1 pr-8 font-serif text-lg font-normal">
+          Remove the comment by @{c.author.handle}?
+        </DialogTitle>
+        <p className="text-muted">
+          Everyone then sees “Removed by an admin.” in its place, and its replies stay. Its text is kept for the record
+          but never shown again. This can’t be undone.
+        </p>
+        <Field label="Reason (for the record; never shown in public)">
+          <Textarea
+            data-autofocus
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={COMMENT_REMOVAL_REASON_MAX}
+            className="mt-1 w-full"
+          />
+        </Field>
+        {error && (
+          <Note ok={false} className="mt-2">
+            {error}
+          </Note>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <DialogClose asChild>
+            <Button variant="ghost" size="md">
+              Cancel
+            </Button>
+          </DialogClose>
+          <Button size="md" className="bg-down" disabled={busy || !reason.trim()} onClick={() => void remove()}>
+            Remove
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

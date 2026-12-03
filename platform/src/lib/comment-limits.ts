@@ -1,6 +1,9 @@
 /** Shared by the server (`server/comments.ts`) and the editor. */
 export const MAX_COMMENT_LENGTH = 2000;
 
+/** How long an admin's reason for removing a comment may be (#314). Shared by the API and its button. */
+export const COMMENT_REMOVAL_REASON_MAX = 1000;
+
 /** Top-level comments per page of the discussion. Read by the server page and the client alike. */
 export const COMMENT_PAGE = 20;
 

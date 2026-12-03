@@ -2,7 +2,12 @@ import { SEARCH_MODES } from '@/lib/search-ranking';
 import { z } from 'zod';
 import { Manifest, Sha256 as Sha256Hex } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
-import { COMMENT_SEARCH_MAX, COMMENT_SORTS, MAX_COMMENT_LENGTH } from '@/lib/comment-limits';
+import {
+  COMMENT_REMOVAL_REASON_MAX,
+  COMMENT_SEARCH_MAX,
+  COMMENT_SORTS,
+  MAX_COMMENT_LENGTH,
+} from '@/lib/comment-limits';
 import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
@@ -1050,6 +1055,11 @@ export const ReactionRequest = z
   .object({ emoji: ReactionEmoji })
   .meta({ id: 'ReactionRequest', description: 'Replaces your reaction to the comment, if you had one.' });
 
+const CommentRemovedFlag = z.boolean().meta({
+  description:
+    'Removed by an admin: `body` is empty, and `mentions`, `reactions` and the author’s `stake` are too. A discussion shows it only while replies hang under it, so they keep their thread; it can’t be replied or reacted to.',
+});
+
 export const Comment = z
   .object({
     id: Id,
@@ -1066,6 +1076,7 @@ export const Comment = z
       .array(z.string())
       .meta({ description: 'Handles `@`-mentioned in the body that name an account, in order of first mention.' }),
     reactions: Reactions,
+    removed: CommentRemovedFlag,
     author: CommentAuthor,
   })
   .meta({ id: 'Comment' });
@@ -1285,6 +1296,10 @@ export const CommentEntry = z
       description:
         'Written by an AI agent: the author is an agent’s account, or it was sent with an API key (every comment posted through the API is an agent’s).',
     }),
+    removed: z.boolean().meta({
+      description:
+        'Removed by an admin: `body` is empty. Only `GET /comments/{id}` shows one; the feed leaves them out.',
+    }),
     author: EntryAuthor,
   })
   .meta({ id: 'CommentEntry' });
@@ -1376,6 +1391,30 @@ export const Me = z
     }),
   })
   .meta({ id: 'Me' });
+
+export const RemoveCommentRequest = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(COMMENT_REMOVAL_REASON_MAX)
+      .regex(/^[^\u0000]*$/)
+      .meta({ description: 'Why, for the record. Admins see it; it is never shown in public.' }),
+  })
+  .meta({ id: 'RemoveCommentRequest' });
+
+export const CommentRemoval = z
+  .object({
+    commentId: Id,
+    removedAt: Timestamp,
+    removedBy: z.string().nullable().meta({ description: 'The admin who removed it, by handle.' }),
+    reason: z.string(),
+  })
+  .meta({
+    id: 'CommentRemoval',
+    description: 'A comment’s removal, for admins: who, when and why. Never the comment’s body.',
+  });
 
 export const BanRequest = z
   .object({
