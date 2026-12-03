@@ -510,8 +510,8 @@ async function ListSections({
       )}
       {all.total > 0 && (
         <section id="all">
-          {/* The rows read here, then each next page appended in the browser as the end comes into view (#243): only
-              the new rows are read, never the ones already shown. */}
+          {/* The rows read here, then each next page appended in the browser by "Load more" (#243, #330): only the
+              new rows are read, never the ones already shown. */}
           <ScrollingList
             ids={all.items.map((m) => m.id)}
             query={moreQuery(h)}

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { ProblemCard } from '@/components/cards/Cards';
 import type { CardJson } from '@/lib/cards';
 import { Badge, Button } from '@/components/ui';
@@ -19,10 +19,11 @@ export function CreatorBanned() {
 }
 
 /**
- * Infinite scroll (#243): the main list's rows as the server rendered them, then each next page appended below as the
- * end comes within a screen of the viewport. Only the new page is read (`/markets/more`), never the rows already
- * shown, and nothing above the list is rendered again. The address keeps how many are shown (`?shown=`), so a reload
- * or the back button lands on the same list. Without JavaScript, "more →" is a plain link to that longer page.
+ * The main list (#243): the rows as the server rendered them, then each next page appended below when "Load more" is
+ * clicked (#330: not as the end comes into view, which kept the footer out of reach). Only the new page is read
+ * (`/markets/more`), never the rows already shown, and nothing above the list is rendered again. The address keeps how
+ * many are shown (`?shown=`), so a reload or the back button lands on the same list. Without JavaScript, "Load more"
+ * is a plain link to that longer page.
  */
 export function ScrollingList({
   children,
@@ -45,15 +46,14 @@ export function ScrollingList({
   shown: number;
   /** Rows at most, as the address can ask for. */
   max: number;
-  /** The longer page, for "more →" without JavaScript. */
+  /** The longer page, for "Load more" without JavaScript. */
   moreHref: string;
 }) {
   const [rows, setRows] = useState<MoreRow[]>([]);
   const [next, setNext] = useState(firstNext);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const ref = useRef<HTMLAnchorElement>(null);
-  // The cursor already asked for, so the observer asks for each page once.
+  // The cursor already asked for, so a second click while the page is coming doesn't ask again.
   const requested = useRef<string | null>(null);
   const seen = useRef(new Set<string>(ids));
   const total = firstShown + rows.length;
@@ -87,16 +87,6 @@ export function ScrollingList({
     }
   }, [next, total, max, query, firstShown, rows.length]);
 
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && void loadMore(), {
-      rootMargin: '0px 0px 100% 0px',
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [loadMore]);
-
   return (
     <>
       {/* Two columns of wide cards (issue #77); one on a phone. */}
@@ -114,7 +104,6 @@ export function ScrollingList({
         <nav aria-label="Pages" className="mt-3 flex justify-center font-serif text-sm">
           <Button asChild variant="quiet">
             <Link
-              ref={ref}
               href={moreHref}
               rel="next"
               scroll={false}
@@ -125,7 +114,7 @@ export function ScrollingList({
                 void loadMore();
               }}
             >
-              {pending ? 'loading…' : failed ? 'more → (try again)' : 'more →'}
+              {pending ? 'loading…' : failed ? 'Load more (try again)' : 'Load more'}
             </Link>
           </Button>
         </nav>
