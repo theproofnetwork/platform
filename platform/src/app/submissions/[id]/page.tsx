@@ -27,6 +27,7 @@ import { findSubmission, marketsOnPair, readerOf } from '@/server/views';
 import { MarketContract } from '@/app/problems/[slug]/MarketContract';
 import { OperatorActions } from './OperatorActions';
 import { RefreshWhile } from './RefreshWhile';
+import { TitleText } from '@/components/TitleText';
 
 export const dynamic = 'force-dynamic';
 
@@ -81,7 +82,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">
         {problem ? (
           <Link href={problem.url} className="hover:underline">
-            {problem.title}
+            <TitleText title={problem.title} />
           </Link>
         ) : (
           'a challenge'
@@ -237,7 +238,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
             {counted.map((m) => (
               <li key={m.id} className="flex justify-between gap-3">
                 <Link href={m.url} className="hover:underline">
-                  {m.question}
+                  <TitleText title={m.question} />
                 </Link>
                 <span className="shrink-0 text-muted">
                   {m.status === 'resolved' && m.resolvedOutcome

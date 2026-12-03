@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { MarketJson } from '@/components/market-types';
 import { Button, ConfirmDialog, Field, Note, Textarea } from '@/components/ui';
 import { money } from '@/lib/format';
+import { plainTitle } from '@/lib/title-math';
 
 /** As the API takes it (`S.MarketActionRequest`). */
 const MAX_REASON = 1000;
@@ -97,7 +98,7 @@ export function MarketAdmin({ market, onDone }: { market: MarketJson; onDone: ()
           </Button>
         )}
         <ConfirmDialog
-          title={`Void ${market.question}?`}
+          title={`Void ${plainTitle(market.question)}?`}
           description={
             <>
               It ends for good without an outcome, and every order is reversed: {preview?.refunds.length ?? 0}{' '}

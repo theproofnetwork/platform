@@ -3,6 +3,7 @@
 import { CopyField, Dialog, DialogContent, DialogTitle } from '@/components/ui';
 import { ShareButtons } from '@/components/ShareDialog';
 import { track } from '@/lib/track';
+import { plainTitle } from '@/lib/title-math';
 
 /** Set once the first-trade screen has shown in this browser: it shows once, never again (#171). */
 export const FIRST_TRADE_KEY = 'qedmarket:first-trade';
@@ -27,8 +28,8 @@ export function markFirstTradeShown(): void {
 /** What a first trade says, to copy or post: "I bet that … will be proved by …. What do you think?" */
 export function firstTradeStatement(t: { side: 'yes' | 'no'; title: string; due: string }): string {
   return t.side === 'yes'
-    ? `I bet that ${t.title} will be proven in Lean by ${t.due}. What do you think?`
-    : `I bet that ${t.title} won't be proven in Lean by ${t.due}. What do you think?`;
+    ? `I bet that ${plainTitle(t.title)} will be proven in Lean by ${t.due}. What do you think?`
+    : `I bet that ${plainTitle(t.title)} won't be proven in Lean by ${t.due}. What do you think?`;
 }
 
 const COLORS = ['#1a7f37', '#b31b1b', '#1f4e8c', '#1d1d1d', '#c9a227'];

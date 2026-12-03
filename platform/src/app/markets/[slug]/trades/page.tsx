@@ -9,6 +9,8 @@ import { problemPath } from '@/lib/links';
 import { toWire } from '@/server/api/http';
 import { findMarket, marketOrders } from '@/server/views';
 import { TapeTable } from '@/app/problems/[slug]/TapeTable';
+import { TitleText } from '@/components/TitleText';
+import { plainTitle } from '@/lib/title-math';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +24,7 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const market = await findMarket(decodeURIComponent((await params).slug));
-  return market ? { title: `Trades · ${market.question} · qedmarket` } : {};
+  return market ? { title: `Trades · ${plainTitle(market.question)} · qedmarket` } : {};
 }
 
 /**
@@ -46,7 +48,9 @@ export default async function TradesPage({ params, searchParams }: Props) {
           ← back to the problem
         </Link>
       </div>
-      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">{market.question}</h1>
+      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
+        <TitleText title={market.question} />
+      </h1>
 
       <div className="mt-10">
         <SectionHeading className="mb-3">

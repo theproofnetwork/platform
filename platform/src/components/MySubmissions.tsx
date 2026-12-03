@@ -15,6 +15,7 @@ import {
   statusClass,
   type SubmissionJson,
 } from '@/lib/submissions';
+import { TitleText } from '@/components/TitleText';
 
 /** A submission with the problem it is for, where a list spans problems (the portfolio). */
 export type MySubmission = SubmissionJson & { problem?: { number: number; slug: string; title: string } };
@@ -59,7 +60,7 @@ export function MySubmissions({ items, showProblem = false }: { items: MySubmiss
                     {s.problem ? (
                       <Link href={problemPath(s.problem)} className="hover:underline">
                         <span className="mr-1.5 font-mono text-xs text-muted">{shortId(s.problem.number)}</span>
-                        {s.problem.title}
+                        <TitleText title={s.problem.title} />
                       </Link>
                     ) : (
                       '—'

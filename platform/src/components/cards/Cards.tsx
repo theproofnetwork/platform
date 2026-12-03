@@ -20,6 +20,8 @@ import { cn, Tip } from '@/components/ui';
 import { PredictionPlot } from './PredictionPlot';
 import { Sparkline } from './Sparkline';
 import { VerifierMark } from './VerifierMark';
+import { TitleText } from '@/components/TitleText';
+import { plainTitle } from '@/lib/title-math';
 
 /**
  * A problem in a list (issue #77): a challenge card when two or more of its
@@ -78,7 +80,7 @@ function Frame({
 }) {
   return (
     <article
-      aria-label={title}
+      aria-label={plainTitle(title)}
       className={cn(
         'group relative border border-rule bg-card px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors hover:border-rule-strong',
         size === 'large' && 'py-4',
@@ -113,10 +115,10 @@ function Title({ href, title, size }: { href: string; title: string; size: CardS
     >
       {/* The full title, shown above the card on hover when this one is cut off. */}
       <span data-title-full aria-hidden="true">
-        {title}
+        <TitleText title={title} />
       </span>
       <Link href={href} className="relative z-10 hover:underline">
-        {title}
+        <TitleText title={title} />
       </Link>
     </h3>
   );
