@@ -51,7 +51,7 @@ export function tagQuery(tag: string): string {
   return tag.includes(' ') ? `tag:"${tag}"` : `tag:${tag}`;
 }
 
-/** The home page listing the problems with a tag. */
+/** The home page listing the problems with a tag: its filter bar's tag (#336), shown as a chip. */
 export function tagHref(tag: string): string {
-  return `/?${new URLSearchParams({ q: tagQuery(tag) }).toString()}`;
+  return `/?${new URLSearchParams({ tag }).toString()}`;
 }

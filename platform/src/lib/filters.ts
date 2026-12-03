@@ -63,8 +63,8 @@ export function matchOf(v: string | readonly string[] | undefined): 'and' | 'or'
 }
 
 /** The values in the order of `order`, the ones it doesn't know last, in the order given: one list has one address. */
-export function inOrder(values: readonly string[], order: readonly string[]): string[] {
-  const at = (v: string) => {
+export function inOrder<T extends string>(values: readonly T[], order: readonly string[]): T[] {
+  const at = (v: T) => {
     const i = order.indexOf(v);
     return i < 0 ? order.length : i;
   };

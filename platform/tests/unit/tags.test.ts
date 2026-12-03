@@ -24,11 +24,16 @@ describe('tags', () => {
     expect(normalizeTags(['ok', '<no>'])).toHaveProperty('error');
   });
 
-  it('link to a search the search syntax reads back', () => {
+  it('link to the home page with the tag, and to a search the search syntax reads back', () => {
     expect(tagQuery('number theory')).toBe('tag:"number theory"');
     expect(tagQuery('primes')).toBe('tag:primes');
-    const q = new URL(tagHref('millennium problem'), 'http://x').searchParams.get('q')!;
-    expect(parseSearch(q).node).toEqual({ kind: 'tag', op: '=', value: 'millennium problem' });
+    // The filter bar's tag (#336); tests/unit/home-query.test.ts reads it back as this search.
+    expect(tagHref('millennium problem')).toBe('/?tag=millennium+problem');
+    expect(parseSearch(tagQuery('millennium problem')).node).toEqual({
+      kind: 'tag',
+      op: '=',
+      value: 'millennium problem',
+    });
   });
 
   it('are a search field: tag: and tags:, negated, with bad values searched as text', () => {
