@@ -5,7 +5,7 @@ import { notFound } from 'next/navigation';
 import type { MarketJson } from '@/components/market-types';
 import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { ShareDialog } from '@/components/ShareDialog';
-import { Button, Fine, KeyValue, Panel } from '@/components/ui';
+import { Button, CodeBlock, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day } from '@/lib/format';
 import { submitPath, userPath } from '@/lib/paths';
 import { submissionSourcePath } from '@/lib/source-view';
@@ -14,6 +14,7 @@ import {
   isExport,
   isPending,
   isPlainHttps,
+  messageParts,
   repoName,
   HELD_TEXT,
   STATUS_LABEL,
@@ -28,6 +29,7 @@ import { MarketContract } from '@/app/problems/[slug]/MarketContract';
 import { OperatorActions } from './OperatorActions';
 import { RefreshWhile } from './RefreshWhile';
 import { RunSteps } from './RunSteps';
+import { TitleText } from '@/components/TitleText';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,6 +74,8 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
   const uploaded = isExport(s.locator) ? s.locator : null;
   const git = isExport(s.locator) ? null : s.locator.git;
   const pending = isPending(s.status);
+  // The end of a failed step's log comes on lines of its own (#313): plain text, in a block of its own.
+  const message = s.message && !pending ? messageParts(s.message) : null;
   const params_ = isExport(s.locator) ? [] : Object.entries(s.locator.params);
   // Admins can move a stalled submission on (issue #109).
   const operator = s.status === 'stalled' && (await viewerFromHeaders(await headers()))?.isAdmin === true;
@@ -83,7 +87,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">
         {problem ? (
           <Link href={problem.url} className="hover:underline">
-            {problem.title}
+            <TitleText title={problem.title} />
           </Link>
         ) : (
           'a challenge'
@@ -103,8 +107,13 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           {s.status !== 'passed' && (
             <span className="block">Private: only its submitter and the admins see it, unless it passes.</span>
           )}
-          {s.message && !pending && <span className="block text-ink">{s.message}</span>}
+          {message && <span className="block text-ink">{message.words}</span>}
         </p>
+        {message?.log && (
+          <CodeBlock wrap className="mb-2 max-h-80 overflow-y-auto" aria-label="The end of the failed step’s log">
+            {message.log}
+          </CodeBlock>
+        )}
         {s.reason && (
           <KeyValue label="Reason">
             <span className="font-mono text-[13px]">{s.reason}</span>
@@ -240,7 +249,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
             {counted.map((m) => (
               <li key={m.id} className="flex justify-between gap-3">
                 <Link href={m.url} className="hover:underline">
-                  {m.question}
+                  <TitleText title={m.question} />
                 </Link>
                 <span className="shrink-0 text-muted">
                   {m.status === 'resolved' && m.resolvedOutcome

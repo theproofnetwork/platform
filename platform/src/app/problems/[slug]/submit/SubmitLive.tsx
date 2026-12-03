@@ -42,6 +42,7 @@ import {
   HELD_TEXT,
   isExport,
   locatorName,
+  messageParts,
   STATUS_LABEL,
   statusClass,
   SUBMIT_MESSAGES,
@@ -60,6 +61,7 @@ import { useDraft } from '@/components/useDraft';
 import { saveDraft, submitDraft, submitKey } from '@/lib/drafts';
 import { track } from '@/lib/track';
 import { ExportForm } from './ExportForm';
+import { TitleText } from '@/components/TitleText';
 
 export interface SubmitInitial {
   problem: { id: string; number: number; title: string; url: string; markets: MarketJson[] };
@@ -153,7 +155,9 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
         </Link>{' '}
         · Submit a proof
       </div>
-      <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{problem.title}</h1>
+      <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">
+        <TitleText title={problem.title} />
+      </h1>
       {passed.length > 0 && <Solved submission={passed[passed.length - 1]} />}
 
       {all.length > 1 && (
@@ -536,7 +540,7 @@ function SubmissionsTable({
                     <span className="font-mono">{locatorName(s.locator)}</span>
                   )}
                 </Td>
-                <Td className={statusClass(s.status)} title={s.message ?? undefined}>
+                <Td className={statusClass(s.status)} title={s.message ? messageParts(s.message).words : undefined}>
                   {STATUS_LABEL[s.status]}
                   {s.held && (
                     <span className="text-faint" title={HELD_TEXT}>

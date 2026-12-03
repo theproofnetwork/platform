@@ -1,4 +1,6 @@
+import { Tip } from '@/components/ui';
 import { balance } from '@/lib/format';
+import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
 
 /**
  * The settings page's head (#78): the account's name and handle, and beside them, in a column of their own, its
@@ -10,12 +12,15 @@ export function AccountSummary({
   balanceMicro,
   email,
   institution,
+  institutionPublic = true,
 }: {
   displayName: string;
   handle: string;
   balanceMicro: bigint;
   email: string;
   institution: string | null;
+  /** Whether others see it yet (#343); when not, hovering it says why. */
+  institutionPublic?: boolean;
 }) {
   return (
     <section className="flex flex-wrap items-start gap-x-10 gap-y-5">
@@ -36,7 +41,22 @@ export function AccountSummary({
         {institution && (
           <>
             <dt className="text-muted">Institution</dt>
-            <dd>{institution}</dd>
+            <dd>
+              {institutionPublic ? (
+                institution
+              ) : (
+                <Tip content={`Others don't see it yet. ${INSTITUTION_HIDDEN_TEXT}`}>
+                  <span
+                    tabIndex={0}
+                    data-institution-hidden
+                    aria-label={`${institution}. Others don't see it yet. ${INSTITUTION_HIDDEN_TEXT}`}
+                    className="cursor-help underline decoration-dotted underline-offset-2"
+                  >
+                    {institution}
+                  </span>
+                </Tip>
+              )}
+            </dd>
           </>
         )}
       </dl>

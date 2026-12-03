@@ -4,6 +4,17 @@ import type { Plan, PlannedStep } from './expand';
 export type Verdict = { verdict: 'passed' | 'rejected' | 'couldnt_finish'; reason: string; message: string };
 
 /**
+ * A report as the platform keeps it. `tail`: the end of the step's log, added by the platform (never sent by a
+ * node) when a step that runs submitted code failed in a submission's run (#313, `server/compute/log-tail.ts`).
+ */
+export type KeptReport = StepReport & { tail?: string };
+
+/** Why a step ended as it did, in words, with the end of its log when there is one: plain text, on lines after the first. */
+function told(message: string, r: KeptReport | undefined): string {
+  return r?.tail ? `${message} The end of its log:\n${r.tail}` : message;
+}
+
+/**
  * The verdict of a run, from what nodes report. Pure and the only place that
  * decides: a node never sends a verdict.
  *
@@ -14,7 +25,7 @@ export type Verdict = { verdict: 'passed' | 'rejected' | 'couldnt_finish'; reaso
  *
  * The reports must make sense (`problem`); each group's are checked when they arrive.
  */
-export function decide(entry: Plan, reports: StepReport[]): Verdict {
+export function decide(entry: Plan, reports: KeptReport[]): Verdict {
   const couldnt = (reason: string, message: string): Verdict => ({ verdict: 'couldnt_finish', reason, message });
   const rejected = rejection(entry, reports);
   if (rejected) return rejected;
@@ -25,10 +36,10 @@ export function decide(entry: Plan, reports: StepReport[]): Verdict {
     if (!r) return couldnt('verifier_error', `Step "${step.name}" had no input to run on.`);
     if (r.end.kind === 'limit') {
       const reason = { memory: 'out_of_memory', time: 'timeout' }[r.end.limit as string] ?? `${r.end.limit}_limit`;
-      return couldnt(reason, `Step "${step.name}" reached its ${r.end.limit} limit.`);
+      return couldnt(reason, told(`Step "${step.name}" reached its ${r.end.limit} limit.`, r));
     }
     if (step.fetch && r.verdict) return couldnt(r.verdict.reason, r.verdict.message);
-    if (!endedWell(r)) return couldnt('verifier_error', `Step "${step.name}" failed.`);
+    if (!endedWell(r)) return couldnt('verifier_error', told(`Step "${step.name}" failed.`, r));
     if (!step.check) continue;
     if (!r.verdict) return couldnt('verifier_error', `The check "${step.name}" gave no verdict.`);
     if (r.verdict.status !== 'accept') return couldnt(r.verdict.reason, r.verdict.message);
@@ -42,7 +53,7 @@ export function decide(entry: Plan, reports: StepReport[]): Verdict {
  * 126 and up also mean it couldn't start or was killed. It decides a run, so
  * the rest of it needn't go on.
  */
-export function rejection(entry: Plan, reports: StepReport[]): Verdict | null {
+export function rejection(entry: Plan, reports: KeptReport[]): Verdict | null {
   const by = byStep(reports);
   for (const step of entry.steps) {
     const r = by.get(step.name);
@@ -53,7 +64,7 @@ export function rejection(entry: Plan, reports: StepReport[]): Verdict | null {
     // To go on later isn't to fail.
     const again = r?.end.kind === 'exited' && r.end.code === AGAIN && step.outputs.some((o) => o.grows);
     if (step.rejectOnFailure && failed && !again) {
-      return { verdict: 'rejected', reason: step.rejectOnFailure, message: `Step "${step.name}" failed.` };
+      return { verdict: 'rejected', reason: step.rejectOnFailure, message: told(`Step "${step.name}" failed.`, r) };
     }
   }
   return null;
@@ -111,7 +122,7 @@ export function nextGroups(
   return [...ready];
 }
 
-function byStep(reports: StepReport[]): Map<string, StepReport> {
+function byStep<R extends StepReport>(reports: R[]): Map<string, R> {
   return new Map(reports.map((r) => [r.step, r]));
 }
 

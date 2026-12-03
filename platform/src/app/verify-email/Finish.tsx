@@ -1,7 +1,6 @@
 'use client';
 
 import { CHECK_MARK_PROBLEM, hasCheckMark } from '@/lib/names';
-import { useRouter } from 'next/navigation';
 import { track } from '@/lib/track';
 import { useState } from 'react';
 import { OnboardingCard } from '@/components/OnboardingCard';
@@ -23,16 +22,16 @@ export function Finish({
   needsPassword: boolean;
   next: string;
 }) {
-  const router = useRouter();
   const [name, setName] = useState('');
   const [nameSet, setNameSet] = useState(!needsName);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // A full load, not a client navigation (#331): the navbar sits in the root layout, which a soft navigation and
+  // `router.refresh()` keep from the cache (`SignOutButton`, #263), so it went on showing the first handle.
   function leave() {
-    router.push(next);
-    router.refresh();
+    window.location.assign(next);
   }
 
   async function submitName(e: React.FormEvent) {
@@ -53,7 +52,9 @@ export function Finish({
     setNameSet(true);
     track('finish_step', { target: 'name' });
     if (!needsPassword) return leave();
-    setBusy(false);
+    // The password comes next, on this page: load it again, so the navbar shows the new name. The page then asks
+    // for the password only, as the name is saved.
+    window.location.reload();
   }
 
   async function submitPassword(e: React.FormEvent) {

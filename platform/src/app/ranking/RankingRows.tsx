@@ -4,9 +4,10 @@ import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
-import { money, pct, signedMoney } from '@/lib/format';
+import { compactMoney, pct, showsAsZero, signedCompactMoney, signedPctTwoFigures } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 import { institutionBoardPath } from '@/lib/nav';
+import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
 
 /** A ranking row as the page hands it over: amounts as strings of micro-units. */
 export interface RankRow {
@@ -19,6 +20,8 @@ export interface RankRow {
   official: boolean;
   /** The institution it signed up from (#239, #262); `null` for an agent's account. */
   institution: string | null;
+  /** It has an institution that isn't shown yet (#343): a greyed placeholder that says why on hover. */
+  institutionHidden: boolean;
   netWorthMicro: string;
   profitMicro: string;
   roi: number | null;
@@ -58,6 +61,13 @@ export function shownRows(
 }
 
 /** Green for a gain, red for a loss. */
+/**
+ * The return as the column shows it: its two significant figures (#355), and 0% when what was earned shows as 0,
+ * the micro-units a trade leaves to the market maker (#349).
+ */
+const returnShown = (r: { roi: number | null; profitMicro: string }) =>
+  r.roi === null || showsAsZero(r.profitMicro) ? '0%' : signedPctTwoFigures(r.roi);
+
 function tone(v: number): string {
   return v > 0 ? 'text-up' : v < 0 ? 'text-down' : '';
 }
@@ -152,27 +162,42 @@ export function RankingTable({
                   </Td>
                   {withInstitution && (
                     <Td className="pl-4 font-sans text-[13px] text-muted">
-                      {r.institution && (
+                      {r.institution ? (
                         <Link href={institutionBoardPath(r.institution)} className="hover:underline">
                           {r.institution}
                         </Link>
+                      ) : (
+                        r.institutionHidden && (
+                          <Tip content={INSTITUTION_HIDDEN_TEXT}>
+                            <span
+                              tabIndex={0}
+                              role="img"
+                              aria-label={`Institution hidden. ${INSTITUTION_HIDDEN_TEXT}`}
+                              data-institution-hidden
+                              className="inline-block h-[1.05em] w-24 cursor-help rounded-[1px] bg-ink/80 align-middle"
+                            />
+                          </Tip>
+                        )
                       )}
                     </Td>
                   )}
                   <Td numeric className="pl-5">
-                    {money(BigInt(r.netWorthMicro), 0)}
+                    {compactMoney(r.netWorthMicro)}
                   </Td>
-                  <Td numeric className={`pl-5 ${tone(Number(r.profitMicro))}`}>
-                    {signedMoney(BigInt(r.profitMicro), 0)}
+                  <Td numeric className={`pl-5 ${showsAsZero(r.profitMicro) ? '' : tone(Number(r.profitMicro))}`}>
+                    {signedCompactMoney(r.profitMicro)}
                   </Td>
-                  <Td numeric className={`pl-5 ${r.roi === null ? 'text-faint' : tone(r.roi)}`}>
-                    {r.roi === null ? '—' : `${r.roi > 0 ? '+' : ''}${pct(r.roi, true)}`}
+                  <Td
+                    numeric
+                    className={`pl-5 ${r.roi === null ? 'text-faint' : returnShown(r) === '0%' ? '' : tone(r.roi)}`}
+                  >
+                    {r.roi === null ? '—' : returnShown(r)}
                   </Td>
                   <Td numeric className={`pl-5 ${r.winRate === null ? 'text-faint' : ''}`}>
                     {r.winRate === null ? '—' : pct(r.winRate)}
                   </Td>
                   <Td numeric className="pl-5">
-                    {money(BigInt(r.volumeMicro), 0)}
+                    {compactMoney(r.volumeMicro)}
                   </Td>
                   <Td numeric className="pl-5">
                     {r.proofs}

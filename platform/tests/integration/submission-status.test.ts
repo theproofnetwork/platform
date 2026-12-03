@@ -7,6 +7,7 @@ import { subjectOf } from '@/server/compute/submission';
 import { copySubmission } from '@/server/submissions';
 import SubmissionPage from '@/app/submissions/[id]/page';
 import { api, personWithToken } from './api-client';
+import { decide } from '../../scripts/stand-in';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 import { fakeSnapshotter, setSnapshotter, SnapshotError } from '@/server/snapshots';
 
@@ -144,5 +145,35 @@ describe('a submission’s status (issue #120)', () => {
     const html = await page(sub.id);
     expect(shownStatus(html)).toBe('queued');
     expect(html).not.toMatch(/verifying/i);
+  });
+});
+
+describe('why a run failed (#313)', () => {
+  it('F-313-AC6: the page shows the end of a failed step’s log apart from the words, as plain text', async () => {
+    const sub = await submitted();
+    const tail = ['no module Proofs.Main', '<script>alert(1)</script> **bold** [link](https://evil.example)'].join(
+      '\n',
+    );
+    await decide(db, sub.id, {
+      verdict: 'couldnt_finish',
+      reason: 'verifier_error',
+      message: `Step "plan" failed. The end of its log:\n${tail}`,
+    });
+    const html = await page(sub.id);
+    expect(html).toContain('<span class="block text-ink">Step &quot;plan&quot; failed. The end of its log:</span>');
+    const block = /<pre[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1];
+    expect(block).toBe(
+      'no module Proofs.Main\n&lt;script&gt;alert(1)&lt;/script&gt; **bold** [link](https://evil.example)',
+    );
+    expect(html).not.toContain('<script>alert');
+    expect(html).not.toContain('href="https://evil.example');
+  });
+
+  it('F-313-AC6: shows a message of one line as before, without a block', async () => {
+    const sub = await submitted();
+    await decide(db, sub.id, { verdict: 'couldnt_finish', reason: 'verifier_error', message: 'Step "plan" failed.' });
+    const html = await page(sub.id);
+    expect(html).toContain('Step &quot;plan&quot; failed.');
+    expect(html).not.toContain('<pre');
   });
 });

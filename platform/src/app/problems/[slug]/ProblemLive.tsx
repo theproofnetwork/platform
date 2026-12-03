@@ -64,6 +64,8 @@ import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
 import { TradeBox } from './TradeBox';
 import { TradingWidget } from './TradingWidget';
+import { TitleText } from '@/components/TitleText';
+import { plainTitle } from '@/lib/title-math';
 
 export interface Initial {
   problem: ProblemJson;
@@ -255,7 +257,11 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   }, [refresh, filled]);
 
   if (!market) {
-    return <h1 className="mt-2 text-[30px] leading-tight font-normal">{problem.title}</h1>;
+    return (
+      <h1 className="mt-2 text-[30px] leading-tight font-normal">
+        <TitleText title={problem.title} />
+      </h1>
+    );
   }
 
   const statement = initial.statements[market.challenge.id] ?? null;
@@ -330,10 +336,24 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               </Badge>
             )}
           </div>
-          <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">{problem.title}</h1>
+          <h1 className="mt-1 text-[32px] leading-[1.15] font-normal max-sm:text-[26px]">
+            <TitleText title={problem.title} />
+          </h1>
         </div>
         <div className="flex items-center gap-2 pt-6 max-sm:pt-0">
-          <ShareDialog url={problem.shareUrl} text={problem.question} title="Share this problem" boxed />
+          <ShareDialog
+            url={problem.shareUrl}
+            text={plainTitle(problem.question)}
+            title="Share this problem"
+            boxed
+            extras={{
+              imagePath: `/problems/${problem.number}/image`,
+              embedPath: `/embed/problems/${problem.number}`,
+              markets: markets.map((m) => ({ date: m.dueAt.slice(0, 10), label: m.label })),
+              title: plainTitle(problem.question),
+              fileName: `qedmarket-${shortId(problem.number)}`,
+            }}
+          />
           <FollowButton
             problemId={problemId}
             initial={initial.viewer.following}
@@ -612,7 +632,7 @@ function Untrusted() {
 
 /** When it was opened and by whom, and a way to report a misleading problem. */
 function Meta({ problem }: { problem: ProblemJson }) {
-  const subject = `Misleading challenge: ${shortId(problem.number)} ${problem.title}`;
+  const subject = `Misleading challenge: ${shortId(problem.number)} ${plainTitle(problem.title)}`;
   const body = [
     `Page: ${problem.url}`,
     ...problem.markets.map(
@@ -1090,7 +1110,7 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
                         href={problemPath(c.problem)}
                         className="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
                       >
-                        {c.problem.title}
+                        <TitleText title={c.problem.title} />
                       </Link>
                     </HoverCard.Trigger>
                     <HoverCard.Portal>
@@ -1129,7 +1149,7 @@ function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; c
     <>
       <p className="flex items-baseline gap-2 font-serif text-[15px] leading-snug text-ink">
         <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />
-        {m.question}
+        <TitleText title={m.question} />
       </p>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
         <dt className="text-muted">created</dt>

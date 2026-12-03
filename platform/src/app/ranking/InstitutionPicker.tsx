@@ -34,7 +34,15 @@ export function InstitutionPicker({
       </label>
       {sort && <input type="hidden" name="sort" value={sort} />}
       {order && <input type="hidden" name="order" value={order} />}
-      <NativeSelect id="ranking-board" name="institution" defaultValue={current ?? ''} submitOnChange>
+      {/* `defaultValue` is read once, so the key makes the select start again when the address changes its board:
+          a click on an institution in a row (#332), or the back button. */}
+      <NativeSelect
+        key={current ?? ''}
+        id="ranking-board"
+        name="institution"
+        defaultValue={current ?? ''}
+        submitOnChange
+      >
         <option value="">Everyone</option>
         {mine && <option value={mine.name}>{`${mine.name} (yours, ${mine.traders})`}</option>}
         {unknown && <option value={current}>{current}</option>}

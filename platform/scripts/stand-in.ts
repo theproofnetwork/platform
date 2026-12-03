@@ -95,18 +95,20 @@ export const standInChecking: Manifest = Manifest.parse({
 export interface MadeUp {
   verdict: 'passed' | 'rejected' | 'couldnt_finish';
   reason: string;
+  /** What it says beside the reason, such as the end of a failed step's log (#313). */
+  message?: string;
 }
 
 /**
  * Ends the run of a submission as if a node had reported it. One still being
  * copied is copied first, as the minute's `finishSnapshots` would.
  */
-export async function decide(db: Db, submissionId: string, { verdict, reason }: MadeUp): Promise<void> {
+export async function decide(db: Db, submissionId: string, { verdict, reason, message = '' }: MadeUp): Promise<void> {
   await copySubmission(submissionId, db);
   const now = new Date();
   const [run] = await db
     .update(runs)
-    .set({ status: 'done', result: { outcome: 'ran', verdict, reason, message: '' }, endedAt: now })
+    .set({ status: 'done', result: { outcome: 'ran', verdict, reason, message }, endedAt: now })
     .where(
       and(
         or(eq(runs.subject, subjectOf(submissionId)), like(runs.subject, `${subjectOf(submissionId)}:%`)),

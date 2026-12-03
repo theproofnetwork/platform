@@ -15,6 +15,7 @@ import {
 } from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
+import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
 import * as events from './events';
 import { queueResolutionMail } from './market-mails';
@@ -56,7 +57,9 @@ import { problemForChallenge } from './problems';
  * (A new market's maker is a row only its own transaction can see.)
  * A pause or resume also takes the lock of the
  * market's (challenge, verifier) pair (`lockPair`) after the market's, which is
- * what starting a submission's run takes (`submissions.ts`).
+ * what starting a submission's run takes (`submissions.ts`). Storing a submission
+ * takes a share of the rows of the markets it counts for before anything else
+ * (`lockCounted`, issue #205), so settlement waits for it, and they for settlement.
  */
 
 export const OUTCOMES = ['yes', 'no'] as const;
@@ -123,12 +126,14 @@ async function lockMarket(tx: Executor, marketId: string): Promise<schema.Market
 
 /**
  * The account that pays, locked. A banned one is refused here, under the lock (issue #80): a ban takes the
- * same lock, so an order or market already past the API's check can't slip in after the ban commits.
+ * same lock, so an order or market already past the API's check can't slip in after the ban commits. An admin's
+ * is refused too (#335), the platform's own excepted: it opens no markets.
  */
 async function lockAccount(tx: Executor, accountId: string): Promise<schema.Account> {
   const [account] = await tx.select().from(accounts).where(eq(accounts.id, accountId)).for('update');
   if (!account) throw new EngineError('not_found', `no account ${accountId}`);
   if (account.bannedAt) throw new EngineError('account_banned', 'this account is banned: it can read, but not write');
+  if (tradingBarred(account)) throw new EngineError('admin_cannot_trade', TRADING_BARRED_MESSAGE);
   return account;
 }
 
@@ -484,8 +489,9 @@ async function runTrade(
     // The trader and the maker, in id order, as every write that moves money between accounts takes them.
     const account = (await lockAccounts(tx, [accountId, market.makerAccountId])).find((a) => a.id === accountId);
     if (!account) throw new EngineError('not_found', `no account ${accountId}`);
-    // Under the lock a ban takes too (issue #80), as `lockAccount` refuses it.
+    // Under the lock a ban takes too (issue #80), as `lockAccount` refuses it. So is an admin's account (#335).
     if (account.bannedAt) throw new EngineError('account_banned', 'this account is banned: it can read, but not write');
+    if (tradingBarred(account)) throw new EngineError('admin_cannot_trade', TRADING_BARRED_MESSAGE);
     const board = await readBoard(tx, market);
     const index = outcomeIndex(board, outcomeId, marketId);
     const priced = priceTrade(board, index, sharesMicro, marketId);

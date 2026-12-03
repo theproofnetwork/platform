@@ -66,7 +66,9 @@ export const accounts = pgTable(
     /**
      * An admin: a signed-in session of this account gets the `admin` scope, and the account shows the official tick
      * as the platform account does. Set by operators against the database (`npm run account:admin`), never through
-     * the API, so making someone an admin needs no deploy.
+     * the API, so making someone an admin needs no deploy. Only an account with a confirmed address at
+     * qedmarket.com can be made one (`setAdmin`), and an admin's account doesn't trade, open markets or appear on the
+     * ranking (#335); the platform account's own trading is the exception.
      */
     isAdmin: boolean('is_admin').notNull().default(false),
     /**
@@ -245,9 +247,10 @@ export const agentLinks = pgTable('agent_links', {
   /** What the agent says it is, shown to the person. */
   agent: text('agent').notNull().default(''),
   /**
-   * The network the agent asked from (`networkKey`: an IPv4 address, or an
-   * IPv6 /64), or null when unknown. A browser on another one must type
-   * {@link codeHash}'s code to approve. Kept for the link's life only.
+   * Unused, always null since #191: was the network the agent asked from,
+   * which let a browser on it approve without {@link codeHash}'s code. Left
+   * for a later migration to drop, so a Worker still writing it keeps working
+   * until the deploy.
    */
   network: text('network'),
   /** SHA-256 of the short code the agent shows the person, hex. */

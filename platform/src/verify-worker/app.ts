@@ -17,6 +17,7 @@ import {
   type ImageLease,
   type Lease,
   type Resources,
+  type StepReport,
   type Upload as UploadFile,
 } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
@@ -40,6 +41,7 @@ import {
   type QueueOptions,
 } from '@/server/compute/queue';
 import { isolated } from '@/server/compute/isolated';
+import { logTail, TAIL_BYTES } from '@/server/compute/log-tail';
 import type { Db } from '@/server/ledger';
 import { closeMultipart, openMultipart, PART_BYTES, SINGLE_BYTES } from './multipart';
 import { presign, type StoreCredentials } from './presign';
@@ -479,7 +481,8 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
       const sound = Report.safeParse(wellFormed((body as { report?: unknown } | null)?.report)).success;
       throw new HttpError(400, sound ? 'unstorable' : 'invalid_body');
     }
-    const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
+    const tails = await tailsOf(deps, jobId, leaseNo.data, parsed.data.steps, now);
+    const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, { ...options, tails });
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     // Nobody is woken: this node asks for the next jobs at once, which are often short. If they aren't, the next minute's look adds a machine.
     await settleFetches(deps.db, now, jobId);
@@ -528,6 +531,78 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   const uploads = [];
   for (const file of parsed.data.files) uploads.push(await place(deps, keyOf(file), file, now));
   return json({ uploads });
+}
+
+/**
+ * The end of the log of each step that ran submitted code (`untrusted`) in a submission's run and didn't end well
+ * (#313): its submitter is told why with the verdict. A node uploads its logs before it reports. Whatever goes
+ * wrong here only leaves a tail out: the report is taken all the same.
+ */
+async function tailsOf(
+  deps: Deps,
+  jobId: string,
+  leaseNo: number,
+  reports: StepReport[],
+  now: Date,
+): Promise<Record<string, string>> {
+  const failed = reports.filter(
+    (r) =>
+      r.log &&
+      r.log.bytes > 0 &&
+      ((r.end.kind === 'exited' && r.end.code !== 0) || (r.end.kind === 'limit' && r.end.limit !== 'quota')),
+  );
+  if (failed.length === 0) return {};
+  const found = await isolated('log tails', async () => {
+    const { run } = await heldJob(deps.db, jobId, leaseNo);
+    // A submission's (`subjectOf`), not a challenge's check: what that says goes further than its author.
+    if (!run.subject.startsWith('submission:')) return {};
+    const entry = planOf(run, await reportsOf(deps.db, run.id));
+    const theirs = failed.filter((r) => entry.steps.some((s) => s.name === r.step && s.untrusted));
+    const read = await Promise.all(
+      theirs.map(async (r) => {
+        const key = `evidence/${jobId}/${leaseNo}/${r.step}.log`;
+        return [r.step, (await isolated(`the end of ${key}`, () => readTail(deps, key, now))) ?? ''];
+      }),
+    );
+    return Object.fromEntries(read.filter(([, tail]) => tail));
+  });
+  return found ?? {};
+}
+
+/** How long reading a log's end may take. */
+const TAIL_MS = 5_000;
+
+/** The last lines of a log in the store, or '' when they can't be read. Never more than `TAIL_BYTES` of it. */
+async function readTail(deps: Deps, key: string, now: Date): Promise<string> {
+  const send = deps.send ?? fetch;
+  const range = `bytes=-${TAIL_BYTES}`;
+  const res = await send(presign(deps.store, 'GET', key, 300, { range }, now), {
+    method: 'GET',
+    headers: { range },
+    signal: AbortSignal.timeout(TAIL_MS),
+  });
+  // 206: the end asked for; 200: all of it, which is only used when it is no more.
+  if ((res.status !== 206 && res.status !== 200) || !res.body) {
+    await res.body?.cancel().catch(() => {});
+    return '';
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > TAIL_BYTES) {
+      await reader.cancel().catch(() => {});
+      return '';
+    }
+    chunks.push(value);
+  }
+  // Of a log longer than what was read, the first line read is likely cut.
+  const first = /^bytes (\d+)-/.exec(res.headers.get('content-range') ?? '')?.[1];
+  const whole = res.status === 200 || first === '0';
+  return logTail(Buffer.concat(chunks), whole);
 }
 
 /** The same without the text that can't be stored. */

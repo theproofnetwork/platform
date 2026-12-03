@@ -29,6 +29,7 @@ describe('the ranking page by net worth (#268)', () => {
             isBot: false,
             official: false,
             institution: null,
+            institutionHidden: false,
             netWorthMicro: '1230000000',
             profitMicro: '230000000',
             roi: 0.23,
@@ -40,7 +41,8 @@ describe('the ranking page by net worth (#268)', () => {
       }),
     ).replace(/<[^>]+>/g, ' ');
     // Net worth before what was earned.
-    expect(html.indexOf('1,230')).toBeGreaterThan(-1);
-    expect(html.indexOf('1,230')).toBeLessThan(html.indexOf('+230'));
+    // Short, as its two significant figures (#355): 1.2k, not 1,230.
+    expect(html.indexOf('1.2k')).toBeGreaterThan(-1);
+    expect(html.indexOf('1.2k')).toBeLessThan(html.indexOf('+230'));
   });
 });

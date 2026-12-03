@@ -16,7 +16,7 @@ import {
 } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
-import { accounts, challenges, markets, submissions, verifiers, type Submission } from '@/db/schema';
+import { accounts, challenges, markets, submissions, verifiers, type Market, type Submission } from '@/db/schema';
 import { fetches, runs } from '@/db/verify-schema';
 import { VERIFY, VERIFY_EXPORT } from '@/lib/contract';
 import { checkValues, parametersOf } from '@/lib/contract/parameters';
@@ -61,6 +61,9 @@ import { afterVerdict } from './verification/outcome';
  *
  * A market paused by an admin (issue #16) still takes submissions, but holds them: they are stored and their
  * repositories copied, and their runs start once the market is resumed (`releaseHeld`).
+ *
+ * Whether the market still takes it is checked again where it is stored, under its markets' locks
+ * (`lockCounted`, issue #205): one that loses the race with settlement is refused, never stored uncounted.
  */
 export async function createSubmission(
   input: { marketId: string; accountId: string; locator: SubmissionLocator; now?: Date },
@@ -142,9 +145,7 @@ export async function createSubmission(
     .orderBy(asc(submissions.createdAt))
     .limit(1);
   const countsAt = again?.createdAt ?? now;
-  if (again ? countsAt.getTime() > market.dueAt.getTime() : now.getTime() >= market.dueAt.getTime()) {
-    throw new EngineError('market_closed', `market ${market.id} is past its due date`);
-  }
+  requireInTime(market, countsAt, again !== undefined);
   if (pair.challenge.repoUrl && !pair.challenge.bundleSha256) {
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
@@ -167,6 +168,7 @@ export async function createSubmission(
   let submission: Submission;
   try {
     submission = await database.transaction(async (tx) => {
+      await lockCounted(tx, market, countsAt, again !== undefined);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`snapshotting:${accountId}`}, 0))`);
       const [open] = await tx
         .select({ n: count() })
@@ -288,9 +290,7 @@ export async function createExportSubmission(
     .orderBy(asc(submissions.createdAt))
     .limit(1);
   const countsAt = again?.createdAt ?? now;
-  if (again ? countsAt.getTime() > market.dueAt.getTime() : now.getTime() >= market.dueAt.getTime()) {
-    throw new EngineError('market_closed', `market ${market.id} is past its due date`);
-  }
+  requireInTime(market, countsAt, again !== undefined);
   if (pair.challenge.repoUrl && !pair.challenge.bundleSha256) {
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
@@ -300,6 +300,7 @@ export async function createExportSubmission(
   let submission: Submission;
   try {
     submission = await database.transaction(async (tx) => {
+      await lockCounted(tx, market, countsAt, again !== undefined);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`snapshotting:${accountId}`}, 0))`);
       // Copies and held ones each take a place once they run, as in `createSubmission`.
       const [waiting] = await tx
@@ -347,6 +348,41 @@ export async function createExportSubmission(
   events.log('submission.created', { accountId, marketId: market.id });
   const [current] = await database.select().from(submissions).where(eq(submissions.id, submission.id));
   return { submission: current, created: true };
+}
+
+/** Refuses a submission its market can no longer take: one that counts as made after its due date. */
+function requireInTime(market: Market, countsAt: Date, again: boolean): void {
+  // A new one exactly at the due date is late; one submitted again keeps the time of the first (issue #85).
+  if (again ? countsAt.getTime() > market.dueAt.getTime() : countsAt.getTime() >= market.dueAt.getTime()) {
+    throw new EngineError('market_closed', `market ${market.id} is past its due date`);
+  }
+}
+
+/**
+ * The first step of the transaction that stores a submission (issue #205): it takes a share of the row lock of
+ * its market, and of every other open market on its pair that it counts for, which settlement (`resolveIf`)
+ * takes too. So a market settles either before the submission is stored, and the submission is refused, or after
+ * it commits, and sees it as pending. Checked before the lock, a submission made just before the due date could
+ * commit after the minute's `settleDue` had resolved its market NO, and never count. Shared, so submissions don't
+ * wait for each other; first, and in id order, since market rows come before any other lock (`engine.ts`).
+ */
+async function lockCounted(tx: Executor, market: Market, countsAt: Date, again: boolean): Promise<void> {
+  const locked = await tx
+    .select()
+    .from(markets)
+    .where(
+      and(
+        eq(markets.challengeId, market.challengeId),
+        eq(markets.verifierId, market.verifierId),
+        or(eq(markets.id, market.id), and(eq(markets.status, 'open'), gte(markets.dueAt, countsAt))),
+      ),
+    )
+    .orderBy(asc(markets.id))
+    .for('share');
+  const own = locked.find((m) => m.id === market.id);
+  if (!own) throw new EngineError('not_found', `no market ${market.id}`);
+  if (own.status !== 'open') throw new EngineError('market_not_open', `market ${own.id} is ${own.status}`);
+  requireInTime(own, countsAt, again);
 }
 
 /**

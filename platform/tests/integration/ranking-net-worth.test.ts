@@ -2,7 +2,7 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts } from '@/db/schema';
-import { coarseStakeMicro } from '@/lib/stake';
+import { coarseNearestMicro } from '@/lib/stake';
 import { resolve } from '@/server/engine';
 import { accountNetWorth } from '@/server/views';
 import { api, personWithToken } from './api-client';
@@ -66,7 +66,7 @@ describe('the ranking by net worth (#268)', () => {
   it('F-268-AC2: an account’s net worth is the navbar’s, to two significant figures', async () => {
     await field();
     const items = (await api('GET', '/ranking')).body.items as Item[];
-    for (const i of items) expect(BigInt(i.netWorthMicro)).toBe(coarseStakeMicro(await netWorth(i.handle)));
+    for (const i of items) expect(BigInt(i.netWorthMicro)).toBe(coarseNearestMicro(await netWorth(i.handle)));
     // Bob's open position counts: his net worth is above his cash.
     const [bob] = await db.select().from(accounts).where(eq(accounts.handle, 'bob'));
     expect(await netWorth('bob')).toBeGreaterThan(bob.balanceMicro);

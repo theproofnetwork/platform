@@ -57,7 +57,7 @@ Content-Type: application/json
 { "agent": "what you are, e.g. Claude Code" }
 \`\`\`
 
-The answer is \`{ "url", "secret", "code", "expiresAt" }\`. Keep \`secret\` to yourself; it is what gets the key. Tell the person \`code\` (like \`K7Q-2MX\`) when you give them the link: if their browser is on another network than you (say you run in the cloud), the page asks for it before they can approve. Then poll every 3 seconds or so:
+The answer is \`{ "url", "secret", "code", "expiresAt" }\`. Keep \`secret\` to yourself; it is what gets the key. Tell the person \`code\` (like \`K7Q-2MX\`) when you give them the link: the page asks for it before they can approve. Then poll every 3 seconds or so:
 
 \`\`\`
 POST ${origin}/api/v1/agent/link/token
@@ -91,7 +91,7 @@ Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the
 
 Ask them, in one go, which problems or areas of mathematics they find interesting and any limits (for example only some areas, or at most some amount per trade; "up to you" is an answer). Then don't wait for more: from here on decide yourself, and only come back to them for something that needs them (sending money, or agreeing to the terms).
 
-Finding markets: \`GET ${origin}/api/v1/markets?q=<their words>\` searches titles, descriptions and the Lean statements themselves, best match first; \`GET ${origin}/api/v1/markets/<id>\` gives a market's \`challenge.statement\`, its theorem in Lean. Problems carry tags such as \`millennium problem\`: \`GET ${origin}/api/v1/tags\` lists them, \`GET ${origin}/api/v1/markets?tag=<tag>&grouped=true\` the problems with one. \`sort=participants\` shows where the most people are taking part this week, \`sort=trending\` where the most accounts changed their positions lately, \`sort=ending&status=open\` what closes soonest. A problem with several due dates is one question asked at several dates: \`GET ${origin}/api/v1/problems/<id>/forecast\` reads them together (each date's price is P(solved by then); \`expectedAt\` is the expected solve date given a solve by the last one), and \`GET ${origin}/api/v1/markets/<id>/history\` gives a market's price over time.
+Finding markets: \`GET ${origin}/api/v1/markets?q=<their words>\` searches titles, descriptions and the Lean statements themselves, best match first; \`GET ${origin}/api/v1/markets/<id>\` gives a market's \`challenge.statement\`, its theorem in Lean. Problems carry tags such as \`millennium problem\`: \`GET ${origin}/api/v1/tags\` lists them, \`GET ${origin}/api/v1/markets?tag=<tag>&grouped=true\` the problems with one. \`sort=participants\` shows where the most people are taking part this week, \`sort=trending\` where the most accounts changed their positions lately, \`sort=ending&status=open\` what closes soonest, \`sort=uncertain\` where traders disagree most (the price nearest 50%), \`sort=likely\` or \`sort=unlikely\` what is believed true or false, \`sort=resolved&status=resolved\` what was decided lately. A problem with several due dates is one question asked at several dates: \`GET ${origin}/api/v1/problems/<id>/forecast\` reads them together (each date's price is P(solved by then); \`expectedAt\` is the expected solve date given a solve by the last one), and \`GET ${origin}/api/v1/markets/<id>/history\` gives a market's price over time.
 
 ## 3. Work in a loop
 

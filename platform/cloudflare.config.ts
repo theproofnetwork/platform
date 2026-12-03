@@ -10,8 +10,8 @@ const env = prod
       name: 'proofexchange-web-prod',
       domains: ['qedmarket.com', 'www.qedmarket.com'],
       url: 'https://qedmarket.com',
-      // No Umami website of its own yet: analytics stay off.
-      umamiWebsiteId: null,
+      // Website "qedmarket" in the Umami team "proofexchange" (ben-docker-1, `~/ops`), staging's until #353.
+      umamiWebsiteId: 'f9334686-7b80-4881-ad60-a74ec7474d53',
       verify: 'proofexchange-verify-prod',
       // proofexchange-prod-app: the role `app` on pg-prod, through the tunnel pg-prod (infra/cloudflare/prod).
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
@@ -26,8 +26,8 @@ const env = prod
       name: 'proofexchange-web-dev',
       domains: ['staging.qedmarket.com'],
       url: 'https://staging.qedmarket.com',
-      // Website "qedmarket" in the Umami team "proofexchange" (ben-docker-1, `~/ops`).
-      umamiWebsiteId: 'f9334686-7b80-4881-ad60-a74ec7474d53',
+      // No Umami website of its own: analytics stay off, so test traffic never mixes with production's (#353).
+      umamiWebsiteId: null,
       verify: 'proofexchange-verify-dev',
       // proofexchange-dev-app: the role `app` on pg-dev, through the tunnel pg-dev.
       hyperdrive: 'f757f61923a647b08388096266f36a8d',

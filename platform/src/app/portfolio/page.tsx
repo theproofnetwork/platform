@@ -6,7 +6,7 @@ import { positionChange, type OutcomeLabel, type PositionJson } from '@/componen
 import { PositionsTable } from '@/components/PositionsTable';
 import { SendMoney } from '@/components/SendMoney';
 import { Button, EmptyState, Hint, SectionHeading, Table, TableBody, Td, Th, ScrollArea } from '@/components/ui';
-import { day, clock, money, pct, shares, signedMoney, signedPctOf } from '@/lib/format';
+import { clock, day, money, pct, shares, showsAsZero, signedMoney, signedPctOf } from '@/lib/format';
 import { marketPath, tradePath } from '@/lib/paths';
 import { requireSessionCookie, signedInViewer } from '@/server/page-viewer';
 import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
@@ -37,7 +37,8 @@ const SUBMISSIONS_SHOWN = 50;
 /** Transfers per page of their history (issue #70). */
 const TRANSFERS_PAGE = 25;
 
-const pnlClass = (v: bigint) => (v === 0n ? '' : v < 0n ? 'text-down' : 'text-up');
+/** Red or green, unless the amount shows as zero (#349). */
+const pnlClass = (v: bigint) => (showsAsZero(v) ? '' : v < 0n ? 'text-down' : 'text-up');
 
 /**
  * The viewer's portfolio, after acceptodds' `/portfolio`: what they have

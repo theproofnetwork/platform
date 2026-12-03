@@ -5,6 +5,8 @@ import { OUTCOME } from '@/components/outcome';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day, money, pct, shares } from '@/lib/format';
 import { findTrade } from '@/server/views';
+import { TitleText } from '@/components/TitleText';
+import { plainTitle } from '@/lib/title-math';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +18,7 @@ async function find(params: Params['params']) {
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const trade = await find(params);
-  return trade ? { title: `A trade on ${trade.market.title} · qedmarket` } : {};
+  return trade ? { title: `A trade on ${plainTitle(trade.market.title)} · qedmarket` } : {};
 }
 
 /**
@@ -35,7 +37,7 @@ export default async function TradePage({ params }: Params) {
       <p className="mt-2 text-center font-sans text-[13px] text-muted">A trade on</p>
       <h1 className="mt-1 mb-6 text-center text-2xl font-normal">
         <Link href={trade.market.url} className="hover:underline">
-          {trade.market.title}
+          <TitleText title={trade.market.title} />
         </Link>
       </h1>
       <Panel>

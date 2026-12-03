@@ -30,11 +30,11 @@ export function homeQuery(sp: Record<string, string | string[] | undefined>) {
   const q = normalizeSearch(one(sp.q)) ?? undefined;
   const parsed = q ? parseSearch(q) : null;
   const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
-  // Without a `sort`, a search with words ranks by relevance, and anything else is newest first.
+  // Without a `sort`, a search with words ranks by relevance, and browsing goes by volume.
   // The menu offers the default as "" (no `sort`), so a new search goes back to best match.
   const words = rankTerms(parsed?.node ?? null).length > 0;
-  // Browsing, the markets with something going on first (#171).
-  const defaultSort: MarketSort = words ? 'relevance' : 'active';
+  // Browsing, the most traded first (Tobias, 2026-12-03; before, the latest activity, #171).
+  const defaultSort: MarketSort = words ? 'relevance' : 'volume';
   // Trending is a section of its own, not an order of the full list.
   const sorts = MARKET_SORTS.filter((s) => (s !== 'relevance' || words) && s !== defaultSort && s !== 'trending');
   const sort = sorts.find((s) => s === one(sp.sort));

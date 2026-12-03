@@ -9,6 +9,7 @@ import { submitPath } from '@/lib/paths';
 import { shortId } from '@/lib/problem-numbers';
 import { normalizeSearch, SEARCH_MAX_LENGTH } from '@/lib/search';
 import { listMarkets } from '@/server/views';
+import { TitleText } from '@/components/TitleText';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,7 +73,7 @@ async function Problems({ q }: { q: string | undefined }) {
             href={submitPath(m.problem)}
             className="min-w-0 flex-1 truncate after:absolute after:inset-0 hover:underline"
           >
-            {m.problem.title}
+            <TitleText title={m.problem.title} />
           </Link>
           <span className="shrink-0 font-sans text-[13px] text-muted max-sm:w-full max-sm:pl-15">
             <DueIn at={m.dueAt.toISOString()} />

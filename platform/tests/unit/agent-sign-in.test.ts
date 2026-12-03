@@ -1,7 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
 import { agentKeyName, CODE_LENGTH, formatAgentCode, normalizeAgentCode } from '@/server/agent-codes';
-import { formatLinkId, networkKey, normalizeLinkCode, normalizeLinkId, sameNetwork } from '@/server/agent-links';
+import { formatLinkId, normalizeLinkCode, normalizeLinkId } from '@/server/agent-links';
 import { agentGuide, agentPrompt } from '@/lib/agent-prompt';
+import { Approve } from '@/app/agent/connect/[id]/Approve';
 
 describe('agent codes', () => {
   it('read a code however it is typed: dashes, spaces, case, and O, I, L for 0, 1, 1', () => {
@@ -32,30 +35,32 @@ describe('agent link ids', () => {
   });
 });
 
-describe('agent link codes and networks', () => {
+describe('agent link codes', () => {
   it('read a code however it is typed', () => {
     expect(normalizeLinkCode('k7q-2mx')).toBe('K7Q2MX');
     expect(normalizeLinkCode('K7Q 2MXX')).toBeNull();
   });
 
-  it('match IPv4 exactly and IPv6 by its /64, never an unknown address', () => {
-    expect(networkKey('198.51.100.20')).toBe('198.51.100.20');
-    expect(networkKey('::ffff:198.51.100.20')).toBe('198.51.100.20');
-    expect(networkKey('2001:db8:0:1::5')).toBe(networkKey('2001:0db8:0000:0001:aaaa:bbbb:cccc:dddd'));
-    expect(networkKey('2001:db8:0:2::5')).not.toBe(networkKey('2001:db8:0:1::5'));
-    expect(networkKey('nonsense')).toBeNull();
-    expect(networkKey(null)).toBeNull();
-    expect(sameNetwork({ network: '198.51.100.20' }, '198.51.100.20')).toBe(true);
-    expect(sameNetwork({ network: '198.51.100.20' }, '198.51.100.21')).toBe(false);
-    expect(sameNetwork({ network: null }, null)).toBe(false);
+  it('F-191-AC3 the agent guide says to always give the person the code, whatever the network', () => {
+    const guide = agentGuide('https://example.org');
+    expect(guide).toContain(
+      'Tell the person `code` (like `K7Q-2MX`) when you give them the link: the page asks for it',
+    );
+    expect(guide).not.toMatch(/network/);
   });
+});
 
-  it('take an unknown address under next dev to be the one local machine, and nowhere else', () => {
-    vi.stubEnv('NODE_ENV', 'development');
-    expect(sameNetwork({ network: 'local' }, null)).toBe(true);
-    vi.stubEnv('NODE_ENV', 'production');
-    expect(sameNetwork({ network: 'local' }, null)).toBe(false);
-    vi.unstubAllEnvs();
+describe('the approval page', () => {
+  it('F-191-AC1 always asks for the code, with Allow off until it is typed, and warns what the key can do', () => {
+    const html = renderToStaticMarkup(
+      createElement(Approve, { id: 'ABCD-EFGH', agent: 'Claude Code', handle: 'ada', approved: false }),
+    );
+    expect(html).toContain('aria-label="Code from your agent"');
+    expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""/);
+    const text = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+    expect(text).toContain('Only allow this if you just asked your own agent to connect and it gave you this code.');
+    expect(text).toContain('bet, comment and submit in your name until you revoke its key');
+    expect(text).toContain('If someone else sent you this link, decline.');
   });
 });
 

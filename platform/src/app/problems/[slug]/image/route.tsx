@@ -5,6 +5,7 @@ import { shortId } from '@/lib/problem-numbers';
 import { cardsFor } from '@/server/cards';
 import { C, Frame, OG_SIZE, PriceChart, SERIF, cachedPreview, pct, previewFonts, trackUnfurl } from '@/server/og';
 import { findProblem, presentProblem } from '@/server/views';
+import { plainTitle } from '@/lib/title-math';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,7 +69,7 @@ async function draw(ref: string): Promise<Response> {
     yes: markets[i].yes,
   }));
   const moved = m ? change(m) : null;
-  const title = view.question;
+  const title = plainTitle(view.question);
   const titleSize = title.length > 80 ? 42 : title.length > 50 ? 48 : title.length > 34 ? 54 : 60;
   const resolved = m?.status === 'resolved' ? m.resolvedOutcome : null;
   // Counts only where they speak for the problem: several markets, a crowd of traders.

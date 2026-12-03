@@ -15,7 +15,7 @@ import {
   type StepReport,
 } from '@/lib/contract';
 import { plan } from '@/lib/contract/expand';
-import { decide, nextGroups, problem } from '@/lib/contract/verdict';
+import { decide, nextGroups, problem, rejection, type KeptReport } from '@/lib/contract/verdict';
 
 const sha = 'a'.repeat(64);
 const image = `ghcr.io/x/y@sha256:${sha}`;
@@ -449,5 +449,57 @@ describe('what a node says it has (#23)', () => {
     const many = Array.from({ length: MAX_HELD_IMAGES + 1 }, (_, i) => hash(i));
     expect(LeaseRequest.safeParse({ images: many }).success).toBe(false);
     expect(LeaseRequest.safeParse({ images: many.slice(1), trees: [] }).success).toBe(true);
+  });
+});
+
+describe('F-313-AC1: a failed step of submitted code says why, with the end of its log', () => {
+  const tail = 'no module WindFireConfinement.Proof';
+  // The build runs submitted code; the checks don't.
+  const untrusted = plan(
+    Manifest.parse({
+      ...raw(),
+      entrypoints: {
+        verify: {
+          ...raw().entrypoints.verify,
+          steps: raw().entrypoints.verify.steps.map((s) => (s.name === 'build' ? { ...s, untrusted: true } : s)),
+        },
+      },
+    }).entrypoints.verify,
+    [],
+  );
+  const failed = (over: Partial<StepReport>): KeptReport[] => [{ ...build({ outputs: [], ...over }), tail }];
+
+  it('rejects a failed build with the end of its log after the words, on lines of their own', () =>
+    expect(decide(untrusted, failed({ end: exited(1) }))).toEqual({
+      verdict: 'rejected',
+      reason: 'build_failed',
+      message: `Step "build" failed. The end of its log:\n${tail}`,
+    }));
+
+  it("couldn't finish, with the end of its log, when it didn't fail on its own or reached a limit", () => {
+    expect(decide(untrusted, failed({ end: exited(137) }))).toEqual({
+      verdict: 'couldnt_finish',
+      reason: 'verifier_error',
+      message: `Step "build" failed. The end of its log:\n${tail}`,
+    });
+    expect(decide(untrusted, failed({ end: { kind: 'limit', limit: 'time' } }))).toEqual({
+      verdict: 'couldnt_finish',
+      reason: 'timeout',
+      message: `Step "build" reached its time limit. The end of its log:\n${tail}`,
+    });
+  });
+
+  it('says what it said before without one', () => {
+    expect(rejection(untrusted, [build({ end: exited(1), outputs: [] })])?.message).toBe('Step "build" failed.');
+    expect(decide(untrusted, [build({ end: exited(137), outputs: [] })]).message).toBe('Step "build" failed.');
+  });
+
+  it('never takes one into a verdict that a step which ended well, or a check, decides', () => {
+    const reports: KeptReport[] = [
+      { ...build(), tail },
+      check('kernel', 'decline', { end: exited(0) }),
+      check('nanoda', 'accept'),
+    ];
+    expect(decide(untrusted, reports)).toEqual({ verdict: 'couldnt_finish', reason: 'kernel_decline', message: '' });
   });
 });
