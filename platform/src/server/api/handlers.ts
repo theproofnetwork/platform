@@ -784,7 +784,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,
-    institutionPublic: await views.institutionIsPublic(account.institution),
+    institutionPublic: account.institution !== null && account.showInstitution,
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
     proLayout: account.proLayout,

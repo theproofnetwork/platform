@@ -45,7 +45,11 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   and, as a column, by realised profit (#356: only resolved markets count, so trading against the market maker can't
   raise it; what it earned and its return were dropped, as they only restated net worth). Every account therefore has a
   profile.
-  `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
+- **Every institution is shown, and each person can hide theirs** (#370, replacing #343's "only once more than 5 are
+  from it", at the users' request): `showInstitution`, on by default (the migration turned it on for every account,
+  as the old opt-in value had been unused since #262), off on the account page. Hidden, the ranking shows the handle
+  with the institution redacted ("Hidden by its owner"), and the account isn't on its institution's board. With one
+  person from an institution, showing it says who that is: the switch is the protection.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
