@@ -30,7 +30,7 @@ describe('the institution threshold (#343)', () => {
       institutionHidden: true,
       netWorthMicro: '1000000000',
       profitMicro: '0',
-      roi: null,
+      realisedMicro: null,
       winRate: null,
       volumeMicro: '0',
       proofs: 0,

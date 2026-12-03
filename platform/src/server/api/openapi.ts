@@ -469,7 +469,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'The traders’ ranking',
       description:
-        'Every account, people and agents, by net worth (cash plus what its positions in open markets would sell for now), the most first; `sort=profit` ranks by what it earned (net worth minus what it was given, unrealised gains included). There is no opting out. The platform’s own account and the admins’ accounts, which run the site and don’t trade, are not on it.',
+        'Every account, people and agents, by net worth (cash plus what its positions in open markets would sell for now), the most first; `sort=realised` ranks by what it made in resolved markets (#356). There is no opting out. The platform’s own account and the admins’ accounts, which run the site and don’t trade, are not on it.',
       request: { query: S.RankingQuery },
       ok: { status: 200, schema: S.Ranking, description: 'The ranking.' },
     }),

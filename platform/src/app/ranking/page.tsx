@@ -26,30 +26,17 @@ const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string
     sort: 'netWorth',
     phrase: 'net worth',
     label: 'Net worth',
-    title:
-      'Cash plus what open positions would sell for now, as the navbar counts it. Rounded to two significant figures.',
+    title: 'Cash plus open positions at today’s prices, rounded',
   },
   {
-    sort: 'profit',
-    phrase: 'what they earned',
-    label: 'Earned',
-    title:
-      'Net worth (cash plus what open positions would sell for now) minus what the account was given: unrealised gains count. Rounded to two significant figures.',
+    sort: 'realised',
+    phrase: 'realised profit',
+    label: 'Realised',
+    title: 'Profit in resolved markets, rounded',
   },
-  { sort: 'roi', phrase: 'return', label: 'Return', title: 'What it earned over what it was given' },
-  {
-    sort: 'winRate',
-    phrase: 'win rate',
-    label: 'Win rate',
-    title: 'The share of resolved markets traded that made a profit',
-  },
-  {
-    sort: 'volume',
-    phrase: 'volume',
-    label: 'Volume',
-    title: 'Orders in every market, by size. Rounded to two significant figures.',
-  },
-  { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Submitted proofs that passed' },
+  { sort: 'winRate', phrase: 'win rate', label: 'Win rate', title: 'Share of resolved markets with a profit' },
+  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Total traded, rounded' },
+  { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Proofs that passed' },
 ];
 
 /** The order the page starts with; an address names an order only when it is another. */
@@ -63,7 +50,7 @@ function one(v: string | string[] | undefined): string | undefined {
 
 /**
  * The traders' ranking (issues #77, #262), what `GET /api/v1/ranking` returns: every account, by net worth (#268,
- * the default), what it earned (unrealised gains included), return, win rate, volume and accepted proofs,
+ * the default), realised profit in resolved markets (#356), win rate, volume and accepted proofs,
  * each a column to sort by. A heading links to that order, the most first; on
  * the column already sorted, to the other direction. Plain links, so it works
  * without JavaScript. Everyone is ranked alike: an agent trades on its person's
@@ -103,7 +90,11 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Ranking</h1>
       <p className="mb-4 text-center text-[15px] text-subtle">
         Everyone, by {current.phrase}
-        {current.sort === 'profit' || current.sort === 'netWorth' ? ', unrealised gains included' : ''}
+        {current.sort === 'netWorth'
+          ? ', unrealised gains included'
+          : current.sort === 'realised'
+            ? ', in resolved markets'
+            : ''}
         {institutions.length > 0 ? `, at ${joinWords(institutions, 'or')}` : ''}
         {trader ? `, matching “${trader}”` : ''}.
       </p>
@@ -237,7 +228,7 @@ async function Board({
             institutionHidden: r.institutionHidden,
             netWorthMicro: r.netWorthMicro.toString(),
             profitMicro: r.profitMicro.toString(),
-            roi: r.roi,
+            realisedMicro: r.realisedMicro === null ? null : r.realisedMicro.toString(),
             winRate: r.winRate,
             volumeMicro: r.volumeMicro.toString(),
             proofs: r.proofs,

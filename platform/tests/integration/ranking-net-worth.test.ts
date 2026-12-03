@@ -44,7 +44,7 @@ async function field() {
 }
 
 describe('the ranking by net worth (#268)', () => {
-  it('F-268-AC1: ranks by net worth by default, the most first; sort=profit still ranks by what was earned', async () => {
+  it('F-268-AC1: ranks by net worth by default, the most first; every row says what it earned', async () => {
     await field();
     const res = await api('GET', '/ranking');
     expect(res.status).toBe(200);
@@ -54,10 +54,7 @@ describe('the ranking by net worth (#268)', () => {
     expect(worths).toEqual([...worths].sort((a, b) => (a > b ? -1 : a < b ? 1 : 0)));
     expect(items.map((i) => i.rank)).toEqual(items.map((_, n) => n + 1));
 
-    const byProfit = (await api('GET', '/ranking?sort=profit')).body;
-    expect(byProfit.sort).toBe('profit');
-    const profits = (byProfit.items as Item[]).map((i) => BigInt(i.profitMicro));
-    expect(profits).toEqual([...profits].sort((a, b) => (a > b ? -1 : a < b ? 1 : 0)));
+    for (const i of items) expect(typeof i.profitMicro).toBe('string');
     // Ascending turns it round.
     const least = (await api('GET', '/ranking?sort=netWorth&order=asc')).body.items as Item[];
     expect(least.map((i) => i.handle)).toEqual(items.map((i) => i.handle).reverse());

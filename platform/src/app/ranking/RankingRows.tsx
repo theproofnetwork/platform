@@ -4,7 +4,7 @@ import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Button, cn, ScrollArea, Table, TableBody, Td, Tip } from '@/components/ui';
-import { compactMoney, pct, showsAsZero, signedCompactMoney, signedPctTwoFigures } from '@/lib/format';
+import { compactMoney, pct, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 import { institutionBoardPath } from '@/lib/nav';
 import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
@@ -23,8 +23,10 @@ export interface RankRow {
   /** It has an institution that isn't shown yet (#343): a greyed placeholder that says why on hover. */
   institutionHidden: boolean;
   netWorthMicro: string;
+  /** What it earned, net worth minus what it was given: shown on hovering the net worth (#356). */
   profitMicro: string;
-  roi: number | null;
+  /** What it made in resolved markets (#356); `null` without one traded in. */
+  realisedMicro: string | null;
   winRate: number | null;
   volumeMicro: string;
   proofs: number;
@@ -61,13 +63,7 @@ export function shownRows(
 }
 
 /** Green for a gain, red for a loss. */
-/**
- * The return as the column shows it: its two significant figures (#355), and 0% when what was earned shows as 0,
- * the micro-units a trade leaves to the market maker (#349).
- */
-const returnShown = (r: { roi: number | null; profitMicro: string }) =>
-  r.roi === null || showsAsZero(r.profitMicro) ? '0%' : signedPctTwoFigures(r.roi);
-
+/** Green above 0, red below; a win rate is toned against 50% (#356). */
 function tone(v: number): string {
   return v > 0 ? 'text-up' : v < 0 ? 'text-down' : '';
 }
@@ -171,18 +167,19 @@ export function RankingTable({
                     </Td>
                   )}
                   <Td numeric className="pl-5">
-                    {compactMoney(r.netWorthMicro)}
-                  </Td>
-                  <Td numeric className={`pl-5 ${showsAsZero(r.profitMicro) ? '' : tone(Number(r.profitMicro))}`}>
-                    {signedCompactMoney(r.profitMicro)}
+                    <Tip content={`Earned ${signedCompactMoney(r.profitMicro)}: net worth minus what was given`}>
+                      <span tabIndex={0} data-earned={r.profitMicro} className="cursor-help">
+                        {compactMoney(r.netWorthMicro)}
+                      </span>
+                    </Tip>
                   </Td>
                   <Td
                     numeric
-                    className={`pl-5 ${r.roi === null ? 'text-faint' : returnShown(r) === '0%' ? '' : tone(r.roi)}`}
+                    className={`pl-5 ${r.realisedMicro === null ? 'text-faint' : showsAsZero(r.realisedMicro) ? '' : tone(Number(r.realisedMicro))}`}
                   >
-                    {r.roi === null ? '—' : returnShown(r)}
+                    {r.realisedMicro === null ? '—' : signedCompactMoney(r.realisedMicro)}
                   </Td>
-                  <Td numeric className={`pl-5 ${r.winRate === null ? 'text-faint' : ''}`}>
+                  <Td numeric className={`pl-5 ${r.winRate === null ? 'text-faint' : tone(r.winRate - 0.5)}`}>
                     {r.winRate === null ? '—' : pct(r.winRate)}
                   </Td>
                   <Td numeric className="pl-5">

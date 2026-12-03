@@ -17,7 +17,7 @@ const row = (rank: number): RankRow => ({
   institutionHidden: false,
   netWorthMicro: '1000000000',
   profitMicro: '0',
-  roi: 0,
+  realisedMicro: null,
   winRate: null,
   volumeMicro: '0',
   proofs: 0,

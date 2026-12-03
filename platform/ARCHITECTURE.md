@@ -41,8 +41,10 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   Cookies hold only what belongs to a browser, not a person (the headline's A/B arm).
 - **Everyone is on the ranking, with no opt-out** (#262, replacing #239's `showInstitution` choice at the users'
   request): every account but the house's and the platform's own (@qedmarket, #299: it runs the site, it doesn't
-  compete), with its institution and board, ranked by what it earned, unrealised gains included (net worth as the
-  navbar counts it, minus grants and transfers). Every account therefore has a profile.
+  compete), with its institution and board, ranked by net worth (as the navbar counts it; everyone is given the same)
+  and, as a column, by realised profit (#356: only resolved markets count, so trading against the market maker can't
+  raise it; what it earned and its return were dropped, as they only restated net worth). Every account therefore has a
+  profile.
   `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,

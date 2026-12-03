@@ -33,7 +33,7 @@ describe('the ranking page by net worth (#268)', () => {
             institutionHidden: false,
             netWorthMicro: '1230000000',
             profitMicro: '230000000',
-            roi: 0.23,
+            realisedMicro: '230000000',
             winRate: 1,
             volumeMicro: '7000000',
             proofs: 0,

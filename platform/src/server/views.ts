@@ -2051,9 +2051,11 @@ export async function institutionIsPublic(institution: string | null, database: 
  *
  * - `netWorth` (#268), the default order: its net worth as the navbar counts it (`accountNetWorth`): cash plus what
  *   its positions in open markets would sell for now;
- * - `profit`: what it earned, realised or not: its net worth as the navbar counts it (`accountNetWorth`: cash plus
- *   what its positions in open markets would sell for now) minus what it was given (grants, transfers, adjustments);
- * - `roi`: that over what it was given (`null` when it was given nothing);
+ * - `realised` (#356): what it made in resolved markets, what its winning shares paid minus what its orders in them
+ *   cost (sales counting as negative cost); `null` without a resolved market traded in. Unlike net worth, no price
+ *   of a market still trading counts, so trading against the market maker can't raise it. What it earned (net
+ *   worth minus what it was given) is `profitMicro`, not an order of its own: with everyone given the same, it only
+ *   restates net worth. Its return was dropped.
  * - `winRate`: the share of resolved markets traded that made a profit;
  * - `volume`: its orders in every market, by size;
  * - `proofs`: submissions that passed.
@@ -2110,6 +2112,7 @@ export async function ranking(
     institution_hidden: boolean;
     balance: string;
     funded: string;
+    realised: string | null;
     win_rate: number | null;
     volume: string;
     proofs: number;
@@ -2136,7 +2139,8 @@ export async function ranking(
       group by o.account_id, o.market_id
     ),
     resolved as (
-      select account_id, count(*)::int as markets, count(*) filter (where profit > 0)::int as wins
+      select account_id, count(*)::int as markets, count(*) filter (where profit > 0)::int as wins,
+        sum(profit) as realised
       from per_market group by account_id
     ),
     activity as (
@@ -2149,6 +2153,7 @@ export async function ranking(
     )
     select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution, p.institution_hidden, p.listed, p.balance,
       coalesce(f.funded, 0) as funded,
+      r.realised,
       case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
       coalesce(act.volume, 0) as volume,
       coalesce(pr.proofs, 0) as proofs
@@ -2162,15 +2167,14 @@ export async function ranking(
     database,
   );
   const rows = result.rows.map((r) => {
-    const funded = BigInt(r.funded);
     const netWorth = BigInt(r.balance) + (held.get(r.id) ?? 0n);
-    const earned = netWorth - funded;
     return {
       ...r,
       netWorth,
-      earned,
-      funded,
-      roi: funded > 0n ? Number(earned) / Number(funded) : null,
+      // Net worth minus what it was given: no column of its own (#356), shown with net worth.
+      earned: netWorth - BigInt(r.funded),
+      // Only with a resolved market traded in (#356); otherwise there is nothing realised to rank.
+      realised: r.realised === null ? null : BigInt(r.realised),
       volume: BigInt(r.volume),
       proofs: Number(r.proofs),
       winRate: r.win_rate === null ? null : Number(r.win_rate),
@@ -2178,9 +2182,7 @@ export async function ranking(
   });
   type Row = (typeof rows)[number];
   const value = (r: Row): number | bigint | null =>
-    ({ netWorth: r.netWorth, profit: r.earned, roi: r.roi, winRate: r.winRate, volume: r.volume, proofs: r.proofs })[
-      sort
-    ];
+    ({ netWorth: r.netWorth, realised: r.realised, winRate: r.winRate, volume: r.volume, proofs: r.proofs })[sort];
   const sign = q.order === 'asc' ? 1 : -1;
   rows.sort((a, b) => {
     const x = value(a);
@@ -2213,8 +2215,7 @@ export async function ranking(
       url: pageUrl(userPath(r.handle)),
       netWorthMicro: coarseNearestMicro(r.netWorth),
       profitMicro: coarseNearestMicro(r.earned),
-      fundedMicro: coarseStakeMicro(r.funded > 0n ? r.funded : 0n),
-      roi: r.roi === null ? null : twoFigures(r.roi),
+      realisedMicro: r.realised === null ? null : coarseNearestMicro(r.realised),
       // In tens of percent: the exact share changes by one market's worth when a market resolves.
       winRate: r.winRate === null ? null : Math.round(r.winRate * 10) / 10,
       volumeMicro: coarseStakeMicro(r.volume),
@@ -2378,10 +2379,4 @@ export async function marketsOfProblems(
     .orderBy(asc(markets.dueAt), asc(markets.id));
   for (const m of await hydrate(rows, database, 'none')) out.get(m.problem.id)!.push(m);
   return out;
-}
-
-/** Two significant figures: 0.3521 → 0.35, −1.234 → −1.2. */
-function twoFigures(v: number): number {
-  if (v === 0 || !Number.isFinite(v)) return v;
-  return Number(v.toPrecision(2));
 }

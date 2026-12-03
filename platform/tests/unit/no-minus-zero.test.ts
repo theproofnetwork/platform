@@ -60,7 +60,7 @@ describe('no −0 (#349)', () => {
       institutionHidden: false,
       netWorthMicro: '999999998',
       profitMicro: '-2',
-      roi: -0.000000002,
+      realisedMicro: '-2',
       winRate: null,
       volumeMicro: '10000000',
       proofs: 0,
@@ -70,12 +70,10 @@ describe('no −0 (#349)', () => {
     const tiny = render(row);
     expect(tiny).not.toContain('−0');
     expect(tiny).not.toContain('-0.0%');
-    expect(tiny).toContain('>0%<');
     expect(tiny).not.toContain('text-down');
     expect(tiny).not.toContain('text-up');
-    const loss = render({ ...row, profitMicro: '-110000000', roi: -0.11 });
+    const loss = render({ ...row, profitMicro: '-110000000', realisedMicro: '-110000000' });
     expect(loss).toContain('−110');
-    expect(loss).toContain('−11%');
     expect(loss).toContain('text-down');
   });
 
@@ -116,5 +114,33 @@ describe('no −0 (#349)', () => {
     expect(signedPctTwoFigures(1.5)).toBe('+150%');
     expect(signedPctTwoFigures(0)).toBe('0%');
     expect(signedPctTwoFigures(-0.000000002)).toBe('−0.0000002%');
+  });
+
+  it('F-356-AC4: a win rate above 50% is green, below red, at 50% neither', () => {
+    const row = {
+      rank: 1,
+      listed: true,
+      handle: 'ada',
+      isBot: false,
+      official: false,
+      institution: null,
+      institutionHidden: false,
+      netWorthMicro: '1000000000',
+      profitMicro: '0',
+      realisedMicro: null as string | null,
+      winRate: 0.8 as number | null,
+      volumeMicro: '10000000',
+      proofs: 0,
+    };
+    const cell = (winRate: number | null) => {
+      const html = renderToStaticMarkup(
+        createElement(RankingTable, { rows: [{ ...row, winRate }], me: null, columns: 8, head: null }),
+      );
+      return html.match(/<td class="([^"]*)">[^<]*%<\/td>|<td class="([^"]*)">—<\/td>/g)!.pop()!;
+    };
+    expect(cell(0.8)).toContain('text-up');
+    expect(cell(0.3)).toContain('text-down');
+    expect(cell(0.5)).not.toMatch(/text-up|text-down/);
+    expect(cell(null)).toContain('text-faint');
   });
 });

@@ -3,7 +3,7 @@
  * trades or markets (the user, on #78): an exact count that grows by one when a market resolves shows
  * who traded in it, though trades are anonymous.
  */
-export const RANKING_SORTS = ['netWorth', 'profit', 'roi', 'winRate', 'volume', 'proofs'] as const;
+export const RANKING_SORTS = ['netWorth', 'realised', 'winRate', 'volume', 'proofs'] as const;
 export type RankingSort = (typeof RANKING_SORTS)[number];
 
 /**
