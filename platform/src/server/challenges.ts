@@ -1,11 +1,11 @@
 import type { Manifest } from '@/lib/contract';
 import { randomBytes } from 'node:crypto';
-import { and, count, eq, gt, isNull } from 'drizzle-orm';
+import { and, count, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { canonical, ChallengeLocator, type VerifierLocator } from '@/lib/locators';
-import { checkValues, parametersOf, valueOf } from '@/lib/contract/parameters';
+import { checkValues, parametersOf, valueOf, type Values } from '@/lib/contract/parameters';
 import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
 import { linkedPages } from '@/lib/market-links';
 import { slugify } from '@/lib/slug';
@@ -18,6 +18,17 @@ import type { Db } from './ledger';
 import { insertChallengeLinks, linkedProblems } from './links';
 import { siteOrigin } from './site';
 import { snapshot } from './snapshots';
+import { SnapshotError } from './snapshots/errors';
+import { generateRepository, storeGenerated, type Generated } from './snapshots/single-file';
+import {
+  importsProblem,
+  mathlibOption,
+  moduleProblem,
+  packageFiles,
+  readLeanFile,
+  singleFileOptions,
+  type MathlibOption,
+} from '@/lib/single-file';
 
 /**
  * Challenges and verifiers: immutable locators with a human name. A new
@@ -52,7 +63,20 @@ export interface CreateChallengeInput {
   locator: ChallengeLocator;
   createdBy: string;
   slug?: string;
+  /**
+   * One Lean file instead of `locator.git` (#137): the platform writes the package around it, at the module the
+   * verifier's `lean_module` field names, on the Mathlib commit given (null: none), and stores it as the snapshot.
+   */
+  file?: SingleFile | null;
 }
+
+export interface SingleFile {
+  text: string;
+  mathlib: string | null;
+}
+
+/** Single-file challenges an account may make per day: each is a snapshot kept for good. */
+const FILES_PER_DAY = 20;
 
 /**
  * Store a challenge, or return the existing one with the same locator: a
@@ -83,12 +107,17 @@ export async function createChallenge(
   const [verifier] = await database.select().from(verifiers).where(eq(verifiers.id, input.verifierId));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
   const { source, fields } = parametersOf(verifier).challenge;
-  if (source === 'required' && !git)
+  const file = input.file ?? null;
+  if (file && git) throw new ApiError(400, 'validation_error', 'give a repository or a file, not both');
+  if (source === 'required' && !git && !file)
     throw new ApiError(400, 'validation_error', 'git: the verifier needs a repository');
   if (source === 'none' && git) throw new ApiError(400, 'validation_error', 'git: the verifier takes no repository');
   const checked = checkValues(fields, parsed.data.params);
   if ('problem' in checked) throw new ApiError(400, 'validation_error', `params.${checked.problem}`);
   const params = checked.values;
+  // The repository the platform writes for a single file, named by its commit as a repository is (#137).
+  const generated = file ? await fromFile(file, verifier, params) : null;
+  const commit = git?.commit ?? generated?.snapshot.commit ?? null;
   const tree = parseStorable(input.description ?? '');
   if (!tree) {
     throw new ApiError(400, 'validation_error', `a description nests at most ${MAX_MARKDOWN_DEPTH} levels deep`);
@@ -102,7 +131,7 @@ export async function createChallenge(
         and(
           eq(challenges.verifierId, verifier.id),
           git ? eq(challenges.repoUrl, git.repoUrl) : isNull(challenges.repoUrl),
-          git ? eq(challenges.commit, git.commit) : isNull(challenges.commit),
+          commit ? eq(challenges.commit, commit) : isNull(challenges.commit),
           eq(challenges.params, params),
         ),
       );
@@ -113,7 +142,9 @@ export async function createChallenge(
 
   const moduleName = valueOf(fields, 'lean_module', params);
   const theorem = valueOf(fields, 'lean_name', params);
-  const taken = git ? await snapshot(git, moduleName ? modulePath(moduleName) : undefined, input.createdBy) : null;
+  const taken = git
+    ? await snapshot(git, moduleName ? modulePath(moduleName) : undefined, input.createdBy)
+    : generated && (await storeFile(generated, file!, input.createdBy, database));
   try {
     const challenge = await withFreeSlug(input.slug ?? slugify(input.title, 'challenge'), !!input.slug, (slug) =>
       database.transaction(async (tx) => {
@@ -127,7 +158,7 @@ export async function createChallenge(
             verifierId: verifier.id,
             params,
             repoUrl: git?.repoUrl ?? null,
-            commit: git?.commit ?? null,
+            commit,
             sha256: taken?.snapshot.sha256 ?? null,
             bundleSha256: taken?.snapshot.bundleSha256 ?? null,
             sourcesSha256: taken?.sources?.sha256 ?? null,
@@ -150,6 +181,75 @@ export async function createChallenge(
     if (raced) return { challenge: raced, created: false };
     throw err;
   }
+}
+
+/**
+ * The repository of a single-file challenge (#137), refused with a reason when the file can't be one: too large,
+ * not UTF-8, or importing modules that neither Lean nor the chosen Mathlib has. The file is untrusted: it is only
+ * read here for its imports, and written into the repository as it is.
+ */
+async function fromFile(file: SingleFile, verifier: Verifier, params: Values): Promise<Generated> {
+  const { source, fields } = parametersOf(verifier).challenge;
+  const options = singleFileOptions({ source, fields, versions: verifier.versions ?? {} });
+  if (!options) {
+    throw new ApiError(
+      422,
+      'single_file_unsupported',
+      'this verifier takes no challenge from a single file: give a repository',
+    );
+  }
+  let mathlib: MathlibOption | null = null;
+  if (file.mathlib !== null) {
+    const found = mathlibOption(options.lean, file.mathlib);
+    if (!found) {
+      const offered = options.mathlib.map((m) => m.commit).join(', ') || 'none';
+      throw new ApiError(
+        400,
+        'validation_error',
+        `file.mathlib: this verifier offers no Mathlib ${file.mathlib} for a single file; it offers: ${offered}`,
+      );
+    }
+    mathlib = found;
+  }
+  const read = readLeanFile(file.text);
+  if ('problem' in read) throw new ApiError(422, read.problem.code, read.problem.message);
+  const moduleName = valueOf(fields, 'lean_module', params);
+  if (!moduleName) throw new ApiError(400, 'validation_error', 'params: a single file needs its module’s name');
+  const named = moduleProblem(moduleName, mathlib);
+  if (named) throw new ApiError(400, 'validation_error', `params: ${named}`);
+  const imports = importsProblem(read.text, mathlib);
+  if (imports) throw new ApiError(422, imports.code, imports.message);
+  return generateRepository(packageFiles({ module: moduleName, text: read.text, lean: options.lean, mathlib }));
+}
+
+/** Stores a new single-file challenge's snapshot, as `snapshot` gives a repository's. */
+async function storeFile(generated: Generated, file: SingleFile, accountId: string, database: Db) {
+  const [today] = await database
+    .select({ n: count() })
+    .from(challenges)
+    .where(
+      and(
+        eq(challenges.createdBy, accountId),
+        isNull(challenges.repoUrl),
+        isNotNull(challenges.commit),
+        gt(challenges.createdAt, new Date(Date.now() - 86_400_000)),
+      ),
+    );
+  if (today.n >= FILES_PER_DAY) {
+    throw new ApiError(429, 'rate_limited', `at most ${FILES_PER_DAY} challenges from a single file per day`);
+  }
+  try {
+    await storeGenerated(generated);
+  } catch (err) {
+    if (err instanceof SnapshotError) throw new ApiError(503, err.code, err.message);
+    throw err;
+  }
+  return {
+    snapshot: generated.snapshot,
+    keptFile: file.text,
+    lineCount: generated.lineCount,
+    sources: { sha256: generated.sources.sha256 },
+  };
 }
 
 /** A manifest is stored with each run. */

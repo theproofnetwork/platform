@@ -63,6 +63,8 @@ import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
 import { storeFromSpec } from '@/server/snapshots/store';
+import { setSnapshotWriter } from '@/server/snapshots/single-file';
+import { MATHLIB } from '@/lib/single-file';
 import { subjectOf } from '@/server/compute/submission';
 import { pause, voidIt } from '@/server/market-admin';
 import { requestUpload, setExportStore } from '@/server/exports';
@@ -386,6 +388,40 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
   // The current one also takes uploaded exports (issue #33), as the Lean verifier does.
   return createVerifier(
     { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest: standInWithExports, slug: 'lean' },
+    db,
+  );
+}
+
+/**
+ * A statement made from one Lean file (#137): the platform packages it and keeps the result as its snapshot. Stored
+ * with the browsable copies when there is a store (`SNAPSHOT_STORE=dir:…`); otherwise made and dropped, as the fake
+ * snapshots are. No random draws, so the steps before it are unchanged.
+ */
+async function seedSingleFile(verifier: Verifier, creator: Account, copies: boolean): Promise<void> {
+  if (!copies) setSnapshotWriter(async () => {});
+  const mathlib = MATHLIB['v4.34.0-rc2'][0].commit;
+  const { challenge } = await createChallenge(
+    {
+      title: 'Root two is irrational, from one file',
+      description: 'Made from one Lean file on the Open-market page: qedmarket wrote its package around it.',
+      slug: 'root-two-one-file',
+      verifierId: verifier.id,
+      locator: { git: null, params: { module: 'Challenge', theorem: 'Challenge.sqrt_two_irrational' } },
+      file: {
+        text: 'import Mathlib\n\nnamespace Challenge\n\n/-- √2 is irrational. -/\ntheorem sqrt_two_irrational : Irrational (Real.sqrt 2) := by\n  sorry\n\nend Challenge\n',
+        mathlib,
+      },
+      createdBy: creator.id,
+    },
+    db,
+  );
+  await createMarket(
+    {
+      challengeId: challenge.id,
+      verifierId: verifier.id,
+      creatorId: creator.id,
+      dueAt: new Date(Date.now() + 365 * DAY),
+    },
     db,
   );
 }
@@ -1585,6 +1621,7 @@ async function main() {
   // Last of the random steps, so the ones before draw the same numbers as before it was added.
   const long = await seedLongDiscussion(open, traders);
   const variety = await seedVariety(verifier, dev.admin, people, traders);
+  await seedSingleFile(verifier, dev.dev, copies);
   await markImagesCopied();
   await seedBan(open, dev.admin);
   await seedInvites(dev.admin);

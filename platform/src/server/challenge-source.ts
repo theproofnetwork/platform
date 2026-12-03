@@ -27,8 +27,8 @@ export async function challengeStatement(
   const moduleName = valueOf(fields, 'lean_module', challenge.params);
   const theorem = valueOf(fields, 'lean_name', challenge.params);
   const { repoUrl, commit } = challenge;
-  if (!moduleName || !theorem || !repoUrl || !commit) return null;
-  const git = { repoUrl, commit };
+  // Without a repository but with a commit: one file the platform packaged (#137), with no original to link to.
+  if (!moduleName || !theorem || !commit) return null;
   const { source } = challenge;
   if (source === null) return null;
   if (challenge.statement === null) {
@@ -38,7 +38,9 @@ export async function challengeStatement(
   }
 
   const excerpt = excerptDeclaration(source, theorem);
-  const url = blobUrl(git, moduleName, { start: excerpt.startLine, end: excerpt.endLine });
+  const url = repoUrl
+    ? blobUrl({ repoUrl, commit }, moduleName, { start: excerpt.startLine, end: excerpt.endLine })
+    : null;
   // The repository's lines as its snapshot counted them (#78), else the module file's, as before.
   const totalLines = challenge.sourceLines ?? lineCount(source);
   const copiedAt = challenge.createdAt.toISOString();

@@ -79,6 +79,12 @@ export const API_ERROR_CODES = [
   // invites (issue #276)
   'account_exists',
   'invite_used',
+  // a challenge from one Lean file (issue #137, lib/single-file.ts)
+  'single_file_unsupported',
+  'file_too_large',
+  'file_not_utf8',
+  'file_not_one_module',
+  'invalid_file',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

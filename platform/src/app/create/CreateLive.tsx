@@ -18,7 +18,9 @@ import {
   Note,
   Panel,
   SectionHeading,
+  SegmentedControl,
   Table,
+  Textarea,
   TableBody,
   Td,
   Th,
@@ -42,6 +44,14 @@ import {
   type PendingMarketJson,
 } from '@/lib/create-market';
 import { clock, day, money } from '@/lib/format';
+import {
+  DEFAULT_MODULE,
+  importsProblem,
+  mathlibOption,
+  MAX_FILE_BYTES,
+  readLeanFile,
+  theoremsIn,
+} from '@/lib/single-file';
 import { pendingMarketPath, verifierPath } from '@/lib/paths';
 import type { FieldInput } from '@/lib/submissions';
 import { useDraft } from '@/components/useDraft';
@@ -277,19 +287,58 @@ export function NewForm({
   const disabled = !verifier || busy || short;
   const source = marketSource(repo);
   const commit = editedCommit ?? source.commit ?? '';
+  // One Lean file instead of a repository (#137), where the verifier takes one.
+  const [from, setFrom] = useState<'repository' | 'file'>('repository');
+  const [fileText, setFileText] = useState('');
+  const [uploadNote, setUploadNote] = useState<string | null>(null);
+  const [chosenMathlib, setMathlib] = useState<string | null>(null);
+  const single = verifier?.singleFile ?? null;
+  const usesFile = from === 'file' && single !== null;
+  const mathlib = chosenMathlib ?? single?.mathlib[0]?.commit ?? '';
   const fields = Object.entries(verifier?.fields ?? {});
   const moduleField = fields.find(([, field]) => field.type === 'string' && field.format === 'lean_module');
-  const moduleSuggestion =
+  const fromLink =
     verifier?.source === 'required' &&
+    !usesFile &&
     moduleField?.[1].type === 'string' &&
     source.module &&
-    source.module.length <= moduleField[1].maxLength &&
-    inputs[moduleField[0]] === undefined
+    source.module.length <= moduleField[1].maxLength
       ? source.module
       : null;
-  const values = moduleField && moduleSuggestion ? { ...inputs, [moduleField[0]]: moduleSuggestion } : inputs;
+  const moduleSuggestion =
+    moduleField && inputs[moduleField[0]] === undefined ? (usesFile ? DEFAULT_MODULE : fromLink) : null;
   const theoremField = fields.find(([, field]) => field.type === 'string' && field.format === 'lean_name');
-  const title = editedTitle ?? suggestedMarketTitle(theoremField ? inputs[theoremField[0]] : undefined);
+  const theoremSuggestion =
+    usesFile && theoremField && inputs[theoremField[0]] === undefined ? (theoremsIn(fileText)[0] ?? null) : null;
+  const values = {
+    ...inputs,
+    ...(moduleField && moduleSuggestion ? { [moduleField[0]]: moduleSuggestion } : {}),
+    ...(theoremField && theoremSuggestion ? { [theoremField[0]]: theoremSuggestion } : {}),
+  };
+  const title = editedTitle ?? suggestedMarketTitle(theoremField ? values[theoremField[0]] : undefined);
+  const fileProblem = (() => {
+    if (!usesFile || !single || fileText === '') return null;
+    const read = readLeanFile(fileText);
+    if ('problem' in read) return read.problem.message;
+    return importsProblem(read.text, mathlib ? (mathlibOption(single.lean, mathlib) ?? null) : null)?.message ?? null;
+  })();
+
+  async function upload(file: File | undefined) {
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      setUploadNote(
+        `The file is ${Math.round(file.size / 1024)} KB; a single file is at most ${MAX_FILE_BYTES / 1024} KB.`,
+      );
+      return;
+    }
+    const read = readLeanFile(new Uint8Array(await file.arrayBuffer()));
+    if ('problem' in read) {
+      setUploadNote(read.problem.message);
+      return;
+    }
+    setUploadNote(null);
+    setFileText(read.text);
+  }
 
   function changeRepo(text: string) {
     const next = marketSource(text);
@@ -306,8 +355,20 @@ export function NewForm({
     e.preventDefault();
     if (!verifier) return;
     void send(
-      buildNewMarket({ title, description, verifier, repo, commit, inputs: values }, due, slug),
-      verifier.source === 'required',
+      buildNewMarket(
+        {
+          title,
+          description,
+          verifier,
+          repo,
+          commit,
+          inputs: values,
+          file: usesFile ? { text: fileText, mathlib } : null,
+        },
+        due,
+        slug,
+      ),
+      verifier.source === 'required' && !usesFile,
     );
   }
 
@@ -331,7 +392,68 @@ export function NewForm({
           {verifier?.state === 'preparing' && (
             <Note ok={false}>This verifier is being prepared and takes markets in a few minutes.</Note>
           )}
-          {verifier?.source === 'required' && (
+          {single && (
+            <SegmentedControl
+              aria-label="Where the statement is"
+              className="mt-2.5"
+              value={from}
+              onValueChange={setFrom}
+              disabled={busy}
+              options={[
+                { value: 'repository', label: 'A GitHub repository' },
+                { value: 'file', label: 'One Lean file' },
+              ]}
+            />
+          )}
+          {usesFile && single && (
+            <>
+              <Field label="The Lean file (required)">
+                <Textarea
+                  name="file"
+                  value={fileText}
+                  onChange={(e) => setFileText(e.target.value)}
+                  placeholder={'import Mathlib\n\ntheorem target : … := by\n  sorry'}
+                  rows={12}
+                  spellCheck={false}
+                  className="font-mono text-[13px]"
+                  disabled={disabled}
+                  required
+                />
+              </Field>
+              <Field label="Or upload it">
+                <Input
+                  type="file"
+                  name="upload"
+                  accept=".lean,text/plain"
+                  onChange={(e) => void upload(e.target.files?.[0])}
+                  disabled={disabled}
+                />
+              </Field>
+              {uploadNote && <Note ok={false}>{uploadNote}</Note>}
+              <Field label="Mathlib">
+                <NativeSelect
+                  name="mathlib"
+                  value={mathlib}
+                  onChange={(e) => setMathlib(e.target.value)}
+                  disabled={disabled}
+                >
+                  <option value="">None: Lean {single.lean} only</option>
+                  {single.mathlib.map((m) => (
+                    <option key={m.commit} value={m.commit}>
+                      {m.label}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              {fileProblem && <Note ok={false}>{fileProblem}</Note>}
+              <Fine>
+                We write its lakefile.toml, lake-manifest.json and lean-toolchain and keep the result as the statement’s
+                repository, which anyone can download from its source page. At most {MAX_FILE_BYTES / 1024} KB of UTF-8,
+                and one module: it may import only Lean’s own modules and the chosen Mathlib’s.
+              </Fine>
+            </>
+          )}
+          {verifier?.source === 'required' && !usesFile && (
             <>
               <Field label="Public GitHub repository or pinned file link (required)">
                 <Input
@@ -376,7 +498,14 @@ export function NewForm({
                   showRequirement
                 />
                 {name === moduleField?.[0] && moduleSuggestion && (
-                  <Fine>Suggested from the file path. Check the module name.</Fine>
+                  <Fine>
+                    {usesFile
+                      ? 'The module the file becomes. You can name it otherwise.'
+                      : 'Suggested from the file path. Check the module name.'}
+                  </Fine>
+                )}
+                {name === theoremField?.[0] && theoremSuggestion && (
+                  <Fine>The first theorem the file declares. Check the name.</Fine>
                 )}
               </div>
             ))}

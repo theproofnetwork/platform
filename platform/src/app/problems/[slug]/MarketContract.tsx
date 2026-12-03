@@ -80,6 +80,15 @@ export function ContractBody({ market }: { market: MarketJson }) {
               </Row>
             </>
           )}
+          {!git && challenge.snapshot && (
+            <>
+              {/* One Lean file, packaged by us (#137): its repository is only ours. */}
+              <Row label="Repository">written by qedmarket around one Lean file</Row>
+              <Row label="Commit">
+                <Mono>{challenge.snapshot.commit}</Mono>
+              </Row>
+            </>
+          )}
           {challenge.snapshot && (
             <>
               <Row label="Our copy">taken {utc(challenge.createdAt)}</Row>
@@ -91,7 +100,7 @@ export function ContractBody({ market }: { market: MarketJson }) {
               </Row>
             </>
           )}
-          {git && (
+          {(git || challenge.snapshot) && (
             <Row label="Source">
               <a href={problemSourcePath(market.problem, '', challenge.id)} className="underline">
                 saved copy
@@ -105,10 +114,10 @@ export function ContractBody({ market }: { market: MarketJson }) {
             </Row>
           )}
         </Rows>
-        {git && (
+        {(git || challenge.snapshot) && (
           <CopyNote
             of="challenge"
-            commit={git.commit}
+            commit={git?.commit ?? challenge.snapshot!.commit}
             snapshot={challenge.snapshot}
             takenAt={challenge.createdAt}
             href={problemSourcePath(market.problem, '', challenge.id)}

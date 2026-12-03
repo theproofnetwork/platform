@@ -17,6 +17,7 @@ import { TOKEN_NAME_MAX } from '@/lib/token-name';
 import { RECIPIENT_QUERY_MAX, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
+import { MAX_FILE_BYTES } from '@/lib/single-file';
 import { BAN_REASON_MAX } from '../bans';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
@@ -227,14 +228,39 @@ export const Challenge = z
 
 export const ChallengeList = z.object({ items: z.array(Challenge), nextCursor: Cursor }).meta({ id: 'ChallengeList' });
 
+export const SingleFile = z
+  .object({
+    text: z
+      .string()
+      .max(MAX_FILE_BYTES * 4)
+      .meta({
+        description: `The Lean file, as text: UTF-8, at most ${MAX_FILE_BYTES / 1024} KB, importing nothing but Lean's own modules and, with \`mathlib\`, Mathlib's and its dependencies'.`,
+      }),
+    mathlib: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/)
+      .nullable()
+      .meta({
+        description:
+          'A Mathlib commit the verifier offers (`singleFile.mathlib` of `GET /verifiers/{id}`), or null for none.',
+      }),
+  })
+  .strict()
+  .meta({
+    id: 'SingleFile',
+    description:
+      'Instead of a repository (issue #137): one Lean file, which the platform wraps in a package (`lakefile.toml`, `lake-manifest.json`, `lean-toolchain`) at the module `locator.params` names, and keeps as the challenge’s snapshot, downloadable from its source page. Only for a verifier whose `singleFile` isn’t null. Refused with `file_too_large`, `file_not_utf8`, `file_not_one_module` (it imports a module the package won’t have) or `invalid_file`.',
+  });
+
 export const CreateChallengeRequest = z
   .object({
     title: z.string().trim().min(1).max(300),
     description: z.string().max(20_000).optional(),
     locator: ChallengeLocator.meta({
       description:
-        'The values of the fields its verifier declares (`GET /verifiers/{id}`), and a repository at a full commit if it wants one. For Lean: the module and the theorem, stated with `sorry`. The platform snapshots the repository when the challenge is created: it must be public on github.com, without submodules, and at most 100 MB as a git bundle.',
+        'The values of the fields its verifier declares (`GET /verifiers/{id}`), and a repository at a full commit if it wants one. For Lean: the module and the theorem, stated with `sorry`. The platform snapshots the repository when the challenge is created: it must be public on github.com, without submodules, and at most 100 MB as a git bundle. Leave out `git` when giving `file`.',
     }),
+    file: SingleFile.optional(),
     slug: Slug.optional(),
   })
   .meta({ id: 'CreateChallengeRequest' });
@@ -263,6 +289,20 @@ export const VerifierDetail = Verifier.extend({
   }),
   stateReason: z.string().nullable(),
   parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
+  singleFile: z
+    .object({
+      lean: z.string().meta({ description: 'The Lean version written into the package’s `lean-toolchain`.' }),
+      mathlib: z
+        .array(z.object({ commit: z.string(), label: z.string() }))
+        .meta({
+          description: 'The Mathlib commits a single file may be built on, besides none (`file.mathlib: null`).',
+        }),
+    })
+    .nullable()
+    .meta({
+      description:
+        'Whether a challenge can be one Lean file instead of a repository (`newChallenge.file`, issue #137), and on what. Null: give a repository.',
+    }),
 }).meta({ id: 'VerifierDetail' });
 
 export const VerifierPage = VerifierDetail.extend({
