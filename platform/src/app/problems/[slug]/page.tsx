@@ -26,6 +26,7 @@ import {
 } from '@/server/views';
 import type { CommentListJson, CommentThreadJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
+import { plainTitle } from '@/lib/title-math';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,7 +52,7 @@ async function find(params: Props['params']) {
 export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
   const problem = await find(params);
   if (!problem) return {};
-  const question = (await presentProblem(problem)).question;
+  const question = plainTitle((await presentProblem(problem)).question);
   const title = `${question} · P${problem.number} · qedmarket`;
   const linked = (await searchParams).comment;
   const comment =
@@ -80,7 +81,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
     };
   }
   // A comment's link (issue #37) previews as the comment: who wrote it, their stake, what they wrote.
-  const heading = `${comment.author.displayName} on P${problem.number}: ${problem.title}`;
+  const heading = `${comment.author.displayName} on P${problem.number}: ${plainTitle(problem.title)}`;
   const description = plainPreview(comment.body, 200);
   const image = { url: pageUrl(commentImagePath(comment.id)), ...COMMENT_IMAGE, alt: `${heading}: ${description}` };
   return {

@@ -4,6 +4,7 @@ import { marketColor } from '@/lib/market-colors';
 import { cardsFor } from '@/server/cards';
 import { C, Frame, OG_SIZE, PriceChart, SERIF, cachedPreview, pct, previewFonts, trackUnfurl } from '@/server/og';
 import { listMarkets } from '@/server/views';
+import { plainTitle } from '@/lib/title-math';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,7 +36,9 @@ async function draw(): Promise<Response> {
 
   return new ImageResponse(
     <Frame foot="Prediction markets, settled by the Lean proof checker">
-      <div style={{ display: 'flex', fontFamily: SERIF, fontSize: 54, lineHeight: 1.1 }}>{headline.title}</div>
+      <div style={{ display: 'flex', fontFamily: SERIF, fontSize: 54, lineHeight: 1.1 }}>
+        {plainTitle(headline.title)}
+      </div>
       <div style={{ display: 'flex', marginTop: 10, fontSize: 28, color: C.subtle }}>{headline.subtitle}</div>
       <div style={{ display: 'flex', flex: 1, alignItems: 'flex-end', marginTop: 24, minHeight: 0 }}>
         {cards.map((card, n) => {
@@ -64,7 +67,7 @@ async function draw(): Promise<Response> {
                   overflow: 'hidden',
                 }}
               >
-                {card.problem.title}
+                {plainTitle(card.problem.title)}
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', marginTop: 6 }}>
                 <span style={{ fontFamily: SERIF, fontSize: 44, color: marketColor(i) }}>{pct(m.yes)}</span>
