@@ -56,7 +56,9 @@ import { problemForChallenge } from './problems';
  * (A new market's maker is a row only its own transaction can see.)
  * A pause or resume also takes the lock of the
  * market's (challenge, verifier) pair (`lockPair`) after the market's, which is
- * what starting a submission's run takes (`submissions.ts`).
+ * what starting a submission's run takes (`submissions.ts`). Storing a submission
+ * takes a share of the rows of the markets it counts for before anything else
+ * (`lockCounted`, issue #205), so settlement waits for it, and they for settlement.
  */
 
 export const OUTCOMES = ['yes', 'no'] as const;
