@@ -6,6 +6,12 @@
 export const RANKING_SORTS = ['netWorth', 'profit', 'roi', 'winRate', 'volume', 'proofs'] as const;
 export type RankingSort = (typeof RANKING_SORTS)[number];
 
+/**
+ * An institution is public only once more than this many confirmed accounts are from it (#343): with fewer, it says
+ * too much about who they are. Until then its accounts show only their name and handle, and it has no board.
+ */
+export const INSTITUTION_SHOWN_ABOVE = 5;
+
 export function isRankingSort(v: unknown): v is RankingSort {
   return typeof v === 'string' && (RANKING_SORTS as readonly string[]).includes(v);
 }

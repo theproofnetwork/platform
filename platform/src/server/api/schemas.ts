@@ -648,7 +648,8 @@ export const Ranking = z
         isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
         official: OfficialAccount,
         institution: z.string().nullable().meta({
-          description: 'The institution of the address it signed up with; `null` for an agent’s account.',
+          description:
+            'The institution of the address it signed up with, once more than 5 confirmed accounts are from it (#343); `null` until then, and for an agent’s account.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -694,7 +695,7 @@ export const RankedInstitutions = z
   .meta({
     id: 'RankedInstitutions',
     description:
-      'The institutions with a board on the ranking: those an account on it chose to show, the most traders first. Never one only hidden accounts are from.',
+      'The institutions with a board on the ranking: those more than 5 confirmed accounts are from (#343), the most accounts first. An institution with fewer has no board and isn’t listed.',
   });
 
 export const HistoryQuery = z.object({
