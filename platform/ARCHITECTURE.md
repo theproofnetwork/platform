@@ -69,6 +69,13 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   search and link previews leave it out. The reason is on the row and the action is logged as `comment.removed` under
   the admin, since `events` never carries a payload. Authors can't remove their own comments yet (not asked for); it
   would be the same mechanism with another check.
+- **A toolbar over the text boxes** (#226, `MarkdownEditor`, `lib/markdown-wrap.ts`): buttons for bold, italic, code,
+  link, quote, lists and TeX, each a toggle that works on the textarea's selection; the Edit/Preview toggle sits on the
+  same row. Display math inserts `$$` on lines of its own, because `$$x$$` on one line is drawn inline (remark-math and
+  KaTeX). Italic is `*x*`, since `_x_` does not open inside a word. The edit goes in through
+  `execCommand('insertText')`, so Ctrl+Z still undoes it and what was typed before it; where that fails the value is
+  set instead (undo lost). Shortcuts are Ctrl/Cmd+B, I, K; on a Mac only Cmd, since Ctrl+B and Ctrl+K are caret
+  movement there. No dependency, no editor library.
 
 ## Overview
 
