@@ -121,6 +121,19 @@ export const accounts = pgTable(
     bannedBy: uuid('banned_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
     /** Why, for the record: shown to admins, never in public. */
     banReason: text('ban_reason'),
+    /**
+     * The person asked to delete the account (#360, `server/deletion.ts`). For the 7 days after, the account is
+     * disabled (its sessions and API keys are gone) and signing in again clears this and keeps it; after them, the
+     * daily job turns it into a tombstone. Nothing else changes on request.
+     */
+    deletionRequestedAt: timestamp('deletion_requested_at', { withTimezone: true, mode: 'date' }),
+    /**
+     * When the deletion was completed (#360): the row is a **tombstone**. Its handle is `deleted-<short id>`, its name
+     * "Deleted user", its personal fields are cleared and its Better Auth user is gone (`user_id` null). Its balance,
+     * positions, orders and ledger are untouched: the money still adds up, a payout still credits it, and nobody
+     * can act as it. Never cleared.
+     */
+    deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'date' }),
   },
   (t) => [
     uniqueIndex('accounts_handle_key').on(t.handle),
@@ -135,8 +148,22 @@ export const accounts = pgTable(
       .where(sql`is_platform`),
     check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
     check('accounts_max_open_runs_not_negative', sql`${t.maxOpenRuns} >= 0`),
+    check('accounts_deleted_was_requested', sql`${t.deletedAt} is null or ${t.deletionRequestedAt} is not null`),
   ],
 );
+
+/**
+ * The addresses of deleted accounts (#360), as a keyed hash and nothing else: not the address, not the account, so a
+ * row says only that an address was used and deleted, and the table can't be turned back into addresses without
+ * the key (`DELETED_EMAIL_SECRET`). A sign-up whose address hashes to a row is refused, so deleting an account and
+ * signing up again is not a second starting grant. Written by `server/deletion.ts` when a deletion completes, and
+ * read where an address is let in.
+ */
+export const deletedEmails = pgTable('deleted_emails', {
+  /** HMAC-SHA256 of the address, trimmed and lower-cased, hex. */
+  emailHash: text('email_hash').primaryKey(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
 
 /**
  * The handles an account had before it changed to its current one (#360), one row per change, never updated and never

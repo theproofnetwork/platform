@@ -51,6 +51,7 @@ import { modulePath } from '@/lib/statement';
 import { TERMS_VERSION } from '@/lib/terms';
 import { acceptTerms, createAccount, setPlatformAccount } from '@/server/accounts';
 import { banAccount } from '@/server/bans';
+import { completeDeletion } from '@/server/deletion';
 import { changeHandle } from '@/server/handles';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
@@ -919,6 +920,18 @@ async function seedRename(open: SeededMarket[], people: Account[]) {
   await changeHandle(renamed, `${renamed.handle}-2`.slice(0, 30), db);
 }
 
+/**
+ * A seeded person who deleted their account (#360), to see a tombstone: they wrote a comment, asked to delete, and the
+ * 7 days are over (`force`). Their cash stays on the account, frozen; the comment shows "Deleted user", `/u/<handle>`
+ * says it was deleted, and they are not on the ranking.
+ */
+async function seedDeleted(open: SeededMarket[]) {
+  const leaver = await createAccount({ handle: 'leaving-lee', displayName: 'Leaving Lee' }, db);
+  await postComment({ problemId: open[0].problemId, accountId: leaver.id, body: 'I am going to stop here.' }, db);
+  await db.update(accounts).set({ deletionRequestedAt: new Date() }).where(eq(accounts.id, leaver.id));
+  await completeDeletion(leaver.id, db, new Date(), { force: true });
+}
+
 async function seedBan(open: SeededMarket[], admin: Account, trader: Account) {
   const spammer = await createAccount({ handle: 'cheap-qed', displayName: 'Cheap QED' }, db);
   await postComment(
@@ -1664,6 +1677,7 @@ async function main() {
   const recent = await seedTrending(traders);
   // Last, after everything that sends to a handle: one person has changed theirs (#360).
   await seedRename(open, people);
+  await seedDeleted(open);
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
   await recordParticipants(db);
@@ -1679,7 +1693,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}

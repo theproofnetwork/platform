@@ -9,6 +9,7 @@ import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
 import { requireCanTrade } from '../admins';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
+import { requestDeletion } from '../deletion';
 import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHandleCheck } from '../handles';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import {
@@ -920,6 +921,19 @@ export const postMyHandle = route(async (req) => {
   const body = await parseBody(req, S.ChangeHandleRequest);
   const account = await changeHandle(principal.account, body.handle);
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
+});
+
+/**
+ * Delete the caller's account (#360), asked for by typing its handle. It is disabled at once (every session and API key
+ * ends) and becomes a tombstone after 7 days, unless the person signs in again before: see `server/deletion.ts`.
+ * Signed-in session only, never an API key: a leaked key must not be able to end an account. A banned account may delete
+ * itself (it publishes nothing by it); the platform's, an admin's and the house's may not.
+ */
+export const postMyDelete = route(async (req) => {
+  const principal = await requireSession(req, { allowBanned: true });
+  const body = await parseBody(req, S.DeleteAccountRequest);
+  const request = await requestDeletion(principal.account, body.handle);
+  return respond(S.AccountDeletion, request, { principal });
 });
 
 /**

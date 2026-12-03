@@ -40,7 +40,12 @@ async function find(params: Props['params']) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { profile } = await find(params);
-  return profile ? { title: `${profile.displayName} (@${profile.handle}) · qedmarket` } : {};
+  if (!profile) return {};
+  // A deleted account (#360) is not something to find through a search engine.
+  return {
+    title: `${profile.displayName} (@${profile.handle}) · qedmarket`,
+    ...(profile.deleted && { robots: { index: false } }),
+  };
 }
 
 /**
@@ -70,6 +75,8 @@ export default async function ProfilePage({ params, searchParams }: Props) {
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
   const other = viewer !== null && viewer.account.id !== profile.id;
+  // A deleted account (#360) can be neither sent money nor banned: nobody is there to receive or to be told.
+  const live = !profile.deleted;
 
   // Who it is shows once the profile is found, which decides a 404; the rest streams in, each part when read (#289).
 
@@ -86,6 +93,11 @@ export default async function ProfilePage({ params, searchParams }: Props) {
             </Badge>
           )}
         </h1>
+        {profile.deleted && (
+          <p className="mx-auto mb-2 max-w-md text-[15px] text-muted">
+            This account was deleted. What it published stays, without a name.
+          </p>
+        )}
         <div className="font-mono text-[13px] text-muted">
           @{profile.handle} · joined {day(profile.createdAt)} · {count(profile.commentCount, 'comment')} ·{' '}
           {count(profile.submissionCount, 'proof')} submitted
@@ -94,13 +106,13 @@ export default async function ProfilePage({ params, searchParams }: Props) {
 
       {/* A signed-in trader can send this one money (issue #70); never themselves, and not while transfers are
           paused (issue #285). */}
-      {!cursor && other && TRANSFERS_ENABLED && (
+      {!cursor && other && live && TRANSFERS_ENABLED && (
         <Suspense fallback={<BlockSkeleton className="mx-auto mt-6 h-10 max-w-sm" />}>
           <Send viewer={viewer} handle={profile.handle} />
         </Suspense>
       )}
       {/* Admins only, and never on their own profile: they can't ban themselves (issue #80). */}
-      {other && viewer.isAdmin && (
+      {other && live && viewer.isAdmin && (
         <Suspense fallback={null}>
           <Ban handle={profile.handle} />
         </Suspense>

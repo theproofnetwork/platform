@@ -1247,6 +1247,10 @@ export const Profile = z
     isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
     official: OfficialAccount,
     banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
+    deleted: z.boolean().meta({
+      description:
+        'The account was deleted (#360): its name is "Deleted user" and its handle `deleted-<short id>`. What it published stays; nothing personal does.',
+    }),
     commentCount: z.number().int(),
     submissionCount: z.number().int().meta({
       description:
@@ -1510,6 +1514,27 @@ export const ChangeHandleRequest = z
   })
   .strict()
   .meta({ id: 'ChangeHandleRequest' });
+
+export const DeleteAccountRequest = z
+  .object({
+    handle: z.string().trim().min(1).max(100).meta({
+      description: 'Your own handle, as a confirmation (a leading `@` and case are ignored).',
+    }),
+  })
+  .strict()
+  .meta({ id: 'DeleteAccountRequest' });
+
+export const AccountDeletion = z
+  .object({
+    requestedAt: Timestamp,
+    deletesAt: Timestamp.meta({
+      description: 'From then on the daily job may delete the account; signing in again before cancels the deletion.',
+    }),
+  })
+  .meta({
+    id: 'AccountDeletion',
+    description: 'A deletion that waits out its 7 days: the account is disabled now, and deleted at `deletesAt`.',
+  });
 
 export const RemoveCommentRequest = z
   .object({

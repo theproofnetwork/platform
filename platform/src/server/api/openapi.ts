@@ -1196,6 +1196,28 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'post',
+      path: '/me/delete',
+      tags: ['me'],
+      summary: 'Delete your account',
+      description:
+        'Asked for by sending your own handle. The account is disabled at once: every session and API key of it ends, and no one can act as it. After 7 days (`deletesAt`) the daily job deletes it, unless you sign in again before that, which cancels the deletion. Deleted means: the handle becomes `deleted-<short id>` and the name "Deleted user"; the email address, institution, profile links, follows and former handles are removed, and the sign-in with its sessions and keys is deleted. **Frozen, not burnt:** the cash and the open positions stay on the account, nothing is sold and no money moves; what a market pays it later is credited as before, and it is out of the ranking and the search. Comments, proofs and markets stay, under the name "Deleted user". A keyed hash of the address is kept so that it cannot sign up again for a second starting grant. Not for the platform’s account, an admin’s or the house’s. A signed-in session only, never an API key; a banned account may delete itself.',
+      sessionOnly: true,
+      request: body(S.DeleteAccountRequest),
+      ok: {
+        status: 200,
+        schema: S.AccountDeletion,
+        description: 'When the account is deleted, unless you sign in before.',
+      },
+      errors: {
+        400: 'validation_error: the handle is not your own.',
+        403: 'session_required, or forbidden: the platform’s account, an admin’s and the house’s cannot be deleted.',
+        503: 'deletion_unavailable: this site has no key for the address hashes yet.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
       path: '/me/terms',
       tags: ['me'],
       summary: 'Agree to the terms of use',

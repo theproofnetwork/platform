@@ -9,6 +9,7 @@ import { CHECK_MARK_PROBLEM, cleanDisplayName, displayNameProblem, hasCheckMark,
 import { TERMS_VERSION } from '@/lib/terms';
 import { ApiError } from './api/errors';
 import * as events from './events';
+import { refuseDeletedAddress } from './deletion';
 import { assertHandleAvailable, isHandleUnavailable } from './handles';
 import { institutionFor, markInviteUsed } from './invites';
 import { credit, type Db, type Tx } from './ledger';
@@ -128,6 +129,8 @@ export async function ensureAccountForUser(
   const [existing] = await database.select().from(accounts).where(eq(accounts.userId, user.id));
   if (existing) return existing;
 
+  // The starting grant goes with the account: none for an address whose account was deleted (#360).
+  await refuseDeletedAddress(user.email, database);
   const institution = (await institutionFor(user.email, database))?.name ?? null;
   const base = handleFrom(user.name);
   for (let attempt = 0; attempt < 8; attempt += 1) {

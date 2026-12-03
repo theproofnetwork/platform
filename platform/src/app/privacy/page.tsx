@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { ProseLink, ProseList, ProsePage, ProseSection } from '@/components/Prose';
 import { CONTACT_EMAIL } from '@/lib/contact';
+import { DELETION_GRACE_DAYS } from '@/lib/deleted-accounts';
 
 export const metadata: Metadata = {
   title: 'Privacy · qedmarket',
@@ -64,8 +65,31 @@ export default function PrivacyPage() {
         <p>
           The legal basis is the contract you enter by signing up, set out in the{' '}
           <ProseLink href="/terms">terms of use</ProseLink> (GDPR Art. 6(1)(b)). It is kept while your account exists. A
-          sign-up whose address is never confirmed is deleted after a week. To delete your account, write to <Mail />{' '}
-          from the address you signed up with.
+          sign-up whose address is never confirmed is deleted after a week. You can delete your account yourself, on
+          your account page; what that does is below.
+        </p>
+      </ProseSection>
+
+      <ProseSection title="Deleting your account">
+        <p>
+          Type your handle on your account page to delete your account. It is disabled at once, so that nobody can act
+          as it: its sessions and API keys end. If you sign in again within {DELETION_GRACE_DAYS} days, the deletion is
+          cancelled. After {DELETION_GRACE_DAYS} days it is deleted: your display name becomes &ldquo;Deleted
+          user&rdquo; and your handle <code>deleted-</code> and a few characters; your email address, institution,
+          former handles, follows and sign-in (password, sessions, API keys) are erased.
+        </p>
+        <p>
+          What stays: the account itself, without a name, because the markets it took part in depend on it. Its play
+          money is not sold or paid out: the cash and open positions stay on it, frozen, and what a market pays it later
+          is credited as before. Your comments, proofs, markets and challenges stay public as &ldquo;Deleted
+          user&rdquo;, and the trade history of markets stays, as it never showed who traded. The account is off the
+          ranking and the search.
+        </p>
+        <p>
+          We also keep a keyed hash of your email address (an HMAC, not the address: it cannot be read back without a
+          key that is not in the database). With it, an address that was deleted cannot sign up again, which would
+          otherwise be a second starting grant. The basis is our legitimate interest in a fair start for everyone (GDPR
+          Art. 6(1)(f)). To have the hash removed, or to ask about anything else, write to <Mail />.
         </p>
       </ProseSection>
 
@@ -121,10 +145,10 @@ export default function PrivacyPage() {
 
       <ProseSection title="Your rights">
         <p>
-          You may ask for a copy of what we hold about you, have it corrected or deleted, restrict or object to its use,
-          and take it with you. Write to <Mail />. You may also complain to a data-protection authority: in Switzerland
-          the FDPIC, in the EU the one where you live. More about the site is on the{' '}
-          <ProseLink href="/about">about page</ProseLink>.
+          You may ask for a copy of what we hold about you, have it corrected or deleted (your account page deletes your
+          account), restrict or object to its use, and take it with you. Write to <Mail />. You may also complain to a
+          data-protection authority: in Switzerland the FDPIC, in the EU the one where you live. More about the site is
+          on the <ProseLink href="/about">about page</ProseLink>.
         </p>
       </ProseSection>
     </ProsePage>

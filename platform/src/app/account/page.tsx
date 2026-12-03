@@ -6,8 +6,10 @@ import { AccountSummary } from './AccountSummary';
 import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
 import { ChangeHandle } from './ChangeHandle';
+import { DeleteAccount } from './DeleteAccount';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
+import { deletionRefusedReason } from '@/server/deletion';
 import { handleChangeState } from '@/server/handles';
 
 export const metadata: Metadata = { title: 'Account · qedmarket' };
@@ -64,6 +66,13 @@ export default async function AccountPage() {
       <section>
         <SignOutButton />
       </section>
+
+      <section>
+        <h2 className="text-xl">Delete your account</h2>
+        <Suspense fallback={<LinesSkeleton lines={2} className="mt-3 max-w-md" />}>
+          <DeleteSettings />
+        </Suspense>
+      </section>
     </main>
   );
 }
@@ -93,6 +102,11 @@ async function HandleSettings() {
       reason={change.reason}
     />
   );
+}
+
+async function DeleteSettings() {
+  const { account } = await signedInViewer(SIGN_IN);
+  return <DeleteAccount handle={account.handle} refused={deletionRefusedReason(account)} />;
 }
 
 async function EmailSettings() {

@@ -85,6 +85,9 @@ export const API_ERROR_CODES = [
   'handle_taken',
   'handle_cooldown',
   'handle_changed',
+  // deleting an account (issue #360)
+  'address_used',
+  'deletion_unavailable',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
