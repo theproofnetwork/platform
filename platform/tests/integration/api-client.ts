@@ -47,6 +47,7 @@ const ROUTES = [
   'comments/[id]/replies',
   'comments/[id]/thread',
   'comments/[id]/reaction',
+  'comments/[id]/vote',
   'accounts',
   'accounts/[handle]',
   'accounts/[handle]/comments',

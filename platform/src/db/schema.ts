@@ -14,6 +14,7 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -1126,6 +1127,11 @@ export const comments = pgTable(
     removedAt: timestamp('removed_at', { withTimezone: true, mode: 'date' }),
     removedBy: uuid('removed_by').references(() => accounts.id, { onDelete: 'set null' }),
     removedReason: text('removed_reason'),
+    /**
+     * Up votes minus down votes (#365): a count kept here and changed in the same transaction as the vote
+     * (`vote`), so a list never counts rows. Never recomputed: a banned or deleted account's votes still count.
+     */
+    score: integer('score').notNull().default(0),
   },
   (t) => [
     index('comments_problem_created_idx').on(t.problemId, t.createdAt),
@@ -1180,6 +1186,31 @@ export const commentReactions = pgTable(
   (t) => [
     primaryKey({ columns: [t.commentId, t.accountId] }),
     index('comment_reactions_account_id_idx').on(t.accountId),
+  ],
+);
+
+/**
+ * Up and down votes on comments (#365), as on Reddit: at most one per account and comment, +1 or -1, changeable
+ * and removable (a removed vote is no row). `comments.score` is their sum, kept by `vote` in
+ * `server/comments.ts`, the only writer. Not market state, and nothing here is money. The vote of an account
+ * that is banned or later deleted stays in `comments.score`, which is never recomputed.
+ */
+export const commentVotes = pgTable(
+  'comment_votes',
+  {
+    commentId: uuid('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    value: smallint('value').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.accountId] }),
+    index('comment_votes_account_id_idx').on(t.accountId),
+    check('comment_votes_value', sql`${t.value} in (-1, 1)`),
   ],
 );
 
