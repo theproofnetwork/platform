@@ -1,5 +1,6 @@
 'use client';
 
+import { Clamped } from '@/components/Clamped';
 import { ExactTime } from '@/components/ExactTime';
 import { Check, Share } from 'lucide-react';
 import Link from 'next/link';
@@ -768,9 +769,12 @@ function CommentItem({
           {c.author.isYou && <span>(you)</span>}
           <Stake stake={c.author.stake} />
         </div>
-        <Markdown className="my-2 pl-3" mentions={new Set(c.mentions)} you={you}>
-          {c.body}
-        </Markdown>
+        {/* Folded above a set height (#206): one comment can't make the page endless for everyone. */}
+        <Clamped className="my-2 pl-3">
+          <Markdown mentions={new Set(c.mentions)} you={you}>
+            {c.body}
+          </Markdown>
+        </Clamped>
         <div className="mt-1 mb-0.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-3 font-sans text-xs text-muted">
           <Reactions commentId={c.id} reactions={c.reactions} canReact={canReact} />
           {onReply && (
