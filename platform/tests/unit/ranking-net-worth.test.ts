@@ -29,6 +29,7 @@ describe('the ranking page by net worth (#268)', () => {
             isBot: false,
             official: false,
             institution: null,
+            institutionHidden: false,
             netWorthMicro: '1230000000',
             profitMicro: '230000000',
             roi: 0.23,

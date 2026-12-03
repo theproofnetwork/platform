@@ -651,6 +651,10 @@ export const Ranking = z
           description:
             'The institution of the address it signed up with, once more than 5 confirmed accounts are from it (#343); `null` until then, and for an agent’s account.',
         }),
+        institutionHidden: z.boolean().meta({
+          description:
+            'Whether the account has an institution that isn’t shown yet, because 5 or fewer confirmed accounts are from it (#343). Never which one.',
+        }),
         url: PageUrl,
         profitMicro: Micro.meta({
           description:

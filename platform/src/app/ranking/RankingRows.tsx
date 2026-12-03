@@ -7,6 +7,7 @@ import { Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '
 import { money, pct, signedMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 import { institutionBoardPath } from '@/lib/nav';
+import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
 
 /** A ranking row as the page hands it over: amounts as strings of micro-units. */
 export interface RankRow {
@@ -19,6 +20,8 @@ export interface RankRow {
   official: boolean;
   /** The institution it signed up from (#239, #262); `null` for an agent's account. */
   institution: string | null;
+  /** It has an institution that isn't shown yet (#343): a greyed placeholder that says why on hover. */
+  institutionHidden: boolean;
   netWorthMicro: string;
   profitMicro: string;
   roi: number | null;
@@ -152,10 +155,22 @@ export function RankingTable({
                   </Td>
                   {withInstitution && (
                     <Td className="pl-4 font-sans text-[13px] text-muted">
-                      {r.institution && (
+                      {r.institution ? (
                         <Link href={institutionBoardPath(r.institution)} className="hover:underline">
                           {r.institution}
                         </Link>
+                      ) : (
+                        r.institutionHidden && (
+                          <Tip content={INSTITUTION_HIDDEN_TEXT}>
+                            <span
+                              tabIndex={0}
+                              role="img"
+                              aria-label={`Institution hidden. ${INSTITUTION_HIDDEN_TEXT}`}
+                              data-institution-hidden
+                              className="inline-block h-2.5 w-20 cursor-help rounded-full bg-muted/25 align-middle"
+                            />
+                          </Tip>
+                        )
                       )}
                     </Td>
                   )}
