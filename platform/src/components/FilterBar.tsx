@@ -96,8 +96,9 @@ function matchParam(f: ChoiceField, values: readonly string[], way: 'and' | 'or'
 }
 
 /**
- * Filters and an order for a list, in the style of Notion's (#336): chips for the filters that are set, a "Filter by"
- * button that opens a list of fields to search, then the field's values to search, and an "Order by" button. A filter
+ * Filters and an order for a list, in the style of Notion's (#336): a "Filter by" button that opens a list of fields to
+ * search, then the field's values to search; chips after it for the filters that are set (the button keeps its place
+ * at the left as they come and go); and an "Order by" button at the right. A filter
  * can take several values: each is ticked or not in its list, which stays open, and the list is filtered at once. The
  * chip says how they combine ("and" or "or").
  *
@@ -242,27 +243,6 @@ export function FilterBar({
       aria-label={label}
       className={cn('flex flex-wrap items-center gap-2 font-sans text-[13px]', className)}
     >
-      {set.map((f) => (
-        <span key={f.key} className={chip}>
-          <button
-            type="button"
-            className="cursor-pointer px-2 py-1.5 text-muted hover:text-ink"
-            title={`Change ${f.label.toLowerCase()}`}
-            onClick={() => open(true, f.key)}
-          >
-            {f.label}: <span className="text-ink">{summary(f)}</span>
-          </button>
-          <Link
-            href={to(without(f))}
-            aria-label={`Remove the ${f.label.toLowerCase()} filter`}
-            title="Remove"
-            className="border-l border-rule px-1.5 py-1.5 text-muted hover:text-ink"
-          >
-            <X aria-hidden="true" className="size-3" />
-          </Link>
-        </span>
-      ))}
-
       <Popover open={adding} onOpenChange={(next) => open(next, picking)}>
         <PopoverTrigger asChild>
           <Button type="button" variant="subtle" size="sm" className="inline-flex items-center gap-1.5 text-[13px]">
@@ -430,6 +410,27 @@ export function FilterBar({
           )}
         </PopoverContent>
       </Popover>
+
+      {set.map((f) => (
+        <span key={f.key} className={chip}>
+          <button
+            type="button"
+            className="cursor-pointer px-2 py-1.5 text-muted hover:text-ink"
+            title={`Change ${f.label.toLowerCase()}`}
+            onClick={() => open(true, f.key)}
+          >
+            {f.label}: <span className="text-ink">{summary(f)}</span>
+          </button>
+          <Link
+            href={to(without(f))}
+            aria-label={`Remove the ${f.label.toLowerCase()} filter`}
+            title="Remove"
+            className="border-l border-rule px-1.5 py-1.5 text-muted hover:text-ink"
+          >
+            <X aria-hidden="true" className="size-3" />
+          </Link>
+        </span>
+      ))}
 
       <Popover open={ordering} onOpenChange={setOrdering}>
         <PopoverTrigger asChild>
