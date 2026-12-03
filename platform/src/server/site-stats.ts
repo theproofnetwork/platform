@@ -1,6 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { accounts, comments, markets, orders, submissions } from '@/db/schema';
+import { TEAM_INSTITUTION } from '@/lib/ranking';
 import { statsSince, type SiteStats, type StatsPeriod } from '@/lib/site-stats';
 import type { Db } from './ledger';
 import { rankedInstitutions } from './views';
@@ -10,8 +11,8 @@ import { rankedInstitutions } from './views';
  * period. For `GET /api/v1/stats` and the banner at the top of every page (`components/StatsBanner.tsx`, whose rules
  * are `lib/stat-highlights.ts`). Site-wide only: no count belongs to a person (the ranking keeps those private, #78).
  *
- * - **Accounts** are those the ranking lists (#335): not the house's (which includes every market's maker), not the
- *   platform's own, not an admin's. An account is made only once its address is confirmed (`ensureAccountForUser`),
+ * - **Accounts** are those the ranking lists (#335, #299): not the house's (which includes every market's maker), not
+ *   the platform's own, not an admin's, not the team's (institution `qedmarket`). An account is made only once its address is confirmed (`ensureAccountForUser`),
  *   so each one counts as confirmed; agents' accounts (`is_bot`) are counted apart from people's.
  * - **Institutions** are asked of `rankedInstitutions`, the one place that knows which are shown (#343, #370).
  * - **Volume** is what `markets.volume_micro` adds up: every fill by the size of its cost, buys and sales alike
@@ -28,8 +29,9 @@ import { rankedInstitutions } from './views';
 /** How long an answer is kept, in milliseconds: a busy page never reads the database more than this often. */
 export const SITE_STATS_TTL_MS = 60_000;
 
-/** An account the site counts as a trader: not the house's, the platform's own or an admin's (as `ranking()` does). */
-const COUNTED = sql`not a.is_house and not a.is_platform and not a.is_admin`;
+/** An account the site counts: not the house's, the platform's own, an admin's or the team's (as `ranking()` does). */
+const COUNTED = sql`not a.is_house and not a.is_platform and not a.is_admin
+  and a.institution is distinct from ${TEAM_INSTITUTION}`;
 
 /** `column >= since`, or nothing to test for `all`. */
 function within(column: SQL, since: Date | null): SQL {

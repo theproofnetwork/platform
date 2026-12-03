@@ -67,8 +67,7 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { Db, Executor } from './ledger';
-import { INSTITUTION_SHOWN_ABOVE, type RankingSort } from '@/lib/ranking';
-import { user as authUser } from '@/db/auth-schema';
+import { type RankingSort, TEAM_INSTITUTION } from '@/lib/ranking';
 import { coarseNearestMicro, coarseStakeMicro } from '@/lib/stake';
 import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
@@ -77,6 +76,7 @@ import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
+import { presentDeprecation } from './verifier-deprecation';
 import { progressOf } from './progress';
 import type { RunProgress } from '@/lib/run-progress';
 
@@ -217,6 +217,7 @@ export function presentVerifier(v: Verifier) {
     },
     official: v.official,
     versions: cleanVersions(v.versions),
+    deprecated: presentDeprecation(v),
     reusesArchivesOf: v.reusesArchivesOf,
     createdAt: v.createdAt,
   };
@@ -2042,23 +2043,6 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
 }
 
 /**
- * The institutions that may be shown (#343): those more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from,
- * the house's and the platform's own not counted. A subquery, so a hidden institution never leaves the database.
- */
-const PUBLIC_INSTITUTIONS = sql`(select pa.institution from ${accounts} pa join ${authUser} pu on pu.id = pa.user_id
-  where pu.email_verified and not pa.is_house and not pa.is_platform and pa.institution is not null
-  group by pa.institution having count(*) > ${INSTITUTION_SHOWN_ABOVE})`;
-
-/** Whether `institution` is shown to others yet (#343): more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from it. */
-export async function institutionIsPublic(institution: string | null, database: Db = getDb()): Promise<boolean> {
-  if (institution === null) return false;
-  const result = await database.execute<{ shown: boolean }>(
-    sql`select ${institution} in ${PUBLIC_INSTITUTIONS} as shown`,
-  );
-  return result.rows[0]?.shown === true;
-}
-
-/**
  * The traders' ranking (issues #77, #262). Every account but the house's, the platform's own (@qedmarket, #299) and
  * the admins' (#335) is on it: they run the site, they don't compete. People and agents, whatever they did; there is
  * no opting out. For each:
@@ -2080,9 +2064,9 @@ export async function institutionIsPublic(institution: string | null, database: 
  * `agents: false` leaves out agents' accounts. Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
  * handle; a trader without the sorted figure (no resolved market for `winRate`) comes last.
  *
- * An account's institution is shown (#262) only once more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from it
- * (#343). Until then the row has `institution: null`, and the institution has no board: its board is empty, as for
- * one that doesn't exist. `institution` ranks only that institution's accounts, among
+ * An account's institution is shown (#262) unless the person turned `showInstitution` off (#370; there is no
+ * threshold any more, #343's): then the row has `institution: null` and `institutionHidden: true`, and it isn't on
+ * its institution's board. `institution` ranks only that institution's accounts, among
  * themselves; given several, the accounts from any of them, among themselves. The viewer's own row comes too when the
  * viewer is from one.
  */
@@ -2113,8 +2097,10 @@ export async function ranking(
   const onBoard = sql`(a.institution in (${sql.join(
     boards.map((b) => sql`${b}`),
     sql`, `,
-  )}) and a.institution in ${PUBLIC_INSTITUTIONS})`;
+  )}) and a.show_institution)`;
+  // The team's own accounts aren't listed (#299); each still sees its own row, as the viewer.
   const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
+        and a.institution is distinct from ${TEAM_INSTITUTION}
         and ${boards.length === 0 ? sql`true` : onBoard})`;
   const isViewer = sql`(a.id = ${viewer} ${boards.length === 0 ? sql`` : sql`and ${onBoard}`})`;
   const result = await database.execute<{
@@ -2136,8 +2122,8 @@ export async function ranking(
   }>(sql`
     with ranked_accounts as (
       select a.id, a.handle, a.display_name, a.is_bot, (a.is_platform or a.is_admin) as official,
-        case when a.institution in ${PUBLIC_INSTITUTIONS} then a.institution end as institution,
-        (a.institution is not null and a.institution not in ${PUBLIC_INSTITUTIONS}) as institution_hidden,
+        case when a.show_institution then a.institution end as institution,
+        (a.institution is not null and not a.show_institution) as institution_hidden,
         a.balance_micro as balance, ${listed} as listed
       from ${accounts} a
       where not a.is_house and not a.is_platform and not a.is_admin and (${listed} or ${isViewer})
@@ -2293,13 +2279,14 @@ async function openPositionValues(accountIds: string[], database: Db): Promise<M
 }
 
 /**
- * The institutions with a board on the ranking (#239, #262): every institution more than `INSTITUTION_SHOWN_ABOVE`
- * confirmed accounts are from (#343), with how many accounts, the most first, then by name.
+ * The institutions with a board on the ranking (#239, #262, #370): every institution an account shows, with how many
+ * show it, the most first, then by name. One only hidden accounts are from has none.
  */
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
-    where not a.is_house and not a.is_platform and not a.is_admin and a.institution in ${PUBLIC_INSTITUTIONS}
+    where not a.is_house and not a.is_platform and not a.is_admin and a.institution is not null and a.show_institution
+      and a.institution <> ${TEAM_INSTITUTION}
     group by a.institution
     order by traders desc, name asc`);
   return result.rows.map((r) => ({ name: r.name, traders: Number(r.traders) }));

@@ -37,8 +37,8 @@ async function buy(who: Person, marketId: string, shares = '2000000') {
 /**
  * A small site with something in every window:
  *
- * - people: alice (made 40 days ago), bob (3 days ago), six from "Big U" (now), the platform's own account and an
- *   admin (not counted); one agent made now; every market's maker is the house (not counted);
+ * - people: alice (made 40 days ago), bob (3 days ago), six from "Big U" (now), the platform's own account, an
+ *   admin and a team member (not counted); one agent made now; every market's maker is the house (not counted);
  * - fills: bob now, the platform now, alice 10 days ago, a Big U person 40 days ago;
  * - markets: m1 open, m2 solved by a proof now, m3 opened 40 days ago and resolved NO then;
  * - proofs: a passed one 2 days ago (the solution), a rejected one now, a passed one 40 days ago;
@@ -55,6 +55,8 @@ async function aSite() {
   }
   const site = await personWithToken('site');
   await setPlatformAccount(site.account, db);
+  const staff = await personWithToken('staff');
+  await db.update(accounts).set({ institution: 'qedmarket' }).where(eq(accounts.id, staff.account.id));
   const boss = await personWithToken('boss');
   await asStaff(boss.account);
   await setAdmin(boss.account, true, db);
@@ -140,7 +142,7 @@ describe('the site’s numbers (#372)', () => {
   it('F-372-AC1: counts accounts apart as people and agents, and leaves out the house, the platform and admins', async () => {
     await aSite();
     const all = await computeSiteStats('all', db);
-    // alice, bob, six from Big U; the agent. Not the platform's account, not the admin, not three market makers.
+    // alice, bob, six from Big U; the agent. Not the platform's account, the admin, the team's own or three market makers.
     expect(all.accounts).toEqual({ total: 9, people: 8, agents: 1, new: 9, newPeople: 8, newAgents: 1 });
     // Alice, made 40 days ago, is out of the month; bob, made 3 days ago, is out of the day.
     const month = await computeSiteStats('30d', db);
@@ -152,10 +154,20 @@ describe('the site’s numbers (#372)', () => {
   });
 
   it('F-372-AC2: the institutions are the ones the ranking shows', async () => {
-    await aSite();
-    const stats = await computeSiteStats('7d', db);
-    // Six accounts are from Big U: more than five, so it is shown; no other institution has an account.
-    expect(stats.institutions).toEqual({ shown: 1 });
+    const { alice, bigU } = await aSite();
+    // Every institution an account shows is on the ranking (#370), however few: here, Big U.
+    expect((await computeSiteStats('7d', db)).institutions).toEqual({ shown: 1 });
+    // One that only hidden accounts are from is not, and the team's own is never counted.
+    await db
+      .update(accounts)
+      .set({ institution: 'Small College', showInstitution: false })
+      .where(eq(accounts.id, alice.account.id));
+    expect((await computeSiteStats('7d', db)).institutions).toEqual({ shown: 1 });
+    await db.update(accounts).set({ institution: 'qedmarket' }).where(eq(accounts.id, bigU[1].account.id));
+    expect((await computeSiteStats('7d', db)).institutions).toEqual({ shown: 1 });
+    // One account showing its institution is enough for it to count.
+    await db.update(accounts).set({ showInstitution: true }).where(eq(accounts.id, alice.account.id));
+    expect((await computeSiteStats('7d', db)).institutions).toEqual({ shown: 2 });
   });
 
   it('F-372-AC3: volume, trades and active traders in each period, from the fills', async () => {

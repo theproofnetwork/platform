@@ -13,6 +13,7 @@ export type EngineErrorCode =
   | 'admin_has_stake'
   | 'challenge_blocked'
   | 'challenge_solved'
+  | 'verifier_deprecated'
   | 'market_exists'
   | 'idempotency_conflict'
   | 'invalid_due_date'

@@ -224,6 +224,7 @@ export const PENDING_FAILED: Record<string, string> = {
   challenge_solved: 'a submission proving the statement passed meanwhile',
   invalid_due_date: 'the due date passed before the check ended',
   verifier_unusable: 'the verifier was blocked',
+  verifier_deprecated: 'the verifier was deprecated meanwhile: a newer version takes new markets',
 };
 
 export type PendingStatus = 'checking' | 'opened' | 'failed' | 'cancelled';
