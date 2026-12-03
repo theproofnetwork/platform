@@ -266,7 +266,8 @@ describe('voting on a comment (#365)', () => {
   });
 
   it('F-365-AC9: every sort orders the replies inside their parent; without a sort `replies` is oldest first, as it was', async () => {
-    const { alice, problemId } = await setup();
+    const { alice, others, problemId } = await setup();
+    const [bob, carol] = others;
     const top = await post(alice, problemId, 'top');
     const r = [];
     for (let i = 0; i < 5; i++) r.push(await post(alice, problemId, `r${i}`, top.id));
@@ -299,12 +300,8 @@ describe('voting on a comment (#365)', () => {
     await post(alice, problemId, 'under r2 b', r[2].id);
     expect((await api('GET', `/comments/${top.id}/replies?sort=replies&limit=1`)).body.replies[0].body).toBe('r2');
     // Relevant: reactions count.
-    const bob = await personWithToken('bob');
     await api('PUT', `/comments/${r[0].id}/reaction`, { token: bob.token, body: { emoji: '👍' } });
-    await api('PUT', `/comments/${r[0].id}/reaction`, {
-      token: (await personWithToken('carol')).token,
-      body: { emoji: '👍' },
-    });
+    await api('PUT', `/comments/${r[0].id}/reaction`, { token: carol.token, body: { emoji: '👍' } });
     expect(
       (await api('GET', `/comments/${top.id}/replies?sort=relevant&limit=2`)).body.replies.slice(0, 2).map(body),
     ).toEqual(['r2', 'r0']);
