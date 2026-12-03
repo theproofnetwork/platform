@@ -4,7 +4,7 @@
  * mentions), what stays (sessions, API keys, money). Against a real Postgres.
  */
 import { and, eq, sql } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { session, user } from '@/db/auth-schema';
 import { accounts, events, handleHistory } from '@/db/schema';
@@ -14,6 +14,12 @@ import { changeHandle, checkHandle, formerHolderOf, HandleUnavailableError } fro
 import { api, personWithToken } from './api-client';
 import { asStaff, closePool, db, makeMarket, makeTrader, resetDatabase, totalBalance } from './helpers';
 import { personWithSession } from './sessions';
+
+// Transfers are paused (#285); the test of whom money may be sent to is of transfers as they work when on.
+vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transfer-limits')>()),
+  TRANSFERS_ENABLED: true,
+}));
 
 beforeEach(async () => {
   await resetDatabase();
@@ -417,7 +423,7 @@ describe('@mentions of a handle that was changed (#360)', () => {
     expect((await post(ada.cookie, 'ada-new')).status).toBe(200);
     // The text is what bob wrote, and still resolves: to the person it named.
     const list = await api('GET', `/problems/${problemId}/comments`);
-    expect(list.body.items[0].mentions).toEqual(['ada']);
+    expect(list.body.comments[0].mentions).toEqual(['ada']);
     const profile = await api('GET', '/accounts/ada-new/comments');
     expect(profile.status).toBe(200);
     // The inbox is by account id.
@@ -444,7 +450,7 @@ describe('@mentions of a handle that was changed (#360)', () => {
     expect((await post(carol.cookie, 'ada')).status).toBe(200);
     // Text is only text: `@ada` is whoever holds `ada` now. Carol is not told of a comment written before she had it.
     const list = await api('GET', `/problems/${problemId}/comments`);
-    expect(list.body.items[0].mentions).toEqual(['ada']);
+    expect(list.body.comments[0].mentions).toEqual(['ada']);
     expect((await api('GET', '/me/mentions', { cookie: carol.cookie })).body.items).toHaveLength(0);
     expect((await api('GET', '/me/mentions', { cookie: ada.cookie })).body.items).toHaveLength(1);
   });
@@ -461,7 +467,8 @@ describe('the first handle, chosen with the first name (#360)', () => {
     expect(taken.status).toBe(409);
     expect(taken.body.error.code).toBe('handle_taken');
     // The form can lose a race: nothing was saved, the person can choose again.
-    expect(await handleOf(newcomer.account.id)).toBe('newcomer');
+    expect(await handleOf(newcomer.account.id)).toBe(newcomer.account.handle);
+    expect(newcomer.account.handle).toMatch(/^trader-/);
 
     const ok = await api('PATCH', '/me', {
       cookie: newcomer.cookie,
