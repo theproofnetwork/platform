@@ -103,9 +103,25 @@ export const FIELD_HELP: { field: SearchField; aliases: string[]; example: strin
  * - `active`: the latest trade or comment first;
  * - `trending`: only open markets that accounts moved their positions in lately,
  *   the most accounts first (`server/trending.ts`); not in the home page's menu,
- *   which shows it as its own section (issue #76).
+ *   which shows it as its own section (issue #76);
+ * - `uncertain`: the YES price nearest 50% first, where traders disagree most (#28);
+ * - `likely` / `unlikely`: the highest / lowest YES price first, statements believed true or not (#28);
+ * - `resolved`: the latest resolved first (#28).
+ *
+ * The price sorts put resolved markets last: their 0% or 100% says what happened, not what traders believe.
  */
-export const MARKET_SORTS = ['relevance', 'new', 'participants', 'ending', 'active', 'trending'] as const;
+export const MARKET_SORTS = [
+  'relevance',
+  'new',
+  'participants',
+  'ending',
+  'active',
+  'trending',
+  'uncertain',
+  'likely',
+  'unlikely',
+  'resolved',
+] as const;
 export type MarketSort = (typeof MARKET_SORTS)[number];
 
 export const STATUS_VALUES = ['open', 'closed', 'resolved', 'voided'] as const;

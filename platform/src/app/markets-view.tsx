@@ -66,6 +66,10 @@ const SORT_LABELS: Record<MarketSort, string> = {
   ending: 'Ending soon',
   active: 'Recently active',
   trending: 'Trending',
+  uncertain: 'Most uncertain',
+  likely: 'Most likely',
+  unlikely: 'Least likely',
+  resolved: 'Recently resolved',
 };
 
 /** Markets per page in the main list, and in each section pinned above it. */
