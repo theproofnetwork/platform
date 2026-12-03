@@ -9,6 +9,7 @@ import {
   isExport,
   isPending,
   locatorName,
+  messageParts,
   repoName,
   shortCommit,
   STATUS_LABEL,
@@ -82,7 +83,7 @@ export function MySubmissions({ items, showProblem = false }: { items: MySubmiss
                 </Td>
                 <Td className="pl-4">
                   {s.message && !isPending(s.status) ? (
-                    <Tip content={s.message}>
+                    <Tip content={messageParts(s.message).words}>
                       <span tabIndex={0}>{status}</span>
                     </Tip>
                   ) : (

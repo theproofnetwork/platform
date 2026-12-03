@@ -178,6 +178,16 @@ export const STATUS_TEXT: Record<SubmissionStatus, string> = {
   stalled: 'Something failed on our side; the operators are looking. This is never a verdict on the proof.',
 };
 
+/**
+ * A verdict's message as words and what follows them on lines of their own, such as the end of a failed step's
+ * log (#313). Both are plain text from a run of submitted code: shown as text, never as Markdown or HTML.
+ */
+export function messageParts(message: string): { words: string; log: string | null } {
+  const at = message.indexOf('\n');
+  if (at < 0) return { words: message, log: null };
+  return { words: message.slice(0, at), log: message.slice(at + 1) || null };
+}
+
 /** The first 7 characters of a commit, as GitHub shows it. */
 export const shortCommit = (commit: string) => commit.slice(0, 7);
 

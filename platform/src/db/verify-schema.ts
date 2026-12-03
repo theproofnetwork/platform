@@ -15,7 +15,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { Manifest, Resources, StepReport } from '@/lib/contract';
-import type { Verdict } from '@/lib/contract/verdict';
+import type { KeptReport, Verdict } from '@/lib/contract/verdict';
 
 /** Inputs are keys in the snapshot store. `tree`: the hash of what a repository contains. */
 export interface RunPayload {
@@ -26,8 +26,11 @@ export interface RunPayload {
   resources: Record<string, Resources>;
 }
 
-/** `from`: the run whose outputs these are, if it isn't the step's own. */
-export type StoredReport = StepReport & { from?: string };
+/**
+ * `from`: the run whose outputs these are, if it isn't the step's own. `tail`: the end of its log, of a step that ran
+ * submitted code and failed (`KeptReport`, #313).
+ */
+export type StoredReport = KeptReport & { from?: string };
 
 export type FetchResult =
   | {

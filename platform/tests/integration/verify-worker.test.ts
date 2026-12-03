@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { asc, eq, ne } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markets, outcomes, submissions, verificationEvidence, verifiers } from '@/db/schema';
-import { fetches, fetchUsage, jobs, nodes, outbox, runs, wallets } from '@/db/verify-schema';
+import { fetches, fetchUsage, jobs, nodes, outbox, runs, steps, wallets } from '@/db/verify-schema';
 import { Lease, Manifest, MAX_HELD_IMAGES, MAX_HELD_TREES, type StepReport } from '@/lib/contract';
 import { LEAN } from '../../scripts/stand-in';
 import { processOutbox } from '@/server/compute/outbox';
@@ -18,6 +18,7 @@ import { MemoryAlarms } from '@/server/verification/alarms';
 import { EVERY_SUBMISSION, findEvidence } from '@/server/views';
 import { handle, leaseToken, MAX_LEASE_BODY_BYTES, registerNode, type Deps } from '@/verify-worker/app';
 import { presign } from '@/verify-worker/presign';
+import { api, personWithToken } from './api-client';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, imagesCopied, resetDatabase } from './helpers';
 
 const sha = 'a'.repeat(64);
@@ -897,6 +898,128 @@ describe('what waits for a machine', () => {
     } finally {
       setWaker(null);
     }
+  });
+});
+
+describe('the end of a failed step’s log (#313)', () => {
+  const planWith = (untrusted: boolean) =>
+    manifestOf([
+      stepOf('plan', 'g', ['job.submission'], { untrusted, outputs: [{ name: 'items', maxBytes: 100 }] }),
+      stepOf('judge', 'h', ['plan.items', 'job.challenge'], { check: true }),
+    ]);
+  const log = [
+    '+ /opt/px/plan /tmp/ws /tmp/overrides.json WindFireConfinement.Proof /tmp/plan.json',
+    '\x1b[31mno module WindFireConfinement.Proof\x1b[0m',
+    '',
+  ].join('\n');
+  const cause = 'no module WindFireConfinement.Proof';
+  let asked: { method?: string; url: URL; range: string | null }[];
+  /** The store: what it answers to a GET of a log. */
+  const storeAnswers = (answer: () => Response | Promise<Response>) => {
+    asked = [];
+    deps.send = (async (url: string, init: RequestInit) => {
+      asked.push({ method: init.method, url: new URL(url), range: new Headers(init.headers).get('range') });
+      return answer();
+    }) as typeof fetch;
+  };
+  const partial = (text: string, from = 0) =>
+    new Response(text, {
+      status: 206,
+      headers: { 'content-range': `bytes ${from}-${from + text.length - 1}/${from + text.length}` },
+    });
+  /** A submission whose plan step fails with that log, reported by its node. */
+  const reportFailure = async (manifest: Manifest, before?: () => Promise<void>) => {
+    await db.update(verifiers).set({ manifest });
+    await imagesCopied(manifest);
+    const { submission: made } = await submit();
+    await before?.();
+    const l = await leased();
+    const failed = { step: 'plan', end: { kind: 'exited', code: 1 }, outputs: [], log: { sha256: sha, bytes: 120 } };
+    const res = await post(`/v1/jobs/${l.jobId}/report`, l.token, { leaseNo: 1, report: { steps: [failed] } });
+    expect(res.status).toBe(200);
+    return { id: made.id, jobId: l.jobId };
+  };
+  /** The same, and the submission once the outbox has acted on it. */
+  const failPlan = async (manifest: Manifest) => {
+    const { id, jobId } = await reportFailure(manifest);
+    await processOutbox(db, alarms);
+    const [row] = await db.select().from(submissions).where(eq(submissions.id, id));
+    return { id, jobId, row };
+  };
+
+  it('F-313-AC3: a step of submitted code that failed tells its submitter why, read from the end of its log', async () => {
+    storeAnswers(() => partial(log));
+    const { row, jobId } = await failPlan(planWith(true));
+    expect(row).toMatchObject({
+      status: 'couldnt_finish',
+      reason: 'verifier_error',
+      message: `Step "plan" failed. The end of its log:\n${log.split('\n')[0]}\n${cause}`,
+    });
+    // Only its end, by a signed range, of this lease's log.
+    expect(asked).toHaveLength(1);
+    expect(asked[0].method).toBe('GET');
+    expect(asked[0].url.pathname).toBe(`/b/evidence/${jobId}/1/plan.log`);
+    expect(asked[0].range).toBe('bytes=-4096');
+    expect(asked[0].url.searchParams.get('X-Amz-SignedHeaders')).toBe('host;range');
+  });
+
+  it('F-313-AC3: only of a step of submitted code', async () => {
+    storeAnswers(() => partial(log));
+    expect((await failPlan(planWith(false))).row).toMatchObject({
+      status: 'couldnt_finish',
+      message: 'Step "plan" failed.',
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it('F-313-AC3: only in a submission’s run, not in a challenge’s check', async () => {
+    storeAnswers(() => partial(log));
+    const subject = `challenge:${randomUUID()}:${randomUUID()}:0`;
+    await reportFailure(planWith(true), async () => {
+      await db.update(runs).set({ subject });
+    });
+    expect(asked).toEqual([]);
+    const [kept] = await db.select().from(steps).where(eq(steps.name, 'plan'));
+    expect(kept.report).not.toHaveProperty('tail');
+    expect((await db.select().from(runs))[0].result).toMatchObject({ message: 'Step "plan" failed.' });
+  });
+
+  it('F-313-AC4: the submitter and admins read it through the API, also as evidence; to anyone else it is a 404', async () => {
+    storeAnswers(() => partial(log));
+    const bob = await personWithToken('bob');
+    proverId = bob.account.id;
+    const { id } = await failPlan(planWith(true));
+    const admin = (await personWithToken('root', ['read', 'trade', 'admin'])).token;
+    const stranger = (await personWithToken('carol')).token;
+    for (const token of [bob.token, admin]) {
+      const one = await api('GET', `/submissions/${id}`, { token });
+      expect([one.status, one.body.message]).toEqual([200, expect.stringContaining(cause)]);
+      const evidence = await api('GET', `/submissions/${id}/evidence`, { token });
+      expect([evidence.status, evidence.body.verdict, evidence.body.message]).toEqual([
+        200,
+        'couldnt_finish',
+        one.body.message,
+      ]);
+    }
+    for (const token of [stranger, undefined]) {
+      expect((await api('GET', `/submissions/${id}`, { token })).status).toBe(404);
+      expect((await api('GET', `/submissions/${id}/evidence`, { token })).status).toBe(404);
+    }
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ['answers an error', () => new Response('<Error/>', { status: 500 })],
+    ['can’t be reached', () => Promise.reject(new Error('unreachable'))],
+    ['ignores the range and sends more', () => new Response('x\n'.repeat(5000), { status: 200 })],
+    ['sends more than the range', () => partial('x\n'.repeat(5000))],
+  ])('F-313-AC5: takes the report all the same when the store %s, without a tail', async (_, answer) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    storeAnswers(answer);
+    expect((await failPlan(planWith(true))).row).toMatchObject({
+      status: 'couldnt_finish',
+      reason: 'verifier_error',
+      message: 'Step "plan" failed.',
+    });
   });
 });
 
