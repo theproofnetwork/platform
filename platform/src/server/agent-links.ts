@@ -27,12 +27,12 @@ import { mintToken, type MintedToken } from './tokens';
  * session, and only the secret's holder gets the key. The danger is phishing:
  * someone starts a link with their own agent and gets a person to approve it,
  * and their agent then trades as that person. So the agent also gets a short
- * code to show the person, and a browser on a network other than the one the
- * agent asked from (`networkKey`) can approve only with that code typed in,
- * under a warning; on the same network, as with an agent on the person's own
- * computer, one click does. A phisher's victim never sees the code, and five
- * wrong ones end the link. A link works for {@link LINK_TTL_MS}, gives one
- * key, and is gone after. `agent_links` is written only here.
+ * code to show the person, and approving always takes that code typed in,
+ * whichever network the browser is on (#191: behind a shared NAT, an office's
+ * or a university's, the agent's address says nothing about who started the
+ * link). A phisher's victim never sees the code, and five wrong ones end the
+ * link. A link works for {@link LINK_TTL_MS}, gives one key, and is gone
+ * after. `agent_links` is written only here.
  */
 
 /** How long a link may wait for the person. */
@@ -72,45 +72,6 @@ export function normalizeLinkCode(raw: string): string | null {
   return code.length === CODE_LENGTH && [...code].every((c) => ALPHABET.includes(c)) ? code : null;
 }
 
-/**
- * The network an address is on, for comparing the agent's with the
- * browser's: an IPv4 address as is (also when written as IPv6), and an IPv6
- * address's /64, since one machine's IPv6 address changes within it. `null`
- * when unknown, which never matches.
- */
-export function networkKey(ip: string | null | undefined): string | null {
-  const raw = ip?.trim().toLowerCase();
-  if (!raw) return null;
-  const v4 = raw.match(/^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (v4) return v4[1];
-  if (!/^[0-9a-f:]+$/.test(raw) || !raw.includes(':')) return null;
-  const [head, tail] = raw.split('::');
-  if (raw.split('::').length > 2) return null;
-  const left = head ? head.split(':') : [];
-  const right = tail ? tail.split(':') : [];
-  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
-  if (groups.length !== 8 || groups.some((g) => g.length === 0 || g.length > 4)) return null;
-  return `${groups
-    .slice(0, 4)
-    .map((g) => parseInt(g, 16).toString(16))
-    .join(':')}::/64`;
-}
-
-/**
- * The network a request comes from. Under `next dev` there is no Cloudflare
- * in front, so no client IP: there the agent and the browser are taken to be
- * on the one machine. Anywhere else an unknown address stays unknown.
- */
-function requestNetwork(ip: string | null | undefined): string | null {
-  return networkKey(ip) ?? (process.env.NODE_ENV === 'development' ? 'local' : null);
-}
-
-/** Whether a browser at `ip` is on the network the link was asked from, so approving takes no code. */
-export function sameNetwork(link: { network: string | null }, ip: string | null | undefined): boolean {
-  const here = requestNetwork(ip);
-  return link.network !== null && here === link.network;
-}
-
 export function agentLinkPath(id: string): string {
   return `/agent/connect/${formatLinkId(id)}`;
 }
@@ -132,7 +93,7 @@ export interface StartedLink {
   url: string;
   /** Only the agent has it; it trades it for the key. */
   secret: string;
-  /** For the person: the page asks for it when their browser is on another network. */
+  /** For the person: the page asks for it before they can approve. */
   code: string;
   expiresAt: Date;
 }
@@ -152,7 +113,6 @@ export async function startAgentLink(
   await database.insert(agentLinks).values({
     id,
     secretHash: hash(secret),
-    network: requestNetwork(req && clientIp(req)),
     codeHash: hash(code),
     agent: (input.agent ?? '').trim().slice(0, AGENT_LABEL_MAX),
     expiresAt,
@@ -175,16 +135,14 @@ export function formatLinkCode(code: string): string {
 export async function agentLink(
   rawId: string,
   database: Database = getDb(),
-): Promise<{ id: string; agent: string; network: string | null; approved: boolean; expiresAt: Date } | null> {
+): Promise<{ id: string; agent: string; approved: boolean; expiresAt: Date } | null> {
   const id = normalizeLinkId(rawId);
   if (!id) return null;
   const [row] = await database
     .select()
     .from(agentLinks)
     .where(and(eq(agentLinks.id, id), gt(agentLinks.expiresAt, new Date())));
-  return row
-    ? { id: row.id, agent: row.agent, network: row.network, approved: row.userId !== null, expiresAt: row.expiresAt }
-    : null;
+  return row ? { id: row.id, agent: row.agent, approved: row.userId !== null, expiresAt: row.expiresAt } : null;
 }
 
 const closed = () =>
@@ -192,10 +150,9 @@ const closed = () =>
 
 /**
  * The signed-in person lets the link's agent act as them (`approve`), or says
- * no, which ends the link. From a browser on another network than the agent's
- * (`req`'s client IP), approving needs the code the agent shows; a wrong one
- * is `invalid_code`, and the {@link CODE_TRIES}th ends the link. Declining
- * never needs it.
+ * no, which ends the link. Approving always needs the code the agent shows,
+ * from any network; a missing or wrong one is `invalid_code`, and the
+ * {@link CODE_TRIES}th wrong one ends the link. Declining never needs it.
  *
  * Approving with `termsVersion`, the version of the terms of use the page
  * showed beside "Allow", is the person agreeing to it: their agent acts in
@@ -205,7 +162,6 @@ const closed = () =>
 export async function answerAgentLink(
   input: { id: string; approve: boolean; code?: string; termsVersion?: string },
   account: Account,
-  req: Request | null,
   database: Database = getDb(),
 ): Promise<void> {
   if (!account.userId) throw new ApiError(403, 'session_required', 'this account has no sign-in');
@@ -220,33 +176,27 @@ export async function answerAgentLink(
   if (input.termsVersion !== undefined) requireCurrentTerms(input.termsVersion);
   const [row] = await database.select().from(agentLinks).where(live);
   if (!row) throw closed();
-  if (!sameNetwork(row, req && clientIp(req))) {
-    const code = input.code === undefined ? null : normalizeLinkCode(input.code);
-    if (code === null || hash(code) !== row.codeHash) {
-      const [counted] = await database
-        .update(agentLinks)
-        .set({ wrongCodes: sql`${agentLinks.wrongCodes} + 1` })
-        .where(live)
-        .returning({ wrongCodes: agentLinks.wrongCodes });
-      if (!counted) throw closed();
-      const left = CODE_TRIES - counted.wrongCodes;
-      if (left <= 0) {
-        await database.delete(agentLinks).where(eq(agentLinks.id, id));
-        throw new ApiError(
-          410,
-          'link_closed',
-          'too many wrong codes: this link has ended; ask your agent for a new one',
-        );
-      }
-      throw new ApiError(
-        422,
-        'invalid_code',
-        input.code?.trim()
-          ? `that is not the code your agent shows; ${left} ${left === 1 ? 'try' : 'tries'} left`
-          : 'type the code your agent shows to approve from here',
-        { triesLeft: left },
-      );
+  const code = input.code === undefined ? null : normalizeLinkCode(input.code);
+  if (code === null || hash(code) !== row.codeHash) {
+    const [counted] = await database
+      .update(agentLinks)
+      .set({ wrongCodes: sql`${agentLinks.wrongCodes} + 1` })
+      .where(live)
+      .returning({ wrongCodes: agentLinks.wrongCodes });
+    if (!counted) throw closed();
+    const left = CODE_TRIES - counted.wrongCodes;
+    if (left <= 0) {
+      await database.delete(agentLinks).where(eq(agentLinks.id, id));
+      throw new ApiError(410, 'link_closed', 'too many wrong codes: this link has ended; ask your agent for a new one');
     }
+    throw new ApiError(
+      422,
+      'invalid_code',
+      input.code?.trim()
+        ? `that is not the code your agent shows; ${left} ${left === 1 ? 'try' : 'tries'} left`
+        : 'type the code your agent shows to approve',
+      { triesLeft: left },
+    );
   }
   const done = await database
     .update(agentLinks)

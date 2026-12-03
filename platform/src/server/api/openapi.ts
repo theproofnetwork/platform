@@ -1231,7 +1231,7 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Sign in through the person’s browser',
       description:
         'The other way an AI agent signs in for a person. Open the answer’s `url` in their browser (or give it to them); they sign in or sign up there and approve. ' +
-        'Show them `code` too: a browser on another network than yours approves only with it typed in. ' +
+        'Show them `code` too: the page approves only with it typed in. ' +
         'Meanwhile poll `POST /agent/link/token` with `secret` every few seconds. The link works for 15 minutes and gives one token.',
       request: body(S.AgentLinkRequest),
       ok: { status: 201, schema: S.AgentLinkStarted, description: 'The link, and your secret.' },
@@ -1260,7 +1260,7 @@ export function buildRegistry(): OpenAPIRegistry {
       summary: 'Approve or decline an agent’s sign-in link',
       description:
         'For the person, on `/agent/connect/<id>`. Signed-in session only, never with a token. ' +
-        'Approving from another network than the agent asked from takes the agent’s `code`; the fifth wrong one ends the link. ' +
+        'Approving takes the agent’s `code`, from any network; the fifth wrong or missing one ends the link. ' +
         'Approving with `termsVersion` is agreeing to the terms of use the page showed.',
       sessionOnly: true,
       request: body(S.AgentLinkAnswerRequest),

@@ -405,7 +405,11 @@ describe('banning accounts, after the review of #96 (issue #80)', () => {
     const home = { 'cf-connecting-ip': '198.51.100.20' };
     const started = await api('POST', '/agent/link', { body: { agent: 'Claude Code' }, headers: home });
     const id = new URL(started.body.url).pathname.split('/').pop()!;
-    const answered = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true }, headers: home });
+    const answered = await api('POST', '/agent/link/answer', {
+      cookie,
+      body: { id, approve: true, code: started.body.code },
+      headers: home,
+    });
     expect(answered.status).toBe(204);
     const { code } = await issueAgentCode(account);
     await ban(admin.token, account.handle);
