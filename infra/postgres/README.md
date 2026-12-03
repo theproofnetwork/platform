@@ -50,4 +50,25 @@ docker exec -it -u postgres proofexchange-db-pg-dev-1 psql -d proofexchange
 - **Passwords:** `secrets/<env>.env`. The init script uses them only once, when the volume is empty. To change one later: `ALTER ROLE app PASSWORD '...'` as `postgres`, then update the file.
 - **A new server certificate:** delete `secrets/tls/pg-<env>.internal.{crt,key}`, run `./setup.sh`, then `docker compose up -d --force-recreate pg-<env>`. The CA (10 years) stays, so clients need nothing new.
 - **Secrets that must never leave the VPS:** `secrets/ca/ca.key`, the tunnel tokens and the passwords. `secrets/ca/ca.crt` is public; hand it to anyone who connects.
-- **Backups:** the host's nightly backup (`~/ops/scripts/backup.sh`) dumps both databases and copies `./secrets`.
+- **Backups:** the host's nightly backup (`~/ops/scripts/backup.sh`) dumps both databases and copies `./secrets` to the VPS's own disk, 14 days. Off the VPS, see below.
+
+## Off-site backups (prod)
+
+[`backup-r2.sh`](backup-r2.sh) sends prod to the R2 bucket `proofexchange-db-backups` (proofmarket account) with [restic](https://restic.net): every hour a dump of the database, and whenever they changed the logins (`pg_dumpall --roles-only`) and `./secrets`. restic encrypts on the VPS and uploads only what it hasn't stored yet. It keeps 24 hourly, 30 daily and 12 monthly snapshots, and once a day prunes, checks a tenth of the stored data, and reads the newest dump back through `pg_restore`.
+
+- **Runs from** Windmill on the VPS, job `backup-proofexchange`, hourly at :15 (`~/ops/windmill`): a failure mails at once, and the off-host alerts worker mails if no run has reported for three hours. Log: `~/logs/ops/backup-proofexchange.log`. By hand: `./backup-r2.sh`. The VPS's checkout isn't on `main`: copy a changed script over it.
+- **Credentials:** `~/.config/proofexchange/db-backup.env` (mode 600) on the VPS holds `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` and an R2 key (the account token "proofexchange db backups (restic on ben-docker-1)", that bucket only). **Without `RESTIC_PASSWORD` the backups can't be read**, so it is also kept off the VPS, by Benedict.
+
+### Restoring
+
+With restic and the env file on any machine:
+
+```sh
+set -a; . db-backup.env; set +a
+restic snapshots                                         # pick one, or use latest
+restic restore --tag secrets latest --target restore/   # CA, certificates, passwords, tunnel tokens
+restic dump --tag roles latest /proofexchange-prod-roles.sql > roles.sql
+restic dump --tag db latest /proofexchange-prod.dump > prod.dump
+```
+
+Into a fresh instance (as `postgres`): `psql -f roles.sql` (the one error, that `postgres` exists, is expected), `CREATE DATABASE proofexchange OWNER migrator`, then `pg_restore -d proofexchange --exit-on-error prod.dump`. A single table: `pg_restore -d proofexchange -t <table> --data-only prod.dump`. Tested on 2026-12-03 into a scratch container of this image: every table restored.

@@ -2,6 +2,7 @@
 
 import { Share } from 'lucide-react';
 import { Button, CopyField, Dialog, DialogContent, DialogTitle, DialogTrigger, cn } from './ui';
+import { EmbedBuilder, ImageActions, type ShareExtrasProps } from './ShareExtras';
 import { track } from '@/lib/track';
 
 /** The marks are Simple Icons' (CC0), drawn in `currentColor` on a 24-unit square. */
@@ -96,18 +97,22 @@ export function ShareButtons({
  * service's button is a plain link to its share page: no script of theirs
  * is loaded, and nothing is posted until the person does it there. Counted
  * as `share_opened`, `share_sent` and `share_copied`, never with the link.
+ *
+ * `extras` (a problem's, #220) adds its image to copy or download, and the embed: an `<iframe>` to paste into a page.
  */
 export function ShareDialog({
   url,
   text,
   title = 'Share',
   boxed = false,
+  extras,
 }: {
   url: string;
   text: string;
   title?: string;
   /** A framed icon button (a problem's header, issue #77) instead of the quiet "share" link. */
   boxed?: boolean;
+  extras?: ShareExtrasProps;
 }) {
   return (
     <Dialog onOpenChange={(open) => open && track('share_opened')}>
@@ -129,6 +134,28 @@ export function ShareDialog({
         <ShareButtons text={text} url={url} />
         <div className="mt-5 mb-1 font-sans text-[13px] text-muted">Or copy the link</div>
         <CopyField value={url} onCopied={() => track('share_copied', { target: 'link' })} />
+        {extras && (
+          <>
+            <div className="mt-5 mb-1.5 font-sans text-[13px] text-muted">Or take the picture</div>
+            <ImageActions imagePath={extras.imagePath} fileName={extras.fileName} />
+            <details
+              className="mt-5"
+              onToggle={(e) => e.currentTarget.open && track('share_opened', { target: 'embed' })}
+            >
+              <summary className="cursor-pointer font-sans text-[13px] text-muted hover:text-ink">
+                Or embed it in a page
+              </summary>
+              <div className="mt-3">
+                <EmbedBuilder
+                  origin={new URL(url).origin}
+                  embedPath={extras.embedPath}
+                  markets={extras.markets}
+                  title={extras.title}
+                />
+              </div>
+            </details>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

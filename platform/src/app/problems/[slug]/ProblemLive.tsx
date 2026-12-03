@@ -331,7 +331,19 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           </h1>
         </div>
         <div className="flex items-center gap-2 pt-6 max-sm:pt-0">
-          <ShareDialog url={problem.shareUrl} text={plainTitle(problem.question)} title="Share this problem" boxed />
+          <ShareDialog
+            url={problem.shareUrl}
+            text={plainTitle(problem.question)}
+            title="Share this problem"
+            boxed
+            extras={{
+              imagePath: `/problems/${problem.number}/image`,
+              embedPath: `/embed/problems/${problem.number}`,
+              markets: markets.map((m) => ({ date: m.dueAt.slice(0, 10), label: m.label })),
+              title: plainTitle(problem.question),
+              fileName: `qedmarket-${shortId(problem.number)}`,
+            }}
+          />
           <FollowButton
             problemId={problemId}
             initial={initial.viewer.following}
