@@ -7,6 +7,7 @@ import { explorerPath, problemSourcePath } from '@/lib/source-view';
 import { explore } from '@/server/explorer';
 import { problemChallenges } from '@/server/sources';
 import { findProblem } from '@/server/views';
+import { TitleText } from '@/components/TitleText';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +53,7 @@ export default async function ProblemSourcePage({ params, searchParams }: Props)
       href={(p) => problemSourcePath(problem, p, several ? challenge.id : undefined)}
       back={
         <Link href={problemPath(problem)} className="hover:underline">
-          ← {problem.title}
+          ← <TitleText title={problem.title} />
           {several && ` · ${challenge.title}`}
         </Link>
       }

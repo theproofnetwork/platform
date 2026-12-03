@@ -41,17 +41,34 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   Cookies hold only what belongs to a browser, not a person (the headline's A/B arm).
 - **Everyone is on the ranking, with no opt-out** (#262, replacing #239's `showInstitution` choice at the users'
   request): every account but the house's and the platform's own (@qedmarket, #299: it runs the site, it doesn't
-  compete), with its institution and board, ranked by what it earned, unrealised gains included (net worth as the
-  navbar counts it, minus grants and transfers). Every account therefore has a profile.
+  compete), with its institution and board, ranked by net worth (as the navbar counts it; everyone is given the same)
+  and, as a column, by realised profit (#356: only resolved markets count, so trading against the market maker can't
+  raise it; what it earned and its return were dropped, as they only restated net worth). Every account therefore has a
+  profile.
   `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
   check of who may have an account asks `server/invites.ts` (`institutionFor`). A table rather than signed links, so
   invites can be listed, revoked and traced to who made them. Invited accounts trade like any other.
+- **Approving an agent's browser sign-in always takes its code** (#191). The agent shows the person a 6-character
+  code with the link, and `/agent/connect/<id>` approves only with it typed in, from any network. Before, a browser
+  on the agent's IPv4 address or IPv6 /64 approved with one click; behind a shared NAT (an office, a university) that
+  address says little about who started the link, so a signed-in person could be led to approve someone else's agent,
+  which then gets a `read` + `trade` key. Typing six characters costs little next to that; the page still warns what
+  the key can do and to decline a link someone else sent. `agent_links.network` is no longer written or read.
 - **Anything sent with an API key is an agent's** (#262): `orders.via` and `comments.via` record `api` for a token and
   `web` for a session; the tape and trade pages mark agent fills (still never whose), and comments carry `agent`,
   which `humans=true` leaves out.
+- **An admin removes a comment with a soft delete** (#314, `DELETE /admin/comments/{id}`, with a reason): the row
+  gets `removed_at`, `removed_by` and `removed_reason` and keeps its body, which is never served again. Not a hard
+  delete, because `parent_id`, the mentions and the reactions cascade, so deleting a comment with replies would delete
+  its whole thread, and the record of who removed what and why would be gone with it (before, a comment could only be
+  deleted with SQL on the production database, with no record). A discussion shows a removed comment as a stub
+  ("removed by an admin", `removed: true`) only while replies hang under it; the feed, mentions, an account's comments,
+  search and link previews leave it out. The reason is on the row and the action is logged as `comment.removed` under
+  the admin, since `events` never carries a payload. Authors can't remove their own comments yet (not asked for); it
+  would be the same mechanism with another check.
 
 ## Overview
 

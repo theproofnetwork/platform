@@ -66,4 +66,12 @@ describe('parseUnits', () => {
     expect(parseAmount('abc')).toEqual({ problem: 'Enter a number, e.g. 25 or 2.5.' });
     expect(parseAmount('0.0000001')).toEqual({ problem: 'At most 6 decimals.' });
   });
+
+  it('#214: says a negative amount is negative, with either minus sign, rather than "enter a number"', async () => {
+    const { parseAmount, parseUnits } = await import('@/lib/money');
+    for (const negative of ['-5', '−5', '–5', ' - 5', '-1,000', '-0.5']) {
+      expect(parseAmount(negative)).toEqual({ problem: "An amount can't be negative." });
+      expect(parseUnits(negative)).toBeNull();
+    }
+  });
 });

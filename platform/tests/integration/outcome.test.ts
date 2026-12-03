@@ -1,6 +1,7 @@
 /** What a verdict does to a market (F-005), against a real Postgres. Verdicts are made up (`scripts/stand-in.ts`). */
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPool } from '@/db';
 import { marketHolds, markets, outcomes, submissions, verificationEvidence } from '@/db/schema';
 import { runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
@@ -9,7 +10,7 @@ import { askForMarket } from '@/server/pending-markets';
 import type { Mail } from '@/server/mail';
 import { copySubmission, createSubmission } from '@/server/submissions';
 import { MemoryAlarms, OperatorAlarms, type Alarm, type Alarms } from '@/server/verification/alarms';
-import { afterVerdict, settleDue } from '@/server/verification/outcome';
+import { afterVerdict, settleDue, settleMarket } from '@/server/verification/outcome';
 import { ANONYMOUS, EVERY_SUBMISSION, findEvidence, findMarket, findSubmission } from '@/server/views';
 import { decide, type MadeUp } from '../../scripts/stand-in';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
@@ -490,6 +491,115 @@ describe('review of PR #119: a pass of code submitted in time', () => {
       await Promise.all([settling, verdict]);
       expect(await labelOf(id), `round ${round}`).toBe('yes');
     }
+  });
+});
+
+/** Waits until `n` backends of this database wait for a lock. */
+async function lockWaiters(n: number): Promise<void> {
+  for (let i = 0; i < 250; i += 1) {
+    const { rows } = await getPool().query<{ n: number }>(
+      `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+    );
+    if (rows[0].n >= n) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`fewer than ${n} waiting for a lock`);
+}
+
+/** Takes a lock with `query` in a transaction of its own, and holds it until `release` is called (once or more). */
+async function hold(query: string, params: unknown[]): Promise<() => Promise<void>> {
+  const client = await getPool().connect();
+  await client.query('begin');
+  await client.query(query, params);
+  let released = false;
+  return async () => {
+    if (released) return;
+    released = true;
+    try {
+      await client.query('commit');
+    } finally {
+      client.release();
+    }
+  };
+}
+
+describe('issue #205: a submission made just before the due date, while the market settles', () => {
+  /** The market falls due a minute from now; settling at `after` is past it. */
+  async function dueSoon(): Promise<Date> {
+    const dueAt = new Date(Date.now() + 60_000);
+    await db.update(markets).set({ dueAt }).where(eq(markets.id, marketId));
+    return new Date(dueAt.getTime() + 1_000);
+  }
+
+  it('F-205-AC1 one that is being stored when settlement starts is counted: the market waits for its verdict', async () => {
+    const after = await dueSoon();
+    // The submission stops in its transaction, after it has taken its market's lock: its account's is held.
+    const release = await hold('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`snapshotting:${accountId}`]);
+    let settling: Promise<string[]> | undefined;
+    try {
+      const submitting = createSubmission({ marketId, accountId, locator: locator(1) });
+      await lockWaiters(1);
+      settling = settleDue(null, db, after);
+      await lockWaiters(2);
+      await release();
+      const { submission, created } = await submitting;
+      expect(created).toBe(true);
+      expect(await settling).toEqual([]);
+      expect(await market()).toMatchObject({ status: 'open' });
+      await copySubmission(submission.id);
+      await decide(db, submission.id, passed);
+      expect(await market()).toMatchObject({ status: 'resolved', resolvedSubmissionId: submission.id });
+    } finally {
+      await release();
+      await settling?.catch(() => {});
+    }
+  });
+
+  it('F-205-AC2 one that reaches the market while it settles is refused once it is settled, not dropped', async () => {
+    const after = await dueSoon();
+    const [{ createdBy }] = await db.select().from(markets).where(eq(markets.id, marketId));
+    // Settlement stops after it decided NO under the market's lock: it waits for the creator's account.
+    const release = await hold('select 1 from accounts where id = $1 for update', [createdBy]);
+    let submitting: Promise<unknown> | undefined;
+    try {
+      const settling = settleDue(null, db, after);
+      await lockWaiters(1);
+      submitting = createSubmission({ marketId, accountId, locator: locator(1) }).catch((err: unknown) => err);
+      await lockWaiters(2);
+      await release();
+      expect(await settling).toEqual([marketId]);
+      expect(await submitting).toMatchObject({ code: 'market_not_open' });
+    } finally {
+      await release();
+      await submitting;
+    }
+    expect(await labelOf(marketId)).toBe('no');
+    expect(await db.select().from(submissions)).toEqual([]);
+    // And once it is settled, at once.
+    await expect(createSubmission({ marketId, accountId, locator: locator(2) })).rejects.toMatchObject({
+      code: 'market_not_open',
+    });
+  });
+
+  it('F-205-AC1 another market on its pair that it counts for waits for it too', async () => {
+    const after = await dueSoon();
+    const other = await secondMarket(new Date(after.getTime() - 500));
+    const release = await hold('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`snapshotting:${accountId}`]);
+    let settling: Promise<boolean> | undefined;
+    try {
+      const submitting = createSubmission({ marketId, accountId, locator: locator(1) });
+      await lockWaiters(1);
+      settling = settleMarket(other, db, after);
+      await lockWaiters(2);
+      await release();
+      await submitting;
+      expect(await settling).toBe(false);
+    } finally {
+      await release();
+      await settling?.catch(() => {});
+    }
+    const [still] = await db.select().from(markets).where(eq(markets.id, other));
+    expect(still.status).toBe('open');
   });
 });
 

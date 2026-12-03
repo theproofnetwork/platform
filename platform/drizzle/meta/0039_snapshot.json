@@ -1,5 +1,5 @@
 {
-  "id": "dac550d3-815e-4a87-ac0c-56a25748537c",
+  "id": "9edeb281-8725-48b1-82ff-c088ecaf4d81",
   "prevId": "f35d0275-487d-4ae5-9ae0-326d9e5bba60",
   "version": "7",
   "dialect": "postgresql",
@@ -4687,26 +4687,8 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "deprecated_at": {
-          "name": "deprecated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deprecated_by": {
-          "name": "deprecated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deprecated_reason": {
-          "name": "deprecated_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "successor_id": {
-          "name": "successor_id",
+        "reuses_archives_of": {
+          "name": "reuses_archives_of",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -4770,25 +4752,12 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "verifiers_deprecated_by_accounts_id_fk": {
-          "name": "verifiers_deprecated_by_accounts_id_fk",
-          "tableFrom": "verifiers",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "deprecated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "verifiers_successor_id_verifiers_id_fk": {
-          "name": "verifiers_successor_id_verifiers_id_fk",
+        "verifiers_reuses_archives_of_verifiers_id_fk": {
+          "name": "verifiers_reuses_archives_of_verifiers_id_fk",
           "tableFrom": "verifiers",
           "tableTo": "verifiers",
           "columnsFrom": [
-            "successor_id"
+            "reuses_archives_of"
           ],
           "columnsTo": [
             "id"
@@ -4801,6 +4770,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "verifiers_reuses_other": {
+          "name": "verifiers_reuses_other",
+          "value": "\"verifiers\".\"reuses_archives_of\" <> \"verifiers\".\"id\""
+        },
         "verifiers_manifest_object": {
           "name": "verifiers_manifest_object",
           "value": "jsonb_typeof(\"verifiers\".\"manifest\") = 'object'"
@@ -4808,14 +4781,6 @@
         "verifiers_versions_object": {
           "name": "verifiers_versions_object",
           "value": "jsonb_typeof(\"verifiers\".\"versions\") = 'object'"
-        },
-        "verifiers_deprecation": {
-          "name": "verifiers_deprecation",
-          "value": "\"verifiers\".\"deprecated_at\" is not null or (\"verifiers\".\"deprecated_by\" is null and \"verifiers\".\"deprecated_reason\" is null and \"verifiers\".\"successor_id\" is null)"
-        },
-        "verifiers_successor_not_self": {
-          "name": "verifiers_successor_not_self",
-          "value": "\"verifiers\".\"successor_id\" <> \"verifiers\".\"id\""
         }
       },
       "isRLSEnabled": false
@@ -5419,6 +5384,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "base": {
+          "name": "base",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -5965,6 +5936,12 @@
         },
         "archive_from": {
           "name": "archive_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archive_base": {
+          "name": "archive_base",
           "type": "text",
           "primaryKey": false,
           "notNull": false

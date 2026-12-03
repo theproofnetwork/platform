@@ -66,7 +66,9 @@ export const accounts = pgTable(
     /**
      * An admin: a signed-in session of this account gets the `admin` scope, and the account shows the official tick
      * as the platform account does. Set by operators against the database (`npm run account:admin`), never through
-     * the API, so making someone an admin needs no deploy.
+     * the API, so making someone an admin needs no deploy. Only an account with a confirmed address at
+     * qedmarket.com can be made one (`setAdmin`), and an admin's account doesn't trade, open markets or appear on the
+     * ranking (#335); the platform account's own trading is the exception.
      */
     isAdmin: boolean('is_admin').notNull().default(false),
     /**
@@ -245,9 +247,10 @@ export const agentLinks = pgTable('agent_links', {
   /** What the agent says it is, shown to the person. */
   agent: text('agent').notNull().default(''),
   /**
-   * The network the agent asked from (`networkKey`: an IPv4 address, or an
-   * IPv6 /64), or null when unknown. A browser on another one must type
-   * {@link codeHash}'s code to approve. Kept for the link's life only.
+   * Unused, always null since #191: was the network the agent asked from,
+   * which let a browser on it approve without {@link codeHash}'s code. Left
+   * for a later migration to drop, so a Worker still writing it keeps working
+   * until the deploy.
    */
   network: text('network'),
   /** SHA-256 of the short code the agent shows the person, hex. */
@@ -399,9 +402,15 @@ export const verifiers = pgTable(
     deprecatedBy: uuid('deprecated_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
     deprecatedReason: text('deprecated_reason'),
     successorId: uuid('successor_id').references((): AnyPgColumn => verifiers.id, { onDelete: 'set null' }),
+    /**
+     * An earlier verifier whose archives its jobs may start from, read-only (issue #41): set by an admin at
+     * registration, never changed after. Only sensible for the same repository and toolchain, which the admin decides.
+     */
+    reusesArchivesOf: uuid('reuses_archives_of').references((): AnyPgColumn => verifiers.id, { onDelete: 'set null' }),
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
+    check('verifiers_reuses_other', sql`${t.reusesArchivesOf} <> ${t.id}`),
     check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
     check('verifiers_versions_object', sql`jsonb_typeof(${t.versions}) = 'object'`),
     // Who, why and the successor belong to a deprecation.
@@ -1124,6 +1133,14 @@ export const comments = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .default(sql`clock_timestamp()`),
+    /**
+     * Removed by an admin (#314, `removeComment`): when, by whom and why. A soft delete: the row stays, so its
+     * replies keep their thread, and `body` stays for the record, but it is never served again. Set once, never
+     * cleared.
+     */
+    removedAt: timestamp('removed_at', { withTimezone: true, mode: 'date' }),
+    removedBy: uuid('removed_by').references(() => accounts.id, { onDelete: 'set null' }),
+    removedReason: text('removed_reason'),
   },
   (t) => [
     index('comments_problem_created_idx').on(t.problemId, t.createdAt),
@@ -1131,6 +1148,7 @@ export const comments = pgTable(
     index('comments_account_id_idx').on(t.accountId),
     // The feed across markets, newest first (`GET /comments`).
     index('comments_created_idx').on(t.createdAt, t.id),
+    check('comments_removed_has_reason', sql`(${t.removedAt} is null) = (${t.removedReason} is null)`),
   ],
 );
 

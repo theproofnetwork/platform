@@ -435,11 +435,11 @@ describe('agent codes', () => {
 });
 
 describe('agent sign-in through the browser', () => {
-  // The agent's network; the person's browser is on it unless a test says otherwise.
+  // The agent's address; the person's browser is on it unless a test says otherwise.
   const home = { 'cf-connecting-ip': '198.51.100.20' };
   const away = { 'cf-connecting-ip': '203.0.113.99' };
-  async function start(agent = 'Claude Code') {
-    const res = await api('POST', '/agent/link', { body: { agent }, headers: home });
+  async function start(agent = 'Claude Code', headers: Record<string, string> = home) {
+    const res = await api('POST', '/agent/link', { body: { agent }, headers });
     expect(res.status).toBe(201);
     const url = new URL(res.body.url);
     expect(url.pathname).toMatch(/^\/agent\/connect\/[0-9A-Z]{4}-[0-9A-Z]{4}$/);
@@ -447,9 +447,11 @@ describe('agent sign-in through the browser', () => {
     return { id: url.pathname.split('/').pop()!, secret: res.body.secret as string, code: res.body.code as string };
   }
   const poll = (secret: string) => api('POST', '/agent/link/token', { body: { secret } });
+  const keys = async () => (await db.select().from(apikey)).length;
+  const otherThan = (code: string) => (code === 'AAA-AAA' ? 'BBB-BBB' : 'AAA-AAA');
 
-  it('gives the agent a read + trade token once the signed-in person approves, once', async () => {
-    const { id, secret } = await start();
+  it('F-191-AC3 gives the agent a read + trade token once the signed-in person approves with its code, once', async () => {
+    const { id, secret, code } = await start();
     const link = await agentLink(id);
     expect(link).toMatchObject({ agent: 'Claude Code', approved: false });
 
@@ -459,10 +461,14 @@ describe('agent sign-in through the browser', () => {
 
     const cookie = await signedIn('ada@ethz.ch');
     expect(
-      (await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true }, headers: home })).status,
+      (await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, code }, headers: home })).status,
     ).toBe(204);
     // A second answer, or one for an approved link, finds it closed.
-    const again = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true }, headers: home });
+    const again = await api('POST', '/agent/link/answer', {
+      cookie,
+      body: { id, approve: true, code },
+      headers: home,
+    });
     expect(again.body.error.code).toBe('link_closed');
 
     const res = await poll(secret);
@@ -477,28 +483,64 @@ describe('agent sign-in through the browser', () => {
     expect(await db.select().from(agentLinks)).toHaveLength(0);
   });
 
-  it('takes the code the agent shows to approve from another network', async () => {
+  it('F-191-AC1 asks for the code from the agent’s own IPv4 address', async () => {
     const { id, secret, code } = await start();
     const cookie = await signedIn('ada@ethz.ch');
-    const answer = (body: Record<string, unknown>) =>
-      api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, ...body }, headers: away });
+    const noCode = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true }, headers: home });
+    expect(noCode.status).toBe(422);
+    expect(noCode.body.error.code).toBe('invalid_code');
+    expect((await poll(secret)).status).toBe(202);
+    expect(
+      (await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, code }, headers: home })).status,
+    ).toBe(204);
+    expect((await poll(secret)).status).toBe(201);
+  });
+
+  it('F-191-AC1 asks for the code from the agent’s own IPv6 /64, and when either address is unknown', async () => {
+    const cookie = await signedIn('ada@ethz.ch');
+    const v6 = await start('Claude Code', { 'cf-connecting-ip': '2001:db8:0:1::5' });
+    const sameV6 = await api('POST', '/agent/link/answer', {
+      cookie,
+      body: { id: v6.id, approve: true },
+      headers: { 'cf-connecting-ip': '2001:db8:0:1::6' },
+    });
+    expect(sameV6.body.error.code).toBe('invalid_code');
+
+    const res = await api('POST', '/agent/link', { body: {} });
+    const id = new URL(res.body.url).pathname.split('/').pop()!;
+    const noCode = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true } });
+    expect(noCode.body.error.code).toBe('invalid_code');
+    const coded = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, code: res.body.code } });
+    expect(coded.status).toBe(204);
+  });
+
+  it('F-191-AC2 approves nothing and grants no key on a missing or wrong code, from any address', async () => {
+    const { id, secret, code } = await start();
+    const cookie = await signedIn('ada@ethz.ch');
+    const before = await keys();
+    const answer = (body: Record<string, unknown>, headers = away) =>
+      api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, ...body }, headers });
 
     const bare = await answer({});
     expect(bare.status).toBe(422);
     expect(bare.body.error.code).toBe('invalid_code');
-    const wrong = await answer({ code: code === 'AAA-AAA' ? 'BBB-BBB' : 'AAA-AAA' });
+    const wrong = await answer({ code: otherThan(code) }, home);
+    expect(wrong.status).toBe(422);
     expect(wrong.body.error.details.triesLeft).toBe(3);
     expect((await poll(secret)).status).toBe(202);
+    expect(await agentLink(id)).toMatchObject({ approved: false });
+    expect(await keys()).toBe(before);
 
     // Typed any way: lower case, without the dash.
     expect((await answer({ code: code.toLowerCase().replace('-', '') })).status).toBe(204);
     expect((await poll(secret)).status).toBe(201);
   });
 
-  it('ends the link at the fifth wrong code', async () => {
+  it('F-191-AC2 ends the link at the fifth wrong code, with no key', async () => {
     const { id, secret, code } = await start();
     const cookie = await signedIn('ada@ethz.ch');
-    const bad = code === 'AAA-AAA' ? 'BBB-BBB' : 'AAA-AAA';
+    const before = await keys();
+    const bad = otherThan(code);
     for (let left = 4; left > 0; left -= 1) {
       const res = await api('POST', '/agent/link/answer', {
         cookie,
@@ -516,16 +558,7 @@ describe('agent sign-in through the browser', () => {
     const right = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, code }, headers: away });
     expect(right.body.error.code).toBe('link_closed');
     expect((await poll(secret)).body.error.code).toBe('link_closed');
-  });
-
-  it('asks for the code when either network is unknown', async () => {
-    const res = await api('POST', '/agent/link', { body: {} });
-    const id = new URL(res.body.url).pathname.split('/').pop()!;
-    const cookie = await signedIn('ada@ethz.ch');
-    const noCode = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true } });
-    expect(noCode.body.error.code).toBe('invalid_code');
-    const coded = await api('POST', '/agent/link/answer', { cookie, body: { id, approve: true, code: res.body.code } });
-    expect(coded.status).toBe(204);
+    expect(await keys()).toBe(before);
   });
 
   it('ends the link when the person declines, from anywhere and without the code', async () => {

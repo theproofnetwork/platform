@@ -25,6 +25,7 @@ import { insertCommentLinks, linkedProblems } from './links';
 import { participate, takenPartAt } from './participants';
 import { pageUrl, siteOrigin } from './site';
 import { officialAccount } from './admins';
+import * as events from './events';
 
 /**
  * A problem's discussion, ported from acceptodds without its pseudonyms or its
@@ -63,6 +64,12 @@ import { officialAccount } from './admins';
  * `discussion_activity` (`server/activity.ts`) and `last_comment_at`, sorting
  * caches like the engine's `volume_micro`. Bodies are stored as written (Markdown with TeX,
  * rendered by the client).
+ *
+ * **An admin can remove a comment** (#314, {@link removeComment}): a soft delete. The row and
+ * its body stay, for the record, but the body is never served again. In a discussion it stays
+ * as a stub ("removed by an admin", `removed`) while replies hang under it, so they keep their
+ * thread; without replies it is left out. Everywhere else (the feed, mentions, an account's
+ * comments, search) it is gone.
  */
 
 /** How many replies to each comment, oldest first, a preview carries. */
@@ -87,6 +94,8 @@ export interface CommentView {
   /** Handles `@`-mentioned in the body that belong to an account, in order of first mention. */
   mentions: string[];
   reactions: ReactionView[];
+  /** Removed by an admin (#314): a stub, kept for its replies. Body, mentions, reactions and stake are empty. */
+  removed: boolean;
   author: {
     handle: string;
     displayName: string;
@@ -140,7 +149,7 @@ export async function postComment(
     const [parent] = await database
       .select({ id: comments.id })
       .from(comments)
-      .where(and(eq(comments.id, parentId), eq(comments.problemId, input.problemId)));
+      .where(and(eq(comments.id, parentId), eq(comments.problemId, input.problemId), isNull(comments.removedAt)));
     if (!parent) throw new ApiError(404, 'not_found', `no comment ${parentId} on this problem`);
   }
   const mentioned = await resolveMentions(mentionedNames(body), database);
@@ -230,12 +239,22 @@ export interface CommentFilter {
   humans?: boolean;
 }
 
-/** A comment's direct replies, counted under the filter. Uses comments_parent_created_idx. */
+/**
+ * Whether a thread shows the comment `c` (an alias in raw SQL): any comment not removed, and a
+ * removed one only as the stub its replies hang under (#314).
+ */
+const shownIn = (c: string) =>
+  sql.raw(`(${c}.removed_at is null or exists (select 1 from comments x where x.parent_id = ${c}.id))`);
+
+/** {@link shownIn} for the outer `comments` row. */
+const shown = sql`(${comments.removedAt} is null or exists (select 1 from comments x where x.parent_id = ${comments.id}))`;
+
+/** A comment's direct replies that a thread shows, counted under the filter. Uses comments_parent_created_idx. */
 function replyCount(f: CommentFilter) {
   return f.humans
     ? sql<number>`(select count(*)::int from comments r join accounts ra on ra.id = r.account_id
-        where r.parent_id = ${comments.id} and not ra.is_bot and r.via is distinct from 'api')`
-    : sql<number>`(select count(*)::int from comments r where r.parent_id = ${comments.id})`;
+        where r.parent_id = ${comments.id} and not ra.is_bot and r.via is distinct from 'api' and ${shownIn('r')})`
+    : sql<number>`(select count(*)::int from comments r where r.parent_id = ${comments.id} and ${shownIn('r')})`;
 }
 
 function columns(f: CommentFilter) {
@@ -258,11 +277,12 @@ const commentColumns = {
   agent: sql<boolean>`(${accounts.isBot} or ${comments.via} is not distinct from 'api')`,
   official: officialAccount,
   banned: sql<boolean>`${accounts.bannedAt} is not null`,
+  removed: sql<boolean>`${comments.removedAt} is not null`,
   handle: accounts.handle,
   displayName: accounts.displayName,
   parentId: comments.parentId,
   // Uses comments_parent_created_idx. `r` is the reply; the outer row is `comments`.
-  replyCount: sql<number>`(select count(*)::int from comments r where r.parent_id = ${comments.id})`,
+  replyCount: sql<number>`(select count(*)::int from comments r where r.parent_id = ${comments.id} and ${shownIn('r')})`,
 };
 
 type CommentRow = {
@@ -276,6 +296,7 @@ type CommentRow = {
   agent: boolean;
   official: boolean;
   banned: boolean;
+  removed: boolean;
   handle: string;
   displayName: string;
   parentId: string | null;
@@ -307,7 +328,8 @@ export async function listComments(
   const offset = ranked ? decodeOffset(q.cursor) : 0;
   const key = ranked ? null : decodeCursor(q.cursor);
   const search = q.q?.trim() ? `%${q.q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
-  const matches = search ? sql`${comments.body} ilike ${search}` : undefined;
+  // Never in a removed comment's body, which is not served (#314).
+  const matches = search ? and(sql`${comments.body} ilike ${search}`, isNull(comments.removedAt)) : undefined;
   // "Relevant": reactions and replies, decaying with age (`RELEVANCE_GRAVITY`).
   const relevance = sql`(1 + (select count(*) from comment_reactions cr where cr.comment_id = ${comments.id}) + 2 * ${replyCount(q)})
     / power(extract(epoch from (now() - ${comments.createdAt})) / 3600 + 2, ${RELEVANCE_GRAVITY})`;
@@ -321,7 +343,7 @@ export async function listComments(
       .where(
         and(
           eq(comments.problemId, problemId),
-          search ? matches : isNull(comments.parentId),
+          search ? matches : and(isNull(comments.parentId), shown),
           authorWhere(q),
           after ? (sort === 'old' ? sql`${position} > ${after}` : sql`${position} < ${after}`) : undefined,
         ),
@@ -344,25 +366,25 @@ export async function listComments(
           .innerJoin(accounts, eq(accounts.id, comments.accountId))
           .where(and(eq(comments.problemId, problemId), matches, authorWhere(q)))
       : q.humans
-        ? // Every comment whose thread, up to its top-level comment, has no bot in it.
+        ? // Every comment whose thread, up to its top-level comment, has no bot in it; removed ones not counted.
           database
             .execute<{ total: number }>(
               sql`
-          with recursive shown (id) as (
-            select c.id from comments c join accounts a on a.id = c.account_id
+          with recursive shown (id, removed) as (
+            select c.id, c.removed_at is not null from comments c join accounts a on a.id = c.account_id
             where c.problem_id = ${problemId} and c.parent_id is null and not a.is_bot and c.via is distinct from 'api'
             union all
-            select c.id from comments c join accounts a on a.id = c.account_id
+            select c.id, c.removed_at is not null from comments c join accounts a on a.id = c.account_id
             join shown on c.parent_id = shown.id
             where not a.is_bot and c.via is distinct from 'api'
           )
-          select count(*)::int as total from shown`,
+          select count(*)::int as total from shown where not removed`,
             )
             .then((r) => r.rows)
         : database
             .select({ total: sql<number>`count(*)::int` })
             .from(comments)
-            .where(eq(comments.problemId, problemId)),
+            .where(and(eq(comments.problemId, problemId), isNull(comments.removedAt))),
   ]);
 
   const page = rows.slice(0, q.limit);
@@ -403,17 +425,17 @@ async function previewTree(
     ? sql`join accounts ca on ca.id = c.account_id and not ca.is_bot and c.via is distinct from 'api'`
     : sql``;
   // Each step takes the first few replies of every comment found so far, by
-  // comments_parent_created_idx.
+  // comments_parent_created_idx; a removed one only as a stub with replies (#314).
   const tree = sql`
     with recursive tree (id, depth) as (
       select id, 1 from (
         select c.id, row_number() over (partition by c.parent_id order by c.created_at, c.id) as rn
-        from comments c ${humansJoin} where c.parent_id in (${ids})
+        from comments c ${humansJoin} where c.parent_id in (${ids}) and ${shownIn('c')}
       ) first where rn <= ${REPLY_PREVIEW}
       union all
       select next.id, tree.depth + 1 from tree
       cross join lateral (
-        select c.id from comments c ${humansJoin} where c.parent_id = tree.id
+        select c.id from comments c ${humansJoin} where c.parent_id = tree.id and ${shownIn('c')}
         order by c.created_at, c.id limit ${REPLY_PREVIEW}
       ) next
       where tree.depth < ${depth}
@@ -458,6 +480,7 @@ export async function listReplies(
     .where(
       and(
         eq(comments.parentId, commentId),
+        shown,
         authorWhere(q),
         // Compared in SQL, at the column's microseconds: a JS Date would round them away.
         q.after
@@ -550,7 +573,7 @@ async function decorate(
 ): Promise<CommentView[]> {
   if (rows.length === 0) return [];
   const authorIds = [...new Set(rows.map((r) => r.accountId))];
-  const named = [...new Set(rows.flatMap((r) => mentionedNames(r.body)))];
+  const named = [...new Set(rows.flatMap((r) => (r.removed ? [] : mentionedNames(r.body))))];
 
   const [stakes, resolved, reactions] = await Promise.all([
     database
@@ -579,12 +602,14 @@ async function decorate(
     id: r.id,
     url: pageUrl(commentPath(r.id)),
     parentId: r.parentId,
-    body: r.body,
+    // A removed comment's body is kept for the record, never served (#314).
+    body: r.removed ? '' : r.body,
     createdAt: r.createdAt,
     replyCount: r.replyCount,
     agent: r.agent,
-    mentions: mentionedNames(r.body).filter((n) => resolved.has(n)),
-    reactions: reactions.get(r.id) ?? [],
+    mentions: r.removed ? [] : mentionedNames(r.body).filter((n) => resolved.has(n)),
+    reactions: r.removed ? [] : (reactions.get(r.id) ?? []),
+    removed: r.removed,
     author: {
       handle: r.handle,
       displayName: r.displayName,
@@ -594,7 +619,7 @@ async function decorate(
       banned: r.banned,
       isYou: viewerAccountId === r.accountId,
       stake: stakes
-        .filter((s) => s.accountId === r.accountId)
+        .filter((s) => !r.removed && s.accountId === r.accountId)
         // Two significant figures, never exact: see `lib/stake.ts`.
         .map((s) => ({
           marketId: s.market.id,
@@ -653,7 +678,10 @@ export async function react(
   input: { commentId: string; accountId: string; emoji: Reaction | null },
   database: Database = getDb(),
 ): Promise<ReactionView[]> {
-  const [comment] = await database.select({ id: comments.id }).from(comments).where(eq(comments.id, input.commentId));
+  const [comment] = await database
+    .select({ id: comments.id })
+    .from(comments)
+    .where(and(eq(comments.id, input.commentId), isNull(comments.removedAt)));
   if (!comment) throw new ApiError(404, 'not_found', `no comment ${input.commentId}`);
   if (input.emoji === null) {
     await database
@@ -686,6 +714,8 @@ export interface CommentEntry {
   problem: { id: string; number: number; slug: string; title: string; url: string };
   /** Written by an AI agent (#262), as on {@link CommentView}. */
   agent: boolean;
+  /** Removed by an admin (#314): `body` is empty. Only one comment asked for by id can be; lists leave them out. */
+  removed: boolean;
   author: { handle: string; displayName: string; isBot: boolean; official: boolean; banned: boolean; url: string };
 }
 
@@ -706,9 +736,10 @@ function toEntry(r: EntryRow): CommentEntry {
     id: r.id,
     url: pageUrl(commentPath(r.id)),
     parentId: r.parentId,
-    body: r.body,
+    body: r.removed ? '' : r.body,
     createdAt: r.createdAt,
     agent: r.agent,
+    removed: r.removed,
     problem: {
       id: r.problemId,
       number: r.problemNumber,
@@ -759,6 +790,7 @@ export async function listMentions(
     .where(
       and(
         eq(commentMentions.accountId, accountId),
+        isNull(comments.removedAt),
         // At the API's millisecond precision, so passing back a mention's own `createdAt` excludes it.
         q.since ? sql`date_trunc('milliseconds', ${comments.createdAt}) > ${q.since}::timestamptz` : undefined,
         olderThan(decodeCursor(q.cursor)),
@@ -788,6 +820,7 @@ export async function listCommentFeed(
     .innerJoin(problems, eq(problems.id, comments.problemId))
     .where(
       and(
+        isNull(comments.removedAt),
         q.authorId ? eq(comments.accountId, q.authorId) : undefined,
         q.linksTo ? linksTo(q.linksTo) : undefined,
         olderThan(decodeCursor(q.cursor)),
@@ -838,6 +871,7 @@ export async function listAccountComments(
     .where(
       and(
         eq(comments.accountId, accountId),
+        isNull(comments.removedAt),
         before
           ? sql`(${comments.createdAt}, ${comments.id}) < (${before.t}::timestamptz, ${before.id}::uuid)`
           : undefined,
@@ -859,4 +893,53 @@ export async function listAccountComments(
     })),
     nextCursor: rows.length > q.limit && last ? encodeCursor({ t: last.ts, id: last.id }) : null,
   };
+}
+
+/** A comment's removal, for the admin who asked (`DELETE /admin/comments/{id}`): never its body. */
+export interface CommentRemovalView {
+  commentId: string;
+  removedAt: Date;
+  /** The admin who removed it, by handle; `null` when that account is gone. */
+  removedBy: string | null;
+  reason: string;
+}
+
+/**
+ * Remove a comment (#314): an admin's action, with a reason, for a comment that has to go (spam,
+ * abuse, a leaked secret). A soft delete: `removed_at`, `removed_by` and `removed_reason` are set
+ * on the row, which keeps its body for the record and its replies their thread; nothing serves the
+ * body again (see the module's comment). Mentions already mailed stay sent. Removing a removed
+ * comment changes nothing and returns the first removal. Logged as `comment.removed` under the
+ * admin; the reason is on the row, since `events` never carries a payload.
+ */
+export async function removeComment(
+  input: { commentId: string; reason: string; by: { id: string } },
+  database: Database = getDb(),
+): Promise<CommentRemovalView> {
+  const [removed] = await database
+    .update(comments)
+    .set({ removedAt: sql`now()`, removedBy: input.by.id, removedReason: input.reason })
+    .where(and(eq(comments.id, input.commentId), isNull(comments.removedAt)))
+    .returning({ id: comments.id });
+  if (removed) events.log('comment.removed', { accountId: input.by.id });
+  const [row] = await database
+    .select({
+      removedAt: comments.removedAt,
+      reason: comments.removedReason,
+      by: accounts.handle,
+    })
+    .from(comments)
+    .leftJoin(accounts, eq(accounts.id, comments.removedBy))
+    .where(eq(comments.id, input.commentId));
+  if (!row?.removedAt || row.reason === null) throw new ApiError(404, 'not_found', `no comment ${input.commentId}`);
+  return { commentId: input.commentId, removedAt: row.removedAt, removedBy: row.by, reason: row.reason };
+}
+
+/** Whether a comment was removed by an admin (#314); `false` when there is no such comment. */
+export async function isRemoved(commentId: string, database: Database = getDb()): Promise<boolean> {
+  const [row] = await database
+    .select({ removedAt: comments.removedAt })
+    .from(comments)
+    .where(eq(comments.id, commentId));
+  return !!row?.removedAt;
 }

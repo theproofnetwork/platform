@@ -20,6 +20,7 @@ export function Tip({
   className?: string;
 }) {
   return (
+    // One line as long as it fits (up to 36rem, about 85 characters), wrapping only beyond that or on a narrow screen.
     // Not hoverable (#78): it says one thing and closes as the pointer leaves its trigger. Hover cards with links
     // (`HoverPopover`) are the ones to move into.
     <T.Provider delayDuration={0} skipDelayDuration={0} disableHoverableContent>
@@ -31,7 +32,7 @@ export function Tip({
             sideOffset={6}
             collisionPadding={16}
             className={cn(
-              'pointer-events-none z-50 max-w-72 rounded-[3px] bg-ink px-2 py-1 font-sans text-[13px] leading-snug text-card shadow-sm',
+              'pointer-events-none z-50 w-max max-w-[min(36rem,calc(100vw-2rem))] rounded-[3px] bg-ink px-2 py-1 font-sans text-[13px] leading-snug text-card shadow-sm',
               className,
             )}
           >

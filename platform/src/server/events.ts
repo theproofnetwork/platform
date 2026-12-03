@@ -43,6 +43,7 @@ export type EventKind =
   | 'submission.created'
   | 'submission.decided'
   | 'comment.posted'
+  | 'comment.removed'
   | 'comment.mention_mailed'
   | 'onboarding.started'
   | 'token.minted'

@@ -55,7 +55,7 @@ import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
 import { setDeprecated } from '@/server/verifier-deprecation';
-import { postComment, react } from '@/server/comments';
+import { postComment, react, removeComment } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { THIRD_PARTY_VERIFIER } from './seed-third-party';
@@ -691,6 +691,21 @@ async function seedSubmissions(open: SeededMarket[], people: Account[], bots: Ac
     [bySlug('collatz'), dev, 2, { verdict: 'rejected', reason: 'sorry' }],
     [bySlug('lonely-runner-8'), dev, 1, { verdict: 'couldnt_finish', reason: 'timeout' }],
     [bySlug('goldbach-small'), dev, 1, 'queued'],
+    // A run that couldn't finish because of the submission, with the end of the failed step's log (#313).
+    [
+      bySlug('goldbach-small'),
+      dev,
+      2,
+      {
+        verdict: 'couldnt_finish',
+        reason: 'verifier_error',
+        message: [
+          'Step "plan" failed. The end of its log:',
+          '+ /opt/px/plan /tmp/ws /tmp/overrides.json Proofs.Main /tmp/plan.json',
+          'no module Proofs.Main',
+        ].join('\n'),
+      },
+    ],
   ];
 
   for (const [market, by, n, outcome] of plan) {
@@ -889,7 +904,7 @@ async function seedInvites(admin: Account) {
   ]);
 }
 
-async function seedBan(open: SeededMarket[], admin: Account) {
+async function seedBan(open: SeededMarket[], admin: Account, trader: Account) {
   const spammer = await createAccount({ handle: 'cheap-qed', displayName: 'Cheap QED' }, db);
   await postComment(
     { problemId: open[0].problemId, accountId: spammer.id, body: 'Buy QED cheap, message me for a deal!!!' },
@@ -905,6 +920,31 @@ async function seedBan(open: SeededMarket[], admin: Account) {
     },
     db,
   );
+
+  // Comments an admin removed (#314): one with a reply, which keeps its place under the stub, and one without, gone.
+  const leaked = await postComment(
+    {
+      problemId: open[0].problemId,
+      accountId: spammer.id,
+      body: 'Call my friend about it, her private number is +41 00 000 00 00.',
+    },
+    db,
+  );
+  await postComment(
+    {
+      problemId: open[0].problemId,
+      accountId: trader.id,
+      body: 'Please don’t post other people’s numbers.',
+      parentId: leaked.id,
+    },
+    db,
+  );
+  await removeComment({ commentId: leaked.id, reason: 'Someone else’s private phone number.', by: admin }, db);
+  const offTopic = await postComment(
+    { problemId: open[0].problemId, accountId: spammer.id, body: 'Anyone up for a game of chess?' },
+    db,
+  );
+  await removeComment({ commentId: offTopic.id, reason: 'Off-topic.', by: admin }, db);
   await banAccount({ handle: spammer.handle, reason: 'Spam in the comments.', by: admin }, db);
 }
 
@@ -1596,7 +1636,7 @@ async function main() {
   const long = await seedLongDiscussion(open, traders);
   const variety = await seedVariety(verifier, dev.admin, people, traders);
   await markImagesCopied();
-  await seedBan(open, dev.admin);
+  await seedBan(open, dev.admin, dev.dev);
   await seedInvites(dev.admin);
   await seedBackend();
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.

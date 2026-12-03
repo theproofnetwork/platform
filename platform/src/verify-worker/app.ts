@@ -17,10 +17,11 @@ import {
   type ImageLease,
   type Lease,
   type Resources,
+  type StepReport,
   type Upload as UploadFile,
 } from '@/lib/contract';
 import type { Plan, PlannedStep } from '@/lib/contract/expand';
-import { archiveKey, archiveObject, archiveOf, kept } from '@/server/compute/archive';
+import { archiveKey, archiveObject, archivesElsewhere, homeOf, kept, type Archive } from '@/server/compute/archive';
 import { evidenceKey } from '@/server/compute/evidence';
 import { copiesOf, endImage, holdsImage, IMAGE_LEASE_MS, imageKey, leaseImage } from '@/server/compute/images';
 import { endFetch, FETCH_LEASE_MS, holdsFetch, leaseFetch, storedBundle } from '@/server/compute/fetches';
@@ -40,6 +41,7 @@ import {
   type QueueOptions,
 } from '@/server/compute/queue';
 import { isolated } from '@/server/compute/isolated';
+import { logTail, TAIL_BYTES } from '@/server/compute/log-tail';
 import type { Db } from '@/server/ledger';
 import { closeMultipart, openMultipart, PART_BYTES, SINGLE_BYTES } from './multipart';
 import { presign, type StoreCredentials } from './presign';
@@ -138,19 +140,19 @@ async function takeLease(req: Request, deps: Deps): Promise<Response> {
   const asked = req.body ? await readJson(req, MAX_LEASE_BODY_BYTES).catch(unlessTooLarge) : null;
   const leased = await lease(deps.db, nodeId, { ...deps.queue, now, held: heldOf(asked) });
   if (!leased) return new Response(null, { status: 204 });
-  const { job, run, reports } = leased;
+  const { job, run, reports, archive } = leased;
   const entry = planOf(run, reports);
   const steps = entry.steps.filter((s) => s.group === job.group);
   const own = new Set(steps.map((s) => s.name));
   const url = (key: string) => presign(deps.store, 'GET', key, URL_SECONDS, {}, now);
   const inputs: Lease['inputs'] = {};
+  const elsewhere = await archivesElsewhere(deps.db, run.id);
   for (const ref of new Set(steps.flatMap((s) => s.inputs))) {
-    const source = own.has(ref.split('.')[0]) ? null : sourceOf(ref, run, entry, reports);
+    const source = own.has(ref.split('.')[0]) ? null : sourceOf(ref, run, entry, reports, elsewhere);
     if (source) {
       inputs[ref] = 'key' in source ? { url: url(source.key), sha256: source.sha256, tree: source.tree } : source;
     }
   }
-  const archive = job.archiveKey ? await archiveOf(deps.db, job.archiveKey) : undefined;
   const body: Lease = {
     jobId: job.id,
     leaseNo: job.leaseNo,
@@ -186,29 +188,33 @@ function unlessTooLarge(err: unknown): null {
   return null;
 }
 
-/** The archive as it was when the job was leased; a later one isn't taken. */
+/**
+ * The archive as it was when the job was leased; a later one isn't taken. An earlier verifier's (issue #41) is
+ * never complete: the step runs on it, so this verifier checks the files it reuses.
+ */
 function leasedArchive(
   job: Job,
-  archive: Awaited<ReturnType<typeof archiveOf>>,
+  archive: Archive | undefined,
   wants: string[],
   url: (key: string) => string,
 ): NonNullable<Lease['steps'][number]['archive']> | null {
   if (!archive || archive.sha256 !== job.archiveFrom) return null;
   const has = new Set(archive.has);
   return {
-    url: url(archiveObject(archive.key, archive.sha256)),
+    url: url(archiveObject(homeOf(archive), archive.sha256)),
     sha256: archive.sha256,
     bytes: Number(archive.bytes),
-    complete: wants.length > 0 && wants.every((w) => has.has(w)),
+    complete: archive.key === job.archiveKey && wants.length > 0 && wants.every((w) => has.has(w)),
   };
 }
 
-/** Where an input from outside the group is stored, or what it is. */
+/** Where an input from outside the group is stored, or what it is. `elsewhere`: of archives, `archivesElsewhere`. */
 function sourceOf(
   ref: string,
   run: Run,
   entry: Plan,
   reports: StoredReport[],
+  elsewhere: Map<string, string>,
 ): { key: string; sha256: string; tree: boolean } | { value: z.core.util.JSONType } | null {
   const [from, name] = ref.split('.');
   if (from === 'job') {
@@ -220,11 +226,14 @@ function sourceOf(
   const made = reports.find((r) => r.step === from)?.outputs.find((o) => o.name === name);
   if (!step || !output || !made) return null;
   if (step.fetch && name === 'lock') return { value: made.value ?? null };
-  const key = outputKey(run, entry, step, name, made.sha256, reports);
+  const key = outputKey(run, entry, step, name, made.sha256, reports, elsewhere);
   return key ? { key, sha256: made.sha256, tree: output.tree || output.grows } : null;
 }
 
-/** Named by its content, so a later upload can't replace what was reported. */
+/**
+ * Named by its content, so a later upload can't replace what was reported. An archive is read where it is kept
+ * (`elsewhere`), and always uploaded under its own key.
+ */
 function outputKey(
   run: Run,
   entry: Plan,
@@ -232,11 +241,12 @@ function outputKey(
   name: string,
   sha256: string,
   reports: StoredReport[],
+  elsewhere = new Map<string, string>(),
 ): string | null {
   if (step.fetch) return snapshotKey(sha256);
   if (step.outputs.some((o) => o.name === name && o.grows)) {
     const key = archiveKey(run, entry, step, reports);
-    return key && archiveObject(key, sha256);
+    return key && archiveObject(elsewhere.get(`${key}/${sha256}`) ?? key, sha256);
   }
   const ref = `${step.name}.${name}`;
   // A result that was reused is stored where it was made.
@@ -479,7 +489,8 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
       const sound = Report.safeParse(wellFormed((body as { report?: unknown } | null)?.report)).success;
       throw new HttpError(400, sound ? 'unstorable' : 'invalid_body');
     }
-    const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, options);
+    const tails = await tailsOf(deps, jobId, leaseNo.data, parsed.data.steps, now);
+    const taken = await report(deps.db, jobId, leaseNo.data, parsed.data.steps, { ...options, tails });
     if (taken !== 'done') throw new HttpError(409, taken === 'lost' ? 'lease_lost' : 'unusable_report');
     // Nobody is woken: this node asks for the next jobs at once, which are often short. If they aren't, the next minute's look adds a machine.
     await settleFetches(deps.db, now, jobId);
@@ -528,6 +539,78 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   const uploads = [];
   for (const file of parsed.data.files) uploads.push(await place(deps, keyOf(file), file, now));
   return json({ uploads });
+}
+
+/**
+ * The end of the log of each step that ran submitted code (`untrusted`) in a submission's run and didn't end well
+ * (#313): its submitter is told why with the verdict. A node uploads its logs before it reports. Whatever goes
+ * wrong here only leaves a tail out: the report is taken all the same.
+ */
+async function tailsOf(
+  deps: Deps,
+  jobId: string,
+  leaseNo: number,
+  reports: StepReport[],
+  now: Date,
+): Promise<Record<string, string>> {
+  const failed = reports.filter(
+    (r) =>
+      r.log &&
+      r.log.bytes > 0 &&
+      ((r.end.kind === 'exited' && r.end.code !== 0) || (r.end.kind === 'limit' && r.end.limit !== 'quota')),
+  );
+  if (failed.length === 0) return {};
+  const found = await isolated('log tails', async () => {
+    const { run } = await heldJob(deps.db, jobId, leaseNo);
+    // A submission's (`subjectOf`), not a challenge's check: what that says goes further than its author.
+    if (!run.subject.startsWith('submission:')) return {};
+    const entry = planOf(run, await reportsOf(deps.db, run.id));
+    const theirs = failed.filter((r) => entry.steps.some((s) => s.name === r.step && s.untrusted));
+    const read = await Promise.all(
+      theirs.map(async (r) => {
+        const key = `evidence/${jobId}/${leaseNo}/${r.step}.log`;
+        return [r.step, (await isolated(`the end of ${key}`, () => readTail(deps, key, now))) ?? ''];
+      }),
+    );
+    return Object.fromEntries(read.filter(([, tail]) => tail));
+  });
+  return found ?? {};
+}
+
+/** How long reading a log's end may take. */
+const TAIL_MS = 5_000;
+
+/** The last lines of a log in the store, or '' when they can't be read. Never more than `TAIL_BYTES` of it. */
+async function readTail(deps: Deps, key: string, now: Date): Promise<string> {
+  const send = deps.send ?? fetch;
+  const range = `bytes=-${TAIL_BYTES}`;
+  const res = await send(presign(deps.store, 'GET', key, 300, { range }, now), {
+    method: 'GET',
+    headers: { range },
+    signal: AbortSignal.timeout(TAIL_MS),
+  });
+  // 206: the end asked for; 200: all of it, which is only used when it is no more.
+  if ((res.status !== 206 && res.status !== 200) || !res.body) {
+    await res.body?.cancel().catch(() => {});
+    return '';
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > TAIL_BYTES) {
+      await reader.cancel().catch(() => {});
+      return '';
+    }
+    chunks.push(value);
+  }
+  // Of a log longer than what was read, the first line read is likely cut.
+  const first = /^bytes (\d+)-/.exec(res.headers.get('content-range') ?? '')?.[1];
+  const whole = res.status === 200 || first === '0';
+  return logTail(Buffer.concat(chunks), whole);
 }
 
 /** The same without the text that can't be stored. */

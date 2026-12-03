@@ -13,7 +13,8 @@ describe('the ranking page by net worth (#268)', () => {
     expect(RANKING_SORTS[0]).toBe('netWorth');
     const page = readFileSync('src/app/ranking/page.tsx', 'utf8');
     expect(page).toContain("isRankingSort(sortParam) ? sortParam : 'netWorth'");
-    expect(page).toContain("if (s !== 'netWorth') p.set('sort', s);");
+    // Left out of the address when it is the one the page starts with (`hrefWith` skips a default).
+    expect(page).toContain("const DEFAULTS = { sort: 'netWorth', order: 'desc' };");
     expect(page).toMatch(/sort: 'netWorth',\s*phrase: 'net worth',\s*label: 'Net worth'/);
 
     const html = renderToStaticMarkup(
@@ -29,18 +30,21 @@ describe('the ranking page by net worth (#268)', () => {
             isBot: false,
             official: false,
             institution: null,
+            institutionHidden: false,
             netWorthMicro: '1230000000',
             profitMicro: '230000000',
-            roi: 0.23,
+            realisedMicro: '230000000',
             winRate: 1,
             volumeMicro: '7000000',
+            openedMarkets: 0,
             proofs: 0,
           },
         ],
       }),
     ).replace(/<[^>]+>/g, ' ');
     // Net worth before what was earned.
-    expect(html.indexOf('1,230')).toBeGreaterThan(-1);
-    expect(html.indexOf('1,230')).toBeLessThan(html.indexOf('+230'));
+    // Short, as its two significant figures (#355): 1.2k, not 1,230.
+    expect(html.indexOf('1.2k')).toBeGreaterThan(-1);
+    expect(html.indexOf('1.2k')).toBeLessThan(html.indexOf('+230'));
   });
 });

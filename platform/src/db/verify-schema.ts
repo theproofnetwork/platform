@@ -15,7 +15,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { Manifest, Resources, StepReport } from '@/lib/contract';
-import type { Verdict } from '@/lib/contract/verdict';
+import type { KeptReport, Verdict } from '@/lib/contract/verdict';
 
 /** Inputs are keys in the snapshot store. `tree`: the hash of what a repository contains. */
 export interface RunPayload {
@@ -24,10 +24,18 @@ export interface RunPayload {
   inputs: Record<string, { key: string; sha256: string; tree?: string }>;
   /** What each group runs on. Filled in when the run starts. */
   resources: Record<string, Resources>;
+  /**
+   * The earlier verifier whose archives this run's jobs may start from, read-only (issue #41,
+   * `compute/archive.ts`): its manifest gives the keys they have there.
+   */
+  reuses?: { verifierId: string; manifest: Manifest };
 }
 
-/** `from`: the run whose outputs these are, if it isn't the step's own. */
-export type StoredReport = StepReport & { from?: string };
+/**
+ * `from`: the run whose outputs these are, if it isn't the step's own. `tail`: the end of its log, of a step that ran
+ * submitted code and failed (`KeptReport`, #313).
+ */
+export type StoredReport = KeptReport & { from?: string };
 
 export type FetchResult =
   | {
@@ -196,6 +204,11 @@ export const jobs = verify.table(
     archiveKey: text('archive_key'),
     /** The archive it was leased with. */
     archiveFrom: text('archive_from'),
+    /**
+     * Where that archive's object is kept, when not under `archive_key`: the key of an earlier verifier's archive
+     * that it started from, read-only (issue #41). Null otherwise.
+     */
+    archiveBase: text('archive_base'),
     /** What it stored each time it stopped half way. */
     halfBytes: bigint('half_bytes', { mode: 'bigint' })
       .notNull()
@@ -228,6 +241,11 @@ export const archives = verify.table('archives', {
   madeAt: at('made_at').notNull().defaultNow(),
   /** It is of use to other runs, and once had all that was wanted. Others are kept for a short time only. */
   complete: boolean('complete').notNull().default(true),
+  /**
+   * Started from an earlier verifier's archive and added nothing to it (issue #41): its object is that one's, under
+   * this key, which it only reads. Null when its object is its own, under `key`.
+   */
+  base: text('base'),
 });
 
 /** What groups of steps made, for runs that would make the same (`compute/archive.ts`). */

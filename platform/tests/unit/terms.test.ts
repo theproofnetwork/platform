@@ -153,7 +153,6 @@ describe('links to the terms (issue #103)', () => {
         agent: 'Claude Code',
         handle: 'ada',
         approved: false,
-        needsCode: false,
       }),
     );
     expect(visible(html)).toContain('Your agent will act in your name. By allowing it you agree to the Terms');

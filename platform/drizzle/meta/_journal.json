@@ -278,8 +278,22 @@
     {
       "idx": 39,
       "version": "7",
-      "when": 1796298063293,
-      "tag": "0039_verifier_deprecated",
+      "when": 1796298740254,
+      "tag": "0039_reuse_archives",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796298740255,
+      "tag": "0040_comment_removal",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796298740256,
+      "tag": "0041_verifier_deprecated",
       "breakpoints": true
     }
   ]

@@ -14,7 +14,10 @@ describe('copy and ranking (#171)', () => {
   it('F-171-AC11: About opens with why: open problems, settled by proof, prices that reward being right', () => {
     expect(ABOUT_INTRO).toMatch(/^qedmarket is a prediction market for open problems in mathematics\./);
     expect(ABOUT_INTRO).toContain('machine-checked proof');
-    expect(ABOUT_INTRO).toContain('rewards');
+    // How trading rewards being right is said in Why markets, below the intro (the intro was shortened, #235).
+    expect(src('app/about/page.tsx')).toMatch(
+      /only as far as your trade moves the price towards what turns\s+out to be true/,
+    );
     // Search engines show the meta description: the same words.
     expect(src('app/about/page.tsx')).toContain('description: ABOUT_INTRO');
   });

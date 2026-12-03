@@ -14,6 +14,7 @@ import {
 } from '@/db/schema';
 import { renderMail } from '@/lib/mail-html';
 import { marketPath, pendingMarketPath } from '@/lib/paths';
+import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { ApiError } from './api/errors';
 import { checkState, requireChecked } from './compute/challenge';
 import { createMarket, marketCollateralMicro, requireUnsolved } from './engine';
@@ -202,11 +203,15 @@ async function settleOne(row: PendingMarket, database: Db, now: Date): Promise<D
   }
   // Asked for before its creator was banned (issue #80): a banned account opens no markets.
   const [creator] = await database
-    .select({ bannedAt: accounts.bannedAt })
+    .select({ bannedAt: accounts.bannedAt, isAdmin: accounts.isAdmin, isPlatform: accounts.isPlatform })
     .from(accounts)
     .where(eq(accounts.id, row.createdBy));
   if (creator?.bannedAt) {
     return fail(row, 'account_banned', 'the account that asked for it was banned', database, now);
+  }
+  // Or made an admin since (#335): an admin's account opens no markets either.
+  if (creator && tradingBarred(creator)) {
+    return fail(row, 'admin_cannot_trade', TRADING_BARRED_MESSAGE, database, now);
   }
   const check = await checkState(challenge, verifier, database, now, true);
   if (check.state === 'running') return null;

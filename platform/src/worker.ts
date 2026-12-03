@@ -4,6 +4,7 @@ import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import handler from 'vinext/server/fetch-handler';
 import { createDb, createPool } from '@/db';
 import { isolated } from '@/server/compute/isolated';
+import { invocation, type Lifetime } from '@/server/runtime';
 import { setExportStore, type ExportStore } from '@/server/exports';
 import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
@@ -62,6 +63,32 @@ function operators(db: ReturnType<typeof createDb>): OperatorAlarms {
   return new OperatorAlarms(() => adminAddresses(db), process.env.BETTER_AUTH_URL ?? '');
 }
 
+/** Every minute, and daily (`DAILY`). */
+async function tick(event: { cron: string }): Promise<void> {
+  connectDatabase();
+  const pool = createPool();
+  const db = createDb(pool);
+  try {
+    if (event.cron === DAILY) {
+      await pruneUnconfirmedUsers({}, db);
+      return;
+    }
+    await isolated('outbox', () => processOutbox(db, operators(db)));
+    await startWhatWasCopied(db);
+    await isolated('due markets', () => settleDue(null, db, new Date(), operators(db)));
+    await isolated('long pauses', () => alarmLongPauses(db, operators(db), new Date()));
+    await isolated('pending markets', () => settlePendingMarkets(null, db));
+    await isolated('held markets', () => warnOfHeld(db, operators(db)));
+    await isolated('search documents', () => indexSearchDocuments(db));
+    await isolated('search embeddings', () => indexEmbeddings(db));
+    // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
+    // together go in one mail.
+    await isolated('market mail', () => sendMarketMails(db));
+  } finally {
+    await pool.end();
+  }
+}
+
 type Fetch = (req: Request, env: unknown, ctx: unknown) => Promise<Response>;
 
 const worker = {
@@ -82,29 +109,9 @@ const worker = {
     const res = await (handler.fetch as unknown as Fetch)(withPolicyOnRequest(gate.pass, csp), bindings, ctx);
     return withSecurityHeaders(withCookie(res, gate.setCookie), csp);
   },
-  async scheduled(event: { cron: string }): Promise<void> {
-    connectDatabase();
-    const pool = createPool();
-    const db = createDb(pool);
-    try {
-      if (event.cron === DAILY) {
-        await pruneUnconfirmedUsers({}, db);
-        return;
-      }
-      await isolated('outbox', () => processOutbox(db, operators(db)));
-      await startWhatWasCopied(db);
-      await isolated('due markets', () => settleDue(null, db, new Date(), operators(db)));
-      await isolated('long pauses', () => alarmLongPauses(db, operators(db), new Date()));
-      await isolated('pending markets', () => settlePendingMarkets(null, db));
-      await isolated('held markets', () => warnOfHeld(db, operators(db)));
-      await isolated('search documents', () => indexSearchDocuments(db));
-      await isolated('search embeddings', () => indexEmbeddings(db));
-      // What this run resolved, to who held or follows it (issue #94). Last, so markets resolved
-      // together go in one mail.
-      await isolated('market mail', () => sendMarketMails(db));
-    } finally {
-      await pool.end();
-    }
+  // What it leaves running (a wake after `take()` queued a fetch, an event) lives on with it (#305).
+  async scheduled(event: { cron: string }, _bindings: unknown, ctx: Lifetime): Promise<void> {
+    return invocation(ctx, () => tick(event));
   },
 };
 
@@ -114,18 +121,21 @@ const worker = {
  */
 export class Verdicts extends WorkerEntrypoint {
   async arrived(): Promise<void> {
-    connectDatabase();
-    const pool = createPool();
-    try {
-      const db = createDb(pool);
-      await isolated('outbox', () => processOutbox(db, operators(db)));
-      // A copy may have arrived, too.
-      await startWhatWasCopied(db);
-      // What the verdicts resolved, to who held or follows it (issue #94).
-      await isolated('market mail', () => sendMarketMails(db));
-    } finally {
-      await pool.end();
-    }
+    // As for the cron, what it leaves running lives on with it (#305).
+    return invocation(this.ctx, async () => {
+      connectDatabase();
+      const pool = createPool();
+      try {
+        const db = createDb(pool);
+        await isolated('outbox', () => processOutbox(db, operators(db)));
+        // A copy may have arrived, too.
+        await startWhatWasCopied(db);
+        // What the verdicts resolved, to who held or follows it (issue #94).
+        await isolated('market mail', () => sendMarketMails(db));
+      } finally {
+        await pool.end();
+      }
+    });
   }
 }
 

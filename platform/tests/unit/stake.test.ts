@@ -47,7 +47,9 @@ describe('the navbar and the account page', () => {
   it('I48: show the balance to the cent, not floored', async () => {
     const { balance } = await import('@/lib/format');
     expect(balance(797_540_000n)).toBe('797.54\u00a0$𝕚');
-    expect(balance('1234567890')).toBe('1,234.56\u00a0$𝕚');
+    // To the nearest cent (#349), so a micro-unit of rounding never reads as a cent lost.
+    expect(balance('1234567890')).toBe('1,234.57\u00a0$𝕚');
+    expect(balance('1234564999')).toBe('1,234.56\u00a0$𝕚');
   });
 });
 

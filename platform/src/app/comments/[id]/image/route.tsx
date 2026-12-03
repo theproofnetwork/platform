@@ -3,8 +3,9 @@ import { shares } from '@/lib/format';
 import { plainPreview } from '@/lib/markdown-tree';
 import { COMMENT_IMAGE, UUID } from '@/lib/paths';
 import { shortId } from '@/lib/problem-numbers';
-import { getComment, getCommentEntry } from '@/server/comments';
+import { getComment, getCommentEntry, isRemoved } from '@/server/comments';
 import { cachedPreview, trackUnfurl } from '@/server/og';
+import { plainTitle } from '@/lib/title-math';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +34,8 @@ const C = {
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const id = (await params).id.toLowerCase();
   if (!UUID.test(id)) return new Response('Not found', { status: 404 });
+  // Asked before the cache, which may hold the image drawn before an admin removed it (#314).
+  if (await isRemoved(id)) return new Response('Not found', { status: 404 });
   const res = await cachedPreview(req, `/comments/${id}`, () => draw(id));
   if (res.ok) trackUnfurl(req, 'comment', `/comments/${id}`);
   return res;
@@ -41,7 +44,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 /** The image, read and drawn: only when the cache has none to serve (`cachedPreview`). */
 async function draw(id: string): Promise<Response> {
   const [entry, view] = await Promise.all([getCommentEntry(id), getComment(id, null)]);
-  if (!entry || !view) return new Response('Not found', { status: 404 });
+  if (!entry || !view || entry.removed) return new Response('Not found', { status: 404 });
 
   const stake = view.author.stake;
   const text = plainPreview(entry.body, PREVIEW_CHARS);
@@ -63,7 +66,7 @@ async function draw(id: string): Promise<Response> {
       <div style={{ display: 'flex', alignItems: 'baseline', color: C.muted, fontSize: 26 }}>
         <span style={{ color: C.faint, marginRight: 18 }}>{shortId(entry.problem.number)}</span>
         <span style={{ display: 'flex', flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-          {entry.problem.title}
+          {plainTitle(entry.problem.title)}
         </span>
       </div>
 

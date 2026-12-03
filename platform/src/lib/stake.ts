@@ -23,6 +23,20 @@ export function coarseStakeMicro(sharesMicro: bigint): bigint {
   return (sharesMicro / unit) * unit;
 }
 
+/**
+ * An amount, possibly negative, to `STAKE_DIGITS` significant figures, to the **nearest** (#349): for net worth and
+ * earnings on the ranking. Rounded down, 9,999.99 read 9,900, so every trade's micro-unit of rounding in the market
+ * maker's favour looked like a loss of 100. Still too coarse to match against the tape.
+ */
+export function coarseNearestMicro(v: bigint): bigint {
+  const abs = v < 0n ? -v : v;
+  const digits = abs.toString().length;
+  if (digits <= STAKE_DIGITS) return v;
+  const unit = 10n ** BigInt(digits - STAKE_DIGITS);
+  const rounded = ((abs + unit / 2n) / unit) * unit;
+  return v < 0n ? -rounded : rounded;
+}
+
 /** The smallest stake in the trade box: it shows money to the cent, so less would read "Stake 0.00 $𝕚". */
 export const MIN_STAKE_MICRO = MICRO_PER_UNIT / 100n;
 

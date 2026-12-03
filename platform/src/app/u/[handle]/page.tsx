@@ -18,6 +18,7 @@ import { findProfile, profilePositions, readerOf } from '@/server/views';
 import { BanControl } from './BanControl';
 import { ProfilePositions } from './Positions';
 import { SendMoney } from '@/components/SendMoney';
+import { TitleText } from '@/components/TitleText';
 
 export const dynamic = 'force-dynamic';
 
@@ -142,7 +143,7 @@ async function Comments({ id, cursor, base }: { id: string; cursor: string | und
                 <span>
                   {c.parentId ? 'replied on ' : 'on '}
                   <Link href={problemPath(c.problem)} className="text-ink hover:underline">
-                    {c.problem.title}
+                    <TitleText title={c.problem.title} />
                   </Link>
                 </span>
                 <time dateTime={c.createdAt.toISOString()} className="text-xs" suppressHydrationWarning>

@@ -13,7 +13,7 @@ import { cardsFor } from '@/server/cards';
 import { ProblemSkeleton } from '@/components/Skeleton';
 import { pageUrl } from '@/server/site';
 import { highlightedStatements } from '@/server/statements';
-import type { SubmissionJson } from '@/lib/submissions';
+import { MY_SUBMISSIONS_SHOWN, type SubmissionJson } from '@/lib/submissions';
 import {
   accountPositions,
   findProblem,
@@ -26,6 +26,7 @@ import {
 } from '@/server/views';
 import type { CommentListJson, CommentThreadJson } from './Comments';
 import { ProblemLive, type Initial } from './ProblemLive';
+import { plainTitle } from '@/lib/title-math';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,12 +52,13 @@ async function find(params: Props['params']) {
 export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
   const problem = await find(params);
   if (!problem) return {};
-  const question = (await presentProblem(problem)).question;
+  const question = plainTitle((await presentProblem(problem)).question);
   const title = `${question} · P${problem.number} · qedmarket`;
   const linked = (await searchParams).comment;
   const comment =
     typeof linked === 'string' && UUID.test(linked.toLowerCase()) ? await getCommentEntry(linked.toLowerCase()) : null;
-  if (!comment || comment.problem.id !== problem.id) {
+  // A comment an admin removed (#314) previews as the problem: its text is never served.
+  if (!comment || comment.removed || comment.problem.id !== problem.id) {
     // The problem's own preview: its question, the price and a chart of every market on it (`./image`).
     const description =
       plainPreview(problem.description ?? '', 200) || 'A prediction market on a math problem, settled by Lean.';
@@ -80,7 +82,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
     };
   }
   // A comment's link (issue #37) previews as the comment: who wrote it, their stake, what they wrote.
-  const heading = `${comment.author.displayName} on P${problem.number}: ${problem.title}`;
+  const heading = `${comment.author.displayName} on P${problem.number}: ${plainTitle(problem.title)}`;
   const description = plainPreview(comment.body, 200);
   const image = { url: pageUrl(commentImagePath(comment.id)), ...COMMENT_IMAGE, alt: `${heading}: ${description}` };
   return {
@@ -193,7 +195,9 @@ async function ProblemContent({
     viewerRead.then((v) => listSubmissions({ problemId: found.id, status: 'passed', limit: 100 }, readerOf(v))),
     // The viewer's own submissions on it (#78), for the list under their positions.
     viewerRead.then((v) =>
-      v?.account ? listSubmissions({ problemId: found.id, accountId: v.account.id, limit: 50 }, readerOf(v)) : null,
+      v?.account
+        ? listSubmissions({ problemId: found.id, accountId: v.account.id, limit: MY_SUBMISSIONS_SHOWN }, readerOf(v))
+        : null,
     ),
   ]);
   const account = viewer?.account ?? null;

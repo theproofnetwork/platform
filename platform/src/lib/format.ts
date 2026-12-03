@@ -32,11 +32,33 @@ function group(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** "1184200000" -> "1,184.20", the bare number. Rounds toward zero at the last shown place. */
+/** The smallest step shown at `decimals` places, in micro-units: 10,000 for cents, 1,000,000 for whole units. */
+const step = (decimals: number) => 10n ** BigInt(Math.max(0, 6 - Math.min(decimals, 6)));
+
+/** `abs` rounded to the nearest shown step, half away from zero (#349). */
+const toShown = (abs: bigint, decimals: number) => {
+  const s = step(decimals);
+  return ((abs + s / 2n) / s) * s;
+};
+
+/**
+ * Whether an amount shows as all zeros at `decimals` places, rounded to the nearest (#349). Such an amount has no
+ * sign or colour: a trade's cost is rounded up and a sale's proceeds down to the micro-unit, in the market maker's
+ * favour, which leaves a micro-unit or two below zero that must not read "−0".
+ */
+export function showsAsZero(micro: string | bigint, decimals = 2): boolean {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return toShown(v < 0n ? -v : v, decimals) === 0n;
+}
+
+/**
+ * "1184200000" -> "1,184.20", the bare number, rounded to the nearest at the last shown place (#349): 9,999.999998
+ * reads 10,000.00, not 9,999.99. Cut off rather than rounded, every trade's micro-unit of rounding looked like a loss.
+ */
 export function qed(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
-  const neg = v < 0n;
-  const abs = neg ? -v : v;
+  const neg = v < 0n && !showsAsZero(v, decimals);
+  const abs = toShown(v < 0n ? -v : v, decimals);
   const whole = group((abs / MICRO).toString());
   const frac = (abs % MICRO).toString().padStart(6, '0').slice(0, decimals);
   return `${neg ? '−' : ''}${whole}${decimals > 0 ? '.' + frac : ''}`;
@@ -59,13 +81,47 @@ export function money(micro: string | bigint, decimals = 2): string {
 /** A P&L in the currency: "+12.30 $𝕚", "−3.00 $𝕚", "0.00 $𝕚". */
 export function signedMoney(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
-  return `${v > 0n ? '+' : ''}${money(v, decimals)}`;
+  return `${v > 0n && !showsAsZero(v, decimals) ? '+' : ''}${money(v, decimals)}`;
 }
 
 /** A P&L: "+12.30", "−3.00", "0.00". */
 export function signedQed(micro: string | bigint, decimals = 2): string {
   const v = typeof micro === 'bigint' ? micro : BigInt(micro);
-  return `${v > 0n ? '+' : ''}${qed(v, decimals)}`;
+  return `${v > 0n && !showsAsZero(v, decimals) ? '+' : ''}${qed(v, decimals)}`;
+}
+
+/**
+ * An amount already rounded to two significant figures (the ranking's, `coarseNearestMicro`), written as short as
+ * that: "10k", "9.9k", "990", "51", "1.2M", "0.43" (#355). "10,000" would claim a precision the number doesn't have.
+ */
+export function compactQed(micro: string | bigint): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  if (showsAsZero(v, 2)) return '0';
+  const units = Number(v < 0n ? -v : v) / 1e6;
+  const sign = v < 0n ? '−' : '';
+  const scaled: [number, string] =
+    units >= 1e9
+      ? [units / 1e9, 'B']
+      : units >= 1e6
+        ? [units / 1e6, 'M']
+        : units >= 1e3
+          ? [units / 1e3, 'k']
+          : [units, ''];
+  const [n, suffix] = scaled;
+  const digits = n >= 100 ? 0 : n >= 10 ? 0 : n >= 1 ? 1 : 2;
+  const text = Number(n.toFixed(digits)).toString();
+  return `${sign}${text}${suffix}`;
+}
+
+/** `compactQed` in the currency: "10k $𝕚" (#355). */
+export function compactMoney(micro: string | bigint): string {
+  return withCurrency(compactQed(micro));
+}
+
+/** `compactMoney` with a sign for a gain: "+51 $𝕚", "−1.2k $𝕚", "0 $𝕚" (#355). */
+export function signedCompactMoney(micro: string | bigint): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return `${v > 0n && !showsAsZero(v, 2) ? '+' : ''}${compactMoney(v)}`;
 }
 
 /**
@@ -87,7 +143,10 @@ export function shares(micro: string | bigint, maxDecimals = 6): string {
 export function signedPctOf(changeMicro: bigint, baseMicro: bigint): string {
   if (baseMicro <= 0n) return '—';
   const size = changeMicro < 0n ? -changeMicro : changeMicro;
-  return `${changeMicro < 0n ? '−' : '+'}${((Number(size) / Number(baseMicro)) * 100).toFixed(1)}%`;
+  const shown = ((Number(size) / Number(baseMicro)) * 100).toFixed(1);
+  // What shows as 0.0% has no sign (#349).
+  if (Number(shown) === 0) return '0.0%';
+  return `${changeMicro < 0n ? '−' : '+'}${shown}%`;
 }
 
 /**
@@ -97,15 +156,31 @@ export function signedPctOf(changeMicro: bigint, baseMicro: bigint): string {
  */
 export function signedPctShort(changeMicro: bigint, baseMicro: bigint): string | null {
   if (baseMicro <= 0n) return null;
+  // A change that shows as 0.00 in the currency is no change (#349): a trade's micro-units of rounding read
+  // "−0.00000079%" in the navbar.
+  if (showsAsZero(changeMicro)) return '0%';
   const v = Number((Number(changeMicro) / Number(baseMicro)) * 100);
-  const rounded = Number(Math.abs(v).toPrecision(2));
+  // Two significant figures, and at most three decimals: below 0.0005% it is 0%.
+  const rounded = Number(Number(Math.abs(v).toPrecision(2)).toFixed(3));
   if (rounded === 0) return '0%';
   return `${v < 0 ? '−' : '+'}${rounded.toLocaleString('en-US', { maximumFractionDigits: 20 })}%`;
 }
 
+/**
+ * A ratio already rounded to two significant figures (the ranking's return), as a percentage of exactly those
+ * figures (#355): -0.12 -> "−12%", 0.052 -> "+5.2%", -0.0022 -> "−0.22%", 0 -> "0%". One decimal for all would read
+ * "−12.0%", a precision it doesn't have, and lose a figure of small ones.
+ */
+export function signedPctTwoFigures(ratio: number): string {
+  const v = Number((ratio * 100).toPrecision(2));
+  if (v === 0) return '0%';
+  return `${v < 0 ? '−' : '+'}${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 20 })}%`;
+}
+
 /** 0.6213 -> "62%"; `precise` -> "62.1%". */
 export function pct(p: number, precise = false): string {
-  if (precise) return `${(p * 100).toFixed(1)}%`;
+  // Below what one decimal shows, 0.0%: never "-0.0%".
+  if (precise) return `${(Math.abs(p * 100) < 0.05 ? 0 : p * 100).toFixed(1)}%`;
   const v = Math.round(p * 100);
   if (v === 0 && p > 0) return '<1%';
   if (v === 100 && p < 1) return '>99%';

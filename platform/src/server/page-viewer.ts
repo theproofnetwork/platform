@@ -3,7 +3,8 @@ import { redirect } from 'next/navigation';
 import { viewerFromHeaders, type Viewer } from './auth';
 
 /**
- * The viewer for pages that stream (#289). Reading the session waits on the database, so a page doesn't wait for it
+ * The viewer for pages that stream (#289). Reading the viewer waits on the database (the account; the session is read
+ * from its signed copy in the cookie, #308), so a page doesn't wait for it
  * before sending its frame: it guesses from the cookie for what needs no read, and the parts that show the viewer read
  * it in their own boundary (`viewerFromHeaders` is cached per request, so each part shares one read).
  */

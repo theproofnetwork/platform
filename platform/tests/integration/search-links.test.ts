@@ -9,6 +9,7 @@ import {
   commentLinks,
   comments,
   markets,
+  outcomes,
   problemParticipants,
   problems,
   verifiers,
@@ -302,6 +303,101 @@ describe('ranking', () => {
     const later = await rows();
     await recordParticipants(db);
     expect(await rows()).toEqual(later);
+  });
+
+  it('F-28-AC1: uncertain, likely and unlikely go by the YES price, resolved markets last', async () => {
+    const alice = await personWithToken('alice');
+    const at = async (title: string, yes: number) => {
+      const m = await open(alice.token, { title });
+      // The price is the market's `headline`, as fills leave it: set directly, as only the order is under test.
+      await db.update(markets).set({ headline: yes }).where(eq(markets.id, m.id));
+      return m;
+    };
+    await at('Ten', 0.1);
+    await at('Fifty-five', 0.55);
+    await at('Ninety', 0.9);
+    const settled = await at('Settled YES', 0.5);
+    const yesId = (await db.select().from(outcomes).where(eq(outcomes.marketId, settled.id))).find(
+      (o) => o.label === 'yes',
+    )!.id;
+    await db
+      .update(markets)
+      .set({ status: 'resolved', resolvedOutcomeId: yesId, resolvedAt: new Date() })
+      .where(eq(markets.id, settled.id));
+
+    expect(titlesOf(await get('/markets?sort=uncertain&status=all'))).toEqual([
+      'Fifty-five',
+      'Ninety',
+      'Ten',
+      'Settled YES',
+    ]);
+    expect(titlesOf(await get('/markets?sort=likely&status=all'))).toEqual([
+      'Ninety',
+      'Fifty-five',
+      'Ten',
+      'Settled YES',
+    ]);
+    expect(titlesOf(await get('/markets?sort=unlikely&status=all'))).toEqual([
+      'Ten',
+      'Fifty-five',
+      'Ninety',
+      'Settled YES',
+    ]);
+    expect(titlesOf(await get('/markets?sort=likely&status=open'))).toEqual(['Ninety', 'Fifty-five', 'Ten']);
+  });
+
+  it('F-28-AC2: resolved puts the latest resolved first', async () => {
+    const alice = await personWithToken('alice');
+    const settle = async (title: string, daysAgo: number) => {
+      const m = await open(alice.token, { title });
+      const no = (await db.select().from(outcomes).where(eq(outcomes.marketId, m.id))).find(
+        (o) => o.label === 'no',
+      )!.id;
+      await db
+        .update(markets)
+        .set({ status: 'resolved', resolvedOutcomeId: no, resolvedAt: new Date(Date.now() - daysAgo * DAY) })
+        .where(eq(markets.id, m.id));
+    };
+    await settle('Week ago', 7);
+    await settle('Yesterday', 1);
+    await settle('Month ago', 30);
+    expect(titlesOf(await get('/markets?sort=resolved&status=resolved'))).toEqual([
+      'Yesterday',
+      'Week ago',
+      'Month ago',
+    ]);
+  });
+
+  it('F-28-AC3: the new orders are in the API and the home page menu, grouped too', async () => {
+    const alice = await personWithToken('alice');
+    const first = await open(alice.token, { title: 'Problem A' });
+    await open(alice.token, { challenge: first.challenge.slug, dueInDays: 60 });
+    await open(alice.token, { title: 'Problem B' });
+    for (const sort of ['uncertain', 'likely', 'unlikely', 'resolved']) {
+      expect((await api('GET', `/markets?sort=${sort}&status=all`)).status).toBe(200);
+      const grouped = await get(`/markets?grouped=true&sort=${sort}&status=all`);
+      expect(new Set(grouped.items.map((m: Body) => m.problem.id)).size).toBe(grouped.items.length);
+    }
+    const view = readFileSync(join(process.cwd(), 'src/app/markets-view.tsx'), 'utf8');
+    for (const label of ['Most uncertain', 'Most likely', 'Least likely', 'Recently resolved'])
+      expect(view).toContain(label);
+  });
+
+  it('F-354-AC1: volume lists the most traded first; grouped, a problem by all its markets together', async () => {
+    const alice = await personWithToken('alice');
+    const at = async (m: Body, volume: bigint) =>
+      db.update(markets).set({ volumeMicro: volume }).where(eq(markets.id, m.id));
+    const big = await open(alice.token, { title: 'Big' });
+    const small = await open(alice.token, { title: 'Small' });
+    const pair = await open(alice.token, { title: 'Pair' });
+    const pair2 = await open(alice.token, { challenge: pair.challenge.slug, dueInDays: 60 });
+    await at(big, 500_000_000n);
+    await at(small, 10_000_000n);
+    await at(pair, 300_000_000n);
+    await at(pair2, 300_000_000n);
+    expect(titlesOf(await get('/markets?sort=volume&status=all'))).toEqual(['Big', 'Pair', 'Pair', 'Small']);
+    // Grouped: the pair's two markets together (600) outrank Big (500).
+    expect(titlesOf(await get('/markets?sort=volume&status=all&grouped=true'))).toEqual(['Pair', 'Big', 'Small']);
   });
 
   it('I18-AC12: ending puts the closest to being decided first, active the latest trade or comment', async () => {

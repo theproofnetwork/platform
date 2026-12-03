@@ -6,6 +6,7 @@ import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
 import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
+import { requireCanTrade } from '../admins';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
@@ -20,6 +21,7 @@ import {
   commentThread,
   postComment,
   react,
+  removeComment,
 } from '../comments';
 import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
@@ -154,6 +156,10 @@ export const postVerifier = route(async (req) => {
   const body = await parseBody(req, S.CreateVerifierRequest);
   // Official means checked and maintained by the platform: only an admin can say so (#78's review).
   if (body.official && !isAdmin) throw new ApiError(403, 'forbidden', 'only admins mark a verifier official');
+  // Reusing archives trusts what another verifier compiled (#41): an admin's choice.
+  if (body.reusesArchivesOf && !isAdmin) {
+    throw new ApiError(403, 'forbidden', "only admins let a verifier reuse another's archives");
+  }
   // The platform's own slugs, `lean` among them, are an admin's to give (#95's review), also when made from the name.
   const slug = body.slug ?? slugify(body.name, 'verifier');
   if (!isAdmin && isReservedVerifierSlug(slug)) {
@@ -282,6 +288,7 @@ export const getMarket = route(async (req, params) => {
 
 export const postMarket = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
+  requireCanTrade(principal.account);
   const body = await parseBody(req, S.CreateMarketRequest);
   let challenge = body.challenge ? await views.findChallenge(body.challenge) : null;
   if (body.challenge && !challenge) throw new ApiError(404, 'not_found', `no challenge ${body.challenge}`);
@@ -414,6 +421,7 @@ export const listMarketOrders = route(async (req, params) => {
 
 export const postOrder = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
+  requireCanTrade(principal.account);
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.OrderRequest);
   const idempotencyKey = idempotencyKeyOf(req, body.idempotencyKey);
@@ -711,6 +719,17 @@ export const deleteReaction = route(async (req, params) => {
   return respond(S.Reactions, reactions, { principal });
 });
 
+/**
+ * Remove a comment (#314): admins only, with a reason for the record. A soft delete: its replies
+ * keep their thread under a stub, and its body is never served again. Idempotent.
+ */
+export const deleteAdminComment = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const commentId = parseParam(params.id, S.Id, 'id');
+  const { reason } = await parseBody(req, S.RemoveCommentRequest);
+  return respond(S.CommentRemoval, await removeComment({ commentId, reason, by: principal.account }), { principal });
+});
+
 // -- accounts -------------------------------------------------------------------
 
 async function profileOr404(handle: string, principal: Principal | null) {
@@ -793,6 +812,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,
+    institutionPublic: await views.institutionIsPublic(account.institution),
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
     proLayout: account.proLayout,
@@ -925,7 +945,7 @@ export const getMySettlements = route(async (req) => {
 
 export const getMySubmissions = route(async (req) => {
   const principal = await requireAuth(req, 'read');
-  const q = parseQuery(req, S.SubmissionListQuery);
+  const q = parseQuery(req, S.MySubmissionsQuery);
   const page = await views.listSubmissions({ ...q, accountId: principal.account.id }, views.readerOf(principal));
   return respond(S.SubmissionList, page, { principal });
 });
@@ -1021,7 +1041,7 @@ export const postAgentLinkToken = route(async (req) => {
 /** The person approves or declines an agent's sign-in link. A browser session only: it is what proves them. */
 export const postAgentLinkAnswer = route(async (req) => {
   const principal = await requireSession(req);
-  await answerAgentLink(await parseBody(req, S.AgentLinkAnswerRequest), principal.account, req);
+  await answerAgentLink(await parseBody(req, S.AgentLinkAnswerRequest), principal.account);
   return new Response(null, { status: 204 });
 });
 
