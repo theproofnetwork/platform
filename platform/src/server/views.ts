@@ -67,10 +67,10 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { Db, Executor } from './ledger';
-import { type RankingSort } from '@/lib/ranking';
+import { type RankingSort, TEAM_INSTITUTION } from '@/lib/ranking';
 import type { InstitutionHiddenReason } from '@/lib/settings';
-import { institutionMinAccountsSql } from './settings';
 import { user as authUser } from '@/db/auth-schema';
+import { institutionMinAccountsSql } from './settings';
 import { coarseNearestMicro, coarseStakeMicro } from '@/lib/stake';
 import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
@@ -2055,8 +2055,8 @@ const PUBLIC_INSTITUTIONS = sql`(select pa.institution from ${accounts} pa join 
   group by pa.institution having count(*) >= ${institutionMinAccountsSql})`;
 
 /**
- * Whether `institution` is shown to others yet (#343, #370): at least the minimum number of confirmed accounts are
- * from it. Not whether the person shows it: that is `accounts.showInstitution`.
+ * Whether `institution` has enough confirmed accounts to be shown (#343, #370: at least the admins' minimum, `settings`).
+ * Not whether the person shows it: that is `accounts.showInstitution`.
  */
 export async function institutionIsPublic(institution: string | null, database: Db = getDb()): Promise<boolean> {
   if (institution === null) return false;
@@ -2088,13 +2088,13 @@ export async function institutionIsPublic(institution: string | null, database: 
  * `agents: false` leaves out agents' accounts. Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
  * handle; a trader without the sorted figure (no resolved market for `winRate`) comes last.
  *
- * An account's institution is shown (#262) only when at least `institutionMinAccounts` confirmed accounts are from it
+ * An account's institution is shown (#262) when at least `institutionMinAccounts` confirmed accounts are from it
  * (#343, #370, a setting) and the person has not turned `showInstitution` off. Otherwise the row has
- * `institution: null` and `institutionHiddenReason` says which: `person` (their choice, which wins when both hold)
- * or `too_few`. An institution with too few has no board: its board is empty, as for one that doesn't exist; a person
- * who hides theirs is not on it either. Their numbers still count in the institution's totals (`rankedInstitutions`).
- * `institution` ranks only that institution's accounts, among themselves; given several, the accounts from any of
- * them, among themselves. The viewer's own row comes too when the viewer is on one.
+ * `institution: null`, `institutionHidden: true` and `institutionHiddenReason`: `person` (their choice, which wins
+ * when both hold) or `too_few`. An institution with too few has no board: its board is empty, as for one that doesn't
+ * exist; a person who hides theirs is not on it either. Their numbers still count in the institution's totals (the
+ * minimum, `rankedInstitutions`). `institution` ranks only that institution's accounts, among themselves; given
+ * several, the accounts from any of them, among themselves. The viewer's own row comes too when the viewer is on one.
  */
 export async function ranking(
   q: {
@@ -2120,12 +2120,13 @@ export async function ranking(
   const sort = q.sort ?? 'netWorth';
   const boards = q.institution === undefined ? [] : typeof q.institution === 'string' ? [q.institution] : q.institution;
   const viewer = q.viewer ?? null;
-  // A person who hides their institution is not on its board (#370).
   const onBoard = sql`(a.institution in (${sql.join(
     boards.map((b) => sql`${b}`),
     sql`, `,
   )}) and a.show_institution and a.institution in ${PUBLIC_INSTITUTIONS})`;
+  // The team's own accounts aren't listed (#299); each still sees its own row, as the viewer.
   const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
+        and a.institution is distinct from ${TEAM_INSTITUTION}
         and ${boards.length === 0 ? sql`true` : onBoard})`;
   const isViewer = sql`(a.id = ${viewer} ${boards.length === 0 ? sql`` : sql`and ${onBoard}`})`;
   const result = await database.execute<{
@@ -2309,15 +2310,18 @@ async function openPositionValues(accountIds: string[], database: Db): Promise<M
 }
 
 /**
- * The institutions with a board on the ranking (#239, #262): every institution at least `institutionMinAccounts`
- * confirmed accounts are from (#343, #370), with how many accounts, the most first, then by name. Those who hide their
- * institution count, as in every total: their board has fewer people than the number says.
+ * The institutions with a board on the ranking (#239, #262, #370): every institution at least `institutionMinAccounts`
+ * confirmed accounts are from (#343), the most accounts first, then by name. `traders` counts all of them, those who
+ * hide their institution too, as every total does; but one only hidden accounts are from has no board and is not
+ * listed: its name would give away what they hid.
  */
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
     where not a.is_house and not a.is_platform and not a.is_admin and a.institution in ${PUBLIC_INSTITUTIONS}
+      and a.institution <> ${TEAM_INSTITUTION}
     group by a.institution
+    having bool_or(a.show_institution)
     order by traders desc, name asc`);
   return result.rows.map((r) => ({ name: r.name, traders: Number(r.traders) }));
 }

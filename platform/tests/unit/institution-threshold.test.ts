@@ -18,18 +18,17 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), usePath
  * setting, 1 at the start), and a person can hide theirs. What the pages say about it.
  */
 describe('the institution minimum and the person’s switch (#370)', () => {
-  it('F-370-AC1: the minimum starts at 1, and the setting’s range is 1 to 1000', () => {
+  it('F-370-MIN1: the minimum starts at 1, and the setting’s range is 1 to 1000', () => {
     expect(INSTITUTION_MIN_ACCOUNTS).toEqual({ default: 1, min: 1, max: 1000 });
   });
 
-  it('F-370-AC2: the privacy page says what is shown, that totals include people who hide, and names no number', () => {
+  it('F-370-MIN2: the privacy page says what is shown, that totals include people who hide, and names no number', () => {
     const privacy = renderToStaticMarkup(createElement(PrivacyPage))
       .replace(/<[^>]+>/g, '')
       .replace(/&#x27;/g, "'")
-      .replace(/[“”]/g, '"')
       .replace(/\s+/g, ' ');
-    expect(privacy).toContain('unless you turn off "Show my institution" on your account page (it is on until you do)');
-    expect(privacy).toContain('only once at least a minimum number of confirmed accounts are from it');
+    expect(privacy).toContain('your institution (unless you turn that off on your account page)');
+    expect(privacy).toContain('shown only once at least a minimum number of confirmed accounts are from it');
     expect(privacy).toContain('Totals count everyone');
     expect(privacy).toContain("your numbers still count in your institution's totals");
     // The number is the admins' to set: the page never says one.
@@ -37,7 +36,7 @@ describe('the institution minimum and the person’s switch (#370)', () => {
     expect(privacy).not.toMatch(/at least \d/);
   });
 
-  it('F-370-AC3: the placeholder on the ranking says why, from the setting, and never the name', () => {
+  it('F-370-MIN3: the placeholder on the ranking says why, from the setting, and never the name', () => {
     expect(institutionHiddenText(3)).toBe('Hidden until 3 people from it sign up');
     expect(INSTITUTION_HIDDEN_BY_PERSON_TEXT).toBe('This person hides their institution');
     const row = {
@@ -92,7 +91,7 @@ describe('the institution minimum and the person’s switch (#370)', () => {
     expect(shown).not.toContain('data-institution-hidden');
   });
 
-  it('F-370-AC4: on your account page, hovering your institution says why others do not see it', () => {
+  it('F-370-MIN4: on your account page, hovering your institution says why others do not see it', () => {
     const props = {
       displayName: 'Ada',
       handle: 'ada',

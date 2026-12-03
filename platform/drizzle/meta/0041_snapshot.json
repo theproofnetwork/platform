@@ -1,5 +1,5 @@
 {
-  "id": "8f838a1d-0dbb-4766-8711-6c4c22f11d0a",
+  "id": "2943b67c-6c7d-485b-a331-0976ad14e1d3",
   "prevId": "a6af6ae2-6dea-4115-9d62-588642d56e9d",
   "version": "7",
   "dialect": "postgresql",
@@ -3958,58 +3958,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.settings": {
-      "name": "settings",
-      "schema": "",
-      "columns": {
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "value": {
-          "name": "value",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "settings_updated_by_accounts_id_fk": {
-          "name": "settings_updated_by_accounts_id_fk",
-          "tableFrom": "settings",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

@@ -6,7 +6,13 @@
 export const RANKING_SORTS = ['netWorth', 'realised', 'winRate', 'volume', 'opened', 'proofs'] as const;
 export type RankingSort = (typeof RANKING_SORTS)[number];
 
-// Whether an institution is shown is a setting, not a constant (#370): `lib/settings.ts`, `server/settings.ts`.
+/**
+ * The institution the team's own accounts are invited with (#299): they run the site, so they aren't listed on the
+ * ranking or on any board, though they may trade, and each still sees its own row.
+ */
+export const TEAM_INSTITUTION = 'qedmarket';
+
+// Whether an institution is shown is a setting and the person's own switch (#370): `lib/settings.ts`, `server/settings.ts`.
 
 export function isRankingSort(v: unknown): v is RankingSort {
   return typeof v === 'string' && (RANKING_SORTS as readonly string[]).includes(v);

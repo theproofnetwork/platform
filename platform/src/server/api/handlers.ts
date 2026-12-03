@@ -792,7 +792,8 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,
     // Others see it when the person shows it and enough are from it (#343, #370).
-    institutionPublic: account.showInstitution && (await views.institutionIsPublic(account.institution)),
+    institutionPublic:
+      account.institution !== null && account.showInstitution && (await views.institutionIsPublic(account.institution)),
     mentionMailOptIn: account.mentionMailOptIn,
     marketMailOptIn: account.marketMailOptIn,
     proLayout: account.proLayout,

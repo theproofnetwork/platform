@@ -22,7 +22,7 @@ export interface RankRow {
   institution: string | null;
   /** It has an institution that isn't shown (#343, #370): a greyed placeholder that says why on hover. */
   institutionHidden: boolean;
-  /** Why it isn't shown (#370): the person hides it, or too few are from it. Without it, too few. */
+  /** Why it isn't shown (#370): the person hides it, or too few are from it. Without it, the person hides it. */
   institutionHiddenReason?: InstitutionHiddenReason | null;
   netWorthMicro: string;
   /** What it earned, net worth minus what it was given: shown on hovering the net worth (#356). */
@@ -98,7 +98,7 @@ export function RankingTable({
 }) {
   const [opened, setOpened] = useState<Set<number>>(new Set());
   const hiddenText = (r: RankRow) =>
-    institutionHiddenReasonText(r.institutionHiddenReason ?? 'too_few', institutionMinAccounts);
+    institutionHiddenReasonText(r.institutionHiddenReason ?? 'person', institutionMinAccounts);
   const mine = all ? -1 : rows.findIndex((r) => r.handle === me);
   const parts = all ? rows.map((_, i) => ({ i })) : shownRows(rows.length, mine, opened);
 
@@ -167,7 +167,7 @@ export function RankingTable({
                               tabIndex={0}
                               role="img"
                               aria-label={`Institution hidden. ${hiddenText(r)}`}
-                              data-institution-hidden={r.institutionHiddenReason ?? 'too_few'}
+                              data-institution-hidden={r.institutionHiddenReason ?? 'person'}
                               className="inline-block h-[1.05em] w-24 cursor-help rounded-[1px] bg-ink/80 align-middle"
                             />
                           </Tip>

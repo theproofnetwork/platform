@@ -4,8 +4,7 @@
  */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { accounts, settings } from '@/db/schema';
-import { INSTITUTION_MIN_ACCOUNTS_KEY } from '@/server/settings';
+import { accounts } from '@/db/schema';
 import { resolve } from '@/server/engine';
 import { ranking } from '@/server/views';
 import { api, personWithToken } from './api-client';
@@ -36,15 +35,10 @@ async function at(p: Person, institution: string) {
   await db.update(accounts).set({ institution }).where(eq(accounts.id, p.account.id));
 }
 
-/** An admin's setting (#370), straight in the table: an institution is shown once at least `n` accounts are from it. */
-async function minimum(n: number) {
-  await db
-    .insert(settings)
-    .values({ key: INSTITUTION_MIN_ACCOUNTS_KEY, value: n })
-    .onConflictDoUpdate({ target: settings.key, set: { value: n } });
-}
-
-/** `n` more confirmed accounts at `institution` that don't trade: a bigger institution, as the board's tests need. */
+/**
+ * `n` more confirmed accounts at `institution` that don't trade, so that it is shown at all: an institution is public
+ * only once more than 5 confirmed accounts are from it (#343).
+ */
 async function crowd(institution: string, prefix: string, n: number) {
   const made = [];
   for (let i = 0; i < n; i++) {
@@ -83,20 +77,21 @@ describe('institution boards (#239)', () => {
   it('F-239-AC1, #370: showInstitution is on for a new account, and set through PATCH /me', async () => {
     const alice = await personWithToken('alice');
     expect((await api('GET', '/me', { token: alice.token })).body.showInstitution).toBe(true);
-    const off = await api('PATCH', '/me', { token: alice.token, body: { showInstitution: false } });
-    expect(off.status).toBe(200);
-    expect(off.body.showInstitution).toBe(false);
+    await api('PATCH', '/me', { token: alice.token, body: { showInstitution: false } });
+    const on = await api('PATCH', '/me', { token: alice.token, body: { showInstitution: true } });
+    expect(on.status).toBe(200);
+    expect(on.body.showInstitution).toBe(true);
     // Only that setting changes.
-    expect(off.body.proLayout).toBe(false);
-    expect(off.body.mentionMailOptIn).toBe(true);
-    expect((await api('GET', '/me', { token: alice.token })).body.showInstitution).toBe(false);
-    expect((await api('PATCH', '/me', { token: alice.token, body: { showInstitution: true } })).body).toMatchObject({
-      showInstitution: true,
+    expect(on.body.proLayout).toBe(false);
+    expect(on.body.mentionMailOptIn).toBe(true);
+    expect((await api('GET', '/me', { token: alice.token })).body.showInstitution).toBe(true);
+    expect((await api('PATCH', '/me', { token: alice.token, body: { showInstitution: false } })).body).toMatchObject({
+      showInstitution: false,
     });
     expect((await api('PATCH', '/me', { token: alice.token, body: { showInstitution: 'yes' } })).status).toBe(400);
   });
 
-  it('F-239-AC2, #262, #370: every row names its institution, as every account shows it unless it turned showInstitution off', async () => {
+  it('F-239-AC2, #262: every row names its institution, whether or not the account turned showInstitution on', async () => {
     await field();
     const res = await api('GET', '/ranking');
     expect(res.status).toBe(200);
@@ -148,10 +143,10 @@ describe('institution boards (#239)', () => {
     expect(await ranking({ limit: 100, agents: true, institution: ['ETH Zurich'] })).toEqual(
       await ranking({ limit: 100, agents: true, institution: 'ETH Zurich' }),
     );
-    // An institution that isn't shown (#343, #370: under the minimum), or isn't one, adds nobody, and an empty list is everyone.
-    await minimum(3);
+    // An institution only hidden accounts are from (#370), or that isn't one, adds nobody; an empty list is everyone.
     const zed = await personWithToken('zed');
     await at(zed, 'Hidden College');
+    await db.update(accounts).set({ showInstitution: false }).where(eq(accounts.id, zed.account.id));
     const withHidden = await ranking({
       limit: 100,
       agents: true,
@@ -181,23 +176,16 @@ describe('institution boards (#239)', () => {
     ).toContain('bob');
   });
 
-  it('F-239-AC4, #262, #343, #370: GET /ranking/institutions lists every institution at least the minimum of accounts are from', async () => {
+  it('F-239-AC4, #262, #370: GET /ranking/institutions lists every institution an account shows', async () => {
     await field();
-    await minimum(3);
     const zed = await personWithToken('zed');
     await at(zed, 'Hidden College');
+    await db.update(accounts).set({ showInstitution: false }).where(eq(accounts.id, zed.account.id));
     const res = await api('GET', '/ranking/institutions');
     expect(res.status).toBe(200);
     expect(res.body.items).toEqual([
       { name: 'ETH Zurich', traders: 6 },
       { name: 'Example University', traders: 6 },
-    ]);
-    // A minimum of 1 shows the lone account's institution too, last.
-    await minimum(1);
-    expect((await api('GET', '/ranking/institutions')).body.items).toEqual([
-      { name: 'ETH Zurich', traders: 6 },
-      { name: 'Example University', traders: 6 },
-      { name: 'Hidden College', traders: 1 },
     ]);
   });
 });

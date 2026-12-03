@@ -89,11 +89,10 @@ export const accounts = pgTable(
      */
     proLayout: boolean('pro_layout').notNull().default(false),
     /**
-     * Whether `institution` may be shown beside the handle, and the account listed on its institution's board (#239,
-     * #370). On by default, so an institution shows from the first sign-up; the person turns it off on `/account`.
-     * Off, the account still counts in the institution's totals and in the number of accounts that decides whether
-     * the institution is shown at all (`settings`, `institutionMinAccounts`). Until #370 it was off by default and
-     * nothing read it; the migration that turned it on set every account to shown.
+     * Whether `institution` is public (#239, #370): shown next to the handle on the ranking, and the account listed on
+     * its institution's board. On by default; the person can turn it off on their account page, and is then shown
+     * with the institution hidden. Off, the account still counts in the institution's totals and in the number of
+     * accounts that decides whether the institution is shown at all (`settings`, `institution_min_accounts`).
      */
     showInstitution: boolean('show_institution').notNull().default(true),
     /**

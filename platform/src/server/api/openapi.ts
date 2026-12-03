@@ -481,7 +481,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Institutions with a board on the ranking',
       description:
-        'Each institution at least `institutionMinAccounts` confirmed accounts are from (#343, #370; 1 at the start, set by the admins), with how many, those who hide their institution included. `GET /ranking?institution=` ranks one among itself, without the accounts that hide it; an institution with fewer has no board.',
+        'Each institution at least `institutionMinAccounts` confirmed accounts are from (#343, #370; 1 at the start, set by the admins), with how many, those who hide their institution included, and at least one who shows it. `GET /ranking?institution=` ranks one among itself, without the accounts that hide it; an institution with fewer has no board.',
       ok: { status: 200, schema: S.RankedInstitutions, description: 'The institutions.' },
     }),
   );

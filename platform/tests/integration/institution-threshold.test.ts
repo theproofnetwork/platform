@@ -56,7 +56,7 @@ const institutionsOn = async () => Object.fromEntries((await rows()).map((i) => 
 const hide = (p: Person, on = false) => api('PATCH', '/me', { token: p.token, body: { showInstitution: on } });
 
 describe('an institution shown once at least N people are from it (#343, #370)', () => {
-  it('F-370-AC1: nothing set, N is 1: a lone account shows its institution, and its board and listing appear', async () => {
+  it('F-370-MIN1: nothing set, N is 1: a lone account shows its institution, and its board and listing appear', async () => {
     expect(await getInstitutionMinAccounts()).toBe(1);
     const [alone] = await people('alone', 1, 'Tiny Institute');
     expect((await institutionsOn())[alone.account.handle]).toBe('Tiny Institute');
@@ -73,7 +73,7 @@ describe('an institution shown once at least N people are from it (#343, #370)',
     });
   });
 
-  it('F-343-AC1, F-370-AC2: with N = 3 and fewer accounts, each shows by name and handle only, and the institution has no board', async () => {
+  it('F-343-AC1, F-370-MIN2: with N = 3 and fewer accounts, each shows by name and handle only, and the institution has no board', async () => {
     await setMin(3);
     const few = await people('few', 2, 'Small College');
     const by = await institutionsOn();
@@ -103,7 +103,7 @@ describe('an institution shown once at least N people are from it (#343, #370)',
     });
   });
 
-  it('F-370-AC2: the Nth account makes them all show it, and the board appears', async () => {
+  it('F-370-MIN2: the Nth account makes them all show it, and the board appears', async () => {
     await setMin(3);
     const two = await people('p', 2, 'Small College');
     const third = await personWithToken('third');
@@ -116,7 +116,7 @@ describe('an institution shown once at least N people are from it (#343, #370)',
     expect((await api('GET', '/me', { token: third.token })).body.institutionPublic).toBe(true);
   });
 
-  it('F-370-AC3: changing N changes the result at once: no redeploy, no cache', async () => {
+  it('F-370-MIN3: changing N changes the result at once: no redeploy, no cache', async () => {
     const group = await people('g', 3, 'Mid College');
     expect(Object.values(await institutionsOn())).toEqual(['Mid College', 'Mid College', 'Mid College']);
     // Raised above the three: hidden on the very next request, everywhere it is shown.
@@ -150,7 +150,7 @@ describe('an institution shown once at least N people are from it (#343, #370)',
 });
 
 describe('a person hides their institution (#370)', () => {
-  it('F-370-AC4: it is on by default, set through PATCH /me, and a person who hides it shows without it', async () => {
+  it('F-370-MIN4: it is on by default, set through PATCH /me, and a person who hides it shows without it', async () => {
     const [ada, bob] = await people('p', 2, 'Example University');
     expect((await api('GET', '/me', { token: ada.token })).body.showInstitution).toBe(true);
     const off = await hide(ada);
@@ -178,7 +178,7 @@ describe('a person hides their institution (#370)', () => {
     expect((await institutionsOn())[ada.account.handle]).toBe('Example University');
   });
 
-  it('F-370-AC5: a person who hides is off the institution’s board, even on their own view of it', async () => {
+  it('F-370-MIN5: a person who hides is off the institution’s board, even on their own view of it', async () => {
     const [ada, bob, cy] = await people('p', 3, 'Example University');
     await hide(ada);
     const board = (await api('GET', '/ranking?institution=Example%20University')).body.items as Row[];
@@ -191,7 +191,7 @@ describe('a person hides their institution (#370)', () => {
     expect((await rows()).map((i) => i.handle)).toContain(ada.account.handle);
   });
 
-  it('F-370-AC6: they still count in the totals: the institution’s number of accounts, and the minimum', async () => {
+  it('F-370-MIN6: they still count in the totals: the institution’s number of accounts, and the minimum', async () => {
     await setMin(3);
     const [ada, bob, cy] = await people('p', 3, 'Example University');
     await hide(ada);
@@ -210,16 +210,15 @@ describe('a person hides their institution (#370)', () => {
       { name: 'Example University', traders: 3 },
     ]);
     expect((await api('GET', '/ranking?institution=Example%20University')).body.items).toHaveLength(1);
-    // Hiding does not make the institution small: with all three hiding, it is still not "too few".
+    // Hiding does not make the institution small: with all three hiding, it is still not "too few". Nobody shows
+    // it, so it has no board and is not listed: its name would give away what they hid.
     await hide(cy);
     expect((await rows()).map((i) => i.institutionHiddenReason)).toEqual(['person', 'person', 'person']);
-    expect((await api('GET', '/ranking/institutions')).body.items).toEqual([
-      { name: 'Example University', traders: 3 },
-    ]);
+    expect((await api('GET', '/ranking/institutions')).body.items).toEqual([]);
     expect((await api('GET', '/ranking?institution=Example%20University')).body.items).toEqual([]);
   });
 
-  it('F-370-AC7: when both hold, the person’s choice is the reason given', async () => {
+  it('F-370-MIN7: when both hold, the person’s choice is the reason given', async () => {
     await setMin(5);
     const [ada, bob] = await people('p', 2, 'Small College');
     await hide(ada);
@@ -228,7 +227,7 @@ describe('a person hides their institution (#370)', () => {
     expect(items.find((i) => i.handle === bob.account.handle)!.institutionHiddenReason).toBe('too_few');
   });
 
-  it('F-370-AC8: an account without an institution has nothing hidden, whatever its switch says', async () => {
+  it('F-370-MIN8: an account without an institution has nothing hidden, whatever its switch says', async () => {
     const none = await personWithToken('none');
     await db.update(accounts).set({ institution: null }).where(eq(accounts.id, none.account.id));
     await hide(none);

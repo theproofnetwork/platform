@@ -21,7 +21,7 @@ const admin = () => personWithToken('root', ['read', 'trade', 'admin']);
 const patch = (token: string | undefined, body: unknown) => api('PATCH', '/admin/settings', { token, body });
 
 describe('admin settings (#370)', () => {
-  it('F-370-AC1: admin scope only: nobody gets 401, a trader 403, on both methods', async () => {
+  it('F-370-ADM1: admin scope only: nobody gets 401, a trader 403, on both methods', async () => {
     const trader = await personWithToken('alice');
     expect((await api('GET', '/admin/settings')).status).toBe(401);
     expect((await patch(undefined, { institutionMinAccounts: 2 })).status).toBe(401);
@@ -36,7 +36,7 @@ describe('admin settings (#370)', () => {
     expect(post.headers.get('allow')).toBe('GET, PATCH');
   });
 
-  it('F-370-AC2: nothing set, the minimum is 1; changing it is read back, with who and when', async () => {
+  it('F-370-ADM2: nothing set, the minimum is 1; changing it is read back, with who and when', async () => {
     const root = await admin();
     expect(INSTITUTION_MIN_ACCOUNTS.default).toBe(1);
     expect(await getInstitutionMinAccounts()).toBe(1);
@@ -59,7 +59,7 @@ describe('admin settings (#370)', () => {
     expect((await getSettings()).institutionMinAccounts).toBe(1000);
   });
 
-  it('F-370-AC3: a number from 1 to 1000, a whole one; anything else is a 400 that changes nothing', async () => {
+  it('F-370-ADM3: a number from 1 to 1000, a whole one; anything else is a 400 that changes nothing', async () => {
     const root = await admin();
     expect((await patch(root.token, { institutionMinAccounts: 2 })).status).toBe(200);
     for (const bad of [0, -1, 1001, 2.5, '3', null, true, [3], {}]) {
@@ -76,7 +76,7 @@ describe('admin settings (#370)', () => {
     expect((await patch(root.token, { institutionMinAccounts: 1000 })).status).toBe(200);
   });
 
-  it('F-370-AC4: nothing to change changes nothing, and logs nothing', async () => {
+  it('F-370-ADM4: nothing to change changes nothing, and logs nothing', async () => {
     const root = await admin();
     const res = await patch(root.token, {});
     expect(res.status).toBe(200);
@@ -84,7 +84,7 @@ describe('admin settings (#370)', () => {
     expect(await db.select().from(settings)).toEqual([]);
   });
 
-  it('F-370-AC5: every change is in the event log, under the admin that made it', async () => {
+  it('F-370-ADM5: every change is in the event log, under the admin that made it', async () => {
     const root = await admin();
     const other = await personWithToken('other', ['read', 'trade', 'admin']);
     const logged = async (who: string) =>
@@ -116,7 +116,7 @@ describe('admin settings (#370)', () => {
     expect(await logged(root.account.id)).toBe(2);
   });
 
-  it('F-370-AC6: a value that is not a number in the database counts as the default, never an error', async () => {
+  it('F-370-ADM6: a value that is not a number in the database counts as the default, never an error', async () => {
     await db.insert(settings).values({ key: INSTITUTION_MIN_ACCOUNTS_KEY, value: 'many' });
     expect(await getInstitutionMinAccounts()).toBe(1);
     // A hand-written 0 or negative can't hide every institution either.
@@ -126,7 +126,7 @@ describe('admin settings (#370)', () => {
     expect(await getInstitutionMinAccounts()).toBe(7);
   });
 
-  it('F-370-AC7: the OpenAPI document describes both methods, admin only', async () => {
+  it('F-370-ADM7: the OpenAPI document describes both methods, admin only', async () => {
     const doc = (await api('GET', '/openapi.json')).body;
     const path = doc.paths['/admin/settings'];
     expect(Object.keys(path).sort()).toEqual(['get', 'patch']);

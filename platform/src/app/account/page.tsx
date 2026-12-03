@@ -33,16 +33,16 @@ export default async function AccountPage() {
         </Suspense>
       </section>
 
-      <Suspense fallback={<LinesSkeleton lines={2} className="mt-3 max-w-md" />}>
-        <InstitutionSettings />
-      </Suspense>
-
       <section>
         <h2 className="text-xl">Layout</h2>
         <Suspense fallback={<LinesSkeleton lines={2} className="mt-3 max-w-md" />}>
           <LayoutSettings />
         </Suspense>
       </section>
+
+      <Suspense fallback={null}>
+        <RankingSettings />
+      </Suspense>
 
       <section>
         <h2 className="text-xl">API tokens</h2>
@@ -79,23 +79,6 @@ async function Summary() {
   );
 }
 
-/** The institution's switch (#370), only for an account that has one: an agent's has none. */
-async function InstitutionSettings() {
-  const { account } = await signedInViewer(SIGN_IN);
-  if (!account.institution) return null;
-  return (
-    <section>
-      <h2 className="text-xl">Institution</h2>
-      <AccountSetting
-        field="showInstitution"
-        initial={account.showInstitution}
-        label="Show my institution"
-        hint="Beside your handle on the ranking, and listing you on your institution's board. Off, your numbers still count in your institution's totals, and in how many people it has."
-      />
-    </section>
-  );
-}
-
 async function EmailSettings() {
   const { account } = await signedInViewer(SIGN_IN);
   return (
@@ -111,6 +94,23 @@ async function EmailSettings() {
         label="Mail me when markets I hold or follow resolve"
       />
     </>
+  );
+}
+
+/** Whether the ranking shows the account's institution (#370): on by default; none to choose without one. */
+async function RankingSettings() {
+  const { account } = await signedInViewer(SIGN_IN);
+  if (!account.institution) return null;
+  return (
+    <section>
+      <h2 className="text-xl">Ranking</h2>
+      <AccountSetting
+        field="showInstitution"
+        initial={account.showInstitution}
+        label={`Show ${account.institution} on the ranking`}
+        hint="Next to your handle, and you on your institution's board. Off, the ranking shows your handle with the institution hidden; your numbers still count in your institution's totals."
+      />
+    </section>
   );
 }
 

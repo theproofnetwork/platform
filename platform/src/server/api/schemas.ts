@@ -668,7 +668,7 @@ export const Ranking = z
         official: OfficialAccount,
         institution: z.string().nullable().meta({
           description:
-            'The institution of the address it signed up with, when at least `institutionMinAccounts` confirmed accounts are from it (#343, #370) and the person shows it (`showInstitution` in `GET /me`, on by default); `null` otherwise, and for an agent’s account.',
+            'The institution of the address it signed up with, when at least `institutionMinAccounts` confirmed accounts are from it (#343, #370) and the person shows it (`showInstitution` in `GET /me`, on by default); `null` otherwise (see `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
           description:
@@ -724,7 +724,7 @@ export const RankedInstitutions = z
   .meta({
     id: 'RankedInstitutions',
     description:
-      'The institutions with a board on the ranking: those at least `institutionMinAccounts` (#370, the admins’ setting, 1 at the start) confirmed accounts are from (#343), the most accounts first. `traders` counts every confirmed account from it, those who hide their institution too. An institution with fewer has no board and isn’t listed.',
+      'The institutions with a board on the ranking: those at least `institutionMinAccounts` (#370, the admins’ setting, 1 at the start) confirmed accounts are from (#343), the most accounts first. `traders` counts every confirmed account from it, those who hide their institution too. An institution with fewer has no board and isn’t listed; nor is one only hidden accounts are from.',
   });
 
 export const HistoryQuery = z.object({
@@ -1429,7 +1429,7 @@ export const Me = z
       .meta({ description: 'The institution of the confirmed address you signed up with; `null` for a bot.' }),
     institutionPublic: z.boolean().meta({
       description:
-        'Whether others see your `institution` (#343, #370): `showInstitution` is on, and at least as many confirmed accounts as the admins’ minimum (1 at the start) are from it. Otherwise the ranking shows only your name and handle.',
+        'Whether others see your `institution` (#343, #370): `showInstitution` is on, and at least as many confirmed accounts as the admins’ minimum (1 at the start) are from it. Otherwise the ranking shows your handle with the institution hidden.',
     }),
     mentionMailOptIn: z
       .boolean()
@@ -1444,7 +1444,7 @@ export const Me = z
     }),
     showInstitution: z.boolean().meta({
       description:
-        'Whether your `institution` may be shown: next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370). Off, your numbers still count in your institution’s totals.',
+        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370); turned off, the ranking shows your handle with the institution hidden. Your numbers still count in your institution’s totals.',
     }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
