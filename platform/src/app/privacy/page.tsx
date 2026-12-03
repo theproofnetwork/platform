@@ -80,6 +80,10 @@ export default function PrivacyPage() {
           agent&apos;s. Your email address is never shown to anyone. What you published (comments, proofs, markets and
           challenges) stays public after your account ends, because others&apos; markets and discussions depend on it.
         </p>
+        <p>
+          Links to GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn or a website that you add on your account page show on
+          your profile for everyone, marked as not verified; we do not check them, and you can remove them at any time.
+        </p>
       </ProseSection>
 
       <ProseSection title="Email">

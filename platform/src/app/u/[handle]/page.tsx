@@ -16,6 +16,7 @@ import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
 import { findProfile, profilePositions, readerOf } from '@/server/views';
 import { BanControl } from './BanControl';
+import { ProfileLinks } from './ProfileLinks';
 import { ProfilePositions } from './Positions';
 import { SendMoney } from '@/components/SendMoney';
 import { TitleText } from '@/components/TitleText';
@@ -76,6 +77,7 @@ export default async function ProfilePage({ params, searchParams }: Props) {
           @{profile.handle} · joined {day(profile.createdAt)} · {count(profile.commentCount, 'comment')} ·{' '}
           {count(profile.submissionCount, 'proof')} submitted
         </div>
+        <ProfileLinks links={profile.links} />
       </div>
 
       {/* A signed-in trader can send this one money (issue #70); never themselves, and not while transfers are

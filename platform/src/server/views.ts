@@ -67,6 +67,7 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { Db, Executor } from './ledger';
+import { listProfileLinks } from './profile-links';
 import { INSTITUTION_SHOWN_ABOVE, type RankingSort } from '@/lib/ranking';
 import { user as authUser } from '@/db/auth-schema';
 import { coarseNearestMicro, coarseStakeMicro } from '@/lib/stake';
@@ -1293,7 +1294,7 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     .from(accounts)
     .where(and(eq(accounts.handle, handle), eq(accounts.isHouse, false)));
   if (!a) return null;
-  const [counts] = await database
+  const countsQuery = database
     .select({
       // Not those an admin removed (#314), which their list leaves out too.
       comments: sql<number>`(select count(*)::int from comments c where c.account_id = ${a.id} and c.removed_at is null)`,
@@ -1304,6 +1305,8 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
           : sql<number>`(select count(*)::int from submissions s where s.account_id = ${a.id} and s.status = 'passed')`,
     })
     .from(sql`(select 1) one`);
+  // Its links (#371) are read beside the counts, so the profile costs no extra round trip.
+  const [[counts], links] = await Promise.all([countsQuery, listProfileLinks(a.id, database)]);
   return {
     id: a.id,
     handle: a.handle,
@@ -1315,6 +1318,7 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     submissionCount: counts.submissions,
     // The day it joined, not the moment (the review of #24).
     createdAt: new Date(`${a.createdAt.toISOString().slice(0, 10)}T00:00:00.000Z`),
+    links,
   };
 }
 
