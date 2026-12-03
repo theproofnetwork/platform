@@ -7,7 +7,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh() {}, push() {} }),
   usePathname: () => '/problems/100',
 }));
-const { TradeBox, QUICK_ADD, readAmount } = await import('@/app/problems/[slug]/TradeBox');
+const { TradeBox, QUICK_ADD, flipOnMinus, readAmount } = await import('@/app/problems/[slug]/TradeBox');
 
 function market(over: Partial<MarketJson> = {}): MarketJson {
   return {
@@ -144,18 +144,35 @@ describe('the first-trade screen (#171)', () => {
   });
 
   it('#214: says what is wrong with an amount it cannot read, and nothing for an empty field or a good amount', () => {
-    expect(readAmount('', 'buy')).toEqual({ value: null, problem: null });
-    expect(readAmount('  ', 'sell')).toEqual({ value: null, problem: null });
-    expect(readAmount('25', 'buy')).toEqual({ value: 25_000_000n, problem: null });
-    expect(readAmount('$1,000.5', 'buy')).toEqual({ value: 1_000_500_000n, problem: null });
-    // A minus: no negative amount; when buying, the Sell tab is the way to sell.
-    expect(readAmount('-5', 'buy')).toEqual({
-      value: null,
-      problem: "An amount can't be negative. To sell, use the Sell tab.",
-    });
-    expect(readAmount('−5', 'buy').problem).toMatch(/negative/);
-    expect(readAmount('-5', 'sell')).toEqual({ value: null, problem: "An amount can't be negative." });
+    expect(readAmount('')).toEqual({ value: null, problem: null });
+    expect(readAmount('  ')).toEqual({ value: null, problem: null });
+    expect(readAmount('25')).toEqual({ value: 25_000_000n, problem: null });
+    expect(readAmount('$1,000.5')).toEqual({ value: 1_000_500_000n, problem: null });
+    // There is no negative amount (a leading minus never gets here: see the next test).
+    expect(readAmount('-5')).toEqual({ value: null, problem: "An amount can't be negative." });
+    expect(readAmount('−5').problem).toMatch(/negative/);
     // Text that isn't a number gets the parser's own words.
-    expect(readAmount('abc', 'buy')).toEqual({ value: null, problem: 'Enter a number, e.g. 25 or 2.5.' });
+    expect(readAmount('abc')).toEqual({ value: null, problem: 'Enter a number, e.g. 25 or 2.5.' });
+  });
+
+  it('#214: a minus in front of the amount switches Buy and Sell, and the sign is taken out', () => {
+    expect(flipOnMinus('-', 'buy')).toEqual({ text: '', mode: 'sell' });
+    expect(flipOnMinus('-5', 'buy')).toEqual({ text: '5', mode: 'sell' });
+    expect(flipOnMinus('-5', 'sell')).toEqual({ text: '5', mode: 'buy' });
+    // The other minus signs people type or paste, and a sign after a currency mark or a space.
+    expect(flipOnMinus('−5', 'buy')).toEqual({ text: '5', mode: 'sell' });
+    expect(flipOnMinus('–5', 'buy')).toEqual({ text: '5', mode: 'sell' });
+    expect(flipOnMinus(' - 5', 'buy')).toEqual({ text: '5', mode: 'sell' });
+    expect(flipOnMinus('$-2.5', 'buy')).toEqual({ text: '2.5', mode: 'sell' });
+    expect(flipOnMinus('-0.5', 'sell')).toEqual({ text: '0.5', mode: 'buy' });
+    // Without a leading minus the text and the tab stay as they are, thousands separators included.
+    expect(flipOnMinus('25', 'buy')).toEqual({ text: '25', mode: 'buy' });
+    expect(flipOnMinus('1,000', 'sell')).toEqual({ text: '1,000', mode: 'sell' });
+    expect(flipOnMinus('', 'buy')).toEqual({ text: '', mode: 'buy' });
+    expect(flipOnMinus('5-', 'buy')).toEqual({ text: '5-', mode: 'buy' });
+    // The tab is switched once: a second sign stays and is told it can't be read as an amount.
+    const twice = flipOnMinus('--5', 'buy');
+    expect(twice).toEqual({ text: '-5', mode: 'sell' });
+    expect(readAmount(twice.text).problem).toMatch(/negative/);
   });
 });

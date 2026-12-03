@@ -31,18 +31,24 @@ function typed(micro: bigint): string {
 
 /**
  * What the amount field holds (#214): its micro-units, or what is wrong with the text, in words. Nothing typed
- * is neither. A minus sign gets pointed at the Sell tab when buying; there is no negative amount.
+ * is neither.
  */
-export function readAmount(text: string, mode: 'buy' | 'sell'): { value: bigint | null; problem: string | null } {
+export function readAmount(text: string): { value: bigint | null; problem: string | null } {
   const t = text.replace(/[$,\s]/g, '');
   if (t === '') return { value: null, problem: null };
   const parsed = parseAmount(t);
-  if ('micro' in parsed) return { value: parsed.micro, problem: null };
-  const negative = /^[-−–]/.test(t);
-  return {
-    value: null,
-    problem: negative && mode === 'buy' ? `${parsed.problem} To sell, use the Sell tab.` : parsed.problem,
-  };
+  return 'micro' in parsed ? { value: parsed.micro, problem: null } : { value: null, problem: parsed.problem };
+}
+
+/**
+ * A minus sign in front of the amount means the other tab (#214, as asked in the review of #231): the sign is
+ * taken out, what follows stays, and Buy becomes Sell or Sell becomes Buy. A second sign is left in the text,
+ * where `readAmount` says that an amount can't be negative.
+ */
+export function flipOnMinus(text: string, mode: 'buy' | 'sell'): { text: string; mode: 'buy' | 'sell' } {
+  const t = text.replace(/[$,\s]/g, '');
+  if (!/^[-−–]/.test(t)) return { text, mode };
+  return { text: t.slice(1), mode: mode === 'buy' ? 'sell' : 'buy' };
 }
 
 /**
@@ -90,7 +96,7 @@ export function TradeBox({
 
   const open = market.status === 'open' && !market.pause;
   const held = BigInt(positions.find((p) => p.marketId === market.id && p.outcome === side)?.sharesMicro ?? '0');
-  const { value, problem: typedProblem } = readAmount(amount, mode);
+  const { value, problem: typedProblem } = readAmount(amount);
   const idx = market.outcomes.findIndex((o) => o.label === side);
 
   // Buying: the amount is money staked; selling: it is shares, never more than held.
@@ -194,7 +200,11 @@ export function TradeBox({
                 value={amount}
                 disabled={!open || busy}
                 aria-label={mode === 'buy' ? 'Amount to stake' : 'Shares to sell'}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  const next = flipOnMinus(e.target.value, mode);
+                  if (next.mode !== mode) setMode(next.mode);
+                  setAmount(next.text);
+                }}
                 style={{ width: `${Math.max(1, amount.length || 1)}ch` }}
                 className="min-w-0 bg-transparent text-right placeholder:text-faint focus:outline-none"
               />
