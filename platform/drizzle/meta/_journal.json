@@ -299,8 +299,15 @@
     {
       "idx": 42,
       "version": "7",
-      "when": 1796318840928,
-      "tag": "0042_institution_settings",
+      "when": 1796316828513,
+      "tag": "0042_verifier_deprecated",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796336359093,
+      "tag": "0043_institution_settings",
       "breakpoints": true
     }
   ]

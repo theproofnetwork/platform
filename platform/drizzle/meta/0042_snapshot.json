@@ -1,5 +1,5 @@
 {
-  "id": "e7822a80-03b1-4ded-ac3e-5e853a904411",
+  "id": "0a056f54-fce6-497c-b3c7-74e2e6d266c2",
   "prevId": "2943b67c-6c7d-485b-a331-0976ad14e1d3",
   "version": "7",
   "dialect": "postgresql",
@@ -3963,58 +3963,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.settings": {
-      "name": "settings",
-      "schema": "",
-      "columns": {
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "value": {
-          "name": "value",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "settings_updated_by_accounts_id_fk": {
-          "name": "settings_updated_by_accounts_id_fk",
-          "tableFrom": "settings",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.submissions": {
       "name": "submissions",
       "schema": "",
@@ -4780,6 +4728,30 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "deprecated_at": {
+          "name": "deprecated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deprecated_by": {
+          "name": "deprecated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deprecated_reason": {
+          "name": "deprecated_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "successor_id": {
+          "name": "successor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4852,6 +4824,32 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        },
+        "verifiers_deprecated_by_accounts_id_fk": {
+          "name": "verifiers_deprecated_by_accounts_id_fk",
+          "tableFrom": "verifiers",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "deprecated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "verifiers_successor_id_verifiers_id_fk": {
+          "name": "verifiers_successor_id_verifiers_id_fk",
+          "tableFrom": "verifiers",
+          "tableTo": "verifiers",
+          "columnsFrom": [
+            "successor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4869,6 +4867,14 @@
         "verifiers_versions_object": {
           "name": "verifiers_versions_object",
           "value": "jsonb_typeof(\"verifiers\".\"versions\") = 'object'"
+        },
+        "verifiers_deprecation": {
+          "name": "verifiers_deprecation",
+          "value": "\"verifiers\".\"deprecated_at\" is not null or (\"verifiers\".\"deprecated_by\" is null and \"verifiers\".\"deprecated_reason\" is null and \"verifiers\".\"successor_id\" is null)"
+        },
+        "verifiers_successor_not_self": {
+          "name": "verifiers_successor_not_self",
+          "value": "\"verifiers\".\"successor_id\" <> \"verifiers\".\"id\""
         }
       },
       "isRLSEnabled": false
